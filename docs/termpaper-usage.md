@@ -250,9 +250,9 @@ Off (the default), only the page's own document loads, an HTML page (`.html`, `.
 | Images, CSS (`@import`, `url()`, fonts), scripts, modules, audio, video, objects | Refused | Refused | Refused |
 | prefetch and preload links | Refused | Refused | Refused |
 | Forms, `window.open` | Refused (the sandbox) | Refused | Refused |
-| Frames (of its folder, blank and srcdoc ones, the network's) and workers (its folder's, blob ones) | The page makes no frames at all (none in its markup, none made by its script); workers run under the page's policy | Same | Same |
+| Frames (of its folder, blank and srcdoc ones, the network's) and workers (its folder's, blob ones) | No frame from an address; a blank or srcdoc frame inherits the page's policy. Frames in its markup and made by its usual methods are refused as well; workers run under the page's policy | Same | Same |
 | WebRTC (STUN and TURN servers) | Taken out of the page, and out of every frame of it, before its scripts run | Off in the engine | Off in the engine |
-| preconnect, dns-prefetch, prerender links (the page's own, and a blank or srcdoc frame's) | Taken out of the page's markup and out of reach of its scripts, and it has no frame to make them in; DNS prefetching off (`X-DNS-Prefetch-Control`) | Same, and DNS prefetching off in the engine | Same, and DNS prefetching off in the engine |
+| preconnect, dns-prefetch, prerender links (the page's own, and a frame's it makes by any means: document.write in pieces, the editor, a parser and a Range) | Refused: the page's policy, which those frames inherit, covers them (the check's trap hears no connection, and hears one from the same frames with network access on). Besides, they are taken out of the page's markup and out of reach of its scripts; DNS prefetching off (`X-DNS-Prefetch-Control`) | Same, and DNS prefetching off in the engine | Same, and DNS prefetching off in the engine |
 | The page sending itself to the network (`location`) | Refused, but WebView2 opens a connection to the host first (no request is sent): **the host name it names reaches the network** (a DNS lookup and a TCP connection) | Refused, no connection | Refused, no connection |
 
 A file of the page's folder over 32 MB is served only in ranges (as video and audio ask for it): asked for whole, it is refused.

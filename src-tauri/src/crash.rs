@@ -86,11 +86,12 @@ impl Recovery {
     }
 }
 
-/// Whether the frames whose process failed (`args`) include one whose document's address begins `prefix`.
+/// Whether the frames whose process failed (`args`) include one whose document's address is `ours`: the
+/// window's background page (its token's own URLs, or with network access on its site's).
 #[cfg(windows)]
 fn failed_frames_include(
     args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ProcessFailedEventArgs,
-    prefix: &str,
+    ours: impl Fn(&str) -> bool,
 ) -> bool {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ProcessFailedEventArgs2;
     use windows::core::Interface;
@@ -111,7 +112,7 @@ fn failed_frames_include(
         if let Ok(frame) = unsafe { it.GetCurrent() } {
             let mut source = windows::core::PWSTR::null();
             if unsafe { frame.Source(&mut source) }.is_ok()
-                && webview2_com::take_pwstr(source).starts_with(prefix)
+                && ours(&webview2_com::take_pwstr(source))
             {
                 return true;
             }
@@ -161,11 +162,14 @@ pub fn watch(webview: &tauri::Webview) {
                         .after(failure_of(kind), std::time::Instant::now());
                     // The background page's own frame's process gone (crashed, ended): the page is made
                     // again, rather than leave the engine's crashed-frame face behind the panes. Only its
-                    // frame's: a program's page in a pane ending is no reason (each runs in its own process).
+                    // frames': Termpaper's document of it, or with network access on its site's page in the
+                    // wrapper (a cross-site frame of its own); a program's page in a pane ending is no reason.
                     if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED
-                        && args
-                            .as_ref()
-                            .is_some_and(|a| failed_frames_include(a, crate::background_page::base()))
+                        && args.as_ref().is_some_and(|a| {
+                            failed_frames_include(a, |source| {
+                                crate::background_page::frame_allowed(&label, source)
+                            })
+                        })
                     {
                         use tauri::Emitter;
                         let _ = app.emit_to(

@@ -420,15 +420,16 @@ const FRAME_TAGS: [&str; 7] = [
     "fencedframe",
 ];
 
-/// A page with network access off makes no link that connects ahead (preconnect, dns-prefetch, prerender):
-/// engines open the connection as the link is made, whatever the page's policy, and none has a setting for
-/// it a page cannot get around. Every way a script has to give a link those relations is covered: the `rel`
-/// property and attribute (`setAttribute`, `Attr`'s value), `relList`, HTML set as text (`innerHTML` and
-/// the rest, and `DOMParser`), and nodes put in the document (their links' relations cleaned as they go
-/// in). And it makes no frame (FRAME_TAGS: `createElement` makes an unknown element in its place, HTML set
-/// as text has its frame tags renamed, and a frame is never put in the document), so it has no other window
-/// whose prototypes are untouched. It runs first in the page (the runtime) and again in every frame of an
-/// offline page (engine.rs, `rtc_off_script`), so a frame made before it, if any could be, is covered too.
+/// A page with network access off makes no link that connects ahead (preconnect, dns-prefetch, prerender).
+/// What holds is the page's policy: each engine refuses such a link under it, in the page and in every
+/// frame it makes, which inherits it (the background-page check's frames-off and vectors-off steps: the
+/// trap hears no connection; with network access on, frames-on and vectors-on, it does). This is defence
+/// in depth over that, and does not claim to close every way to make a frame or a link: the page's usual
+/// ways to give a link those relations (the `rel` property and attribute, `Attr`'s value, `relList`, HTML
+/// set as text, `DOMParser`, nodes put in the document) clean them, and its usual ways to make a frame
+/// (`createElement`, HTML set as text, putting one in) make none. It runs first in the page (the runtime)
+/// and again in every frame of an offline page that WebView2 runs its every-frame script in (engine.rs,
+/// `rtc_off_script`).
 const NO_HINTS: &str = r#"
   const FRAME = /^(iframe|frameset|frame|object|embed|portal|fencedframe)$/i;
   const ce = Document.prototype.createElement;
@@ -914,9 +915,14 @@ pub fn handle<R: tauri::Runtime>(
             respond(&label, &path, range_header.as_deref())
         })
         .await;
-        if let Ok(response) = response {
-            responder.respond(response);
-        }
+        // A panic while answering is answered too: the engine would wait for the request for ever.
+        responder.respond(response.unwrap_or_else(|_| {
+            plain(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not answer",
+                NO_PAGE_POLICY,
+            )
+        }));
     });
 }
 
@@ -1067,37 +1073,60 @@ fn private_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
-/// Whether a redirect's `url` reaches this machine or a local network: its host is such an address, or a
-/// name any of whose addresses is (looked up here: `*.nip.io`, a rebinding name).
-fn redirect_private(url: &tauri::Url) -> bool {
+/// Whether the page's own address is on this machine or a local network (its host such an address, or a name
+/// with such an address): then its redirects may stay there; else no connection goes to one.
+async fn local_address(url: &tauri::Url) -> bool {
     if private_host(url) {
         return true;
     }
     let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
         return true;
     };
-    use std::net::ToSocketAddrs;
-    match (host, port).to_socket_addrs() {
+    match tokio::net::lookup_host((host, port)).await {
         Ok(mut addrs) => addrs.any(|a| private_ip(a.ip())),
-        // Not found: the request fails by itself.
         Err(_) => false,
     }
 }
 
-/// A client for a page's address: redirects followed (10 at most), but never from an address on the
-/// network to one on this machine or the local network.
-fn client() -> Result<reqwest::Client, String> {
+/// The client's name lookup: with `local` false, a name's addresses on this machine or a local network are
+/// dropped (none left: the name is not found). The lookup the connection is made with is this one, so a name
+/// that answers otherwise the next time (a rebinding one) gains nothing.
+struct Lookup {
+    local: bool,
+}
+
+impl reqwest::dns::Resolve for Lookup {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let local = self.local;
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await?
+                .filter(|a| local || !private_ip(a.ip()))
+                .collect();
+            if found.is_empty() {
+                return Err(format!("{host}: no address on the network").into());
+            }
+            Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// A client for a page's address: redirects followed (10 at most). With `local` false (the address is on the
+/// network) no connection goes to this machine or a local network: not by a redirect to such an address, nor
+/// by a name that resolves to one (`Lookup`).
+fn client(local: bool) -> Result<reqwest::Client, String> {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     reqwest::Client::builder()
         .user_agent("Termpaper")
         .timeout(FETCH_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            let first_private = attempt.previous().first().is_some_and(|u| private_host(u));
+        .dns_resolver(std::sync::Arc::new(Lookup { local }))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
             if attempt.previous().len() >= 10 {
                 attempt.error("too many redirects")
-            } else if !first_private && redirect_private(attempt.url()) {
+            } else if !local && private_host(attempt.url()) {
                 attempt.error("a redirect from the network to this machine or the local network")
             } else {
                 attempt.follow()
@@ -1109,7 +1138,7 @@ fn client() -> Result<reqwest::Client, String> {
 
 /// An `http(s)` page's document, fetched once, up to MAX_FETCHED_BYTES: its body and type.
 async fn fetch(url: &tauri::Url) -> Result<(Vec<u8>, String), String> {
-    let mut response = client()?
+    let mut response = client(local_address(url).await)?
         .get(url.as_str())
         .send()
         .await
@@ -1140,7 +1169,7 @@ async fn fetch(url: &tauri::Url) -> Result<(Vec<u8>, String), String> {
 /// (asked once, as it opens; unreachable now, its own alone).
 async fn hosts(url: &tauri::Url) -> Vec<String> {
     let mut hosts: Vec<String> = host_of(url).into_iter().collect();
-    let last = match client() {
+    let last = match client(local_address(url).await) {
         Ok(c) => c
             .get(url.as_str())
             .send()
@@ -1840,7 +1869,6 @@ mod tests {
             "http://[fd00::1]/",
         ] {
             assert!(private_host(&u(private)), "{private}");
-            assert!(redirect_private(&u(private)), "{private}");
         }
         for public in [
             "https://example.com/",
@@ -1850,6 +1878,28 @@ mod tests {
         ] {
             assert!(!private_host(&u(public)), "{public}");
         }
+    }
+
+    #[test]
+    fn a_page_on_the_network_reaches_no_local_address_by_name() {
+        use reqwest::dns::Resolve;
+        let lookup = |local: bool| {
+            tauri::async_runtime::block_on(async move {
+                Lookup { local }
+                    .resolve("localhost".parse().unwrap())
+                    .await
+                    .map(|a| a.count())
+                    .map_err(|e| e.to_string())
+            })
+        };
+        // `localhost` is this machine: dropped unless the page's own address was local.
+        assert!(lookup(false)
+            .unwrap_err()
+            .contains("no address on the network"));
+        assert!(lookup(true).unwrap() > 0);
+        assert!(tauri::async_runtime::block_on(local_address(
+            &tauri::Url::parse("http://localhost:9/").unwrap()
+        )));
     }
 
     #[test]
