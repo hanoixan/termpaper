@@ -195,6 +195,19 @@ describe('the pane menu', () => {
     expect(shown()).toBe(false);
   });
 
+  it('closes at Escape pressed in the terminal, which the program does not get', () => {
+    shiftRight(leaves[0]);
+    const textarea = leaves[0].container.querySelector('textarea')!;
+    const heard = vi.fn();
+    textarea.addEventListener('keydown', heard);
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(shown()).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+    // With the menu closed, Escape is the program's again.
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
   it('a press on the gear takes no keyboard and does not reach the pane', () => {
     const reached = vi.fn();
     leaves[0].container.addEventListener('mousedown', reached);

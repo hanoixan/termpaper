@@ -102,13 +102,6 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
       await w.input.click(left);
       await reported('the click on the handle handed on to the program');
       c.ok(!anyHandle(), 'the handle stayed after a click on it');
-      // A right click on the handle: handed on too, its press and its release.
-      await w.input.moveTo(middle, false);
-      await w.input.moveTo(left, false);
-      await until(() => handle('left'), 'the left edge handle for a right click', 3000, 20);
-      await w.input.click(left, { button: 'right' });
-      await until(() => SGR_RIGHT_PRESS.test(sent.join('')) && SGR_RIGHT_RELEASE.test(sent.join('')) || null, 'the right click on the handle handed on to the program', 3000, 20);
-      sent.length = 0;
       // Over the shown handle, a program in any-motion mode still gets the moves.
       await w.input.moveTo(middle, false);
       await w.input.moveTo(left, false);
@@ -122,6 +115,14 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
       await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: left.x, y: left.y, button: 'none', buttons: 0, modifiers: 8 });
       await sleep(DWELL_MS + 200);
       c.ok(!anyHandle(), 'a handle showed with Shift held');
+      // A right click on the handle: handed on too, its press and its release. Last: xterm then puts its
+      // textarea under the mouse (for a menu), where it stays over the edge until the next key.
+      await w.input.moveTo(middle, false);
+      await w.input.moveTo(left, false);
+      await until(() => handle('left'), 'the left edge handle for a right click', 3000, 20);
+      await w.input.click(left, { button: 'right' });
+      await until(() => SGR_RIGHT_PRESS.test(sent.join('')) && SGR_RIGHT_RELEASE.test(sent.join('')) || null, 'the right click on the handle handed on to the program', 3000, 20);
+      sent.length = 0;
       await w.input.moveTo(middle, false);
     } finally {
       listening.dispose();

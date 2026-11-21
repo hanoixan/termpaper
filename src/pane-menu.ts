@@ -34,9 +34,14 @@ function hideOnInput(): void {
   const { signal } = dismissal;
   document.addEventListener('click', hidePaneMenu, { signal });
   document.addEventListener('contextmenu', () => hidePaneMenu(), { signal });
+  // In capture, before the terminal, which takes Escape for its program (xterm stops it there): the Escape
+  // that closes the menu is the menu's, and goes no further.
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') hidePaneMenu();
-  }, { signal });
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    hidePaneMenu();
+  }, { signal, capture: true });
 }
 
 interface PaneMenu {
