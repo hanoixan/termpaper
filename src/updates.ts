@@ -110,8 +110,6 @@ function rowFor(state: UpdateState, status: UpdateStatus): Omit<UpdateView, 'sho
       return { text: `Version ${status.version} is the latest.`, button: 'check', busy: false };
     case 'available':
       return { text: `Version ${state.update.version} is available (this is ${status.version}).`, button: 'install', busy: false };
-    case 'installing':
-      return { text: `Installing ${state.update.version}: Termpaper restarts with its windows.`, button: 'install', busy: true };
     case 'failed':
       return { text: `Could not check for updates: ${state.why}`, button: 'check', busy: false };
   }
