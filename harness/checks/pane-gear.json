@@ -294,7 +294,7 @@
     {
       "id": "items",
       "title": "Every item of the pane menu works",
-      "text": "From the right pane's menu, opened by a Shift+right click: Select All selects, Copy copies (to the check's own clipboard, not the system's), Paste types its text into the shell, which runs it. New H Split asks which shell (Escape makes nothing); New V Split's shell list, answered with Enter, makes a third pane; Remove Pane removes it. Mute Window Audio unmutes the window, and mutes it again. Pane Settings, Save Tab as Template and Save Window as Preset each open their box, closed with Escape.",
+      "text": "From the right pane's menu, opened by a Shift+right click: Select All selects, Copy copies (to the check's own clipboard, not the system's). New H Split asks which shell (Escape makes nothing); New V Split's shell list, answered with Enter, makes a third pane; Remove Pane removes it. Mute Window Audio unmutes the window, and mutes it again (on Windows: muting a window is Windows' alone, src-tauri/src/audio.rs). Pane Settings, Save Tab as Template and Save Window as Preset each open their box, closed with Escape. Last, Paste types its text into the shell, which runs it (last: an Escape soon after a paste stops the paste, and would not reach a box in the pane).",
       "kind": "auto",
       "run": [
         {
@@ -312,38 +312,6 @@
             "label": "Copy"
           },
           "expect": "\"copied\":[1-9][0-9]*,\"label\":\"Copy\",\"menu\":false"
-        },
-        {
-          "method": "pane.menuItem",
-          "params": {
-            "pane": 1,
-            "label": "Paste",
-            "text": "echo pane-gear-paste-{{run}}"
-          },
-          "expect": "\"menu\":false"
-        },
-        {
-          "method": "pane.waitFor",
-          "params": {
-            "pane": 1,
-            "pattern": "echo pane-gear-paste-{{run}}",
-            "timeoutMs": 10000
-          }
-        },
-        {
-          "method": "pane.send",
-          "params": {
-            "pane": 1,
-            "text": "\r"
-          }
-        },
-        {
-          "method": "pane.waitFor",
-          "params": {
-            "pane": 1,
-            "pattern": "^pane-gear-paste-{{run}}\\s*$",
-            "timeoutMs": 15000
-          }
         },
         {
           "method": "pane.menuItem",
@@ -439,7 +407,10 @@
           "params": {
             "pane": 1
           },
-          "expect": "\"muted\":true,\"ready\":true"
+          "expect": "\"muted\":true,\"ready\":true",
+          "platforms": [
+            "windows"
+          ]
         },
         {
           "method": "pane.menuItem",
@@ -447,20 +418,29 @@
             "pane": 1,
             "label": "Mute Window Audio"
           },
-          "expect": "\"menu\":false"
+          "expect": "\"menu\":false",
+          "platforms": [
+            "windows"
+          ]
         },
         {
           "method": "harness.wait",
           "params": {
             "ms": 1000
-          }
+          },
+          "platforms": [
+            "windows"
+          ]
         },
         {
           "method": "pane.menuMuted",
           "params": {
             "pane": 1
           },
-          "expect": "\"muted\":false,\"ready\":true"
+          "expect": "\"muted\":false,\"ready\":true",
+          "platforms": [
+            "windows"
+          ]
         },
         {
           "method": "pane.menuItem",
@@ -468,20 +448,29 @@
             "pane": 1,
             "label": "Mute Window Audio"
           },
-          "expect": "\"menu\":false"
+          "expect": "\"menu\":false",
+          "platforms": [
+            "windows"
+          ]
         },
         {
           "method": "harness.wait",
           "params": {
             "ms": 1000
-          }
+          },
+          "platforms": [
+            "windows"
+          ]
         },
         {
           "method": "pane.menuMuted",
           "params": {
             "pane": 1
           },
-          "expect": "\"muted\":true,\"ready\":true"
+          "expect": "\"muted\":true,\"ready\":true",
+          "platforms": [
+            "windows"
+          ]
         },
         {
           "method": "pane.menuItem",
@@ -568,6 +557,38 @@
           "params": {
             "selector": ".preset-name-box",
             "gone": true
+          }
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "Paste",
+            "text": "echo pane-gear-paste-{{run}}"
+          },
+          "expect": "\"menu\":false"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "echo pane-gear-paste-{{run}}",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "pane": 1,
+            "text": "\r"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "^pane-gear-paste-{{run}}\\s*$",
+            "timeoutMs": 15000
           }
         }
       ],
