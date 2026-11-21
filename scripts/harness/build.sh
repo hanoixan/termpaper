@@ -54,9 +54,7 @@ elif ! grep -q 'devharness-request' "$termpaper"; then
   exit 1
 fi
 
-# macOS: the harness as an app, so `open` starts it in the user's session (LaunchServices). No App Nap: an
-# --auto-only run opens in the background, where App Nap held its page's answers back and the run stopped
-# half-way (background-page, 2026-11-21: a step's result never came back, about 30 s in).
+# macOS: the harness as an app, so `open` starts it in the user's session (LaunchServices).
 if [ "$(uname -s)" = Darwin ]; then
   app="$target/harness/release/bundle/macos/Termpaper Harness.app"
   rm_app() { if [ -n "$app" ] && [ -d "$app/Contents" ]; then rm -r -- "$app"; fi; }
@@ -76,7 +74,6 @@ if [ "$(uname -s)" = Darwin ]; then
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSAppSleepDisabled</key><true/>
 </dict>
 </plist>
 PLIST
