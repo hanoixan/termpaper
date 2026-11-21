@@ -94,7 +94,7 @@ The focused pane shows a dotted border outline. Clicking or navigating to a pane
 
 ### Pane Bar
 
-Each pane has a bar along its top showing its title (the title its shell set, else its current folder, else the shell name) and an activity glyph that flashes when output arrives and fades over 30 seconds. At the bar's right end, after the time, a gear opens the pane's [Pane Settings](#pane-settings) in the middle of the pane; where the bar is too short for text, the gear shows at the pane's top right corner while the mouse is over the pane. Its height is set in Settings (**Pane bar height**, 1-48px); the text scales with the height and is hidden when it can't fit, leaving a plain 1px line at the smallest. **Show pane bar only on hover** overlays it on the top of the pane while the mouse is over it, so the terminal keeps its full height.
+Each pane has a bar along its top showing its title (the title its shell set, else its current folder, else the shell name) and an activity glyph that flashes when output arrives and fades over 30 seconds. At the bar's right end, after the time, a gear opens the pane's [Pane Settings](#pane-settings) in the middle of the pane, and closes them pressed again. A bar under 14px has no gear (it would be too small to hit): Pane Settings… is in the pane menu too. Its height is set in Settings (**Pane bar height**, 1-48px); the text scales with the height and is hidden when it can't fit, leaving a plain 1px line at the smallest. **Show pane bar only on hover** overlays it on the top of the pane while the mouse is over it, so the terminal keeps its full height.
 
 ### Mini Split
 
@@ -108,7 +108,7 @@ Press the gear at the right end of a pane's bar (or choose **Pane Settings…** 
 
 ## Pane Menu
 
-Shift+right-click anywhere in a terminal pane to open the pane menu at the pointer (the keyboard's menu key opens it in the middle of the pane). A plain right click belongs to the terminal: a program that reads the mouse (Claude Code, vim with `mouse=a`) gets it, and otherwise it does nothing. Shift+right click is never sent to the program.
+Shift+right-click anywhere in a terminal pane to open the pane menu at the pointer. **Alt+Shift+M**, or the keyboard's menu key, opens it in the middle of the pane with the keyboard in it: Up, Down, Home and End move along its items, Enter or Space chooses one, and Escape closes it. A plain right click belongs to the terminal: a program that reads the mouse (Claude Code, vim with `mouse=a`) gets it, and otherwise it does nothing. Shift+right click is never sent to the program, even if Shift is let go before the button; and a right click begun without Shift stays the program's, press and release, even if Shift is pressed before the button is let go. On macOS Ctrl+click is the right button, as elsewhere on the Mac: a program reading the mouse gets it as a right click, and Ctrl+Shift+click opens the pane menu.
 
 | Item | Action |
 |------|--------|
@@ -345,6 +345,7 @@ Hold two opposing arrow keys simultaneously with **Alt + Shift** to create a spl
 | Shortcut | Action |
 |----------|--------|
 | `Alt+Shift+Delete` | Remove the focused pane (closes the tab if it is the last pane) |
+| `Alt+Shift+M` (or the menu key) | Open the [pane menu](#pane-menu) of the focused pane, with the keyboard in it |
 
 ---
 

@@ -315,7 +315,8 @@ function paneMenu(): HTMLElement | null {
 const SGR_RIGHT = /\x1b\[<2;\d+;\d+([Mm])/g;
 
 /**
- * A right click in the middle of pane `leaf`'s screen (with Shift, `shift`), as the page hears one: its press,
+ * A right click in the middle of pane `leaf`'s screen (with Shift, `shift`; or Shift at the press alone,
+ * `shiftDown`, or at the release alone, `shiftUp`), as the page hears one: its press,
  * release and context menu event, at what is there, though no window gets the focus for it. What came of it:
  * what the terminal sent its program meanwhile (`sent`, and the right button's SGR reports in it, `reports`),
  * whether the pane menu showed (with Shift it must, at the pointer: `atPointer`, with its `items`), whether the engine's menu was kept off (`prevented`), and whether any text is
@@ -330,12 +331,15 @@ async function paneRightClick(leaf: ViewLeaf, params: Params) {
   const target = document.elementFromPoint(x, y) ?? screen;
   const sent: string[] = [];
   const listening = leaf.terminal.onData((d) => sent.push(d));
-  const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 2, shiftKey: params.shift === true };
+  // Shift at the press and at the release: `shiftDown` and `shiftUp`, each `shift` by default (Windows' order:
+  // the menu event after the release, with the release's Shift).
+  const shift = params.shift === true;
+  const at = (held: unknown) => ({ bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 2, shiftKey: typeof held === 'boolean' ? held : shift });
   let prevented = false;
   try {
-    target.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 2 }));
-    target.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
-    const menu = new MouseEvent('contextmenu', { ...init, buttons: 0 });
+    target.dispatchEvent(new MouseEvent('mousedown', { ...at(params.shiftDown), buttons: 2 }));
+    target.dispatchEvent(new MouseEvent('mouseup', { ...at(params.shiftUp), buttons: 0 }));
+    const menu = new MouseEvent('contextmenu', { ...at(params.shiftUp), buttons: 0 });
     target.dispatchEvent(menu);
     prevented = menu.defaultPrevented;
     await pause(typeof params.settleMs === 'number' ? params.settleMs : 200);

@@ -19,8 +19,15 @@ vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(async () => {}), listen: v
 vi.mock('../src/cell-metrics', () => ({ cellMetrics: () => null }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'w1', close: vi.fn() }) }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn(), getCurrentWebviewWindow: () => ({ label: 'w1' }) }));
-const config = vi.hoisted(() => ({ opened: 0 }));
-vi.mock('../src/pane-config', () => ({ openPaneConfig: async () => { config.opened++; } }));
+const config = vi.hoisted(() => ({ opened: 0, openIn: null as HTMLElement | null }));
+vi.mock('../src/pane-config', () => ({
+  openPaneConfig: async (leaf: { container: HTMLElement }) => { config.opened++; config.openIn = leaf.container; },
+  closePaneConfigIn: (container: HTMLElement) => {
+    if (config.openIn !== container) return false;
+    config.openIn = null;
+    return true;
+  },
+}));
 
 import { SplitViewTree } from '../src/split-view';
 import type { SplitViewCallbacks, ViewLeaf } from '../src/split-view';
@@ -66,10 +73,11 @@ describe('gearMetrics', () => {
   });
   it('fits a shorter bar with a pixel above and below, its icon 2 px inside', () => {
     expect(gearMetrics(18, true)).toEqual({ size: 15, icon: 13 });
-    expect(gearMetrics(10, true)).toEqual({ size: 7, icon: 5 });
+    expect(gearMetrics(14, true)).toEqual({ size: 11, icon: 9 });
   });
-  it('over a bare bar is the default bar\'s', () => {
-    expect(gearMetrics(4, false)).toEqual(gearMetrics(18, true));
+  it('is none on a bar too short to hit it in, nor on a bare bar', () => {
+    expect(gearMetrics(13, true)).toBeNull();
+    expect(gearMetrics(4, false)).toBeNull();
   });
 });
 
@@ -80,11 +88,14 @@ describe('the pane header\'s gear', () => {
     expect(header.gear.getAttribute('aria-label')).toBe('Pane settings');
     expect(header.gear.querySelector('svg')).not.toBeNull();
     applyPaneHeaderSettings(header, { ...getSettings(), paneHeaderHeight: 18 });
-    expect([header.gear.style.width, header.gear.style.height, header.gear.style.getPropertyValue('--tp-pane-gear-icon'), header.gear.style.top]).toEqual(['15px', '15px', '13px', '']);
-    // Bare: below the bar's line.
+    expect([header.gear.style.width, header.gear.style.height, header.gear.style.getPropertyValue('--tp-pane-gear-icon')]).toEqual(['15px', '15px', '13px']);
+    expect(header.gear.hidden).toBe(false);
+    // Not in the Tab order (Tab is the terminal's).
+    expect(header.gear.tabIndex).toBe(-1);
+    // Bare: no gear over the pane.
     applyPaneHeaderSettings(header, { ...getSettings(), paneHeaderHeight: 4 });
     expect(header.el.classList.contains('pane-header-bare')).toBe(true);
-    expect([header.gear.style.width, header.gear.style.top]).toEqual(['15px', '4px']);
+    expect(header.gear.hidden).toBe(true);
     releasePaneHeader(header);
   });
 });
@@ -129,14 +140,19 @@ describe('the pane menu', () => {
     return e;
   };
 
-  it('does not open at a plain right click in a pane, and leaves it to the terminal and the page', () => {
+  it('does not open at a plain right click in a pane; the menu event stops there, the engine’s menu off', () => {
     const reached = vi.fn();
-    document.addEventListener('contextmenu', reached, { once: true });
+    const xterm = vi.fn();
+    document.addEventListener('contextmenu', reached);
+    leaves[0].terminal.element!.addEventListener('contextmenu', xterm);
     const screen = leaves[0].container.querySelector('.xterm-screen') ?? leaves[0].container;
-    screen.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 20 }));
+    const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 20 });
+    screen.dispatchEvent(e);
     expect(shown()).toBe(false);
-    // Not stopped in the pane: the document's guard (context-menu.ts) keeps the engine's menu off.
-    expect(reached).toHaveBeenCalledTimes(1);
+    expect(e.defaultPrevented).toBe(true);
+    // Neither xterm (whose handler would put its text box under the pointer) nor the document hears it.
+    expect(xterm).not.toHaveBeenCalled();
+    expect(reached).not.toHaveBeenCalled();
     document.removeEventListener('contextmenu', reached);
   });
 
@@ -165,11 +181,57 @@ describe('the pane menu', () => {
     expect(heard).toEqual(['mousedown', 'mouseup', 'mousedown shift']);
   });
 
-  it("the pane's gear opens its Pane Settings, not the menu", () => {
+  it("the pane's gear opens its Pane Settings, not the menu, and pressed again closes them", () => {
     shiftRight(leaves[1]);
     leaves[1].header.gear.click();
     expect(config.opened).toBe(1);
+    expect(config.openIn).toBe(leaves[1].container);
     expect(shown()).toBe(false);
+    leaves[1].header.gear.click();
+    expect(config.opened).toBe(1);
+    expect(config.openIn).toBeNull();
+  });
+
+  it('Shift+Alt+M opens the menu with the keyboard in it: the arrows move, Enter chooses, Escape gives the keyboard back', async () => {
+    const leaf = leaves[0];
+    const textarea = leaf.container.querySelector('textarea')!;
+    textarea.focus();
+    const key = (k: string, o: KeyboardEventInit = {}) => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
+    key('M', { code: 'KeyM', altKey: true, shiftKey: true });
+    expect(shown()).toBe(true);
+    expect(menu()!.contains(document.activeElement)).toBe(true);
+    const focused = () => menu()!.querySelector('.split-menu-item-focused')?.textContent;
+    expect(focused()).toBe('Copy');
+    key('ArrowDown');
+    expect(focused()).toBe('Paste');
+    key('End');
+    expect(focused()).toBe('Save Window as Preset\u2026');
+    key('Home');
+    key('ArrowUp');
+    expect(focused()).toBe('Save Window as Preset\u2026');
+    key('Escape');
+    expect(shown()).toBe(false);
+    expect(document.activeElement).toBe(textarea);
+    key('M', { code: 'KeyM', altKey: true, shiftKey: true });
+    key('ArrowDown');
+    key('ArrowDown');
+    const selectAll = vi.spyOn(leaf.terminal, 'selectAll');
+    key('Enter');
+    expect(selectAll).toHaveBeenCalledTimes(1);
+    expect(shown()).toBe(false);
+    expect(document.activeElement).toBe(textarea);
+  });
+
+  it('a Shift+right click on Pane Settings\' field keeps the field\'s own menu', () => {
+    const field = document.createElement('input');
+    const panel = document.createElement('div');
+    panel.className = 'pane-config';
+    panel.appendChild(field);
+    leaves[0].container.appendChild(panel);
+    const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, shiftKey: true });
+    field.dispatchEvent(e);
+    expect(shown()).toBe(false);
+    panel.remove();
   });
 
   it('opens at the menu key, as before: the context menu event that follows it in the pane', () => {
@@ -209,12 +271,16 @@ describe('the pane menu', () => {
   });
 
   it('a press on the gear takes no keyboard and does not reach the pane', () => {
+    const textarea = leaves[0].container.querySelector('textarea')!;
+    textarea.focus();
     const reached = vi.fn();
     leaves[0].container.addEventListener('mousedown', reached);
     const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
     leaves[0].header.gear.dispatchEvent(e);
     expect(e.defaultPrevented).toBe(true);
     expect(reached).not.toHaveBeenCalled();
+    leaves[0].header.gear.click();
+    expect(document.activeElement).toBe(textarea);
   });
 
   it("offers at a Shift+right click every item the right click's menu did, and each does its work", async () => {

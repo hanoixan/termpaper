@@ -204,13 +204,13 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
       await until(() => handle('left'), 'the left edge handle', 3000, 20);
       let reached = 0;
       const count = (e: Event) => { if (e.target instanceof Node && leaf.container.contains(e.target)) reached++; };
-      window.addEventListener('contextmenu', count);
+      window.addEventListener('contextmenu', count, true);
       try {
         await w.input.click(at, { button: 'right' });
         await until(() => reached > 0 || null, 'the right click on the handle to reach the pane', 3000, 20);
         await sleep(SETTLE.menu);
       } finally {
-        window.removeEventListener('contextmenu', count);
+        window.removeEventListener('contextmenu', count, true);
       }
       const menu = document.querySelector<HTMLElement>('.split-context-menu:not(.termpaper-field-menu)');
       c.ok(!menu || menu.style.display === 'none', 'a right click on the handle opened the pane menu');

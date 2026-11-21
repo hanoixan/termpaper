@@ -64,18 +64,5 @@
 }
 .pane-header-gear svg { width: var(--tp-pane-gear-icon, 13px); height: var(--tp-pane-gear-icon, 13px); }
 .pane-header-gear:hover { background: var(--tp-surface0); color: var(--tp-text); }
-/* A bare bar (too short for text) is a line: the gear hangs below it at the pane's top right, over the
-   terminal, while the pane is hovered. The line clips nothing of it (it is the pane's, not the line's). */
-.pane-header-bare > .pane-header-gear {
-  display: flex;
-  position: absolute;
-  right: 3px;
-  margin: 0;
-  z-index: 40;
-  background: var(--tp-mantle);
-  opacity: 0;
-  transition: opacity 0.15s, background 0.1s, color 0.1s;
-}
-.pane-header-bare > .pane-header-gear:hover { background: var(--tp-surface0); }
-.split-view-leaf:hover > .pane-header-bare > .pane-header-gear { opacity: 1; }
-.pane-header-bare.pane-header-hover { overflow: visible; }
+.pane-header-gear[hidden] { display: none; }
+.pane-header-gear:focus { outline: none; }

@@ -39,17 +39,20 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   void other;
 
   // Every right click in the app's document: was the engine's menu prevented, and which Termpaper menu shows?
-  const prevented: boolean[] = [];
-  const record = (e: Event) => prevented.push(e.defaultPrevented);
-  window.addEventListener('contextmenu', record);
+  // In capture, ahead of the pane (which stops its own): whether each was prevented is read once it is done.
+  const menus: Event[] = [];
+  /** Whether each right click's engine menu was kept off, read once it is done. */
+  const prevented = () => menus.map((e) => e.defaultPrevented);
+  const record = (e: Event) => menus.push(e);
+  window.addEventListener('contextmenu', record, true);
   const rightClick = async (where: string, target: Element | { x: number; y: number }, expect: 'none' | 'pane' | 'field', shift = false) => {
-    prevented.length = 0;
+    menus.length = 0;
     await w.input.click(target instanceof Element ? target : target, { button: 'right', modifiers: shift ? 8 : 0 });
     await sleep(SETTLE.menu);
     const pane = visible('.split-context-menu:not(.termpaper-field-menu)');
     const field = visible('.termpaper-field-menu');
     const shown = pane ? 'pane' : field ? 'field' : 'none';
-    c.ok(prevented.every(Boolean), `${where}: the engine's menu was not prevented`);
+    c.ok(prevented().every(Boolean), `${where}: the engine's menu was not prevented`);
     c.ok(shown === expect, `${where}: showed ${shown}'s menu, not ${expect}`);
     await w.input.key('Escape');
     document.body.click();
@@ -108,7 +111,7 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     c.ok(heard.length > 0 && heard.every(Boolean), `a page left the engine's menu on (${JSON.stringify(heard)})`);
     for (const p of [0, 1]) { await w.focus(p); await w.input.key('Ctrl+C'); }
   } finally {
-    window.removeEventListener('contextmenu', record);
+    window.removeEventListener('contextmenu', record, true);
   }
 
   // Keys: the engine's shortcuts reach a pane's program as terminal keys, and do nothing browser-like.

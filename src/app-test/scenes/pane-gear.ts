@@ -6,6 +6,7 @@
  * - A program reading the mouse (button reports, SGR: harness/checks/assets/mouse_reader.py, as Claude
  *   Code turns them on) reads exactly one press and one release of the right button, and no menu shows.
  * - Shift+right click there opens the pane menu at the pointer, and the program reads nothing of it.
+ * - Shift pressed between the press and the release changes nothing: the program reads both, no menu.
  * - At a shell prompt a right click sends nothing, selects nothing and shows no menu.
  * - In none of these does the engine's menu show (no browser surface).
  * - The menu key still opens the pane menu, centred in the pane, as it did before.
@@ -19,6 +20,7 @@
  */
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
+import { cdp } from '../../harness/input';
 import { Checks, Ctx, examples, SETTLE, sleep, split } from '../app';
 import { nth } from '../../bounds';
 import { getWindowAudio } from '../../audio/window-audio';
@@ -53,9 +55,12 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
   };
   const sent: string[] = [];
   const listening = leaf.terminal.onData((d) => sent.push(d));
-  const prevented: boolean[] = [];
-  const record = (e: Event) => prevented.push(e.defaultPrevented);
-  window.addEventListener('contextmenu', record);
+  // In capture, ahead of the pane (which stops its own): whether each was prevented is read once it is done.
+  const menus: Event[] = [];
+  /** Whether each right click's engine menu was kept off, read once it is done. */
+  const prevented = () => menus.map((e) => e.defaultPrevented);
+  const record = (e: Event) => menus.push(e);
+  window.addEventListener('contextmenu', record, true);
   /** The program's reports read after the first `from` it printed. */
   const reads = async (from: number) => [...(await w.text(0)).matchAll(READ)].map((m) => `${m[1]} ${m[2]}`).slice(from);
   const rightReports = () => [...sent.join('').matchAll(SGR_RIGHT)].map((m) => (m[1] === 'M' ? 'press' : 'release'));
@@ -66,7 +71,7 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
       await w.waitForBuffer(0, /^mouse-reader ready$/m, 20000);
       const from = (await reads(0)).length;
       sent.length = 0;
-      prevented.length = 0;
+      menus.length = 0;
       await w.input.click(middle(), { button: 'right' });
       await until(async () => (await reads(from)).includes('release 2') || null, 'the program to read the right button\'s release', 5000, 20)
         .catch(async (e: unknown) => {
@@ -81,7 +86,7 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
       c.ok(read.length === 2 && read[0] === 'press 2' && read[1] === 'release 2', `the program read ${JSON.stringify(read)}, not one press and one release of button 2`);
       c.ok(xterm.length === 2 && xterm[0] === 'press' && xterm[1] === 'release', `xterm sent ${JSON.stringify(xterm)}`);
       c.ok(!paneMenuShown(), 'the pane menu showed at a right click over a program reading the mouse');
-      c.ok(prevented.length === 1 && prevented.every(Boolean), `the engine's menu was not kept off (${JSON.stringify(prevented)})`);
+      c.ok(menus.length === 1 && prevented().every(Boolean), `the engine's menu was not kept off (${JSON.stringify(prevented())})`);
     });
     await c.step('Shift+right click over it opens the pane menu at the pointer, and reports nothing', async () => {
       const from = (await reads(0)).length;
@@ -97,15 +102,26 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
       await w.input.key('Escape');
       await until(() => !paneMenuShown() || null, 'the menu to close at Escape', 3000, 20);
     });
-    await c.step('the program read one press and one release in all', async () => {
+    await c.step("Shift pressed between the press and the release: the click stays the program's, and no menu", async () => {
+      const from = (await reads(0)).length;
+      const p = middle();
+      await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'right', buttons: 2, clickCount: 1, modifiers: 0 });
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'right', buttons: 0, clickCount: 1, modifiers: 8 });
+      await until(async () => (await reads(from)).includes('release 2') || null, 'the program to read the release', 5000, 20);
+      await sleep(SETTLE.menu);
+      const read = await reads(from);
+      c.ok(read.length === 2 && read[0] === 'press 2' && read[1] === 'release 2', `the program read ${JSON.stringify(read)}`);
+      c.ok(!paneMenuShown(), 'the pane menu showed at a right click whose release had Shift');
+    });
+    await c.step('the program read two presses and two releases in all', async () => {
       await w.input.key('q');
-      await w.waitForBuffer(0, /^mouse-reader done: right presses 1, right releases 1, other reports 0$/m, 10000);
+      await w.waitForBuffer(0, /^mouse-reader done: right presses 2, right releases 2, other reports 0$/m, 10000);
     });
     await w.input.key('Ctrl+C');
     await w.prompt(0);
     await c.step('at a shell prompt a right click sends nothing and shows no menu', async () => {
       sent.length = 0;
-      prevented.length = 0;
+      menus.length = 0;
       leaf.terminal.clearSelection();
       const before = await w.text(0);
       await w.input.click(middle(), { button: 'right' });
@@ -114,7 +130,7 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
       c.ok(!paneMenuShown(), 'the pane menu showed at a right click at the prompt');
       c.ok(!leaf.terminal.hasSelection(), 'a right click at the prompt selected text');
       c.ok((await w.text(0)) === before, 'a right click at the prompt changed the pane');
-      c.ok(prevented.length === 1 && prevented.every(Boolean), `the engine's menu was not kept off (${JSON.stringify(prevented)})`);
+      c.ok(menus.length === 1 && prevented().every(Boolean), `the engine's menu was not kept off (${JSON.stringify(prevented())})`);
     });
     await c.step('the menu key opens the pane menu, centred in the pane, and sends nothing', async () => {
       sent.length = 0;
@@ -128,7 +144,7 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
     });
   } finally {
     listening.dispose();
-    window.removeEventListener('contextmenu', record);
+    window.removeEventListener('contextmenu', record, true);
     document.body.click();
   }
   return c.result();

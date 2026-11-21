@@ -134,7 +134,7 @@ export async function settingsPanel(ctx: Ctx): Promise<SceneResult> {
         await input.click(sliderOf('Font size'), { count: 2 });
         let reached = 0;
         const count = (e: Event) => { if (e.target instanceof Node && leaf.container.contains(e.target)) reached++; };
-        window.addEventListener('contextmenu', count);
+        window.addEventListener('contextmenu', count, true);
         try {
           await input.click(inPane, { button });
           await until(() => !panelOpen(), `the panel closed by a ${button} press on the pane`, 3000, 50);
@@ -146,7 +146,7 @@ export async function settingsPanel(ctx: Ctx): Promise<SceneResult> {
             c.ok(!menu || menu.style.display === 'none', 'a right click on the pane opened the pane menu');
           }
         } finally {
-          window.removeEventListener('contextmenu', count);
+          window.removeEventListener('contextmenu', count, true);
         }
       }
     });

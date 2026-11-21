@@ -1,10 +1,13 @@
 /**
- * The pane menu (Shift+right click in a pane, or the menu key): one element
- * for the window, filled with the items of the pane, shown at the click (the
- * menu key's centred in the pane) and kept inside the window. A click, another
- * right click or Escape anywhere hides it; the document is listened to only
- * while it shows. A plain right click in a pane never opens it: that is the
- * terminal's (its program's, when it reads the mouse).
+ * The pane menu (Shift+right click in a pane, the menu key, or Shift+Alt+M):
+ * one element for the window, filled with the items of the pane, shown at the
+ * click (a key's centred in the pane) and kept inside the window. A click,
+ * another right click or Escape anywhere hides it; the document is listened to
+ * only while it shows. A plain right click in a pane never opens it: that is
+ * the terminal's (its program's, when it reads the mouse). Opened from the
+ * keyboard, it takes the keyboard: Up, Down, Home and End move along its
+ * items, Enter or Space chooses one, Escape closes it, and what had the
+ * keyboard gets it back.
  */
 
 /** The menu keeps this far inside the window. */
@@ -13,6 +16,10 @@ const MENU_MARGIN_PX = 4;
 let menuEl: HTMLElement | null = null;
 /** While the menu shows: what hides it. */
 let dismissal: AbortController | null = null;
+/** While the menu has the keyboard: what had it before, which gets it back. */
+let returnTo: HTMLElement | null = null;
+/** The item the keyboard is on. */
+const FOCUSED = 'split-menu-item-focused';
 
 function menuElement(): HTMLElement {
   if (menuEl) return menuEl;
@@ -23,9 +30,40 @@ function menuElement(): HTMLElement {
 }
 
 export function hidePaneMenu(): void {
+  const hadKeyboard = !!menuEl && menuEl.contains(document.activeElement);
   if (menuEl) menuEl.style.display = 'none';
   dismissal?.abort();
   dismissal = null;
+  const back = returnTo;
+  returnTo = null;
+  if (hadKeyboard) back?.focus();
+}
+
+/** The items the keyboard moves along: the ones that can be chosen. */
+function choosable(menu: HTMLElement): HTMLElement[] {
+  return [...menu.querySelectorAll<HTMLElement>('.split-menu-item')].filter((i) => i.getAttribute('aria-disabled') !== 'true');
+}
+
+/** A key while the menu has the keyboard: whether it was the menu's. */
+function menuKey(menu: HTMLElement, e: KeyboardEvent): boolean {
+  const items = choosable(menu);
+  const at = items.findIndex((i) => i.classList.contains(FOCUSED));
+  const go = (i: number) => {
+    items.forEach((item, j) => item.classList.toggle(FOCUSED, j === i));
+    items[i]?.scrollIntoView?.({ block: 'nearest' });
+  };
+  switch (e.key) {
+    case 'ArrowDown': go((at + 1) % items.length); return true;
+    case 'ArrowUp': go((at - 1 + items.length) % items.length); return true;
+    case 'Home': go(0); return true;
+    case 'End': go(items.length - 1); return true;
+    case 'Enter':
+    case ' ':
+      items[at]?.click();
+      return true;
+    case 'Tab': return true;
+    default: return false;
+  }
 }
 
 function hideOnInput(): void {
@@ -37,10 +75,16 @@ function hideOnInput(): void {
   // In capture, before the terminal, which takes Escape for its program (xterm stops it there): the Escape
   // that closes the menu is the menu's, and goes no further.
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    e.stopPropagation();
-    hidePaneMenu();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      hidePaneMenu();
+      return;
+    }
+    if (menuEl && menuEl.contains(document.activeElement) && menuKey(menuEl, e)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
   }, { signal, capture: true });
 }
 
@@ -70,8 +114,11 @@ export function placeMenu(place: MenuPlace, size: Size, view: Size): { x: number
   return { x: Math.round(within(x, size.width, view.width)), y: Math.round(within(y, size.height, view.height)) };
 }
 
-/** Shows the menu, with the items `fill` adds, at `place`, kept inside the window. Its top left. */
-export function showPaneMenu(place: MenuPlace, fill: (menu: PaneMenu) => void): { x: number; y: number } {
+/**
+ * Shows the menu, with the items `fill` adds, at `place`, kept inside the window; with the keyboard in it,
+ * on its first item, when `keyboard` (opened by a key). Its top left.
+ */
+export function showPaneMenu(place: MenuPlace, fill: (menu: PaneMenu) => void, keyboard = false): { x: number; y: number } {
   hidePaneMenu();
   const menu = menuElement();
   menu.innerHTML = '';
@@ -80,6 +127,7 @@ export function showPaneMenu(place: MenuPlace, fill: (menu: PaneMenu) => void): 
     item: (label, action) => {
       const item = document.createElement('div');
       item.className = 'split-menu-item';
+      item.setAttribute('role', 'menuitem');
       item.textContent = label;
       item.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -105,6 +153,13 @@ export function showPaneMenu(place: MenuPlace, fill: (menu: PaneMenu) => void): 
   menu.style.left = `${at.x}px`;
   menu.style.top = `${at.y}px`;
   menu.style.visibility = '';
+  menu.setAttribute('role', 'menu');
   hideOnInput();
+  if (keyboard) {
+    returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    menu.tabIndex = -1;
+    choosable(menu)[0]?.classList.add(FOCUSED);
+    menu.focus();
+  }
   return at;
 }

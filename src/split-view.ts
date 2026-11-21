@@ -24,7 +24,9 @@ import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
 import type { PaneHeader } from './pane-header';
-import { openPaneConfig } from './pane-config';
+import { closePaneConfigIn, openPaneConfig } from './pane-config';
+import { wirePaneRightClick } from './pane-right-click';
+import { frameNow } from './frame';
 import { MiniSplit, miniSplitPageKey } from './mini-split';
 import { PaneScrollBar, scrollBarLook } from './scroll-bar';
 import { appendAudioSection } from './audio/menu';
@@ -65,8 +67,8 @@ const MIN_PANE_SHARE = 0.05;
 const SIZE_EPSILON = 1e-9;
 /** A pane's initial command is typed once its shell's output has been quiet this long. */
 const INITIAL_COMMAND_QUIET_MS = 300;
-/** How long after the menu key (its press or its release) a context menu event is the key's. */
-const MENU_KEY_MS = 1000;
+/** Whether Ctrl+click is the right button: macOS, as its frame says, else as the engine says. */
+const macClicks = (): boolean => frameNow().platform === 'macos' || (!frameNow().platform && /Mac/.test(navigator.platform));
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -606,39 +608,23 @@ export class SplitViewTree {
 
     wireZoom(leaf);
 
-    // The pane menu: Shift+right click, at the pointer, whether or not the program reads the mouse (Shift goes
-    // past mouse reporting, as xterm has it); and the keyboard's menu key, centred in the pane. A plain right
-    // click is the terminal's: xterm reports it to a program that reads the mouse, and otherwise it does
-    // nothing (the engine's menu is kept off by context-menu.ts).
-    // A Shift+right press and release never reach the program: on macOS xterm reports them (Shift does not
-    // force a selection there), so they stop here, before xterm (and the canvas pages' router) hear them.
-    const shiftRight = (e: MouseEvent) => {
-      if (e.button === 2 && e.shiftKey) e.stopPropagation();
-    };
-    for (const type of ['mousedown', 'mouseup', 'auxclick'] as const) container.addEventListener(type, shiftRight, true);
-    // The menu key: the engine makes it a context menu event at the element with the keyboard, told from a
-    // right click's by the key just before.
-    let menuKeyAt = -Infinity;
-    container.addEventListener('keydown', (e) => { if (e.key === 'ContextMenu') menuKeyAt = performance.now(); }, true);
-    container.addEventListener('keyup', (e) => { if (e.key === 'ContextMenu') menuKeyAt = performance.now(); }, true);
-    container.addEventListener('contextmenu', (e) => {
-      const key = performance.now() - menuKeyAt <= MENU_KEY_MS;
-      if (!key && !e.shiftKey) return;
-      menuKeyAt = -Infinity;
-      e.preventDefault();
-      // Not to the document, where a context menu event hides the pane menu.
-      e.stopPropagation();
-      this.showPaneMenuOf(leaf, e.shiftKey && !key ? { at: { x: e.clientX, y: e.clientY } } : { centreIn: container.getBoundingClientRect() });
+    // Right clicks and the menu key (pane-right-click.ts): a plain right click is the terminal's; Shift+right
+    // click opens the pane menu at the pointer (on macOS Ctrl+click is the right button), and the menu key
+    // centred in the pane, with the keyboard in it.
+    wirePaneRightClick(container, {
+      openMenu: (at) => this.showPaneMenuOf(leaf, at ? { at } : { centreIn: container.getBoundingClientRect() }, !at),
+      mac: macClicks,
+      signal: listening.signal,
     });
-    // The pane's gear opens its Pane Settings, centred in the pane. Its press takes no keyboard, as the title
-    // bar's gear's does not: the settings take it as they open, and give it back as they close.
+    // The pane's gear opens its Pane Settings, centred in the pane, or closes them. Its press takes no keyboard,
+    // as the title bar's gear's does not: the settings take it as they open, and give it back as they close.
     header.gear.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
     });
     header.gear.addEventListener('click', () => {
       hidePaneMenu();
-      this.openPaneSettings(leaf);
+      if (!closePaneConfigIn(container)) this.openPaneSettings(leaf);
     });
 
     wireRectSelection(container, terminal, selectionCursor, listening.signal);
@@ -1116,6 +1102,13 @@ export class SplitViewTree {
 
     if (!event.altKey) return false;
 
+    // Shift+Alt+M: the pane menu, centred in the pane, with the keyboard in it (every platform: the Mac has no
+    // menu key). By its code: on macOS Option+Shift+M types a letter of its own.
+    if (event.type === 'keydown' && event.shiftKey && !event.ctrlKey && !event.metaKey && event.code === 'KeyM') {
+      this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
+      return true;
+    }
+
     // Alt+F11: suppress xterm processing, let it bubble to document for fullscreen toggle
     if (event.key === 'F11') return true;
 
@@ -1291,8 +1284,11 @@ export class SplitViewTree {
       .catch(warnWith('split', 'Could not open the pane settings:'));
   }
 
-  /** The pane menu of `leaf`, at `place`: a Shift+right click's point, or centred in the pane (the menu key). */
-  private showPaneMenuOf(leaf: ViewLeaf, place: MenuPlace): void {
+  /**
+   * The pane menu of `leaf`, at `place`: a Shift+right click's point, or centred in the pane (a key); with the
+   * keyboard in it when a key opened it.
+   */
+  private showPaneMenuOf(leaf: ViewLeaf, place: MenuPlace, keyboard = false): void {
     // Where the menu showed: the name box of a template or a preset saved from it asks there (read once an
     // item is chosen, after the menu has been placed).
     const at = showPaneMenu(place, (menu) => {
@@ -1337,7 +1333,7 @@ export class SplitViewTree {
         const save = this.onSavePreset;
         menu.item('Save Window as Preset\u2026', () => save(at.x, at.y));
       }
-    });
+    }, keyboard);
   }
 
   /** Dragging `divider` resizes the two children of `node` beside it, wherever it is in `node` by then. */
