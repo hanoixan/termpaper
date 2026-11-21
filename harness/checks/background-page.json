@@ -459,6 +459,20 @@
         {
           "method": "settings.set",
           "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": true
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
             "key": "backgroundPageUrl",
             "value": "file:///{{checks}}/assets/background_page.html?tag=local-on"
           },
@@ -481,8 +495,8 @@
         {
           "method": "settings.set",
           "params": {
-            "key": "backgroundPageNetwork",
-            "value": true
+            "key": "backgroundType",
+            "value": "webpage"
           }
         },
         {
