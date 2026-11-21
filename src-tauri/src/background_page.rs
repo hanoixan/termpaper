@@ -538,14 +538,14 @@ fn no_hints(html: &[u8]) -> Vec<u8> {
 }
 
 /// `html` with every tag of FRAME_TAGS renamed (`<no-iframe>`): an unknown element, no window of its own.
-/// Only tags of the markup are: not text in a comment, a script, a style or a textarea, nor an attribute's
-/// value (a script's string `'<iframe'` stays as the page wrote it; its document.write is the runtime's).
+/// Only tags of the markup are: not text in a comment, nor a raw-text element's (a script's, a style's, a
+/// textarea's and the rest), nor an attribute's value. It reads the markup as the HTML parser does
+/// (`skip_comment`, `tag_end`, `script_end`), so where they part a frame could be missed; the page's policy
+/// still refuses what such a frame would reach for (see NO_HINTS).
 fn no_frames(html: &[u8]) -> Vec<u8> {
     let lower = html.to_ascii_lowercase();
     let mut out = Vec::with_capacity(html.len() + 32);
     let mut i = 0;
-    let copy_to =
-        |out: &mut Vec<u8>, from: usize, to: usize| out.extend_from_slice(&html[from..to]);
     while i < html.len() {
         if html[i] != b'<' {
             out.push(html[i]);
@@ -553,55 +553,202 @@ fn no_frames(html: &[u8]) -> Vec<u8> {
             continue;
         }
         if lower[i..].starts_with(b"<!--") {
-            let end = find(&lower[i + 4..], b"-->").map_or(html.len(), |e| i + 4 + e + 3);
-            copy_to(&mut out, i, end);
+            let end = skip_comment(&lower, i);
+            out.extend_from_slice(&html[i..end]);
+            i = end;
+            continue;
+        }
+        // A markup declaration (the doctype, CDATA) or a processing instruction: to its first `>`.
+        if matches!(lower.get(i + 1), Some(b'!' | b'?')) {
+            let end = find(&lower[i..], b">").map_or(html.len(), |e| i + e + 1);
+            out.extend_from_slice(&html[i..end]);
             i = end;
             continue;
         }
         let slash = usize::from(lower.get(i + 1) == Some(&b'/'));
         let name_at = i + 1 + slash;
-        let name_len = lower[name_at..]
-            .iter()
-            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'-')
-            .count();
-        if name_len == 0 || !lower[name_at].is_ascii_alphabetic() {
+        if !lower.get(name_at).is_some_and(u8::is_ascii_alphabetic) {
             out.push(html[i]);
             i += 1;
             continue;
         }
+        let name_len = lower[name_at..]
+            .iter()
+            .take_while(|b| !b.is_ascii_whitespace() && **b != b'/' && **b != b'>')
+            .count();
         let name = &lower[name_at..name_at + name_len];
         out.extend_from_slice(&html[i..name_at]);
         if FRAME_TAGS.iter().any(|t| t.as_bytes() == name) {
             out.extend_from_slice(b"no-");
         }
-        // The rest of the tag, its attributes' quoted values whole.
-        let mut k = name_at;
-        let mut quote = 0u8;
-        while k < html.len() {
-            let b = html[k];
-            if quote != 0 {
-                if b == quote {
-                    quote = 0;
-                }
-            } else if b == b'"' || b == b'\'' {
-                quote = b;
-            } else if b == b'>' {
-                k += 1;
-                break;
-            }
-            k += 1;
+        let end = tag_end(&lower, name_at + name_len);
+        out.extend_from_slice(&html[name_at..end]);
+        i = end;
+        if slash == 1 {
+            continue;
         }
-        copy_to(&mut out, name_at, k);
-        i = k;
-        // Raw text: a script's, a style's, a textarea's or a title's, to its end tag, as it is.
-        if slash == 0 && [&b"script"[..], b"style", b"textarea", b"title"].contains(&name) {
-            let close = [b"</".as_slice(), name].concat();
-            let end = find(&lower[i..], &close).map_or(html.len(), |e| i + e);
-            copy_to(&mut out, i, end);
-            i = end;
+        // Raw text, to its end tag, as it is: a script's (with its escapes), a style's, a textarea's ...
+        let raw_end = if name == b"script" {
+            Some(script_end(&lower, i))
+        } else if name == b"plaintext" {
+            Some(html.len())
+        } else if RAW_TEXT.contains(&name) {
+            Some(end_tag(&lower, i, name).unwrap_or(html.len()))
+        } else {
+            None
+        };
+        if let Some(raw_end) = raw_end {
+            out.extend_from_slice(&html[i..raw_end]);
+            i = raw_end;
         }
     }
     out
+}
+
+/// The elements whose content the HTML parser takes as text to their end tag (`script` aside: `script_end`).
+/// Not `iframe`'s: renamed, its content is markup, and a frame in it is renamed too.
+const RAW_TEXT: [&[u8]; 7] = [
+    b"style",
+    b"textarea",
+    b"title",
+    b"xmp",
+    b"noembed",
+    b"noframes",
+    b"noscript",
+];
+
+/// Where a comment beginning at `at` (`<!--`) ends, as the parser ends it: `<!-->` and `<!--->` are whole
+/// comments; else at the first `-->` or `--!>`; unclosed, at the end.
+fn skip_comment(lower: &[u8], at: usize) -> usize {
+    let body = at + 4;
+    if lower[body..].starts_with(b">") {
+        return body + 1;
+    }
+    if lower[body..].starts_with(b"->") {
+        return body + 2;
+    }
+    let close = find(&lower[body..], b"-->").map(|e| body + e + 3);
+    let bang = find(&lower[body..], b"--!>").map(|e| body + e + 4);
+    match (close, bang) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => lower.len(),
+    }
+}
+
+/// Where a tag whose attributes begin at `at` ends, past its `>`: a quote opens a value only right after
+/// `=` (and white space), as the parser reads attributes; a quote anywhere else is part of a name or an
+/// unquoted value.
+fn tag_end(lower: &[u8], at: usize) -> usize {
+    let mut k = at;
+    let mut after_equals = false;
+    while k < lower.len() {
+        let b = lower[k];
+        if b == b'>' {
+            return k + 1;
+        }
+        if b == b'=' {
+            after_equals = true;
+            k += 1;
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            k += 1;
+            continue;
+        }
+        if after_equals && (b == b'"' || b == b'\'') {
+            k = find(&lower[k + 1..], &[b]).map_or(lower.len(), |e| k + 1 + e + 1);
+        } else if after_equals {
+            // An unquoted value: to white space or `>`.
+            while k < lower.len() && !lower[k].is_ascii_whitespace() && lower[k] != b'>' {
+                k += 1;
+            }
+        } else {
+            k += 1;
+            continue;
+        }
+        after_equals = false;
+    }
+    lower.len()
+}
+
+/// Where `</name` (followed by white space, `/` or `>`) begins at or after `at`.
+fn end_tag(lower: &[u8], at: usize, name: &[u8]) -> Option<usize> {
+    let mut from = at;
+    loop {
+        let found = from + find(&lower[from..], b"</")?;
+        let after = found + 2 + name.len();
+        if lower[found + 2..].starts_with(name)
+            && lower
+                .get(after)
+                .is_none_or(|b| b.is_ascii_whitespace() || *b == b'/' || *b == b'>')
+        {
+            return Some(found);
+        }
+        from = found + 2;
+    }
+}
+
+/// Where a script's text that begins at `at` ends (its `</script`), as the parser's script data states read
+/// it: `<!--` escapes it, and in there `<script` double-escapes it, where a `</script` does not end it.
+fn script_end(lower: &[u8], at: usize) -> usize {
+    let tag_follows = |k: usize| {
+        lower
+            .get(k)
+            .is_none_or(|b| b.is_ascii_whitespace() || *b == b'/' || *b == b'>')
+    };
+    #[derive(PartialEq)]
+    enum State {
+        Data,
+        Escaped,
+        DoubleEscaped,
+    }
+    let mut state = State::Data;
+    let mut k = at;
+    while k < lower.len() {
+        let rest = &lower[k..];
+        match state {
+            State::Data => {
+                if rest.starts_with(b"</script") && tag_follows(k + 8) {
+                    return k;
+                }
+                if rest.starts_with(b"<!--") {
+                    state = State::Escaped;
+                    k += 4;
+                    continue;
+                }
+            }
+            State::Escaped => {
+                if rest.starts_with(b"-->") {
+                    state = State::Data;
+                    k += 3;
+                    continue;
+                }
+                if rest.starts_with(b"</script") && tag_follows(k + 8) {
+                    return k;
+                }
+                if rest.starts_with(b"<script") && tag_follows(k + 7) {
+                    state = State::DoubleEscaped;
+                    k += 7;
+                    continue;
+                }
+            }
+            State::DoubleEscaped => {
+                if rest.starts_with(b"-->") {
+                    state = State::Data;
+                    k += 3;
+                    continue;
+                }
+                if rest.starts_with(b"</script") && tag_follows(k + 8) {
+                    state = State::Escaped;
+                    k += 8;
+                    continue;
+                }
+            }
+        }
+        k += 1;
+    }
+    lower.len()
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -1123,6 +1270,9 @@ fn client(local: bool) -> Result<reqwest::Client, String> {
         .user_agent("Termpaper")
         .timeout(FETCH_TIMEOUT)
         .dns_resolver(std::sync::Arc::new(Lookup { local }))
+        // Straight to the page's address, never through a proxy: a proxy would make the connection, to an
+        // address `Lookup` never saw.
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
             if attempt.previous().len() >= 10 {
                 attempt.error("too many redirects")
@@ -1643,6 +1793,59 @@ mod tests {
         assert!(
             rtc_off_script().contains("__termpaperNoHints")
                 && rtc_off_script().contains("createElementNS")
+        );
+    }
+
+    #[test]
+    fn frames_are_found_where_the_html_parser_finds_them() {
+        let renamed = |html: &str| String::from_utf8(no_frames(html.as_bytes())).unwrap();
+        // `<!-->` and `<!--->` are whole comments: the frame after them is markup.
+        assert_eq!(renamed("<!--><iframe>"), "<!--><no-iframe>");
+        assert_eq!(renamed("<!---><iframe>"), "<!---><no-iframe>");
+        assert_eq!(renamed("<!-- x --!><iframe>"), "<!-- x --!><no-iframe>");
+        assert_eq!(renamed("<!-- <iframe> -->"), "<!-- <iframe> -->");
+        // A quote opens a value only after `=`: elsewhere it is part of a name or an unquoted value.
+        assert_eq!(renamed("<p a\"b><iframe>"), "<p a\"b><no-iframe>");
+        assert_eq!(renamed("<p a=b\"c><iframe>"), "<p a=b\"c><no-iframe>");
+        assert_eq!(
+            renamed("<p a = '<iframe>'><iframe>"),
+            "<p a = '<iframe>'><no-iframe>"
+        );
+        assert_eq!(renamed("<p a=\"x>\"><iframe>"), "<p a=\"x>\"><no-iframe>");
+        // Raw text: as it is, to its end tag (and not a longer name's).
+        assert_eq!(
+            renamed("<textarea><iframe></textarea><iframe>"),
+            "<textarea><iframe></textarea><no-iframe>"
+        );
+        assert_eq!(
+            renamed("<style><iframe></styles></style><iframe>"),
+            "<style><iframe></styles></style><no-iframe>"
+        );
+        assert_eq!(
+            renamed("<noscript><iframe></noscript><embed>"),
+            "<noscript><iframe></noscript><no-embed>"
+        );
+        assert_eq!(renamed("<plaintext><iframe>"), "<plaintext><iframe>");
+        // A script's escapes: `<!--<script>` hides a `</script>`, which then does not end it.
+        assert_eq!(
+            renamed("<script><!--<script></script><iframe>--></script><iframe>"),
+            "<script><!--<script></script><iframe>--></script><no-iframe>"
+        );
+        assert_eq!(
+            renamed("<script>'</scripts>'</script><iframe>"),
+            "<script>'</scripts>'</script><no-iframe>"
+        );
+        // A frame in a frame: both renamed (the outer one's content is markup once it is no frame).
+        assert_eq!(
+            renamed("<iframe><iframe src=a></iframe>"),
+            "<no-iframe><no-iframe src=a></no-iframe>"
+        );
+        // A frame's end tag, and one written in capitals with a slash.
+        assert_eq!(renamed("<IFRAME/></Iframe >"), "<no-IFRAME/></no-Iframe >");
+        // A declaration or an instruction is not a tag.
+        assert_eq!(
+            renamed("<?x <iframe ?><!DOCTYPE html><iframe>"),
+            "<?x <iframe ?><!DOCTYPE html><no-iframe>"
         );
     }
 

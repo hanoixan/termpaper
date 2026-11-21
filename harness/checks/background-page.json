@@ -453,6 +453,7 @@
     {
       "id": "vectors-off",
       "title": "Network access off: no way out reaches the network",
+      "required": "The network-off guarantee rests on this step: no way out of a page with network access off reaches the network. It runs on every platform and is never skipped.",
       "text": "assets/vectors.html tries every way a page has to reach the network, at the check's trap: fetch, XHR, WebSocket, EventSource, beacon, WebTransport, images, CSS (@import, url(), fonts), scripts and modules, preconnect, DNS prefetch, prefetch and preload links (in its markup and made by script), audio, object, a form, window.open, frames (an SVG of its folder with a script, one from the network, a srcdoc one), a worker of its folder and a blob worker, WebRTC (a STUN server over UDP, TURN over TCP and UDP), from its own window and from a blank frame's, and a preconnect from a blank frame and from srcdoc ones (made by script and in its markup). The trap hears nothing: no request, no packet, not even a connection.",
       "kind": "auto",
       "run": [
@@ -500,6 +501,7 @@
     {
       "id": "frames-off",
       "title": "Network access off: frames made past the page's own methods connect nowhere",
+      "required": "The network-off guarantee for frames rests on this step: a frame a page with network access off makes, by any means, opens no connection. It runs on every platform and is never skipped.",
       "text": "assets/vectors_frames.html (nothing in its markup reaches out) makes frames past the page's own methods, each with a preconnect and a DNS prefetch in its srcdoc: written by document.write in pieces, inserted by the editor (designMode, insertHTML), and parsed by Document.parseHTMLUnsafe or XSLT then put in by a Range. The trap hears not even a connection: the page's policy, which such a frame inherits, refuses its links.",
       "kind": "auto",
       "run": [
