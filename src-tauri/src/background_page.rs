@@ -827,7 +827,7 @@ fn serve_file(
     }
     if is_html(kind) {
         return headed(StatusCode::OK, kind, policy)
-            .body(page_body(&page, &body))
+            .body(page_body(page, &body))
             .expect("a page response");
     }
     headed(StatusCode::OK, kind, policy)
@@ -1805,10 +1805,10 @@ mod tests {
         let before_close = lock().next("w-race");
         close("w-race");
         assert!(!lock().current("w-race", before_close));
-        assert!(lock().pages.get("w-race").is_none());
+        assert!(!lock().pages.contains_key("w-race"));
         // Through open itself: one that fails, later than a good one, removes the page only when current.
         assert!(opened("w-race", "/no/such/page.html", false).is_err());
-        assert!(lock().pages.get("w-race").is_none());
+        assert!(!lock().pages.contains_key("w-race"));
         forget("w-race");
     }
 
