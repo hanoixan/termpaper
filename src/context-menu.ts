@@ -1,8 +1,10 @@
 /**
  * No browser surface (reference/designs/no-browser-surface.md): the app's
  * document shows no menu, gesture or drag of the web engine under it. A
- * right click shows the app's own menu (a pane's, or Termpaper's Cut / Copy /
- * Paste / Select All in a text field) or nothing; a middle press starts no
+ * right click shows the app's own menu (a pane's at Shift+right click or the
+ * menu key, or Termpaper's Cut / Copy / Paste / Select All in a text field)
+ * or nothing: a plain right click in a pane is the terminal's (a program
+ * reading the mouse gets it); a middle press starts no
  * autoscroll; the mouse's back and forward buttons step no history; nothing
  * in the chrome can be dragged out (an image, a link, selected text). Content
  * frames are documents of their own: their page runtime does the same there.

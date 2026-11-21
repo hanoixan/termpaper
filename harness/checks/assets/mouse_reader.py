@@ -4,7 +4,8 @@
     mouse press 2 at 10,5      (button 0 left, 1 middle, 2 right)
     mouse release 2 at 10,5
 
-and any other input as `read <bytes>`. q, or 120 s, ends it, and the reports are turned off again.
+and any other input as `read <bytes>`. q, or 120 s, ends it: the reports are turned off again, and it says how
+many it read: `mouse-reader done: right presses 1, right releases 1, other reports 0`.
 The pane-gear check (harness/checks/pane-gear.json) and the app suite's paneRightClick scene run it.
 
     python mouse_reader.py
@@ -72,6 +73,7 @@ def say(line: str) -> None:
 sys.stdout.write("\x1b[?1000h\x1b[?1006h")
 say("mouse-reader ready")
 pending = b""
+counts = {"press": 0, "release": 0, "other": 0}
 end = time.monotonic() + LIMIT_S
 try:
     while time.monotonic() < end:
@@ -85,7 +87,9 @@ try:
             m = REPORT.search(pending)
             if m and m.start() == 0:
                 code, x, y, kind = int(m.group(1)), m.group(2).decode(), m.group(3).decode(), m.group(4)
-                say(f"mouse {'press' if kind == b'M' else 'release'} {code} at {x},{y}")
+                what = "press" if kind == b"M" else "release"
+                counts[what if code == 2 else "other"] += 1
+                say(f"mouse {what} {code} at {x},{y}")
                 pending = pending[m.end():]
             elif PARTIAL.match(pending):
                 break  # a report still arriving
@@ -101,4 +105,4 @@ finally:
     sys.stdout.write("\x1b[?1000l\x1b[?1006l")
     sys.stdout.flush()
     restore()
-    say("mouse-reader done")
+    say(f"mouse-reader done: right presses {counts['press']}, right releases {counts['release']}, other reports {counts['other']}")

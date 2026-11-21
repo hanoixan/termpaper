@@ -90,6 +90,9 @@ export function createTerminal(
     fontSize: font.size,
     theme: theme ?? { background: '#1e1e2e' },
     allowTransparency: true,
+    // A right click is the program's when it reads the mouse, else nothing: on macOS xterm's default
+    // would select the word under it, for a menu no longer shown there (the pane menu is the gear's).
+    rightClickSelectsWord: false,
     ...terminalOptions(conptyBuild),
   });
 

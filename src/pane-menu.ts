@@ -1,8 +1,10 @@
 /**
- * The pane menu (a right click in a pane): one element for the window,
- * filled with the items of the pane clicked, shown at the click and kept
- * inside the window. A click, another right click or Escape anywhere hides
- * it; the document is listened to only while it shows.
+ * The pane menu (Shift+right click in a pane, or the menu key): one element
+ * for the window, filled with the items of the pane, shown at the click (the
+ * menu key's centred in the pane) and kept inside the window. A click, another
+ * right click or Escape anywhere hides it; the document is listened to only
+ * while it shows. A plain right click in a pane never opens it: that is the
+ * terminal's (its program's, when it reads the mouse).
  */
 
 /** The menu keeps this far inside the window. */
@@ -45,8 +47,27 @@ interface PaneMenu {
   divider(): void;
 }
 
-/** Shows the menu at (x, y), with the items `fill` adds. */
-export function showPaneMenu(x: number, y: number, fill: (menu: PaneMenu) => void): void {
+/** Where the menu goes: its top left kept `margin` inside a window of `view`'s size, as far as it fits. */
+const within = (at: number, size: number, view: number) => Math.max(MENU_MARGIN_PX, Math.min(at, view - size - MENU_MARGIN_PX));
+
+type Size = { width: number; height: number };
+type Area = { left: number; top: number; width: number; height: number };
+/** Where the menu shows: its top left at a point (a click's), or centred in an area (a pane's box). */
+export type MenuPlace = { at: { x: number; y: number } } | { centreIn: Area };
+
+/**
+ * The menu's top left, `size` big, for `place`, kept inside a window `view` big.
+ * @internal Exported for its tests.
+ */
+export function placeMenu(place: MenuPlace, size: Size, view: Size): { x: number; y: number } {
+  const x = 'at' in place ? place.at.x : place.centreIn.left + (place.centreIn.width - size.width) / 2;
+  const y = 'at' in place ? place.at.y : place.centreIn.top + (place.centreIn.height - size.height) / 2;
+  return { x: Math.round(within(x, size.width, view.width)), y: Math.round(within(y, size.height, view.height)) };
+}
+
+/** Shows the menu, with the items `fill` adds, at `place`, kept inside the window. Its top left. */
+export function showPaneMenu(place: MenuPlace, fill: (menu: PaneMenu) => void): { x: number; y: number } {
+  hidePaneMenu();
   const menu = menuElement();
   menu.innerHTML = '';
   fill({
@@ -69,19 +90,16 @@ export function showPaneMenu(x: number, y: number, fill: (menu: PaneMenu) => voi
     },
   });
 
-  menu.style.left = `${x}px`;
-  menu.style.top = `${y}px`;
+  // Shown out of sight first, to be measured, then placed.
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  menu.style.visibility = 'hidden';
   menu.style.display = 'block';
+  const r = menu.getBoundingClientRect();
+  const at = placeMenu(place, { width: r.width, height: r.height }, { width: window.innerWidth, height: window.innerHeight });
+  menu.style.left = `${at.x}px`;
+  menu.style.top = `${at.y}px`;
+  menu.style.visibility = '';
   hideOnInput();
-
-  // Clamp to viewport
-  requestAnimationFrame(() => {
-    const rect = menu.getBoundingClientRect();
-    if (rect.right > window.innerWidth) {
-      menu.style.left = `${window.innerWidth - rect.width - MENU_MARGIN_PX}px`;
-    }
-    if (rect.bottom > window.innerHeight) {
-      menu.style.top = `${window.innerHeight - rect.height - MENU_MARGIN_PX}px`;
-    }
-  });
+  return at;
 }

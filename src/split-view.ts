@@ -45,6 +45,7 @@ import { wirePrimarySelection } from './primary-selection';
 import { arrowToDirection, PaneNavigator } from './pane-navigator';
 import type { NavigationDirection } from './pane-navigator';
 import { hidePaneMenu, showPaneMenu } from './pane-menu';
+import type { MenuPlace } from './pane-menu';
 import { nth } from './bounds';
 import { edgeDirection, newPaneFirst, wireEdgePull } from './edge-split';
 import type { Edge } from './edge-split';
@@ -64,6 +65,8 @@ const MIN_PANE_SHARE = 0.05;
 const SIZE_EPSILON = 1e-9;
 /** A pane's initial command is typed once its shell's output has been quiet this long. */
 const INITIAL_COMMAND_QUIET_MS = 300;
+/** How long after the menu key (its press or its release) a context menu event is the key's. */
+const MENU_KEY_MS = 1000;
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -603,11 +606,39 @@ export class SplitViewTree {
 
     wireZoom(leaf);
 
-    // Context menu
+    // The pane menu: Shift+right click, at the pointer, whether or not the program reads the mouse (Shift goes
+    // past mouse reporting, as xterm has it); and the keyboard's menu key, centred in the pane. A plain right
+    // click is the terminal's: xterm reports it to a program that reads the mouse, and otherwise it does
+    // nothing (the engine's menu is kept off by context-menu.ts).
+    // A Shift+right press and release never reach the program: on macOS xterm reports them (Shift does not
+    // force a selection there), so they stop here, before xterm (and the canvas pages' router) hear them.
+    const shiftRight = (e: MouseEvent) => {
+      if (e.button === 2 && e.shiftKey) e.stopPropagation();
+    };
+    for (const type of ['mousedown', 'mouseup', 'auxclick'] as const) container.addEventListener(type, shiftRight, true);
+    // The menu key: the engine makes it a context menu event at the element with the keyboard, told from a
+    // right click's by the key just before.
+    let menuKeyAt = -Infinity;
+    container.addEventListener('keydown', (e) => { if (e.key === 'ContextMenu') menuKeyAt = performance.now(); }, true);
+    container.addEventListener('keyup', (e) => { if (e.key === 'ContextMenu') menuKeyAt = performance.now(); }, true);
     container.addEventListener('contextmenu', (e) => {
+      const key = performance.now() - menuKeyAt <= MENU_KEY_MS;
+      if (!key && !e.shiftKey) return;
+      menuKeyAt = -Infinity;
+      e.preventDefault();
+      // Not to the document, where a context menu event hides the pane menu.
+      e.stopPropagation();
+      this.showPaneMenuOf(leaf, e.shiftKey && !key ? { at: { x: e.clientX, y: e.clientY } } : { centreIn: container.getBoundingClientRect() });
+    });
+    // The pane's gear opens its Pane Settings, centred in the pane. Its press takes no keyboard, as the title
+    // bar's gear's does not: the settings take it as they open, and give it back as they close.
+    header.gear.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.showContextMenu(e.clientX, e.clientY, leaf);
+    });
+    header.gear.addEventListener('click', () => {
+      hidePaneMenu();
+      this.openPaneSettings(leaf);
     });
 
     wireRectSelection(container, terminal, selectionCursor, listening.signal);
@@ -1254,8 +1285,17 @@ export class SplitViewTree {
   // Private helpers
   // -------------------------------------------------------------------------
 
-  private showContextMenu(x: number, y: number, leaf: ViewLeaf): void {
-    showPaneMenu(x, y, (menu) => {
+  /** `leaf`'s Pane Settings, centred in it (pane-config.ts). */
+  private openPaneSettings(leaf: ViewLeaf): void {
+    openPaneConfig(leaf, { restart: (shell, keepHistory) => this.restartPane(leaf, shell, keepHistory) })
+      .catch(warnWith('split', 'Could not open the pane settings:'));
+  }
+
+  /** The pane menu of `leaf`, at `place`: a Shift+right click's point, or centred in the pane (the menu key). */
+  private showPaneMenuOf(leaf: ViewLeaf, place: MenuPlace): void {
+    // Where the menu showed: the name box of a template or a preset saved from it asks there (read once an
+    // item is chosen, after the menu has been placed).
+    const at = showPaneMenu(place, (menu) => {
       // Clipboard actions
       menu.item('Copy', () => {
         const rectText = leaf.selectionCursor.getRectText();
@@ -1288,17 +1328,14 @@ export class SplitViewTree {
       // Mute Window Audio: a section of its own, directly above "Pane Settings" (spec 4.4).
       appendAudioSection(menu.element, getWindowAudio(), hidePaneMenu);
 
-      menu.item('Pane Settings\u2026', () => {
-        openPaneConfig(leaf, { restart: (shell, keepHistory) => this.restartPane(leaf, shell, keepHistory) })
-          .catch(warnWith('split', 'Could not open the pane settings:'));
-      });
+      menu.item('Pane Settings\u2026', () => this.openPaneSettings(leaf));
       if (this.onSaveTemplate) {
         const save = this.onSaveTemplate;
-        menu.item('Save Tab as Template\u2026', () => save(x, y));
+        menu.item('Save Tab as Template\u2026', () => save(at.x, at.y));
       }
       if (this.onSavePreset) {
         const save = this.onSavePreset;
-        menu.item('Save Window as Preset\u2026', () => save(x, y));
+        menu.item('Save Window as Preset\u2026', () => save(at.x, at.y));
       }
     });
   }

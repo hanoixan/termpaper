@@ -425,6 +425,8 @@ export class MiniSplit {
       fontSize: this.main.options.fontSize,
       theme: this.main.options.theme,
       allowTransparency: true,
+      // As the pane's (terminal.ts): a right click selects nothing.
+      rightClickSelectsWord: false,
       cols: this.main.cols,
       rows: this.main.rows,
       scrollback: 0,

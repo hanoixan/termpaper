@@ -42,3 +42,40 @@
   transition: opacity 0.15s;
 }
 .split-view-leaf:hover > .pane-header-hover { opacity: 1; }
+
+/*
+ * The pane's gear (pane-header.ts): it opens the pane's settings. The title bar's gear's look (titlebar.css): a
+ * borderless square button, its icon dim until hovered; its size and its icon's follow the bar's height
+ * (gearMetrics), the title bar's at most. It sits at the bar's right end, after the change time.
+ */
+.pane-header-gear {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 -3px 0 0;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tp-overlay0);
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+}
+.pane-header-gear svg { width: var(--tp-pane-gear-icon, 13px); height: var(--tp-pane-gear-icon, 13px); }
+.pane-header-gear:hover { background: var(--tp-surface0); color: var(--tp-text); }
+/* A bare bar (too short for text) is a line: the gear hangs below it at the pane's top right, over the
+   terminal, while the pane is hovered. The line clips nothing of it (it is the pane's, not the line's). */
+.pane-header-bare > .pane-header-gear {
+  display: flex;
+  position: absolute;
+  right: 3px;
+  margin: 0;
+  z-index: 40;
+  background: var(--tp-mantle);
+  opacity: 0;
+  transition: opacity 0.15s, background 0.1s, color 0.1s;
+}
+.pane-header-bare > .pane-header-gear:hover { background: var(--tp-surface0); }
+.split-view-leaf:hover > .pane-header-bare > .pane-header-gear { opacity: 1; }
+.pane-header-bare.pane-header-hover { overflow: visible; }

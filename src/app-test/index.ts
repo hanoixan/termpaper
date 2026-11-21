@@ -22,7 +22,7 @@ import { ctrlAC, ctrlAPython, typingInShell } from './scenes/typing';
 import { tabClicks } from './scenes/tab-clicks';
 import { windowGuard } from './scenes/window-guard';
 import { noBrowserSurface } from './scenes/surface';
-import { paneRightClick } from './scenes/pane-gear';
+import { paneGear, paneRightClick } from './scenes/pane-gear';
 import { bigPaste, vimAfterPaste } from './scenes/paste';
 import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, paneLifecycleHeap, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
 import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop, firstFocus, focusByHand } from './scenes/content';
@@ -66,6 +66,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'windowGuard', run: windowGuard, timeoutMs: 60000 },
   { name: 'noBrowserSurface', run: noBrowserSurface, timeoutMs: 120000 },
   { name: 'paneRightClick', run: paneRightClick, timeoutMs: 90000 },
+  { name: 'paneGear', run: paneGear, timeoutMs: 120000 },
   { name: 'ctrlAPython', run: ctrlAPython, timeoutMs: 60000 },
   { name: 'ctrlAC', run: ctrlAC, timeoutMs: 60000 },
   { name: 'bigPaste', run: bigPaste, timeoutMs: 120000 },

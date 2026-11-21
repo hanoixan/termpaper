@@ -1,7 +1,8 @@
 /**
  * No browser surface (reference/designs/no-browser-surface.md): the web
  * engine's own settings are off in every window; a right click anywhere
- * shows only Termpaper's menus or none; the engine's shortcuts do nothing
+ * shows only Termpaper's menus or none (none at a plain one in a pane: the
+ * pane's menu is Shift+right click's); the engine's shortcuts do nothing
  * browser-like and still reach a pane's program as terminal keys.
  */
 import { invoke } from '../../invoke';
@@ -41,9 +42,9 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   const prevented: boolean[] = [];
   const record = (e: Event) => prevented.push(e.defaultPrevented);
   window.addEventListener('contextmenu', record);
-  const rightClick = async (where: string, target: Element | { x: number; y: number }, expect: 'none' | 'pane' | 'field') => {
+  const rightClick = async (where: string, target: Element | { x: number; y: number }, expect: 'none' | 'pane' | 'field', shift = false) => {
     prevented.length = 0;
-    await w.input.click(target instanceof Element ? target : target, { button: 'right' });
+    await w.input.click(target instanceof Element ? target : target, { button: 'right', modifiers: shift ? 8 : 0 });
     await sleep(SETTLE.menu);
     const pane = visible('.split-context-menu:not(.termpaper-field-menu)');
     const field = visible('.termpaper-field-menu');
@@ -64,7 +65,10 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     // system's window menu, which a real right click shows there, is a hand check.
     if (systemFrameOn('windows')) c.note("empty chrome is the system's caption here: checked that the page shows no menu of its own; the system's window menu on a real right click is a hand check");
     const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
-    await rightClick('a pane', leaf.container.querySelector('.xterm-screen')!, 'pane');
+    // A pane: a plain right click is the terminal's (a program reading the mouse gets it, paneRightClick); with
+    // Shift, the pane's menu.
+    await rightClick('a pane', leaf.container.querySelector('.xterm-screen')!, 'none');
+    await rightClick('a pane, with Shift', leaf.container.querySelector('.xterm-screen')!, 'pane', true);
     // A text field of the app's (the preset name box; the Settings panel has no text field).
     const asked = promptPresetName(200, 200, async () => false);
     const input = document.querySelector<HTMLInputElement>('.preset-name-box input');
@@ -79,8 +83,10 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     await w.waitForBuffer(1, /^\.{60}$/m, 20000);
     await until(() => paintLeaf.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50);
     await frameEvalAll(null, "(window.__menus = [], window.addEventListener('contextmenu', (e) => window.__menus.push(e.defaultPrevented)), true)");
-    // Line feed content: a right click on it opens the pane's menu, as on the rest of the pane.
-    await rightClick('line feed content', frame, 'pane');
+    // Line feed content: a right click on it is the terminal's, as on the rest of the pane (never offered to
+    // the page: RFC 7.4), and with Shift the pane's menu.
+    await rightClick('line feed content', frame, 'none');
+    await rightClick('line feed content, with Shift', frame, 'pane', true);
     // Give the content the keyboard, then right-click inside the page itself. calc has first focus (RFC 7.4): a
     // click gives it no keyboard, so Alt+Up does, the key that moves to a pane's content.
     await w.focus(0);
