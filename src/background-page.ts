@@ -85,11 +85,6 @@ export class BackgroundPage {
     doc.addEventListener('visibilitychange', () => this.showWhileVisible());
   }
 
-  /** The frame, while there is one. */
-  get element(): HTMLIFrameElement | null {
-    return this.frame;
-  }
-
   /** Follows the settings: the page they name, or none. */
   apply(s: Settings): void {
     const wanted = wantedPage(s);
