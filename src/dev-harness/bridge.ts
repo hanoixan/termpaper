@@ -311,8 +311,10 @@ function paneMenu(): HTMLElement | null {
   return menu && menu.style.display !== 'none' ? menu : null;
 }
 
-/** A right button's press and release as xterm reports them to a program (SGR). */
-const SGR_RIGHT = /\x1b\[<2;\d+;\d+([Mm])/g;
+/** A mouse report as xterm sends it to a program (SGR): its code (the button, with Shift 4, Alt 8, Ctrl 16), and press or release. */
+const SGR = /\x1b\[<(\d+);\d+;\d+([Mm])/g;
+/** SGR's modifier bits. */
+const SGR_MODIFIERS = 4 | 8 | 16;
 
 /**
  * A right click in the middle of pane `leaf`'s screen (with Shift, `shift`; or Shift at the press alone,
@@ -346,7 +348,8 @@ async function paneRightClick(leaf: ViewLeaf, params: Params) {
   } finally {
     listening.dispose();
   }
-  const reports = [...sent.join('').matchAll(SGR_RIGHT)].map((m) => (m[1] === 'M' ? 'press' : 'release'));
+  // The right button's, whatever modifiers were held.
+  const reports = [...sent.join('').matchAll(SGR)].filter((m) => (Number(m[1]) & ~SGR_MODIFIERS) === 2).map((m) => (m[2] === 'M' ? 'press' : 'release'));
   const menu = paneMenu();
   const items = menu ? [...menu.querySelectorAll<HTMLElement>('.split-menu-item')].map((i) => (i.textContent ?? '').replace(/^[\s✓]+/, '')) : [];
   // The menu at the pointer: its top left there, unless it was kept inside the window.
