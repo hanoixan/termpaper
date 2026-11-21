@@ -12,7 +12,8 @@
  * pane.close), the shells a tab or window may start (app.shells, as the shell picker lists them), the
  * window's renderer counted (renderer.health: renderer-health.ts, for the soak test), and input to a pane's
  * pages (RFC 7.4): a key in its terminal (pane.key), the pointer over a page (pane.pointer: a click is
- * the user's own press, src/trusted.ts actAsUser), and what came of it (pane.input).
+ * the user's own press, src/trusted.ts actAsUser), and what came of it (pane.input), and each kind of
+ * colour as drawn against the colour overrides (pane.colours, pane.colourState: colour-probe.ts).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -35,6 +36,7 @@ import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
+import { colourProbe, colourState } from './colour-probe';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -827,6 +829,12 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       tree.closePane(leafOf(tabs, params));
       return { tabs: tabs.tabIds().length };
     }
+    case 'pane.colours':
+      // Each kind of colour drawn in the pane (with `write`, written first), against the overrides.
+      return colourProbe(leafOf(tabs, params), out.settings(), params.write === true);
+    case 'pane.colourState':
+      // Every pane's theme (hidden tabs and mini split strips too), against the overrides.
+      return colourState(tabs.tabIds().flatMap((id, tab) => (tabs.treeOf(id)?.getAllLeaves() ?? []).map((leaf, pane) => ({ tab, pane, leaf }))), out.settings());
     case 'app.shells':
       return out.shells();
     case 'renderer.health':

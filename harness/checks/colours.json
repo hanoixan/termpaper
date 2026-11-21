@@ -1,0 +1,714 @@
+{
+  "name": "colours",
+  "title": "The colour overrides reach every colour, in every window",
+  "description": "The owner's report of 2026-11-21: moving Saturation in one window left some text in another window's Claude Code pane at its old colours, and that window's own overrides did not change them either. The overrides now apply to every colour drawn (the vendored xterm's colour transform, vendor/xterm/PATCHES.md patch 25): the 16 ANSI colours, the 256-colour palette, true colour, the colours a program sets (OSC 4, 10, 11, 12), the cursor and the selection. The automatic steps read each colour's pixel back from the pane's renderer (pane.colours, src/dev-harness/colour-probe.ts) and never take the focus: run with --auto-only.",
+  "steps": [
+    {
+      "id": "setup",
+      "title": "Two windows, each with a pane",
+      "text": "Termpaper starts with the colour overrides at their defaults and opens a second window.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "overrideSaturation",
+            "value": 0
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        }
+      ],
+      "verify": "Two windows, each with a prompt.",
+      "shots": {
+        "windows": "all"
+      }
+    },
+    {
+      "id": "kinds",
+      "title": "Every kind of colour follows the saturation moved in the other window",
+      "text": "Each window's pane draws each kind of colour as foreground and background: the 16 ANSI colours, the 256-colour palette, true colour, palette entries a program set (OSC 4), and the default foreground and background a program set (OSC 10, 11). The second window's Saturation slider is moved quickly back and forth, ending at -60. Each cell's pixel must be the program's colour through the overrides, in both windows.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "main",
+            "write": true
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "{{newestWindow}}",
+            "write": true
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -80
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 60
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -40
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 100
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -100
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 30
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -60
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"overrideSaturation\":-60[,}]"
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "{{newestWindow}}"
+          },
+          "expect": "\"overrideSaturation\":-60[,}]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "{{newestWindow}}"
+          },
+          "expect": "\"off\":\\[\\]"
+        }
+      ],
+      "verify": "In both windows the sample lines' cells are greyer than at first (saturation -60), every kind alike.",
+      "shots": {
+        "windows": "all"
+      }
+    },
+    {
+      "id": "redraw",
+      "title": "A program redrawing in true colour keeps following",
+      "text": "A program in a split of the main window draws as Claude Code does: it sets the palette and default colours (OSC 4, 10, 12) and redraws its lines in place every 50 ms, in true colour and the palettes. The other window's slider is moved in three rounds; after each, its cells must follow.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.which",
+          "params": {
+            "program": "py"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "require": true
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "python3"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ],
+          "require": true
+        },
+        {
+          "method": "pane.split",
+          "params": {
+            "window": "main",
+            "direction": "vertical"
+          },
+          "expect": "\"panes\":2"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "main",
+            "pane": 1,
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "main",
+            "pane": 1,
+            "command": "py \"{{checks}}\\assets\\colour_redraw.py\" 120"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "main",
+            "pane": 1,
+            "command": "python3 \"{{checks}}/assets/colour_redraw.py\" 120"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "main",
+            "pane": 1,
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/colour_redraw.py\" 120"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "main",
+            "pane": 1,
+            "pattern": "^frame [1-9]\\d",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "main",
+            "pane": 1
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 20
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -90
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 50
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -20
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 80
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 40
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"overrideSaturation\":40[,}]"
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "{{newestWindow}}"
+          },
+          "expect": "\"overrideSaturation\":40[,}]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "main",
+            "pane": 1
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -30
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 70
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -100
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 10
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -50
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"overrideSaturation\":-50[,}]"
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "{{newestWindow}}"
+          },
+          "expect": "\"overrideSaturation\":-50[,}]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "main",
+            "pane": 1
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 90
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -70
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 0
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 60
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -10
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 25
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"overrideSaturation\":25[,}]"
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "{{newestWindow}}"
+          },
+          "expect": "\"overrideSaturation\":25[,}]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "main",
+            "pane": 1
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "main",
+            "pane": 0
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "pane.colourState",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"stale\":\\[\\]"
+        }
+      ],
+      "verify": "The right pane's lines keep redrawing (the frame count goes up) and their colours are those of saturation 25.",
+      "shots": {
+        "windows": "all"
+      }
+    },
+    {
+      "id": "local",
+      "title": "The window's own slider overrides it too",
+      "text": "The main window's own slider is moved: its panes follow it, and so does the second window.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "main",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -100
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "main",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -35
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"overrideSaturation\":-35[,}]"
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "{{newestWindow}}"
+          },
+          "expect": "\"overrideSaturation\":-35[,}]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "main",
+            "pane": 1
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "{{newestWindow}}"
+          },
+          "expect": "\"off\":\\[\\]"
+        }
+      ],
+      "verify": "Saturation -35 in both windows."
+    },
+    {
+      "id": "hidden",
+      "title": "Panes in a hidden tab follow too",
+      "text": "A second tab in the main window hides the first; the other window's slider moves; every pane's theme follows, and the first tab's cells are drawn so when it is shown again.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "tab.new",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"tabs\":2"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "main",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 75
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -75
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -55
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"overrideSaturation\":-55[,}]"
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "{{newestWindow}}"
+          },
+          "expect": "\"overrideSaturation\":-55[,}]"
+        },
+        {
+          "method": "pane.colourState",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"stale\":\\[\\]"
+        },
+        {
+          "method": "tab.select",
+          "params": {
+            "window": "main",
+            "tab": 0
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "main",
+            "tab": 0,
+            "pane": 1
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "main",
+            "tab": 0,
+            "pane": 0
+          },
+          "expect": "\"off\":\\[\\]"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "key": "overrideSaturation",
+            "value": 0
+          }
+        }
+      ],
+      "verify": "Saturation -55 drawn in the first tab once shown; the setting back at 0 at the end.",
+      "shots": {
+        "windows": "all"
+      }
+    },
+    {
+      "id": "look",
+      "title": "Claude Code follows the slider",
+      "text": "Start Claude Code (claude) in the main window's left pane. Move Settings > Color override > Saturation in the second window back and forth for a while, then in the main window. Claude Code's text (its orange, its greys, its borders and its prompt) must follow each move, as the shell's text does, and keep following.",
+      "kind": "manual",
+      "verify": "Every colour in the Claude Code pane follows the slider, every time."
+    }
+  ]
+}
