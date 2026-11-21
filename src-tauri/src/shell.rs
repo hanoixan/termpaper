@@ -31,8 +31,16 @@ pub fn list_available_shells() -> Vec<(String, String)> {
             ("Zsh", "/bin/zsh"),
             ("Fish", "/usr/bin/fish"),
         ];
+        // In the Flatpak the shells are the host's (flatpak.rs), not the runtime's.
+        let exists = |path: &str| {
+            if crate::flatpak::sandboxed() {
+                crate::flatpak::host_has(std::path::Path::new(path))
+            } else {
+                std::path::Path::new(path).exists()
+            }
+        };
         for &(name, path) in candidates {
-            if std::path::Path::new(path).exists() {
+            if exists(path) {
                 shells.push((name.to_string(), path.to_string()));
             }
         }
@@ -60,6 +68,12 @@ pub fn resolve_on_path(
 pub fn detect_shell() -> String {
     #[cfg(unix)]
     {
+        // In the Flatpak, SHELL is the sandbox's /bin/sh: the user's own is the host's login shell.
+        if crate::flatpak::sandboxed() {
+            if let Some(shell) = crate::flatpak::host_login_shell() {
+                return shell;
+            }
+        }
         std::env::var("SHELL").unwrap_or_else(|_| {
             if cfg!(target_os = "macos") {
                 "/bin/zsh".to_string()

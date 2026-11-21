@@ -398,6 +398,8 @@ fn mark_recycling(label: &str) {
 
 /// Whether window `label`'s page process ended for a recycle: a mark from `recycle_page` within
 /// `MARK_FOR`. Not taken, as an engine may say it more than once for one end; stale marks are dropped.
+// Read by crash.rs's watchers (Windows, Linux); macOS's has no word of a page's process ending.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn recycling(label: &str) -> bool {
     let mut all = RECYCLING.lock().unwrap_or_else(|p| p.into_inner());
     marked(&mut all, label, Instant::now())
@@ -412,6 +414,7 @@ fn clear_recycling(label: &str) {
 }
 
 /// Whether `all` has a fresh mark for `label`, dropping stale ones.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn marked(all: &mut Vec<(String, Instant)>, label: &str, now: Instant) -> bool {
     all.retain(|(_, at)| now.saturating_duration_since(*at) < MARK_FOR);
     all.iter().any(|(l, _)| l == label)

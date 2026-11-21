@@ -7,6 +7,7 @@ mod contract {
     include!(concat!(env!("OUT_DIR"), "/contract.rs"));
 }
 
+mod appimage;
 mod applog;
 mod audio;
 #[cfg(any(target_os = "linux", test))]
@@ -57,6 +58,7 @@ mod dev_harness;
 mod echo_strip;
 pub mod engine;
 pub mod file_dialog;
+mod flatpak;
 mod flow;
 pub mod frame;
 mod frontend_log;
@@ -673,7 +675,10 @@ async fn create_session(
                     session.history_token = token;
                     (session, reader)
                 })
-                .map_err(|e| e.to_string())
+                .map_err(|e| {
+                    applog::warn(&format!("pane: {shell_path} could not be started: {e}"));
+                    e.to_string()
+                })
         }
     })
     .await
@@ -1556,6 +1561,7 @@ fn app_commands() -> (
         updates::update_status,
         updates::update_check,
         updates::update_install,
+        updates::update_restart,
     ]
 }
 
@@ -1607,6 +1613,9 @@ fn desktop_entry_at_start() {
     ) else {
         return;
     };
+    if !desktop_entry::own_identity(IDENTIFIER) {
+        return;
+    }
     match desktop_entry::ensure(&exe, &places) {
         Ok(desktop_entry::Outcome::Written) => applog::info(&format!(
             "desktop entry and icons written in {} for {}",
@@ -1961,6 +1970,14 @@ pub fn run() {
             }
             // An installer's ask to save and quit for an update (installer.rs `close`).
             updates::listen(app.handle());
+            // A package upgraded under this run, an app replaced in Applications: the gears' dot.
+            updates::watch_replaced(app.handle());
+            applog::info(&format!(
+                "install: {:?} {} ({})",
+                updates::this_kind(),
+                app.package_info().version,
+                updates::program().display()
+            ));
             // termpaper -w / -W reach this run here (the profile's channel, else the user's).
             let claimed = match claimed {
                 Some(Ok(listener)) => Some(listener),
@@ -2071,6 +2088,8 @@ pub fn run() {
             becomes_ordinary(app_handle);
         }
         if let tauri::RunEvent::Exit = event {
+            // Said, so a log that ends shows how: a quit, not a crash (which says nothing).
+            applog::info("exit: Termpaper quits (its last window closed, or asked to)");
             channel_post::exiting();
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();

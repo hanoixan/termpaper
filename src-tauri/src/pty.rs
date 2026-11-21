@@ -31,6 +31,44 @@ pub struct PtySession {
     pub exit_notice: Option<crate::spawn::server::ExitNotice>,
     /// The token its shell's last-command reports carry (`HISTORY_TOKEN`); None for a shell given none.
     pub history_token: Option<String>,
+    /// In the Flatpak: its shell on the host, which the sandbox cannot see itself (flatpak.rs).
+    pub host_pane: Option<crate::flatpak::HostPane>,
+}
+
+impl PtySession {
+    /// The pane's foreground process group as each read sees it, for the handshake scopes' lapse
+    /// (RFC 6.6): its pseudo terminal's. None in the Flatpak, whose host groups the sandbox cannot read
+    /// at the moment of a read: the host's watcher (flatpak.rs) sees a new program only within a fifth
+    /// of a second, after the program's first output, whose scope would then lapse at once.
+    #[cfg(unix)]
+    pub fn foreground(&self) -> Option<i32> {
+        match &self.host_pane {
+            Some(_) => None,
+            None => self.master.process_group_leader(),
+        }
+    }
+
+    /// The pane's shell's process id, its child programs where they are known here already, and its
+    /// foreground group where known (the Flatpak's host shell's, from the host's watcher); else the
+    /// caller looks them up by the pid.
+    pub fn shell(&self) -> (Option<u32>, Option<Vec<String>>, Option<i32>) {
+        match self.host_pane.as_ref().map(|p| p.state()) {
+            Some(Some(state)) => (
+                Some(state.pid),
+                Some(state.children),
+                Some(state.foreground).filter(|g| *g > 0),
+            ),
+            // Not seen yet, or gone: no shell to ask about.
+            Some(None) => (None, None, None),
+            None => {
+                #[cfg(unix)]
+                let leader = self.master.process_group_leader();
+                #[cfg(not(unix))]
+                let leader = None;
+                (self.killer.pid(), None, leader)
+            }
+        }
+    }
 }
 
 /// PowerShell prompt wrapper that prefixes each prompt with OSC 9;9 and the
@@ -417,6 +455,30 @@ pub fn spawn(
         }
     }
 
+    // An AppImage's run: the pane gets the environment as it was before the AppImage's own (appimage.rs),
+    // except where the command sets a variable of its own (a -w caller's).
+    #[cfg(target_os = "linux")]
+    let mut cmd = cmd;
+    #[cfg(target_os = "linux")]
+    for (name, value) in crate::appimage::changes() {
+        let inherited = cmd.get_env(name).map(|v| v.to_os_string()) == std::env::var_os(name);
+        if inherited {
+            match value {
+                Some(value) => cmd.env(name, value),
+                None => cmd.env_remove(name),
+            }
+        }
+    }
+    // In the Flatpak, the user's shells and commands are the host's (flatpak.rs).
+    #[cfg(target_os = "linux")]
+    let (cmd, host_pane) = if crate::flatpak::sandboxed() {
+        let (cmd, pane) = crate::flatpak::host_command(&cmd)?;
+        (cmd, Some(pane))
+    } else {
+        (cmd, None)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let host_pane: Option<crate::flatpak::HostPane> = None;
     let child = pair.slave.spawn_command(cmd)?;
     drop(pair.slave);
 
@@ -435,6 +497,7 @@ pub fn spawn(
             host,
             exit_notice: None,
             history_token: None,
+            host_pane,
         },
         reader,
     ))
@@ -784,8 +847,9 @@ pub fn start_session(
                 // keyboard modes go back to the shell's with (src/keys/modes.ts).
                 ah.state::<crate::session::SessionManager>()
                     .with_session(&sid, |s| {
+                        // None for a Flatpak pane: its shell's group is the host's, not known here.
                         let shell = s.killer.pid();
-                        s.master.process_group_leader().map(|g| (g, shell.is_some_and(|p| p as i32 == g)))
+                        s.foreground().map(|g| (g, shell.is_some_and(|p| p as i32 == g)))
                     })
                     .ok()
                     .flatten()

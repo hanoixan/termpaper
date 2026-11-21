@@ -604,7 +604,7 @@ The terminal answers every `hb` whose `k` has the short id grammar, 1–5 Base62
 
 A handshake scope **lapses** when:
 - no `hb` has arrived for 6 seconds;
-- or, on platforms where the terminal can observe it, the PTY's foreground process group differs from the one that was in the foreground when the scope opened. That is the case when the program is suspended, sent to the background, or has exited.
+- or, on platforms where the terminal can observe it, the PTY's foreground process group differs from the one that was in the foreground when the scope opened. That is the case when the program is suspended, sent to the background, or has exited. Termpaper as a Flatpak cannot observe it in time: its panes run on the host, whose process groups the sandbox sees only through a watcher of its own, up to a second late, after a new program's first output. There a pane's handshake scopes lapse only by the 6 seconds.
 
 Time during which the terminal holds the pane's output back (3.8: a rate, a page that has not loaded, a blob being checked, the consent question) does not count toward the 6 seconds: an `hb` the program sent meanwhile is waiting in that output. The output is the pane's, not one program's, so every handshake scope in the pane waits the same time, whichever program's output is held.
 
@@ -1284,7 +1284,7 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 
 | # | Section | This document | Current code |
 |---|---|---|---|
-| 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, a `{"foreground": pgid}` message on the pane's output channel) but not yet run: Termpaper runs only on Windows so far |
+| 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, a `{"foreground": pgid}` message on the pane's output channel) but not yet run: Termpaper runs only on Windows so far. Not in the Flatpak, whose panes' process groups are the host's (`src-tauri/src/flatpak.rs`): scopes there lapse only by the heartbeat |
 | 24 | 9.4 | A run ends at a shell prompt mark | Termpaper adds OSC 9;9 to the prompts of cmd, PowerShell and bash (Git Bash and WSL bash, through `PROMPT_COMMAND` and `WSLENV`; `src-tauri/src/pty.rs`). On Linux and macOS it adds OSC 7 to the prompts of bash (`PROMPT_COMMAND`, `pty.rs`) and zsh (a `precmd` hook in the startup files it gives zsh, `ZSH_ENV` in `src-tauri/src/spawn/launch.rs`). Other shells (fish, zsh on Windows, MSYS2 shells other than bash) must send OSC 133;A or OSC 7 in their prompt themselves, or a drawing program interrupted mid-run leaves its run open over the prompt (`docs/termpaper-usage.md`) |
 | 26 | 8.1 | A terminal MAY collapse rows where it stays in step with the shell | Termpaper is designed to collapse on macOS and Linux (not yet run there, see row 20), and collapses in Windows panes whose shell is WSL (`wsl.exe`, System32's `bash.exe`) or SSH (`ssh.exe`); never in PowerShell, cmd or Git Bash panes, whose line editors run on ConPTY (`collapseAllowed` in `src/collapse.ts`). An SSH or WSL session started from inside another shell counts as that shell |
 
