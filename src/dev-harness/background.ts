@@ -26,6 +26,18 @@ const PAGE_COLOUR = '#cc0033';
 /** The latest report of each tag, as the page sent it. */
 const reports = new Map<string, PageReport & { at: number }>();
 
+/**
+ * Two animation frames, so what was laid out is what is drawn; bounded, since a hidden page (a window
+ * covered on the Mac) runs none.
+ */
+const twoFrames = () => new Promise<void>((done) => {
+  const timer = setTimeout(done, 300);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    clearTimeout(timer);
+    done();
+  }));
+});
+
 const frame = (): HTMLIFrameElement | null => document.getElementById(BACKGROUND_FRAME_ID) as HTMLIFrameElement | null;
 
 /** Whether `source` is the background frame's page, or a page in it (a network page in Termpaper's wrapper). */
@@ -82,7 +94,11 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
     // Time for the navigation, refused or not, to have reached the server.
     if (nav) await new Promise((r) => setTimeout(r, 2000));
   }
-  if (params.scrollBottom === true) for (const leaf of leaves()) leaf.terminal.scrollToBottom();
+  if (params.scrollBottom === true) {
+    for (const leaf of leaves()) leaf.terminal.scrollToBottom();
+    // The mini split closes with its pane at the bottom again.
+    await until(() => !leaves().some((l) => l.miniSplit.isOpen) || null, 'the mini splits to close', 3000).catch(() => {});
+  }
   const f = frame();
   if (params.tryFocus === true && f) {
     f.focus();
@@ -111,6 +127,8 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
     display: style?.display ?? null,
     covers: !!(f && area && JSON.stringify(rounded(f.getBoundingClientRect())) === JSON.stringify(rounded(area))),
     shown: document.documentElement.classList.contains('tp-background-page'),
+    // The window's page is shown (WebKit hides a covered window's, and draws nothing there).
+    visible: document.visibilityState === 'visible',
     image: document.documentElement.classList.contains('tp-background-image'),
     hitsFrame: hits.some(Boolean),
     focused: !!f && document.activeElement === f,
@@ -147,12 +165,11 @@ export async function backgroundPoints(leaves: Leaves, params: Record<string, un
     if (!leaf) throw new Error('no pane');
     leaf.terminal.scrollLines(-Math.max(5, leaf.terminal.rows));
     const box = await until(() => leaf.container.querySelector<HTMLElement>('.mini-split'), 'the mini split to open', 5000);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await twoFrames();
     const b = box.getBoundingClientRect();
     points.push({ what: 'mini split', x: b.left + b.width * 0.95, y: b.top + b.height / 2 });
     clipped = leaf.terminal.element?.classList.contains('tp-under-mini-split') ? getComputedStyle(leaf.terminal.element).clipPath : null;
   }
-  // Two frames, so what was laid out is what is drawn.
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await twoFrames();
   return { width: window.innerWidth, height: window.innerHeight, colour: PAGE_COLOUR, points, clipped };
 }

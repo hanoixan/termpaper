@@ -183,12 +183,41 @@
               "tabIndex": -1,
               "pointerEvents": "none",
               "zIndex": "-1",
-              "covers": true,
               "hitsFrame": false,
               "focused": false,
               "image": false,
               "page.fetch": "blocked",
               "offReached": false
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The page loaded, its fetch refused."
+    },
+    {
+      "id": "shown",
+      "title": "The page is what the window draws behind the panes",
+      "text": "The frame lies over the whole of the panes' area, rendered, and the window's snapshot has the page's red where the panes draw nothing of their own.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "visible": true
+            }
+          },
+          "expect": "\"matches\":true",
+          "require": true
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "frame": true,
+              "covers": true,
+              "display": "block"
             }
           },
           "expect": "\"matches\":true"
@@ -258,7 +287,6 @@
               "tabIndex": -1,
               "pointerEvents": "none",
               "zIndex": "-1",
-              "covers": true,
               "hitsFrame": false,
               "focused": false,
               "image": false,
@@ -316,6 +344,16 @@
             "pattern": "^199$",
             "timeoutMs": 15000
           }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "visible": true
+            }
+          },
+          "expect": "\"matches\":true",
+          "require": true
         },
         {
           "method": "harness.wait",
@@ -445,7 +483,6 @@
               "tabIndex": -1,
               "pointerEvents": "none",
               "zIndex": "-1",
-              "covers": true,
               "hitsFrame": false,
               "focused": false,
               "image": false,
@@ -485,12 +522,41 @@
               "tabIndex": -1,
               "pointerEvents": "none",
               "zIndex": "-1",
-              "covers": true,
               "hitsFrame": false,
               "focused": false,
               "image": false,
               "page.fetch": "ok",
               "sawIt": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The server printed GET /ping-remote-on."
+    },
+    {
+      "id": "remote-shown",
+      "title": "The network page is what the window draws behind the panes",
+      "text": "The page from the server, in Termpaper's wrapper, fills the panes' area as the local one did.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "visible": true
+            }
+          },
+          "expect": "\"matches\":true",
+          "require": true
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "frame": true,
+              "covers": true,
+              "display": "block"
             }
           },
           "expect": "\"matches\":true"
@@ -537,7 +603,6 @@
               "tabIndex": -1,
               "pointerEvents": "none",
               "zIndex": "-1",
-              "covers": true,
               "hitsFrame": false,
               "focused": false,
               "image": false,
@@ -547,14 +612,9 @@
             }
           },
           "expect": "\"matches\":true"
-        },
-        {
-          "method": "background.render",
-          "params": {},
-          "expect": "\"matched\":true"
         }
       ],
-      "verify": "The page's red behind the panes."
+      "verify": "The server printed the document's request alone."
     },
     {
       "id": "new-window",
@@ -593,7 +653,6 @@
               "sandbox": "allow-scripts",
               "inert": true,
               "pointerEvents": "none",
-              "covers": true,
               "page.fetch": "blocked"
             }
           },

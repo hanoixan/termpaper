@@ -1129,17 +1129,36 @@ mod live {
     /// Whether the window's background webpage is what is drawn behind its panes: the page (the dev
     /// harness's `background.points`) names points over its panes where they draw nothing of their own and
     /// the colour its page paints there, and the window's snapshot (`shoot`) is read at each. `matched`:
-    /// every point within 24 of that colour in each channel.
+    /// every point within 24 of that colour in each channel, in a snapshot taken within RENDER_WAIT (a
+    /// terminal's drawing follows its change a few frames later: `tries` says how many were taken).
     fn background_render(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
+        const RENDER_WAIT: Duration = Duration::from_secs(3);
         let asked = ask_page(app, "background.points", params.clone())?;
         let window = window_of(app, &params)?;
-        let turn = app
-            .state::<crate::capture::Windows>()
-            .of(window.label())
-            .capture
-            .clone();
-        let png = shoot(window, turn)?;
-        let (width, height, rgba) = decode_rgba(&png).ok_or("the snapshot could not be read")?;
+        let started = Instant::now();
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let turn = app
+                .state::<crate::capture::Windows>()
+                .of(window.label())
+                .capture
+                .clone();
+            let png = shoot(window.clone(), turn)?;
+            let (matched, seen, size) = render_seen(&asked, &png)?;
+            if matched || started.elapsed() > RENDER_WAIT {
+                return Ok(
+                    json!({ "matched": matched, "seen": seen, "snapshot": size, "tries": tries, "page": asked }),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// The snapshot `png` read at the points `asked` names: whether each is the page's colour, what each is,
+    /// and the snapshot's size.
+    fn render_seen(asked: &Value, png: &[u8]) -> Result<(bool, Vec<Value>, [u32; 2]), RpcError> {
+        let (width, height, rgba) = decode_rgba(png).ok_or("the snapshot could not be read")?;
         let view_w = asked["width"]
             .as_f64()
             .filter(|w| *w > 0.0)
@@ -1168,9 +1187,7 @@ mod live {
             matched &= close;
             seen.push(json!({ "what": p["what"], "colour": format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]), "close": close }));
         }
-        Ok(
-            json!({ "matched": matched && !seen.is_empty(), "seen": seen, "snapshot": [width, height], "page": asked }),
-        )
+        Ok((matched && !seen.is_empty(), seen, [width, height]))
     }
 
     fn parse_hex(text: &str) -> Option<[u8; 3]> {
