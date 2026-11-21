@@ -78,16 +78,24 @@ pub fn pane_changes(
         if !parts.iter().any(|p| under(p, dir)) {
             continue;
         }
-        let mut kept: Vec<&str> = parts
-            .into_iter()
-            .filter(|p| !under(p, dir) && !p.is_empty())
+        // The scripts put the folder's entries first, then `:` and the user's value as it was (empty
+        // entries and all; nothing after the `:` when the user had none).
+        let first_users = parts
+            .iter()
+            .position(|p| !under(p, dir))
+            .unwrap_or(parts.len());
+        let mut kept: Vec<&str> = parts[first_users..]
+            .iter()
+            .copied()
+            .filter(|p| !under(p, dir))
             .collect();
         // The GTK hook puts /usr/share between the folder's and the user's (GLib's own default then
         // being lost): it is not the user's.
         if gtk_hook && name == "XDG_DATA_DIRS" && kept.first() == Some(&"/usr/share") {
             kept.remove(0);
         }
-        out.push((name.clone(), (!kept.is_empty()).then(|| kept.join(":"))));
+        let users = kept.join(":");
+        out.push((name.clone(), (!users.is_empty()).then_some(users)));
     }
     out
 }
@@ -245,5 +253,20 @@ mod tests {
         ]);
         let changes = pane_changes(&run, Some(Path::new(m)));
         assert_eq!(changes, vec![("APPDIR".to_string(), None)]);
+        // The user's own empty entries (in PATH, the current folder) stay as they were.
+        let run = vars(&[
+            ("APPDIR", m),
+            ("PATH", &format!("{m}/usr/bin/:{m}/bin/:/a::/b:")),
+            ("PYTHONPATH", &format!("{m}/usr/share/pyshared/::")),
+        ]);
+        let changes = pane_changes(&run, Some(Path::new(m)));
+        let change = |name: &str| {
+            changes
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(change("PATH"), Some(Some("/a::/b:".into())));
+        assert_eq!(change("PYTHONPATH"), Some(Some(":".into())));
     }
 }

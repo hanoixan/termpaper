@@ -4,16 +4,21 @@
 //! --directory=<its folder> /bin/sh -c PANE_SCRIPT <pid file> <variables file> <command>` (`host_argv`):
 //! the host's `sh` notes its process id (the shell's, which it becomes), reads the variables Termpaper sets
 //! for the pane from a file of the user's alone (`env_file_text`: never on a command line other users can
-//! read), and becomes the command. The pane's terminal is flatpak-spawn's, which hands it on, so the host
-//! shell has it as its controlling terminal: job control, resizing and hang-up work as in any pane.
+//! read), and becomes the command. The pane's terminal is handed on to the host shell, as its
+//! controlling terminal (never flatpak-spawn's in the sandbox): job control, resizing and hang-up work as
+//! in any pane.
 //! `--watch-bus` ends the host's processes when Termpaper ends.
 //!
 //! The host's processes are in another process namespace, which the sandbox cannot see: the terminal's
 //! foreground group reads as none, and the shell has no children here. So one host `sh` of Termpaper's
-//! (`WATCH_SCRIPT`, started with the first pane) reads, five times a second, each pane's shell's
-//! foreground group and child programs from the host's /proc into a state file beside its pid file
-//! (`HostPane::state`): what the busy check before a window closes and the handshake scopes' lapse on a
-//! new foreground program (RFC 6.6) read instead. A change is seen within that fifth of a second.
+//! (`WATCH_SCRIPT`, started with a pane and again whenever it has gone) reads each pane's shell's
+//! foreground group and child programs from the host's /proc into a state file beside its pid file,
+//! five times a second while they change and once a second after, touching a heartbeat file each look,
+//! and ends a few seconds after the last pane has gone. The busy check before a window closes reads
+//! that state (`HostPane::state`), none when the heartbeat is stale. The handshake scopes' lapse on a
+//! new foreground program (RFC 6.6) does not use it: it would see a program up to a second late, after
+//! the program's first output had opened its scope. So in the Flatpak a pane's handshake scopes do not
+//! lapse on a new foreground program, only when their heartbeats stop (pty.rs `foreground`).
 //!
 //! The host's shells are found where the sandbox sees the host's system (`host_has`: `/run/host`, which
 //! the manifest's `--filesystem=host` gives), and the channel, the shells' startup files and the panes'
@@ -45,11 +50,19 @@ pub const PANE_ARG0: &str = "termpaper-pane";
 
 /// The host's watcher (`$1` the panes' folder): for each `<pane>.pid`, the shell's foreground group and
 /// child programs into `<pane>.state` ("<pid> <foreground group>", then one program per line; "gone"),
-/// written when they change. Shell builtins only, so it costs no process per look; ends with the folder.
+/// written when they change; `ALIVE` touched at each look. Builtins only but `sleep`: five looks a second
+/// while something changed in the last two seconds, one a second after; it ends when the folder has had
+/// no pane for ten looks, or when the folder goes.
 pub const WATCH_SCRIPT: &str = r#"dir=$1
+quiet=0
+empty=0
 while [ -d "$dir" ]; do
+  : > "$dir/.alive"
+  panes=0
+  changed=0
   for f in "$dir"/*.pid; do
     [ -f "$f" ] || continue
+    panes=1
     read -r pid < "$f" || continue
     key=${f##*/}; key=${key%.pid}
     case $key in *[!A-Za-z0-9_]*) continue ;; esac
@@ -70,11 +83,30 @@ $name"; fi
     if [ "$new" != "$old" ]; then
       printf '%s\n' "$new" > "$dir/$key.state.part" && mv -f "$dir/$key.state.part" "$dir/$key.state"
       eval "seen_$key=\$new"
+      changed=1
     fi
   done
-  sleep 0.2
+  if [ "$panes" = 0 ]; then
+    empty=$((empty + 1))
+    if [ "$empty" -ge 10 ]; then rm -f "$dir/.alive"; exit 0; fi
+  else
+    empty=0
+  fi
+  if [ "$changed" = 1 ]; then quiet=0; else quiet=$((quiet + 1)); fi
+  if [ "$quiet" -lt 10 ]; then sleep 0.2; else sleep 1; fi
 done
 "#;
+
+/// The watcher's heartbeat in the panes' folder, touched at each look.
+pub const ALIVE: &str = ".alive";
+
+/// How old the heartbeat may be before the watcher is taken for gone (its slowest look is a second).
+pub const ALIVE_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether a heartbeat last touched at `touched` is fresh at `now`.
+pub fn alive(touched: Option<std::time::SystemTime>, now: std::time::SystemTime) -> bool {
+    touched.is_some_and(|t| now.duration_since(t).map_or(true, |age| age <= ALIVE_FOR))
+}
 
 /// Whether this run is in a Flatpak sandbox (checked once).
 pub fn sandboxed() -> bool {
@@ -179,8 +211,17 @@ impl HostPane {
     fn state_file(&self) -> PathBuf {
         self.dir.join(format!("{}.state", self.key))
     }
-    /// What the watcher last saw; None before it has, or once the shell has gone.
+    /// What the watcher last saw; None before it has, once the shell has gone, or while the watcher is
+    /// gone (its heartbeat stale: it is started again).
     pub fn state(&self) -> Option<HostState> {
+        let touched = std::fs::metadata(self.dir.join(ALIVE))
+            .and_then(|m| m.modified())
+            .ok();
+        if !alive(touched, std::time::SystemTime::now()) {
+            #[cfg(unix)]
+            watch(&self.dir);
+            return None;
+        }
         parse_state(&std::fs::read_to_string(self.state_file()).ok()?)
     }
 }
@@ -193,37 +234,55 @@ impl Drop for HostPane {
     }
 }
 
-/// The panes' folder (private, in the shared runtime folder), with the host's watcher started on it once.
+/// The host's watcher on the panes' folder `dir`, started when none runs: at the first pane, after it
+/// ended (no panes for a while), or when it died (said in the log).
+#[cfg(unix)]
+fn watch(dir: &Path) {
+    static WATCHER: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+    let mut watcher = WATCHER.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(child) = watcher.as_mut() {
+        match child.try_wait() {
+            Ok(None) => return,
+            Ok(Some(status)) if status.success() => {}
+            Ok(Some(status)) => crate::applog::warn(&format!(
+                "flatpak: the host's watcher of the panes ended ({status}): started again"
+            )),
+            Err(e) => crate::applog::warn(&format!(
+                "flatpak: the host's watcher of the panes is not known ({e}): started again"
+            )),
+        }
+    }
+    let started = std::process::Command::new("flatpak-spawn")
+        .args([
+            "--host",
+            "--watch-bus",
+            "/bin/sh",
+            "-c",
+            WATCH_SCRIPT,
+            "termpaper-watch",
+        ])
+        .arg(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    *watcher = match started {
+        Ok(child) => Some(child),
+        Err(e) => {
+            crate::applog::warn(&format!(
+                "flatpak: the host's watcher of the panes did not start: {e}"
+            ));
+            None
+        }
+    };
+}
+
+/// The panes' folder (private, in the shared runtime folder), with the host's watcher on it.
 #[cfg(unix)]
 fn panes_dir() -> std::io::Result<PathBuf> {
-    static WATCHER: std::sync::OnceLock<Option<std::process::Child>> = std::sync::OnceLock::new();
     let dir = crate::spawn::channel::runtime_dir()?.join("panes");
     crate::spawn::channel::private_dir(&dir)?;
-    WATCHER.get_or_init(|| {
-        let started = std::process::Command::new("flatpak-spawn")
-            .args([
-                "--host",
-                "--watch-bus",
-                "/bin/sh",
-                "-c",
-                WATCH_SCRIPT,
-                "termpaper-watch",
-            ])
-            .arg(&dir)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        match started {
-            Ok(child) => Some(child),
-            Err(e) => {
-                crate::applog::warn(&format!(
-                    "flatpak: the host's watcher of the panes did not start: {e}"
-                ));
-                None
-            }
-        }
-    });
+    watch(&dir);
     Ok(dir)
 }
 
@@ -476,8 +535,24 @@ mod tests {
         assert_eq!(pane.state(), None, "gone, once the shell has ended");
         drop(pane);
         assert!(!pid_file.exists(), "its files go with it");
-        let _ = watcher.kill();
-        let _ = watcher.wait();
+        // No pane left: the watcher ends by itself, its heartbeat with it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let ended = loop {
+            if let Some(status) = watcher.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = watcher.kill();
+                let _ = watcher.wait();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        assert!(
+            ended.is_some_and(|s| s.success()),
+            "the watcher ended once no pane was left"
+        );
+        assert!(!dir.join(ALIVE).exists());
         // Files that are not a pane's are never touched.
         let stray = root.join("stray.env");
         std::fs::write(&stray, "x").unwrap();
@@ -491,6 +566,17 @@ mod tests {
         assert_eq!(refused.code(), Some(125));
         assert!(stray.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_stale_heartbeat_is_a_watcher_gone() {
+        let now = std::time::SystemTime::now();
+        assert!(alive(Some(now), now));
+        assert!(alive(Some(now - std::time::Duration::from_secs(4)), now));
+        assert!(!alive(Some(now - std::time::Duration::from_secs(6)), now));
+        // None yet; a clock moved back is taken as fresh.
+        assert!(!alive(None, now));
+        assert!(alive(Some(now + std::time::Duration::from_secs(60)), now));
     }
 
     #[test]
