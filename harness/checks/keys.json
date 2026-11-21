@@ -1,0 +1,1637 @@
+{
+  "name": "keys",
+  "title": "Keys with modifiers: win32-input-mode, kitty, modifyOtherKeys",
+  "description": "Keys xterm used to collapse (Ctrl+Enter sent as Enter, and the rest of the class) reach a program with their modifiers when it asks for them: on Windows through ConPTY's win32-input-mode (DECSET 9001), elsewhere through the kitty keyboard protocol or modifyOtherKeys. harness/checks/assets/keys_probe.py prints every key event it reads; the automatic steps press keys in the pane through the pane's own input (pane.key), with no window focused (run with -AutoOnly). The manual step is Claude Code itself.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "A shell in the pane",
+      "text": "The default shell starts.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "py"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "require": true
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "python3"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ],
+          "require": true
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ]
+    },
+    {
+      "id": "win-enter",
+      "title": "Windows: Enter with Ctrl, Shift and Alt",
+      "kind": "auto",
+      "platforms": [
+        "windows"
+      ],
+      "text": "keys_probe.py reads the console's input records, as a console program does. Ctrl+Enter, Shift+Enter and Alt+Enter each reach it with their modifier (ConPTY got them as win32-input-mode sequences, DECSET 9001); Ctrl+Enter's character is a line feed, as Windows Terminal gives it.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\keys_probe.py\" --tag W1"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 keys-probe ready",
+            "timeoutMs": 30000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,\"win32\":true\\}",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "shift": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "alt": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=13\\ sc=28\\ ch=13\\ ctrl=0\\ shift=0\\ alt=0",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=13\\ sc=28\\ ch=10\\ ctrl=1\\ shift=0\\ alt=0\\ cs=0x0008",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=13\\ sc=28\\ ch=13\\ ctrl=0\\ shift=1\\ alt=0\\ cs=0x0010",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=13\\ sc=28\\ ch=13\\ ctrl=0\\ shift=0\\ alt=1\\ cs=0x0002",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "win-keys",
+      "title": "Windows: the other keys xterm collapsed, and releases",
+      "kind": "auto",
+      "platforms": [
+        "windows"
+      ],
+      "text": "Ctrl+Backspace, Shift+Tab, Ctrl+Space, Ctrl+1, Ctrl+Shift+K, Escape, Ctrl+Up, keypad 1 and a plain a, each with its virtual key, scan code, character and modifiers; and Ctrl+Enter's release.",
+      "run": [
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Backspace",
+            "code": "Backspace",
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Tab",
+            "code": "Tab",
+            "shift": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": " ",
+            "code": "Space",
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "1",
+            "code": "Digit1",
+            "keyCode": 49,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "K",
+            "code": "KeyK",
+            "keyCode": 75,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Escape",
+            "code": "Escape"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "ArrowUp",
+            "code": "ArrowUp",
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "1",
+            "code": "Numpad1",
+            "keyCode": 97
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "a",
+            "code": "KeyA",
+            "keyCode": 65
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=8\\ sc=14\\ ch=127\\ ctrl=1\\ shift=0\\ alt=0",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=9\\ sc=15\\ ch=9\\ ctrl=0\\ shift=1\\ alt=0",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=32\\ sc=57\\ ch=32\\ ctrl=1\\ shift=0\\ alt=0",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=49\\ sc=2\\ ch=0\\ ctrl=1\\ shift=0\\ alt=0",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=75\\ sc=37\\ ch=11\\ ctrl=1\\ shift=1\\ alt=0",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=27\\ sc=1\\ ch=27\\ ctrl=0\\ shift=0\\ alt=0",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=38\\ sc=72\\ ch=0\\ ctrl=1\\ shift=0\\ alt=0\\ cs=0x0108",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=97\\ sc=79\\ ch=49\\ ctrl=0\\ shift=0\\ alt=0",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ down\\ vk=65\\ sc=30\\ ch=97\\ ctrl=0\\ shift=0\\ alt=0",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 key\\ up\\ vk=13\\ sc=28\\ ch=10\\ ctrl=1\\ shift=0\\ alt=0",
+            "timeoutMs": 3000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W1 keys-probe done",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "win-reset",
+      "title": "Windows: a program's DECRST 9001 stays in ConPTY",
+      "kind": "auto",
+      "platforms": [
+        "windows"
+      ],
+      "text": "Claude Code writes DECRST 9001 at start on Windows. keys_probe.py does the same, then Ctrl+Enter still reaches it with Ctrl: ConPTY keeps the mode it asked the terminal for.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\keys_probe.py\" --tag W2 --reset-9001"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W2 keys-probe ready",
+            "timeoutMs": 30000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W2 key\\ down\\ vk=13\\ sc=28\\ ch=10\\ ctrl=1\\ shift=0\\ alt=0",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^W2 keys-probe done",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kitty",
+      "title": "Linux and macOS: the kitty keyboard protocol, disambiguate",
+      "kind": "auto",
+      "platforms": [
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "text": "keys_probe.py pushes the kitty flags 1 and asks for them: the terminal answers CSI ? 1 u. Modified Enter, Tab and Backspace, Escape, and Ctrl keys then come as CSI u; Enter and a plain a as before.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/keys_probe.py\" --tag K1"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/keys_probe.py\" --tag K1"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 keys-probe ready",
+            "timeoutMs": 30000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[\\?1u",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":1,\"modifyOtherKeys\":0,\"win32\":false\\}",
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "shift": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "alt": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Escape",
+            "code": "Escape"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "a",
+            "code": "KeyA",
+            "keyCode": 65,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "K",
+            "code": "KeyK",
+            "keyCode": 75,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "1",
+            "code": "Digit1",
+            "keyCode": 49,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Backspace",
+            "code": "Backspace",
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Tab",
+            "code": "Tab",
+            "shift": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": " ",
+            "code": "Space",
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "a",
+            "code": "KeyA",
+            "keyCode": 65
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[13;5u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[13;2u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[13;3u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\x0d$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[27u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[97;5u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[107;6u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[49;5u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[127;5u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[9;2u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ \\\\e\\[32;5u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 read\\ a$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K1 keys-probe done",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kitty-all",
+      "title": "Linux and macOS: kitty flags 11 (event types, every key as an escape code)",
+      "kind": "auto",
+      "platforms": [
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "text": "With flags 1, 2 and 8, a plain a comes as CSI 97 u and its release as CSI 97;1:3 u, and Ctrl+Enter's release comes too. With every key an escape code, q no longer ends the program: the next step's Ctrl+C, sent as bytes, does.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/keys_probe.py\" --tag K2 --flags 11"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/keys_probe.py\" --tag K2 --flags 11"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K2 keys-probe ready",
+            "timeoutMs": 30000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K2 read\\ \\\\e\\[\\?11u",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "a",
+            "code": "KeyA",
+            "keyCode": 65
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K2 read\\ \\\\e\\[13;5u(\\r?\\nK2 read )?\\\\e\\[13;5:3u",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^K2 read\\ \\\\e\\[97u(\\r?\\nK2 read )?\\\\e\\[97;1:3u",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mok",
+      "title": "Linux and macOS: modifyOtherKeys 2",
+      "kind": "auto",
+      "platforms": [
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "text": "Without kitty flags, CSI > 4 ; 2 m: Ctrl+Enter, Shift+Enter and Ctrl+a come as CSI 27 ; mods ; code ~; a plain a as before.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/keys_probe.py\" --tag M1 --no-kitty --mok 2"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/keys_probe.py\" --tag M1 --no-kitty --mok 2"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^M1 keys-probe ready",
+            "timeoutMs": 30000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "shift": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "a",
+            "code": "KeyA",
+            "keyCode": 65,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "a",
+            "code": "KeyA",
+            "keyCode": 65
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^M1 read\\ \\\\e\\[27;5;13\\~$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^M1 read\\ \\\\e\\[27;2;13\\~$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^M1 read\\ \\\\e\\[27;5;97\\~$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^M1 read\\ a$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^M1 keys-probe done",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "legacy",
+      "title": "Linux and macOS: nothing asked, nothing changed",
+      "kind": "auto",
+      "platforms": [
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "text": "A program that asks for neither gets the keys as before: Ctrl+Enter is a carriage return, Ctrl+a is 0x01, Escape a lone ESC.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/keys_probe.py\" --tag L1 --no-kitty"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/keys_probe.py\" --tag L1 --no-kitty"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^L1 keys-probe ready",
+            "timeoutMs": 30000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "a",
+            "code": "KeyA",
+            "keyCode": 65,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Escape",
+            "code": "Escape"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^L1 read\\ \\\\x0d$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^L1 read\\ \\\\x01$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^L1 read\\ \\\\e$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^L1 keys-probe done",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "claude",
+      "title": "Claude Code: Ctrl+Enter and Shift+Enter start a new line",
+      "kind": "manual",
+      "text": "Where Claude Code is installed: click the pane, start it (claude), type a word, press Ctrl+Enter, type a word, press Shift+Enter, type a word. Each key should start a new line in Claude Code's prompt, as in Windows Terminal (Windows) or kitty (Linux, macOS), without sending the prompt. Then clear the prompt (Escape twice) and leave with Ctrl+C twice, sending nothing.",
+      "run": [
+        {
+          "method": "app.which",
+          "params": {
+            "program": "claude"
+          },
+          "require": true
+        }
+      ],
+      "shots": [
+        "main"
+      ]
+    }
+  ]
+}

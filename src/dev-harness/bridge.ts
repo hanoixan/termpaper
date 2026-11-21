@@ -247,11 +247,15 @@ function paneKey(leaf: ViewLeaf, params: Params) {
     key: keyName, code: typeof params.code === 'string' ? params.code : '', shiftKey: params.shift === true,
     ctrlKey: params.ctrl === true, altKey: params.alt === true, bubbles: true, cancelable: true,
   };
-  const down = new KeyboardEvent('keydown', init);
-  Object.defineProperty(down, 'keyCode', { get: () => keyCode });
-  Object.defineProperty(down, 'which', { get: () => keyCode });
-  textarea.dispatchEvent(down);
-  textarea.dispatchEvent(new KeyboardEvent('keyup', init));
+  const event = (type: 'keydown' | 'keyup') => {
+    const e = new KeyboardEvent(type, init);
+    Object.defineProperty(e, 'keyCode', { get: () => keyCode });
+    Object.defineProperty(e, 'which', { get: () => keyCode });
+    return e;
+  };
+  textarea.dispatchEvent(event('keydown'));
+  // The release has its keyCode too, as the browser's does (win32-input-mode sends it: keys/win32-input.ts).
+  textarea.dispatchEvent(event('keyup'));
   return { key: keyName };
 }
 
@@ -324,6 +328,8 @@ function inputState(leaf: ViewLeaf) {
       live: !!w.querySelector('iframe'),
     })),
     canvasKeyPage: !!leaf.container.querySelector('.termpaper-key-page-box'),
+    // The keyboard modes its program asked for (keys/modes.ts).
+    keyModes: { win32: leaf.keyModes.win32, kitty: leaf.keyModes.kitty, modifyOtherKeys: leaf.keyModes.modifyOtherKeys },
   };
 }
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { log } from '../src/log';
+import { isCtrlC } from '../src/keys/pane-keys';
 
 const invoke = vi.fn(async (_cmd: string, _args?: unknown, _opts?: unknown): Promise<unknown> => ({ accepted: 5, done: 0 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown, opts?: unknown) => invoke(cmd, args, opts) }));
@@ -255,6 +256,24 @@ describe('pane input', () => {
     await settle();
     expect(r.backend.cancel).toHaveBeenCalledTimes(1);
     expect(r.writes.slice(1).map(decode).join('')).toBe(`${PASTE_END}\x03x`);
+  });
+
+  it('a Ctrl+C typed in a keyboard mode (win32-input-mode, kitty) stops a paste as ETX does', async () => {
+    for (const ctrlC of ['\x1b[67;46;3;1;8;1_', '\x1b[99;5u', '\x1b[27;5;99~']) {
+      const r = rust();
+      const input = new PaneInput(document.createElement('div'), r.backend);
+      input.send(`\x1b[200~${'p'.repeat(PASTE_BYTES * 4)}\x1b[201~`);
+      await settle();
+      r.take(PASTE_BYTES);
+      input.send(ctrlC);
+      await settle();
+      expect(r.backend.cancel).toHaveBeenCalledTimes(1);
+      expect(r.writes.slice(1).map(decode).join('')).toBe(`${PASTE_END}${ctrlC}`);
+    }
+    // Its release, or another key's record, is not one.
+    expect(isCtrlC('\x1b[67;46;3;0;8;1_')).toBe(false);
+    expect(isCtrlC('\x1b[67;46;99;1;0;1_')).toBe(false);
+    expect(isCtrlC('\x1b[99;5:3u')).toBe(false);
   });
 
   it('Esc typed right after a paste that is done goes ahead of the keys typed after it', async () => {

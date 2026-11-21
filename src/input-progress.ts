@@ -23,6 +23,7 @@ import { invoke } from './invoke';
 import { setText } from './set-text';
 import { nth } from './bounds';
 import { log, warnWith } from './log';
+import { isCtrlC } from './keys/pane-keys';
 
 /**
  * How long a paste may take to drain before the pane shows its progress.
@@ -266,7 +267,8 @@ export class PaneInput {
   /** Send `data` to the shell, after everything sent before. */
   send(data: string | Uint8Array): void {
     if (this.disposed || !this.alive()) return;
-    if (data === '\x03' && this.pasteDraining()) {
+    // Ctrl+C, as whichever keyboard mode the program asked for typed it (keys/pane-keys.ts).
+    if (typeof data === 'string' && isCtrlC(data) && this.pasteDraining()) {
       this.dropRest();
       this.enqueue(data);
       return;

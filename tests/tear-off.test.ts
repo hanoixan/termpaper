@@ -149,6 +149,24 @@ describe('a torn-off tab\'s payload', () => {
     expect(parseTearOff(JSON.stringify(bad))!.panes.s1.held).toBeUndefined();
   });
 
+  it('carries the keyboard modes its program and ConPTY asked for: ConPTY asks for win32-input-mode only at its start', () => {
+    const keys = { win32: true, modifyOtherKeys: 0, kitty: { normal: [0], alternate: [0, 1] } };
+    const leaf = {
+      paneId: 'p8', sessionId: 'keys-session',
+      serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [] }, protocol: { userConsent: () => null, heldOutput: () => null },
+      keyModes: { state: () => keys },
+    };
+    const pane = carryPane(leaf);
+    expect(pane.keys).toEqual(keys);
+    const p = payload();
+    p.panes.s1.keys = pane.keys;
+    expect(carriedOptions(parseTearOff(JSON.stringify(p))!.panes.s1).carriedKeys).toEqual(keys);
+    // Modes that are not well formed are dropped, not used.
+    const bad = JSON.parse(JSON.stringify(p));
+    bad.panes.s1.keys = { win32: 1 };
+    expect(parseTearOff(JSON.stringify(bad))!.panes.s1.keys).toBeUndefined();
+  });
+
   it('marks a pane kept after a nonzero exit as exited, with its code and notice', () => {
     const leaf = {
       paneId: 'p9', sessionId: 'exited-session',

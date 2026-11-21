@@ -107,6 +107,11 @@ interface MiniSplitHooks {
   input: (data: string, key?: KeyboardEvent | null) => void;
   /** A key in the mini split: return true when it was handled and must not reach the shell. */
   onKey: (event: KeyboardEvent) => boolean;
+  /**
+   * A key `onKey` left, for the pane's process, encoded as its program asked (keys/pane-keys.ts) and given to
+   * `via`, the strip's own input (its onData hands it on, to `input`): true when it was (xterm then leaves it).
+   */
+  encodeKey?: (event: KeyboardEvent, via: (data: string, user: boolean) => void) => boolean;
   /** The mini split took the keyboard focus. */
   onFocus: () => void;
   /** The text selected in the pane behind it (a rectangle's, else xterm's), for a copy made in the strip; null for none. */
@@ -436,7 +441,7 @@ export class MiniSplit {
     applyPaneBackgrounds(box);
     this.renderer = this.hooks.renderer?.(term) ?? null;
     traceTerminal(term);
-    term.attachCustomKeyEventHandler((e) => !this.hooks.onKey(e));
+    term.attachCustomKeyEventHandler((e) => !(this.hooks.onKey(e) || (this.hooks.encodeKey?.(e, (d, user) => term.input(d, user)) ?? false)));
     // A wheel over the strip is the box's, which scrolls the pane: xterm leaves it alone on the normal
     // buffer, where a terminal without scrollback (this one) turns the wheel into arrow keys for the
     // shell. A full-screen program run from the strip gets it as xterm gives it (keys, or mouse reports),
