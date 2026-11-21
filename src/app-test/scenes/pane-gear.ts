@@ -157,7 +157,10 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
       await w.input.key('Escape');
       await until(() => !paneMenuShown() || null, 'the menu to close at Escape', 3000, 20);
       await sleep(SETTLE.menu);
-      c.ok(sent.length === 0, `Shift+F10 sent ${JSON.stringify(sent)}`);
+      // Shift's own press and release go out before F10 is known (win32-input-mode sends modifier keys): F10
+      // itself must not, as a record (its virtual key, 121) or as its legacy bytes.
+      const f10 = sent.filter((d) => d.startsWith('\x1b[121;') || d.includes('\x1b[21;'));
+      c.ok(f10.length === 0, `Shift+F10 sent F10: ${JSON.stringify(sent)}`);
     });
     await c.step('Alt+Shift+M is the program\'s: no menu', async () => {
       sent.length = 0;
