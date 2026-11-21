@@ -46,6 +46,7 @@ describe('the background page\'s frame', () => {
   let pane: HTMLElement;
   let strip: HTMLElement;
   let focused: ReturnType<typeof vi.fn>;
+  let redrawn: ReturnType<typeof vi.fn>;
   let bg: BackgroundPage;
 
   beforeEach(() => {
@@ -62,7 +63,8 @@ describe('the background page\'s frame', () => {
     root.appendChild(pane);
     document.body.appendChild(root);
     focused = vi.fn();
-    bg = new BackgroundPage(root, focused);
+    redrawn = vi.fn();
+    bg = new BackgroundPage(root, focused, redrawn);
     Object.assign(getSettings(), { backgroundColor: '#1e1e2e', backgroundImageOpacity: 100, backgroundImagePath: '' });
   });
   afterEach(() => {
@@ -86,8 +88,11 @@ describe('the background page\'s frame', () => {
     expect(document.body.firstElementChild).toBe(f);
     // Not yet loaded: the panes keep their own colour, never showing the desktop.
     expect(document.documentElement.classList.contains('tp-background-page')).toBe(false);
+    expect(redrawn).not.toHaveBeenCalled();
     f.dispatchEvent(new Event('load'));
     expect(document.documentElement.classList.contains('tp-background-page')).toBe(true);
+    // The terminals draw again over it (their last drawing was over the opaque colour).
+    expect(redrawn).toHaveBeenCalledOnce();
     expect(pane.style.backgroundColor).toBe('rgba(30, 30, 46, 0)');
     expect(strip.style.backgroundColor).toBe('transparent');
     expect(root.style.backgroundColor).toBe('transparent');

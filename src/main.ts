@@ -196,6 +196,10 @@ async function main() {
   // A focus its page takes is turned back to the pane that has the window's focus.
   const backgroundPage = new BackgroundPage(root, () => tabManager.forEachTerminal((terminal, leaf) => {
     if (leaf.container.classList.contains('split-view-leaf-focused') && leaf.container.offsetParent !== null) terminal.focus();
+  }), () => tabManager.forEachTerminal((terminal, leaf) => {
+    terminal.refresh(0, terminal.rows - 1);
+    const strip = leaf.miniSplit.terminal;
+    strip?.refresh(0, strip.rows - 1);
   }));
   // A window minimised or shown again changes its size (WebView2 keeps a minimised window's page visible).
   win.onResized(() => {

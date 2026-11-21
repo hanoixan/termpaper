@@ -67,9 +67,16 @@ export class BackgroundPage {
 
   /**
    * `area`: the panes' root, which the page lies under. `focusPane`: gives the keyboard to the window's
-   * pane when the frame took it with nothing to give it back to.
+   * pane when the frame took it with nothing to give it back to. `redraw`: draws the panes' terminals again
+   * once the page shows or goes (WebKitGTK on perfbox kept showing a terminal's last drawing, in its old
+   * colour, over the page until the terminal drew again).
    */
-  constructor(private readonly area: HTMLElement, private readonly focusPane: () => void, private readonly doc: Document = document) {
+  constructor(
+    private readonly area: HTMLElement,
+    private readonly focusPane: () => void,
+    private readonly redraw: () => void = () => {},
+    private readonly doc: Document = document,
+  ) {
     this.resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.place());
     this.resize?.observe(area);
     doc.defaultView?.addEventListener('resize', () => this.place());
@@ -118,6 +125,7 @@ export class BackgroundPage {
     frame.addEventListener('load', () => {
       if (this.frame !== frame) return;
       setBackgroundPageShown(true);
+      this.redraw();
       // Hidden as it loaded: the page pauses now.
       if (frame.style.display === 'none') this.showWhileVisible();
     });
@@ -134,6 +142,7 @@ export class BackgroundPage {
     this.frame.remove();
     this.frame = null;
     setBackgroundPageShown(false);
+    this.redraw();
   }
 
   /** The frame laid where `backgroundRect` says. */
