@@ -239,6 +239,13 @@
           }
         },
         {
+          "method": "pane.key",
+          "params": {
+            "pane": 0,
+            "key": "Backspace"
+          }
+        },
+        {
           "method": "background.state",
           "params": {
             "tag": "local-off",
@@ -398,13 +405,6 @@
         {
           "method": "settings.set",
           "params": {
-            "key": "backgroundPageNetwork",
-            "value": true
-          }
-        },
-        {
-          "method": "settings.set",
-          "params": {
             "key": "backgroundPageUrl",
             "value": "file:///{{checks}}/assets/background_page.html?tag=local-on"
           },
@@ -423,6 +423,13 @@
             "wsl",
             "macos"
           ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": true
+          }
         },
         {
           "method": "background.state",
