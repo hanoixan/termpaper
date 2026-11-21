@@ -162,6 +162,7 @@ export async function backgroundPoints(leaves: Leaves, params: Record<string, un
     points.push({ what: `pane ${i}`, x: r.left + r.width * 0.9, y: r.top + r.height * 0.85 });
   });
   let clipped: string | null = null;
+  let strip: string | null = null;
   if (params.miniSplit === true) {
     const leaf = leaves()[0];
     if (!leaf) throw new Error('no pane');
@@ -171,7 +172,8 @@ export async function backgroundPoints(leaves: Leaves, params: Record<string, un
     const b = box.getBoundingClientRect();
     points.push({ what: 'mini split', x: b.left + b.width * 0.95, y: b.top + b.height / 2 });
     clipped = leaf.terminal.element?.classList.contains('tp-under-mini-split') ? getComputedStyle(leaf.terminal.element).clipPath : null;
+    strip = leaf.miniSplit.rendererMode ?? 'dom';
   }
   await twoFrames();
-  return { width: window.innerWidth, height: window.innerHeight, colour: PAGE_COLOUR, points, clipped };
+  return { width: window.innerWidth, height: window.innerHeight, colour: PAGE_COLOUR, points, clipped, strip, renderers: leaves().map((l) => l.renderer.mode) };
 }
