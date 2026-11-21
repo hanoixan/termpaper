@@ -39,14 +39,31 @@ function nativePaste(): boolean {
   return ON_MAC && current === system;
 }
 
+/** How long a native paste's paste event may take to reach its target before the paste counts as not made. */
+const NATIVE_PASTE_WAIT_MS = 1000;
+
 /**
  * Pastes the clipboard into `target`, an element of the page that takes text (a pane's xterm textarea, a text
  * field), as the Mac's Cmd+V does: `target` gets the keyboard, then AppKit's paste. Whether it was sent so (on
- * the Mac); elsewhere false, and the caller reads the clipboard itself.
+ * the Mac); elsewhere false, and the caller reads the clipboard itself. AppKit pastes where the keyboard is when
+ * WebKit runs it, a moment later: when `target` could not take the keyboard, nothing is sent, and when its paste
+ * event has not come within NATIVE_PASTE_WAIT_MS (the keyboard went elsewhere meanwhile, the view took no
+ * `paste:`), `notice` says so.
  */
-export function pasteNatively(target: HTMLElement | null | undefined): boolean {
+export function pasteNatively(target: HTMLElement | null | undefined, notice: (text: string) => void = () => {}): boolean {
   if (!nativePaste() || !target) return false;
   target.focus();
+  if (document.activeElement !== target) {
+    notice('Not pasted: the keyboard could not be put where the paste goes');
+    return true;
+  }
+  let arrived = false;
+  const heard = () => { arrived = true; };
+  target.addEventListener('paste', heard, { capture: true, once: true });
+  setTimeout(() => {
+    target.removeEventListener('paste', heard, { capture: true });
+    if (!arrived) notice('Not pasted: the paste did not arrive');
+  }, NATIVE_PASTE_WAIT_MS);
   invoke('native_paste').catch(warnWith('clipboard', 'Could not paste:'));
   return true;
 }
@@ -68,7 +85,7 @@ export function copyText(text: string, what = 'copy'): void {
  * tells the pane, which shows it in its strip.
  */
 export function pasteClipboard(terminal: Pick<Terminal, 'paste'> & { textarea?: HTMLElement }, notice: (text: string) => void = () => {}): Promise<void> {
-  if (pasteNatively(terminal.textarea)) return Promise.resolve();
+  if (pasteNatively(terminal.textarea, notice)) return Promise.resolve();
   return readClipboard().then((text) => {
     if (text) terminal.paste(text);
   }, (e: unknown) => {

@@ -47,6 +47,8 @@ pub fn restore() -> Result<Value, String> {
     match before {
         Some(Some(text)) => {
             write(&text)?;
+            #[cfg(target_os = "linux")]
+            keep()?;
             Ok(json!({ "restored": true }))
         }
         _ => Ok(json!({ "restored": false })),
@@ -242,6 +244,17 @@ fn board() -> gtk::Clipboard {
 fn write(text: &str) -> Result<(), String> {
     let text = text.to_string();
     on_main(move || board().set_text(&text))
+}
+
+/// The restored text handed to the desktop's clipboard manager, where there is one, so it outlasts the
+/// harness, which owns it (GTK's `store`). With none, it goes when the harness quits.
+#[cfg(target_os = "linux")]
+fn keep() -> Result<(), String> {
+    on_main(|| {
+        let board = board();
+        board.set_can_store(&[]);
+        board.store();
+    })
 }
 
 #[cfg(target_os = "linux")]

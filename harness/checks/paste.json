@@ -58,7 +58,7 @@
     {
       "id": "paste-outside",
       "title": "Paste from the pane menu pastes another program's copy, with no prompt",
-      "text": "The harness, a program apart from Termpaper, puts known text on the system clipboard; the pane menu's Paste types it into the shell without calling the engine's clipboard API, and Enter runs it. No permission was asked for and no window opened. The step needs Termpaper to read and write the clipboard while it is not focused: not on Wayland, where the compositor gives the clipboard to the focused window alone (perfbox: the by-hand step covers it). On the Mac it also needs the system to let Termpaper read another program's pasteboard without its \"Allow Paste\" alert (NSPasteboard accessBehavior alwaysAllow); where it would ask, the step is not run here, so no alert shows, and the paste is the by-hand step's.",
+      "text": "The harness, a program apart from Termpaper, puts known text on the system clipboard; the pane menu's Paste types it into the shell without calling the engine's clipboard API, and Enter runs it. No permission was asked for and no window opened. The step needs Termpaper to read and write the clipboard while it is not focused: not on Wayland, where the compositor gives the clipboard to the focused window alone (perfbox: the by-hand step covers it). On the Mac it also needs the system to let Termpaper read another program's pasteboard without its \"Allow Paste\" alert (NSPasteboard accessBehavior alwaysAllow); where it would ask, the step is not run here, so no alert shows, and the paste is the by-hand step's. On the Mac a pass shows that the native paste (AppKit's paste:, as Cmd+V) pastes another app's copy through the pane's paste; it does not show that macOS asks nothing, since the step runs only where the pasteboard is alwaysAllow. Whether an installed app at accessBehavior default shows no \"Allow Paste\" alert is the by-hand step's.",
       "kind": "auto",
       "run": [
         {
@@ -287,7 +287,7 @@
     {
       "id": "by-hand",
       "title": "Paste by hand",
-      "text": "Copy some text in another program. In the pane, Shift+right click (Ctrl+Shift+click on the Mac) and choose Paste: the text is typed at the prompt, and nothing asks for a permission. Open Settings, right click a text field and choose Paste: the text goes into the field, with no prompt. Copy from that field's menu, and from the pane menu, then paste in another program: it has the text.",
+      "text": "Copy some text in another program. In the pane, Shift+right click (Ctrl+Shift+click on the Mac) and choose Paste: the text is typed at the prompt, and nothing asks for a permission. Open Settings, right click a text field and choose Paste: the text goes into the field, with no prompt. Copy from that field's menu, and from the pane menu, then paste in another program: it has the text. On the Mac, use an installed Termpaper.app that has never shown macOS's \"Allow Paste\" alert (not listed in System Settings > Privacy & Security > Paste from Other Apps): Paste from the pane menu and from a Settings field's menu must show no alert. Say in the note which it was.",
       "kind": "manual",
       "answer": {
         "type": "choice",
