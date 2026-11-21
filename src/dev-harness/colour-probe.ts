@@ -97,7 +97,7 @@ function themeOf(t: Terminal): ThemeState | undefined {
 
 /**
  * The samples on the screen and the pixel at the centre of each one's cell, both taken in the frame
- * that draws them (no preserveDrawingBuffer needed, and a program redrawing them cannot move them
+ * that draws them (drawn at once, through the render service's own render) (no preserveDrawingBuffer needed, and a program redrawing them cannot move them
  * between the two). Unread (null) without a WebGL canvas.
  */
 function readCells(t: Terminal): Promise<{ cells: Found[]; got: (number | null)[] }> {
@@ -130,7 +130,11 @@ function readCells(t: Terminal): Promise<{ cells: Found[]; got: (number | null)[
       sub.dispose();
       resolve(read());
     });
-    t.refresh(0, t.rows - 1);
+    // Drawn now, in this task, rather than at the next animation frame, which an unfocused or covered
+    // window may not get (WebKit on the Mac gave none in 2 s, and a drawing read later is blank).
+    const service = (t as unknown as { _core: { _renderService?: { _renderRows?: (start: number, end: number) => void } } })._core._renderService;
+    if (typeof service?._renderRows === 'function') service._renderRows(0, t.rows - 1);
+    else t.refresh(0, t.rows - 1);
   });
 }
 
