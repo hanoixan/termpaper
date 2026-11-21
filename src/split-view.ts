@@ -1144,8 +1144,8 @@ export class SplitViewTree {
       // Else a selection made in the strip's own rows, as the pane at the bottom copies its own.
       if (leaf.miniSplit.copySelection()) return true;
     }
-    // The selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
-    if (!event.altKey && !leaf.selectionCursor.active) return false;
+    // The pane menu's keys, the selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
+    if (!event.altKey && !leaf.selectionCursor.active && !isPaneMenuKey(event, macClicks())) return false;
     return this.handleKeyAccelerator(event, leaf);
   }
 

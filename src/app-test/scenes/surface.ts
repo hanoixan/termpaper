@@ -35,11 +35,13 @@ const WIN32_RECORD = /\x1b\[(\d*);(\d*);(\d*);(\d*);(\d*);(\d*)_/g;
 
 /**
  * Whether `data`, what a pane's program was sent for one key, is that key exactly once: in win32-input-mode
- * one press record and one release record of virtual key `vk`, the press carrying the character the legacy
- * bytes `legacy` have when they are one (Ctrl+R's 0x12), and nothing else but modifier keys' records; else
- * the legacy bytes, once, and nothing more. `done`: the key has come whole (its release, or its bytes).
+ * one press record of virtual key `vk` and then one release record, both with Ctrl held when `ctrl` and no
+ * other modifier (the record's control key state, lock and enhanced-key bits aside), the press carrying the
+ * character the legacy bytes `legacy` have when they are one (Ctrl+R's 0x12), and nothing else but modifier
+ * keys' records; else the legacy bytes, once, and nothing more. `done`: the key has come whole (its release,
+ * or its bytes).
  */
-function keyReached(data: string, legacy: string, vk: number): { done: boolean; once: boolean; why: string } {
+function keyReached(data: string, legacy: string, vk: number, ctrl: boolean): { done: boolean; once: boolean; why: string } {
   const records = [...data.matchAll(WIN32_RECORD)].map((m) => m.slice(1).map((f) => Number(f || 0)));
   if (records.length === 0) {
     const times = data.split(legacy).length - 1;
@@ -52,9 +54,15 @@ function keyReached(data: string, legacy: string, vk: number): { done: boolean; 
   const releases = mine.filter((f) => f[3] === 0);
   const others = records.filter(([v]) => v !== vk && !MODIFIERS.includes(v!));
   const char = legacy.length === 1 ? legacy.charCodeAt(0) : 0;
-  const once = presses.length === 1 && releases.length === 1 && presses[0]![5] === 1 && presses[0]![2] === char
-    && others.length === 0 && rest === '';
-  return { done: releases.length > 0, once, why: `win32: ${presses.length} press, ${releases.length} release, others ${others.length}, char ${presses[0]?.[2]}, rest ${JSON.stringify(rest)}` };
+  // The control key state: right Alt 0x1, left Alt 0x2, right Ctrl 0x4, left Ctrl 0x8, Shift 0x10.
+  const held = (f: number[]) => {
+    const cs = f[4]!;
+    return ((cs & 0xc) !== 0) === ctrl && (cs & 0x13) === 0;
+  };
+  const once = presses.length === 1 && releases.length === 1 && mine[0] === presses[0] && presses[0]![5] === 1
+    && presses[0]![2] === char && held(presses[0]!) && held(releases[0]!) && others.length === 0 && rest === '';
+  const states = mine.map((f) => `${f[3] ? 'down' : 'up'} ${f[4]}`).join(', ');
+  return { done: releases.length > 0, once, why: `win32: ${presses.length} press, ${releases.length} release (${states}), others ${others.length}, char ${presses[0]?.[2]}, rest ${JSON.stringify(rest)}` };
 }
 
 export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
@@ -167,9 +175,10 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
       sent.length = 0;
       await w.input.key(chord);
       // Its release's record, or its legacy bytes; then a settle, for anything sent twice.
-      await until(() => keyReached(sent.join(''), data, vk).done || null, chord, 1000, 10).catch(() => null);
+      const ctrl = chord.startsWith('Ctrl+');
+      await until(() => keyReached(sent.join(''), data, vk, ctrl).done || null, chord, 1000, 10).catch(() => null);
       await sleep(SETTLE.key);
-      const reached = keyReached(sent.join(''), data, vk);
+      const reached = keyReached(sent.join(''), data, vk, ctrl);
       if (!reached.once) missing.push(`${chord} sent ${JSON.stringify(sent)} (${reached.why})`);
     }
     for (const chord of others) {

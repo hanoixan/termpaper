@@ -298,6 +298,24 @@ describe('the pane menu', () => {
     expect(heard).toHaveBeenCalledTimes(1);
   });
 
+  it('in the mini split too, the menu keys open the menu and go no further (not to its encoder)', () => {
+    const leaf = leaves[0];
+    const mini = tree as unknown as { handleMiniSplitKey(e: KeyboardEvent, leaf: ViewLeaf): boolean };
+    const k = (type: string, key: string, o: KeyboardEventInit = {}) => mini.handleMiniSplitKey(new KeyboardEvent(type, { key, bubbles: true, cancelable: true, ...o }), leaf);
+    expect(k('keydown', 'F10', { shiftKey: true })).toBe(true);
+    expect(shown()).toBe(true);
+    expect(k('keyup', 'F10', { shiftKey: true })).toBe(true);
+    hidePaneMenu();
+    expect(k('keydown', 'ContextMenu')).toBe(true);
+    expect(shown()).toBe(true);
+    expect(k('keyup', 'ContextMenu')).toBe(true);
+    hidePaneMenu();
+    // Other keys are the strip's shell's, as before: F10 alone, a letter.
+    expect(k('keydown', 'F10')).toBe(false);
+    expect(k('keydown', 'x')).toBe(false);
+    expect(shown()).toBe(false);
+  });
+
   it('a press on the gear takes no keyboard and does not reach the pane', () => {
     const textarea = leaves[0].container.querySelector('textarea')!;
     textarea.focus();
