@@ -6,6 +6,7 @@
 //! no release script builds it.
 
 mod checklist;
+mod clipboard;
 mod layout;
 mod results;
 mod runner;
@@ -539,7 +540,7 @@ impl runner::Target for Session {
     }
 }
 
-static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+pub(crate) static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 type State<'a> = tauri::State<'a, Arc<Session>>;
 

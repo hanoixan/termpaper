@@ -389,6 +389,14 @@ impl Runner<'_> {
                 )?;
                 Ok(json!({ "offsets": offsets }))
             }
+            // The system clipboard, as another program than Termpaper sets and reads it (clipboard.rs).
+            "harness.clipboardSet" => crate::clipboard::set(
+                params["text"]
+                    .as_str()
+                    .ok_or("harness.clipboardSet needs a text")?,
+            ),
+            "harness.clipboardGet" => crate::clipboard::get(),
+            "harness.clipboardRestore" => crate::clipboard::restore(),
             "harness.wait" => {
                 std::thread::sleep(Duration::from_millis(params["ms"].as_u64().unwrap_or(1000)));
                 Ok(Value::Null)

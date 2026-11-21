@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const invoke = vi.fn(async (cmd: string, _args?: unknown): Promise<unknown> => (cmd === 'clipboard_read_text' ? 'from the system' : null));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown) => invoke(cmd, args) }));
 
-import { copySelection, copyText, pasteClipboard, readClipboard, useClipboard } from '../src/clipboard';
+import { copySelection, copyText, pasteClipboard, readClipboard, useClipboardForChecks } from '../src/clipboard';
 import { log } from '../src/log';
 
 /** The engine's clipboard API, which must never be called: its read asks in the engine's own prompt. */
@@ -55,9 +55,9 @@ describe('copySelection', () => {
   const write = vi.fn(async (_text: string) => {});
   beforeEach(() => {
     write.mockClear();
-    useClipboard({ read: async () => null, write });
+    useClipboardForChecks({ read: async () => null, write });
   });
-  afterEach(() => useClipboard(null));
+  afterEach(() => useClipboardForChecks(null));
   const terminal = (selection: string | null) => ({
     hasSelection: () => selection !== null,
     getSelection: () => selection ?? '',

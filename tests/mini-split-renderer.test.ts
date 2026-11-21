@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { MiniSplit, miniSplitPageKey, setMiniSplitOff, wheelRows } from '../src/mini-split';
-import { useClipboard } from '../src/clipboard';
+import { useClipboardForChecks } from '../src/clipboard';
 
 const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
 
@@ -207,7 +207,7 @@ describe('MiniSplit input (RFC 7.4)', () => {
 describe('MiniSplit copy', () => {
   it('Ctrl+C\'s copy takes a selection made in the strip\'s own rows', async () => {
     const writeText = vi.fn((_t: string) => Promise.resolve());
-    useClipboard({ read: async () => null, write: writeText });
+    useClipboardForChecks({ read: async () => null, write: writeText });
     const { main, mini, done } = await pane();
     main.scrollLines(-5);
     mini.update();
@@ -217,7 +217,7 @@ describe('MiniSplit copy', () => {
     expect(mini.copySelection()).toBe(true);
     expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^line$/));
     expect(mini.terminal!.hasSelection()).toBe(false);
-    useClipboard(null);
+    useClipboardForChecks(null);
     done();
   });
 });

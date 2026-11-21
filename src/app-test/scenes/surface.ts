@@ -144,6 +144,18 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     const heard = (await frameEvalAll<boolean[] | null>(null, 'window.__menus || null')).map((f) => f.value ?? []).flat();
     c.note(`right clicks the pages heard: ${heard.length}, every one prevented ${heard.every(Boolean)}`);
     c.ok(heard.length > 0 && heard.every(Boolean), `a page left the engine's menu on (${JSON.stringify(heard)})`);
+    // A program's page asks the engine for permissions (notifications, the location, a clipboard read): each is
+    // answered at once, and none granted, so no prompt waits on the user (engine.rs; a sandboxed frame's opaque
+    // origin is refused by the engine itself, or by the app).
+    const ASK_IN_FRAME = "(window.__perm = [], Notification.requestPermission().then((r) => window.__perm.push('notifications ' + r), () => window.__perm.push('notifications refused')), "
+      + "navigator.geolocation.getCurrentPosition(() => window.__perm.push('geolocation granted'), (e) => window.__perm.push('geolocation ' + e.code), { timeout: 3000 }), "
+      + "navigator.clipboard.readText().then(() => window.__perm.push('clipboard read'), () => window.__perm.push('clipboard refused')), true)";
+    await frameEvalAll(null, ASK_IN_FRAME);
+    await sleep(2000);
+    const pageAnswers = (await frameEvalAll<string[] | null>(null, 'window.__perm || null')).map((f) => f.value).filter((v): v is string[] => !!v);
+    c.note(`permissions the pages asked for: ${JSON.stringify(pageAnswers)}`);
+    c.ok(pageAnswers.length > 0 && pageAnswers.every((a) => a.length === 3 && a.every((r) => !/granted| read$/.test(r))),
+      `a page's permission request waited or was granted: ${JSON.stringify(pageAnswers)}`);
     for (const p of [0, 1]) { await w.focus(p); await w.input.key('Ctrl+C'); }
   } finally {
     window.removeEventListener('contextmenu', record, true);

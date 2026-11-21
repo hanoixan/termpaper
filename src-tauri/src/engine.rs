@@ -202,30 +202,54 @@ pub fn permission(kind: tauri::webview::PermissionKind) -> tauri::webview::Permi
     }
 }
 
-/// The permission requests refused so far, as `(window, kind)`, in order (the dev harness reads them).
-static REFUSED_PERMISSIONS: std::sync::Mutex<Vec<(String, String)>> =
+/// The permission requests refused, by window and kind, with how many times each: one entry per pair, so
+/// a document asking in a loop grows neither this nor the log (only the first of each pair is logged).
+static REFUSED_PERMISSIONS: std::sync::Mutex<Vec<(String, String, u64)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// The app's answer to a permission request from `webview` (`permission`), logged when it is a refusal.
+/// Counts a refusal of `kind` to `window`; whether it is the first of that pair.
+fn count_refusal(refused: &mut Vec<(String, String, u64)>, window: &str, kind: &str) -> bool {
+    match refused
+        .iter_mut()
+        .find(|(w, k, _)| w == window && k == kind)
+    {
+        Some((_, _, n)) => {
+            *n += 1;
+            false
+        }
+        None => {
+            refused.push((window.to_string(), kind.to_string(), 1));
+            true
+        }
+    }
+}
+
+/// The app's answer to a permission request from `webview` (`permission`); a refusal is counted, and the
+/// first of each window's kind logged.
 pub fn on_permission_request(
     webview: tauri::Webview,
     kind: tauri::webview::PermissionKind,
 ) -> tauri::webview::PermissionResponse {
     let response = permission(kind);
     if response == tauri::webview::PermissionResponse::Deny {
-        crate::applog::warn(&format!(
-            "window {}: a {kind} permission request was refused",
-            webview.label()
-        ));
-        REFUSED_PERMISSIONS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((webview.label().to_string(), kind.to_string()));
+        let first = count_refusal(
+            &mut REFUSED_PERMISSIONS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            webview.label(),
+            &kind.to_string(),
+        );
+        if first {
+            crate::applog::warn(&format!(
+                "window {}: a {kind} permission request was refused (and any more of them, unlogged)",
+                webview.label()
+            ));
+        }
     }
     response
 }
 
-/// The permission requests refused so far, as `[{ window, kind }]`.
+/// The permission requests refused so far, as `[{ window, kind, times }]`, in the order each was first.
 #[cfg_attr(not(any(windows, feature = "dev-harness")), allow(dead_code))] // read's (Windows), the dev harness's
 pub fn refused_permissions() -> serde_json::Value {
     let refused = REFUSED_PERMISSIONS
@@ -234,7 +258,9 @@ pub fn refused_permissions() -> serde_json::Value {
     serde_json::Value::Array(
         refused
             .iter()
-            .map(|(window, kind)| serde_json::json!({ "kind": kind, "window": window }))
+            .map(|(window, kind, times)| {
+                serde_json::json!({ "kind": kind, "times": times, "window": window })
+            })
             .collect(),
     )
 }
@@ -617,6 +643,26 @@ mod tests {
         assert_eq!(
             permission(PermissionKind::Autoplay),
             PermissionResponse::Default
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_counted_once_per_window_and_kind() {
+        let mut refused = Vec::new();
+        assert!(count_refusal(&mut refused, "main", "notifications"));
+        assert!(!count_refusal(&mut refused, "main", "notifications"));
+        assert!(count_refusal(&mut refused, "main", "geolocation"));
+        assert!(count_refusal(&mut refused, "w2", "notifications"));
+        for _ in 0..1000 {
+            count_refusal(&mut refused, "main", "notifications");
+        }
+        assert_eq!(
+            refused,
+            vec![
+                ("main".into(), "notifications".into(), 1002),
+                ("main".into(), "geolocation".into(), 1),
+                ("w2".into(), "notifications".into(), 1),
+            ]
         );
     }
 

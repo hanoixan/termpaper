@@ -8,7 +8,7 @@ import type { Terminal } from '@xterm/xterm';
 import { invoke } from './invoke';
 import { warnWith } from './log';
 
-/** A clipboard's text: the system's, or a check's own (`useClipboard`). */
+/** A clipboard's text: the system's, or a check's own (`useClipboardForChecks`). */
 interface ClipboardText {
   /** Its text; null when it holds none. */
   read(): Promise<string | null>;
@@ -23,7 +23,7 @@ const system: ClipboardText = {
 let current: ClipboardText = system;
 
 /** A clipboard of a check's own in place of the system's (the self-test, the dev harness); null: the system's again. */
-export function useClipboard(clipboard: ClipboardText | null): void {
+export function useClipboardForChecks(clipboard: ClipboardText | null): void {
   current = clipboard ?? system;
 }
 

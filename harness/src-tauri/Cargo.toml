@@ -32,6 +32,10 @@ webview2-com = "0.39"
 # Termpaper and what it starts in a job object that ends with the harness.
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
+# Linux: the clipboard the harness sets as a program apart from Termpaper (clipboard.rs), GTK's (as tauri's).
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 # Linux and macOS: Termpaper's process group, stopped as one.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

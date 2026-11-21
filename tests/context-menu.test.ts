@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isBrowserKey, suppressBrowserMenus } from '../src/context-menu';
-import { useClipboard } from '../src/clipboard';
+import { useClipboardForChecks } from '../src/clipboard';
 
 const fire = (target: Element, type: string, init: MouseEventInit = {}) => {
   const e = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
@@ -54,7 +54,7 @@ describe('suppressBrowserMenus', () => {
     const clipboard = { read: vi.fn(async () => held), write: vi.fn(async (t: string) => { held = t; }) };
     const webApi = { readText: vi.fn(), writeText: vi.fn() };
     Object.defineProperty(navigator, 'clipboard', { value: webApi, configurable: true });
-    useClipboard(clipboard);
+    useClipboardForChecks(clipboard);
     try {
       const choose = (label: string) => {
         fire(field, 'contextmenu', { button: 2, clientX: 10, clientY: 20 });
@@ -72,7 +72,7 @@ describe('suppressBrowserMenus', () => {
       expect(webApi.readText).not.toHaveBeenCalled();
       expect(webApi.writeText).not.toHaveBeenCalled();
     } finally {
-      useClipboard(null);
+      useClipboardForChecks(null);
     }
   });
 

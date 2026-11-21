@@ -3,22 +3,37 @@
 //! (WebView2's "clipboard" dialog, WKWebView's Paste callout), which is no part of Termpaper
 //! (reference/designs/no-browser-surface.md). Windows: the Win32 clipboard (CF_UNICODETEXT). macOS: the
 //! general NSPasteboard. Linux: GTK's CLIPBOARD selection (the primary selection is lib.rs's
-//! `primary_selection_*`). The commands are the app's (contract.json): the programs' pages, sandboxed
-//! frames with `connect-src 'none'` and an opaque origin, reach no command.
+//! `primary_selection_*`). The commands are the app's (contract.json). The programs' pages reach no
+//! command: Tauri gives its invoke key to the app's own document alone (its main frame), and drops a
+//! request without it; their frames' origins are opaque besides.
+
+/// The most clipboard text a paste takes (64 MiB as UTF-8 or UTF-16): more is refused, and nothing pasted.
+const MAX_TEXT_BYTES: usize = 64 << 20;
+
+fn too_big(bytes: usize) -> String {
+    format!(
+        "the clipboard's text is {} MiB, over the {} MiB a paste takes: nothing pasted",
+        bytes >> 20,
+        MAX_TEXT_BYTES >> 20
+    )
+}
 
 /// The clipboard's text, or None when it holds none.
 pub fn read_text() -> Result<Option<String>, String> {
-    imp::read_text()
+    match imp::read_text()? {
+        Some(text) if text.len() > MAX_TEXT_BYTES => Err(too_big(text.len())),
+        text => Ok(text),
+    }
 }
 
-/// Makes `text` the clipboard's contents.
-pub fn write_text(text: &str) -> Result<(), String> {
-    imp::write_text(text)
+/// Makes `text` the clipboard's contents. `owner`: the window that does (Windows' HWND, as a number).
+pub fn write_text(text: &str, owner: Option<usize>) -> Result<(), String> {
+    imp::write_text(text, owner)
 }
 
 #[cfg(windows)]
 mod imp {
-    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
         OpenClipboard, SetClipboardData,
@@ -29,21 +44,23 @@ mod imp {
 
     /// CF_UNICODETEXT: UTF-16, ending in a NUL.
     const CF_UNICODETEXT: u32 = 13;
-    /// Another program may hold the clipboard open for a moment: tries this many times, 10 ms apart.
-    const OPEN_TRIES: u32 = 20;
+    /// Another program may hold the clipboard open for a moment: tries this many times, 5 ms apart (on
+    /// the main thread, so 50 ms at most).
+    const OPEN_TRIES: u32 = 10;
 
     /// The clipboard, open until it is dropped.
     struct Open;
 
     impl Open {
-        fn new() -> Result<Self, String> {
+        /// Opened by `owner` (a window: what SetClipboardData after EmptyClipboard wants), or by none.
+        fn new(owner: Option<usize>) -> Result<Self, String> {
             let mut last = None;
             for _ in 0..OPEN_TRIES {
-                match unsafe { OpenClipboard(None) } {
+                match unsafe { OpenClipboard(owner.map(|h| HWND(h as *mut _))) } {
                     Ok(()) => return Ok(Open),
                     Err(e) => last = Some(e),
                 }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
             Err(format!(
                 "the clipboard is held by another program: {}",
@@ -59,7 +76,7 @@ mod imp {
     }
 
     pub fn read_text() -> Result<Option<String>, String> {
-        let _open = Open::new()?;
+        let _open = Open::new(None)?;
         if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) }.is_err() {
             return Ok(None);
         }
@@ -71,6 +88,10 @@ mod imp {
         }
         // Up to its NUL, within the block's size.
         let units = unsafe { GlobalSize(memory) } / 2;
+        if units * 2 > super::MAX_TEXT_BYTES {
+            let _ = unsafe { GlobalUnlock(memory) };
+            return Err(super::too_big(units * 2));
+        }
         let wide = unsafe { std::slice::from_raw_parts(data, units) };
         let len = wide.iter().position(|&u| u == 0).unwrap_or(units);
         let text = String::from_utf16_lossy(&wide[..len]);
@@ -78,7 +99,7 @@ mod imp {
         Ok(Some(text))
     }
 
-    pub fn write_text(text: &str) -> Result<(), String> {
+    pub fn write_text(text: &str, owner: Option<usize>) -> Result<(), String> {
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         let bytes = wide.len() * 2;
         let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) }.map_err(|e| e.to_string())?;
@@ -89,13 +110,13 @@ mod imp {
         }
         unsafe { std::ptr::copy_nonoverlapping(wide.as_ptr(), data, wide.len()) };
         let _ = unsafe { GlobalUnlock(memory) };
-        let open = Open::new();
+        let open = Open::new(owner);
         let result = open.and_then(|_open| {
             unsafe { EmptyClipboard() }.map_err(|e| e.to_string())?;
             // The system owns the block once it is set.
             unsafe { SetClipboardData(CF_UNICODETEXT, Some(HANDLE(memory.0))) }
                 .map(|_| ())
-                .map_err(|e| e.to_string())
+                .map_err(|e| format!("the clipboard was cleared, and the text not set: {e}"))
         });
         if result.is_err() {
             let _ = unsafe { GlobalFree(Some(memory)) };
@@ -116,7 +137,7 @@ mod imp {
             .map(|s| s.to_string()))
     }
 
-    pub fn write_text(text: &str) -> Result<(), String> {
+    pub fn write_text(text: &str, _owner: Option<usize>) -> Result<(), String> {
         let board = NSPasteboard::generalPasteboard();
         board.clearContents();
         if board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString }) {
@@ -138,7 +159,7 @@ mod imp {
         Ok(clipboard().wait_for_text().map(String::from))
     }
 
-    pub fn write_text(text: &str) -> Result<(), String> {
+    pub fn write_text(text: &str, _owner: Option<usize>) -> Result<(), String> {
         clipboard().set_text(text);
         Ok(())
     }
@@ -150,9 +171,36 @@ mod imp {
         Err("no clipboard here".into())
     }
 
-    pub fn write_text(_: &str) -> Result<(), String> {
+    pub fn write_text(_: &str, _: Option<usize>) -> Result<(), String> {
         Err("no clipboard here".into())
     }
+}
+
+/// How the system lets Termpaper read another program's clipboard without asking: macOS 15.4 and later's
+/// `NSPasteboard.accessBehavior` for the general pasteboard (`default` and `ask` show the system's "Allow
+/// Paste" alert at a read that is not a native paste; `alwaysAllow`, `alwaysDeny`), else `none` (no such
+/// check). The dev harness reads it (app.clipboardAccess).
+#[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
+pub fn access() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardAccessBehavior};
+        let board = NSPasteboard::generalPasteboard();
+        let responds: bool =
+            unsafe { objc2::msg_send![&board, respondsToSelector: objc2::sel!(accessBehavior)] };
+        if !responds {
+            return "none";
+        }
+        match board.accessBehavior() {
+            NSPasteboardAccessBehavior::Default => "default",
+            NSPasteboardAccessBehavior::Ask => "ask",
+            NSPasteboardAccessBehavior::AlwaysAllow => "alwaysAllow",
+            NSPasteboardAccessBehavior::AlwaysDeny => "alwaysDeny",
+            _ => "unknown",
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    "none"
 }
 
 /// The clipboard's text (None when it holds none). On the main thread (not async): GTK waits for the
@@ -162,10 +210,18 @@ pub fn clipboard_read_text() -> Result<Option<String>, String> {
     read_text()
 }
 
-/// Makes `text` the clipboard's contents. On the main thread (not async), as `clipboard_read_text`.
+/// Makes `text` the clipboard's contents, `window` its owner. On the main thread (not async), as
+/// `clipboard_read_text`.
 #[tauri::command]
-pub fn clipboard_write_text(text: String) -> Result<(), String> {
-    write_text(&text)
+pub fn clipboard_write_text(window: tauri::WebviewWindow, text: String) -> Result<(), String> {
+    #[cfg(windows)]
+    let owner = window.hwnd().ok().map(|h| h.0 as usize);
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = window;
+        None
+    };
+    write_text(&text, owner)
 }
 
 #[cfg(test)]
@@ -185,10 +241,10 @@ mod tests {
         }
         let before = super::read_text().unwrap();
         let text = "Termpaper clipboard test \u{e9}\u{4e2d}\u{1f600}\nsecond line";
-        super::write_text(text).unwrap();
+        super::write_text(text, None).unwrap();
         let back = super::read_text().unwrap();
         if let Some(before) = before {
-            super::write_text(&before).unwrap();
+            super::write_text(&before, None).unwrap();
         }
         assert_eq!(back.as_deref(), Some(text));
     }

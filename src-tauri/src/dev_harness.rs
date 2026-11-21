@@ -470,6 +470,19 @@ mod live {
                 "app.heap" => Ok(json!({ "heapMb": malloc_heap_mb() })),
                 // The permission requests the engine was refused, so no prompt showed (engine.rs).
                 "app.permissions" => Ok(json!({ "refused": crate::engine::refused_permissions() })),
+                // Whether a read of another program's clipboard would raise macOS's paste alert
+                // (clipboard.rs). AppKit's: on the main thread.
+                "app.clipboardAccess" => {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    app.run_on_main_thread(move || {
+                        let _ = tx.send(crate::clipboard::access());
+                    })
+                    .map_err(|e| RpcError::failed(e.to_string()))?;
+                    let access = rx
+                        .recv_timeout(Duration::from_secs(5))
+                        .map_err(|_| RpcError::failed("the main thread did not answer"))?;
+                    Ok(json!({ "access": access }))
+                }
                 "window.move" => move_window(app, &params),
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),

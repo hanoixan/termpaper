@@ -1,7 +1,7 @@
 {
   "name": "paste",
   "title": "Paste and copy go through Termpaper, and the engine asks no permission",
-  "description": "The pane menu's Paste reads the system clipboard through Termpaper's own command (src-tauri/src/clipboard.rs), never the engine's clipboard API, whose read asks the user for a permission in the engine's own prompt (the owner's report: WebView2's permission dialog at the pane menu's Paste). The pasted text goes through the pane's paste and input, as typed, and the shell runs it. Copy writes the system clipboard the same way. Every permission a document asks the engine for is refused by the app (src-tauri/src/engine.rs), so no prompt shows: a notification or location request from the page is denied at once. The automatic steps put known text on the system clipboard and put its text back after (text only); they act through the page's own events, with no window focused (run with -AutoOnly).",
+  "description": "The pane menu's Paste reads the system clipboard through Termpaper's own command (src-tauri/src/clipboard.rs), never the engine's clipboard API, whose read asks the user for a permission in the engine's own prompt (the owner's report: WebView2's permission dialog at the pane menu's Paste). The pasted text goes through the pane's paste and input, as typed, and the shell runs it. Copy writes the system clipboard the same way. Every permission a document asks the engine for is refused by the app (src-tauri/src/engine.rs), so no prompt shows: a notification or location request from the page is denied at once. The automatic steps put known text on the system clipboard, first from a program apart from Termpaper (the harness: PowerShell's Set-Clipboard on Windows, pbcopy on the Mac, its own GTK clipboard on Linux) as the user's copy in another program does, then through Termpaper, and put its text back after (text only); they act through the page's own events, with no window focused (run with -AutoOnly).",
   "steps": [
     {
       "id": "start",
@@ -9,16 +9,142 @@
       "text": "The default shell starts from the launch window. No permission has been asked for, and Termpaper has its one window.",
       "kind": "auto",
       "run": [
-        { "method": "harness.waitReady", "params": { "window": "main" } },
-        { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
-        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
-        { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "app.permissions", "expect": "^\\{\"refused\":\\[\\]\\}$" },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$" }
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        },
+        {
+          "method": "window.list",
+          "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"
+        }
       ],
       "verify": "A prompt in the window's one pane.",
-      "shots": { "windows": "main" }
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "paste-outside",
+      "title": "Paste from the pane menu pastes another program's copy, with no prompt",
+      "text": "The harness, a program apart from Termpaper, puts known text on the system clipboard; the pane menu's Paste types it into the shell without calling the engine's clipboard API, and Enter runs it. No permission was asked for and no window opened. On the Mac the step needs the system to let Termpaper read another program's pasteboard without its \"Allow Paste\" alert (NSPasteboard accessBehavior alwaysAllow); where it would ask, the step is not run here, so no alert shows, and the paste is the by-hand step's.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.clipboardAccess",
+          "expect": "\"access\":\"(alwaysAllow|none)\"",
+          "require": true,
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.clipboardSet",
+          "params": {
+            "text": "echo outside-paste-{{run}}"
+          }
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "label": "Paste",
+            "clipboard": "outside",
+            "text": "echo outside-paste-{{run}}"
+          },
+          "expect": "\"label\":\"Paste\",\"menu\":false,\"pasted\":true,\"webApi\":0\\}$"
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\r"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^outside-paste-{{run}}\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        },
+        {
+          "method": "window.list",
+          "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"
+        }
+      ],
+      "verify": "The pane shows the pasted echo and what it printed; nothing over the window.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "copy-outside",
+      "title": "The pane menu's Copy reaches another program",
+      "text": "Select All, then the pane menu's Copy: the harness, a program apart from Termpaper, reads the system clipboard and finds the pane's text. Then the clipboard's text from before the run is put back.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.clipboardAccess",
+          "expect": "\"access\":\"(alwaysAllow|none)\"",
+          "require": true,
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "label": "Copy",
+            "clipboard": "outside"
+          },
+          "expect": "^\\{\"label\":\"Copy\",\"menu\":false,\"selected\":[1-9][0-9]*,\"webApi\":0\\}$"
+        },
+        {
+          "method": "harness.clipboardGet",
+          "expect": "outside-paste-{{run}}"
+        },
+        {
+          "method": "harness.clipboardRestore"
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        }
+      ],
+      "verify": "Nothing over the window."
     },
     {
       "id": "paste",
@@ -28,16 +154,39 @@
       "run": [
         {
           "method": "pane.menuItem",
-          "params": { "label": "Paste", "clipboard": "system", "text": "echo paste-prompt-{{run}}" },
+          "params": {
+            "label": "Paste",
+            "clipboard": "system",
+            "text": "echo paste-prompt-{{run}}"
+          },
           "expect": "\"label\":\"Paste\",\"menu\":false,\"pasted\":true,\"webApi\":0\\}$"
         },
-        { "method": "pane.send", "params": { "text": "\r" } },
-        { "method": "pane.waitFor", "params": { "pattern": "^paste-prompt-{{run}}\\s*$", "timeoutMs": 15000 } },
-        { "method": "app.permissions", "expect": "^\\{\"refused\":\\[\\]\\}$" },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$" }
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\r"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^paste-prompt-{{run}}\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        },
+        {
+          "method": "window.list",
+          "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"
+        }
       ],
       "verify": "The pane shows the pasted echo and what it printed; nothing over the window.",
-      "shots": { "windows": "main" }
+      "shots": {
+        "windows": "main"
+      }
     },
     {
       "id": "copy",
@@ -47,31 +196,67 @@
       "run": [
         {
           "method": "pane.menuItem",
-          "params": { "label": "Copy", "clipboard": "system", "text": "copy-sentinel-{{run}}" },
+          "params": {
+            "label": "Copy",
+            "clipboard": "system",
+            "text": "copy-sentinel-{{run}}"
+          },
           "expect": "^\\{\"copied\":[1-9][0-9]*,\"label\":\"Copy\",\"menu\":false,\"same\":true,\"webApi\":0\\}$"
         },
-        { "method": "app.permissions", "expect": "^\\{\"refused\":\\[\\]\\}$" }
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        }
       ],
       "verify": "Nothing over the window."
     },
     {
       "id": "permissions",
       "title": "A permission asked of the engine is refused, with no prompt",
-      "text": "The page asks for notifications (and, off the Mac, the location) as a program's page could: each is denied at once (or the engine has no such API), and only those were refused. No prompt and no window.",
+      "text": "The page asks for notifications (and, off the Mac, the location) as a program's page could: each is denied at once (or the engine has no such API), and only those were refused: on Windows and Linux the app's refusal of the notification request is seen (the Mac's engine denies it before asking the app). No prompt and no window.",
       "kind": "auto",
       "run": [
-        { "method": "ui.askPermission", "params": { "kind": "notifications" }, "expect": "\"outcome\":\"(denied|unsupported)\"" },
         {
           "method": "ui.askPermission",
-          "params": { "kind": "geolocation" },
-          "expect": "\"outcome\":\"denied\"",
-          "platforms": ["windows", "linux", "wsl"]
+          "params": {
+            "kind": "notifications"
+          },
+          "expect": "\"outcome\":\"(denied|unsupported)\""
         },
-        { "method": "app.permissions", "expect": "^\\{\"refused\":\\[(\\{\"kind\":\"(notifications|geolocation)\",\"window\":\"main\"\\},?)*\\]\\}$" },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$" }
+        {
+          "method": "ui.askPermission",
+          "params": {
+            "kind": "geolocation"
+          },
+          "expect": "\"outcome\":\"denied\"",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[(\\{\"kind\":\"(notifications|geolocation)\",\"times\":[0-9]+,\"window\":\"main\"\\},?)*\\]\\}$"
+        },
+        {
+          "method": "app.permissions",
+          "expect": "\"kind\":\"notifications\",\"times\":[1-9]",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "window.list",
+          "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"
+        }
       ],
       "verify": "Nothing over the window: no permission prompt, bubble or dialog.",
-      "shots": { "windows": "main" }
+      "shots": {
+        "windows": "main"
+      }
     },
     {
       "id": "by-hand",
@@ -80,9 +265,14 @@
       "kind": "manual",
       "answer": {
         "type": "choice",
-        "options": ["Pasted and copied, no prompt", "A prompt showed, or the text did not arrive (say where in the note)"]
+        "options": [
+          "Pasted and copied, no prompt",
+          "A prompt showed, or the text did not arrive (say where in the note)"
+        ]
       },
-      "shots": { "windows": "main" }
+      "shots": {
+        "windows": "main"
+      }
     }
   ]
 }

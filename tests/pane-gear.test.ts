@@ -35,7 +35,7 @@ import { hidePaneMenu, placeMenu } from '../src/pane-menu';
 import { applyPaneHeaderSettings, createPaneHeader, gearMetrics, releasePaneHeader } from '../src/pane-header';
 import { getSettings } from '../src/settings';
 import { PaneKeys } from '../src/keys/pane-keys';
-import { useClipboard } from '../src/clipboard';
+import { useClipboardForChecks } from '../src/clipboard';
 
 class FakeResizeObserver {
   observe(): void {}
@@ -339,7 +339,7 @@ describe('the pane menu', () => {
     const clipboard = { read: vi.fn(async () => 'pasted'), write: vi.fn(async (_t: string) => {}) };
     const webApi = { readText: vi.fn(), writeText: vi.fn() };
     vi.stubGlobal('navigator', { ...navigator, clipboard: webApi });
-    useClipboard(clipboard);
+    useClipboardForChecks(clipboard);
     const paste = vi.spyOn(leaf.terminal, 'paste').mockImplementation(() => {});
     choose('Paste');
     expect(shown()).toBe(false);
@@ -355,7 +355,7 @@ describe('the pane menu', () => {
     expect(clipboard.write).toHaveBeenCalledWith('text');
     expect(webApi.readText).not.toHaveBeenCalled();
     expect(webApi.writeText).not.toHaveBeenCalled();
-    useClipboard(null);
+    useClipboardForChecks(null);
     getSelection.mockRestore();
     const split = vi.spyOn(tree, 'requestSplit').mockResolvedValue(null);
     shiftRight(leaf);

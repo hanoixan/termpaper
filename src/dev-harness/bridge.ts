@@ -38,7 +38,7 @@ import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
-import { readClipboard, useClipboard } from '../clipboard';
+import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 
 /** dev_harness.rs REQUEST_EVENT. */
@@ -446,8 +446,10 @@ async function watchingWebClipboard<T>(act: () => Promise<T>): Promise<{ value: 
  * Select All says whether text is selected. Any other item is chosen, and the check looks for what it opens.
  * Copy and Paste use a clipboard of the check's own; with `clipboard: "system"`, the system's, through Termpaper's
  * own commands as the menu uses it: `text` is put there first, and the text it held is put back after (text only).
+ * With `clipboard: "outside"`, the system's as another program left it (the harness's harness.clipboardSet put
+ * `text` there; harness.clipboardGet reads what Copy put there): nothing is put there or back from here.
  * Paste then waits for `text` to show in the pane (`pasted`); Copy says whether the clipboard got the selection
- * (`same`); and each says how often the engine's clipboard API was called (`webApi`, never).
+ * (`same`, "system" only); and each says how often the engine's clipboard API was called (`webApi`, never).
  */
 async function paneMenuItem(leaf: ViewLeaf, params: Params) {
   const label = textOf(params, 'label');
@@ -456,8 +458,9 @@ async function paneMenuItem(leaf: ViewLeaf, params: Params) {
   if (!item) throw new Error(`the pane menu has no ${label}`);
   const text = typeof params.text === 'string' ? params.text : '';
   if (params.clipboard === 'system') return paneMenuItemSystem(leaf, item, label, text);
+  if (params.clipboard === 'outside') return paneMenuItemOutside(leaf, item, label, text);
   const copied: string[] = [];
-  useClipboard({ read: async () => text, write: async (t: string) => { copied.push(t); } });
+  useClipboardForChecks({ read: async () => text, write: async (t: string) => { copied.push(t); } });
   try {
     if (label === 'Copy') leaf.terminal.selectAll();
     item.click();
@@ -466,7 +469,30 @@ async function paneMenuItem(leaf: ViewLeaf, params: Params) {
     if (label === 'Select All') return { label, selected: leaf.terminal.hasSelection(), menu: !!paneMenu() };
     return { label, menu: !!paneMenu() };
   } finally {
-    useClipboard(null);
+    useClipboardForChecks(null);
+    leaf.terminal.clearSelection();
+  }
+}
+
+/** `paneMenuItem`'s Copy or Paste with the system's clipboard as another program left it. */
+async function paneMenuItemOutside(leaf: ViewLeaf, item: HTMLElement, label: string, text: string) {
+  if (label !== 'Copy' && label !== 'Paste') throw new Error(`clipboard "outside" is for Copy and Paste, not ${label}`);
+  if (label === 'Paste' && !text) throw new Error('clipboard "outside" needs the text to look for');
+  try {
+    const { value, webApi } = await watchingWebClipboard(async () => {
+      if (label === 'Copy') {
+        leaf.terminal.selectAll();
+        const selection = leaf.terminal.getSelection();
+        item.click();
+        await pause(500);
+        return { selected: selection.length };
+      }
+      item.click();
+      const pasted = await until(() => bufferText(leaf.terminal).includes(text), `${JSON.stringify(text)} in the pane`, 5000, 50).catch(() => false);
+      return { pasted };
+    });
+    return { label, ...value, webApi, menu: !!paneMenu() };
+  } finally {
     leaf.terminal.clearSelection();
   }
 }
