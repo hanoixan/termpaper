@@ -203,7 +203,8 @@ pub fn permission(kind: tauri::webview::PermissionKind) -> tauri::webview::Permi
 }
 
 /// The permission requests refused so far, as `(window, kind)`, in order (the dev harness reads them).
-static REFUSED_PERMISSIONS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+static REFUSED_PERMISSIONS: std::sync::Mutex<Vec<(String, String)>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// The app's answer to a permission request from `webview` (`permission`), logged when it is a refusal.
 pub fn on_permission_request(
@@ -227,7 +228,9 @@ pub fn on_permission_request(
 /// The permission requests refused so far, as `[{ window, kind }]`.
 #[cfg_attr(not(any(windows, feature = "dev-harness")), allow(dead_code))] // read's (Windows), the dev harness's
 pub fn refused_permissions() -> serde_json::Value {
-    let refused = REFUSED_PERMISSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let refused = REFUSED_PERMISSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     serde_json::Value::Array(
         refused
             .iter()

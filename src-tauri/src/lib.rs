@@ -44,9 +44,9 @@ fn heaptrack_self() {
 mod bench;
 pub mod capture;
 mod channel_post;
-mod clipboard;
 pub mod chrome;
 mod cli;
+mod clipboard;
 mod config;
 #[cfg(any(windows, test))]
 mod conpty_hello;
