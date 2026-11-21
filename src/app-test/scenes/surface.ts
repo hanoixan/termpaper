@@ -30,6 +30,33 @@ const visible = (sel: string) => {
   return !!el && el.style.display !== 'none' && el.isConnected;
 };
 
+/** A win32-input-mode record (`ESC [ Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`), its fields as numbers. */
+const WIN32_RECORD = /\x1b\[(\d*);(\d*);(\d*);(\d*);(\d*);(\d*)_/g;
+
+/**
+ * Whether `data`, what a pane's program was sent for one key, is that key exactly once: in win32-input-mode
+ * one press record and one release record of virtual key `vk`, the press carrying the character the legacy
+ * bytes `legacy` have when they are one (Ctrl+R's 0x12), and nothing else but modifier keys' records; else
+ * the legacy bytes, once, and nothing more. `done`: the key has come whole (its release, or its bytes).
+ */
+function keyReached(data: string, legacy: string, vk: number): { done: boolean; once: boolean; why: string } {
+  const records = [...data.matchAll(WIN32_RECORD)].map((m) => m.slice(1).map((f) => Number(f || 0)));
+  if (records.length === 0) {
+    const times = data.split(legacy).length - 1;
+    return { done: times > 0, once: times === 1 && data === legacy, why: `legacy bytes ${times} times` };
+  }
+  const rest = data.replace(WIN32_RECORD, '');
+  const MODIFIERS = [16, 17, 18, 91, 92];
+  const mine = records.filter(([v]) => v === vk);
+  const presses = mine.filter((f) => f[3] === 1);
+  const releases = mine.filter((f) => f[3] === 0);
+  const others = records.filter(([v]) => v !== vk && !MODIFIERS.includes(v!));
+  const char = legacy.length === 1 ? legacy.charCodeAt(0) : 0;
+  const once = presses.length === 1 && releases.length === 1 && presses[0]![5] === 1 && presses[0]![2] === char
+    && others.length === 0 && rest === '';
+  return { done: releases.length > 0, once, why: `win32: ${presses.length} press, ${releases.length} release, others ${others.length}, char ${presses[0]?.[2]}, rest ${JSON.stringify(rest)}` };
+}
+
 export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('noBrowserSurface');
   const w = ctx.main;
@@ -122,10 +149,12 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   const mark = await evalIn<number>('main', '(window.__loadMark = window.__loadMark || Math.random())');
   const zoom = () => evalIn<number>('main', 'window.devicePixelRatio * (window.visualViewport ? window.visualViewport.scale : 1)');
   const zoom0 = await zoom();
-  const expected: [string, string][] = [
-    ['F5', '\x1b[15~'], ['Ctrl+R', '\x12'],['Ctrl+F', '\x06'], ['F3', '\x1bOR'], ['Ctrl+P', '\x10'],
-    ['Ctrl+S', '\x13'], ['Ctrl+U', '\x15'], ['F12', '\x1b[24~'], ['F7', '\x1b[18~'], ['Ctrl+N', '\x0e'], ['Ctrl+T', '\x14'],
-    ['Ctrl+J', '\n'], ['Ctrl+H', '\x08'], ['Ctrl+D', '\x04'],
+  // Each key with its legacy bytes and its virtual key: a Windows pane is in win32-input-mode (ConPTY asks for
+  // it at the session's start), where a key goes as a record of its press and one of its release.
+  const expected: [string, string, number][] = [
+    ['F5', '\x1b[15~', 116], ['Ctrl+R', '\x12', 82], ['Ctrl+F', '\x06', 70], ['F3', '\x1bOR', 114], ['Ctrl+P', '\x10', 80],
+    ['Ctrl+S', '\x13', 83], ['Ctrl+U', '\x15', 85], ['F12', '\x1b[24~', 123], ['F7', '\x1b[18~', 118], ['Ctrl+N', '\x0e', 78],
+    ['Ctrl+T', '\x14', 84], ['Ctrl+J', '\n', 74], ['Ctrl+H', '\x08', 72], ['Ctrl+D', '\x04', 68],
   ];
   const others = ['Ctrl+Shift+R', 'Ctrl+Shift+I', 'Ctrl+Shift+J', 'Ctrl+Shift+C', 'Ctrl+=', 'Ctrl+-', 'Ctrl+0', 'Alt+ArrowLeft', 'Alt+ArrowRight'];
   const sent: string[] = [];
@@ -134,11 +163,14 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   const got: string[] = [];
   try {
     await w.focus(0);
-    for (const [chord, data] of expected) {
+    for (const [chord, data, vk] of expected) {
       sent.length = 0;
       await w.input.key(chord);
-      await until(() => sent.length > 0, chord, 1000, 10).catch(() => null);
-      if (!sent.includes(data)) missing.push(`${chord} sent ${JSON.stringify(sent)}`);
+      // Its release's record, or its legacy bytes; then a settle, for anything sent twice.
+      await until(() => keyReached(sent.join(''), data, vk).done || null, chord, 1000, 10).catch(() => null);
+      await sleep(SETTLE.key);
+      const reached = keyReached(sent.join(''), data, vk);
+      if (!reached.once) missing.push(`${chord} sent ${JSON.stringify(sent)} (${reached.why})`);
     }
     for (const chord of others) {
       sent.length = 0;
