@@ -3,9 +3,10 @@
 //! text colour, every colour gone, in panes that inherited the agent's `NO_COLOR=1`).
 //!
 //! Only when the harness was started by an agent (`CLAUDECODE` or `AI_AGENT` set). Two kinds go:
-//! - the agent session's markers: `CLAUDECODE`, `AI_AGENT`, every `CLAUDE_CODE_*` (session, child
-//!   session, bridge, messaging socket and token, IDE port; by prefix, so new ones go too) and the few
-//!   others its tools set (`AGENT_MARKERS`);
+//! - the agent session's markers: `CLAUDECODE`, `AI_AGENT`, the session's `CLAUDE_CODE_*` families
+//!   (session, child session, bridge, messaging socket and token, IDE port; by prefix, so new members
+//!   go too: `SESSION_PREFIXES`; the user's own Claude Code configuration stays) and the few others its
+//!   tools set (`AGENT_MARKERS`);
 //! - what its tool shells set to keep programs quiet and non-interactive (`TOOL_SETTINGS`): `NO_COLOR`,
 //!   git's editor and prompts, PowerShell's execution policy, Python's console encoding, Corepack's pin,
 //!   cmd's search of the current folder. These change what a program in a pane does.
@@ -20,7 +21,7 @@
 //! the environment from the registry would also lose what the session added on purpose (a VS Code
 //! terminal's, an SSH session's). The lists name what agents are known to add; anything else passes.
 
-/// The agent session's own variables, besides every `CLAUDE_CODE_*`.
+/// The agent session's own variables, besides its `CLAUDE_CODE_*` families (`SESSION_PREFIXES`).
 const AGENT_MARKERS: [&str; 7] = [
     "CLAUDECODE",
     "AI_AGENT",
@@ -53,9 +54,25 @@ fn same_name(a: &str, b: &str) -> bool {
     }
 }
 
+/// The session's own families of `CLAUDE_CODE_*` variables (its session and child session, the bridge,
+/// the messaging socket and token, the IDE's port, how it was started), by prefix so new members go too.
+/// The user's own Claude Code configuration (`CLAUDE_CODE_USE_BEDROCK`, `_USE_VERTEX`, `_GIT_BASH_PATH`,
+/// `_MAX_OUTPUT_TOKENS` and the like) is not among them, and stays.
+const SESSION_PREFIXES: [&str; 8] = [
+    "CLAUDE_CODE_SESSION",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_BRIDGE_",
+    "CLAUDE_CODE_MESSAGING_",
+    "CLAUDE_CODE_SSE_PORT",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT",
+];
+
 fn is_marker(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    upper.starts_with("CLAUDE_CODE_") || AGENT_MARKERS.iter().any(|m| same_name(m, name))
+    SESSION_PREFIXES.iter().any(|p| upper.starts_with(p))
+        || AGENT_MARKERS.iter().any(|m| same_name(m, name))
 }
 
 fn is_tool_setting(name: &str) -> bool {
@@ -95,45 +112,54 @@ pub fn own() -> Vec<String> {
     removed(&environment, &desktop_value)
 }
 
-/// The value the user's desktop gives `name`: the user's Environment, else the system's.
+/// The value the user's desktop gives `name`: the user's Environment, else the system's. A REG_EXPAND_SZ
+/// value comes expanded, as the desktop's environment has it (RegGetValueW expands it when only
+/// RRF_RT_REG_SZ is asked for; asking for RRF_RT_REG_EXPAND_SZ too, without RRF_NOEXPAND, fails).
 #[cfg(windows)]
 fn desktop_value(name: &str) -> Option<String> {
     use windows::core::HSTRING;
+    use windows::Win32::Foundation::ERROR_MORE_DATA;
     use windows::Win32::System::Registry::{
-        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ,
-        RRF_RT_REG_SZ,
+        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
     };
     let read = |root: HKEY, key: &str| -> Option<String> {
         let key = HSTRING::from(key);
         let value = HSTRING::from(name);
         let mut bytes: u32 = 0;
-        // SAFETY: a size query, then a read into a buffer of that size; RegGetValueW writes no more than given.
+        // SAFETY: a size query, then reads into a buffer of the size said; RegGetValueW writes no more
+        // than given. An expanded value can outgrow the first size: asked again with the new one.
         unsafe {
             RegGetValueW(
                 root,
                 &key,
                 &value,
-                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+                RRF_RT_REG_SZ,
                 None,
                 None,
                 Some(&mut bytes),
             )
             .ok()
             .ok()?;
-            let mut buffer = vec![0u16; (bytes as usize).div_ceil(2)];
-            RegGetValueW(
-                root,
-                &key,
-                &value,
-                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
-                None,
-                Some(buffer.as_mut_ptr().cast()),
-                Some(&mut bytes),
-            )
-            .ok()
-            .ok()?;
-            let text = String::from_utf16_lossy(&buffer);
-            Some(text.trim_end_matches('\0').to_string())
+            for _ in 0..3 {
+                let mut buffer = vec![0u16; (bytes as usize).div_ceil(2)];
+                let status = RegGetValueW(
+                    root,
+                    &key,
+                    &value,
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(buffer.as_mut_ptr().cast()),
+                    Some(&mut bytes),
+                );
+                if status == ERROR_MORE_DATA {
+                    continue;
+                }
+                status.ok().ok()?;
+                buffer.truncate((bytes as usize) / 2);
+                let text = String::from_utf16_lossy(&buffer);
+                return Some(text.trim_end_matches('\0').to_string());
+            }
+            None
         }
     };
     read(HKEY_CURRENT_USER, "Environment").or_else(|| {
@@ -215,5 +241,44 @@ mod tests {
             ("GIT_EDITOR", "vim"),
         ]);
         assert!(removed(&user, &|_| None).is_empty());
+    }
+
+    #[test]
+    fn the_users_claude_code_configuration_stays_with_an_agent() {
+        // The user's own CLAUDE_CODE_* settings are not the session's: they stay, while its markers go.
+        let agent = env(&[
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_USE_BEDROCK", "1"),
+            ("CLAUDE_CODE_USE_VERTEX", "1"),
+            ("CLAUDE_CODE_GIT_BASH_PATH", "C:\\Git\\bin\\bash.exe"),
+            ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "8000"),
+            ("CLAUDE_CODE_SESSION_ID", "s"),
+            ("CLAUDE_CODE_BRIDGE_SESSION_ID", "b"),
+            ("CLAUDE_CODE_MESSAGING_SOCKET", "m"),
+            ("CLAUDE_CODE_SSE_PORT", "1234"),
+        ]);
+        assert_eq!(
+            removed(&agent, &|_| None),
+            [
+                "CLAUDECODE",
+                "CLAUDE_CODE_SESSION_ID",
+                "CLAUDE_CODE_BRIDGE_SESSION_ID",
+                "CLAUDE_CODE_MESSAGING_SOCKET",
+                "CLAUDE_CODE_SSE_PORT"
+            ]
+        );
+    }
+
+    /// The registry read itself, against the user's real Environment: TEMP is in every Windows user's,
+    /// as REG_EXPAND_SZ (`%USERPROFILE%\AppData\Local\Temp`), so it comes back expanded.
+    #[cfg(windows)]
+    #[test]
+    fn the_desktops_value_is_read_from_the_registry_expanded() {
+        let temp = desktop_value("TEMP").expect("HKCU\\Environment\\TEMP");
+        assert!(!temp.is_empty());
+        assert!(!temp.contains('%'), "not expanded: {temp}");
+        assert!(!temp.ends_with('\0'));
+        assert!(std::path::Path::new(&temp).is_absolute(), "{temp}");
+        assert_eq!(desktop_value("TERMPAPER_HARNESS_NO_SUCH_VARIABLE"), None);
     }
 }

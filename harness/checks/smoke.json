@@ -22,7 +22,7 @@
         { "method": "pane.run", "params": { "command": "echo \"token:[$TERMPAPER_DEV_HARNESS_TOKEN]\"" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^token:\\[\\]\\s*$", "timeoutMs": 15000 } },
         { "method": "pane.run", "params": { "command": "$n = @('{{agentVariables}}'.Split(',') | Where-Object { $_ }); $left = @($n | Where-Object { Test-Path \"Env:$_\" }); echo \"agent:[$($left -join ',')] of $($n.Count)\"" }, "platforms": ["windows"] },
-        { "method": "pane.run", "params": { "command": "n='{{agentVariables}}'; left=; c=0; for v in ${n//,/ }; do c=$((c+1)); printenv \"$v\" >/dev/null && left=\"$left$v,\"; done; echo \"agent:[$left] of $c\"" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.run", "params": { "command": "left=; c=0; for v in $(printf '%s' '{{agentVariables}}' | tr ',' ' '); do c=$((c+1)); printenv \"$v\" >/dev/null && left=\"$left$v,\"; done; echo \"agent:[$left] of $c\"" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^agent:\\[\\] of \\d+\\s*$", "timeoutMs": 15000 } },
         { "method": "tab.new", "expect": "\"tabs\":2" },
         { "method": "harness.wait", "params": { "ms": 1500 } },
