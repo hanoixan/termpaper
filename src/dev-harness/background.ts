@@ -175,5 +175,12 @@ export async function backgroundPoints(leaves: Leaves, params: Record<string, un
     strip = leaf.miniSplit.rendererMode ?? 'dom';
   }
   await twoFrames();
-  return { width: window.innerWidth, height: window.innerHeight, colour: PAGE_COLOUR, points, clipped, strip, renderers: leaves().map((l) => l.renderer.mode) };
+  // What paints at each point, top first, as the page lays it out: a drawing that does not show the page is
+  // either one of these (a colour of the page's own) or a terminal's canvas.
+  const painters = points.map((p) => document.elementsFromPoint(p.x, p.y).map((el) => {
+    const s = getComputedStyle(el);
+    const name = `${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/)[0] ?? ''}`;
+    return el instanceof HTMLCanvasElement ? `${name} canvas` : s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent' ? `${name} ${s.backgroundColor}` : null;
+  }).filter(Boolean).slice(0, 6));
+  return { painters, width: window.innerWidth, height: window.innerHeight, colour: PAGE_COLOUR, points, clipped, strip, renderers: leaves().map((l) => l.renderer.mode) };
 }
