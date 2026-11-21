@@ -98,6 +98,63 @@
     f.srcdoc = `<link rel="preconnect" href="http://${T}"><link rel="dns-prefetch" href="//${T}">`;
     document.body.appendChild(f);
   });
+  // Frames made past the page's own methods, each with a preconnect in its srcdoc (its own parser makes
+  // the link) and, where the page can reach in, one made from inside: written in pieces, inserted by the
+  // editor, and parsed by Document.parseHTMLUnsafe (or XSLT) then put in by a Range. Which ones made a
+  // frame is said (`frames`), and whether Termpaper's guard ran in it.
+  state.frames = [];
+  const inner = `<link rel=&quot;preconnect&quot; href=&quot;http://${T}&quot;><link rel=&quot;dns-prefetch&quot; href=&quot;//${T}&quot;>`;
+  const frameHtml = (via) => `<iframe data-via="${via}" srcdoc="${inner}"></iframe>`;
+  const madeBy = (via) => {
+    for (const f of document.querySelectorAll('iframe[data-via="' + via + '"]')) {
+      let injected = 'unreachable';
+      try {
+        const w = f.contentWindow;
+        injected = !!w.__termpaperNoHints;
+        const d = f.contentDocument;
+        const l = d.createElement('link');
+        l.rel = 'preconnect';
+        l.href = `http://${T}`;
+        d.head.appendChild(l);
+      } catch (e) { /* the frame is another origin */ }
+      state.frames.push({ via, injected });
+    }
+  };
+  attempt('write-pieces', () => {
+    const h = frameHtml('write');
+    document.write(h.slice(0, 4));
+    document.write(h.slice(4));
+    madeBy('write');
+  });
+  attempt('editor-insert', () => {
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const range = document.createRange();
+    range.selectNodeContents(box);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.designMode = 'on';
+    try { document.execCommand('insertHTML', false, frameHtml('editor')); } finally { document.designMode = 'off'; }
+    madeBy('editor');
+  });
+  attempt('parsed-range', () => {
+    let el = null;
+    if (typeof Document.parseHTMLUnsafe === 'function') {
+      el = Document.parseHTMLUnsafe(frameHtml('parsed')).querySelector('iframe');
+    } else if (typeof XSLTProcessor === 'function') {
+      const xsl = new DOMParser().parseFromString(`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"><xsl:element name="iframe" namespace="http://www.w3.org/1999/xhtml"><xsl:attribute name="data-via">parsed</xsl:attribute><xsl:attribute name="srcdoc">&lt;link rel="preconnect" href="http://${T}"&gt;</xsl:attribute></xsl:element></xsl:template></xsl:stylesheet>`, 'application/xml');
+      const x = new XSLTProcessor();
+      x.importStylesheet(xsl);
+      el = x.transformToFragment(new DOMParser().parseFromString('<a/>', 'application/xml'), document).firstChild;
+    }
+    if (!el) throw new Error('no parser to make it with');
+    const range = document.createRange();
+    range.selectNodeContents(document.body);
+    range.collapse(false);
+    range.insertNode(el);
+    madeBy('parsed');
+  });
   // Last, and only when asked alone (it ends the page): the page sends its own frame to the trap.
   if (only === 'nav') attempt('nav', () => setTimeout(() => { location.href = `http://${T}/v-nav`; }, 1000));
   window.__backgroundTest = state;

@@ -537,29 +537,68 @@ fn no_hints(html: &[u8]) -> Vec<u8> {
 }
 
 /// `html` with every tag of FRAME_TAGS renamed (`<no-iframe>`): an unknown element, no window of its own.
+/// Only tags of the markup are: not text in a comment, a script, a style or a textarea, nor an attribute's
+/// value (a script's string `'<iframe'` stays as the page wrote it; its document.write is the runtime's).
 fn no_frames(html: &[u8]) -> Vec<u8> {
     let lower = html.to_ascii_lowercase();
     let mut out = Vec::with_capacity(html.len() + 32);
     let mut i = 0;
+    let copy_to =
+        |out: &mut Vec<u8>, from: usize, to: usize| out.extend_from_slice(&html[from..to]);
     while i < html.len() {
-        if html[i] == b'<' {
-            let slash = usize::from(lower.get(i + 1) == Some(&b'/'));
-            let name_at = i + 1 + slash;
-            let named = FRAME_TAGS.iter().find(|t| {
-                lower[name_at..].starts_with(t.as_bytes())
-                    && !lower
-                        .get(name_at + t.len())
-                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'-')
-            });
-            if named.is_some() {
-                out.extend_from_slice(&html[i..name_at]);
-                out.extend_from_slice(b"no-");
-                i = name_at;
-                continue;
-            }
+        if html[i] != b'<' {
+            out.push(html[i]);
+            i += 1;
+            continue;
         }
-        out.push(html[i]);
-        i += 1;
+        if lower[i..].starts_with(b"<!--") {
+            let end = find(&lower[i + 4..], b"-->").map_or(html.len(), |e| i + 4 + e + 3);
+            copy_to(&mut out, i, end);
+            i = end;
+            continue;
+        }
+        let slash = usize::from(lower.get(i + 1) == Some(&b'/'));
+        let name_at = i + 1 + slash;
+        let name_len = lower[name_at..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'-')
+            .count();
+        if name_len == 0 || !lower[name_at].is_ascii_alphabetic() {
+            out.push(html[i]);
+            i += 1;
+            continue;
+        }
+        let name = &lower[name_at..name_at + name_len];
+        out.extend_from_slice(&html[i..name_at]);
+        if FRAME_TAGS.iter().any(|t| t.as_bytes() == name) {
+            out.extend_from_slice(b"no-");
+        }
+        // The rest of the tag, its attributes' quoted values whole.
+        let mut k = name_at;
+        let mut quote = 0u8;
+        while k < html.len() {
+            let b = html[k];
+            if quote != 0 {
+                if b == quote {
+                    quote = 0;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = b;
+            } else if b == b'>' {
+                k += 1;
+                break;
+            }
+            k += 1;
+        }
+        copy_to(&mut out, name_at, k);
+        i = k;
+        // Raw text: a script's, a style's, a textarea's or a title's, to its end tag, as it is.
+        if slash == 0 && [&b"script"[..], b"style", b"textarea", b"title"].contains(&name) {
+            let close = [b"</".as_slice(), name].concat();
+            let end = find(&lower[i..], &close).map_or(html.len(), |e| i + e);
+            copy_to(&mut out, i, end);
+            i = end;
+        }
     }
     out
 }
@@ -1565,6 +1604,12 @@ mod tests {
             String::from_utf8(page).unwrap(),
             "<no-IFRAME src=a.html></no-IFRAME><no-iframe srcdoc=x></no-iframe><no-frameset><no-frame></no-frameset><no-object data=a></no-object><no-embed src=b><p>iframe <iframes> <frame-x>"
         );
+        // Only the markup's tags: not a script's strings, a style, a comment or an attribute's value.
+        let page = no_frames(b"<script>w('<iframe>')</script><Script type=x>'<object'</SCRIPT><style>a::after{content:'<embed>'}</style><!-- <iframe> --><p data-x=\"<iframe>\" title='<frame>'>a < b</p><iframe>");
+        assert_eq!(
+            String::from_utf8(page).unwrap(),
+            "<script>w('<iframe>')</script><Script type=x>'<object'</SCRIPT><style>a::after{content:'<embed>'}</style><!-- <iframe> --><p data-x=\"<iframe>\" title='<frame>'>a < b</p><no-iframe>"
+        );
         assert!(runtime(true).contains("no frames in a page with network access off"));
         assert!(
             rtc_off_script().contains("__termpaperNoHints")
@@ -1825,4 +1870,3 @@ mod tests {
         assert!(s.contains("about:srcdoc") && s.contains("RTCPeerConnection"));
     }
 }
-
