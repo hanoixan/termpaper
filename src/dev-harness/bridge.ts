@@ -39,6 +39,7 @@ import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
 import { colourProbe, colourState } from './colour-probe';
+import { paneCells, paneRecord } from './pane-record';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -998,6 +999,12 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'pane.colours':
       // Each kind of colour drawn in the pane (with `write`, written first), against the overrides.
       return colourProbe(leafOf(tabs, params), out.settings(), params.write === true, params.scrollBack === true);
+    case 'pane.record':
+      // What the program writes to the pane, from `start` on, summed up (pane-record.ts).
+      return paneRecord(leafOf(tabs, params), params.start === true, typeof params.around === 'string' ? params.around : undefined);
+    case 'pane.cells':
+      // The screen's cells as runs of the same attributes (pane-record.ts).
+      return paneCells(leafOf(tabs, params), numberOf(params, 'from') ?? 0, numberOf(params, 'to'));
     case 'pane.colourState':
       // Every pane's theme (hidden tabs and mini split strips too), against the overrides.
       return colourState(tabs.tabIds().flatMap((id, tab) => (tabs.treeOf(id)?.getAllLeaves() ?? []).map((leaf, pane) => ({ tab, pane, leaf }))), out.settings());
