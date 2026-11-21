@@ -121,7 +121,8 @@
       "update_restore",
       "update_status",
       "update_check",
-      "update_install"
+      "update_install",
+      "update_restart"
     ],
     "selfTest": [
       "selftest_cdp",

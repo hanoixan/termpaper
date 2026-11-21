@@ -313,7 +313,8 @@ export class SettingsPanel {
 
   /**
    * Updates (updates.ts): the check at start, and a row saying where this copy stands, with Check now or
-   * Install and restart. Shown only where the updater installs updates (Windows, for now).
+   * Install and restart, or Restart once a newer program is installed over this one. Shown on the platforms
+   * with installers (Windows, Linux, macOS).
    */
   private addUpdates(body: HTMLElement, updates: Updates): void {
     const parent = document.createElement('div');
@@ -328,16 +329,17 @@ export class SettingsPanel {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'settings-button settings-update-button';
-    let action: 'check' | 'install' | null = null;
+    let action: 'check' | 'install' | 'restart' | null = null;
     button.addEventListener('click', () => {
       if (action === 'install') updates.install().catch(warnWith('update', 'The update could not be installed:'));
+      else if (action === 'restart') updates.restart().catch(warnWith('update', 'Termpaper could not restart:'));
       else if (action === 'check') updates.check().catch(warnWith('update', 'The check for updates failed:'));
     });
     updates.onChange((view) => {
       action = view.button;
       text.textContent = view.text;
       button.hidden = view.button === null;
-      button.textContent = view.button === 'install' ? 'Install and restart' : 'Check now';
+      button.textContent = view.button === 'install' ? 'Install and restart' : view.button === 'restart' ? 'Restart' : 'Check now';
       button.disabled = view.busy;
       parent.hidden = !view.shown;
     });
@@ -843,6 +845,8 @@ export class SettingsPanel {
   open(): void {
     if (this.isOpen) return;
     this.isOpen = true;
+    // Asked again at each opening: a package may have been upgraded under this run meanwhile.
+    this.platform.updates?.loadStatus(true).catch(warnWith('update', 'update_status failed:'));
     this.el.classList.add('settings-panel-open');
     const active = document.activeElement;
     this.returnFocus = active && active !== document.body && !this.el.contains(active) ? active : null;

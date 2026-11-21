@@ -20,7 +20,7 @@ import {
 } from './window-session';
 import { promptPresetName, renderSavedItems } from './preset-ui';
 import { restoreAfterUpdate, runLaunchWindow } from './launch-popup';
-import { checksAtStart, START_CHECK_DELAY_MS, Updates } from './updates';
+import { checksAtStart, START_CHECK_DELAY_MS, UPDATE_REPLACED_EVENT, Updates } from './updates';
 import { WindowSetManager } from './window-set-manager';
 import { createWindowSet, deleteWindowSet, listWindowSets, openWindows, setAutoUpdate, setFileNames } from './window-sets';
 import { dropOldCarries } from './old-carries';
@@ -183,7 +183,7 @@ async function main() {
   const settingsButton = document.getElementById('titlebar-settings');
   // Updates (updates.ts): Settings' Updates, and a dot on the gear while one is available.
   const updates = new Updates();
-  updates.onChange((_, state) => settingsButton?.classList.toggle('tp-has-update', state.kind === 'available'));
+  updates.onChange((view) => settingsButton?.classList.toggle('tp-has-update', view.marked));
   const settingsPanel = new SettingsPanel(updateSetting, {
     updates,
     windowOpacity: platform.windowOpacity,
@@ -735,6 +735,12 @@ async function main() {
         .catch(warnWith('update', 'The check for updates failed:'));
     }, START_CHECK_DELAY_MS);
   }
+  // A package upgraded under this run (or an app replaced in Applications): every window's gear says so
+  // as soon as the app sees it (updates.rs `watch_replaced`).
+  const lookAgain = (): void => { updates.loadStatus(true).catch(warnWith('update', 'update_status failed:')); };
+  await listen(UPDATE_REPLACED_EVENT, lookAgain);
+  // A replacement seen before this window listened (it opened meanwhile) was told to the others only.
+  lookAgain();
   // TERMPAPER_REPRO_SPLIT_WHEEL=1: the split pane wheel-up, run by the app (repro-split-wheel.ts).
   if (platform.reproSplitWheel && win.label === 'main' && !appSuite) {
     const { reproSplitWheel } = await import('./repro-split-wheel');

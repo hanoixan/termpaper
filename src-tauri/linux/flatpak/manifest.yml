@@ -1,0 +1,45 @@
+# The Flatpak's manifest (scripts/release/build-flatpak.sh fills in @ID@, @NAME@, @BINARY@ and @RUNTIME@).
+# It repackages the .deb's program (built on Ubuntu 22.04, against WebKitGTK 4.1, which the GNOME runtime
+# has): nothing is compiled in the sandbox.
+#
+# Permissions:
+#   wayland, fallback-x11, ipc, dri  the windows, drawn by WebKitGTK
+#   pulseaudio                        the panes' pages and canvases play sound
+#   filesystem=host                   the files a user's pages, backgrounds and drops name, and the folders
+#                                     their shells start in (the shells themselves run on the host)
+#   talk-name=org.freedesktop.Flatpak flatpak-spawn --host: the panes run the user's own shells on the host
+#                                     (src-tauri/src/flatpak.rs)
+app-id: @ID@
+runtime: org.gnome.Platform
+runtime-version: '@RUNTIME@'
+sdk: org.gnome.Sdk
+command: @BINARY@
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  - --filesystem=host
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - name: termpaper
+    buildsystem: simple
+    sources:
+      - type: file
+        path: package.deb
+      - type: file
+        path: app.desktop
+      - type: file
+        path: app.metainfo.xml
+    build-commands:
+      - ar x package.deb
+      - tar -xf data.tar.*
+      - install -Dm755 usr/bin/@BINARY@ /app/bin/@BINARY@
+      - |
+        for png in usr/share/icons/hicolor/*/apps/@BINARY@.png; do
+          size=$(basename "$(dirname "$(dirname "$png")")")
+          install -Dm644 "$png" "/app/share/icons/hicolor/$size/apps/@ID@.png"
+        done
+      - install -Dm644 app.desktop /app/share/applications/@ID@.desktop
+      - install -Dm644 app.metainfo.xml /app/share/metainfo/@ID@.metainfo.xml

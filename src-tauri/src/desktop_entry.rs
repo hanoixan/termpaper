@@ -86,6 +86,13 @@ pub fn wanted(
             .all(|v| var(v).filter(|x| !x.is_empty()).is_none())
 }
 
+/// Whether a run of an app of `identifier` keeps Termpaper's entry: Termpaper's own identity only.
+/// Another (the install tests' "Termpaper Install Test") would write its program into Termpaper's
+/// `termpaper.desktop`, over the user's, and never sees its own package's entry under its own name.
+pub fn own_identity(identifier: &str) -> bool {
+    identifier == "com.termpaper.app"
+}
+
 /// What `ensure` found, or did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -470,5 +477,12 @@ mod tests {
             assert!(!wanted(false, false, env(&[(var, "x")])), "{var}");
         }
         assert!(wanted(false, false, env(&[("SNAP", "")])));
+    }
+
+    #[test]
+    fn is_never_written_for_another_identity() {
+        assert!(own_identity("com.termpaper.app"));
+        // The install tests' identity, installed or run in place: never Termpaper's entry.
+        assert!(!own_identity("com.termpaper.installtest"));
     }
 }

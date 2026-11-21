@@ -4,13 +4,16 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 
+import { log } from '../src/log';
 import { parseSettings } from '../src/settings';
 import { SettingsPanel } from '../src/settings-panel';
-import { checksAtStart, describeUpdate, Updates } from '../src/updates';
+import { checksAtStart, describeUpdate, UPDATE_REPLACED_EVENT, Updates } from '../src/updates';
 import type { UpdateStatus } from '../src/updates';
 import * as contract from '../src/generated/contract';
 
-const installed: UpdateStatus = { version: '0.1.0', installed: true, supported: true };
+const installed: UpdateStatus = { version: '0.1.0', installed: true, supported: true, kind: 'nsis', os: 'windows', restart: false };
+/** A copy the updater does not update, of `kind` on `os`. */
+const notUpdater = (kind: UpdateStatus['kind'], os = 'linux'): UpdateStatus => ({ ...installed, installed: false, kind, os });
 const read = (path: string) => JSON.parse(readFileSync(resolve(__dirname, '..', path), 'utf8'));
 
 /** An invoke that answers the update commands as `answers` has them (a function throws to fail). */
@@ -27,19 +30,79 @@ function fakeInvoke(answers: Record<string, unknown>) {
 
 describe('updates', () => {
   it('says where this copy stands, and which button it offers', () => {
-    expect(describeUpdate({ kind: 'idle' }, null)).toEqual({ text: '', button: null, busy: false, shown: false });
-    // Linux and macOS have no installer yet: no Updates section at all.
-    expect(describeUpdate({ kind: 'idle' }, { version: '0.1.0', installed: false, supported: false })).toMatchObject({ shown: false });
+    expect(describeUpdate({ kind: 'idle' }, null)).toEqual({ text: '', button: null, busy: false, shown: false, marked: false });
+    // A platform with no installers: no Updates section at all.
+    expect(describeUpdate({ kind: 'idle' }, { ...notUpdater('none', 'freebsd'), supported: false })).toMatchObject({ shown: false });
     expect(describeUpdate({ kind: 'idle' }, installed)).toMatchObject({ shown: true });
-    expect(describeUpdate({ kind: 'idle' }, { version: '0.1.0', installed: false, supported: true })).toMatchObject({ button: null });
-    expect(describeUpdate({ kind: 'idle' }, { version: '0.1.0', installed: false, supported: true }).text).toContain('not installed by it');
+    expect(describeUpdate({ kind: 'idle' }, notUpdater('none', 'windows'))).toMatchObject({ button: null });
+    expect(describeUpdate({ kind: 'idle' }, notUpdater('none', 'windows')).text).toContain('not installed by it');
     expect(describeUpdate({ kind: 'idle' }, installed)).toMatchObject({ text: 'Version 0.1.0.', button: 'check' });
     expect(describeUpdate({ kind: 'checking' }, installed)).toMatchObject({ button: 'check', busy: true });
     expect(describeUpdate({ kind: 'current' }, installed).text).toBe('Version 0.1.0 is the latest.');
     const update = { version: '0.2.0', notes: null };
-    expect(describeUpdate({ kind: 'available', update }, installed)).toMatchObject({ button: 'install', busy: false });
-    expect(describeUpdate({ kind: 'installing', update }, installed)).toMatchObject({ button: 'install', busy: true });
+    expect(describeUpdate({ kind: 'available', update }, installed)).toMatchObject({ button: 'install', busy: false, marked: true });
+    expect(describeUpdate({ kind: 'installing', update }, installed)).toMatchObject({ button: 'install', busy: true, marked: false });
+    expect(describeUpdate({ kind: 'current' }, installed)).toMatchObject({ marked: false });
     expect(describeUpdate({ kind: 'failed', why: 'offline' }, installed)).toMatchObject({ text: 'Could not check for updates: offline', button: 'check' });
+  });
+
+  it("says where a package's copy gets its updates, and offers none of the updater's", () => {
+    for (const [kind, words] of [['deb', '.deb'], ['rpm', '.rpm'], ['flatpak', '.flatpak']] as const) {
+      const view = describeUpdate({ kind: 'idle' }, notUpdater(kind));
+      expect(view, kind).toMatchObject({ shown: true, button: null, marked: false });
+      expect(view.text, kind).toContain(words);
+      expect(view.text, kind).toContain('Version 0.1.0.');
+    }
+    // A macOS app outside Applications (its disk image, a download folder).
+    expect(describeUpdate({ kind: 'idle' }, notUpdater('none', 'macos')).text).toContain('once it is in Applications');
+    // The AppImage and the macOS app update themselves, as the per-user installer's copy does.
+    for (const kind of ['appimage', 'app'] as const) {
+      expect(describeUpdate({ kind: 'idle' }, { ...installed, kind, os: kind === 'app' ? 'macos' : 'linux' })).toMatchObject({ button: 'check' });
+    }
+  });
+
+  it('offers a restart once a newer program is installed over this one, and marks the gear', async () => {
+    const upgraded = { ...notUpdater('deb'), restart: true };
+    expect(describeUpdate({ kind: 'idle' }, upgraded)).toMatchObject({ button: 'restart', busy: false, marked: true });
+    expect(describeUpdate({ kind: 'idle' }, upgraded).text).toContain('restart to use it');
+    // Said the same for an upgrade, a reinstall or a downgrade: which one it is, is not known.
+    expect(describeUpdate({ kind: 'idle' }, upgraded).text).toContain('updated or reinstalled');
+    // The updater's own install replaces the program too, and restarts by itself: no Restart button then.
+    const update = { version: '0.2.0', notes: null };
+    expect(describeUpdate({ kind: 'installing', update }, { ...upgraded, installed: true, kind: 'app', os: 'macos' })).toMatchObject({ button: 'install', busy: true });
+    const { call, calls } = fakeInvoke({ update_status: upgraded, update_restart: undefined });
+    const updates = new Updates(call);
+    const views: string[] = [];
+    updates.onChange((view) => views.push(`${view.button}:${view.busy}`));
+    // No restart before the status says there is one to do.
+    await updates.restart();
+    expect(calls).toEqual([]);
+    await updates.loadStatus();
+    await updates.restart();
+    expect(calls).toEqual(['update_status', 'update_restart']);
+    expect(views[views.length - 1]).toBe('restart:true');
+    const failing = new Updates(fakeInvoke({ update_status: upgraded, update_restart: () => { throw 'no'; } }).call);
+    let text = '';
+    failing.onChange((view) => { text = view.text; });
+    await failing.loadStatus();
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    await failing.restart();
+    expect(text).toBe('Could not restart: no');
+    expect(warn).toHaveBeenCalledWith('update', 'Termpaper could not restart:', 'no');
+    // Asked again (Settings opening, the first window now and then), the status is read anew.
+    const again = fakeInvoke({ update_status: upgraded });
+    const twice = new Updates(again.call);
+    await twice.loadStatus();
+    await twice.loadStatus();
+    await twice.loadStatus(true);
+    expect(again.calls).toEqual(['update_status', 'update_status']);
+  });
+
+  it('every window rechecks when the app says the program was replaced', () => {
+    // The event name is the Rust side's (updates.rs REPLACED_EVENT).
+    expect(UPDATE_REPLACED_EVENT).toBe('update-replaced');
+    const rust = readFileSync(resolve(__dirname, '../src-tauri/src/updates.rs'), 'utf8');
+    expect(rust).toContain(`pub const REPLACED_EVENT: &str = "${UPDATE_REPLACED_EVENT}";`);
   });
 
   it('checks at start only when Settings has it on, in an installed copy, outside a self-test', () => {
@@ -66,7 +129,7 @@ describe('updates', () => {
   });
 
   it('never asks the endpoint from a copy the installer did not install', async () => {
-    const { call, calls } = fakeInvoke({ update_status: { version: '0.1.0', installed: false, supported: true } });
+    const { call, calls } = fakeInvoke({ update_status: notUpdater('none', 'windows') });
     await new Updates(call).check();
     expect(calls).toEqual(['update_status']);
   });
@@ -112,7 +175,7 @@ describe('updates', () => {
   });
 
   it('is wired: the commands in the contract, the updater to GitHub releases with its key, the installers set up', () => {
-    for (const cmd of ['update_saved', 'update_restore', 'update_status', 'update_check', 'update_install']) {
+    for (const cmd of ['update_saved', 'update_restore', 'update_status', 'update_check', 'update_install', 'update_restart']) {
       expect(contract.APP_COMMANDS).toContain(cmd);
     }
     const conf = read('src-tauri/tauri.conf.json');
@@ -134,9 +197,37 @@ describe('updates', () => {
     const cargo = readFileSync(resolve(__dirname, '../src-tauri/Cargo.toml'), 'utf8');
     expect(cargo).toMatch(/^tauri-plugin-updater = "2"$/m);
     // Plain HTTP is for the updater test's own builds (scripts/release/updater-e2e.ps1), never a shipped one.
-    for (const file of ['src-tauri/tauri.conf.json', 'src-tauri/tauri.windows.conf.json', 'src-tauri/tauri.release.conf.json']) {
+    for (const file of ['src-tauri/tauri.conf.json', 'src-tauri/tauri.windows.conf.json', 'src-tauri/tauri.release.conf.json', 'src-tauri/tauri.linux.conf.json', 'src-tauri/tauri.macos.conf.json']) {
       expect(readFileSync(resolve(__dirname, '..', file), 'utf8'), file).not.toMatch(/dangerousInsecureTransportProtocol|dangerous-insecure-transport-protocol/);
     }
+  });
+
+  it('Linux has its packages, the AppImage and a Flatpak that runs the host\'s shells; macOS its disk image', () => {
+    const text = (path: string) => readFileSync(resolve(__dirname, '..', path), 'utf8');
+    const linux = read('src-tauri/tauri.linux.conf.json').bundle;
+    expect(linux.targets).toEqual(['deb', 'rpm', 'appimage']);
+    expect(linux.linux.deb.desktopTemplate).toBe('linux/termpaper.desktop');
+    expect(linux.linux.rpm.desktopTemplate).toBe('linux/termpaper.desktop');
+    // The menu entry runs the program and is the windows' own (their app id is the program's name).
+    const entry = text('src-tauri/linux/termpaper.desktop');
+    expect(entry).toMatch(/^Exec=\{\{exec\}\}$/m);
+    expect(entry).toMatch(/^StartupWMClass=\{\{exec\}\}$/m);
+    expect(entry).toMatch(/^Icon=\{\{icon\}\}$/m);
+    expect(read('src-tauri/tauri.macos.conf.json').bundle.targets).toEqual(['app', 'dmg']);
+    const manifest = text('src-tauri/linux/flatpak/manifest.yml');
+    // flatpak-spawn --host needs the Flatpak portal's own bus name; the user's files are the host's.
+    expect(manifest).toContain('--talk-name=org.freedesktop.Flatpak');
+    expect(manifest).toContain('--filesystem=host');
+    expect(manifest).toMatch(/^runtime: org\.gnome\.Platform$/m);
+    // The workflow builds every format, each platform's latest.json merged by publish.
+    const workflow = text('.github/workflows/release.yml');
+    for (const job of ['windows:', 'linux:', 'flatpak:', 'macos:', 'publish:']) expect(workflow).toContain(`\n  ${job}`);
+    expect(workflow).toContain('needs: [version, windows, linux, flatpak, flatpak-sign, macos]');
+    // The privileged container is pinned by its digest and gets no secret.
+    const flatpakJob = workflow.slice(workflow.indexOf('\n  flatpak:'), workflow.indexOf('\n  flatpak-sign:'));
+    expect(flatpakJob).toMatch(/image: \S+@sha256:[0-9a-f]{64}/);
+    expect(flatpakJob).not.toContain('secrets.');
+    for (const script of ['build-linux.sh', 'build-flatpak.sh', 'build-macos.sh']) expect(workflow).toContain(`scripts/release/${script}`);
   });
 
   it('the NSIS hooks close only the folder\'s Termpaper, and start it again on every way out after a close', () => {
