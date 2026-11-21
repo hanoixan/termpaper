@@ -130,6 +130,10 @@ export class Terminal extends Disposable implements ITerminalApi {
     this._core.setColorTransform(transform);
   }
   // Termpaper
+  public programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[] {
+    return this._core.programColors();
+  }
+  // Termpaper
   public holdRendering(on: boolean): void {
     this._core.holdRendering(on);
   }

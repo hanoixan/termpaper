@@ -497,41 +497,6 @@ function hexToRgb(hex: string): [number, number, number] {
   ];
 }
 
-function rgbToHsv(r: number, g: number, b: number): [number, number, number] {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const d = max - min;
-  let h = 0;
-  const s = max === 0 ? 0 : d / max;
-  const v = max;
-
-  if (d !== 0) {
-    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-    else if (max === g) h = ((b - r) / d + 2) / 6;
-    else h = ((r - g) / d + 4) / 6;
-  }
-  return [h, s, v];
-}
-
-function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
-  let r = 0, g = 0, b = 0;
-  const i = Math.floor(h * 6);
-  const f = h * 6 - i;
-  const p = v * (1 - s);
-  const q = v * (1 - f * s);
-  const t = v * (1 - (1 - f) * s);
-  switch (i % 6) {
-    case 0: r = v; g = t; b = p; break;
-    case 1: r = q; g = v; b = p; break;
-    case 2: r = p; g = v; b = t; break;
-    case 3: r = p; g = q; b = v; break;
-    case 4: r = t; g = p; b = v; break;
-    case 5: r = v; g = p; b = q; break;
-  }
-  return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
-}
-
 function rgbToHex(r: number, g: number, b: number): string {
   return '#' + [r, g, b].map(c => c.toString(16).padStart(2, '0')).join('');
 }
@@ -559,17 +524,37 @@ function overridesChangeNothing(o: ColorOverrides): boolean {
   return o.temperature === 0 && o.saturation === 0 && o.brightness === 50 && o.contrast === 0;
 }
 
+/** `v`, or the nearest end of [min, max]. */
+function within(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+/** A channel (0 to 1) as 0 to 255, spread from the middle grey by `k` (contrast). */
+function contrastChannel(c: number, k: number): number {
+  return within(Math.round(128 + (Math.round(c * 255) - 128) * k), 0, 255);
+}
+
 /**
  * `rgb` (0xRRGGBB) with the colour overrides applied: `applyColorOverrides` on a number.
  */
 function overrideRgb(rgb: number, overrides: ColorOverrides): number {
   // A hand-edited settings.json may hold any number: each counts as the nearest end of its range.
-  const within = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
   const temperature = within(overrides.temperature, -1, 1);
   const saturation = within(overrides.saturation, -100, 100);
   const brightness = within(overrides.brightness, 0, 100);
   const contrast = within(overrides.contrast, -100, 100);
-  let [h, s, v] = rgbToHsv(rgb >> 16 & 0xff, rgb >> 8 & 0xff, rgb & 0xff);
+  // To HSV, in scalars: a transform runs for every colour drawn the first time, and allocates nothing.
+  const r0 = (rgb >> 16 & 0xff) / 255, g0 = (rgb >> 8 & 0xff) / 255, b0 = (rgb & 0xff) / 255;
+  const max = Math.max(r0, g0, b0);
+  const d = max - Math.min(r0, g0, b0);
+  let h = 0;
+  let s = max === 0 ? 0 : d / max;
+  let v = max;
+  if (d !== 0) {
+    if (max === r0) h = ((g0 - b0) / d + (g0 < b0 ? 6 : 0)) / 6;
+    else if (max === g0) h = ((b0 - r0) / d + 2) / 6;
+    else h = ((r0 - g0) / d + 4) / 6;
+  }
 
   // Temperature: shift hue by temperature * 30 degrees (temperature is -1 to +1)
   h = (h + temperature * (30 / 360) + 1) % 1;
@@ -582,6 +567,21 @@ function overrideRgb(rgb: number, overrides: ColorOverrides): number {
 
   // Contrast: each channel away from the middle grey (twice as far at 100), or toward it (all of it at -100)
   const k = 1 + contrast / 100;
-  const [nr, ng, nb] = hsvToRgb(h, s, v).map((c) => Math.max(0, Math.min(255, Math.round(128 + (c - 128) * k)))) as [number, number, number];
-  return (nr << 16) | (ng << 8) | nb;
+
+  // Back to RGB.
+  let r = 0, g = 0, b = 0;
+  const i = Math.floor(h * 6);
+  const f = h * 6 - i;
+  const p = v * (1 - s);
+  const q = v * (1 - f * s);
+  const t = v * (1 - (1 - f) * s);
+  switch (i % 6) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    case 5: r = v; g = p; b = q; break;
+  }
+  return (contrastChannel(r, k) << 16) | (contrastChannel(g, k) << 8) | contrastChannel(b, k);
 }

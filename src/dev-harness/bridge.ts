@@ -997,7 +997,7 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     }
     case 'pane.colours':
       // Each kind of colour drawn in the pane (with `write`, written first), against the overrides.
-      return colourProbe(leafOf(tabs, params), out.settings(), params.write === true);
+      return colourProbe(leafOf(tabs, params), out.settings(), params.write === true, params.scrollBack === true);
     case 'pane.colourState':
       // Every pane's theme (hidden tabs and mini split strips too), against the overrides.
       return colourState(tabs.tabIds().flatMap((id, tab) => (tabs.treeOf(id)?.getAllLeaves() ?? []).map((leaf, pane) => ({ tab, pane, leaf }))), out.settings());

@@ -20,8 +20,23 @@ interface IRestoreColorSet {
 }
 
 
-/** Termpaper: the most true colours whose transform is kept (`ThemeService.transformRgb`); past it the cache starts again. */
-const RGB_CACHE_MAX = 4096;
+/**
+ * Termpaper: each colour transform's results (`ThemeService.transformRgb`), shared by every terminal
+ * given the same function: a direct-mapped table of RGB_CACHE_SIZE slots, a colour in the slot its hash
+ * picks (-1 for none), so many colours (an image in true colour cells) only replace each other's slots,
+ * never empty the table, and a hit allocates nothing.
+ */
+const RGB_CACHE_SIZE = 1 << 16;
+interface IRgbCache { keys: Int32Array, values: Int32Array }
+const rgbCaches = new WeakMap<(rgb: number) => number, IRgbCache>();
+function rgbCacheOf(transform: (rgb: number) => number): IRgbCache {
+  let cache = rgbCaches.get(transform);
+  if (!cache) {
+    cache = { keys: new Int32Array(RGB_CACHE_SIZE).fill(-1), values: new Int32Array(RGB_CACHE_SIZE) };
+    rgbCaches.set(transform, cache);
+  }
+  return cache;
+}
 
 const DEFAULT_FOREGROUND = css.toColor('#ffffff');
 const DEFAULT_BACKGROUND = css.toColor('#000000');
@@ -88,10 +103,10 @@ export class ThemeService extends Disposable implements IThemeService {
   private _halfContrastCache: IColorContrastCache = new ColorContrastCache();
   private _restoreColors!: IRestoreColorSet;
   // Termpaper: the colour transform (Settings' colour override) and the colours shown, which are
-  // `_colors` (the theme with the program's OSC changes) through it. `_rgbCache` holds each 0xRRGGBB
-  // transformed once; it is dropped when the transform changes, and when it grows past RGB_CACHE_MAX.
+  // `_colors` (the theme with the program's OSC changes) through it. `_rgbCache` is the transform's
+  // table of results (rgbCacheOf), shared with every terminal given the same transform.
   private _transform: ((rgb: number) => number) | undefined;
-  private _rgbCache = new Map<number, number>();
+  private _rgbCache: IRgbCache | undefined;
   private _shown!: IColorSet;
 
   /** The colours to draw: the theme's and the program's, through the colour transform. */
@@ -206,21 +221,39 @@ export class ThemeService extends Disposable implements IThemeService {
   public setColorTransform(transform: ((rgb: number) => number) | undefined): void {
     if (transform === this._transform) return;
     this._transform = transform;
-    this._rgbCache.clear();
+    this._rgbCache = transform && rgbCacheOf(transform);
     this._publish();
     this._onChangeColors.fire(this.colors);
+  }
+
+  /**
+   * Termpaper: the colours the program set (OSC 4, 10, 11, 12) and still has, as it set them (before
+   * the colour transform): each slot that differs from the theme's.
+   */
+  public programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[] {
+    const out: { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[] = [];
+    const base = this._colors;
+    const theme = this._restoreColors;
+    for (let i = 0; i < base.ansi.length; i++) {
+      if (base.ansi[i].rgba !== theme.ansi[i]?.rgba) out.push({ slot: i, rgb: base.ansi[i].rgba >>> 8 });
+    }
+    for (const slot of ['foreground', 'background', 'cursor'] as const) {
+      if (base[slot].rgba !== theme[slot].rgba) out.push({ slot, rgb: base[slot].rgba >>> 8 });
+    }
+    return out;
   }
 
   /** `rgb` (0xRRGGBB) through the colour transform, each colour computed once. */
   public transformRgb(rgb: number): number {
     const transform = this._transform;
-    if (!transform) return rgb;
-    let out = this._rgbCache.get(rgb);
-    if (out === undefined) {
-      if (this._rgbCache.size >= RGB_CACHE_MAX) this._rgbCache.clear();
-      out = transform(rgb) & 0xFFFFFF;
-      this._rgbCache.set(rgb, out);
-    }
+    const cache = this._rgbCache;
+    if (!transform || !cache) return rgb;
+    rgb &= 0xFFFFFF;
+    const slot = Math.imul(rgb, 0x9E3779B1) >>> 16;
+    if (cache.keys[slot] === rgb) return cache.values[slot];
+    const out = transform(rgb) & 0xFFFFFF;
+    cache.keys[slot] = rgb;
+    cache.values[slot] = out;
     return out;
   }
 

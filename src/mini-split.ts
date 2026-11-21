@@ -475,7 +475,10 @@ export class MiniSplit {
     this.main.options.scrollOnUserInput = false;
     if (hadFocus) term.focus();
     this.place();
-    timed('miniFill', () => term.write(this.serializer.serialize({ scrollback: 0 }), () => {
+    // The colours the program set in the pane (OSC 4, 10, 11, 12) go first: the serializer writes none,
+    // and the strip would draw the theme's. Set as the program set them, the overrides go on top.
+    const fill = programColorSequence(this.main.programColors()) + this.serializer.serialize({ scrollback: 0 });
+    timed('miniFill', () => term.write(fill, () => {
       this.place();
       // The pane's terminal told a program reading focus (ESC[?1004h) it lost it as the strip took the
       // keyboard; the strip's own report could not, its modes coming with this fill. It has it now.
@@ -566,4 +569,15 @@ export class MiniSplit {
     const top = own.type === 'alternate' ? this.term.rows - this.shownRows : miniSplitTopRow(own.cursorY, this.shownRows, this.term.rows);
     this.inner.style.top = `${-top * cell}px`;
   }
+}
+
+/**
+ * The OSC sequences that set `colors` (a terminal's programColors()): OSC 4 for a palette entry, 10, 11
+ * and 12 for the default foreground, background and cursor.
+ * @internal Exported for its tests.
+ */
+export function programColorSequence(colors: { slot: number | 'foreground' | 'background' | 'cursor'; rgb: number }[]): string {
+  const hex = (rgb: number) => [16, 8, 0].map((s) => (rgb >> s & 0xff).toString(16).padStart(2, '0')).join('/');
+  const osc = { foreground: '10', background: '11', cursor: '12' } as const;
+  return colors.map(({ slot, rgb }) => `\x1b]${typeof slot === 'number' ? `4;${slot}` : osc[slot]};rgb:${hex(rgb)}\x1b\\`).join('');
 }

@@ -1,7 +1,7 @@
 {
   "name": "colours",
   "title": "The colour overrides reach every colour, in every window",
-  "description": "The owner's report of 2026-11-21: moving Saturation in one window left some text in another window's Claude Code pane at its old colours, and that window's own overrides did not change them either. The overrides now apply to every colour drawn (the vendored xterm's colour transform, vendor/xterm/PATCHES.md patch 25): the 16 ANSI colours, the 256-colour palette, true colour, the colours a program sets (OSC 4, 10, 11, 12), the cursor and the selection. The automatic steps read each colour's pixel back from the pane's renderer (pane.colours, src/dev-harness/colour-probe.ts) and never take the focus: run with --auto-only.",
+  "description": "The owner's report of 2026-11-21: moving Saturation in one window left some text in another window's Claude Code pane at its old colours, and that window's own overrides did not change them either. The overrides now apply to every colour drawn (the vendored xterm's colour transform, vendor/xterm/PATCHES.md patch 25): the 16 ANSI colours, the 256-colour palette, true colour, the colours a program sets (OSC 4, 10, 11, 12), the cursor and the selection, in the pane and its mini split. The automatic steps read each colour's pixel as the pane's renderer last drew it (pane.colours, src/dev-harness/colour-probe.ts), so a pane that did not repaint fails, and they never take the focus: run with --auto-only. Where the page gets no animation frames (the Mac's unfocused windows), the probe draws once and says so (forced).",
   "steps": [
     {
       "id": "setup",
@@ -68,7 +68,7 @@
     {
       "id": "kinds",
       "title": "Every kind of colour follows the saturation moved in the other window",
-      "text": "Each window's pane draws each kind of colour as foreground and background: the 16 ANSI colours, the 256-colour palette, true colour, palette entries a program set (OSC 4), and the default foreground and background a program set (OSC 10, 11). The second window's Saturation slider is moved quickly back and forth, ending at -60. Each cell's pixel must be the program's colour through the overrides, in both windows.",
+      "text": "Each window's pane draws each kind of colour as foreground and background: the 16 ANSI colours, the 256-colour palette, true colour, palette entries a program set (OSC 4), and the default foreground and background a program set (OSC 10, 11). The second window's Saturation slider is moved quickly back and forth, ending at -60. Each of the 10 cells, as the pane's renderer last drew it (the probe draws nothing itself where animation frames come), must be the program's colour through the overrides, in both windows, within 4 s of the probe asking.",
       "kind": "auto",
       "run": [
         {
@@ -77,7 +77,7 @@
             "window": "main",
             "write": true
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":10,\"miniSplit\":null,\"off\":\\[\\]"
         },
         {
           "method": "pane.colours",
@@ -85,7 +85,7 @@
             "window": "{{newestWindow}}",
             "write": true
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":10,\"miniSplit\":null,\"off\":\\[\\]"
         },
         {
           "method": "ui.set",
@@ -168,14 +168,14 @@
           "params": {
             "window": "main"
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":10,\"miniSplit\":null,\"off\":\\[\\]"
         },
         {
           "method": "pane.colours",
           "params": {
             "window": "{{newestWindow}}"
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":10,\"miniSplit\":null,\"off\":\\[\\]"
         }
       ],
       "verify": "In both windows the sample lines' cells are greyer than at first (saturation -60), every kind alike.",
@@ -186,7 +186,7 @@
     {
       "id": "redraw",
       "title": "A program redrawing in true colour keeps following",
-      "text": "A program in a split of the main window draws as Claude Code does: it sets the palette and default colours (OSC 4, 10, 12) and redraws its lines in place every 50 ms, in true colour and the palettes. The other window's slider is moved in three rounds; after each, its cells must follow.",
+      "text": "A program in a split of the main window draws as Claude Code does: it sets the palette and default colours (OSC 4, 10, 12) and redraws its lines in place every 50 ms, in true colour and the palettes. The other window's slider is moved; its 9 cells must follow.",
       "kind": "auto",
       "run": [
         {
@@ -283,7 +283,7 @@
             "window": "main",
             "pane": 1
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":9,\"miniSplit\":null,\"off\":\\[\\]"
         },
         {
           "method": "ui.set",
@@ -359,7 +359,7 @@
             "window": "main",
             "pane": 1
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":9,\"miniSplit\":null,\"off\":\\[\\]"
         }
       ],
       "verify": "The right pane's lines keep redrawing (the frame count goes up) and their colours are those of saturation 40.",
@@ -370,7 +370,7 @@
     {
       "id": "redraw-again",
       "title": "It keeps following, round after round",
-      "text": "Two more rounds of the other window's slider while the program keeps redrawing: after each, its cells must follow. (A step of its own: a step's outcome is kept small.)",
+      "text": "Two more rounds of the other window's slider while the program keeps redrawing: after each, its cells must follow, and the left pane's (written once, redrawn only when the colours change) too. Every pane of the main window has the overrides' colours.",
       "kind": "auto",
       "run": [
         {
@@ -439,7 +439,7 @@
             "window": "main",
             "pane": 1
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":9,\"miniSplit\":null,\"off\":\\[\\]"
         },
         {
           "method": "ui.set",
@@ -515,7 +515,7 @@
             "window": "main",
             "pane": 1
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":9,\"miniSplit\":null,\"off\":\\[\\]"
         },
         {
           "method": "pane.colours",
@@ -523,17 +523,17 @@
             "window": "main",
             "pane": 0
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":10,\"miniSplit\":null,\"off\":\\[\\]"
         },
         {
           "method": "pane.colourState",
           "params": {
             "window": "main"
           },
-          "expect": "\"stale\":\\[\\]"
+          "expect": "\"count\":2,\"panes\":.*\"stale\":\\[\\],"
         }
       ],
-      "verify": "The right pane's lines keep redrawing (the frame count goes up) and their colours are those of saturation 25.",
+      "verify": "The right pane's colours are those of saturation 25.",
       "shots": {
         "windows": "all"
       }
@@ -586,14 +586,14 @@
             "window": "main",
             "pane": 1
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":9,\"miniSplit\":null,\"off\":\\[\\]"
         },
         {
           "method": "pane.colours",
           "params": {
             "window": "{{newestWindow}}"
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":10,\"miniSplit\":null,\"off\":\\[\\]"
         }
       ],
       "verify": "Saturation -35 in both windows."
@@ -601,7 +601,7 @@
     {
       "id": "hidden",
       "title": "Panes in a hidden tab follow too",
-      "text": "A second tab in the main window hides the first; the other window's slider moves; every pane's theme follows, and the first tab's cells are drawn so when it is shown again.",
+      "text": "A second tab in the main window hides the first; the other window's slider moves; every pane's theme follows (3 panes), and the first tab's cells are drawn so when it is shown again.",
       "kind": "auto",
       "run": [
         {
@@ -668,7 +668,7 @@
           "params": {
             "window": "main"
           },
-          "expect": "\"stale\":\\[\\]"
+          "expect": "\"count\":3,\"panes\":.*\"stale\":\\[\\],"
         },
         {
           "method": "tab.select",
@@ -678,19 +678,13 @@
           }
         },
         {
-          "method": "harness.wait",
-          "params": {
-            "ms": 1500
-          }
-        },
-        {
           "method": "pane.colours",
           "params": {
             "window": "main",
             "tab": 0,
             "pane": 1
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":9,\"miniSplit\":null,\"off\":\\[\\]"
         },
         {
           "method": "pane.colours",
@@ -699,7 +693,79 @@
             "tab": 0,
             "pane": 0
           },
-          "expect": "\"off\":\\[\\]"
+          "expect": "\"found\":10,\"miniSplit\":null,\"off\":\\[\\]"
+        }
+      ],
+      "verify": "Saturation -55 drawn in the first tab once shown.",
+      "shots": {
+        "windows": "all"
+      }
+    },
+    {
+      "id": "strip",
+      "title": "The mini split draws the program's colours too",
+      "text": "The second window's pane gets a screen of lines and the samples (with the palette, foreground and background they set), and is scrolled back a screen: its mini split shows the samples. The strip is a terminal of its own, filled from the pane: it must draw the colours the program set, through the overrides, and follow the main window's slider.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "window": "{{newestWindow}}",
+            "key": "miniSplitRows",
+            "value": 12
+          }
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "{{newestWindow}}",
+            "write": true,
+            "scrollBack": true
+          },
+          "expect": "\"miniSplit\":\\{\"drawnMsAgo\":\\d+,\"forced\":(true|false),\"found\":10,\"off\":\\[\\]"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "main",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": 45
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "window": "main",
+            "selector": "[data-setting=\"overrideSaturation\"]",
+            "value": -45
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "main"
+          },
+          "expect": "\"overrideSaturation\":-45[,}]"
+        },
+        {
+          "method": "settings.get",
+          "params": {
+            "window": "{{newestWindow}}"
+          },
+          "expect": "\"overrideSaturation\":-45[,}]"
+        },
+        {
+          "method": "pane.colours",
+          "params": {
+            "window": "{{newestWindow}}"
+          },
+          "expect": "\"miniSplit\":\\{\"drawnMsAgo\":\\d+,\"forced\":(true|false),\"found\":10,\"off\":\\[\\]"
         },
         {
           "method": "settings.set",
@@ -710,7 +776,7 @@
           }
         }
       ],
-      "verify": "Saturation -55 drawn in the first tab once shown; the setting back at 0 at the end.",
+      "verify": "The second window's strip at the bottom shows the sample lines in saturation -45's colours; the setting back at 0 at the end.",
       "shots": {
         "windows": "all"
       }
@@ -718,9 +784,9 @@
     {
       "id": "look",
       "title": "Claude Code follows the slider",
-      "text": "Start Claude Code (claude) in the main window's left pane. Move Settings > Color override > Saturation in the second window back and forth for a while, then in the main window. Claude Code's text (its orange, its greys, its borders and its prompt) must follow each move, as the shell's text does, and keep following.",
+      "text": "Start Claude Code (claude) in the main window's left pane. Move Settings > Color override > Saturation in the second window back and forth for a while, then in the main window. Claude Code's text (its orange, its greys, its borders and its prompt) must follow each move, as the shell's text does, and keep following; and so must its colours in the mini split, scrolled back.",
       "kind": "manual",
-      "verify": "Every colour in the Claude Code pane follows the slider, every time."
+      "verify": "Every colour in the Claude Code pane and its strip follows the slider, every time."
     }
   ]
 }

@@ -78,11 +78,11 @@ export class CellColorResolver {
     // Apply decorations on the bottom layer
     this._decorationService.forEachDecorationAtCell(x, y, 'bottom', d => {
       if (d.backgroundColorRGB) {
-        $bg = d.backgroundColorRGB.rgba >> 8 & Attributes.RGB_MASK;
+        $bg = this._themeService.transformRgb(d.backgroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the colour transform
         $hasBg = true;
       }
       if (d.foregroundColorRGB) {
-        $fg = d.foregroundColorRGB.rgba >> 8 & Attributes.RGB_MASK;
+        $fg = this._themeService.transformRgb(d.foregroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the colour transform
         $hasFg = true;
       }
     });
@@ -185,11 +185,11 @@ export class CellColorResolver {
     // Apply decorations on the top layer
     this._decorationService.forEachDecorationAtCell(x, y, 'top', d => {
       if (d.backgroundColorRGB) {
-        $bg = d.backgroundColorRGB.rgba >> 8 & Attributes.RGB_MASK;
+        $bg = this._themeService.transformRgb(d.backgroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the colour transform
         $hasBg = true;
       }
       if (d.foregroundColorRGB) {
-        $fg = d.foregroundColorRGB.rgba >> 8 & Attributes.RGB_MASK;
+        $fg = this._themeService.transformRgb(d.foregroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the colour transform
         $hasFg = true;
       }
     });

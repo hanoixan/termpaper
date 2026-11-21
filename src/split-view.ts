@@ -447,8 +447,8 @@ export class SplitViewTree {
       getSettings().terminalPadding,
       { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, 0).size },
       (e, via) => paneKeys?.handle(e, via) ?? false,
+      terminalColorTransform(),
     );
-    terminal.setColorTransform(terminalColorTransform());
     segmentManager.init(terminal);
     const scrollBar = new PaneScrollBar(terminal, scrollBarLook(getSettings()));
     const serializer = new SerializeAddon();

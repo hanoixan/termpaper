@@ -1,6 +1,7 @@
 """Draws as Claude Code does, for the colours check (harness/checks/colours.json).
 
-Sets the palette (OSC 4), the default foreground, background and cursor (OSC 10, 11, 12), then draws
+Sets the palette (OSC 4), the default foreground and the cursor (OSC 10, 12; not the background, which
+would colour the whole pane), then draws
 the colour probe's sample lines (src/dev-harness/colour-probe.ts) and redraws them in place every 50 ms,
 moving the cursor up over them and erasing each line first, as Ink does, until the time given (seconds,
 90 by default) is up. Each sample line names the program's colour; the probe reads the cell after it.

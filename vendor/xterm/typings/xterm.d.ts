@@ -798,6 +798,12 @@ declare module '@xterm/xterm' {
      * called once per colour (cached); the same function again changes nothing.
      */
     setColorTransform(transform: ((rgb: number) => number) | undefined): void;
+    /**
+     * Termpaper: the colours the program set (OSC 4, 10, 11, 12) and still has, as it set them (before the
+     * colour transform): each palette entry (`slot` its index), default foreground, background and cursor
+     * that differs from the theme's. None before the terminal is opened.
+     */
+    programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[];
     // Termpaper: hold rendering (the screen keeps the last frame drawn), or let it go on with a full redraw
     holdRendering(on: boolean): void;
     // Termpaper (RFC 8.1)

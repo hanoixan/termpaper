@@ -9,7 +9,7 @@ import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported } from './settings';
 import { setPrimarySelection } from './primary-selection';
-import { applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
+import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
 import { applyPaneHeaderSettings } from './pane-header';
@@ -224,10 +224,7 @@ async function main() {
         leaf.miniSplit.setTransparentBackground(hasImage);
       }
       leaf.scrollBar.apply(scrollBar);
-      // The overrides are the transform's: the theme is set only when it changed, since a new one puts
-      // back the colours a program set (OSC 4, 10, 11, 12), which the overrides apply to.
-      terminal.setColorTransform(transform);
-      if (JSON.stringify(terminal.options.theme) !== themeText) terminal.options.theme = theme;
+      applyColours(terminal, theme, themeText, transform);
       applyTerminalPadding(terminal, settings.terminalPadding);
       const family = fontStack(settings.fontFamily);
       if (terminal.options.fontFamily !== family) terminal.options.fontFamily = family;

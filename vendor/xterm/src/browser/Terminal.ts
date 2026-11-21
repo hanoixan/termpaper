@@ -280,6 +280,11 @@ export class Terminal extends CoreTerminal implements ITerminal {
     this._themeService?.setColorTransform(transform);
   }
 
+  /** Termpaper: the colours the program set (OSC 4, 10, 11, 12) and still has, as set; none before open. */
+  public programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[] {
+    return this._themeService?.programColors() ?? [];
+  }
+
   /** Termpaper: hold rendering (the screen keeps the last frame drawn), or let it go on with a full redraw. */
   public holdRendering(on: boolean): void {
     this._renderService?.hold(on);

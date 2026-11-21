@@ -150,6 +150,8 @@ export interface IThemeService {
   modifyColors(callback: (colors: IColorSet) => void): void;
   /** Termpaper: the colour transform every colour drawn goes through (0xRRGGBB to 0xRRGGBB), or none. */
   setColorTransform(transform: ((rgb: number) => number) | undefined): void;
+  /** Termpaper: the colours the program set (OSC 4, 10, 11, 12) and still has, as set. */
+  programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[];
   /** Termpaper: a true colour (0xRRGGBB) through the colour transform, cached. */
   transformRgb(rgb: number): number;
 }

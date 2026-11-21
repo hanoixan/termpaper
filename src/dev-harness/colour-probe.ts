@@ -6,8 +6,14 @@
  * The samples are lines `tpc <name> <fg|bg> #rrggbb ` followed by the cell drawn in that colour (a full
  * block for a foreground, a space for a background): the colour is the program's (the theme's for the
  * sixteen ANSI colours), and the cell must show it through the window's colour overrides. A program can
- * print the same lines (harness/checks/assets/colour-redraw.mjs, which redraws them as Claude Code does);
+ * print the same lines (harness/checks/assets/colour_redraw.py, which redraws them as Claude Code does);
  * the probe finds them wherever they are on the screen.
+ *
+ * Each pane's drawing is read as its renderer draws it (a watch on its render service, set at the first
+ * probe), never drawn by the probe: a pane that did not repaint after the overrides changed shows the
+ * old colours, and the probe waits a bounded time for a repaint that shows the new ones, then fails.
+ * Where the page gets no animation frames (WebKit on the Mac, its windows unfocused), nothing is drawn
+ * by itself: the probe then draws once and says so (`forced`).
  */
 import type { Terminal } from '@xterm/xterm';
 import type { ViewLeaf } from '../split-view';
@@ -95,12 +101,20 @@ function themeOf(t: Terminal): ThemeState | undefined {
   return (t as unknown as { _core: { _themeService?: ThemeState } })._core._themeService;
 }
 
-/**
- * The samples on the screen and the pixel at the centre of each one's cell, both taken in the task that
- * draws them (no preserveDrawingBuffer needed, and a program redrawing them cannot move them between
- * the two). Unread (null) without a WebGL canvas.
- */
-function readCells(t: Terminal): Promise<{ cells: Found[]; got: (number | null)[] }> {
+/** What the renderer last drew of a terminal's samples: when, and each sample's cell and pixel. */
+interface Drawn {
+  at: number;
+  cells: Found[];
+  got: (number | null)[];
+}
+
+/** The render service's own render event (Terminal.onRender skips the renders that only redraw). */
+function renderService(t: Terminal): { onRender(listener: () => void): { dispose(): void }; _renderRows?: (start: number, end: number) => void } | undefined {
+  return (t as unknown as { _core: { _renderService?: ReturnType<typeof renderService> } })._core._renderService;
+}
+
+/** The samples on the screen and each one's pixel, read in the task that drew them (no preserveDrawingBuffer needed). */
+function readNow(t: Terminal): Drawn {
   const size = t.cellSize();
   let canvas: HTMLCanvasElement | null = null;
   try {
@@ -108,72 +122,119 @@ function readCells(t: Terminal): Promise<{ cells: Found[]; got: (number | null)[
   } catch {
     // The DOM renderer: nothing to read.
   }
-  const read = () => {
-    const cells = findSamples(t);
-    const got = cells.map((c) => {
-      if (!canvas || !size) return null;
-      const x = Math.floor((c.col + 0.5) * size.device.width);
-      const y = Math.floor((c.row + 0.5) * size.device.height);
-      const [r = 0, g = 0, b = 0] = readCanvasPixels(canvas, x, y, 1, 1);
-      return (r << 16) | (g << 8) | b;
-    });
-    return { cells, got };
-  };
-  if (!canvas || !size) return Promise.resolve(read());
-  // Drawn now, in this task, and read straight after: not at the next animation frame, which an
-  // unfocused or covered window may not get (WebKit on the Mac gave none in 2 s, and a drawing read later
-  // is blank). Terminal.onRender would not say so either: it skips a render that only redraws.
-  const service = (t as unknown as { _core: { _renderService?: { _renderRows?: (start: number, end: number) => void } } })._core._renderService;
-  if (typeof service?._renderRows === 'function') {
-    service._renderRows(0, t.rows - 1);
-    return Promise.resolve(read());
-  }
+  const cells = findSamples(t);
+  const got = cells.map((c) => {
+    if (!canvas || !size) return null;
+    const x = Math.floor((c.col + 0.5) * size.device.width);
+    const y = Math.floor((c.row + 0.5) * size.device.height);
+    const [r = 0, g = 0, b = 0] = readCanvasPixels(canvas, x, y, 1, 1);
+    return (r << 16) | (g << 8) | b;
+  });
+  return { at: performance.now(), cells, got };
+}
+
+/** Each watched terminal's last drawing. */
+const watched = new WeakMap<Terminal, { last: Drawn | null }>();
+
+/** Watch `t`'s renders from now on: each one's samples read as drawn. */
+function watch(t: Terminal): { last: Drawn | null } {
+  let state = watched.get(t);
+  if (state) return state;
+  const fresh: { last: Drawn | null } = { last: null };
+  state = fresh;
+  watched.set(t, state);
+  const service = renderService(t);
+  // The render service's emitter goes with the terminal, and the listener with it.
+  service?.onRender(() => { fresh.last = readNow(t); });
+  return state;
+}
+
+/** Whether this page gets animation frames: one within `ms`. */
+function framesCome(ms = 500): Promise<boolean> {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      sub.dispose();
-      resolve(read());
-    }, 2000);
-    const sub = t.onRender(() => {
+    const timer = setTimeout(() => resolve(false), ms);
+    requestAnimationFrame(() => {
       clearTimeout(timer);
-      sub.dispose();
-      resolve(read());
+      resolve(true);
     });
-    t.refresh(0, t.rows - 1);
   });
 }
 
 const near = (a: number, b: number) => [16, 8, 0].every((s) => Math.abs((a >> s & 0xff) - (b >> s & 0xff)) <= TOLERANCE);
 
-/** One terminal's samples, drawn and as wanted, and its theme against the settings. */
+/** How long a pane has to repaint in the overrides' colours. */
+const REPAINT_MS = 4000;
+
+/**
+ * One terminal's samples as the renderer last drew them, against the overrides, and its theme. Waits up
+ * to REPAINT_MS for a drawing with every sample right; without animation frames, draws once (`forced`).
+ */
 async function probeTerminal(t: Terminal, settings: Settings) {
   const overrides = overridesOf(settings);
   const want = (raw: number) => overrideRgb(raw, overrides);
-  const { cells, got } = await readCells(t);
-  const samples = cells.map((c, i) => {
-    const drawn = got[i] ?? null;
-    return { name: `${c.name}.${c.kind}`, raw: hex(c.raw), want: hex(want(c.raw)), got: drawn === null ? null : hex(drawn), ok: drawn !== null && near(drawn, want(c.raw)) };
-  });
+  const state = watch(t);
+  const judge = (d: Drawn | null) => {
+    const samples = (d?.cells ?? []).map((c, i) => {
+      const drawn = d?.got[i] ?? null;
+      return { name: `${c.name}.${c.kind}`, raw: hex(c.raw), want: hex(want(c.raw)), got: drawn === null ? null : hex(drawn), ok: drawn !== null && near(drawn, want(c.raw)) };
+    });
+    const off = samples.filter((s) => !s.ok).map((s) => `${s.name} ${s.got ?? 'unread'} not ${s.want}`);
+    if (!d) off.push('nothing drawn since the probe began watching');
+    else if (samples.length === 0) off.push('no sample lines on the screen');
+    return { samples, off };
+  };
+  const forced = !(await framesCome());
+  let verdict = judge(state.last);
+  if (forced) {
+    // No frames: nothing repaints by itself here, so the probe draws once and reads that drawing.
+    const service = renderService(t);
+    if (typeof service?._renderRows === 'function') service._renderRows(0, t.rows - 1);
+    verdict = judge(readNow(t));
+  } else {
+    const until = performance.now() + REPAINT_MS;
+    while (verdict.off.length && performance.now() < until) {
+      await new Promise((r) => setTimeout(r, 100));
+      verdict = judge(state.last);
+    }
+  }
   const theme = themeOf(t);
   const red = theme ? theme.colors.ansi[1]!.rgba >>> 8 : null;
   return {
-    samples,
-    off: samples.filter((s) => !s.ok).map((s) => `${s.name} ${s.got ?? 'unread'} not ${s.want}`),
-    // The theme's red as drawn, against the settings' (stale when the update never reached the pane).
+    found: verdict.samples.length,
+    forced,
+    drawnMsAgo: state.last ? Math.round(performance.now() - state.last.at) : null,
+    samples: verdict.samples,
+    off: verdict.off,
+    // The theme's red, against the settings' (stale when the update never reached the pane).
     themeRed: red === null ? null : hex(red),
     themeRedOk: red !== null && near(red, want(parseInt(ANSI_RED.slice(1), 16))),
   };
 }
 
 /**
- * pane.colours: with `write`, the sample lines written into the pane's terminal first; then every
- * sample on its screen (and its mini split's, when open) read back. `off` lists each one drawn otherwise
- * than the overrides make it.
+ * pane.colours: with `write`, the sample lines written into the pane's terminal first; with `scrollBack`,
+ * the pane scrolled back a screen so that its mini split shows them (written after a screen of lines);
+ * then the samples on its screen (and its mini split's, when open) as last drawn. `found` counts them;
+ * `off` lists each one drawn otherwise than the overrides make it, and says so when none was found or
+ * nothing was drawn.
  */
-export async function colourProbe(leaf: ViewLeaf, settings: Settings, write: boolean) {
+export async function colourProbe(leaf: ViewLeaf, settings: Settings, write: boolean, scrollBack = false) {
   const t = leaf.terminal;
+  watch(t);
   if (write) {
-    await new Promise<void>((resolve) => t.write(`\r\n${sampleText()}`, resolve));
+    const filler = scrollBack ? Array.from({ length: t.rows }, (_, i) => `filler ${i}\r\n`).join('') : '';
+    await new Promise<void>((resolve) => t.write(`\r\n${filler}${sampleText()}`, resolve));
     t.scrollToBottom();
+  }
+  if (scrollBack) {
+    t.scrollLines(-t.rows);
+    leaf.miniSplit.update();
+    const strip = leaf.miniSplit.terminal;
+    if (strip) {
+      watch(strip);
+      // The strip's fill (the colours the program set, then the screen) parsed; it draws after.
+      await new Promise<void>((resolve) => strip.write('', resolve));
+    }
   }
   const pane = await probeTerminal(t, settings);
   const strip = leaf.miniSplit.terminal;
@@ -188,6 +249,7 @@ export async function colourProbe(leaf: ViewLeaf, settings: Settings, write: boo
 /**
  * pane.colourState: every pane of every tab of the window, its theme's red against the settings (a pane
  * the update did not reach keeps the old one): the panes of hidden tabs, mini split strips included.
+ * `count` is how many were looked at.
  */
 export function colourState(leaves: { tab: number; pane: number; leaf: ViewLeaf }[], settings: Settings) {
   const want = overrideRgb(parseInt(ANSI_RED.slice(1), 16), overridesOf(settings));
@@ -208,5 +270,5 @@ export function colourState(leaves: { tab: number; pane: number; leaf: ViewLeaf 
       };
     });
   });
-  return { saturation: settings.overrideSaturation, want: hex(want), stale: panes.filter((p) => !p.ok).map((p) => p.name), panes };
+  return { saturation: settings.overrideSaturation, want: hex(want), count: panes.length, stale: panes.filter((p) => !p.ok).map((p) => p.name), panes };
 }

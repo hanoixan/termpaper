@@ -38,5 +38,6 @@ declare module 'common/buffer/CellData' {
     static fromCharData(value: [number, string, number, number]): CellData;
     fg: number;
     bg: number;
+    extended: { underlineColor: number };
   }
 }
