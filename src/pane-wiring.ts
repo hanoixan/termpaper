@@ -84,15 +84,25 @@ export function wireZoom(pane: ZoomedPane): void {
 }
 
 /**
- * Ctrl+drag selects a rectangle of cells (`cursor`'s mouse rectangle). The
+ * Whether a press starts a rectangle selection: Ctrl+drag, or on macOS (`mac`) Option+Cmd+drag, since a
+ * Ctrl+click is the right button there (pane-right-click.ts).
+ * @internal Exported for its tests.
+ */
+export function startsRectSelection(e: Pick<MouseEvent, 'button' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>, mac: boolean): boolean {
+  if (e.button !== 0 || e.shiftKey) return false;
+  return mac ? e.altKey && e.metaKey && !e.ctrlKey : e.ctrlKey && !e.altKey;
+}
+
+/**
+ * Ctrl+drag (Option+Cmd+drag on macOS: `mac`) selects a rectangle of cells (`cursor`'s mouse rectangle). The
  * document is listened to while the drag lasts, and not after `signal` aborts.
  */
-export function wireRectSelection(container: HTMLElement, terminal: Terminal, cursor: SelectionCursor, signal: AbortSignal): void {
+export function wireRectSelection(container: HTMLElement, terminal: Terminal, cursor: SelectionCursor, signal: AbortSignal, mac: () => boolean = () => false): void {
   let drag: AbortController | null = null;
   signal.addEventListener('abort', () => drag?.abort());
 
   container.addEventListener('mousedown', (e) => {
-    if (!e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (!startsRectSelection(e, mac())) return;
     const dims = cellMetrics(terminal);
     if (!dims) return;
     const screen = container.querySelector('.xterm-screen');

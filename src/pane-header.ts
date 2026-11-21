@@ -1,10 +1,13 @@
 /**
  * The bar at the top of each pane: the pane's title on the left and, with Settings' "Pane shows change
  * time" (on by default), the local time its view last changed on the right: the last bytes it received,
- * or its start before any (decision 21; the activity glyph is the tab's alone now). Its height comes from
- * Settings; at small heights it is a bare line, and it can be shown only while hovered.
+ * or its start before any (decision 21; the activity glyph is the tab's alone now); then, at the bar's
+ * right end, the pane's gear, which opens its Pane Settings (split-view.ts). Its height comes from Settings;
+ * at small heights it is a bare line. Below 14 px the bar has no gear, which would be too small to hit, and a
+ * bare one none at all (Pane Settings stay in the pane menu). The bar can be shown only while hovered.
  */
 
+import { GEAR_ICON } from './icons';
 import { paneHeaderMetrics } from './layout';
 import { setText } from './set-text';
 import { shiftFor } from './text-centre';
@@ -15,6 +18,8 @@ export interface PaneHeader {
   title: HTMLElement;
   /** The change time, where the glyph was. */
   time: HTMLElement;
+  /** The pane's gear: it opens the pane's settings (pane-config.ts). */
+  gear: HTMLButtonElement;
   /** When the pane last received bytes (ms since the epoch), or started before any. */
   changedAt: number;
 }
@@ -31,8 +36,17 @@ export function createPaneHeader(changedAt = Date.now()): PaneHeader {
   title.className = 'pane-header-title';
   const time = document.createElement('span');
   time.className = 'pane-header-time';
-  el.append(title, time);
-  const header = { el, title, time, changedAt };
+  const gear = document.createElement('button');
+  gear.className = 'pane-header-gear';
+  gear.title = 'Pane settings';
+  gear.setAttribute('aria-label', 'Pane settings');
+  gear.setAttribute('aria-haspopup', 'dialog');
+  // Not in the Tab order: Tab is the terminal's, and the keyboard reaches Pane Settings through the pane
+  // menu (the menu key, Shift+F10).
+  gear.tabIndex = -1;
+  gear.innerHTML = GEAR_ICON;
+  el.append(title, time, gear);
+  const header = { el, title, time, gear, changedAt };
   drawTime(header);
   bars.add(header);
   if (minutes === null) minutes = setInterval(redrawTimes, 60_000);
@@ -96,8 +110,34 @@ export function notePaneChange(header: PaneHeader, at = Date.now()): void {
   drawTime(header);
 }
 
+/** The title bar's buttons' size and their icon's (titlebar.css): the gear's at most. */
+const BUTTON_PX = 28;
+const ICON_PX = 16;
+/** The smallest gear shown: one smaller is too small to hit (a bar under 14 px). */
+const MIN_GEAR_PX = 11;
+
+/**
+ * The gear's size in a bar `height` px high (its bottom border included), and its icon's: the title bar's
+ * gear (28 px, its icon 16 px) where the bar is as tall, else as tall as the bar leaves with a pixel above
+ * and below, its icon 2 px inside it. None (null) on a bare bar (`showText` false), which is a line over the
+ * pane, or where it would be smaller than MIN_GEAR_PX.
+ * @internal Exported for its tests.
+ */
+export function gearMetrics(height: number, showText: boolean): { size: number; icon: number } | null {
+  const size = Math.min(BUTTON_PX, height - 3);
+  if (!showText || size < MIN_GEAR_PX) return null;
+  return { size, icon: Math.min(ICON_PX, size - 2) };
+}
+
 export function applyPaneHeaderSettings(header: PaneHeader, settings: Settings): void {
   const { height, fontSize, showText } = paneHeaderMetrics(settings.paneHeaderHeight);
+  const gear = gearMetrics(height, showText);
+  header.gear.hidden = !gear;
+  if (gear) {
+    header.gear.style.width = `${gear.size}px`;
+    header.gear.style.height = `${gear.size}px`;
+    header.gear.style.setProperty('--tp-pane-gear-icon', `${gear.icon}px`);
+  }
   header.el.style.height = `${height}px`;
   header.el.style.fontSize = `${fontSize}px`;
   // The title's and the time's capitals centred in the bar, whatever the font's ascent and descent.

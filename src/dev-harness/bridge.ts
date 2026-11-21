@@ -12,7 +12,9 @@
  * pane.close), the shells a tab or window may start (app.shells, as the shell picker lists them), the
  * window's renderer counted (renderer.health: renderer-health.ts, for the soak test), and input to a pane's
  * pages (RFC 7.4): a key in its terminal (pane.key), the pointer over a page (pane.pointer: a click is
- * the user's own press, src/trusted.ts actAsUser), and what came of it (pane.input).
+ * the user's own press, src/trusted.ts actAsUser), and what came of it (pane.input); a right click in a
+ * pane and what it sent, the pane menu at a Shift+right click (pane.rightClick, pane.menuItem,
+ * pane.menuMuted), and the pane's gear and the Pane Settings it opens (pane.gear).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -305,6 +307,156 @@ function panePointer(leaf: ViewLeaf, params: Params) {
   fire('mouseup', { buttons: 0 });
   fire('click', { buttons: 0 });
   return { x, y, taken };
+}
+
+/** The pane menu, when it shows. */
+function paneMenu(): HTMLElement | null {
+  const menu = document.querySelector<HTMLElement>('.split-context-menu:not(.termpaper-field-menu)');
+  return menu && menu.style.display !== 'none' ? menu : null;
+}
+
+/** A mouse report as xterm sends it to a program (SGR): its code (the button, with Shift 4, Alt 8, Ctrl 16), and press or release. */
+const SGR = /\x1b\[<(\d+);\d+;\d+([Mm])/g;
+/** SGR's modifier bits. */
+const SGR_MODIFIERS = 4 | 8 | 16;
+
+/**
+ * A right click in the middle of pane `leaf`'s screen (with Shift, `shift`; or Shift at the press alone,
+ * `shiftDown`, or at the release alone, `shiftUp`), as the page hears one: its press,
+ * release and context menu event, at what is there, though no window gets the focus for it. What came of it:
+ * what the terminal sent its program meanwhile (`sent`, and the right button's SGR reports in it, `reports`),
+ * whether the pane menu showed (with Shift it must, at the pointer: `atPointer`, with its `items`), whether the engine's menu was kept off (`prevented`), and whether any text is
+ * selected.
+ */
+async function paneRightClick(leaf: ViewLeaf, params: Params) {
+  const screen = leaf.container.querySelector<HTMLElement>('.xterm-screen');
+  if (!screen) throw new Error('the pane has no screen');
+  const r = screen.getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  const target = document.elementFromPoint(x, y) ?? screen;
+  const sent: string[] = [];
+  const listening = leaf.terminal.onData((d) => sent.push(d));
+  // Shift at the press and at the release: `shiftDown` and `shiftUp`, each `shift` by default (Windows' order:
+  // the menu event after the release, with the release's Shift).
+  const shift = params.shift === true;
+  const at = (held: unknown) => ({ bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 2, shiftKey: typeof held === 'boolean' ? held : shift });
+  let prevented = false;
+  try {
+    target.dispatchEvent(new MouseEvent('mousedown', { ...at(params.shiftDown), buttons: 2 }));
+    target.dispatchEvent(new MouseEvent('mouseup', { ...at(params.shiftUp), buttons: 0 }));
+    const menu = new MouseEvent('contextmenu', { ...at(params.shiftUp), buttons: 0 });
+    target.dispatchEvent(menu);
+    prevented = menu.defaultPrevented;
+    await pause(typeof params.settleMs === 'number' ? params.settleMs : 200);
+  } finally {
+    listening.dispose();
+  }
+  // The right button's, whatever modifiers were held.
+  const reports = [...sent.join('').matchAll(SGR)].filter((m) => (Number(m[1]) & ~SGR_MODIFIERS) === 2).map((m) => (m[2] === 'M' ? 'press' : 'release'));
+  const menu = paneMenu();
+  const items = menu ? [...menu.querySelectorAll<HTMLElement>('.split-menu-item')].map((i) => (i.textContent ?? '').replace(/^[\s✓]+/, '')) : [];
+  // The menu at the pointer: its top left there, unless it was kept inside the window.
+  const atPointer = !!menu && (Math.abs(menu.getBoundingClientRect().left - x) <= 1 || menu.getBoundingClientRect().right >= window.innerWidth - 4.5)
+    && (Math.abs(menu.getBoundingClientRect().top - y) <= 1 || menu.getBoundingClientRect().bottom >= window.innerHeight - 4.5);
+  return { at: target.className || target.tagName.toLowerCase(), atPointer, items, menu: !!menu, prevented, reports, selection: leaf.terminal.hasSelection(), sent: sent.join('') };
+}
+
+/** Where `el` is, rounded. */
+function boxOf(el: Element) {
+  const b = el.getBoundingClientRect();
+  return { left: round(b.left), top: round(b.top), right: round(b.right), bottom: round(b.bottom), width: round(b.width), height: round(b.height) };
+}
+
+/** Whether `shown` is centred in `pane` (within a pixel), or kept inside the window where it would not fit. */
+function centredIn(shown: ReturnType<typeof boxOf>, pane: ReturnType<typeof boxOf>): boolean {
+  const inside = shown.left >= 0 && shown.top >= 0 && shown.right <= window.innerWidth && shown.bottom <= window.innerHeight;
+  return inside
+    && (Math.abs(shown.left + shown.width / 2 - (pane.left + pane.width / 2)) <= 1 || shown.left <= 4.5 || shown.right >= window.innerWidth - 4.5)
+    && (Math.abs(shown.top + shown.height / 2 - (pane.top + pane.height / 2)) <= 1 || shown.top <= 4.5 || shown.bottom >= window.innerHeight - 4.5);
+}
+
+/**
+ * Pane `leaf`'s gear pressed (a click on it, as the page hears one): the gear's box against the pane bar's and
+ * the change time's (`inBar`: in the bar, after the time, at its right end), and the Pane Settings it opens
+ * (`config`), whether they are centred in the pane, and whether the pane menu showed (it must not).
+ */
+async function paneGear(leaf: ViewLeaf) {
+  const gear = leaf.header.gear;
+  const g = boxOf(gear);
+  const bar = boxOf(leaf.header.el);
+  const time = leaf.header.time.hidden ? null : boxOf(leaf.header.time);
+  gear.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
+  gear.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+  gear.click();
+  const panel = await until(() => leaf.container.querySelector<HTMLElement>('.pane-config'), 'the pane settings', 3000, 20).catch(() => null);
+  const pane = boxOf(leaf.container);
+  const config = panel ? boxOf(panel) : null;
+  return {
+    bar,
+    centred: !!config && centredIn(config, pane),
+    config,
+    gear: g,
+    icon: !!gear.querySelector('svg'),
+    inBar: g.top >= bar.top - 0.5 && g.bottom <= bar.bottom + 0.5 && bar.right - g.right <= 4 && (!time || g.left >= time.right),
+    menu: !!paneMenu(),
+    pane,
+  };
+}
+
+/** Pane `leaf`'s menu opened as a Shift+right click in the middle of its screen opens it, if it is not open. */
+function openPaneMenu(leaf: ViewLeaf): HTMLElement {
+  const open = paneMenu();
+  if (open) return open;
+  const screen = leaf.container.querySelector<HTMLElement>('.xterm-screen') ?? leaf.container;
+  const r = screen.getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  (document.elementFromPoint(x, y) ?? screen).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2, shiftKey: true }));
+  const menu = paneMenu();
+  if (!menu) throw new Error('the pane menu did not open at a Shift+right click');
+  return menu;
+}
+
+/**
+ * Item `label` of pane `leaf`'s menu chosen, the menu opened by a Shift+right click first. Copy and Paste use a clipboard
+ * of the check's own, never the system's: Copy copies the whole screen (Select All first) and says what it
+ * copied; Paste pastes `text` (as typed into the pane) and says so. Select All says whether text is selected.
+ * Any other item is chosen, and the check looks for what it opens.
+ */
+async function paneMenuItem(leaf: ViewLeaf, params: Params) {
+  const label = textOf(params, 'label');
+  const menu = openPaneMenu(leaf);
+  const item = [...menu.querySelectorAll<HTMLElement>('.split-menu-item')].find((i) => (i.textContent ?? '').replace(/^[\s✓]+/, '') === label);
+  if (!item) throw new Error(`the pane menu has no ${label}`);
+  const clipboard = navigator.clipboard as Clipboard | undefined;
+  if (!clipboard) throw new Error('no clipboard');
+  const copied: string[] = [];
+  const own = (name: 'readText' | 'writeText', fn: (...a: never[]) => unknown) => Object.defineProperty(clipboard, name, { value: fn, configurable: true, writable: true });
+  const text = typeof params.text === 'string' ? params.text : '';
+  own('writeText', (async (t: string) => { copied.push(t); }) as never);
+  own('readText', (async () => text) as never);
+  try {
+    if (label === 'Copy') leaf.terminal.selectAll();
+    item.click();
+    await pause(200);
+    if (label === 'Copy') return { label, copied: copied.join('').length, menu: !!paneMenu() };
+    if (label === 'Select All') return { label, selected: leaf.terminal.hasSelection(), menu: !!paneMenu() };
+    return { label, menu: !!paneMenu() };
+  } finally {
+    delete (clipboard as unknown as Record<string, unknown>).writeText;
+    delete (clipboard as unknown as Record<string, unknown>).readText;
+    leaf.terminal.clearSelection();
+  }
+}
+
+/** The audio item's state in pane `leaf`'s menu (opened by a Shift+right click, then closed): ticked or not. */
+function paneMenuMuted(leaf: ViewLeaf) {
+  const item = openPaneMenu(leaf).querySelector<HTMLElement>('[role="menuitemcheckbox"]');
+  const muted = item?.getAttribute('aria-checked') === 'true';
+  const ready = item?.getAttribute('aria-disabled') !== 'true';
+  document.body.click();
+  return { muted, ready };
 }
 
 /**
@@ -796,6 +948,14 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return panePointer(leafOf(tabs, params), params);
     case 'pane.input':
       return inputState(leafOf(tabs, params));
+    case 'pane.rightClick':
+      return paneRightClick(leafOf(tabs, params), params);
+    case 'pane.gear':
+      return paneGear(leafOf(tabs, params));
+    case 'pane.menuItem':
+      return paneMenuItem(leafOf(tabs, params), params);
+    case 'pane.menuMuted':
+      return paneMenuMuted(leafOf(tabs, params));
     case 'pane.edgeHandles':
       return edgeHandles(leafOf(tabs, params));
     case 'pane.backgroundFill':

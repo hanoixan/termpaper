@@ -1,0 +1,768 @@
+{
+  "name": "pane-gear",
+  "title": "Right click is the terminal's; Shift+right click the pane menu's; the gear Pane Settings'",
+  "description": "A plain right click in a pane belongs to the terminal: a program that reads the mouse (harness/checks/assets/mouse_reader.py turns on button reports with SGR coordinates, as Claude Code does) gets exactly one press and one release, and no menu shows; at a shell prompt it does nothing. Shift+right click opens the pane menu at the pointer, with all its items, whether or not the program reads the mouse, and sends the program nothing. Each pane's bar has a gear between the change time and its right edge, which opens the pane's Pane Settings centred in the pane. The automatic steps act through the page's own events, with no window focused (run with -AutoOnly); the manual ones use the real mouse and keyboard.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "A pane at its shell's prompt",
+      "text": "The default shell starts from the launch window, and Python is there to run the reader.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "py"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "require": true
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "python3"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ],
+          "require": true
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "A prompt in the window's one pane.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "reader",
+      "title": "A right click and a Shift+right click over a program reading the mouse",
+      "text": "The reader turns on button reports (?1000h, ?1006h). One right click in the pane: the terminal sends it one press and one release of the right button, no pane menu shows, and the engine's menu is kept off. A Shift+right click opens the pane menu at the pointer, with all its items, and sends the program nothing. Shift pressed only at the release changes nothing: the program gets that click whole, and no menu shows; Shift let go before the release changes nothing either: the menu opens, and the program gets none of it. Then q ends the reader, which says it read two presses and two releases in all.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\mouse_reader.py\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/mouse_reader.py\""
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/mouse_reader.py\""
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse-reader ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.rightClick",
+          "expect": "\"atPointer\":false,\"items\":\\[\\],\"menu\":false,\"prevented\":true,\"reports\":\\[\"press\",\"release\"\\]"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse release 2 at \\d+,\\d+",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "pane.rightClick",
+          "params": {
+            "shift": true
+          },
+          "expect": "\"atPointer\":true,\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\",\"New V Split\",\"Mute Window Audio\",\"Pane Settings…\",\"Save Tab as Template…\",\"Save Window as Preset…\"\\],\"menu\":true,\"prevented\":true,\"reports\":\\[\\]"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu[style*=\"display: block\"]",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.rightClick",
+          "params": {
+            "shiftUp": true
+          },
+          "expect": "\"atPointer\":false,\"items\":\\[\\],\"menu\":false,\"prevented\":true,\"reports\":\\[\"press\",\"release\"\\]"
+        },
+        {
+          "method": "pane.rightClick",
+          "params": {
+            "shiftDown": true,
+            "shiftUp": false
+          },
+          "expect": "\"atPointer\":true,\"items\":\\[\"Copy\"[^\\]]*\\],\"menu\":true,\"prevented\":true,\"reports\":\\[\\]"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu[style*=\"display: block\"]",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "q"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse-reader done: right presses 2, right releases 2, other reports 0",
+            "timeoutMs": 10000
+          }
+        }
+      ],
+      "verify": "The reader printed one mouse press 2 and one mouse release 2, then its count; the second capture shows the pane menu at the middle of the pane.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "prompt",
+      "title": "A right click at the shell's prompt; the menu from the keyboard",
+      "text": "At the prompt, with nothing reading the mouse: a right click sends nothing to the shell, selects nothing and shows no menu, and the engine's menu is kept off. A Shift+right click there opens the pane menu, and sends nothing. Shift+F10 (Windows and Linux; on macOS it stays the program's) opens the pane menu with the keyboard in it, on its first item; Down moves to the next, and Escape closes it. Alt+Shift+M is the program's: no menu.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.rightClick",
+          "expect": "^\\{\"at\":\"[^\"]*\",\"atPointer\":false,\"items\":\\[\\],\"menu\":false,\"prevented\":true,\"reports\":\\[\\],\"selection\":false,\"sent\":\"\"\\}$"
+        },
+        {
+          "method": "pane.rightClick",
+          "params": {
+            "shift": true
+          },
+          "expect": "\"atPointer\":true,\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\",\"New V Split\",\"Mute Window Audio\",\"Pane Settings…\",\"Save Tab as Template…\",\"Save Window as Preset…\"\\],\"menu\":true,\"prevented\":true,\"reports\":\\[\\],\"selection\":false,\"sent\":\"\"\\}$"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu[style*=\"display: block\"]",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "M",
+            "code": "KeyM",
+            "alt": true,
+            "shift": true,
+            "keyCode": 77
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".split-context-menu[style*=\"display: block\"]"
+          },
+          "expect": "^\\[\\]$"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "F10",
+            "code": "F10",
+            "shift": true,
+            "keyCode": 121
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-menu-item-focused",
+            "text": "Copy"
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "key": "ArrowDown"
+          },
+          "expect": "\"prevented\":true",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-menu-item-focused",
+            "text": "Paste"
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "harness.shot",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu[style*=\"display: block\"]",
+            "gone": true
+          }
+        }
+      ],
+      "verify": "Nothing changed in the pane.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "gear",
+      "title": "The gear opens Pane Settings, centred in the pane",
+      "text": "The pane's gear sits in its bar, after the change time, at the bar's right end. Pressed, it opens the pane's Pane Settings centred in the pane, and no menu. In a second pane, side by side, its own gear opens that pane's settings, centred there.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.gear",
+          "expect": "\"centred\":true,\"config\":\\{[^{}]*\\},\"gear\":\\{[^{}]*\\},\"icon\":true,\"inBar\":true,\"menu\":false"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.split",
+          "params": {
+            "direction": "vertical"
+          },
+          "expect": "\"panes\":2"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.gear",
+          "params": {
+            "pane": 1
+          },
+          "expect": "\"centred\":true,\"config\":\\{[^{}]*\\},\"gear\":\\{[^{}]*\\},\"icon\":true,\"inBar\":true,\"menu\":false"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config",
+            "gone": true
+          }
+        }
+      ],
+      "verify": "The captures show Pane Settings in the middle of the pane whose gear was pressed: the left pane's, then the right one's.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "items",
+      "title": "Every item of the pane menu works",
+      "text": "From the right pane's menu, opened by a Shift+right click: Select All selects, Copy copies (to the check's own clipboard, not the system's). New H Split asks which shell (Escape makes nothing); New V Split's shell list, answered with Enter, makes a third pane; Remove Pane removes it. Mute Window Audio unmutes the window, and mutes it again (on Windows: muting a window is Windows' alone, src-tauri/src/audio.rs). Pane Settings, Save Tab as Template and Save Window as Preset each open their box, closed with Escape. Last, Paste types its text into the shell, which runs it (last: an Escape soon after a paste stops the paste, and would not reach a box in the pane).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "Select All"
+          },
+          "expect": "\"menu\":false,\"selected\":true"
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "Copy"
+          },
+          "expect": "\"copied\":[1-9][0-9]*,\"label\":\"Copy\",\"menu\":false"
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "New H Split"
+          },
+          "expect": "\"menu\":false"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".shell-picker"
+          }
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".shell-picker",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".shell-picker",
+            "gone": true
+          }
+        },
+        {
+          "method": "ui.state",
+          "expect": "\"panes\":\\[\\{[^\\[\\]]*\\},\\{[^\\[\\]]*\\}\\]"
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "New V Split"
+          },
+          "expect": "\"menu\":false"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".shell-picker"
+          }
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".shell-picker",
+            "key": "Enter"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "ui.state",
+          "expect": "\"panes\":\\[\\{[^\\[\\]]*\\},\\{[^\\[\\]]*\\},\\{[^\\[\\]]*\\}\\]"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 2,
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 2,
+            "label": "Remove Pane"
+          },
+          "expect": "\"menu\":false"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.state",
+          "expect": "\"panes\":\\[\\{[^\\[\\]]*\\},\\{[^\\[\\]]*\\}\\]"
+        },
+        {
+          "method": "pane.menuMuted",
+          "params": {
+            "pane": 1
+          },
+          "expect": "\"muted\":true,\"ready\":true",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "Mute Window Audio"
+          },
+          "expect": "\"menu\":false",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.menuMuted",
+          "params": {
+            "pane": 1
+          },
+          "expect": "\"muted\":false,\"ready\":true",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "Mute Window Audio"
+          },
+          "expect": "\"menu\":false",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.menuMuted",
+          "params": {
+            "pane": 1
+          },
+          "expect": "\"muted\":true,\"ready\":true",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "Pane Settings…"
+          },
+          "expect": "\"menu\":false"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config"
+          }
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "Save Tab as Template…"
+          },
+          "expect": "\"menu\":false"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".preset-name-box input"
+          }
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".preset-name-box input",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".preset-name-box",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "Save Window as Preset…"
+          },
+          "expect": "\"menu\":false"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".preset-name-box input"
+          }
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".preset-name-box input",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".preset-name-box",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "pane": 1,
+            "label": "Paste",
+            "text": "echo pane-gear-paste-{{run}}"
+          },
+          "expect": "\"menu\":false"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "echo pane-gear-paste-{{run}}",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "pane": 1,
+            "text": "\r"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "^pane-gear-paste-{{run}}\\s*$",
+            "timeoutMs": 15000
+          }
+        }
+      ],
+      "verify": "The right pane ran the pasted echo; the window has its two panes; the pane settings were shown.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "real-right-click",
+      "title": "A real right click and Shift+right click over a program reading the mouse",
+      "text": "In the right pane, run the reader the check used (py \"{{checks}}\\assets\\mouse_reader.py\" on Windows, python3 \"{{checks}}/assets/mouse_reader.py\" elsewhere), or Claude Code. Right-click once in the pane with the mouse: the reader prints one mouse press 2 and one mouse release 2 (Claude Code pastes once), and no menu shows. Shift+right-click: the pane menu opens at the pointer, and the reader prints nothing. Press Escape, then q to end the reader. Right-click at the prompt: nothing happens.",
+      "kind": "manual",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      }
+    },
+    {
+      "id": "mac-ctrl-click",
+      "title": "Ctrl+click on the Mac",
+      "text": "Run the reader in a pane ($(command -v /opt/homebrew/bin/python3 || echo python3) \"{{checks}}/assets/mouse_reader.py\"). Ctrl+click once: the reader prints one mouse press 2 and one mouse release 2 (a right click, without Ctrl), and no menu shows. Ctrl+Shift+click: the pane menu opens at the pointer, and the reader prints nothing. Press Escape, then q. Then Option+Cmd+drag over text at the prompt: a rectangle of it is selected.",
+      "kind": "manual",
+      "platforms": [
+        "macos"
+      ],
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      }
+    },
+    {
+      "id": "look",
+      "title": "The gear's look",
+      "text": "Compare each pane's gear, at its bar's right end, with the Settings gear in the tab strip: the same drawing, dim until the mouse is over it, a rounded square behind it then. Press it: that pane's Pane Settings open in the middle of the pane. Off the Mac, press Shift+F10 in a pane (and the menu key, where your keyboard has one): the pane menu opens in the middle of the pane, with its first item marked; the arrows move, Enter chooses, Escape closes it and the pane has the keyboard again.",
+      "kind": "manual",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "Looks and works right",
+          "Something is off (say what in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    }
+  ]
+}

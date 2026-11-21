@@ -1,5 +1,5 @@
 /**
- * paneSettings: a pane's settings, opened from its menu with trusted input,
+ * paneSettings: a pane's settings, opened with the pane's gear (trusted input),
  * with real shells.
  *
  * - There is no pane bar height in it (Settings has it, for every pane).
@@ -29,13 +29,9 @@ export async function paneSettings(ctx: Ctx): Promise<SceneResult> {
   const shells = await listShells();
   const folder = (await writeFile('pane-settings.txt', 'pane settings')).replace(/\\[^\\]*$/, '');
 
-  /** Opens the pane's settings from its menu (a trusted right click, then a click on the item). */
+  /** Opens the pane's settings with its gear (a trusted click on it). */
   const openSettings = async (): Promise<HTMLElement> => {
-    const r = pane().container.getBoundingClientRect();
-    await w.input.click({ x: r.left + 60, y: r.top + 60 }, { button: 'right' });
-    const item = await until(() => [...document.querySelectorAll<HTMLElement>('.split-context-menu .split-menu-item')]
-      .find((el) => el.textContent === 'Pane Settings\u2026') ?? null, 'the pane menu\'s Pane Settings', 3000, 20);
-    await w.input.click(item);
+    await w.input.click(pane().header.gear);
     return until(() => config(), 'the pane settings', 3000, 20);
   };
 

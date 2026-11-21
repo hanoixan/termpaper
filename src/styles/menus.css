@@ -31,3 +31,5 @@
   background: var(--tp-surface0);
   margin: 4px 0;
 }
+/* The item the keyboard is on (a menu opened by a key), as a hovered one. */
+.split-menu-item-focused { background: var(--tp-surface0); }

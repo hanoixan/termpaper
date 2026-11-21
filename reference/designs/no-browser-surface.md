@@ -5,7 +5,7 @@ Termpaper is drawn with a web engine (WebView2 on Windows, WKWebView on macOS, W
 ## The rule
 
 - **Menus.** A right click shows a Termpaper menu or nothing:
-  - a pane shows its own menu;
+  - a pane shows its own menu at Shift+right click (Ctrl+Shift+click on macOS), or at the menu key or Shift+F10 (Windows and Linux); a plain right click in a pane is the terminal's: a program reading the mouse gets it, and otherwise it does nothing;
   - a text field (a Settings input, a preset name) shows Termpaper's Cut, Copy, Paste and Select All;
   - a program's page shows only the menu it draws itself;
   - anywhere else (tabs, the tab bar, empty chrome) shows nothing.

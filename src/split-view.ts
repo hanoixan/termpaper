@@ -27,7 +27,9 @@ import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
 import type { PaneHeader } from './pane-header';
-import { openPaneConfig } from './pane-config';
+import { closePaneConfigIn, openPaneConfig } from './pane-config';
+import { isPaneMenuKey, wirePaneRightClick } from './pane-right-click';
+import { frameNow } from './frame';
 import { MiniSplit, miniSplitPageKey } from './mini-split';
 import { PaneScrollBar, scrollBarLook } from './scroll-bar';
 import { appendAudioSection } from './audio/menu';
@@ -48,6 +50,7 @@ import { wirePrimarySelection } from './primary-selection';
 import { arrowToDirection, PaneNavigator } from './pane-navigator';
 import type { NavigationDirection } from './pane-navigator';
 import { hidePaneMenu, showPaneMenu } from './pane-menu';
+import type { MenuPlace } from './pane-menu';
 import { nth } from './bounds';
 import { edgeDirection, newPaneFirst, wireEdgePull } from './edge-split';
 import type { Edge } from './edge-split';
@@ -67,6 +70,8 @@ const MIN_PANE_SHARE = 0.05;
 const SIZE_EPSILON = 1e-9;
 /** A pane's initial command is typed once its shell's output has been quiet this long. */
 const INITIAL_COMMAND_QUIET_MS = 300;
+/** Whether Ctrl+click is the right button: macOS, as its frame says, else as the engine says. */
+const macClicks = (): boolean => frameNow().platform === 'macos' || (!frameNow().platform && /Mac/.test(navigator.platform));
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -671,14 +676,26 @@ export class SplitViewTree {
 
     wireZoom(leaf);
 
-    // Context menu
-    container.addEventListener('contextmenu', (e) => {
+    // Right clicks and the menu key (pane-right-click.ts): a plain right click is the terminal's; Shift+right
+    // click opens the pane menu at the pointer (on macOS Ctrl+click is the right button), and the menu key
+    // centred in the pane, with the keyboard in it.
+    wirePaneRightClick(container, {
+      openMenu: (at) => this.showPaneMenuOf(leaf, at ? { at } : { centreIn: container.getBoundingClientRect() }, !at),
+      mac: macClicks,
+      signal: listening.signal,
+    });
+    // The pane's gear opens its Pane Settings, centred in the pane, or closes them. Its press takes no keyboard,
+    // as the title bar's gear's does not: the settings take it as they open, and give it back as they close.
+    header.gear.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.showContextMenu(e.clientX, e.clientY, leaf);
+    });
+    header.gear.addEventListener('click', () => {
+      hidePaneMenu();
+      if (!closePaneConfigIn(container)) this.openPaneSettings(leaf);
     });
 
-    wireRectSelection(container, terminal, selectionCursor, listening.signal);
+    wireRectSelection(container, terminal, selectionCursor, listening.signal, macClicks);
     wirePrimarySelection(terminal, container, listening.signal);
     wireEdgePull(container, {
       minShare: (edge) => this.edgeMinShare(leaf, edge),
@@ -1127,12 +1144,20 @@ export class SplitViewTree {
       // Else a selection made in the strip's own rows, as the pane at the bottom copies its own.
       if (leaf.miniSplit.copySelection()) return true;
     }
-    // The selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
-    if (!event.altKey && !leaf.selectionCursor.active) return false;
+    // The pane menu's keys, the selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
+    if (!event.altKey && !leaf.selectionCursor.active && !isPaneMenuKey(event, macClicks())) return false;
     return this.handleKeyAccelerator(event, leaf);
   }
 
   handleKeyAccelerator(event: KeyboardEvent, leaf: ViewLeaf): boolean {
+    // The menu key, and Shift+F10 on Windows and Linux: the pane menu, centred in the pane, taking the keys.
+    // Here, ahead of the keyboard modes' encoder (keys/pane-keys.ts), so neither its press nor its release
+    // reaches the program (win32-input-mode and kitty's report-all-keys would encode them).
+    if (isPaneMenuKey(event, macClicks())) {
+      if (event.type === 'keydown' && !event.repeat) this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
+      return true;
+    }
+
     // Alt+`: enter selection cursor mode
     if (event.type === 'keydown' && event.altKey && event.key === '`'
         && !event.ctrlKey && !event.shiftKey) {
@@ -1324,8 +1349,20 @@ export class SplitViewTree {
   // Private helpers
   // -------------------------------------------------------------------------
 
-  private showContextMenu(x: number, y: number, leaf: ViewLeaf): void {
-    showPaneMenu(x, y, (menu) => {
+  /** `leaf`'s Pane Settings, centred in it (pane-config.ts). */
+  private openPaneSettings(leaf: ViewLeaf): void {
+    openPaneConfig(leaf, { restart: (shell, keepHistory) => this.restartPane(leaf, shell, keepHistory) })
+      .catch(warnWith('split', 'Could not open the pane settings:'));
+  }
+
+  /**
+   * The pane menu of `leaf`, at `place`: a Shift+right click's point, or centred in the pane (a key); with the
+   * keyboard in it when a key opened it.
+   */
+  private showPaneMenuOf(leaf: ViewLeaf, place: MenuPlace, keyboard = false): void {
+    // Where the menu showed: the name box of a template or a preset saved from it asks there (read once an
+    // item is chosen, after the menu has been placed).
+    const at = showPaneMenu(place, (menu) => {
       // Clipboard actions
       menu.item('Copy', () => {
         const rectText = leaf.selectionCursor.getRectText();
@@ -1358,19 +1395,16 @@ export class SplitViewTree {
       // Mute Window Audio: a section of its own, directly above "Pane Settings" (spec 4.4).
       appendAudioSection(menu.element, getWindowAudio(), hidePaneMenu);
 
-      menu.item('Pane Settings\u2026', () => {
-        openPaneConfig(leaf, { restart: (shell, keepHistory) => this.restartPane(leaf, shell, keepHistory) })
-          .catch(warnWith('split', 'Could not open the pane settings:'));
-      });
+      menu.item('Pane Settings\u2026', () => this.openPaneSettings(leaf));
       if (this.onSaveTemplate) {
         const save = this.onSaveTemplate;
-        menu.item('Save Tab as Template\u2026', () => save(x, y));
+        menu.item('Save Tab as Template\u2026', () => save(at.x, at.y));
       }
       if (this.onSavePreset) {
         const save = this.onSavePreset;
-        menu.item('Save Window as Preset\u2026', () => save(x, y));
+        menu.item('Save Window as Preset\u2026', () => save(at.x, at.y));
       }
-    });
+    }, keyboard);
   }
 
   /** Dragging `divider` resizes the two children of `node` beside it, wherever it is in `node` by then. */

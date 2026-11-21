@@ -4,10 +4,10 @@
  *
  * - A program reading the mouse (any motion, SGR) gets a click at the pane's
  *   edge, before the handle shows and after (a press on the handle that does
- *   not move is handed on), and the moves over the shown handle; with Shift
+ *   not move is handed on, and so is a right click on it), and the moves over the shown handle; with Shift
  *   held no handle shows.
  * - Over the handle a link opens at a click, a drag along it selects, and a
- *   right click opens the pane's menu.
+ *   right click is the terminal's (no pane menu).
  * - The handle shows after a quarter of a second near the right edge, measured
  *   from the scroll bar's inner edge, not before, and goes when the mouse moves off.
  * - The right handle is drawn at the scroll bar's inner edge, 6 px wide; over the
@@ -26,11 +26,10 @@ import type { SceneResult } from '../../harness/runner';
 import { cdp, emulateFocus } from '../../harness/input';
 import type { Point } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, sleep, writeFile } from '../app';
+import { Checks, Ctx, SETTLE, sleep, writeFile } from '../app';
 import type { SplitNode, ViewLeaf } from '../../split-view';
 import { DWELL_MS, edgeBox } from '../../edge-split';
 import { nth } from '../../bounds';
-import { hidePaneMenu } from '../../pane-menu';
 import { applyTerminalPadding } from '../../terminal';
 import { getSettings } from '../../settings';
 
@@ -60,6 +59,8 @@ finally:
 const SGR_PRESS = /\x1b\[<0;\d+;\d+M/;
 const SGR_RELEASE = /\x1b\[<0;\d+;\d+m/;
 const SGR_MOTION = /\x1b\[<35;\d+;\d+M/;
+const SGR_RIGHT_PRESS = /\x1b\[<2;\d+;\d+M/;
+const SGR_RIGHT_RELEASE = /\x1b\[<2;\d+;\d+m/;
 
 export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('edgeSplit');
@@ -114,6 +115,14 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
       await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: left.x, y: left.y, button: 'none', buttons: 0, modifiers: 8 });
       await sleep(DWELL_MS + 200);
       c.ok(!anyHandle(), 'a handle showed with Shift held');
+      // A right click on the handle: handed on too, its press and its release. Last: xterm then puts its
+      // textarea under the mouse (for a menu), where it stays over the edge until the next key.
+      await w.input.moveTo(middle, false);
+      await w.input.moveTo(left, false);
+      await until(() => handle('left'), 'the left edge handle for a right click', 3000, 20);
+      await w.input.click(left, { button: 'right' });
+      await until(() => SGR_RIGHT_PRESS.test(sent.join('')) && SGR_RIGHT_RELEASE.test(sent.join('')) || null, 'the right click on the handle handed on to the program', 3000, 20);
+      sent.length = 0;
       await w.input.moveTo(middle, false);
     } finally {
       listening.dispose();
@@ -142,7 +151,7 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
     await until(() => !anyHandle(), 'the handle to go', 2000, 20);
   });
 
-  await c.step('over the handle a link opens at a click, a drag along it selects, and a right click opens the pane menu', async () => {
+  await c.step('over the handle a link opens at a click, a drag along it selects, and a right click opens no pane menu', async () => {
     // A link in the first column, under the left edge's zone: with no terminal padding (the default
     // padding is the whole zone, where no link is under the mouse, handle or not).
     applyTerminalPadding(leaf.terminal, 0);
@@ -189,13 +198,23 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
       c.ok(leaf.terminal.hasSelection(), 'a drag along the handle selected nothing');
       c.ok(tree.getAllLeaves().length === 1, 'a pane was made by a drag along the handle');
       leaf.terminal.clearSelection();
-      // A right click on the handle: the pane's menu.
+      // A right click on the handle: the terminal's, as anywhere in the pane (no pane menu).
       await w.input.moveTo(middle, false);
       await w.input.moveTo(at, false);
       await until(() => handle('left'), 'the left edge handle', 3000, 20);
-      await w.input.click(at, { button: 'right' });
-      await until(() => document.querySelector('.split-context-menu:not(.termpaper-field-menu)'), 'the pane menu', 3000, 20);
-      hidePaneMenu();
+      let reached = 0;
+      const count = (e: Event) => { if (e.target instanceof Node && leaf.container.contains(e.target)) reached++; };
+      window.addEventListener('contextmenu', count, true);
+      try {
+        await w.input.click(at, { button: 'right' });
+        await until(() => reached > 0 || null, 'the right click on the handle to reach the pane', 3000, 20);
+        await sleep(SETTLE.menu);
+      } finally {
+        window.removeEventListener('contextmenu', count, true);
+      }
+      const menu = document.querySelector<HTMLElement>('.split-context-menu:not(.termpaper-field-menu)');
+      c.ok(!menu || menu.style.display === 'none', 'a right click on the handle opened the pane menu');
+      c.ok(tree.getAllLeaves().length === 1, 'a pane was made by a right click on the handle');
       await w.input.moveTo(middle, false);
     } finally {
       links.dispose();

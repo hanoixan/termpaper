@@ -485,7 +485,7 @@ export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): voi
       lost();
       swallowNext(['mouseup', 'contextmenu', 'auxclick'], FOLLOW_MS);
     }, capture);
-    // No pane menu over a press or a pull.
+    // No right click over a press or a pull: it reaches neither the terminal nor its program.
     window.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       ev.stopImmediatePropagation();

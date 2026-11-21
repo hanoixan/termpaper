@@ -64,6 +64,21 @@ function pane(modes: Partial<KeyModesView>, options: { isMac?: boolean; claim?: 
   return { keys, handle: (e: KeyboardEvent) => keys.handle(e, via), written, offered, press, user };
 }
 
+describe("the pane menu's keys", () => {
+  it('are never encoded for the program: the menu key, and Shift+F10 off the Mac, under win32-input-mode and kitty', () => {
+    for (const modes of [{ win32: true }, { kitty: 8 }, { kitty: 31 }, { modifyOtherKeys: 2 }]) {
+      const t = pane(modes);
+      expect(t.press('ContextMenu', 'ContextMenu').handled).toBe(false);
+      expect(t.press('F10', 'F10', { shift: true }).handled).toBe(false);
+      expect(t.written).toEqual([]);
+    }
+    // On the Mac Shift+F10 stays the program's.
+    const mac = pane({ kitty: 8 }, { isMac: true });
+    expect(mac.press('F10', 'F10', { shift: true }).handled).toBe(true);
+    expect(mac.written.length).toBeGreaterThan(0);
+  });
+});
+
 describe("a pane's keys in win32-input-mode", () => {
   it('sends every press and release, offering the press as a key with its legacy bytes for a routed program', () => {
     const t = pane({ win32: true }, { claim: () => false });
