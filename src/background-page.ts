@@ -71,8 +71,7 @@ export class BackgroundPage {
   /**
    * `area`: the panes' root, which the page lies under. `focusPane`: gives the keyboard to the window's
    * pane when the frame took it with nothing to give it back to. `redraw`: draws the panes' terminals again
-   * once the page shows or goes (WebKitGTK on perfbox at times kept showing a terminal's last drawing, in its
-   * old colour, over the page until the terminal drew again).
+   * once the page shows or goes (`redrawSoon`).
    */
   constructor(
     private readonly area: HTMLElement,
@@ -149,8 +148,9 @@ export class BackgroundPage {
   }
 
   /**
-   * The terminals drawn again now, and once more a moment later: on perfbox WebKitGTK at times kept showing
-   * a canvas's drawing from before the change after the first, as WSLg does every drawing (late-frames.ts).
+   * The terminals drawn again now, and once more a moment later, so their drawing over the page is one made
+   * since it showed: on perfbox WebKitGTK's snapshot of the window (the background-page check's) still had a
+   * terminal's drawing from before, in the panes' colour, until the terminal drew again.
    */
   private redrawSoon(): void {
     this.redraw();

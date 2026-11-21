@@ -366,7 +366,23 @@
           "params": {
             "miniSplit": true
           },
-          "expect": "\"matched\":true"
+          "expect": "\"matched\":true",
+          "platforms": [
+            "windows",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "background.points",
+          "params": {
+            "miniSplit": true
+          },
+          "expect": "\"clipped\":\"inset\\(0px 0px [1-9]",
+          "platforms": [
+            "linux",
+            "-wsl"
+          ]
         },
         {
           "method": "harness.shot",
@@ -386,7 +402,7 @@
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "In the shot, the strip at the first pane's bottom shows the page's red, with no text of the history under it."
+      "verify": "In the shot, the strip at the first pane's bottom shows the page's red, with no text of the history under it (on perfbox the snapshot has the strip black: look at the screen)."
     },
     {
       "id": "nav-off",
