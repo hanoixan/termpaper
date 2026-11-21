@@ -291,6 +291,19 @@ describe('pane input', () => {
     expect(r.text().slice(PASTE_BYTES)).toBe('\x1b:w');
   });
 
+  it("sends that Esc as the pane's keyboard mode types it (a bare ESC under win32-input-mode is lost in ConPTY)", async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    input.escapeKey = () => '\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_';
+    input.send('p'.repeat(PASTE_BYTES));
+    await settle();
+    r.take(PASTE_BYTES);
+    expect(input.handleKey(esc())).toBe(true);
+    input.send(':');
+    await settle();
+    expect(r.text().slice(PASTE_BYTES)).toBe('\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_:');
+  });
+
   it('Esc typed right after a paste still draining drops its rest, and the keys after it go', async () => {
     const r = rust();
     const input = new PaneInput(document.createElement('div'), r.backend);

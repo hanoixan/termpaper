@@ -107,6 +107,26 @@ describe("a pane's keys in win32-input-mode", () => {
   });
 });
 
+describe('an Escape Termpaper types itself (after a paste)', () => {
+  it("is the key's press and release in the pane's mode, and a bare ESC without one", () => {
+    const esc = (modes: Partial<KeyModesView>) => {
+      const keys = new PaneKeys({
+        modes: () => ({ win32: false, kitty: 0, modifyOtherKeys: 0, ...modes }),
+        typed: () => ({ settled: true, write: true }),
+        applicationCursor: () => false,
+        isMac: false,
+        macOptionIsMeta: () => false,
+      });
+      return keys.escape();
+    };
+    expect(esc({ win32: true })).toBe('\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_');
+    expect(esc({ kitty: 1 })).toBe('\x1b[27u');
+    expect(esc({ kitty: 3 })).toBe('\x1b[27u\x1b[27;1:3u');
+    expect(esc({ modifyOtherKeys: 2 })).toBe('\x1b');
+    expect(esc({})).toBe('\x1b');
+  });
+});
+
 describe("a pane's keys under the kitty protocol and modifyOtherKeys", () => {
   it('kitty 1: Ctrl+Enter as CSI 13;5u, offered with those bytes; plain text and Enter left to xterm', () => {
     const t = pane({ kitty: 1 });

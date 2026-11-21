@@ -493,6 +493,8 @@ export class SplitViewTree {
       isMac: ON_MAC,
       macOptionIsMeta: () => !!terminal.options.macOptionIsMeta,
     });
+    const keys = paneKeys;
+    input.escapeKey = () => keys.escape();
 
     // Its shell's last-command reports carry the session's token (pty.rs HISTORY_TOKEN), asked once.
     const historyToken = invoke<string | null>('session_history_token', { sessionId }).catch(() => null);

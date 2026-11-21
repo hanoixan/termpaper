@@ -81,6 +81,27 @@ export class PaneKeys {
     return text && !e.ctrlKey && !e.altKey && !e.metaKey ? text : '';
   }
 
+  /**
+   * An Escape press and release, as the pane's mode types them, for an Esc Termpaper sends itself
+   * (input-progress.ts, after a paste): a bare ESC under win32-input-mode would begin ConPTY's next sequence.
+   */
+  escape(): string {
+    const modes = this.io.modes();
+    const key = (type: 'keydown' | 'keyup'): KeyLike => ({
+      type, key: 'Escape', code: 'Escape', keyCode: 27, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, repeat: false,
+    });
+    if (modes.win32) {
+      const sides = new ModifierSides();
+      return (encodeWin32(key('keydown'), sides) ?? '') + (encodeWin32(key('keyup'), sides) ?? '');
+    }
+    if (modes.kitty) {
+      const press = encodeKitty(key('keydown'), 'press', modes.kitty, this.options());
+      const release = encodeKitty(key('keyup'), 'release', modes.kitty, this.options());
+      return (press === LEGACY ? '\x1b' : press) + (release === LEGACY ? '' : release);
+    }
+    return '\x1b';
+  }
+
   /** A keydown or keyup in one of the pane's terminals: true when it went out from here (xterm then leaves it). */
   handle(e: KeyboardEvent, via: TypedVia): boolean {
     if (e.type !== 'keydown' && e.type !== 'keyup') return false;

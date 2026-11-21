@@ -140,6 +140,17 @@ When a rectangle selection is active, **Ctrl+C** copies the rectangle content ra
 
 ---
 
+## Keys with modifiers
+
+A terminal's plain keys say nothing of most modifiers: Ctrl+Enter and Shift+Enter are a carriage return, as Enter is. A program that wants to tell them apart asks the terminal, and Termpaper answers as Windows Terminal and kitty do:
+
+- **Windows:** the pseudo console (ConPTY) asks for win32-input-mode when a pane starts, and every key press and release goes to it with its modifiers, so a console program reading its key events sees Ctrl+Enter as Ctrl+Enter (Claude Code's new line, for one). Keys typed through an input method, and dead keys, go as the text they make.
+- **Linux and macOS:** a program can turn on the kitty keyboard protocol (`CSI > flags u`; Termpaper answers its query, `CSI ? u`, and has all five of its flags) or xterm's modifyOtherKeys (`CSI > 4 ; 2 m`). Ctrl+Enter then comes as `CSI 13;5u` (or `CSI 27;5;13~`). Text typed without Ctrl or Alt comes as text, as before.
+
+Termpaper's own keys stay its own whatever the program asked: the pane and tab shortcuts, Ctrl+C with a selection (it copies), the clipboard's keys (Ctrl+Shift+V and Shift+Insert paste, Ctrl+Insert copies), Shift+PageUp and Shift+PageDown, and on macOS the Cmd keys. A page that takes keys is offered them first, as always ([Content from programs](#content-from-programs)).
+
+---
+
 ## Content from programs
 
 Programs can show HTML content inline using the Termpaper protocol (OSC 1338; see `reference/designs/termpaper-rfc.md`). Content appears inline between terminal output, over rows the program reserved.
