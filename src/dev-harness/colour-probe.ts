@@ -9,11 +9,11 @@
  * print the same lines (harness/checks/assets/colour_redraw.py, which redraws them as Claude Code does);
  * the probe finds them wherever they are on the screen.
  *
- * Each pane's drawing is read as its renderer draws it (a watch on its render service, set at the first
- * probe), never drawn by the probe: a pane that did not repaint after the overrides changed shows the
- * old colours, and the probe waits a bounded time for a repaint that shows the new ones, then fails.
+ * Each pane is watched from its first probe on: when it last drew, and when its colours last changed.
+ * One that has not drawn since its colours changed (a pane that did not repaint) fails, after a bounded
+ * wait. Pixels are read only while a probe waits, from a drawing the page makes through its own frames.
  * Where the page gets no animation frames (WebKit on the Mac, its windows unfocused), nothing is drawn
- * by itself: the probe then draws once and says so (`forced`).
+ * by itself: there the probe draws once and says so (`forced`); anywhere else that fails.
  */
 import type { Terminal } from '@xterm/xterm';
 import type { ViewLeaf } from '../split-view';
@@ -133,20 +133,56 @@ function readNow(t: Terminal): Drawn {
   return { at: performance.now(), cells, got };
 }
 
-/** Each watched terminal's last drawing. */
-const watched = new WeakMap<Terminal, { last: Drawn | null }>();
+/**
+ * When each watched terminal last drew, and when its colours last changed (its theme service's event):
+ * two times, set from the first probe of it on. A drawing older than the colours is a pane that did not
+ * repaint. No pixel is read here: only a probe reads them, while it waits.
+ */
+interface Times { drawnAt: number; coloursAt: number }
+const watched = new WeakMap<Terminal, Times>();
 
-/** Watch `t`'s renders from now on: each one's samples read as drawn. */
-function watch(t: Terminal): { last: Drawn | null } {
-  let state = watched.get(t);
-  if (state) return state;
-  const fresh: { last: Drawn | null } = { last: null };
-  state = fresh;
-  watched.set(t, state);
+/** The theme service's colour change event (internal to the vendored xterm, as the render service's). */
+function themeEvents(t: Terminal): { onChangeColors(listener: () => void): { dispose(): void } } | undefined {
+  return (t as unknown as { _core: { _themeService?: { onChangeColors(listener: () => void): { dispose(): void } } } })._core._themeService;
+}
+
+/** Watch `t`'s renders and colour changes from now on (their times only). */
+function watch(t: Terminal): Times {
+  let times = watched.get(t);
+  if (times) return times;
+  const fresh: Times = { drawnAt: -1, coloursAt: performance.now() };
+  times = fresh;
+  watched.set(t, times);
+  // Both emitters go with the terminal, and these listeners with them.
+  renderService(t)?.onRender(() => { fresh.drawnAt = performance.now(); });
+  themeEvents(t)?.onChangeColors(() => { fresh.coloursAt = performance.now(); });
+  return times;
+}
+
+/**
+ * The next drawing of `t`, read as it is drawn: the next render the page makes by itself (a program
+ * drawing), or, after 300 ms, the one a refresh asks for, through the page's own frames. The listener
+ * that reads it is there only while this waits. Null when no render comes within a second.
+ */
+function nextDrawing(t: Terminal): Promise<Drawn | null> {
   const service = renderService(t);
-  // The render service's emitter goes with the terminal, and the listener with it.
-  service?.onRender(() => { fresh.last = readNow(t); });
-  return state;
+  if (!service) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const sub = service.onRender(() => {
+      finish();
+      resolve(readNow(t));
+    });
+    const ask = setTimeout(() => t.refresh(0, t.rows - 1), 300);
+    const give = setTimeout(() => {
+      finish();
+      resolve(null);
+    }, 1300);
+    const finish = () => {
+      sub.dispose();
+      clearTimeout(ask);
+      clearTimeout(give);
+    };
+  });
 }
 
 /** Whether this page gets animation frames: one within `ms`. */
@@ -160,49 +196,65 @@ function framesCome(ms = 500): Promise<boolean> {
   });
 }
 
+/** WebKit on the Mac gives an unfocused window no animation frames: the one place a probe may draw. */
+const ON_MAC = /Mac/.test(navigator.userAgent);
+
 const near = (a: number, b: number) => [16, 8, 0].every((s) => Math.abs((a >> s & 0xff) - (b >> s & 0xff)) <= TOLERANCE);
 
 /** How long a pane has to repaint in the overrides' colours. */
 const REPAINT_MS = 4000;
 
 /**
- * One terminal's samples as the renderer last drew them, against the overrides, and its theme. Waits up
- * to REPAINT_MS for a drawing with every sample right; without animation frames, draws once (`forced`).
+ * One terminal's samples as its renderer draws them, against the overrides, and its theme. It must have
+ * drawn since its colours last changed (a pane that did not repaint fails), within REPAINT_MS; its next
+ * drawing is then read, until every sample is right or the time is up. Without animation frames (the Mac
+ * only: anywhere else it fails) the probe draws once itself and says so (`forced`).
  */
 async function probeTerminal(t: Terminal, settings: Settings) {
   const overrides = overridesOf(settings);
   const want = (raw: number) => overrideRgb(raw, overrides);
-  const state = watch(t);
+  const times = watch(t);
   const judge = (d: Drawn | null) => {
     const samples = (d?.cells ?? []).map((c, i) => {
       const drawn = d?.got[i] ?? null;
       return { name: `${c.name}.${c.kind}`, raw: hex(c.raw), want: hex(want(c.raw)), got: drawn === null ? null : hex(drawn), ok: drawn !== null && near(drawn, want(c.raw)) };
     });
     const off = samples.filter((s) => !s.ok).map((s) => `${s.name} ${s.got ?? 'unread'} not ${s.want}`);
-    if (!d) off.push('nothing drawn since the probe began watching');
+    if (!d) off.push('nothing drawn');
     else if (samples.length === 0) off.push('no sample lines on the screen');
     return { samples, off };
   };
   const forced = !(await framesCome());
-  let verdict = judge(state.last);
+  let last: Drawn | null = null;
+  let verdict = judge(null);
+  let repainted = times.drawnAt >= times.coloursAt;
   if (forced) {
     // No frames: nothing repaints by itself here, so the probe draws once and reads that drawing.
     const service = renderService(t);
     if (typeof service?._renderRows === 'function') service._renderRows(0, t.rows - 1);
-    verdict = judge(readNow(t));
+    last = readNow(t);
+    verdict = judge(last);
+    if (!ON_MAC) verdict.off.push('no animation frames: the probe drew the pane itself, which only the Mac may need');
   } else {
     const until = performance.now() + REPAINT_MS;
-    while (verdict.off.length && performance.now() < until) {
+    for (;;) {
+      repainted = times.drawnAt >= times.coloursAt;
+      if (repainted) {
+        last = await nextDrawing(t);
+        verdict = judge(last);
+        if (!verdict.off.length) break;
+      }
+      if (performance.now() >= until) break;
       await new Promise((r) => setTimeout(r, 100));
-      verdict = judge(state.last);
     }
+    if (!repainted) verdict.off.push('not drawn since its colours last changed');
   }
   const theme = themeOf(t);
   const red = theme ? theme.colors.ansi[1]!.rgba >>> 8 : null;
   return {
     found: verdict.samples.length,
     forced,
-    drawnMsAgo: state.last ? Math.round(performance.now() - state.last.at) : null,
+    drawnMsAgo: last ? Math.round(performance.now() - last.at) : null,
     samples: verdict.samples,
     off: verdict.off,
     // The theme's red, against the settings' (stale when the update never reached the pane).

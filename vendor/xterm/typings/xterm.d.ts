@@ -795,7 +795,7 @@ declare module '@xterm/xterm' {
      * Termpaper: every colour drawn goes through `transform` (0xRRGGBB in, 0xRRGGBB out), or none with
      * undefined: the theme's, those a program sets (OSC 4, 10, 11, 12), 256-colour and true colour cells,
      * the cursor and the selection. OSC queries still report the colours before it. The transform is
-     * called once per colour (cached); the same function again changes nothing.
+     * called once per colour (cached); the same function again changes nothing. It must be pure: its results are kept and shared by every terminal given it, so a new behaviour needs a new function.
      */
     setColorTransform(transform: ((rgb: number) => number) | undefined): void;
     /**

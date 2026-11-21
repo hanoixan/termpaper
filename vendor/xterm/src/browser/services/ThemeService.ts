@@ -216,7 +216,7 @@ export class ThemeService extends Disposable implements IThemeService {
   /**
    * Termpaper: every colour drawn goes through `transform` (0xRRGGBB to 0xRRGGBB), or none with
    * undefined: the theme's, those a program set (OSC 4, 10, 11, 12) and true colour cells
-   * ({@link transformRgb}). The same function again changes nothing.
+   * ({@link transformRgb}). The same function again changes nothing. It must be pure (a colour in gives the same colour out, always): its results are kept, shared by every terminal given it; a new behaviour needs a new function.
    */
   public setColorTransform(transform: ((rgb: number) => number) | undefined): void {
     if (transform === this._transform) return;
