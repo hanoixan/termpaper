@@ -1970,6 +1970,8 @@ pub fn run() {
             }
             // An installer's ask to save and quit for an update (installer.rs `close`).
             updates::listen(app.handle());
+            // A package upgraded under this run, an app replaced in Applications: the gears' dot.
+            updates::watch_replaced(app.handle());
             applog::info(&format!(
                 "install: {:?} {} ({})",
                 updates::this_kind(),

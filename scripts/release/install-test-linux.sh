@@ -231,11 +231,13 @@ case "$stage" in
     wait_for 60 "it runs as a .deb ($from)" log_has "$log" 0 "install: Deb $from"
     pid="$(pids_of "$exe" | head -1)"
     say "Upgrade to $to while it runs"
+    before="$(lines_of "$log")"
     sudo apt-get install -y "$new"
     [ "$(dpkg-query -W -f '${Version}' "$package")" = "$to" ] || fail "not $to"
     kill -0 "$pid" || fail 'the running app ended with the upgrade'
     readlink "/proc/$pid/exe" | grep -q ' (deleted)$' || fail 'its program was not replaced'
     pass "upgraded in place to $to; the running app ($pid) runs on"
+    wait_for 10 "it saw the program replaced (the gear has its dot)" log_has "$log" "$before" "update: the program was replaced"
     at="$(lines_of "$log")"
     alive='[ -n "$(pids_of "$exe")" ]'
     eval "$alive" || fail "the app is not running at the click (its window closed, or it ended): see $log"

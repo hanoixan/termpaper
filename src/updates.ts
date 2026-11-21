@@ -49,8 +49,8 @@ type UpdateState =
 /** How long after the start the first window checks: the start's own work first. */
 export const START_CHECK_DELAY_MS = 15000;
 
-/** How often each window looks again for a newer program installed over this one (a package's upgrade). */
-export const RESTART_LOOK_MS = 10 * 60 * 1000;
+/** What every window hears once a newer program has been installed over this one (updates.rs `REPLACED_EVENT`). */
+export const UPDATE_REPLACED_EVENT = 'update-replaced';
 
 /** What Settings' Updates says, and its button: none, Check now, Install and restart, or Restart. */
 interface UpdateView {
@@ -116,11 +116,6 @@ function rowFor(state: UpdateState, status: UpdateStatus): Omit<UpdateView, 'sho
 /** Whether the first window checks at the start: Settings has it on, in a copy that updates itself, outside a self-test. */
 export function checksAtStart(o: { setting: boolean; installed: boolean; firstWindow: boolean; selfTest: boolean }): boolean {
   return o.setting && o.installed && o.firstWindow && !o.selfTest;
-}
-
-/** Whether a window looks, now and then, for a newer program installed over this one: in a package's copy or a macOS app, outside a self-test. */
-export function looksForRestart(o: { kind: InstallKind; selfTest: boolean }): boolean {
-  return (o.kind === 'deb' || o.kind === 'rpm' || o.kind === 'app') && !o.selfTest;
 }
 
 const why = (e: unknown) => (typeof e === 'string' ? e : e instanceof Error ? e.message : String(e));

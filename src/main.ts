@@ -19,7 +19,7 @@ import {
 } from './window-session';
 import { promptPresetName, renderSavedItems } from './preset-ui';
 import { restoreAfterUpdate, runLaunchWindow } from './launch-popup';
-import { checksAtStart, looksForRestart, RESTART_LOOK_MS, START_CHECK_DELAY_MS, Updates } from './updates';
+import { checksAtStart, START_CHECK_DELAY_MS, UPDATE_REPLACED_EVENT, Updates } from './updates';
 import { WindowSetManager } from './window-set-manager';
 import { createWindowSet, deleteWindowSet, listWindowSets, openWindows, setAutoUpdate, setFileNames } from './window-sets';
 import { dropOldCarries } from './old-carries';
@@ -708,12 +708,11 @@ async function main() {
         .catch(warnWith('update', 'The check for updates failed:'));
     }, START_CHECK_DELAY_MS);
   }
-  // A package upgraded under this run (or an app replaced in Applications): every window's gear says so.
-  const lookAgain = setInterval(() => {
-    updates.loadStatus(true)
-      .then((status) => { if (!looksForRestart({ kind: status.kind, selfTest: !!launch.selfTest })) clearInterval(lookAgain); })
-      .catch(warnWith('update', 'update_status failed:'));
-  }, RESTART_LOOK_MS);
+  // A package upgraded under this run (or an app replaced in Applications): every window's gear says so
+  // as soon as the app sees it (updates.rs `watch_replaced`).
+  await listen(UPDATE_REPLACED_EVENT, () => {
+    updates.loadStatus(true).catch(warnWith('update', 'update_status failed:'));
+  });
   // TERMPAPER_REPRO_SPLIT_WHEEL=1: the split pane wheel-up, run by the app (repro-split-wheel.ts).
   if (platform.reproSplitWheel && win.label === 'main' && !appSuite) {
     const { reproSplitWheel } = await import('./repro-split-wheel');

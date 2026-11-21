@@ -154,8 +154,10 @@ case "$stage" in
     wait_for 60 "it runs from Applications ($from)" log_has "$at" "install: App $from"
     pid="$(pids | head -1)"
     say "Replace it with $to while it runs"
+    before="$(lines)"
     put_app "$to"
     kill -0 "$pid" || fail 'the running app ended'
+    wait_for 10 'it saw the app replaced (the gear has its dot)' log_has "$before" 'update: the program was replaced'
     at="$(lines)"
     [ -n "$(pids)" ] || fail "the app is not running at the click (its window closed, or it ended): see $log"
     say "CLICK: in the Termpaper Install Test window, the gear > Updates > Restart (it opened without the focus, so it may be behind other windows: its Dock icon is Termpaper Install Test)"

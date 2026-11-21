@@ -7,7 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 import { log } from '../src/log';
 import { parseSettings } from '../src/settings';
 import { SettingsPanel } from '../src/settings-panel';
-import { checksAtStart, describeUpdate, looksForRestart, Updates } from '../src/updates';
+import { checksAtStart, describeUpdate, UPDATE_REPLACED_EVENT, Updates } from '../src/updates';
 import type { UpdateStatus } from '../src/updates';
 import * as contract from '../src/generated/contract';
 
@@ -93,13 +93,11 @@ describe('updates', () => {
     expect(again.calls).toEqual(['update_status', 'update_status']);
   });
 
-  it("looks for a newer program now and then only in a package's copy or a macOS app", () => {
-    const on = { kind: 'deb' as const, selfTest: false };
-    expect(looksForRestart(on)).toBe(true);
-    expect(looksForRestart({ ...on, kind: 'rpm' })).toBe(true);
-    expect(looksForRestart({ ...on, kind: 'app' })).toBe(true);
-    for (const kind of ['nsis', 'appimage', 'flatpak', 'none'] as const) expect(looksForRestart({ ...on, kind })).toBe(false);
-    expect(looksForRestart({ ...on, selfTest: true })).toBe(false);
+  it('every window rechecks when the app says the program was replaced', () => {
+    // The event name is the Rust side's (updates.rs REPLACED_EVENT).
+    expect(UPDATE_REPLACED_EVENT).toBe('update-replaced');
+    const rust = readFileSync(resolve(__dirname, '../src-tauri/src/updates.rs'), 'utf8');
+    expect(rust).toContain(`pub const REPLACED_EVENT: &str = "${UPDATE_REPLACED_EVENT}";`);
   });
 
   it('checks at start only when Settings has it on, in an installed copy, outside a self-test', () => {

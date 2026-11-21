@@ -564,6 +564,39 @@ pub fn listen(app: &tauri::AppHandle) {
 #[cfg(not(windows))]
 pub fn listen(_app: &tauri::AppHandle) {}
 
+/// Every window hears this once a newer program has been installed over this run's (`replaced`): its
+/// gear gets its dot at once (src/updates.ts).
+pub const REPLACED_EVENT: &str = "update-replaced";
+
+/// How often a package's copy, or an app in Applications, looks whether its program was replaced: a
+/// readlink of /proc/self/exe, or a read of the bundle's Info.plist.
+const REPLACED_LOOK: Duration = Duration::from_secs(3);
+
+/// Watches, while this run lasts, for a newer program installed over it (a .deb's or .rpm's upgrade, an
+/// app replaced in Applications), and once it is: says so in the log and tells every window, and stops.
+/// Copies of other kinds have nothing to watch.
+pub fn watch_replaced(app: &tauri::AppHandle) {
+    let kind = this_kind();
+    if !matches!(kind, Kind::Deb | Kind::Rpm | Kind::App) {
+        return;
+    }
+    let app = app.clone();
+    let version = app.package_info().version.to_string();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(REPLACED_LOOK);
+        if UPDATING.load(Ordering::SeqCst) {
+            return;
+        }
+        if replaced_now(kind, &version) {
+            crate::applog::info("update: the program was replaced (a newer one is installed)");
+            if let Err(e) = app.emit(REPLACED_EVENT, ()) {
+                crate::applog::warn(&format!("update: the windows could not be told: {e}"));
+            }
+            return;
+        }
+    });
+}
+
 /// Records an earlier run of this program left (an install that never started it again): this run is
 /// the program running again, so none of them is to be started.
 #[cfg(windows)]
