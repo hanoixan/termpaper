@@ -20,6 +20,9 @@ interface IRestoreColorSet {
 }
 
 
+/** Termpaper: the most true colours whose transform is kept (`ThemeService.transformRgb`); past it the cache starts again. */
+const RGB_CACHE_MAX = 4096;
+
 const DEFAULT_FOREGROUND = css.toColor('#ffffff');
 const DEFAULT_BACKGROUND = css.toColor('#000000');
 const DEFAULT_CURSOR = css.toColor('#ffffff');
@@ -84,8 +87,17 @@ export class ThemeService extends Disposable implements IThemeService {
   private _contrastCache: IColorContrastCache = new ColorContrastCache();
   private _halfContrastCache: IColorContrastCache = new ColorContrastCache();
   private _restoreColors!: IRestoreColorSet;
+  // Termpaper: the colour transform (Settings' colour override) and the colours shown, which are
+  // `_colors` (the theme with the program's OSC changes) through it. `_rgbCache` holds each 0xRRGGBB
+  // transformed once; it is dropped when the transform changes, and when it grows past RGB_CACHE_MAX.
+  private _transform: ((rgb: number) => number) | undefined;
+  private _rgbCache = new Map<number, number>();
+  private _shown!: IColorSet;
 
-  public get colors(): ReadonlyColorSet { return this._colors; }
+  /** The colours to draw: the theme's and the program's, through the colour transform. */
+  public get colors(): ReadonlyColorSet { return this._shown; }
+  /** The theme's colours with the program's OSC changes, before the colour transform (what OSC reports). */
+  public get baseColors(): ReadonlyColorSet { return this._colors; }
 
   private readonly _onChangeColors = this.register(new EventEmitter<ReadonlyColorSet>());
   public readonly onChangeColors = this._onChangeColors.event;
@@ -110,6 +122,7 @@ export class ThemeService extends Disposable implements IThemeService {
       halfContrastCache: this._halfContrastCache
     };
     this._updateRestoreColors();
+    this._publish();
     this._setTheme(this._optionsService.rawOptions.theme);
 
     this.register(this._optionsService.onSpecificOptionChange('minimumContrastRatio', () => this._contrastCache.clear()));
@@ -175,12 +188,73 @@ export class ThemeService extends Disposable implements IThemeService {
     this._contrastCache.clear();
     this._halfContrastCache.clear();
     this._updateRestoreColors();
+    this._publish();
     this._onChangeColors.fire(this.colors);
   }
 
   public restoreColor(slot?: AllColorIndex): void {
     this._restoreColor(slot);
+    this._publish();
     this._onChangeColors.fire(this.colors);
+  }
+
+  /**
+   * Termpaper: every colour drawn goes through `transform` (0xRRGGBB to 0xRRGGBB), or none with
+   * undefined: the theme's, those a program set (OSC 4, 10, 11, 12) and true colour cells
+   * ({@link transformRgb}). The same function again changes nothing.
+   */
+  public setColorTransform(transform: ((rgb: number) => number) | undefined): void {
+    if (transform === this._transform) return;
+    this._transform = transform;
+    this._rgbCache.clear();
+    this._publish();
+    this._onChangeColors.fire(this.colors);
+  }
+
+  /** `rgb` (0xRRGGBB) through the colour transform, each colour computed once. */
+  public transformRgb(rgb: number): number {
+    const transform = this._transform;
+    if (!transform) return rgb;
+    let out = this._rgbCache.get(rgb);
+    if (out === undefined) {
+      if (this._rgbCache.size >= RGB_CACHE_MAX) this._rgbCache.clear();
+      out = transform(rgb) & 0xFFFFFF;
+      this._rgbCache.set(rgb, out);
+    }
+    return out;
+  }
+
+  private _transformColor(c: IColor): IColor {
+    if (!this._transform) return c;
+    const rgb = this.transformRgb(c.rgba >>> 8);
+    const a = c.rgba & 0xFF;
+    const r = rgb >> 16 & 0xFF, g = rgb >> 8 & 0xFF, b = rgb & 0xFF;
+    return a === 0xFF ? channels.toColor(r, g, b) : channels.toColor(r, g, b, a);
+  }
+
+  /** The colours shown made again from `_colors`; the contrast caches, made for the old ones, cleared. */
+  private _publish(): void {
+    const base = this._colors;
+    const t = (c: IColor): IColor => this._transformColor(c);
+    const background = t(base.background);
+    const selection = t(base.selectionBackgroundTransparent);
+    const inactive = t(base.selectionInactiveBackgroundTransparent);
+    this._shown = {
+      foreground: t(base.foreground),
+      background,
+      cursor: t(base.cursor),
+      cursorAccent: t(base.cursorAccent),
+      selectionForeground: base.selectionForeground && t(base.selectionForeground),
+      selectionBackgroundTransparent: selection,
+      selectionBackgroundOpaque: this._transform ? color.blend(background, selection) : base.selectionBackgroundOpaque,
+      selectionInactiveBackgroundTransparent: inactive,
+      selectionInactiveBackgroundOpaque: this._transform ? color.blend(background, inactive) : base.selectionInactiveBackgroundOpaque,
+      ansi: base.ansi.map(t),
+      contrastCache: this._contrastCache,
+      halfContrastCache: this._halfContrastCache
+    };
+    this._contrastCache.clear();
+    this._halfContrastCache.clear();
   }
 
   private _restoreColor(slot: AllColorIndex | undefined): void {
@@ -209,6 +283,7 @@ export class ThemeService extends Disposable implements IThemeService {
   public modifyColors(callback: (colors: IColorSet) => void): void {
     callback(this._colors);
     // Assume the change happened
+    this._publish();
     this._onChangeColors.fire(this.colors);
   }
 

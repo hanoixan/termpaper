@@ -46,6 +46,17 @@ export class CellColorResolver {
     this.result.bg = cell.bg;
     this.result.fg = cell.fg;
     this.result.ext = cell.bg & BgFlags.HAS_EXTENDED ? cell.extended.ext : 0;
+    // Termpaper: true colours through the colour transform (the palette's are in the theme's colours),
+    // before the selection, inverse and decorations below, which take theirs from these or the theme.
+    if ((this.result.fg & Attributes.CM_MASK) === Attributes.CM_RGB) {
+      this.result.fg = (this.result.fg & ~Attributes.RGB_MASK) | this._themeService.transformRgb(this.result.fg & Attributes.RGB_MASK);
+    }
+    if ((this.result.bg & Attributes.CM_MASK) === Attributes.CM_RGB) {
+      this.result.bg = (this.result.bg & ~Attributes.RGB_MASK) | this._themeService.transformRgb(this.result.bg & Attributes.RGB_MASK);
+    }
+    if ((this.result.ext & Attributes.CM_MASK) === Attributes.CM_RGB) {
+      this.result.ext = (this.result.ext & ~Attributes.RGB_MASK) | this._themeService.transformRgb(this.result.ext & Attributes.RGB_MASK);
+    }
     // Get any foreground/background overrides, this happens on the model to avoid spreading
     // override logic throughout the different sub-renderers
 

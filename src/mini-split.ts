@@ -1,6 +1,6 @@
 import { Terminal } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
-import { applyPaneBackgrounds, getSettings, updateSetting } from './settings';
+import { applyPaneBackgrounds, getSettings, shownBackgroundColor, terminalColorTransform, updateSetting } from './settings';
 import { holdDragCursor } from './drag-cursor';
 import { log } from './log';
 import { timed, traceTerminal } from './frame-trace';
@@ -279,6 +279,8 @@ export class MiniSplit {
       own.fontFamily = main.fontFamily;
       own.fontSize = main.fontSize;
       own.theme = main.theme;
+      this.term.setColorTransform(terminalColorTransform());
+      if (this.box) this.box.style.backgroundColor = shownBackgroundColor();
     }
     const setting = off ? 0 : getSettings().miniSplitRows;
     let rows = miniSplitRowsFor(setting, this.main.rows);
@@ -386,7 +388,7 @@ export class MiniSplit {
 
     const box = document.createElement('div');
     box.className = 'mini-split';
-    box.style.backgroundColor = getSettings().backgroundColor;
+    box.style.backgroundColor = shownBackgroundColor();
     const inner = document.createElement('div');
     inner.className = 'mini-split-inner';
     box.appendChild(inner);
@@ -429,6 +431,7 @@ export class MiniSplit {
       rows: this.main.rows,
       scrollback: 0,
     });
+    term.setColorTransform(terminalColorTransform());
     term.open(inner);
     // The pane's background image, as the pane lays it (fixed to the window, so the strip shows the
     // same part of it), under text drawn as the pane's is: on the whole strip, which hides the pane's

@@ -278,7 +278,7 @@ export class DomRendererRowFactory {
         }
         if (!cell.isUnderlineColorDefault()) {
           if (cell.isUnderlineColorRGB()) {
-            charElement.style.textDecorationColor = `rgb(${AttributeData.toColorRGB(cell.getUnderlineColor()).join(',')})`;
+            charElement.style.textDecorationColor = `rgb(${AttributeData.toColorRGB(this._themeService.transformRgb(cell.getUnderlineColor())).join(',')})`; // Termpaper: through the colour transform
           } else {
             let fg = cell.getUnderlineColor();
             if (this._optionsService.rawOptions.drawBoldTextInBrightColors && cell.isBold() && fg < 8) {
@@ -310,6 +310,9 @@ export class DomRendererRowFactory {
       let fgColorMode = cell.getFgColorMode();
       let bg = cell.getBgColor();
       let bgColorMode = cell.getBgColorMode();
+      // Termpaper: true colours through the colour transform (the palette's are in the theme's colours).
+      if (fgColorMode === Attributes.CM_RGB) fg = this._themeService.transformRgb(fg);
+      if (bgColorMode === Attributes.CM_RGB) bg = this._themeService.transformRgb(bg);
       const isInverse = !!cell.isInverse();
       if (isInverse) {
         const temp = fg;

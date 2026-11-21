@@ -81,3 +81,27 @@ describe('the colour override settings', () => {
     expect(parseSettings('{"overrideSaturation": -40, "overrideContrast": 25}')).toMatchObject({ overrideSaturation: -40, overrideContrast: 25 });
   });
 });
+
+describe('the overrides as the terminals\' colour transform', () => {
+  it('is none at the defaults, the same function while they stay, and a new one when they change', async () => {
+    const { terminalColorTransform, updateSetting, computeTerminalTheme, shownBackgroundColor, getSettings } = await import('../src/settings');
+    updateSetting('overrideSaturation', 0);
+    expect(terminalColorTransform()).toBeUndefined();
+    expect(shownBackgroundColor()).toBe(getSettings().backgroundColor);
+    updateSetting('overrideSaturation', -60);
+    const transform = terminalColorTransform();
+    expect(transform).toBeDefined();
+    expect(terminalColorTransform()).toBe(transform);
+    // As applyColorOverrides, on numbers: true colour, the palette and the background alike.
+    const want = applyColorOverrides('#c87828', { ...none, saturation: -60 });
+    expect(`#${transform!(0xc87828).toString(16).padStart(6, '0')}`).toBe(want);
+    expect(shownBackgroundColor()).toBe(applyColorOverrides(getSettings().backgroundColor, { ...none, saturation: -60 }));
+    // The theme is the colours as chosen: the overrides are the transform's, so a change of them
+    // leaves the theme (and the colours a program set) as they are.
+    expect(computeTerminalTheme().red).toBe('#cd0000');
+    expect(computeTerminalTheme().foreground).toBe(getSettings().defaultTextColor);
+    updateSetting('overrideSaturation', 30);
+    expect(terminalColorTransform()).not.toBe(transform);
+    updateSetting('overrideSaturation', 0);
+  });
+});

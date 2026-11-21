@@ -126,6 +126,10 @@ export class Terminal extends Disposable implements ITerminalApi {
     return this._core.cellSize();
   }
   // Termpaper
+  public setColorTransform(transform: ((rgb: number) => number) | undefined): void {
+    this._core.setColorTransform(transform);
+  }
+  // Termpaper
   public holdRendering(on: boolean): void {
     this._core.holdRendering(on);
   }
