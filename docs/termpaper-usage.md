@@ -242,7 +242,7 @@ The address is committed with Enter or by leaving the field. It is a full path, 
 
 **Background has network access.** On, the page loads as a page does: a local page may use the network, and an `http(s)` page loads from its site (and the site its address redirects to). Even so it has no origin of its own, so it keeps no cookies or storage of its site's, its requests to its own site are cross-origin, and it shows no frames from other sites; on macOS and Linux it has no WebRTC (Termpaper turns WebRTC off in every window there).
 
-Off (the default), only the page's own document loads: its file, or for an `http(s)` address its document alone, fetched once by Termpaper (16 MB at most; a redirect from the network to this machine or the local network is refused). Everything else must come from the page's own folder, `data:` or `blob:`; a local page runs fully offline. What holds, as the background-page check (`harness/checks/background-page.json`, `vectors-off`) tries each way out against a trap that must hear nothing:
+Off (the default), only the page's own document loads, an HTML page (`.html`, `.htm`): its file, or for an `http(s)` address its document alone, fetched once by Termpaper (16 MB at most; a redirect from the network to this machine or the local network is refused). Everything else must come from the page's own folder, `data:` or `blob:`; a local page runs fully offline. What holds, as the background-page check (`harness/checks/background-page.json`, `vectors-off`) tries each way out against a trap that must hear nothing:
 
 | Way out | Windows (WebView2) | Linux (WebKitGTK) | macOS (WKWebView) |
 |---|---|---|---|
@@ -250,10 +250,12 @@ Off (the default), only the page's own document loads: its file, or for an `http
 | Images, CSS (`@import`, `url()`, fonts), scripts, modules, audio, video, objects | Refused | Refused | Refused |
 | prefetch and preload links | Refused | Refused | Refused |
 | Forms, `window.open` | Refused (the sandbox) | Refused | Refused |
-| Frames (of its folder, srcdoc ones, the network's) and workers (its folder's, blob ones) | No frames at all; workers under the page's policy | Same | Same |
+| Frames (of its folder, blank and srcdoc ones, the network's) and workers (its folder's, blob ones) | The page makes no frames at all (none in its markup, none made by its script); workers run under the page's policy | Same | Same |
 | WebRTC (STUN and TURN servers) | Taken out of the page, and out of every frame of it, before its scripts run | Off in the engine | Off in the engine |
-| preconnect, dns-prefetch, prerender links | Taken out of the page's markup and out of reach of its scripts; DNS prefetching off (`X-DNS-Prefetch-Control`) | Same, and DNS prefetching off in the engine | Same, and DNS prefetching off in the engine |
-| The page going elsewhere (itself, or a frame, to the network) | Refused, but WebView2 opens a connection to the host first (no request is sent): **the host name it names reaches the network** (a DNS lookup and a TCP connection) | Refused, no connection | Refused, no connection |
+| preconnect, dns-prefetch, prerender links (the page's own, and a blank or srcdoc frame's) | Taken out of the page's markup and out of reach of its scripts, and it has no frame to make them in; DNS prefetching off (`X-DNS-Prefetch-Control`) | Same, and DNS prefetching off in the engine | Same, and DNS prefetching off in the engine |
+| The page sending itself to the network (`location`) | Refused, but WebView2 opens a connection to the host first (no request is sent): **the host name it names reaches the network** (a DNS lookup and a TCP connection) | Refused, no connection | Refused, no connection |
+
+A file of the page's folder over 32 MB is served only in ranges (as video and audio ask for it): asked for whole, it is refused.
 
 DNS lookups themselves are not seen by the check (they go to the system's resolver): DNS prefetching is turned off as the table says, and the check's ways out name an address, not a host.
 

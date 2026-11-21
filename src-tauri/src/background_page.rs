@@ -43,7 +43,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use tauri::http::{header, Request, Response, StatusCode};
 
 /// The scheme the pages are served through.
@@ -373,7 +373,8 @@ pub const RTC_NAMES: &str = "['RTCPeerConnection','webkitRTCPeerConnection','RTC
 
 /// The script, run in every frame of every window before its own (engine.rs), that takes WebRTC out of a
 /// frame whose document, or the nearest document above it that it can read, is a background page with
-/// network access off (its token begins with OFFLINE_MARK) or a program's page (`about:srcdoc`).
+/// network access off (its token begins with OFFLINE_MARK) or a program's page (`about:srcdoc`), and in the
+/// first case takes connecting links and frames out too (`NO_HINTS`).
 pub fn rtc_off_script() -> String {
     let offline = format!("{}/{OFFLINE_MARK}", base());
     format!(
@@ -386,11 +387,16 @@ pub fn rtc_off_script() -> String {
       w = w.parent;
     }}
   }} catch (e) {{}}
-  if (!(url.startsWith({offline:?}) || url.startsWith('about:srcdoc'))) return;
+  const offline = url.startsWith({offline:?});
+  if (!(offline || url.startsWith('about:srcdoc'))) return;
   for (const k of {RTC_NAMES}) {{
     try {{ Object.defineProperty(window, k, {{ value: undefined, configurable: false, writable: false }}); }} catch (e) {{}}
   }}
   try {{ Object.defineProperty(Navigator.prototype, 'mediaDevices', {{ value: undefined, configurable: false }}); }} catch (e) {{}}
+  if (offline && !window.__termpaperNoHints) {{
+    Object.defineProperty(window, '__termpaperNoHints', {{ value: true }});
+{NO_HINTS}
+  }}
 }})();"#
     )
 }
@@ -400,14 +406,36 @@ pub fn rtc_off_script() -> String {
 /// (`NO_HINTS`).
 const HINTS: [&str; 3] = ["preconnect", "dns-prefetch", "prerender"];
 
+/// The elements that would make a window of their own (a browsing context): a page with network access off
+/// has none, in its markup or made by its script (`NO_HINTS`, `no_hints`). Its policy refuses frames from
+/// any address, but a blank or srcdoc frame is not an address: it would be a window of the page's own
+/// origin, whose untouched prototypes the page could use to make a link that connects ahead.
+const FRAME_TAGS: [&str; 7] = [
+    "iframe",
+    "frameset",
+    "frame",
+    "object",
+    "embed",
+    "portal",
+    "fencedframe",
+];
+
 /// A page with network access off makes no link that connects ahead (preconnect, dns-prefetch, prerender):
-/// Chromium opens the connection as the link is made, whatever the page's policy, and WebView2 has no
-/// setting for it. Every way a script has to give a link those relations is covered: the `rel` property and
-/// attribute (`setAttribute`, `Attr`'s value), `relList`, HTML set as text (`innerHTML` and the rest, and
-/// `DOMParser`), and nodes put in the document (their links' relations cleaned as they go in). The page's
-/// frames have no origin of their own (the policy's `sandbox`), so it has no other window's untouched
-/// prototypes to reach for.
+/// engines open the connection as the link is made, whatever the page's policy, and none has a setting for
+/// it a page cannot get around. Every way a script has to give a link those relations is covered: the `rel`
+/// property and attribute (`setAttribute`, `Attr`'s value), `relList`, HTML set as text (`innerHTML` and
+/// the rest, and `DOMParser`), and nodes put in the document (their links' relations cleaned as they go
+/// in). And it makes no frame (FRAME_TAGS: `createElement` makes an unknown element in its place, HTML set
+/// as text has its frame tags renamed, and a frame is never put in the document), so it has no other window
+/// whose prototypes are untouched. It runs first in the page (the runtime) and again in every frame of an
+/// offline page (engine.rs, `rtc_off_script`), so a frame made before it, if any could be, is covered too.
 const NO_HINTS: &str = r#"
+  const FRAME = /^(iframe|frameset|frame|object|embed|portal|fencedframe)$/i;
+  const ce = Document.prototype.createElement;
+  Document.prototype.createElement = function (n, o) { return ce.call(this, FRAME.test(String(n)) ? 'no-' + String(n) : n, o); };
+  const cen = Document.prototype.createElementNS;
+  Document.prototype.createElementNS = function (ns, n, o) { const local = String(n).split(':').pop(); return cen.call(this, ns, FRAME.test(local) ? 'no-' + local : n, o); };
+  const isFrame = (n) => n instanceof Element && FRAME.test(n.localName);
   const hint = (t) => /^(preconnect|dns-prefetch|prerender)$/i.test(t);
   const clean = (v) => String(v).split(/\s+/).filter((t) => !hint(t)).join(' ');
   const isRel = (el, name) => el instanceof HTMLLinkElement && String(name).toLowerCase() === 'rel';
@@ -427,7 +455,9 @@ const NO_HINTS: &str = r#"
   for (const name of ['add', 'toggle']) { const f = tl[name]; tl[name] = function (t, ...rest) { return hint(t) ? false : f.call(this, t, ...rest); }; }
   const rep = tl.replace; tl.replace = function (a, b) { return hint(b) ? this.remove(a) : rep.call(this, a, b); };
   setter(tl, 'value', (set) => function (v) { return set.call(this, clean(v)); });
-  const scrub = (html) => String(html).replace(/<link\b[^>]*>/gi, (tag) => tag.replace(/\b(preconnect|dns-prefetch|prerender)\b/gi, 'no-$1'));
+  const scrub = (html) => String(html)
+    .replace(/<link\b[^>]*>/gi, (tag) => tag.replace(/\b(preconnect|dns-prefetch|prerender)\b/gi, 'no-$1'))
+    .replace(/<(\/?)(iframe|frameset|frame|object|embed|portal|fencedframe)\b/gi, '<$1no-$2');
   for (const [proto, name] of [[Element.prototype, 'innerHTML'], [Element.prototype, 'outerHTML'], [ShadowRoot.prototype, 'innerHTML']]) {
     setter(proto, name, (set) => function (v) { return set.call(this, scrub(v)); });
   }
@@ -441,15 +471,24 @@ const NO_HINTS: &str = r#"
   for (const proto of [Element.prototype, ShadowRoot.prototype, Document.prototype]) {
     const f = proto.setHTMLUnsafe; if (f) proto.setHTMLUnsafe = function (html) { return f.call(this, scrub(html)); };
   }
+  // Whether `node` may go in: never a frame. Links in it lose their connecting relations, frames in it go.
   const cleanTree = (node) => {
-    if (!(node instanceof Node)) return;
+    if (!(node instanceof Node)) return true;
+    if (isFrame(node)) return false;
     const links = node instanceof HTMLLinkElement ? [node] : [];
-    if (node.querySelectorAll) links.push(...node.querySelectorAll('link[rel]'));
+    if (node.querySelectorAll) {
+      links.push(...node.querySelectorAll('link[rel]'));
+      for (const f of node.querySelectorAll('iframe,frameset,frame,object,embed,portal,fencedframe')) f.remove();
+    }
     for (const l of links) { const v = l.getAttribute('rel'); if (v !== null && clean(v) !== v) sa.call(l, 'rel', clean(v)); }
+    return true;
   };
   const wrapIn = (proto, name, nodesAt) => {
     const f = proto[name];
-    if (typeof f === 'function') proto[name] = function (...a) { for (const n of nodesAt(a)) cleanTree(n); return f.apply(this, a); };
+    if (typeof f === 'function') proto[name] = function (...a) {
+      for (const n of nodesAt(a)) if (!cleanTree(n)) throw new DOMException('no frames in a page with network access off', 'NotSupportedError');
+      return f.apply(this, a);
+    };
   };
   const first = (a) => [a[0]];
   const all = (a) => a;
@@ -494,6 +533,34 @@ fn no_hints(html: &[u8]) -> Vec<u8> {
         at = end;
     }
     out.extend_from_slice(&html[at..]);
+    no_frames(&out)
+}
+
+/// `html` with every tag of FRAME_TAGS renamed (`<no-iframe>`): an unknown element, no window of its own.
+fn no_frames(html: &[u8]) -> Vec<u8> {
+    let lower = html.to_ascii_lowercase();
+    let mut out = Vec::with_capacity(html.len() + 32);
+    let mut i = 0;
+    while i < html.len() {
+        if html[i] == b'<' {
+            let slash = usize::from(lower.get(i + 1) == Some(&b'/'));
+            let name_at = i + 1 + slash;
+            let named = FRAME_TAGS.iter().find(|t| {
+                lower[name_at..].starts_with(t.as_bytes())
+                    && !lower
+                        .get(name_at + t.len())
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'-')
+            });
+            if named.is_some() {
+                out.extend_from_slice(&html[i..name_at]);
+                out.extend_from_slice(b"no-");
+                i = name_at;
+                continue;
+            }
+        }
+        out.push(html[i]);
+        i += 1;
+    }
     out
 }
 
@@ -506,7 +573,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 fn runtime(offline: bool) -> String {
     let rtc = if offline {
         format!(
-            "for (const k of {RTC_NAMES}) {{ try {{ Object.defineProperty(window, k, {{ value: undefined, configurable: false, writable: false }}); }} catch (e) {{}} }}\n{NO_HINTS}"
+            "for (const k of {RTC_NAMES}) {{ try {{ Object.defineProperty(window, k, {{ value: undefined, configurable: false, writable: false }}); }} catch (e) {{}} }}\nif (!window.__termpaperNoHints) {{ Object.defineProperty(window, '__termpaperNoHints', {{ value: true }});\n{NO_HINTS}\n}}\n"
         )
     } else {
         String::new()
@@ -579,23 +646,40 @@ fn runtime_tag(token: &str) -> String {
     )
 }
 
-/// `html` with `tag` right after its doctype (a BOM, white space and the doctype skipped), or at its start
-/// (after a BOM) when it has none: before anything of the page's own. Its bytes are left as they are.
+/// `html` with `tag` right after its doctype (a BOM, white space, comments and an XML prolog before it
+/// skipped: anything put before the doctype would throw the page into quirks mode), or at its start (after
+/// a BOM) when it has none: before anything of the page's own. Its bytes are left as they are.
 fn with_runtime(html: &[u8], tag: &str) -> Vec<u8> {
     let bom = if html.starts_with(&[0xEF, 0xBB, 0xBF]) {
         3
     } else {
         0
     };
-    let rest = &html[bom..];
-    let blank = rest.iter().take_while(|b| b.is_ascii_whitespace()).count();
-    let at_doctype =
-        rest.len() >= blank + 9 && rest[blank..blank + 9].eq_ignore_ascii_case(b"<!doctype");
-    let at = if at_doctype {
-        rest[blank..]
+    let mut i = bom;
+    loop {
+        i += html[i..]
             .iter()
+            .take_while(|b| b.is_ascii_whitespace())
+            .count();
+        let rest = &html[i..];
+        let end = if rest.starts_with(b"<!--") {
+            find(&rest[4..], b"-->").map(|e| 4 + e + 3)
+        } else if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case(b"<?xml") {
+            find(rest, b"?>").map(|e| e + 2)
+        } else {
+            None
+        };
+        match end {
+            Some(e) => i += e,
+            None => break,
+        }
+    }
+    let rest = &html[i..];
+    let at_doctype = rest.len() >= 9 && rest[..9].eq_ignore_ascii_case(b"<!doctype");
+    let at = if at_doctype {
+        rest.iter()
             .position(|&b| b == b'>')
-            .map_or(bom, |end| bom + blank + end + 1)
+            .map_or(bom, |end| i + end + 1)
     } else {
         bom
     };
@@ -762,34 +846,12 @@ fn respond(label: &str, path: &str, range_header: Option<&str>) -> Response<Vec<
     }
 }
 
-/// A turn at answering: at most AT_ONCE requests are read and answered at once.
-struct Turns {
-    busy: Mutex<usize>,
-    freed: Condvar,
-}
-
-fn turns() -> &'static Turns {
-    static TURNS: OnceLock<Turns> = OnceLock::new();
-    TURNS.get_or_init(|| Turns {
-        busy: Mutex::new(0),
-        freed: Condvar::new(),
-    })
-}
-
-/// Runs `answer` once a turn is free, giving the turn back after.
-fn in_turn<T>(answer: impl FnOnce() -> T) -> T {
-    let t = turns();
-    {
-        let mut busy = t.busy.lock().unwrap_or_else(|e| e.into_inner());
-        while *busy >= AT_ONCE {
-            busy = t.freed.wait(busy).unwrap_or_else(|e| e.into_inner());
-        }
-        *busy += 1;
-    }
-    let out = answer();
-    *t.busy.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
-    t.freed.notify_one();
-    out
+/// The turns at answering: at most AT_ONCE requests are read and answered at once. A request waits for its
+/// turn on the async runtime, holding no thread; only its read and answer take one of the blocking pool's
+/// (which the app's own file and shell work shares).
+fn turns() -> &'static tokio::sync::Semaphore {
+    static TURNS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    TURNS.get_or_init(|| tokio::sync::Semaphore::new(AT_ONCE))
 }
 
 /// The scheme's handler (lib.rs registers it): each request answered off the main thread, in turn.
@@ -805,9 +867,17 @@ pub fn handle<R: tauri::Runtime>(
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    tauri::async_runtime::spawn_blocking(move || {
-        let response = in_turn(|| respond(&label, &path, range_header.as_deref()));
-        responder.respond(response);
+    tauri::async_runtime::spawn(async move {
+        let Ok(_turn) = turns().acquire().await else {
+            return;
+        };
+        let response = tauri::async_runtime::spawn_blocking(move || {
+            respond(&label, &path, range_header.as_deref())
+        })
+        .await;
+        if let Ok(response) = response {
+            responder.respond(response);
+        }
     });
 }
 
@@ -903,6 +973,12 @@ fn local(path: &Path, broad: &Broad) -> Result<(PathBuf, String), String> {
     if hidden(&document) {
         return Err(format!("a hidden file is never served: {}", real.display()));
     }
+    if !is_html(content_type(&document)) {
+        return Err(format!(
+            "not an HTML page (.html or .htm): {}",
+            real.display()
+        ));
+    }
     if broad.covers(&root) {
         return Err(format!(
             "the page could read everything in {}: put it in a folder of its own",
@@ -919,19 +995,53 @@ fn private_host(url: &tauri::Url) -> bool {
     };
     let host = host.trim_start_matches('[').trim_end_matches(']');
     match host.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(ip)) => {
-            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+        Ok(ip) => private_ip(ip),
+        Err(_) => {
+            let lower = host.to_ascii_lowercase();
+            lower == "localhost" || lower.ends_with(".localhost")
         }
-        Ok(std::net::IpAddr::V6(ip)) => {
+    }
+}
+
+/// Whether `ip` is on this machine or a local network: loopback, private, link-local, unspecified, `0.0.0.0/8`,
+/// carrier-grade NAT (`100.64.0.0/10`), unique-local IPv6, and an IPv4 address mapped into IPv6.
+fn private_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || a == 0
+                || (a == 100 && (64..128).contains(&b))
+        }
+        std::net::IpAddr::V6(ip) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return private_ip(std::net::IpAddr::V4(v4));
+            }
             ip.is_loopback()
                 || ip.is_unspecified()
                 || (ip.segments()[0] & 0xfe00) == 0xfc00
                 || (ip.segments()[0] & 0xffc0) == 0xfe80
         }
-        Err(_) => {
-            host.eq_ignore_ascii_case("localhost")
-                || host.to_ascii_lowercase().ends_with(".localhost")
-        }
+    }
+}
+
+/// Whether a redirect's `url` reaches this machine or a local network: its host is such an address, or a
+/// name any of whose addresses is (looked up here: `*.nip.io`, a rebinding name).
+fn redirect_private(url: &tauri::Url) -> bool {
+    if private_host(url) {
+        return true;
+    }
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+        return true;
+    };
+    use std::net::ToSocketAddrs;
+    match (host, port).to_socket_addrs() {
+        Ok(mut addrs) => addrs.any(|a| private_ip(a.ip())),
+        // Not found: the request fails by itself.
+        Err(_) => false,
     }
 }
 
@@ -948,7 +1058,7 @@ fn client() -> Result<reqwest::Client, String> {
             let first_private = attempt.previous().first().is_some_and(|u| private_host(u));
             if attempt.previous().len() >= 10 {
                 attempt.error("too many redirects")
-            } else if private_host(attempt.url()) && !first_private {
+            } else if !first_private && redirect_private(attempt.url()) {
                 attempt.error("a redirect from the network to this machine or the local network")
             } else {
                 attempt.follow()
@@ -1180,7 +1290,10 @@ pub async fn background_page_open(
 pub fn background_page_close(window: tauri::WebviewWindow) {
     use tauri::Manager;
     close(window.label());
-    end_trial(window.app_handle());
+    // Another window may still show the page: the trial goes on while any does.
+    if lock().pages.is_empty() {
+        end_trial(window.app_handle());
+    }
 }
 
 #[cfg(test)]
@@ -1363,6 +1476,14 @@ mod tests {
             .contains("a folder of its own"));
         assert!(local(&root.join("index.html"), &Broad::default()).is_ok());
         assert!(local(&root.join(".env"), &Broad::default()).is_err());
+        // Only an HTML page: an .xhtml, .svg or .xml one would run with no runtime (never shown, its links
+        // and frames not taken out).
+        for other in ["x.svg", "w.js", "page.xhtml"] {
+            std::fs::write(root.join(other), "x").unwrap();
+            assert!(local(&root.join(other), &Broad::default())
+                .unwrap_err()
+                .contains("not an HTML page"));
+        }
         // A drive's root, or /.
         assert!(Broad::default().covers(Path::new(if cfg!(windows) { "C:\\" } else { "/" })));
     }
@@ -1409,6 +1530,14 @@ mod tests {
             &tag,
         );
         assert!(comment.starts_with(format!("<!doctype html>{tag}<!--").as_bytes()));
+        // Comments and an XML prolog before the doctype: after the doctype still (no quirks mode).
+        let lead = with_runtime(
+            b"<?xml version=\"1.0\"?>\n<!-- a -- b -->\n<!DOCTYPE html><p>",
+            &tag,
+        );
+        assert!(lead.starts_with(
+            format!("<?xml version=\"1.0\"?>\n<!-- a -- b -->\n<!DOCTYPE html>{tag}<p>").as_bytes()
+        ));
         // Not UTF-8 (Latin-1): left as it was.
         let latin = with_runtime(b"<!doctype html><meta charset=iso-8859-1><p>\xE9", &tag);
         assert!(latin.ends_with(b"<p>\xE9"));
@@ -1427,6 +1556,20 @@ mod tests {
         );
         assert!(runtime(true).contains("preconnect|dns-prefetch|prerender"));
         assert!(!runtime(false).contains("dns-prefetch"));
+    }
+
+    #[test]
+    fn a_page_with_network_access_off_has_no_frames_in_its_markup() {
+        let page = no_hints(b"<IFRAME src=a.html></IFRAME><iframe srcdoc=x></iframe><frameset><frame></frameset><object data=a></object><embed src=b><p>iframe <iframes> <frame-x>");
+        assert_eq!(
+            String::from_utf8(page).unwrap(),
+            "<no-IFRAME src=a.html></no-IFRAME><no-iframe srcdoc=x></no-iframe><no-frameset><no-frame></no-frameset><no-object data=a></no-object><no-embed src=b><p>iframe <iframes> <frame-x>"
+        );
+        assert!(runtime(true).contains("no frames in a page with network access off"));
+        assert!(
+            rtc_off_script().contains("__termpaperNoHints")
+                && rtc_off_script().contains("createElementNS")
+        );
     }
 
     #[test]
@@ -1644,10 +1787,22 @@ mod tests {
             "http://localhost:8/",
             "http://[::1]/",
             "http://10.0.0.2/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:c0a8:101]/",
+            "http://100.64.0.1/",
+            "http://100.127.255.254/",
+            "http://0.1.2.3/",
+            "http://[fd00::1]/",
         ] {
             assert!(private_host(&u(private)), "{private}");
+            assert!(redirect_private(&u(private)), "{private}");
         }
-        for public in ["https://example.com/", "http://8.8.8.8/"] {
+        for public in [
+            "https://example.com/",
+            "http://8.8.8.8/",
+            "http://100.128.0.1/",
+            "http://[2001:4860::8888]/",
+        ] {
             assert!(!private_host(&u(public)), "{public}");
         }
     }
@@ -1670,3 +1825,4 @@ mod tests {
         assert!(s.contains("about:srcdoc") && s.contains("RTCPeerConnection"));
     }
 }
+

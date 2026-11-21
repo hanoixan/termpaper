@@ -86,6 +86,43 @@ impl Recovery {
     }
 }
 
+/// Whether the frames whose process failed (`args`) include one whose document's address begins `prefix`.
+#[cfg(windows)]
+fn failed_frames_include(
+    args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ProcessFailedEventArgs,
+    prefix: &str,
+) -> bool {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ProcessFailedEventArgs2;
+    use windows::core::Interface;
+    let Ok(args) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() else {
+        return false;
+    };
+    let Ok(frames) = (unsafe { args.FrameInfosForFailedProcess() }) else {
+        return false;
+    };
+    let Ok(it) = (unsafe { frames.GetIterator() }) else {
+        return false;
+    };
+    loop {
+        let mut has = windows::core::BOOL::default();
+        if unsafe { it.HasCurrent(&mut has) }.is_err() || !has.as_bool() {
+            return false;
+        }
+        if let Ok(frame) = unsafe { it.GetCurrent() } {
+            let mut source = windows::core::PWSTR::null();
+            if unsafe { frame.Source(&mut source) }.is_ok()
+                && webview2_com::take_pwstr(source).starts_with(prefix)
+            {
+                return true;
+            }
+        }
+        let mut next = windows::core::BOOL::default();
+        if unsafe { it.MoveNext(&mut next) }.is_err() || !next.as_bool() {
+            return false;
+        }
+    }
+}
+
 /// Watched webviews, by label: the handler is added once, at the first page load.
 #[cfg(any(windows, target_os = "linux"))]
 static WATCHED: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
@@ -115,16 +152,21 @@ pub fn watch(webview: &tauri::Webview) {
                 let recovery = std::sync::Mutex::new(Recovery::default());
                 let handler = ProcessFailedEventHandler::create(Box::new(move |sender, args| {
                     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-                    if let Some(args) = args {
+                    if let Some(args) = args.as_ref() {
                         unsafe { args.ProcessFailedKind(&mut kind)? };
                     }
                     let action = recovery
                         .lock()
                         .unwrap()
                         .after(failure_of(kind), std::time::Instant::now());
-                    // A frame's own process gone (its page ended or crashed): the window's background page
-                    // is made again, rather than leave the engine's crashed-frame face behind the panes.
-                    if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED {
+                    // The background page's own frame's process gone (crashed, ended): the page is made
+                    // again, rather than leave the engine's crashed-frame face behind the panes. Only its
+                    // frame's: a program's page in a pane ending is no reason (each runs in its own process).
+                    if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED
+                        && args
+                            .as_ref()
+                            .is_some_and(|a| failed_frames_include(a, crate::background_page::base()))
+                    {
                         use tauri::Emitter;
                         let _ = app.emit_to(
                             tauri::EventTarget::webview_window(label.clone()),

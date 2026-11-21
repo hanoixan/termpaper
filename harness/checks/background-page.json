@@ -453,7 +453,7 @@
     {
       "id": "vectors-off",
       "title": "Network access off: no way out reaches the network",
-      "text": "assets/vectors.html tries every way a page has to reach the network, at the check's trap: fetch, XHR, WebSocket, EventSource, beacon, WebTransport, images, CSS (@import, url(), fonts), scripts and modules, preconnect, DNS prefetch, prefetch and preload links (in its markup and made by script), audio, object, a form, window.open, frames (an SVG of its folder with a script, one from the network, a srcdoc one), a worker of its folder and a blob worker, and WebRTC (a STUN server over UDP, TURN over TCP and UDP), from its own window and from a blank frame's. The trap hears nothing.",
+      "text": "assets/vectors.html tries every way a page has to reach the network, at the check's trap: fetch, XHR, WebSocket, EventSource, beacon, WebTransport, images, CSS (@import, url(), fonts), scripts and modules, preconnect, DNS prefetch, prefetch and preload links (in its markup and made by script), audio, object, a form, window.open, frames (an SVG of its folder with a script, one from the network, a srcdoc one), a worker of its folder and a blob worker, WebRTC (a STUN server over UDP, TURN over TCP and UDP), from its own window and from a blank frame's, and a preconnect from a blank frame and from srcdoc ones (made by script and in its markup). The trap hears nothing: no request, no packet, not even a connection.",
       "kind": "auto",
       "run": [
         {
@@ -488,6 +488,7 @@
               "frame": true,
               "page.fetch": "done",
               "trapped": [],
+              "bareConnections": 0,
               "offReached": false
             }
           },
