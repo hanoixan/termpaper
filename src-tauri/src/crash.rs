@@ -9,9 +9,14 @@
 //! never answered again); macOS: WebKit's webViewWebContentProcessDidTerminate, through Tauri's
 //! `on_web_content_process_terminate` (`terminated`). Each is logged.
 
+/// Told to a window whose frame's process ended (Windows): src/background-page.ts makes its page again.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const FRAME_GONE_EVENT: &str = "termpaper://frame-gone";
+
 #[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
     COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
 };
 
@@ -117,6 +122,16 @@ pub fn watch(webview: &tauri::Webview) {
                         .lock()
                         .unwrap()
                         .after(failure_of(kind), std::time::Instant::now());
+                    // A frame's own process gone (its page ended or crashed): the window's background page
+                    // is made again, rather than leave the engine's crashed-frame face behind the panes.
+                    if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED {
+                        use tauri::Emitter;
+                        let _ = app.emit_to(
+                            tauri::EventTarget::webview_window(label.clone()),
+                            FRAME_GONE_EVENT,
+                            (),
+                        );
+                    }
                     // A recycle's end of the page is expected (recycle.rs): said at info, not as a crash.
                     if crate::recycle::recycling(&label) {
                         crate::applog::info(&format!(

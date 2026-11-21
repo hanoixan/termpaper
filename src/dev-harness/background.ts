@@ -68,6 +68,21 @@ function serverSaw(leaves: ViewLeaf[], pane: number | undefined): string[] {
   return [...bufferText(leaf.terminal).matchAll(/"GET (\S+) HTTP/g)].map((m) => m[1]!);
 }
 
+/** The trap's lines as what reached it: requests and packets, and connections that sent nothing. */
+function trapSummary(lines: string[]) {
+  const trapped = lines.filter((l) => !l.startsWith('TRAP tcp connection'));
+  const requests = lines.filter((l) => l.startsWith('TRAP tcp request')).length;
+  const connections = lines.filter((l) => l.startsWith('TRAP tcp connection')).length;
+  return { trapped, bareConnections: Math.max(0, connections - requests) };
+}
+
+/** What the check's trap (assets/trap_server.py) heard, as it printed it in pane `pane`: its TRAP lines. */
+function trapHeard(leaves: ViewLeaf[], pane: number | undefined): string[] {
+  const leaf = pane === undefined ? undefined : leaves[pane];
+  if (!leaf) return [];
+  return bufferText(leaf.terminal).split('\n').filter((l) => l.startsWith('TRAP ')).map((l) => l.trim());
+}
+
 const rounded = (r: DOMRect) => ({ left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) });
 
 /**
@@ -88,7 +103,9 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
     const nav = params.nav === true;
     const done = () => {
       const r = reports.get(tag);
-      return r && r.fetch !== 'pending' && (!nav || r.navTried) ? r : null;
+      // And shown: the page's runtime has said it ran (its own report may come first).
+      const shown = !frame() || document.documentElement.classList.contains('tp-background-page');
+      return r && r.fetch !== 'pending' && (!nav || r.navTried) && shown ? r : null;
     };
     await until(done, `the background page's report for ${tag}`, ms);
     // Time for the navigation, refused or not, to have reached the server.
@@ -137,6 +154,9 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
     page: report && { ...report, ageMs: Date.now() - report.at },
     serverSaw: saw,
     offReached: saw.some((p) => /^\/(ping|nav)-\S*off$/.test(p)),
+    // What the trap heard (vectors.html): requests and packets (`trapped`), and connections opened that sent
+    // nothing (`bareConnections`: WebView2 opens one as a navigation starts, refused or not).
+    ...trapSummary(trapHeard(leaves(), typeof params.serverPane === 'number' ? params.serverPane : undefined)),
     sawIt: typeof params.saw === 'string' ? saw.includes(params.saw) : null,
   };
   const want = params.want && typeof params.want === 'object' ? params.want as Record<string, unknown> : {};
@@ -156,6 +176,15 @@ export async function backgroundPoints(leaves: Leaves, params: Record<string, un
   const f = frame();
   if (!f) throw new Error('no background page');
   await until(() => document.documentElement.classList.contains('tp-background-page') || null, 'the background page to show', 10_000);
+  // Every terminal drawn again first, then a moment: WebKitGTK's snapshot of the window (perfbox's) at times
+  // still had a terminal's drawing from before the page showed, which the screen did not.
+  for (const leaf of leaves()) {
+    leaf.terminal.refresh(0, leaf.terminal.rows - 1);
+    const strip = leaf.miniSplit.terminal;
+    strip?.refresh(0, strip.rows - 1);
+  }
+  await twoFrames();
+  await new Promise((r) => setTimeout(r, 250));
   const points: { what: string; x: number; y: number }[] = [];
   leaves().forEach((leaf, i) => {
     const r = leaf.container.getBoundingClientRect();

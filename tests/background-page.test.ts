@@ -5,7 +5,7 @@ import { resolve } from 'path';
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-import { BACKGROUND_FRAME_ID, BACKGROUND_SANDBOX, BackgroundPage, backgroundRect, wantedPage } from '../src/background-page';
+import { BACKGROUND_FRAME_ID, BACKGROUND_SANDBOX, BackgroundPage, wantedPage } from '../src/background-page';
 import { applyPaneBackgrounds, getSettings, parseSettings, setBackgroundPageShown, transparentPanes, type Settings } from '../src/settings';
 import { SettingsPanel } from '../src/settings-panel';
 import { log } from '../src/log';
@@ -36,9 +36,6 @@ describe('the background type and its page', () => {
     expect(transparentPanes(page({ backgroundType: 'image', backgroundImagePath: 'C:/a.png' }))).toBe(true);
   });
 
-  it('is laid over the whole of the panes\' area, from one place', () => {
-    expect(backgroundRect(new DOMRect(0, 36, 900, 564))).toEqual({ left: 0, top: 36, width: 900, height: 564 });
-  });
 });
 
 describe('the background page\'s frame', () => {
@@ -46,12 +43,16 @@ describe('the background page\'s frame', () => {
   let pane: HTMLElement;
   let strip: HTMLElement;
   let focused: ReturnType<typeof vi.fn>;
-  let redrawn: ReturnType<typeof vi.fn>;
+  let reported: ReturnType<typeof vi.fn>;
   let bg: BackgroundPage;
+  const served = { url: 'http://tpbg.localhost/xt1/index.html', served: true };
+  /** The page's runtime saying it has run, as it posts to the window. */
+  const ready = (f: HTMLIFrameElement) => window.dispatchEvent(new MessageEvent('message', { data: { termpaperBackground: 'ready' }, source: f.contentWindow }));
+  const shown = () => document.documentElement.classList.contains('tp-background-page');
 
   beforeEach(() => {
     invoke.mockReset();
-    invoke.mockImplementation((cmd: string) => (cmd === 'background_page_open' ? Promise.resolve({ url: 'http://tpbg.localhost/t1/index.html' }) : Promise.resolve()));
+    invoke.mockImplementation((cmd: string) => (cmd === 'background_page_open' ? Promise.resolve(served) : Promise.resolve()));
     document.body.innerHTML = '';
     root = document.createElement('div');
     root.id = 'termpaper-root';
@@ -63,8 +64,8 @@ describe('the background page\'s frame', () => {
     root.appendChild(pane);
     document.body.appendChild(root);
     focused = vi.fn();
-    redrawn = vi.fn();
-    bg = new BackgroundPage(root, focused, redrawn);
+    reported = vi.fn();
+    bg = new BackgroundPage(root, focused, reported);
     Object.assign(getSettings(), { backgroundColor: '#1e1e2e', backgroundImageOpacity: 100, backgroundImagePath: '' });
   });
   afterEach(() => {
@@ -72,43 +73,55 @@ describe('the background page\'s frame', () => {
     setBackgroundPageShown(false);
   });
 
-  it('is sandboxed, takes no input, sits behind the panes, and lets them through once loaded', async () => {
+  it('is sandboxed, takes no input, sits behind the panes on the background colour, and lets them through once it has run', async () => {
     bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' }));
     await flush();
-    expect(invoke).toHaveBeenCalledWith('background_page_open', { source: 'C:/bg/index.html', network: false });
+    expect(invoke).toHaveBeenCalledWith('background_page_open', { source: 'C:/bg/index.html', network: false, retry: false });
     const f = frame()!;
     expect(f.getAttribute('sandbox')).toBe(BACKGROUND_SANDBOX);
     expect(BACKGROUND_SANDBOX).toBe('allow-scripts');
-    expect(f.src).toBe('http://tpbg.localhost/t1/index.html');
+    expect(f.src).toBe(served.url);
     expect(f.tabIndex).toBe(-1);
     expect(f.inert).toBe(true);
     expect(f.style.pointerEvents).toBe('none');
     expect(f.style.zIndex).toBe('-1');
     expect(f.style.position).toBe('fixed');
+    // Its transparent parts lie on the background colour, never the desktop.
+    expect(f.style.backgroundColor).toBe('rgb(30, 30, 46)');
     expect(document.body.firstElementChild).toBe(f);
-    // Not yet loaded: the panes keep their own colour, never showing the desktop.
-    expect(document.documentElement.classList.contains('tp-background-page')).toBe(false);
-    expect(redrawn).not.toHaveBeenCalled();
+    // Loaded is not enough for a page Termpaper serves (a "Not found" loads too): its runtime must say so.
     f.dispatchEvent(new Event('load'));
-    expect(document.documentElement.classList.contains('tp-background-page')).toBe(true);
-    // The terminals draw again over it (their last drawing was over the opaque colour), and once more soon.
-    expect(redrawn).toHaveBeenCalledOnce();
-    await new Promise((r) => setTimeout(r, 300));
-    expect(redrawn).toHaveBeenCalledTimes(2);
-    expect(pane.style.backgroundColor).toBe('rgba(30, 30, 46, 0)');
+    expect(shown()).toBe(false);
+    // Another window's message is not its page's.
+    window.dispatchEvent(new MessageEvent('message', { data: { termpaperBackground: 'ready' }, source: window }));
+    expect(shown()).toBe(false);
+    ready(f);
+    expect(shown()).toBe(true);
+    expect(reported).toHaveBeenLastCalledWith(null);
+    // The panes are clear; their root holds the colour, once, for them and the space between them.
+    expect(pane.style.backgroundColor).toBe('transparent');
     expect(strip.style.backgroundColor).toBe('transparent');
-    expect(root.style.backgroundColor).toBe('transparent');
+    expect(root.style.backgroundColor).toBe('rgba(30, 30, 46, 0)');
+  });
+
+  it('shows a network page in the wrapper once the wrapper has loaded (it has no runtime)', async () => {
+    invoke.mockImplementation((cmd: string) => (cmd === 'background_page_open' ? Promise.resolve({ url: 'http://tpbg.localhost/nt2/', served: false }) : Promise.resolve()));
+    bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'https://example.com/', backgroundPageNetwork: true }));
+    await flush();
+    frame()!.dispatchEvent(new Event('load'));
+    expect(shown()).toBe(true);
   });
 
   it('keeps the background colour over the page as the opacity leaves it', async () => {
     getSettings().backgroundImageOpacity = 25;
     bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' }));
     await flush();
-    frame()!.dispatchEvent(new Event('load'));
-    expect(pane.style.backgroundColor).toBe('rgba(30, 30, 46, 0.75)');
+    ready(frame()!);
+    expect(root.style.backgroundColor).toBe('rgba(30, 30, 46, 0.75)');
+    expect(pane.style.backgroundColor).toBe('transparent');
   });
 
-  it('opens again only for another page or network access, and goes for an image', async () => {
+  it('opens again only for another page, network access or a retry, and goes for an image', async () => {
     const s = page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' });
     bg.apply(s);
     bg.apply({ ...s });
@@ -116,31 +129,53 @@ describe('the background page\'s frame', () => {
     expect(invoke.mock.calls.filter(([c]) => c === 'background_page_open')).toHaveLength(1);
     bg.apply({ ...s, backgroundPageNetwork: true });
     await flush();
-    expect(invoke).toHaveBeenLastCalledWith('background_page_open', { source: 'C:/bg/index.html', network: true });
-    frame()!.dispatchEvent(new Event('load'));
+    expect(invoke).toHaveBeenLastCalledWith('background_page_open', { source: 'C:/bg/index.html', network: true, retry: false });
+    bg.apply({ ...s, backgroundPageNetwork: true }, true);
+    await flush();
+    expect(invoke).toHaveBeenLastCalledWith('background_page_open', { source: 'C:/bg/index.html', network: true, retry: true });
+    ready(frame()!);
     bg.apply({ ...s, backgroundType: 'image' });
     expect(frame()).toBeNull();
     expect(invoke).toHaveBeenLastCalledWith('background_page_close');
-    expect(document.documentElement.classList.contains('tp-background-page')).toBe(false);
+    expect(shown()).toBe(false);
     expect(pane.style.backgroundColor).toBe('rgb(30, 30, 46)');
+    expect(root.style.backgroundColor).toBe('rgb(30, 30, 46)');
   });
 
-  it('shows nothing, the panes opaque, for a page that could not be opened, and drops a stale answer', async () => {
+  it('says why a page could not be opened, shows nothing, keeps the panes opaque, and drops a stale answer', async () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
-    invoke.mockImplementation((cmd: string) => (cmd === 'background_page_open' ? Promise.reject(new Error('not a file')) : Promise.resolve()));
+    invoke.mockImplementation((cmd: string) => (cmd === 'background_page_open' ? Promise.reject('not a file: C:/missing.html') : Promise.resolve()));
     bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/missing.html' }));
     await flush();
     expect(frame()).toBeNull();
-    expect(warn).toHaveBeenCalledWith('background', 'The background page could not be opened:', new Error('not a file'));
+    expect(reported).toHaveBeenLastCalledWith('not a file: C:/missing.html');
+    expect(warn).toHaveBeenCalledWith('background', 'The background page could not be opened:', 'not a file: C:/missing.html');
     // An answer for a page asked before the last one is not shown.
-    let answer: (v: { url: string }) => void = () => {};
+    let answer: (v: typeof served) => void = () => {};
     invoke.mockImplementation((cmd: string) => (cmd === 'background_page_open' ? new Promise((r) => { answer = r; }) : Promise.resolve()));
     bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/a.html' }));
     const first = answer;
     bg.apply(page({ backgroundType: 'image' }));
-    first({ url: 'http://tpbg.localhost/t2/a.html' });
+    expect(reported).toHaveBeenLastCalledWith(null);
+    first(served);
     await flush();
     expect(frame()).toBeNull();
+    warn.mockRestore();
+  });
+
+  it('is made again when its frame\'s process ends, a few times a minute at most', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' }));
+    await flush();
+    for (let i = 0; i < 3; i++) {
+      const before = frame();
+      bg.remake();
+      expect(frame()).not.toBe(before);
+      expect(frame()!.src).toBe(served.url);
+    }
+    bg.remake();
+    expect(frame()).toBeNull();
+    expect(reported).toHaveBeenLastCalledWith('The page kept crashing, so it was taken away.');
     warn.mockRestore();
   });
 
@@ -209,5 +244,19 @@ describe('Settings\' background', () => {
     type.value = 'image';
     type.dispatchEvent(new Event('change'));
     expect(changed).toHaveBeenLastCalledWith('backgroundType', 'image');
+  });
+  it('says why the page is not shown under its address, with Load again', () => {
+    const retry = vi.fn();
+    const panel = new SettingsPanel(vi.fn(), { windowOpacity: true, backgroundRetry: retry });
+    panel.loadValues(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg.html' }));
+    const error = panel.element.querySelector<HTMLElement>('.settings-page-error')!;
+    expect(error.hidden).toBe(true);
+    panel.showBackgroundError('safe mode: this page was open when Termpaper last stopped without quitting');
+    expect(error.hidden).toBe(false);
+    expect(error.textContent).toContain('safe mode');
+    error.querySelector('button')!.click();
+    expect(retry).toHaveBeenCalledOnce();
+    panel.showBackgroundError(null);
+    expect(error.hidden).toBe(true);
   });
 });

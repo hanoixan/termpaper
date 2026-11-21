@@ -172,9 +172,13 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             } else {
                 None
             };
-            // A frame going to its window's background page (macOS and Linux ask this for frames too).
+            // macOS and Linux ask this for frames too, without saying which: a frame going to its
+            // window's background page (a window's own page that is not the app's is put back as it
+            // starts: lib.rs, `keep_app_page`). Windows asks it for the window alone (frames go through
+            // `keep_frames`), which only ever goes to the app's pages.
             let allowed = window_url_allowed(url, dev.as_ref())
-                || crate::background_page::frame_allowed(webview.label(), url.as_str());
+                || (!cfg!(windows)
+                    && crate::background_page::frame_allowed(webview.label(), url.as_str()));
             if !allowed {
                 crate::applog::warn(&format!(
                     "window {}: a navigation away from the app was refused",
@@ -188,6 +192,9 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             keep_frames(&webview);
             refuse_new_windows(&webview);
         })
+        // In every frame, before its own scripts: no WebRTC in a background page with network access off or
+        // in a program's page (background_page.rs `rtc_off_script`), where no policy reaches it.
+        .js_init_script_on_all_frames(crate::background_page::rtc_off_script())
         .build()
 }
 
@@ -287,6 +294,17 @@ pub fn apply(webview: &tauri::Webview) {
             }
         });
     }
+    #[cfg(target_os = "macos")]
+    {
+        let label = webview.label().to_string();
+        if let Err(e) = webview.with_webview(|platform| {
+            mac::network_off(platform.inner());
+        }) {
+            crate::applog::warn(&format!(
+                "window {label}: WebRTC and DNS prefetching were not turned off: {e}"
+            ));
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         let label = webview.label().to_string();
@@ -302,8 +320,43 @@ pub fn apply(webview: &tauri::Webview) {
             ));
         }
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = webview;
+}
+
+/// macOS (WKWebView): WebRTC and DNS prefetching off in every window, through WebKit's own preferences
+/// (private: `_peerConnectionEnabled`, `_dnsPrefetchingEnabled`, each set only where this macOS has it). No
+/// page of Termpaper's uses either; a background page with network access off must not (background_page.rs).
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{msg_send, sel};
+
+    pub fn network_off(webview: *mut std::ffi::c_void) {
+        let wk = webview as *mut AnyObject;
+        if wk.is_null() {
+            return;
+        }
+        unsafe {
+            let config: Option<Retained<AnyObject>> = msg_send![&*wk, configuration];
+            let Some(config) = config else { return };
+            let prefs: Option<Retained<AnyObject>> = msg_send![&*config, preferences];
+            let Some(prefs) = prefs else { return };
+            let responds =
+                |s: objc2::runtime::Sel| -> bool { msg_send![&*prefs, respondsToSelector: s] };
+            if responds(sel!(_setPeerConnectionEnabled:)) {
+                let _: () = msg_send![&*prefs, _setPeerConnectionEnabled: Bool::NO];
+            } else {
+                crate::applog::warn("WKPreferences has no _peerConnectionEnabled on this macOS");
+            }
+            if responds(sel!(_setDNSPrefetchingEnabled:)) {
+                let _: () = msg_send![&*prefs, _setDNSPrefetchingEnabled: Bool::NO];
+            } else {
+                crate::applog::warn("WKPreferences has no _dnsPrefetchingEnabled on this macOS");
+            }
+        }
+    }
 }
 
 /// Linux (WebKitGTK): what WebKitGTK does of its own that WebView2's settings turn off on Windows.
@@ -344,6 +397,16 @@ pub mod linux {
     /// the menu key lands (the app's own menus are drawn by its documents, which take the event first).
     pub fn guard(webview: &webkit2gtk::WebView) {
         unbind_keys();
+        // No WebRTC and no DNS prefetching (WebKitGTK's WebRTC is off by default; said so anyway): no page
+        // of Termpaper's uses either, and a background page with network access off must not.
+        {
+            use webkit2gtk::{SettingsExt, WebViewExt};
+            if let Some(settings) = WebViewExt::settings(webview) {
+                settings.set_enable_webrtc(false);
+                #[allow(deprecated)]
+                settings.set_enable_dns_prefetching(false);
+            }
+        }
         let_go_when_destroyed(webview);
         #[cfg(feature = "dev-harness")]
         count_views(webview);
@@ -531,6 +594,9 @@ mod tests {
             "javascript:alert(1)",
             "about:srcdoc?x",
             "blob:tauri://localhost/0b1c",
+            // A background page (background_page.rs): a frame's, never the window's own.
+            "http://tpbg.localhost/x0123/index.html",
+            "tpbg://localhost/x0123/index.html",
         ] {
             assert!(!window_url_allowed(&url(bad), None), "{bad}");
         }

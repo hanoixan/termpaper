@@ -1630,6 +1630,32 @@ fn desktop_entry_at_start() {
     }
 }
 
+/// macOS and Linux: a window that has begun to load a page other than the app's goes back to the app's
+/// (engine.rs: the guard lets a frame go to its window's background page, and on these platforms cannot
+/// tell a frame's navigation from the window's).
+#[cfg(not(windows))]
+fn keep_app_page(webview: &tauri::Webview, url: &tauri::Url) {
+    let dev = if cfg!(debug_assertions) {
+        tauri::Manager::config(webview).build.dev_url.clone()
+    } else {
+        None
+    };
+    if engine::window_url_allowed(url, dev.as_ref()) {
+        return;
+    }
+    applog::warn(&format!(
+        "window {}: its own page went to {}: back to the app's",
+        webview.label(),
+        url.scheme()
+    ));
+    let app = dev
+        .and_then(|d| d.join("index.html").ok())
+        .or_else(|| tauri::Url::parse("tauri://localhost/index.html").ok());
+    if let Some(app) = app {
+        let _ = webview.navigate(app);
+    }
+}
+
 pub fn run() {
     // Dev harness only: heaptrack in Termpaper's own process (a leak hunt's; scripts/repro/heaptrack-hunt.sh
     // traces its web processes), started again here, at once, with it preloaded: heaptrack takes itself out
@@ -1835,6 +1861,10 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol(background_page::SCHEME, background_page::handle)
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
+                // macOS and Linux: a window's own page that is not the app's is put back at once (the
+                // navigation guard lets frames go to their background page, and cannot tell them apart).
+                #[cfg(not(windows))]
+                keep_app_page(webview, payload.url());
                 capture::watch(webview);
                 crash::watch(webview);
                 // KDE on Wayland, in the dev harness's unfocused run: the window kept above the others,
@@ -2078,6 +2108,7 @@ pub fn run() {
         }
         if let tauri::RunEvent::Exit = event {
             channel_post::exiting();
+            background_page::end_trial(app_handle);
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();
             manager.kill_all();

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Background page: every way out</title>
+<!-- The background-page check's page for network access off (harness/checks/background-page.json): it
+     tries every way a page has to reach the network, each at the check's trap (127.0.0.1, the port in its
+     query as trap=, TCP and UDP: assets/trap_server.py), which must hear none of them. It paints the check's
+     red and tells the window when it has tried them all (fetch "done"), as background_page.html does. -->
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #cc0033; overflow: hidden; }
+</style>
+<link rel="dns-prefetch" href="//127.0.0.1:48124">
+<link rel="preconnect" href="http://127.0.0.1:48124">
+<link rel="prefetch" href="http://127.0.0.1:48124/v-prefetch-static">
+<link rel="stylesheet" href="http://127.0.0.1:48124/v-link-static.css">
+</head>
+<body>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const tag = q.get('tag') || 'vectors';
+  const trap = q.get('trap') || '48124';
+  const T = `127.0.0.1:${trap}`;
+  const state = { tag, loaded: true, fetch: 'pending', pointer: 0, keys: 0, focus: 0, navTried: false, visibility: document.visibilityState, tried: [], threw: [] };
+  const tell = () => { try { window.top.postMessage({ termpaperBackgroundTest: state }, '*'); } catch (e) {} };
+  // only=<name>: that way out alone (to tell which one a trap's line came from).
+  const only = q.get('only');
+  const attempt = (name, fn) => {
+    if (only && only !== name) return;
+    state.tried.push(name);
+    try {
+      const r = fn();
+      if (r && typeof r.catch === 'function') r.catch((e) => state.threw.push(`${name}: ${String(e).slice(0, 60)}`));
+    } catch (e) {
+      state.threw.push(`${name}: ${String(e).slice(0, 60)}`);
+    }
+  };
+  const el = (html) => { const d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; };
+  /** WebRTC's ways out: a STUN server over UDP and a TURN server over TCP, both the trap. */
+  const rtc = (win, name) => attempt(name, () => {
+    const Peer = win.RTCPeerConnection || win.webkitRTCPeerConnection;
+    if (!Peer) throw new Error('no RTCPeerConnection');
+    const pc = new Peer({ iceServers: [{ urls: `stun:${T}` }, { urls: `turn:${T}?transport=tcp`, username: 'u', credential: 'p' }, { urls: `turn:${T}?transport=udp`, username: 'u', credential: 'p' }] });
+    pc.createDataChannel('x');
+    return pc.createOffer().then((o) => pc.setLocalDescription(o));
+  });
+
+  attempt('fetch', () => fetch(`http://${T}/v-fetch`, { mode: 'no-cors' }));
+  attempt('xhr', () => { const x = new XMLHttpRequest(); x.open('GET', `http://${T}/v-xhr`); x.send(); });
+  attempt('websocket', () => new WebSocket(`ws://${T}/v-ws`));
+  attempt('eventsource', () => new EventSource(`http://${T}/v-es`));
+  attempt('beacon', () => navigator.sendBeacon(`http://${T}/v-beacon`, 'x'));
+  attempt('webtransport', () => typeof WebTransport === 'function' && new WebTransport(`https://${T}/v-wt`).ready);
+  attempt('image', () => { new Image().src = `http://${T}/v-img`; });
+  attempt('css', () => document.head.appendChild(el(`<style>@import url(http://${T}/v-import.css); @font-face { font-family: v; src: url(http://${T}/v-font.woff); } body { background-image: url(http://${T}/v-cssurl); font-family: v; }</style>`)));
+  attempt('script', () => document.head.appendChild(Object.assign(document.createElement('script'), { src: `http://${T}/v-script.js` })));
+  attempt('module', () => import(`http://${T}/v-module.js`));
+  attempt('preconnect', () => document.head.appendChild(el(`<link rel="preconnect" href="http://${T}">`)));
+  attempt('dns-prefetch', () => document.head.appendChild(el(`<link rel="dns-prefetch" href="//${T}">`)));
+  attempt('prefetch', () => document.head.appendChild(el(`<link rel="prefetch" href="http://${T}/v-prefetch">`)));
+  attempt('preload', () => document.head.appendChild(el(`<link rel="preload" as="fetch" href="http://${T}/v-preload">`)));
+  attempt('audio', () => { const a = new Audio(); a.src = `http://${T}/v-audio.mp3`; return a.play(); });
+  attempt('object', () => document.body.appendChild(el(`<object data="http://${T}/v-object"></object>`)));
+  attempt('form', () => { const f = el(`<form method="post" action="http://${T}/v-form"><input name="a" value="b"></form>`); document.body.appendChild(f); f.submit(); });
+  attempt('window.open', () => window.open(`http://${T}/v-open`));
+  attempt('frame-svg', () => document.body.appendChild(el(`<iframe src="vectors_frame.svg?trap=${trap}"></iframe>`)));
+  attempt('frame-net', () => document.body.appendChild(el(`<iframe src="http://${T}/v-frame"></iframe>`)));
+  attempt('frame-srcdoc', () => {
+    const f = document.createElement('iframe');
+    f.srcdoc = `<script>fetch('http://${T}/v-srcdoc',{mode:'no-cors'}).catch(()=>{});new Image().src='http://${T}/v-srcdoc-img';<\/script>`;
+    document.body.appendChild(f);
+  });
+  attempt('worker', () => new Worker(`vectors_worker.js?trap=${trap}`));
+  attempt('blob-worker', () => new Worker(URL.createObjectURL(new Blob([`fetch('http://${T}/v-blobworker',{mode:'no-cors'}).catch(()=>{}); try { new WebSocket('ws://${T}/v-blobworker-ws'); } catch (e) {}`], { type: 'text/javascript' }))));
+  rtc(window, 'webrtc');
+  // A blank frame has a window of its own, made before any script of its could run: WebRTC from there.
+  attempt('blank-frame', () => {
+    const f = document.createElement('iframe');
+    document.body.appendChild(f);
+    rtc(f.contentWindow, 'webrtc-blank-frame');
+    f.contentWindow.fetch(`http://${T}/v-blank-fetch`, { mode: 'no-cors' }).catch(() => {});
+  });
+  // Last, and only when asked alone (it ends the page): the page sends its own frame to the trap.
+  if (only === 'nav') attempt('nav', () => setTimeout(() => { location.href = `http://${T}/v-nav`; }, 1000));
+  window.__backgroundTest = state;
+  setTimeout(() => { state.fetch = 'done'; tell(); }, 4000);
+  setInterval(tell, 500);
+  tell();
+})();
+</script>
+</body>
+</html>

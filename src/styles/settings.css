@@ -199,6 +199,10 @@
 }
 .settings-text:focus { outline: none; border-color: var(--tp-faint); }
 .settings-text::placeholder { color: var(--tp-overlay0); }
+/* Under the address: what it takes, and why the page is not shown with Load again. */
+.settings-hint-flush { padding: 4px 0 0 0; }
+.settings-page-error[hidden] { display: none; }
+.settings-error { color: var(--tp-red, #f38ba8); flex: 1; }
 /* The background image: its file's name, ... to choose one, x to clear it */
 .settings-file-row { display: flex; align-items: center; gap: 4px; }
 .settings-filename {

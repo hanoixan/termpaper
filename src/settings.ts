@@ -335,7 +335,9 @@ function applyAll(): void {
 
 function applyBackgroundColor(): void {
   const root = document.getElementById('termpaper-root');
-  if (root) root.style.backgroundColor = pageShown ? 'transparent' : current.backgroundColor;
+  // Over the background webpage the panes' root holds the colour the opacity leaves (`pageOverlay`), once,
+  // for every pane and the space between them; the panes themselves are clear.
+  if (root) root.style.backgroundColor = pageShown ? pageOverlay() : current.backgroundColor;
   for (const leaf of document.querySelectorAll<HTMLElement>('.split-view-leaf')) {
     leaf.style.backgroundColor = paneColour();
   }
@@ -441,12 +443,13 @@ export function setBackgroundPageShown(on: boolean): void {
   applyPaneBackgrounds();
 }
 
-/**
- * A pane's own colour: the background colour, or over the background webpage that colour as much as
- * the opacity leaves of it (as the image's overlay, `applyPaneBackgrounds`).
- */
+/** A pane's own colour: the background colour, or clear over the background webpage (its root has the overlay). */
 export function paneColour(): string {
-  if (!pageShown) return current.backgroundColor;
+  return pageShown ? 'transparent' : current.backgroundColor;
+}
+
+/** Over the background webpage: the background colour as much as the opacity leaves of it, as the image's overlay. */
+function pageOverlay(): string {
   const [r, g, b] = hexToRgb(current.backgroundColor);
   return `rgba(${r},${g},${b},${1 - current.backgroundImageOpacity / 100})`;
 }
@@ -491,13 +494,13 @@ const IMAGE_LAYERS = '.split-view-leaf, .mini-split';
 export function applyPaneBackgrounds(root: ParentNode = document): void {
   const image = !!cachedImageDataUrl && !pageShown;
   document.documentElement.classList.toggle('tp-background-image', image);
-  // Over the background webpage the panes' colours let it through (`paneColour`), and a mini split's strip
+  // Over the background webpage the panes are clear (their root has the overlay), and a mini split's strip
   // is clear, its pane's text under it hidden (mini-split.ts): the strip shows the page as the pane does.
   document.documentElement.classList.toggle('tp-background-page', pageShown);
   const layers = [...root.querySelectorAll<HTMLElement>(IMAGE_LAYERS)];
   if (root instanceof HTMLElement && root.matches(IMAGE_LAYERS)) layers.unshift(root);
   for (const layer of layers) {
-    layer.style.backgroundColor = layer.matches('.mini-split') && pageShown ? 'transparent' : paneColour();
+    layer.style.backgroundColor = paneColour();
     if (image) {
       // Layer: semi-transparent backgroundColor on top of image controls effective opacity
       const [r, g, b] = hexToRgb(current.backgroundColor);

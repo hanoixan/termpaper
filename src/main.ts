@@ -38,6 +38,9 @@ import { setLateFrames } from './late-frames';
 import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
 import { onTopBandPress, pageFrame, setFrame, systemFrame } from './frame';
 
+/** How long after a window resize whether it is minimised is asked (once the resizes have settled). */
+const MINIMIZED_ASK_MS = 100;
+
 /** How long after a window resize its maximized state is asked (once the resize has settled). */
 const MAXIMIZED_ASK_MS = 150;
 
@@ -188,23 +191,31 @@ async function main() {
     mica: !!platform.mica,
     opener: settingsButton ?? undefined,
     focusPaneOf: (el) => tabManager.forEachTerminal((terminal, leaf) => { if (leaf.container.contains(el)) terminal.focus(); }),
+    // Settings' Load again for a background page that could not be opened, or was left out for safety.
+    backgroundRetry: () => backgroundPage.apply(getSettings(), true),
   });
   document.body.appendChild(settingsPanel.element);
   settingsPanel.loadValues(getSettings());
 
   // The background webpage (Settings' Background type: Webpage): one frame behind every pane of the window.
   // A focus its page takes is turned back to the pane that has the window's focus.
+  // Why the page is not shown, in Settings under its address.
   const backgroundPage = new BackgroundPage(root, () => tabManager.forEachTerminal((terminal, leaf) => {
     if (leaf.container.classList.contains('split-view-leaf-focused') && leaf.container.offsetParent !== null) terminal.focus();
-  }), () => tabManager.forEachTerminal((terminal, leaf) => {
-    terminal.refresh(0, terminal.rows - 1);
-    const strip = leaf.miniSplit.terminal;
-    strip?.refresh(0, strip.rows - 1);
-  }));
-  // A window minimised or shown again changes its size (WebView2 keeps a minimised window's page visible).
+  }), (why) => settingsPanel.showBackgroundError(why));
+  // A window minimised or shown again changes its size (WebView2 keeps a minimised window's page visible):
+  // asked once a run of resizes has settled, not at each.
+  let askingMinimized: ReturnType<typeof setTimeout> | null = null;
   win.onResized(() => {
-    win.isMinimized().then((on) => backgroundPage.setMinimized(on)).catch(warnWith('window', 'isMinimized failed:'));
+    if (askingMinimized !== null) clearTimeout(askingMinimized);
+    askingMinimized = setTimeout(() => {
+      askingMinimized = null;
+      win.isMinimized().then((on) => backgroundPage.setMinimized(on)).catch(warnWith('window', 'isMinimized failed:'));
+    }, MINIMIZED_ASK_MS);
   }).catch(warnWith('window', 'Could not watch the window size:'));
+  // Windows: a frame's own process ended: the background page is made again (crash.rs).
+  getCurrentWebviewWindow().listen('termpaper://frame-gone', () => backgroundPage.remake())
+    .catch(warnWith('window', 'Could not hear of frames ending:'));
 
   // When settings change, update all terminal themes and toggle the transparent background
   let prevHadImage = transparentPanes();

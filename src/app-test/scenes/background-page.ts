@@ -137,13 +137,28 @@ export async function backgroundPage(ctx: Ctx): Promise<SceneResult> {
     const on = await c.step('the page with network access on', () => loaded('suite-on'));
     c.ok(on?.fetch === 'ok', `network access on: the page's fetch was ${on?.fetch}`);
     // Even so, the app's commands are out of its reach (it has no origin of its own: Origin null).
+    // WebView2 gives every frame the IPC script and its key: the page tries both its invoke and a request of
+    // its own to the IPC endpoint with that key (its policy lets it reach http: with network access on).
     const invoked = await inPage<string>(`(async () => {
       const t = window.__TAURI_INTERNALS__;
       if (!t) return 'no IPC script';
       try { await t.invoke('list_shells'); return 'invoked'; } catch (e) { return 'refused: ' + String(e).slice(0, 80); }
     })()`);
+    c.ok(invoked !== null && invoked !== 'no IPC script', `the page has no IPC script to try (the scene would prove nothing): ${invoked}`);
     c.ok(invoked !== 'invoked', `the page could call the app's commands: ${invoked}`);
     c.note(`the page's try at a command: ${invoked}`);
+    const raw = await inPage<string>(`(async () => {
+      const t = window.__TAURI_INTERNALS__ || {};
+      const key = t.invokeKey || window.__TAURI_INVOKE_KEY__ || '';
+      try {
+        const r = await fetch('http://ipc.localhost/list_shells', { method: 'POST', body: '{}', headers: {
+          'Content-Type': 'application/json', 'Tauri-Callback': '1', 'Tauri-Error': '2', 'Tauri-Invoke-Key': String(key) } });
+        const text = await r.text();
+        return r.ok ? 'answered: ' + text.slice(0, 80) : 'refused ' + r.status + ': ' + text.slice(0, 80);
+      } catch (e) { return 'refused: ' + String(e).slice(0, 80); }
+    })()`);
+    c.ok(!!raw && !raw.startsWith('answered'), `the page's own request to the IPC endpoint was answered: ${raw}`);
+    c.note(`its own request to the IPC endpoint: ${raw}`);
     await sleep(SETTLE.nothingHappens);
     const requests = await saw();
     c.ok(requests.includes('/ping-suite-on'), `network access on: the server saw ${JSON.stringify(requests)}`);

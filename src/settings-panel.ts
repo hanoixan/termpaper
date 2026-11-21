@@ -37,6 +37,8 @@ interface PanelPlatform {
   focusPaneOf?: (el: Element) => void;
   /** This window's updates (updates.ts): Settings' Updates shows them. None: no Updates section. */
   updates?: Updates;
+  /** Loads the background webpage again (one that could not be opened, or was left out for safety). */
+  backgroundRetry?: () => void;
 }
 
 /** How a slider shows its value, and what its setting is of it (`scale`: the setting times it is the slider's value). */
@@ -76,6 +78,8 @@ export class SettingsPanel {
   private bgImageRows: HTMLElement[] = [];
   private bgPageRows: HTMLElement[] = [];
   private bgPageUrl: HTMLInputElement | null = null;
+  /** Why the background webpage is not shown, under its address, with Load again; hidden while it is. */
+  private bgPageError: HTMLElement | null = null;
   private fontSelect: HTMLSelectElement | null = null;
   private fontPreview: HTMLElement | null = null;
   /** Default shell's list: the shells listed, and the setting's own path when it is not one of them. */
@@ -169,7 +173,8 @@ export class SettingsPanel {
     this.bgPageRows = [
       this.addPageUrl(body),
       this.addCheckbox(body, 'backgroundPageNetwork', 'Background has network access', false),
-      this.addHint(body, 'Off: only the page itself loads, from its folder or address; nothing else reaches the network.'),
+      this.addHint(body, 'Off: only the page itself loads, from its folder or address, and nothing else reaches the network. '
+        + 'On: it loads as a page does, but keeps no cookies or storage, and shows no frames from other sites.'),
     ];
     this.bgOpacityRow = this.addSlider(body, 'backgroundImageOpacity', 'Background opacity', 0, 100, 1, percent, 1, 12);
 
@@ -437,7 +442,23 @@ export class SettingsPanel {
     input.placeholder = 'A path, file:// or http(s):// address';
     input.addEventListener('change', () => this.onChanged('backgroundPageUrl', input.value.trim()));
     this.bgPageUrl = input;
-    row.append(lbl, input);
+    // A local page reads its own folder and the folders under it, never a hidden one.
+    const hint = document.createElement('div');
+    hint.className = 'settings-hint settings-hint-flush';
+    hint.textContent = 'A full path, ~/..., file:// or http(s)://. A local page can read the files of its own folder: give it a folder of its own.';
+    const error = document.createElement('div');
+    error.className = 'settings-file-row settings-page-error';
+    error.hidden = true;
+    const why = document.createElement('span');
+    why.className = 'settings-hint settings-hint-flush settings-error';
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'settings-button settings-browse';
+    again.textContent = 'Load again';
+    again.addEventListener('click', () => this.platform.backgroundRetry?.());
+    error.append(why, again);
+    this.bgPageError = error;
+    row.append(lbl, input, hint, error);
     parent.appendChild(row);
     return row;
   }
@@ -661,6 +682,15 @@ export class SettingsPanel {
     row.appendChild(lbl);
     row.appendChild(select);
     parent.appendChild(row);
+  }
+
+  /** Why the background webpage is not shown (null: it is, or none is asked for). */
+  showBackgroundError(why: string | null): void {
+    const row = this.bgPageError;
+    if (!row) return;
+    row.hidden = why === null;
+    const text = row.querySelector('span');
+    if (text) text.textContent = why ?? '';
   }
 
   private displayFilename(path: string): void {

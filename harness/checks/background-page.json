@@ -6,7 +6,7 @@
     {
       "id": "start",
       "title": "Two panes at their prompts, the check's server in the second",
-      "text": "The default shell starts from the launch window; the second pane runs Python's http.server on 127.0.0.1:48123, serving harness/checks/assets and printing each request it gets.",
+      "text": "The default shell starts from the launch window; the second pane runs the check's server (assets/trap_server.py): harness/checks/assets on 127.0.0.1:48123, printing each request it gets, and a trap on 127.0.0.1:48124 (TCP and UDP) that prints anything at all that reaches it.",
       "kind": "auto",
       "run": [
         {
@@ -87,7 +87,7 @@
           "method": "pane.run",
           "params": {
             "pane": 1,
-            "command": "py -m http.server 48123 --bind 127.0.0.1 --directory \"{{checks}}\\assets\""
+            "command": "py \"{{checks}}\\assets\\trap_server.py\" 48123"
           },
           "platforms": [
             "windows"
@@ -97,7 +97,7 @@
           "method": "pane.run",
           "params": {
             "pane": 1,
-            "command": "python3 -m http.server 48123 --bind 127.0.0.1 --directory \"{{checks}}/assets\""
+            "command": "python3 \"{{checks}}/assets/trap_server.py\" 48123"
           },
           "platforms": [
             "linux",
@@ -108,7 +108,7 @@
           "method": "pane.run",
           "params": {
             "pane": 1,
-            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) -m http.server 48123 --bind 127.0.0.1 --directory \"{{checks}}/assets\""
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/trap_server.py\" 48123"
           },
           "platforms": [
             "macos"
@@ -449,6 +449,134 @@
         }
       ],
       "verify": "The server printed no /ping-nav-off or /nav-nav-off."
+    },
+    {
+      "id": "vectors-off",
+      "title": "Network access off: no way out reaches the network",
+      "text": "assets/vectors.html tries every way a page has to reach the network, at the check's trap: fetch, XHR, WebSocket, EventSource, beacon, WebTransport, images, CSS (@import, url(), fonts), scripts and modules, preconnect, DNS prefetch, prefetch and preload links (in its markup and made by script), audio, object, a form, window.open, frames (an SVG of its folder with a script, one from the network, a srcdoc one), a worker of its folder and a blob worker, and WebRTC (a STUN server over UDP, TURN over TCP and UDP), from its own window and from a blank frame's. The trap hears nothing.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/vectors.html?tag=vectors-off&trap=48124"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/vectors.html?tag=vectors-off&trap=48124"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "vectors-off",
+            "serverPane": 1,
+            "timeoutMs": 20000,
+            "want": {
+              "frame": true,
+              "page.fetch": "done",
+              "trapped": [],
+              "offReached": false
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The trap printed no TRAP line."
+    },
+    {
+      "id": "vectors-on",
+      "title": "Network access on: the same page reaches the trap (the trap hears what it is sent)",
+      "text": "The same page with network access on: its requests reach the trap, which shows the trap hears them. What it heard is in the log, for the table of what network access off blocks.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": true
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/vectors.html?tag=vectors-on&trap=48124"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/vectors.html?tag=vectors-on&trap=48124"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "vectors-on",
+            "serverPane": 1,
+            "timeoutMs": 20000
+          },
+          "expect": "\"trapped\":\\[\"TRAP "
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        }
+      ],
+      "verify": "The trap printed TRAP lines."
     },
     {
       "id": "local-on",
