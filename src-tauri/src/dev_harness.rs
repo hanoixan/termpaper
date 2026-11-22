@@ -1318,7 +1318,12 @@ mod live {
         let side = |label: &str| -> Result<Side, RpcError> {
             let p = json!({ "window": label });
             let window = window_of(app, &p)?;
-            let page = ask_page(app, "background.screen", p.clone())?;
+            // Its terminals drawn again first: a snapshot then has them as the screen does.
+            let page = ask_page(
+                app,
+                "background.screen",
+                json!({ "window": label, "refresh": true }),
+            )?;
             if page["geometry"].is_null() {
                 return Err(RpcError::failed(format!(
                     "window {label} is not in screen space"

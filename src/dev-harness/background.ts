@@ -232,8 +232,19 @@ let lastScreen: { left: number; top: number; key: string } | null = null;
  * from the unrounded `geometry`, `pictureExact`, `view` and `area` here. With `changed`, it first waits (up to `timeoutMs`) for a geometry other
  * than the last reading's: the window's move heard.
  */
-export async function backgroundScreen(params: Record<string, unknown>) {
+export async function backgroundScreen(leaves: Leaves, params: Record<string, unknown>) {
   const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 5000;
+  // With `refresh`, every terminal drawn again first, for a snapshot: WebKitGTK's (perfbox's) had a
+  // terminal's drawing from before its background changed, opaque, which its screen did not (seen).
+  if (params.refresh === true) {
+    for (const leaf of leaves()) {
+      leaf.terminal.refresh(0, leaf.terminal.rows - 1);
+      const strip = leaf.miniSplit.terminal;
+      strip?.refresh(0, strip.rows - 1);
+    }
+    await twoFrames();
+    await new Promise((r) => setTimeout(r, 250));
+  }
   const keyOf = (g: ScreenGeometry | null) => (g ? JSON.stringify(g) : '');
   if (params.changed === true && lastScreen) {
     const before = lastScreen.key;

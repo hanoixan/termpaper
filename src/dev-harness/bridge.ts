@@ -1145,7 +1145,7 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'background.points':
       return backgroundPoints(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
     case 'background.screen':
-      return backgroundScreen(params);
+      return backgroundScreen(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
     case 'settings.get':
       return out.settings();
     case 'settings.set': {
