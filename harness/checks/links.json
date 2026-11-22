@@ -636,7 +636,7 @@
     {
       "id": "drag",
       "title": "A Ctrl+drag over a link selects, and opens nothing",
-      "text": "A Ctrl+drag (Cmd+drag on the Mac) that starts and ends on the same web link: no link is opened, nothing asks; off the Mac the drag leaves its rectangle selection (Escape ends it).",
+      "text": "A Ctrl+drag (Cmd+drag on the Mac) that starts and ends on the same web link: no link is opened, nothing asks; off the Mac the drag leaves its rectangle selection.",
       "kind": "auto",
       "run": [
         {
@@ -670,13 +670,6 @@
           "method": "app.links",
           "params": {},
           "expect": "\"opened\":\\[\\]"
-        },
-        {
-          "method": "pane.key",
-          "params": {
-            "key": "Escape",
-            "code": "Escape"
-          }
         }
       ]
     },
