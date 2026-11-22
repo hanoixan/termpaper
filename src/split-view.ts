@@ -43,7 +43,7 @@ import { INPUT_HOLD_MAX_MS } from './pane-resize';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 import { spawnSession } from './session';
 import type { PaneMeta } from './session';
-import { copySelection } from './clipboard';
+import { copySelection, pasteClipboard } from './clipboard';
 import { createPaneServices } from './pane-services';
 import { wireRectSelection, wireTitleHandlers, wireZoom } from './pane-wiring';
 import { wirePrimarySelection } from './primary-selection';
@@ -1372,9 +1372,7 @@ export class SplitViewTree {
         else leaf.miniSplit.copySelection();
       });
       menu.item('Paste', () => {
-        navigator.clipboard.readText().then((text) => {
-          if (text) leaf.terminal.paste(text);
-        }).catch(warnWith('clipboard', 'Could not paste:'));
+        pasteClipboard(leaf.terminal, (text) => leaf.input.notice(text)).catch(warnWith('clipboard', 'Could not paste:'));
       });
       menu.item('Select All', () => {
         leaf.terminal.selectAll();

@@ -35,6 +35,7 @@ import { hidePaneMenu, placeMenu } from '../src/pane-menu';
 import { applyPaneHeaderSettings, createPaneHeader, gearMetrics, releasePaneHeader } from '../src/pane-header';
 import { getSettings } from '../src/settings';
 import { PaneKeys } from '../src/keys/pane-keys';
+import { useClipboardForChecks } from '../src/clipboard';
 
 class FakeResizeObserver {
   observe(): void {}
@@ -334,8 +335,11 @@ describe('the pane menu', () => {
     shiftRight(leaf);
     expect(items()).toEqual(['Copy', 'Paste', 'Select All', 'New H Split', 'New V Split', 'Remove Pane', 'Mute Window Audio',
       'Pane Settings…', 'Save Tab as Template…', 'Save Window as Preset…']);
-    const clipboard = { readText: vi.fn(async () => 'pasted'), writeText: vi.fn(async () => {}) };
-    vi.stubGlobal('navigator', { ...navigator, clipboard });
+    // The clipboard is Termpaper's (clipboard.ts), never the engine's API: a stand-in for the system's here.
+    const clipboard = { read: vi.fn(async () => 'pasted'), write: vi.fn(async (_t: string) => {}) };
+    const webApi = { readText: vi.fn(), writeText: vi.fn() };
+    vi.stubGlobal('navigator', { ...navigator, clipboard: webApi });
+    useClipboardForChecks(clipboard);
     const paste = vi.spyOn(leaf.terminal, 'paste').mockImplementation(() => {});
     choose('Paste');
     expect(shown()).toBe(false);
@@ -348,7 +352,10 @@ describe('the pane menu', () => {
     const getSelection = vi.spyOn(leaf.terminal, 'getSelection').mockReturnValue('text');
     vi.spyOn(leaf.terminal, 'hasSelection').mockReturnValue(true);
     choose('Copy');
-    expect(clipboard.writeText).toHaveBeenCalledWith('text');
+    expect(clipboard.write).toHaveBeenCalledWith('text');
+    expect(webApi.readText).not.toHaveBeenCalled();
+    expect(webApi.writeText).not.toHaveBeenCalled();
+    useClipboardForChecks(null);
     getSelection.mockRestore();
     const split = vi.spyOn(tree, 'requestSplit').mockResolvedValue(null);
     shiftRight(leaf);

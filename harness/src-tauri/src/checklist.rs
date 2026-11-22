@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The methods Termpaper answers.
-pub const TERMPAPER_METHODS: [&str; 54] = [
+pub const TERMPAPER_METHODS: [&str; 57] = [
     "app.info",
     "app.which",
     "dialog.answer",
@@ -65,17 +65,25 @@ pub const TERMPAPER_METHODS: [&str; 54] = [
     "pane.colourState",
     "pane.record",
     "pane.cells",
+    "ui.askPermission",
+    "app.permissions",
+    "app.clipboardAccess",
 ];
 
 /// The harness's own: restart Termpaper (its profile kept), remember the windows' places and find them
-/// there again, wait, wait for a window's page, capture now.
-pub const HARNESS_METHODS: [&str; 6] = [
+/// there again, wait, wait for a window's page, capture now, and set, read or restore the system clipboard as
+/// a program apart from Termpaper (clipboard.rs).
+pub const HARNESS_METHODS: [&str; 10] = [
     "harness.restart",
     "harness.rememberWindows",
     "harness.windowsAsRemembered",
     "harness.wait",
     "harness.waitReady",
     "harness.shot",
+    "harness.clipboardSet",
+    "harness.clipboardGet",
+    "harness.clipboardRestore",
+    "harness.systemClipboard",
 ];
 
 /// The platforms a step may be kept to: an OS, or WSL (Linux under WSLg). "-wsl" in a list keeps it off WSL
@@ -93,6 +101,10 @@ pub struct CheckList {
     /// a low page-recycling threshold).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub env: std::collections::BTreeMap<String, String>,
+    /// The list sets and reads the system clipboard (harness.clipboard*, harness.systemClipboard): allowed
+    /// only with this, and only under --auto-only, where no one is at the desktop to be copying.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub system_clipboard: bool,
     pub steps: Vec<Step>,
 }
 

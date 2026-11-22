@@ -8,7 +8,7 @@
 import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { cellMetrics } from '../../cell-metrics';
-import { cdp, evalIn } from '../../harness/input';
+import { cdp, emulateFocus, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, examples, newTab, openWindow, SETTLE, sleep, split } from '../app';
 import { frameEvalAll } from '../frames';
@@ -144,6 +144,18 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     const heard = (await frameEvalAll<boolean[] | null>(null, 'window.__menus || null')).map((f) => f.value ?? []).flat();
     c.note(`right clicks the pages heard: ${heard.length}, every one prevented ${heard.every(Boolean)}`);
     c.ok(heard.length > 0 && heard.every(Boolean), `a page left the engine's menu on (${JSON.stringify(heard)})`);
+    // A program's page asks the engine for permissions (notifications, the location, a clipboard read): each is
+    // answered at once, and none granted, so no prompt waits on the user (engine.rs; a sandboxed frame's opaque
+    // origin is refused by the engine itself, or by the app).
+    const ASK_IN_FRAME = "(window.__perm = [], Notification.requestPermission().then((r) => window.__perm.push('notifications ' + r), () => window.__perm.push('notifications refused')), "
+      + "navigator.geolocation.getCurrentPosition(() => window.__perm.push('geolocation granted'), (e) => window.__perm.push('geolocation ' + e.code), { timeout: 3000 }), "
+      + "navigator.clipboard.readText().then(() => window.__perm.push('clipboard read'), () => window.__perm.push('clipboard refused')), true)";
+    await frameEvalAll(null, ASK_IN_FRAME);
+    await sleep(2000);
+    const pageAnswers = (await frameEvalAll<string[] | null>(null, 'window.__perm || null')).map((f) => f.value).filter((v): v is string[] => !!v);
+    c.note(`permissions the pages asked for: ${JSON.stringify(pageAnswers)}`);
+    c.ok(pageAnswers.length > 0 && pageAnswers.every((a) => a.length === 3 && a.every((r) => !/granted| read$/.test(r))),
+      `a page's permission request waited or was granted: ${JSON.stringify(pageAnswers)}`);
     for (const p of [0, 1]) { await w.focus(p); await w.input.key('Ctrl+C'); }
   } finally {
     window.removeEventListener('contextmenu', record, true);
@@ -200,6 +212,20 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   await sleep(SETTLE.nothingHappens);
   c.ok((await evalIn<number>('main', 'window.__loadMark')) === mark, 'a key reloaded the window');
   c.ok(Math.abs((await zoom()) - zoom0) < 1e-6, `the window zoomed (${zoom0} → ${await zoom()})`);
+  // A document's clipboard read through the engine's API, in a focused page (what the pane menu's Paste once
+  // did): the engine asks for a clipboard-read permission, which the app refuses (engine.rs), so no prompt
+  // shows. The menus read the clipboard through Termpaper itself (clipboard.ts). The OS clipboard is not read.
+  await emulateFocus(null);
+  const read = await Promise.race([
+    // eslint-disable-next-line no-restricted-syntax -- the engine's own read, to see it refused
+    navigator.clipboard.readText().then(() => 'read', (e: unknown) => `refused (${String(e)})`),
+    sleep(5000).then(() => 'no answer in 5 s (a prompt waiting?)'),
+  ]);
+  const engine = await invoke<{ refusedPermissions?: { kind: string; window: string }[] }>('selftest_engine', { label: null });
+  const refused = engine.refusedPermissions ?? [];
+  c.ok(read.startsWith('refused'), `the engine's clipboard read: ${read}`);
+  c.ok(refused.some((r) => r.kind === 'clipboard-read'), `the engine asked no clipboard-read permission: ${JSON.stringify(refused)}`);
+  c.note(`the engine's clipboard read: ${read}; permissions refused: ${JSON.stringify(refused)}`);
   await w.focus(0);
   await w.input.key('Ctrl+C');
   return c.result();

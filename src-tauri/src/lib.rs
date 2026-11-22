@@ -47,6 +47,7 @@ pub mod capture;
 mod channel_post;
 pub mod chrome;
 mod cli;
+mod clipboard;
 mod config;
 #[cfg(any(windows, test))]
 mod conpty_hello;
@@ -1494,6 +1495,9 @@ fn app_commands() -> (
         window_platform,
         primary_selection_read,
         primary_selection_write,
+        clipboard::clipboard_read_text,
+        clipboard::clipboard_write_text,
+        clipboard::native_paste,
         window_is_maximized,
         window_set_maximized,
         window_corners_square,
@@ -1821,6 +1825,8 @@ pub fn run() {
     let builder = builder.on_web_content_process_terminate(crash::terminated);
     let app = builder
         .channel_interceptor(channel_post::intercept)
+        // No engine prompt: every permission a document asks for is refused (engine.rs).
+        .on_permission_request(engine::on_permission_request)
         .plugin(engine::guard())
         .plugin(frame::plugin())
         .manage(SessionManager::new())
