@@ -1361,6 +1361,13 @@ mod live {
                 "readings": in_drag.len(),
                 "trailPx": (!in_drag.is_empty()).then(|| round(in_drag.iter().sum::<f64>() / in_drag.len() as f64)),
                 "aheadPx": in_drag.iter().copied().reduce(f64::min).map(round),
+                // The readings' 10th percentile: how far ahead, but for the read noise's outliers (a
+                // reading as the screen still shows the window's last place).
+                "ahead10Px": {
+                    let mut v = in_drag.clone();
+                    v.sort_by(|a, b| a.total_cmp(b));
+                    v.get(v.len() / 10).copied().map(round)
+                },
                 "behindPx": in_drag.iter().copied().reduce(f64::max).map(round),
                 "jumpAheadPx": after(jumped_at),
                 "snapAheadPx": after(snapped_at),

@@ -294,6 +294,8 @@ let frameAsked: number | null = null;
 let gain = 0;
 /** The predicted lead last drawn, in the desktop's units: what is eased out once prediction stops. */
 let lead = { dx: 0, dy: 0 };
+/** This drag has been predicted already: its first prediction is shown whole, later ones eased in. */
+let predictedThisDrag = false;
 /** The latest drag signal's number (screen_space.rs `drag`): an older one, arriving late, is dropped. */
 let dragSeq = -1;
 let poll: ReturnType<typeof setInterval> | null = null;
@@ -380,7 +382,9 @@ function frame(): void {
   // is predicted, the lead now; when not, the last lead, fading.
   const predicted = !!(ahead && g && ahead !== g);
   if (predicted) lead = { dx: ahead!.x - g!.x, dy: ahead!.y - g!.y };
-  gain = predicted ? Math.min(1, gain + EASE_STEP) : Math.max(0, gain - EASE_STEP);
+  // A drag's first prediction whole (it starts from rest, nothing to ease from); mid-drag, eased.
+  gain = predicted ? (predictedThisDrag ? Math.min(1, gain + EASE_STEP) : 1) : Math.max(0, gain - EASE_STEP);
+  if (predicted) predictedThisDrag = true;
   if (gain <= 0) lead = { dx: 0, dy: 0 };
   const next = g && gain > 0 ? { ...g, x: g.x + lead.dx * gain, y: g.y + lead.dy * gain } : g;
   const moved = !same(next, shown);
@@ -415,6 +419,7 @@ function drag(moving: boolean, seq: number | null = null): void {
     dragSeq = seq;
   }
   dragging = moving;
+  if (moving) predictedThisDrag = false;
   // Its end: exact at once (a snap or a jump at the drop is never shown carried on by a fading lead).
   if (!moving) {
     gain = 0;
@@ -509,6 +514,7 @@ export const screenSpaceForTests = {
     lastFrameAt = 0;
     gain = 0;
     lead = { dx: 0, dy: 0 };
+    predictedThisDrag = false;
     dragSeq = -1;
     unlisten = [];
     failure = null;

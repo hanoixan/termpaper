@@ -254,19 +254,24 @@ describe('a dragged window', () => {
       for (const g of drag(3, 8, 16, 1100).map((g) => ({ ...g, x: g.x + 100 }))) screenSpaceForTests.take(g);
       expect(heardGeometry()!.x).toBe(216);
       expect(screenGeometry()!.x).toBeGreaterThan(216);
-      // Eased in: a third of the lead, then all of it.
-      const third = screenGeometry()!.x;
-      screenSpaceForTests.frame();
-      screenSpaceForTests.frame();
+      // The drag's first prediction whole: no frame of lag at its start.
       const full = screenGeometry()!.x;
-      expect(full - 216).toBeCloseTo((third - 216) * 3, 1);
-      // Measured without prediction: eased out to exact.
+      screenSpaceForTests.frame();
+      expect(screenGeometry()!.x).toBeCloseTo(full, 5);
+      // Off mid-drag: eased out to exact over three frames.
       setScreenSpacePrediction(false);
-      for (let i = 0; i < 3; i++) screenSpaceForTests.frame();
-      expect(screenGeometry()!.x).toBe(216);
-      setScreenSpacePrediction(true);
-      for (let i = 0; i < 3; i++) screenSpaceForTests.frame();
+      screenSpaceForTests.frame();
       expect(screenGeometry()!.x).toBeGreaterThan(216);
+      screenSpaceForTests.frame();
+      screenSpaceForTests.frame();
+      expect(screenGeometry()!.x).toBe(216);
+      // Back on mid-drag: eased in, a third of the lead first.
+      setScreenSpacePrediction(true);
+      screenSpaceForTests.frame();
+      expect(screenGeometry()!.x - 216).toBeCloseTo((full - 216) / 3, 1);
+      screenSpaceForTests.frame();
+      screenSpaceForTests.frame();
+      expect(screenGeometry()!.x).toBeCloseTo(full, 5);
       // The drag ends: exact at once.
       screenSpaceForTests.drag(false);
       screenSpaceForTests.frame();
