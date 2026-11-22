@@ -1,6 +1,6 @@
 import { Terminal } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
-import { applyPaneBackgrounds, getSettings, shownBackgroundColor, terminalColorTransform, updateSetting } from './settings';
+import { applyPaneBackgrounds, getSettings, paneColour, terminalColorTransform, updateSetting } from './settings';
 import { holdDragCursor } from './drag-cursor';
 import { log } from './log';
 import { timed, traceTerminal } from './frame-trace';
@@ -290,7 +290,8 @@ export class MiniSplit {
       own.fontSize = main.fontSize;
       own.theme = main.theme;
       this.term.setColorTransform(terminalColorTransform());
-      if (this.box) this.box.style.backgroundColor = shownBackgroundColor();
+      // The pane's colour as shown (Color override applied), or clear over the background webpage.
+      if (this.box) this.box.style.backgroundColor = paneColour();
     }
     const setting = off ? 0 : getSettings().miniSplitRows;
     let rows = miniSplitRowsFor(setting, this.main.rows);
@@ -401,7 +402,7 @@ export class MiniSplit {
 
     const box = document.createElement('div');
     box.className = 'mini-split';
-    box.style.backgroundColor = shownBackgroundColor();
+    box.style.backgroundColor = paneColour();
     const inner = document.createElement('div');
     inner.className = 'mini-split-inner';
     box.appendChild(inner);
