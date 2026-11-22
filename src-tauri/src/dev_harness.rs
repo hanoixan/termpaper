@@ -177,10 +177,11 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 45] = [
+    const PAGE_METHODS: [&str; 46] = [
         "background.state",
         "background.points",
         "background.screen",
+        "background.trace",
         "ui.state",
         "ui.query",
         "ui.waitFor",
@@ -496,6 +497,7 @@ mod live {
                 "app.which" => which(&params),
                 "background.render" => background_render(app, params),
                 "background.truth" => background_truth(app, params),
+                "background.drag" => background_drag(app, params),
                 "background.match" => background_match(app, params),
                 "dialog.answer" => dialog_answer(app, &params),
                 "log.read" => log_read(&params),
@@ -1177,6 +1179,60 @@ mod live {
             }
             std::thread::sleep(Duration::from_millis(300));
         }
+    }
+
+    /// How far a window's screen space picture trails it while it moves (src/dev-harness/background.ts
+    /// `background.trace`): the page traces its frames (`predict`: a moving window's place predicted or
+    /// not), the window is moved by `dx`, `dy` logical px in `steps` steps `intervalMs` apart (never
+    /// activated; on KDE's Wayland not at all: the compositor moves windows), each step's place read as
+    /// screen space has it, with when; then the page reads its frames against them.
+    fn background_drag(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
+        let window = window_of(app, &params)?;
+        let steps = params["steps"].as_u64().unwrap_or(30).clamp(2, 200);
+        let interval =
+            Duration::from_millis(params["intervalMs"].as_u64().unwrap_or(16).clamp(4, 200));
+        let (dx, dy) = (
+            params["dx"].as_f64().unwrap_or(10.0),
+            params["dy"].as_f64().unwrap_or(0.0),
+        );
+        let label = window.label().to_string();
+        ask_page(
+            app,
+            "background.trace",
+            json!({ "window": label, "action": "start", "predict": params["predict"].as_bool().unwrap_or(true) }),
+        )?;
+        std::thread::sleep(Duration::from_millis(200));
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let start = window
+            .outer_position()
+            .map_err(|e| RpcError::failed(e.to_string()))?
+            .to_logical::<f64>(scale);
+        let mut timeline = Vec::new();
+        let began = Instant::now();
+        for i in 1..=steps {
+            let at = began + interval * i as u32;
+            if let Some(wait) = at.checked_duration_since(Instant::now()) {
+                std::thread::sleep(wait);
+            }
+            window
+                .set_position(tauri::LogicalPosition::new(
+                    start.x + dx * i as f64,
+                    start.y + dy * i as f64,
+                ))
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            if let Some(g) = crate::screen_space::window_geometry(&window) {
+                let t = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+                timeline.push(json!({ "t": t, "x": g.x, "y": g.y }));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        ask_page(
+            app,
+            "background.trace",
+            json!({ "window": label, "action": "stop", "timeline": timeline }),
+        )
     }
 
     /// Where `window`'s page's top left is on the desktop, as the system has it, apart from tao and from

@@ -14,7 +14,8 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 }));
 
 import {
-  cover, desktopInWindow, GEOMETRY_EVENT, imagePlacement, onScreenGeometry, onScreenSpaceFailure, pagePlacement, screenGeometry,
+  cover, desktopInWindow, GEOMETRY_EVENT, heardGeometry, imagePlacement, onScreenGeometry, onScreenSpaceFailure, pagePlacement, predict, screenGeometry,
+  setScreenSpacePrediction,
   screenSpaceForTests, setScreenSpaceWanted, startScreenSpace, type ScreenGeometry,
 } from '../src/screen-space';
 import { backgroundRect } from '../src/background-page';
@@ -166,6 +167,52 @@ describe('the image in screen space', () => {
     updateSetting('backgroundImagePath', '');
     applyPaneBackgrounds();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('a moving window', () => {
+  const desktop = { x: 0, y: 0, width: 3840, height: 2160 };
+  const at = (x: number, y: number, t: number, k = 1) => ({ ...geometry(desktop, x, y, k, 1), at: t });
+
+  it('is drawn where it will be a frame on, at its speed', () => {
+    // 8 px each 16 ms to the right, 2 px down: 16 ms on, another step.
+    expect(predict(at(100, 50, 1000), at(108, 52, 1016))).toMatchObject({ x: 116, y: 54 });
+    // Slower, 4 px in 16 ms: 4 px on.
+    expect(predict(at(100, 50, 1000), at(104, 50, 1016)).x).toBe(108);
+  });
+
+  it('is never carried past its last step, and not at all when it is not moving', () => {
+    // Two places 4 ms apart, 8 px: a lead of 16 ms would be 32 px; held to the step.
+    expect(predict(at(100, 50, 1000), at(108, 50, 1004)).x).toBe(116);
+    // Seen 200 ms apart: a move of its own, not a drag's step.
+    const g = at(300, 50, 1200);
+    expect(predict(at(100, 50, 1000), g)).toBe(g);
+    // No times, another scale, or nothing before: as it is.
+    const plain = geometry(desktop, 108, 50);
+    expect(predict(geometry(desktop, 100, 50), plain)).toBe(plain);
+    expect(predict(at(100, 50, 1000, 1.5), at(108, 50, 1016))).toMatchObject({ x: 108 });
+    expect(predict(null, g)).toBe(g);
+  });
+
+  it('is followed predicted while it moves, then exactly once it stops', async () => {
+    vi.useFakeTimers();
+    try {
+      screenSpaceForTests.setWanted(true);
+      screenSpaceForTests.take(at(100, 50, 1000));
+      screenSpaceForTests.take(at(108, 50, 1016));
+      expect(screenGeometry()!.x).toBe(116);
+      expect(heardGeometry()!.x).toBe(108);
+      vi.advanceTimersByTime(100);
+      expect(screenGeometry()!.x).toBe(108);
+      // Not predicted while the dev harness measures without.
+      setScreenSpacePrediction(false);
+      screenSpaceForTests.take(at(116, 50, 1032 + 100));
+      screenSpaceForTests.take(at(124, 50, 1048 + 100));
+      expect(screenGeometry()!.x).toBe(124);
+      setScreenSpacePrediction(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

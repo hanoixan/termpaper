@@ -13,6 +13,12 @@
  *
  * Placement is here (`desktopInWindow`, `cover`, `pagePlacement`); the image's layers (settings.ts) and
  * the webpage's frame (background-page.ts) follow `screenGeometry`, and each change (`onScreenGeometry`).
+ *
+ * A moving window: the system shows it at its new place at once, with the page's last frame, while the
+ * page hears of the move and draws its picture there a frame or more later; so the picture would trail the
+ * window by that (the owner saw a frame of lag in a drag). While the window moves (places heard less than
+ * MOVING_MS apart), the picture is drawn where the window will be when the page's frame shows: its place
+ * carried on at its speed for LEAD_MS (`predict`); once it stops, at its place exactly (SETTLE_MS on).
  */
 import { invoke } from './invoke';
 import { log } from './log';
@@ -34,6 +40,34 @@ const FAILED_EVENT = 'termpaper://screen-space-failed';
  */
 const PAGE_MAX_SIDE = 8192;
 const PAGE_MAX_AREA = 4096 * 4096;
+
+/** Places heard closer than this are a moving window's (a drag's steps). */
+const MOVING_MS = 100;
+/**
+ * How far ahead a moving window's place is carried: about how late the page's frame shows after the move
+ * (src/dev-harness/background.ts `background.trace` measures it).
+ */
+const LEAD_MS = 16;
+/** How long after the last place heard the picture goes to it exactly. */
+const SETTLE_MS = 80;
+
+/**
+ * Where a window moving from `prev` to `g` will be `lead` ms after `g`: carried on at its speed, by no more
+ * than its last step (a drag that stops is not overshot by more than that). `g` itself where they are not a
+ * move's two places (another desktop or scale, no times, too far apart in time).
+ * @internal Exported for its tests.
+ */
+export function predict(prev: ScreenGeometry | null, g: ScreenGeometry, lead = LEAD_MS): ScreenGeometry {
+  if (!prev || !prev.at || !g.at || prev.unitsPerCss !== g.unitsPerCss || prev.desktop.x !== g.desktop.x
+    || prev.desktop.y !== g.desktop.y || prev.desktop.width !== g.desktop.width || prev.desktop.height !== g.desktop.height) return g;
+  const dt = g.at - prev.at;
+  if (!(dt > 0 && dt < MOVING_MS)) return g;
+  const ahead = (step: number) => {
+    const by = (step / dt) * lead;
+    return Math.abs(by) > Math.abs(step) ? step : by;
+  };
+  return { ...g, x: g.x + ahead(g.x - prev.x), y: g.y + ahead(g.y - prev.y) };
+}
 
 /** How often the geometry is asked while the window watches and shows, for a change of monitors. */
 const POLL_MS = 2000;
@@ -57,6 +91,8 @@ export interface ScreenGeometry {
   unitsPerCss: number;
   /** The desktop's units in one of a background webpage's CSS px: alike in every window. */
   pageUnitsPerCss: number;
+  /** When the window was seen there, ms since 1970 (screen_space.rs `send`); 0 where unknown. */
+  at?: number;
 }
 
 /** A rectangle in the window's CSS px, from its page's top left. */
@@ -169,7 +205,13 @@ let wanted = false;
 let started = false;
 /** The window watches (`screen_space_watch` asked on). */
 let watching = false;
+/** The window's place as last heard, exactly. */
 let geometry: ScreenGeometry | null = null;
+/** What the picture follows: `geometry`, or while the window moves, where it will be (`predict`). */
+let shown: ScreenGeometry | null = null;
+/** Whether a moving window's place is predicted (the dev harness turns it off to measure without). */
+let predicting = true;
+let settle: ReturnType<typeof setTimeout> | null = null;
 let poll: ReturnType<typeof setInterval> | null = null;
 let unlisten: (() => void)[] = [];
 const listeners = new Set<() => void>();
@@ -199,7 +241,17 @@ export function screenSpaceOff(): string | null {
  * had here, or the window's place not known yet).
  */
 export function screenGeometry(): ScreenGeometry | null {
+  return wanted && !off ? shown : null;
+}
+
+/** The window's place as last heard, exactly (not predicted): for the dev harness's measures. */
+export function heardGeometry(): ScreenGeometry | null {
   return wanted && !off ? geometry : null;
+}
+
+/** A moving window's place predicted (`on`) or not: the dev harness measures both. */
+export function setScreenSpacePrediction(on: boolean): void {
+  predicting = on;
 }
 
 /** Calls `listener` at each change of `screenGeometry`; a stop function. */
@@ -222,7 +274,18 @@ function changed(): void {
 function take(g: unknown): void {
   // None: minimised, or not to be had; what was shown stays.
   if (!isGeometry(g) || same(g, geometry)) return;
+  const prev = geometry;
   geometry = g;
+  shown = predicting ? predict(prev, g) : g;
+  // Once the window stops, its picture goes where it is exactly.
+  if (settle !== null) clearTimeout(settle);
+  settle = shown === g ? null : setTimeout(() => {
+    settle = null;
+    if (shown !== geometry) {
+      shown = geometry;
+      if (screenGeometry()) changed();
+    }
+  }, SETTLE_MS);
   // Heard: watched after all.
   setFailure(null);
   if (screenGeometry()) changed();
@@ -258,6 +321,7 @@ function follow(): void {
     poll = null;
     // What it was is stale once the window may have moved: screen space shown again waits for a new one.
     geometry = null;
+    shown = null;
     setFailure(null);
   }
 }
@@ -297,6 +361,8 @@ export const screenSpaceForTests = {
     started = false;
     watching = false;
     geometry = null;
+    shown = null;
+    predicting = true;
     unlisten = [];
     failure = null;
     if (poll !== null) clearInterval(poll);

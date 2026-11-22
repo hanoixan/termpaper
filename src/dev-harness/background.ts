@@ -9,7 +9,7 @@
 import type { ViewLeaf } from '../split-view';
 import { BACKGROUND_FRAME_ID } from '../background-page';
 import { bufferText, until } from '../harness/wait';
-import { desktopInWindow, screenGeometry, screenSpaceOff, type ScreenGeometry } from '../screen-space';
+import { desktopInWindow, heardGeometry, screenGeometry, screenSpaceOff, setScreenSpacePrediction, type ScreenGeometry } from '../screen-space';
 import { BACKGROUND_BOX_ID } from '../background-page';
 
 /** What the check's page says of itself. */
@@ -310,4 +310,79 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
     consistent,
     movedBy,
   };
+}
+
+
+/** One frame the page drew while traced: when (ms since 1970), and the place its picture followed. */
+interface TracedFrame {
+  t: number;
+  x: number;
+  y: number;
+  unitsPerCss: number;
+  heardAt: number;
+}
+
+let tracing: { frames: TracedFrame[]; raf: number } | null = null;
+
+const median = (v: number[]) => {
+  if (!v.length) return null;
+  const s = [...v].sort((a, b) => a - b);
+  return Math.round(s[Math.floor(s.length / 2)]! * 10) / 10;
+};
+
+/**
+ * How far the screen space picture trails a moving window (dev_harness.rs `background.drag`): `start`
+ * records each frame the page draws (when, and the place its picture followed), with a moving window's
+ * place predicted or not (`predict`); `stop` reads them against the window's real places (`timeline`:
+ * when it was put where, in the desktop's units, from the Rust side). Each frame shows about a frame
+ * after it is drawn, so it is held against where the window was then: `lagPx`, the picture's distance
+ * behind the window in CSS px (median, of the frames while it moved; negative: ahead), and `latencyMs`,
+ * how long after the window was seen at a place the page drew with it.
+ */
+export function backgroundTrace(params: Record<string, unknown>) {
+  if (params.action === 'start') {
+    if (tracing) cancelAnimationFrame(tracing.raf);
+    setScreenSpacePrediction(params.predict !== false);
+    const frames: TracedFrame[] = [];
+    const tick = () => {
+      const g = screenGeometry();
+      const heard = heardGeometry();
+      if (g && heard) {
+        frames.push({ t: performance.timeOrigin + performance.now(), x: g.x, y: g.y, unitsPerCss: g.unitsPerCss || 1, heardAt: heard.at ?? 0 });
+      }
+      if (tracing) tracing.raf = requestAnimationFrame(tick);
+    };
+    tracing = { frames, raf: requestAnimationFrame(tick) };
+    return { tracing: true, predict: params.predict !== false };
+  }
+  const frames = tracing?.frames ?? [];
+  if (tracing) cancelAnimationFrame(tracing.raf);
+  tracing = null;
+  setScreenSpacePrediction(true);
+  const timeline = (Array.isArray(params.timeline) ? params.timeline : []) as { t: number; x: number; y: number }[];
+  if (!timeline.length || frames.length < 2) return { frames: frames.length, moving: 0, lagPx: null, latencyMs: null };
+  const intervals = frames.slice(1).map((f, i) => f.t - frames[i]!.t).filter((d) => d > 0 && d < 100);
+  const frameMs = median(intervals) ?? 16.7;
+  const at = (t: number) => {
+    let place = null as { x: number; y: number } | null;
+    for (const step of timeline) if (step.t <= t) place = step;
+    return place;
+  };
+  const start = timeline[0]!.t;
+  const end = timeline[timeline.length - 1]!.t;
+  const lags: number[] = [];
+  const latencies: number[] = [];
+  for (const f of frames) {
+    if (f.t < start || f.t > end) continue;
+    // Shown a frame after it is drawn: against where the window is then.
+    const real = at(f.t + frameMs);
+    if (!real) continue;
+    const dx = (real.x - f.x) / f.unitsPerCss;
+    const dy = (real.y - f.y) / f.unitsPerCss;
+    // Along the move's direction (signed: negative is ahead of the window).
+    const dir = Math.sign((timeline[timeline.length - 1]!.x - timeline[0]!.x) || 1);
+    lags.push(dir * dx + 0 * dy);
+    if (f.heardAt) latencies.push(f.t - f.heardAt);
+  }
+  return { frames: frames.length, frameMs, moving: lags.length, lagPx: median(lags), latencyMs: median(latencies) };
 }

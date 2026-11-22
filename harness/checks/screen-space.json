@@ -51,6 +51,18 @@
       "shots": {"windows": "main"}
     },
     {
+      "id": "drag-lag",
+      "title": "Dragged, the picture keeps up with the window",
+      "text": "The window is moved 8 px a step, a step every 16 ms, 40 steps, as a drag moves it (never activated), and each frame the page draws is read against where the window was when it showed (background.drag: `lagPx`, how far the picture trails the window, CSS px; `latencyMs`, how long after the window got somewhere the page drew it). First without predicting a moving window's place, then with it (the default); without, it trails by about a frame's move (4 px or more at this speed: the system shows the moved window at once, with the page's last frame); with, by under 4 px either way.",
+      "kind": "auto",
+      "platforms": ["windows", "wsl", "macos"],
+      "run": [
+        {"method": "background.drag", "params": {"predict": false, "dx": 8, "steps": 40, "intervalMs": 16}, "expect": "\"lagPx\":([4-9]|1\\d)(\\.\\d)?,\"latencyMs\":[\\d.]+,\"moving\":([1-9]\\d+)"},
+        {"method": "background.drag", "params": {"predict": true, "dx": -8, "steps": 40, "intervalMs": 16}, "expect": "\"lagPx\":-?[0-3](\\.\\d)?,\"latencyMs\":[\\d.]+,\"moving\":([1-9]\\d+)"}
+      ],
+      "verify": "Without prediction the picture trails by about one step (8 px); with it, by about none."
+    },
+    {
       "id": "page-screen",
       "title": "A webpage in screen space: laid out at the desktop's size, offset, clipped to the panes",
       "text": "The background is assets/screen_page.html (local, network access off): its frame is laid out at the desktop's size at the desktop's place, clipped to the panes; the window moved, it moves the other way.",

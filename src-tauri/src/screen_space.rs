@@ -25,6 +25,14 @@
 //! macOS tells an app its window moved only once the drag ends (`windowDidMove`), the window server having
 //! moved it meanwhile; so from the drag's start (`NSWindowWillMoveNotification`) until the mouse button is
 //! up, the window's place is read from the window server at each frame (`mac`).
+//!
+//! A moved window shows at its new place at once, composed by the system with the page's last frame; the
+//! page hears of the move and draws its picture there in a later frame (about 10 ms after the move on
+//! Windows, then a frame to show: the screen-space check's drag-lag step). That frame cannot be won back
+//! by hearing sooner: on Windows WM_WINDOWPOSCHANGING comes microseconds before WM_WINDOWPOSCHANGED in
+//! the same move, and the page's frame still shows a composition after the window's. So each geometry
+//! carries when it was seen (`at`), and the page draws a moving window's picture where the window will
+//! be when its frame shows (src/screen-space.ts `predict`).
 
 use serde::Serialize;
 use std::collections::HashSet;
@@ -94,6 +102,16 @@ pub struct Geometry {
     /// is laid out alike in each and shows one picture across monitors of different DPIs (Windows: the
     /// primary monitor's scale; elsewhere 1, as a CSS px is a logical one everywhere).
     pub page_units_per_css: f64,
+    /// When the window was seen at this place, in ms since 1970 (`send`): the page predicts a moving
+    /// window's place from two of them (src/screen-space.ts), and measures how late it draws.
+    pub at: f64,
+}
+
+/// Now, in ms since 1970.
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }
 
 /// `monitor` in the desktop's units.
@@ -171,6 +189,7 @@ pub fn geometry(
         y,
         units_per_css,
         page_units_per_css,
+        at: 0.0,
     })
 }
 
@@ -278,8 +297,9 @@ pub fn tell(window: &tauri::WebviewWindow) {
 }
 
 /// Tells `window` geometry `g`.
-fn send(window: &tauri::WebviewWindow, g: Geometry) {
+fn send(window: &tauri::WebviewWindow, mut g: Geometry) {
     use tauri::Emitter;
+    g.at = now_ms();
     let _ = window.emit_to(
         tauri::EventTarget::webview_window(window.label()),
         GEOMETRY_EVENT,
@@ -339,7 +359,10 @@ pub fn forget(label: &str) {
 /// On the main thread (not async), where GTK and AppKit are.
 #[tauri::command]
 pub fn screen_geometry(window: tauri::WebviewWindow) -> Option<Geometry> {
-    window_geometry(&window)
+    window_geometry(&window).map(|mut g| {
+        g.at = now_ms();
+        g
+    })
 }
 
 /// The window is told its geometry at each move, size and scale change (`on`), or no more. On KDE's
