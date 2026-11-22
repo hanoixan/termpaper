@@ -1303,9 +1303,10 @@ mod live {
 
     /// Whether windows `a` and `b` show one picture where they overlap: points on the desktop over both
     /// windows' panes (clear of each pane's top, where its bar and prompt are), read from each window's
-    /// own snapshot at the place the system has each window (`os_inner`). A point matches when the
-    /// other window has its colour within 40 a channel at it or a device pixel beside it; `matched`
-    /// when every point does.
+    /// own snapshot at the place the system has each window (`os_inner`), along runs a pixel apart. A
+    /// point matches when the other window has its colour within 40 a channel at it or a device pixel
+    /// beside it; `matched` when every point does, and the same runs read 4 px apart do not
+    /// (`discriminates`: the picture has the detail to show a misalignment).
     fn background_match(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
         struct Side {
             os: (f64, f64),
@@ -1387,31 +1388,15 @@ mod live {
             Some([rgba[at], rgba[at + 1], rgba[at + 2]])
         };
         let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
-        let mut seen = Vec::new();
-        let mut matched = true;
-        for fy in [0.25, 0.5, 0.75] {
-            for fx in [0.2, 0.4, 0.6, 0.8] {
-                let (x, y) = (
-                    both.0 + (both.2 - both.0) * fx,
-                    both.1 + (both.3 - both.1) * fy,
-                );
-                let Some(ca) = colour(&a, pixel(&a, x, y)) else {
-                    continue;
-                };
-                let (bx, by) = pixel(&b, x, y);
-                let mut best: Option<([u8; 3], i32)> = None;
-                for (ddx, ddy) in [
-                    (0, 0),
-                    (-1, 0),
-                    (1, 0),
-                    (0, -1),
-                    (0, 1),
-                    (-1, -1),
-                    (1, 1),
-                    (-1, 1),
-                    (1, -1),
-                ] {
-                    if let Some(cb) = colour(&b, (bx + ddx, by + ddy)) {
+        // The colour of b nearest a's at desktop point (x, y), b read `shift` device px off (along the
+        // run), within a device pixel each way: (a's, b's, the largest channel difference).
+        let compare = |x: f64, y: f64, shift: (i64, i64)| -> Option<([u8; 3], [u8; 3], i32)> {
+            let ca = colour(&a, pixel(&a, x, y))?;
+            let (bx, by) = pixel(&b, x, y);
+            let mut best: Option<([u8; 3], i32)> = None;
+            for ddx in -1..=1 {
+                for ddy in -1..=1 {
+                    if let Some(cb) = colour(&b, (bx + shift.0 + ddx, by + shift.1 + ddy)) {
                         let diff = (0..3)
                             .map(|i| (ca[i] as i32 - cb[i] as i32).abs())
                             .max()
@@ -1421,16 +1406,56 @@ mod live {
                         }
                     }
                 }
-                let Some((cb, diff)) = best else { continue };
-                let close = diff <= 40;
-                matched &= close;
-                seen.push(json!({ "x": x.round(), "y": y.round(), "a": hex(ca), "b": hex(cb), "diff": diff, "close": close }));
+            }
+            best.map(|(cb, d)| (ca, cb, d))
+        };
+        // Runs a desktop unit apart across the whole overlap, three across and three down, so each
+        // crosses the picture's lines (the grid's, the diagonals): a window off by 2 px or more shows
+        // there. The same runs read with b shifted 4 px along them must not all match (`discriminates`):
+        // the picture has the detail to tell, else the check proves nothing.
+        let mut runs: Vec<(f64, f64, (i64, i64))> = Vec::new();
+        for f in [0.25, 0.5, 0.75] {
+            let y = both.1 + (both.3 - both.1) * f;
+            let mut x = both.0 + 2.0;
+            while x < both.2 - 2.0 {
+                runs.push((x, y, (4, 0)));
+                x += 1.0;
+            }
+            let x = both.0 + (both.2 - both.0) * f;
+            let mut y = both.1 + 2.0;
+            while y < both.3 - 2.0 {
+                runs.push((x, y, (0, 4)));
+                y += 1.0;
             }
         }
+        const CLOSE: i32 = 40;
+        let mut points = 0;
+        let mut worst: Option<Value> = None;
+        let mut worst_diff = -1;
+        let mut shifted_off = 0;
+        for (x, y, shift) in runs {
+            let Some((ca, cb, diff)) = compare(x, y, (0, 0)) else {
+                continue;
+            };
+            points += 1;
+            if diff > worst_diff {
+                worst_diff = diff;
+                worst = Some(
+                    json!({ "x": x.round(), "y": y.round(), "a": hex(ca), "b": hex(cb), "diff": diff }),
+                );
+            }
+            if compare(x, y, shift).is_some_and(|(_, _, d)| d > CLOSE) {
+                shifted_off += 1;
+            }
+        }
+        let matched = points >= 100 && worst_diff <= CLOSE;
+        let discriminates = shifted_off >= 4;
         Ok(json!({
-            "matched": matched && seen.len() >= 6,
-            "points": seen.len(),
-            "seen": seen,
+            "matched": matched && discriminates,
+            "discriminates": discriminates,
+            "points": points,
+            "shiftedOff": shifted_off,
+            "worst": worst,
             "overlap": { "left": both.0.round(), "top": both.1.round(), "right": both.2.round(), "bottom": both.3.round() },
         }))
     }
