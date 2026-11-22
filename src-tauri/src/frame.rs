@@ -1317,25 +1317,82 @@ mod windows {
             PostMessageW(hwnd, WM_NCMOUSEMOVE, 2, lp(screen_at(b.left - 40, mid_y)));
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
-        let changed = shows.then(|| {
-            let after = read();
-            let moved = before
+        // Each third of the rect (minimize, maximize, close): the share that changed, and its mean colour
+        // before and after (DWM's own hover or pressed look changes a button's middle; old-style buttons
+        // paint grey faces and edges).
+        let (w_px, h_px) = {
+            let (top, bottom) = (screen_at(0, b.top.max(0)).y, screen_at(0, b.bottom).y);
+            let (left, right) = (screen_at(b.left, 0).x, screen_at(b.right, 0).x);
+            (
+                (right - left).max(1) as usize,
+                (bottom - top).max(1) as usize,
+            )
+        };
+        let after = if shows { read() } else { Vec::new() };
+        let thirds: Vec<serde_json::Value> = (0..3)
+            .map(|third_i| {
+                let (x0, x1) = (w_px * third_i / 3, w_px * (third_i + 1) / 3);
+                let (mut n, mut moved) = (0usize, 0usize);
+                let (mut sb, mut sa) = ([0u64; 3], [0u64; 3]);
+                for y in 0..h_px {
+                    for x in x0..x1 {
+                        let i = y * w_px + x;
+                        let (Some(a), Some(c)) = (before.get(i), after.get(i)) else { continue };
+                        n += 1;
+                        for k in 0..3 {
+                            sb[k] += u64::from((a >> (8 * k)) & 0xFF);
+                            sa[k] += u64::from((c >> (8 * k)) & 0xFF);
+                        }
+                        if (0..3).any(|k| {
+                            let (x, y) = ((a >> (8 * k)) & 0xFF, (c >> (8 * k)) & 0xFF);
+                            (x as i32 - y as i32).abs() > 24
+                        }) {
+                            moved += 1;
+                        }
+                    }
+                }
+                let hex = |s: [u64; 3]| {
+                    let n = n.max(1) as u64;
+                    format!("#{:02x}{:02x}{:02x}", s[2] / n, s[1] / n, s[0] / n)
+                };
+                serde_json::json!({
+                    "changed": if n == 0 { 0.0 } else { (moved as f64 / n as f64 * 1000.0).round() / 1000.0 },
+                    "before": hex(sb),
+                    "after": hex(sa),
+                })
+            })
+            .collect();
+        // Old-style buttons paint their face in COLOR_BTNFACE: the share of the rect that is that colour
+        // after and was not before (DWM's own hover and pressed looks are other colours, and come and go
+        // with the real mouse too, so a plain change would not tell them apart).
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetSysColor(index: i32) -> u32;
+        }
+        const COLOR_BTNFACE: i32 = 15;
+        let face = unsafe { GetSysColor(COLOR_BTNFACE) } & 0x00FF_FFFF;
+        let near_face = |px: u32| {
+            (0..3).all(|k| {
+                let (a, f) = ((px >> (8 * k)) & 0xFF, (face >> (8 * k)) & 0xFF);
+                (a as i32 - f as i32).abs() <= 6
+            })
+        };
+        let classic = shows.then(|| {
+            let new_face = before
                 .iter()
                 .zip(&after)
-                .filter(|(a, b)| {
-                    (0..3).any(|k| {
-                        let (x, y) = ((*a >> (8 * k)) & 0xFF, (*b >> (8 * k)) & 0xFF);
-                        (x as i32 - y as i32).abs() > 24
-                    })
-                })
+                .filter(|(a, b)| near_face(**b) && !near_face(**a))
                 .count();
             if before.is_empty() {
                 0.0
             } else {
-                (moved as f64 / before.len() as f64 * 1000.0).round() / 1000.0
+                (new_face as f64 / before.len() as f64 * 1000.0).round() / 1000.0
             }
         });
-        serde_json::json!({ "changed": changed, "maximized": maximized(hwnd) })
+        // Covered by another window there: nothing was read, and the result says why (the check fails).
+        let covered =
+            (!shows).then_some("another window covers the caption buttons: nothing was read");
+        serde_json::json!({ "classic": classic, "covered": covered, "maximized": maximized(hwnd), "thirds": thirds })
     }
 
     /// For the dev harness: any press tracking `caption_paint` started ended: the left button's release
