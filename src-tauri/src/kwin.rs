@@ -461,7 +461,8 @@ pub fn unload_all_watches() {
 
 /// At a start: the watch scripts an earlier Termpaper left loaded in KWin (it crashed, or was ended
 /// before it could unload them; the list names them, `linux::list`), unloaded, those of a Termpaper
-/// still running kept. Logged. In the background: a few bus calls.
+/// still running kept. Logged. In the background: a few bus calls; no watch is loaded until it is done
+/// (`linux::start_watch` waits for it).
 pub fn clean_stale_watches() {
     #[cfg(target_os = "linux")]
     if here() {
@@ -624,34 +625,48 @@ mod linux {
     /// KWin's name on the session bus, as last asked (`from_kwin`).
     static KWIN_OWNER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-    /// Whether `sender` is KWin: the owner of org.kde.KWin, asked again when it is not the one last
-    /// asked (KWin started again).
+    /// Whether `sender` is KWin: the owner of org.kde.KWin as last known (`watch_owner`: asked once when
+    /// the object is first served, then followed by NameOwnerChanged). No bus call here: a flood of
+    /// reports from another process costs a comparison each.
     fn from_kwin(sender: Option<&str>) -> bool {
         let Some(sender) = sender else { return false };
-        let mut owner = crate::session::lock(&KWIN_OWNER);
-        if owner.as_deref() == Some(sender) {
-            return true;
-        }
-        let asked =
-            gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
-                .ok()
-                .and_then(|bus| {
-                    bus.call_sync(
-                        Some("org.freedesktop.DBus"),
-                        "/org/freedesktop/DBus",
-                        "org.freedesktop.DBus",
-                        "GetNameOwner",
-                        Some(&("org.kde.KWin",).to_variant()),
-                        None,
-                        gtk::gio::DBusCallFlags::NONE,
-                        WAIT_MS,
-                        None::<&gtk::gio::Cancellable>,
-                    )
-                    .ok()
-                })
-                .and_then(|v| v.child_value(0).get::<String>());
-        *owner = asked;
-        owner.as_deref() == Some(sender)
+        crate::session::lock(&KWIN_OWNER).as_deref() == Some(sender)
+    }
+
+    /// KWin's name on `bus`, asked once (off the main thread: `serve` runs on a job's), then followed
+    /// through NameOwnerChanged (KWin started again), which the main loop delivers.
+    fn watch_owner(bus: &gtk::gio::DBusConnection) {
+        let asked = bus
+            .call_sync(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "GetNameOwner",
+                Some(&("org.kde.KWin",).to_variant()),
+                None,
+                gtk::gio::DBusCallFlags::NONE,
+                WAIT_MS,
+                None::<&gtk::gio::Cancellable>,
+            )
+            .ok()
+            .and_then(|v| v.child_value(0).get::<String>());
+        *crate::session::lock(&KWIN_OWNER) = asked;
+        #[allow(deprecated)]
+        let _ = bus.signal_subscribe(
+            Some("org.freedesktop.DBus"),
+            Some("org.freedesktop.DBus"),
+            Some("NameOwnerChanged"),
+            Some("/org/freedesktop/DBus"),
+            Some("org.kde.KWin"),
+            gtk::gio::DBusSignalFlags::NONE,
+            |_, _, _, _, _, params| {
+                if let Some((name, _old, new)) = params.get::<(String, String, String)>() {
+                    if name == "org.kde.KWin" {
+                        *crate::session::lock(&KWIN_OWNER) = (!new.is_empty()).then_some(new);
+                    }
+                }
+            },
+        );
     }
 
     /// One Report, from KWin alone (`from_kwin`: another process on the bus could otherwise move a
@@ -708,6 +723,7 @@ mod linux {
                 let interface = info
                     .lookup_interface(super::GEOMETRY_INTERFACE)
                     .ok_or("no interface in the XML")?;
+                watch_owner(bus);
                 register(bus, super::GEOMETRY_PATH, &interface, heard).map(|_| ())
             })
             .clone()
@@ -881,25 +897,27 @@ mod linux {
     /// The list of the watch scripts loaded in this session's KWin, by every Termpaper (its lines are
     /// their names, `watch_plugin`): written before a script is loaded and after it is unloaded, so a
     /// start can unload what an ended Termpaper left (`clean_stale`). In the session's runtime folder,
-    /// which goes with the session (and KWin with it). Changed under an exclusive lock of the file.
-    fn list_path() -> std::path::PathBuf {
+    /// which goes with the session (and KWin with it), and is this user's alone; without one there is
+    /// no list (a shared folder's could be another user's), and a script's own unloading when its
+    /// window goes covers a crash. Changed under an exclusive lock of the file.
+    fn list_path() -> Option<std::path::PathBuf> {
         std::env::var_os("XDG_RUNTIME_DIR")
             .map(std::path::PathBuf::from)
             .filter(|d| d.is_dir())
-            .unwrap_or_else(std::env::temp_dir)
-            .join("termpaper-kwin-watches")
+            .map(|d| d.join("termpaper-kwin-watches"))
     }
 
     /// The list's names given to `change`, and what it gives back written in their place.
     fn change_list(change: impl FnOnce(Vec<String>) -> Vec<String>) {
         use std::io::{Read, Seek, Write};
         use std::os::fd::AsRawFd;
+        let Some(path) = list_path() else { return };
         let Ok(mut file) = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(list_path())
+            .open(path)
         else {
             return;
         };
@@ -1028,7 +1046,37 @@ mod linux {
 
     /// The watch scripts an ended Termpaper left loaded (the list's, `stale_watches`), unloaded and
     /// taken off the list. Logged.
+    /// Whether the start-up cleanup (`clean_stale`) is done: no watch is loaded before it, or it could
+    /// take this process's new script for an earlier one's with the same pid.
+    static CLEANED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    static CLEANED_NOW: std::sync::Condvar = std::sync::Condvar::new();
+    /// How long a watch waits for the cleanup at most (a few bus calls).
+    const CLEAN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+    fn cleaned() {
+        *crate::session::lock(&CLEANED) = true;
+        CLEANED_NOW.notify_all();
+    }
+
+    /// Waits for the start-up cleanup, CLEAN_WAIT at most (then goes on: logged).
+    fn wait_cleaned() {
+        let done = crate::session::lock(&CLEANED);
+        let (done, waited) = CLEANED_NOW
+            .wait_timeout_while(done, CLEAN_WAIT, |done| !*done)
+            .unwrap_or_else(|p| p.into_inner());
+        if !*done && waited.timed_out() {
+            crate::applog::warn(
+                "kwin: the start-up cleanup of watch scripts did not finish; a watch starts anyway",
+            );
+        }
+    }
+
     pub fn clean_stale() {
+        clean_stale_now();
+        cleaned();
+    }
+
+    fn clean_stale_now() {
         let own: Vec<String> = {
             let reports = crate::session::lock(&REPORTS);
             reports
@@ -1074,6 +1122,7 @@ mod linux {
         text: impl Fn(&str, &str) -> String,
     ) -> Result<u32, String> {
         let label = window.label().to_string();
+        wait_cleaned();
         let bus =
             gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
                 .map_err(|e| e.to_string())?;

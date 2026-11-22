@@ -271,7 +271,7 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
       const area = document.getElementById('termpaper-root')?.getBoundingClientRect();
       const holder = document.getElementById(BACKGROUND_BOX_ID);
       const b = holder?.getBoundingClientRect();
-      const clips = !!holder && getComputedStyle(holder).overflow === 'hidden' && f.parentElement === holder;
+      const clips = !!holder && ['clip', 'hidden'].includes(getComputedStyle(holder).overflow) && f.parentElement === holder;
       const over = !!(area && b) && near(b.left, area.left) && near(b.top, area.top) && near(b.width, area.width) && near(b.height, area.height);
       consistent = near(picture.left, box.left) && near(picture.top, box.top) && near(picture.width, box.width)
         && near(picture.height, box.height) && clips && over;

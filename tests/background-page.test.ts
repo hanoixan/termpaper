@@ -89,7 +89,12 @@ describe('the background page\'s frame', () => {
     expect(box.id).toBe(BACKGROUND_BOX_ID);
     expect(box.style.zIndex).toBe('-1');
     expect(box.style.position).toBe('fixed');
-    expect(box.style.overflow).toBe('hidden');
+    // Clipped, and not a scroller where the engine has `clip`; scrolled anyway, put back.
+    expect(['clip', 'hidden']).toContain(box.style.overflow);
+    box.scrollTo = vi.fn();
+    Object.defineProperty(box, 'scrollTop', { value: 40, configurable: true });
+    box.dispatchEvent(new Event('scroll'));
+    expect(box.scrollTo).toHaveBeenCalledWith(0, 0);
     expect(box.style.pointerEvents).toBe('none');
     expect(f.style.position).toBe('absolute');
     // Its transparent parts lie on the background colour, never the desktop.

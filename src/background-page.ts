@@ -207,6 +207,13 @@ export class BackgroundPage {
     Object.assign(box.style, {
       position: 'fixed', overflow: 'hidden', zIndex: '-1', pointerEvents: 'none', margin: '0', padding: '0',
     });
+    // Clipped without being a scroller where the engine has `clip` (a page's scrollIntoView or #fragment
+    // could scroll a hidden-overflow box, and move its picture against the desktop); `hidden` stays
+    // where it has not. Scrolled anyway, it is put back.
+    box.style.overflow = 'clip';
+    box.addEventListener('scroll', () => {
+      if (box.scrollLeft !== 0 || box.scrollTop !== 0) box.scrollTo(0, 0);
+    });
     box.appendChild(frame);
     frame.addEventListener('load', () => {
       // A network page in the wrapper has no runtime to say it ran: its load is all there is.

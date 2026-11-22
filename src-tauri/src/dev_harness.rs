@@ -1249,6 +1249,18 @@ mod live {
         }
     }
 
+    /// The client area's size where the place is KWin's (`os_inner` on KDE's Wayland), logical px; None
+    /// elsewhere, where the place is read from the web view itself.
+    fn os_size(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+        #[cfg(target_os = "linux")]
+        if crate::screen_space::wayland() {
+            return tauri::async_runtime::block_on(crate::kwin::client_place(window))
+                .map(|p| (p.width, p.height));
+        }
+        let _ = window;
+        None
+    }
+
     fn num(v: &Value, key: &str) -> Result<f64, RpcError> {
         v[key]
             .as_f64()
@@ -1291,10 +1303,23 @@ mod live {
         let got = (pl * k + ox, pt * k + oy);
         let off = (got.0 - want.0, got.1 - want.1);
         let round = |v: f64| (v * 10.0).round() / 10.0;
+        // KDE on Wayland: the place is KWin's clientGeometry, the source the watch follows too, so a
+        // margin between it and the page (a shadow, a decoration) would move both alike. Its size must
+        // then be the page's own (its view times the units per CSS px), which such a margin breaks.
+        let size_off = os_size(&window)
+            .map(|(w, h)| -> Result<(f64, f64), RpcError> {
+                Ok((
+                    w - num(&page["view"], "width")? * k,
+                    h - num(&page["view"], "height")? * k,
+                ))
+            })
+            .transpose()?;
+        let size_ok = size_off.is_none_or(|(w, h)| w.abs() <= tolerance && h.abs() <= tolerance);
         Ok(json!({
-            "matches": off.0.abs() <= tolerance && off.1.abs() <= tolerance,
+            "matches": off.0.abs() <= tolerance && off.1.abs() <= tolerance && size_ok,
             "mode": page["mode"],
             "offBy": { "dx": round(off.0), "dy": round(off.1) },
+            "sizeOffBy": size_off.map(|(w, h)| json!({ "dw": round(w), "dh": round(h) })),
             "system": { "x": ox, "y": oy },
             "termpaperOffBy": { "dx": round(num(g, "x")? - ox), "dy": round(num(g, "y")? - oy) },
             "unitsPerCss": k,

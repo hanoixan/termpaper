@@ -121,7 +121,7 @@
     {
       "id": "by-hand-side-by-side",
       "title": "By hand: two windows side by side show one unbroken picture",
-      "text": "The background is the grid image in screen space, and two windows are put side by side with a small gap. Look at the two windows on the screen (not their captures): the grid's lines, the yellow and blue diagonals and the red circle run on from one window into the other, as if the windows were holes in one sheet over the desktop; the gap hides only what lies under it. Then switch Background type to Webpage (the page's grid): the same holds for its lines and diagonals.",
+      "text": "The background is the grid image in screen space, and two windows are put side by side with a small gap. Look at the two windows on the screen (not their captures): the grid's lines, the yellow and blue diagonals and the red circle run on from one window into the other, as if the windows were holes in one sheet over the desktop; the gap hides only what lies under it. Then switch Background type to Webpage (the page's grid): the same holds for its lines and diagonals. On KDE Wayland (perfbox) this step is required, not optional: there the automatic checks read the window's place from KWin, the same source Termpaper follows, so only eyes catch a margin between KWin's client area and the page.",
       "kind": "manual",
       "run": [
         {"method": "settings.set", "params": {"key": "backgroundType", "value": "image"}},
@@ -139,7 +139,7 @@
     {
       "id": "by-hand-drag",
       "title": "By hand: dragging a window keeps the picture still on the screen",
-      "text": "Drag either window slowly by its title row, then quickly, around the screen (and onto another monitor, if this machine has one, with another scale if it has one). The picture stays put on the screen while the window moves over it, smoothly, without lagging behind and catching up or jumping at the end of the drag; on another monitor it runs on from where it was. Resize a window by an edge: the picture stays put too. Try it with the image and with the page (Background type).",
+      "text": "Drag either window slowly by its title row, then quickly, around the screen (and onto another monitor, if this machine has one, with another scale if it has one). The picture stays put on the screen while the window moves over it, smoothly, without lagging behind and catching up or jumping at the end of the drag; on another monitor it runs on from where it was. Resize a window by an edge: the picture stays put too. Try it with the image and with the page (Background type). On KDE Wayland (perfbox) this step is required, not optional: there the automatic checks read the window's place from KWin, the same source Termpaper follows, so only eyes catch a margin between KWin's client area and the page.",
       "kind": "manual",
       "run": [],
       "answer": {"type": "choice", "options": ["Still and smooth, image and page", "It lags or jumps (say where in the note)", "Something else (say what in the note)"]},
