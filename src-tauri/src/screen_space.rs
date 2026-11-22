@@ -337,29 +337,12 @@ mod mac {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    struct CGPoint {
-        x: f64,
-        y: f64,
-    }
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    struct CGSize {
-        width: f64,
-        height: f64,
-    }
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    struct CGRect {
-        origin: CGPoint,
-        size: CGSize,
-    }
-
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
         fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const c_void;
-        fn CGRectMakeWithDictionaryRepresentation(dict: *const c_void, rect: *mut CGRect) -> bool;
+        /// A CGRect as its four doubles: x, y, width, height (spawn/app.rs declares it so too).
+        fn CGRectMakeWithDictionaryRepresentation(dict: *const c_void, rect: *mut [f64; 4])
+            -> bool;
         static kCGWindowBounds: *const c_void;
     }
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -388,14 +371,14 @@ mod mac {
             if list.is_null() {
                 return None;
             }
-            let mut rect = CGRect::default();
+            let mut rect = [0.0f64; 4];
             let found = CFArrayGetCount(list) > 0 && {
                 let info = CFArrayGetValueAtIndex(list, 0);
                 let bounds = CFDictionaryGetValue(info, kCGWindowBounds);
                 !bounds.is_null() && CGRectMakeWithDictionaryRepresentation(bounds, &mut rect)
             };
             CFRelease(list);
-            found.then_some((rect.origin.x, rect.origin.y))
+            found.then_some((rect[0], rect[1]))
         }
     }
 
