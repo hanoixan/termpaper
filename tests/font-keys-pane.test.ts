@@ -79,7 +79,8 @@ describe('the font size keys in a pane', () => {
     // Lost with the keyboard: the pane forgets the press, and the key's next release is the program's.
     pane.key('keydown', '=', 'Equal', { ctrl: true });
     pane.leaf.container.querySelector('.xterm-helper-textarea')!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-    pane.key('keyup', '=', 'Equal');
+    const release = pane.key('keyup', '=', 'Equal');
+    expect(release.defaultPrevented).toBe(false); // left to the program's side, not taken as the font key's
     await settle();
     expect(pane.written()).toBe('');
     pane.dispose();
@@ -100,10 +101,12 @@ describe('the font size keys in a pane', () => {
     expect(plus.defaultPrevented).toBe(true);
     expect(pane.leaf.terminal.options.fontSize).toBe(base() + 1);
     expect(update).toHaveBeenCalled();
-    // The strip (open again or still) has the pane's font.
-    expect(pane.leaf.miniSplit.terminal?.options.fontSize ?? base() + 1).toBe(base() + 1);
+    // The strip is still open (laid again at the pane's new size), in the pane's font.
+    const after = pane.leaf.miniSplit.terminal;
+    expect(after).not.toBeNull();
+    expect(after!.options.fontSize).toBe(base() + 1);
     // Other keys typed there still go as the mode says.
-    pane.key('keydown', 'b', 'KeyB', {}, pane.leaf.miniSplit.terminal?.textarea ?? at);
+    pane.key('keydown', 'b', 'KeyB', {}, after!.textarea!);
     await settle();
     expect(pane.written()).toBe('\x1b[98u');
     update.mockRestore();

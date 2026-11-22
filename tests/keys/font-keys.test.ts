@@ -32,10 +32,11 @@ describe('fontKeyOf', () => {
     expect(off('à', 'Digit0', { ctrl: true })).toBe('reset'); // AZERTY: 0 takes Shift, its key is still 0's
   });
 
-  it("on other layouts: German Shift+0 (=) and JIS Shift+- (=) are bigger, AZERTY's - (its 6 key) smaller", () => {
+  it("on other layouts: German Shift+0 (=) and JIS Shift+- (=) are bigger, AZERTY's - (its 6 key) stays the program's (Ctrl+^)", () => {
     expect(off('=', 'Digit0', { ctrl: true, shift: true })).toBe('bigger');
     expect(off('=', 'Minus', { ctrl: true, shift: true })).toBe('bigger');
-    expect(off('-', 'Digit6', { ctrl: true })).toBe('smaller');
+    expect(off('-', 'Digit6', { ctrl: true })).toBeNull();
+    expect(off('-', 'NumpadSubtract', { ctrl: true })).toBe('smaller'); // AZERTY's way to smaller
   });
 
   it('not without Ctrl, nor with Alt (AltGr) or the Windows key', () => {
