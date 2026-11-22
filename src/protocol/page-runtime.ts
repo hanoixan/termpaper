@@ -143,6 +143,26 @@ window.termpaper = (() => {
     if (!el || el.closest('[draggable="true"]') === null) event.preventDefault();
   }, true);
 
+  // A link in a page takes nothing anywhere (no browser surface): followed, it would send the page's frame to
+  // another document, which the frame guard refuses (src-tauri/src/engine.rs), and WebView2 then leaves the
+  // frame blank, the page lost; a new window's target is refused by the sandbox. Its click (or Enter on it,
+  // or a middle click) is prevented, a script's .click() too; a link within the page (#part) still moves there.
+  // In capture, before the page's own listeners.
+  const linkGoesElsewhere = (event) => {
+    let el = event.target;
+    while (el && el.nodeType !== 1) el = el.parentNode;
+    const link = el && el.closest('a, area');
+    if (!link) return;
+    const href = link.getAttribute('href') ?? link.getAttribute('xlink:href');
+    if (href === null) return;
+    // Only a bare #part stays in the page: a srcdoc page's base is its parent's, the app's page.
+    const target = link.getAttribute('target');
+    const inPage = href.trim().startsWith('#') && (!target || target === '_self');
+    if (!inPage || event.type === 'auxclick') event.preventDefault();
+  };
+  window.addEventListener('click', linkGoesElsewhere, true);
+  window.addEventListener('auxclick', linkGoesElsewhere, true);
+
   // Drag-and-drop file support
   // Base64 in JSON in an x, which is Base64 again: 4/3 of the file must fit an x's 10 MiB (RFC 3.5).
   var MAX_DROP_SIZE = ${MAX_DROP_BYTES};

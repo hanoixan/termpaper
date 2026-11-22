@@ -30,6 +30,7 @@ Termpaper is drawn with a web engine (WebView2 on Windows, WKWebView on macOS, W
   - autofill and password prompts;
   - spellcheck squiggles, autocorrect and autocapitalisation in the app's text fields;
   - the engine's error and crash pages (after a renderer crash the window reloads, see `crash.rs`);
+  - the engine's script dialogs (alert, confirm, prompt, the leave-page question), which name the app's internal address ("tauri.localhost says") and hold the window's page until answered;
   - drag images of, or URLs opened by, images, links or text dragged out of the chrome;
   - browser-looking focus rings, scrollbars and text selection in the chrome;
   - "Edge", "WebView2" or "WebKit" in the UI or in errors the UI shows.
@@ -52,10 +53,12 @@ Termpaper is drawn with a web engine (WebView2 on Windows, WKWebView on macOS, W
 | `IsGeneralAutofillEnabled` | false |
 | `IsPasswordAutosaveEnabled` | false |
 | `IsBuiltInErrorPageEnabled` | false |
+| `AreDefaultScriptDialogsEnabled` | false (no handler: none shows, a confirm answers no) |
 | `AreDevToolsEnabled` | debug builds only |
 
 **Linux (WebKitGTK).** `engine::linux::guard`, for each view as it is made:
 - WebKitGTK takes a text field's key bindings from a GtkTextView of its own, whose Ctrl+. and Ctrl+; open GTK's emoji chooser over the field (and the keys after them go into its search box). Both are taken out of GtkTextView's class bindings, once per process: they are then ordinary keys, which xterm handles as on Windows and macOS. The rest of those bindings are the field's own editing (moves, deletes, select all, cut, copy and paste, Insert's overwrite); in a pane xterm takes every key first and prevents the ones it sends.
+- The view's `script-dialog` signal is answered "handled": no alert, confirm or prompt of the engine's shows (a confirm answers no). WKWebView shows none either: wry's UI delegate does not implement the script panels, so WebKit answers them itself.
 - The view's `context-menu` signal is answered "handled", so its own menu (Back, Reload, Inspect, Insert Emoji and the rest) never shows, wherever a right click or the menu key lands, the programs' pages included. The app's menus are its documents', which see the event first.
 - A touchpad pinch would zoom the page (WebKitGTK's own gesture): the view's `event` signal stops it there. A touchscreen pinch has not been checked (no touchscreen); the page's own zoom keys and Ctrl+wheel are prevented as on every platform.
 - A middle click: WebKitGTK pastes the primary selection into the text field under it, xterm's helper textarea included, past Termpaper's paste (GTK's `gtk-enable-primary-paste` does not stop it). In a pane, `src/primary-selection.ts` prevents the click's mouseup, which keeps WebKitGTK from pasting, and pastes the primary selection itself through the pane (xterm's paste: bracketed when asked, then the pane's input with its flow control and progress); while the program takes mouse reports the click is the program's, and Shift+middle click pastes. What is selected in a pane becomes the primary selection, as in other Linux terminals. Settings' text fields keep GTK's paste (the Linux convention for a text field).
@@ -77,6 +80,8 @@ Each part of the app's documents does its share:
   - styles out selection, drag images, focus rings and scrollbars.
 - The page runtime (`src/protocol/page-runtime.ts`) prevents the engine's menu in every program page.
 - Frames are sandboxed without `allow-modals`, so a page cannot open the print dialog or an alert.
+
+**Links.** A link in a pane (a web link found in the text, or an OSC 8 hyperlink) never reaches the engine: xterm's own handlers called `window.open` and, for OSC 8, the engine's `confirm` ("tauri.localhost says: Do you want to navigate to ..."), which held the window's page until answered. Every activation goes through `src/links.ts`: only the user's own Ctrl+click (Cmd+click on the Mac) opens one, by the app's `open_link` command (`src-tauri/src/links.rs`), which hands it to the system's default handler (ShellExecute, `open`, `xdg-open`). http, https and mailto open at once; any other scheme asks first in Termpaper's own question (`src/link-confirm.ts`: the link, its scheme, Open and Cancel); javascript: and data: are refused, in the frontend and again in Rust, and logged by scheme alone. The command answers only the app's own windows (`frontend_log::caller_allowed`). Behind that the engine opens no window (`engine::refuse_new_windows` on Windows; wry's macOS and Linux views open none without a handler) and no window leaves the app's page (`engine::guard`'s navigation check). A link in a program's page takes nothing anywhere: the page runtime prevents its click (a frame sent elsewhere is refused by the frame guard, but WebView2 then leaves the frame blank), and the sandbox refuses a new window's target. `harness/checks/links.json` checks all of it on every platform.
 
 ## Checks
 

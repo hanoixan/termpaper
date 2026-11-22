@@ -453,7 +453,7 @@ pub fn caller_allowed(origin: Option<&str>, window: &tauri::Url, dev: Option<&ta
 }
 
 /// The request's Origin header, as `caller_allowed` takes it: one that is not text counts as `null`.
-fn origin_of(headers: &tauri::http::HeaderMap) -> Option<&str> {
+pub fn origin_of(headers: &tauri::http::HeaderMap) -> Option<&str> {
     headers
         .get(tauri::http::header::ORIGIN)
         .map(|v| v.to_str().unwrap_or("null"))

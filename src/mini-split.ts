@@ -128,6 +128,8 @@ interface MiniSplitHooks {
    * WebGL renderer rounds down). Disposed with the terminal.
    */
   renderer?: (term: Terminal) => MiniSplitRenderer;
+  /** The strip's links, opened as the pane's are (links.ts attachLinks), before it is opened. */
+  links?: (term: Terminal) => void;
 }
 
 /**
@@ -448,6 +450,7 @@ export class MiniSplit {
       scrollback: 0,
     });
     term.setColorTransform(terminalColorTransform());
+    this.hooks.links?.(term);
     term.open(inner);
     // The pane's background image, as the pane lays it (fixed to the window, so the strip shows the
     // same part of it), under text drawn as the pane's is: on the whole strip, which hides the pane's

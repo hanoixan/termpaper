@@ -1,3 +1,4 @@
+import { attachLinks } from './links';
 import { invoke } from './invoke';
 import { Terminal } from '@xterm/xterm';
 import { attachRenderer, createTerminal, paneFontSize } from './terminal';
@@ -588,6 +589,7 @@ export class SplitViewTree {
       selection: () => withLeaf((leaf) => leaf.selectionCursor.getRectText() ?? (leaf.terminal.getSelection() || null), null),
       // Over the background image as the pane's text is (main.ts sets both when it changes).
       renderer: (term) => attachRenderer(term, { transparent: transparentPanes() }),
+      links: attachLinks,
     });
 
     const leaf: ViewLeaf = {

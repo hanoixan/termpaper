@@ -4,7 +4,8 @@
 //! (the program's pages too): the engine's context menus and accelerator keys
 //! (reload, find, print, save, view source, zoom, caret browsing, history),
 //! its zoom and pinch and swipe gestures, the link status bubble, autofill and
-//! password prompts, its built-in error and crash pages, and its devtools in
+//! password prompts, its built-in error and crash pages, its script dialogs
+//! (alert, confirm, prompt: none shows, a confirm answers no), and its devtools in
 //! release builds. Set once, as each webview is made (`guard`): the settings
 //! are the webview's and outlive its navigations, a reload after a renderer
 //! crash included, so setting them again at each page load would add nothing.
@@ -26,6 +27,7 @@ pub const SETTINGS: &[(&str, bool)] = &[
     ("IsGeneralAutofillEnabled", false),
     ("IsPasswordAutosaveEnabled", false),
     ("IsBuiltInErrorPageEnabled", false),
+    ("AreDefaultScriptDialogsEnabled", false),
     ("AreDevToolsEnabled", cfg!(debug_assertions)),
 ];
 
@@ -67,6 +69,7 @@ mod win {
                 "IsStatusBarEnabled" => s.SetIsStatusBarEnabled(on)?,
                 "IsZoomControlEnabled" => s.SetIsZoomControlEnabled(on)?,
                 "IsBuiltInErrorPageEnabled" => s.SetIsBuiltInErrorPageEnabled(on)?,
+                "AreDefaultScriptDialogsEnabled" => s.SetAreDefaultScriptDialogsEnabled(on)?,
                 "AreDevToolsEnabled" => s.SetAreDevToolsEnabled(on)?,
                 "AreBrowserAcceleratorKeysEnabled" => match s.cast::<ICoreWebView2Settings3>() {
                     Ok(s) => s.SetAreBrowserAcceleratorKeysEnabled(on)?,
@@ -104,6 +107,7 @@ mod win {
                 "IsStatusBarEnabled" => s.IsStatusBarEnabled(&mut v)?,
                 "IsZoomControlEnabled" => s.IsZoomControlEnabled(&mut v)?,
                 "IsBuiltInErrorPageEnabled" => s.IsBuiltInErrorPageEnabled(&mut v)?,
+                "AreDefaultScriptDialogsEnabled" => s.AreDefaultScriptDialogsEnabled(&mut v)?,
                 "AreDevToolsEnabled" => s.AreDevToolsEnabled(&mut v)?,
                 "AreBrowserAcceleratorKeysEnabled" => match s.cast::<ICoreWebView2Settings3>() {
                     Ok(s) => s.AreBrowserAcceleratorKeysEnabled(&mut v)?,
@@ -488,6 +492,9 @@ pub mod linux {
         #[cfg(feature = "dev-harness")]
         count_views(webview);
         webview.connect_context_menu(|_, _, _, _| true);
+        // No script dialog of the engine's (alert, confirm, prompt, before-unload): handled, none shows,
+        // and a confirm answers no. Termpaper asks its questions in its own dialogs (src/link-confirm.ts).
+        webview.connect_script_dialog(|_, _| true);
         // A touchpad pinch would zoom the page (WebKitGTK's own gesture): it goes no further than
         // here. Ctrl+wheel and the zoom keys are the app documents' (src/context-menu.ts).
         gtk::prelude::WidgetExt::connect_event(webview, |_, event| {
@@ -630,6 +637,7 @@ mod tests {
             "IsGeneralAutofillEnabled",
             "IsPasswordAutosaveEnabled",
             "IsBuiltInErrorPageEnabled",
+            "AreDefaultScriptDialogsEnabled",
         ] {
             assert_eq!(
                 SETTINGS.iter().find(|(n, _)| *n == name).map(|(_, v)| *v),

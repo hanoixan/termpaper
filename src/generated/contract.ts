@@ -105,6 +105,7 @@ export const APP_COMMANDS = [
   'window_kwin_geometry',
   'session_history_token',
   'log',
+  'open_link',
   'update_saved',
   'update_restore',
   'update_status',
