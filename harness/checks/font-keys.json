@@ -1411,6 +1411,13 @@
           }
         },
         {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "[>$#%] ?z",
+            "timeoutMs": 8000
+          }
+        },
+        {
           "method": "pane.run",
           "params": {
             "command": "F3-typed"
@@ -1422,6 +1429,10 @@
             "pattern": "zF3-typed",
             "timeoutMs": 8000
           }
+        },
+        {
+          "method": "pane.text",
+          "params": {}
         },
         {
           "method": "pane.send",
