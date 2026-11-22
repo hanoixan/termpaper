@@ -14,17 +14,12 @@
  * Placement is here (`desktopInWindow`, `cover`, `pagePlacement`); the image's layers (settings.ts) and
  * the webpage's frame (background-page.ts) follow `screenGeometry`, and each change (`onScreenGeometry`).
  *
- * A dragged window: the system shows it at its new place at once, with the page's last frame, while the
- * page hears of the move and draws its picture there a frame or more later; so the picture would trail the
- * window by that (the owner saw a frame of lag in a drag). During a drag alone (the platform says when one
- * starts and ends: `DRAG_EVENT`), the picture is drawn where the window will be when the frame being drawn
- * shows (`predictAt`): its speed over its last SPEED_MS of places, carried on from its last place to the
- * frame's showing (now plus this window's measured frame interval), no further than MAX_AHEAD_CSS; and
- * only while its last steps agree in direction and size, so a snap, a maximise or a restore's jump, never a
- * drag's step, is never carried on. A window that has stopped (no place for STALE_MS, a pause with the
- * button held) is drawn where it is, the lead eased in and out over three frames (EASE_STEP) so
- * prediction starting or stopping mid-drag never jumps; one whose drag has ended, exactly, at once. The picture is placed once per
- * frame, with the latest place (`frame`), whatever the rate places come at.
+ * A moved window: the system shows it at its new place at once, with the page's last frame; the picture is
+ * then drawn, in each frame the page draws, for where the window is when that frame is drawn (`frame`), with
+ * nothing predicted: on Windows read in the frame itself from memory its window procedure writes at each
+ * step of a move (`sharedPlace`; screen_space.rs `win`), elsewhere the latest place heard (the Mac's window
+ * server, KWin's report). Where the window has moved past the picture's last place, or hangs off the
+ * desktop, the image shows its own edge carried on (`imagePad`, settings.ts `padImage`), never a bare colour.
  */
 import { invoke } from './invoke';
 import { log } from './log';
@@ -47,98 +42,8 @@ const FAILED_EVENT = 'termpaper://screen-space-failed';
 const PAGE_MAX_SIDE = 8192;
 const PAGE_MAX_AREA = 4096 * 4096;
 
-/** Told when the window's drag starts and ends (screen_space.rs DRAG_EVENT): `{ moving }`. */
-const DRAG_EVENT = 'termpaper://screen-drag';
-/** A drag's speed is taken over its places of the last this many ms. */
-const SPEED_MS = 40;
-/** A picture is never carried further ahead than this, in CSS px. */
-const MAX_AHEAD_CSS = 64;
-/** Nor further in time than this past the window's last place. */
-const MAX_LEAD_MS = 50;
-/** A window with no new place for this long has stopped (a pause in a drag): drawn where it is. */
-const STALE_MS = 34;
-/**
- * How many frame intervals after it is drawn a frame shows, against the window's move, by platform: a
- * picture drawn this far ahead neither trails nor leads it. Windows' 0.5 is measured on the screen
- * (dev_harness.rs `background.drag`, steps 7 to 13 ms apart, unsynced with the display, at 60 Hz); the
- * Mac's and Linux's are taken from it, not measured there (the Mac's screen cannot be read without the
- * Screen Recording permission; KWin moves its windows itself): the owner's hand drag checks them, and a
- * 120 or 144 Hz display's.
- */
-const SHOW_FRAMES: Record<'windows' | 'macos' | 'linux', number> = { windows: 0.5, macos: 0.5, linux: 0.5 };
-
-/** This platform, for SHOW_FRAMES. */
-function platform(): 'windows' | 'macos' | 'linux' {
-  const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
-  return /Windows/.test(agent) ? 'windows' : /Mac OS X|Macintosh/.test(agent) ? 'macos' : 'linux';
-}
-
-/** A drag's motion under this many CSS px in half its span is too small to say a direction or a speed. */
-const DEADBAND_CSS = 3;
-/** The halves of a drag's span keep its speed while the faster is no more than this times the slower. */
-const MAX_SPEED_RATIO = 2.5;
-/** How much of the predicted lead is shown, eased in and out over three frames (`frame`). */
-const EASE_STEP = 1 / 3;
-
-/** A step is the drag's own while it is no more than this many CSS px. */
-const MAX_STEP_CSS = 100;
-
-const sameSpace = (a: ScreenGeometry, b: ScreenGeometry) => a.unitsPerCss === b.unitsPerCss && a.desktop.x === b.desktop.x
-  && a.desktop.y === b.desktop.y && a.desktop.width === b.desktop.width && a.desktop.height === b.desktop.height;
-
-/**
- * Where a dragged window, last at `places[places.length - 1]`, will be at `showAt` (ms since 1970, the
- * time the frame being drawn shows), as seen at `now`: its speed over the places of its last SPEED_MS,
- * carried on from its last place, at most MAX_LEAD_MS and MAX_AHEAD_CSS ahead. Its last place itself
- * (exactly) where it is not a steady drag's:
- * - fewer than three places in the span, no times, or no place for STALE_MS (it has stopped);
- * - a step over MAX_STEP_CSS (a snap, a maximise, a restore's jump);
- * - its two halves (the span's first and second half, each a vector) turning more than a right angle
- *   apart, or one more than MAX_SPEED_RATIO times as fast as the other. A half that moved under
- *   DEADBAND_CSS says nothing either way: a hand's wobble of a px or two across the drag, or uneven
- *   steps (a move loop's, several a frame), never turns prediction off.
- * @internal Exported for its tests.
- */
-export function predictAt(places: ScreenGeometry[], now: number, showAt: number): ScreenGeometry | null {
-  const last = places[places.length - 1];
-  if (!last) return null;
-  if (!last.at || now - last.at > STALE_MS) return last;
-  const recent = places.filter((p) => p.at && last.at! - p.at <= SPEED_MS && sameSpace(p, last));
-  if (recent.length < 3) return last;
-  const k = positive(last.unitsPerCss);
-  for (let i = 1; i < recent.length; i++) {
-    const step = Math.hypot(recent[i]!.x - recent[i - 1]!.x, recent[i]!.y - recent[i - 1]!.y) / k;
-    if (step > MAX_STEP_CSS) return last;
-  }
-  const first = recent[0]!;
-  const span = last.at - first.at!;
-  if (!(span >= 6)) return last;
-  // The place nearest the span's middle splits it in two halves.
-  const middleAt = first.at! + span / 2;
-  const middle = recent.reduce((m, p) => (Math.abs(p.at! - middleAt) < Math.abs(m.at! - middleAt) ? p : m), recent[1]!);
-  const half = (a: ScreenGeometry, b: ScreenGeometry) => {
-    const dt = b.at! - a.at!;
-    const dx = (b.x - a.x) / k;
-    const dy = (b.y - a.y) / k;
-    return { dx, dy, length: Math.hypot(dx, dy), speed: dt > 0 ? Math.hypot(dx, dy) / dt : 0 };
-  };
-  const [h1, h2] = [half(first, middle), half(middle, last)];
-  if (h1.length >= DEADBAND_CSS && h2.length >= DEADBAND_CSS) {
-    // More than a right angle apart: turning back.
-    if (h1.dx * h2.dx + h1.dy * h2.dy <= 0) return last;
-    const [fast, slow] = h1.speed > h2.speed ? [h1.speed, h2.speed] : [h2.speed, h1.speed];
-    if (slow <= 0 || fast > MAX_SPEED_RATIO * slow) return last;
-  }
-  const lead = Math.min(Math.max(showAt - last.at, 0), MAX_LEAD_MS);
-  let dx = ((last.x - first.x) / span) * lead;
-  let dy = ((last.y - first.y) / span) * lead;
-  const length = Math.hypot(dx, dy) / k;
-  if (length > MAX_AHEAD_CSS) {
-    dx *= MAX_AHEAD_CSS / length;
-    dy *= MAX_AHEAD_CSS / length;
-  }
-  return { ...last, x: last.x + dx, y: last.y + dy };
-}
+/** Frames are drawn this long after the shared place last changed, to follow a move the page has not heard of. */
+const FOLLOW_MS = 250;
 
 /** How often the geometry is asked while the window watches and shows, for a change of monitors. */
 const POLL_MS = 2000;
@@ -204,6 +109,8 @@ export function cover(width: number, height: number, box: CssRect): CssRect {
  * Where the background image's layer is drawn in screen space: its size and its place, CSS px from the
  * page's top left. Covered and rounded in the desktop's units (physical px on Windows, points elsewhere),
  * so every window, whatever its scale, puts the picture's edges on the same pixels: no seam between two.
+ * Padded with its edge, it is laid out by `paddedPlacement`.
+ * @internal Exported for its tests.
  */
 export function imagePlacement(g: ScreenGeometry, width: number, height: number): CssRect {
   const d = g.desktop;
@@ -249,6 +156,46 @@ export function pagePlacement(g: ScreenGeometry): PagePlacement {
   };
 }
 
+/** Each side of a screen space image is padded with its edge, stretched, by this share of its size. */
+const PAD_SHARE = 0.25;
+/** A padded image is drawn on a canvas no bigger than this a side, nor than this in area. */
+const PAD_MAX_SIDE = 8192;
+const PAD_MAX_AREA = 8192 * 4096;
+
+/**
+ * How far each side of an image `width` by `height` is padded with its edge texels (`padImage`,
+ * settings.ts): what a window moved past where the picture was last drawn, or hanging off the desktop,
+ * shows instead of nothing. PAD_SHARE of each side, less where the canvas would be too big, none at all
+ * where the image alone is (there the background colour shows past its edge).
+ */
+export function imagePad(width: number, height: number): { x: number; y: number } {
+  const w = Math.max(0, Math.floor(width));
+  const h = Math.max(0, Math.floor(height));
+  if (!w || !h || w > PAD_MAX_SIDE || h > PAD_MAX_SIDE || w * h > PAD_MAX_AREA) return { x: 0, y: 0 };
+  let x = Math.round(w * PAD_SHARE);
+  let y = Math.round(h * PAD_SHARE);
+  const fit = Math.min(1, (PAD_MAX_SIDE - w) / 2 / Math.max(1, x), (PAD_MAX_SIDE - h) / 2 / Math.max(1, y));
+  x = Math.floor(x * fit);
+  y = Math.floor(y * fit);
+  // Within the area, both shrunk alike.
+  while (x + y > 0 && (w + 2 * x) * (h + 2 * y) > PAD_MAX_AREA) {
+    x = Math.floor(x * 0.9);
+    y = Math.floor(y * 0.9);
+  }
+  return { x, y };
+}
+
+/**
+ * A padded image's size and place in screen space: the image itself covers the desktop as `imagePlacement`
+ * has it, its padding around that.
+ */
+export function paddedPlacement(g: ScreenGeometry, width: number, height: number, pad: { x: number; y: number }): CssRect {
+  const r = imagePlacement(g, width, height);
+  const kx = width > 0 ? r.width / width : 1;
+  const ky = height > 0 ? r.height / height : 1;
+  return { left: r.left - pad.x * kx, top: r.top - pad.y * ky, width: r.width + 2 * pad.x * kx, height: r.height + 2 * pad.y * ky };
+}
+
 /** Whether two geometries are the same. */
 function same(a: ScreenGeometry | null, b: ScreenGeometry | null): boolean {
   if (!a || !b) return a === b;
@@ -278,26 +225,20 @@ let started = false;
 let watching = false;
 /** The window's place as last heard, exactly. */
 let geometry: ScreenGeometry | null = null;
-/** What the picture follows: `geometry`, or during a drag where the window will be (`predictAt`). */
+/** What the picture follows: `geometry`, or the window's place as the page reads it in the frame (`frame`). */
 let shown: ScreenGeometry | null = null;
-/** Whether a dragged window's place is predicted (the dev harness turns it off to measure without). */
-let predicting = true;
-/** The window is being dragged (DRAG_EVENT), and its places of the last moments. */
-let dragging = false;
-let places: ScreenGeometry[] = [];
-/** This window's frame interval, as measured (ms). */
-let frameMs = 1000 / 60;
-let lastFrameAt = 0;
+/** Whether the shared place is read in each frame (the dev harness turns it off to measure without). */
+let following = true;
+/**
+ * The window's place shared by the Rust side (Windows; screen_space.rs `win`): a count, odd while being
+ * written and even once written (0: nothing yet), then the page's top left in the desktop's units.
+ */
+let shared: Float64Array | null = null;
+/** The shared place's count when a frame last read it, and when it last changed (performance.now ms). */
+let sharedCount = 0;
+let sharedChangedAt = 0;
 /** The frame the picture is placed in, asked for (`frame`). */
 let frameAsked: number | null = null;
-/** How much of the predicted lead is shown, 0 to 1, eased by EASE_STEP a frame. */
-let gain = 0;
-/** The predicted lead last drawn, in the desktop's units: what is eased out once prediction stops. */
-let lead = { dx: 0, dy: 0 };
-/** This drag has been predicted already: its first prediction is shown whole, later ones eased in. */
-let predictedThisDrag = false;
-/** The latest drag signal's number (screen_space.rs `drag`): an older one, arriving late, is dropped. */
-let dragSeq = -1;
 let poll: ReturnType<typeof setInterval> | null = null;
 let unlisten: (() => void)[] = [];
 const listeners = new Set<() => void>();
@@ -330,14 +271,55 @@ export function screenGeometry(): ScreenGeometry | null {
   return wanted && !off ? shown : null;
 }
 
-/** The window's place as last heard, exactly (not predicted): for the dev harness's measures. */
+/** The window's place as last heard (not the shared place read in the frame): for the dev harness's measures. */
 export function heardGeometry(): ScreenGeometry | null {
   return wanted && !off ? geometry : null;
 }
 
-/** A moving window's place predicted (`on`) or not: the dev harness measures both. */
-export function setScreenSpacePrediction(on: boolean): void {
-  predicting = on;
+/** Whether the window's place is shared with the page (`sharedPlace`): for the dev harness's measures. */
+export function screenSpaceFollowState(): { shared: boolean } {
+  return { shared: !!shared };
+}
+
+/** The shared place read in each frame (`on`), or only places heard: the dev harness measures both. */
+export function setScreenSpaceFollowing(on: boolean): void {
+  following = on;
+}
+
+/**
+ * The window's place now, as the Rust side last wrote it (`shared`), and the count it was written under; null
+ * where nothing is shared, nothing has been written, or it is being written (read again, then given up).
+ * @internal Exported for its tests.
+ */
+export function sharedPlace(mem: Float64Array | null = shared): { x: number; y: number; count: number } | null {
+  if (!mem || mem.length < 3) return null;
+  for (let i = 0; i < 3; i++) {
+    const count = mem[0]!;
+    const x = mem[1]!;
+    const y = mem[2]!;
+    if (count > 0 && count % 2 === 0 && mem[0] === count && Number.isFinite(x) && Number.isFinite(y)) return { x, y, count };
+  }
+  return null;
+}
+
+/** WebView2's shared buffer of the window's place, posted by screen_space.rs `win::share` (Windows alone). */
+function listenShared(): void {
+  const webview = (globalThis as { chrome?: { webview?: { addEventListener?: (type: string, f: (e: unknown) => void) => void } } }).chrome?.webview;
+  webview?.addEventListener?.('sharedbufferreceived', (e) => {
+    const event = e as { additionalData?: { termpaper?: string }; getBuffer?: () => ArrayBuffer };
+    if (event.additionalData?.termpaper !== 'screen-place' || typeof event.getBuffer !== 'function') return;
+    shared = new Float64Array(event.getBuffer());
+    sharedCount = 0;
+    askFrame();
+  });
+}
+
+const frameListeners = new Set<() => void>();
+
+/** Calls `listener` at the end of each frame the picture is placed in (`frame`): the dev harness's trace. */
+export function onScreenSpaceFrame(listener: () => void): () => void {
+  frameListeners.add(listener);
+  return () => frameListeners.delete(listener);
 }
 
 /** Calls `listener` at each change of `screenGeometry`; a stop function. */
@@ -364,33 +346,26 @@ function askFrame(): void {
 }
 
 /**
- * A frame: the picture placed with the latest place, or during a drag where the window will be when this
- * frame shows; asked again while the drag's prediction is under way, so a pause settles to exact.
+ * A frame: the picture placed for where the window is now, as read in the frame itself: the shared place
+ * (`sharedPlace`), with the rest of the geometry (the desktop, the scales) as last heard; else the place
+ * last heard. Asked again while the shared place changes, and FOLLOW_MS after, so a move the page has not
+ * heard of yet is drawn in the frame it shows in.
  */
 function frame(): void {
   frameAsked = null;
-  const now = Date.now();
-  // The frame interval, smoothed, from frames shown back to back (a pause or a clock step is not one).
-  const since = now - lastFrameAt;
-  if (lastFrameAt && since >= 4 && since < 100) frameMs = frameMs * 0.8 + since * 0.2;
-  lastFrameAt = now;
   const g = geometry;
-  // This frame shows about SHOW_FRAMES of a frame after the window's move does: the window's place
-  // carried on to then (measured: dev_harness.rs `background.drag`, against what reached the screen).
-  const ahead = g && dragging && predicting ? predictAt(places, now, now + frameMs * SHOW_FRAMES[platform()]) ?? g : g;
-  // The lead eased in and out over a few frames, so prediction turning on or off never jumps: while it
-  // is predicted, the lead now; when not, the last lead, fading.
-  const predicted = !!(ahead && g && ahead !== g);
-  if (predicted) lead = { dx: ahead!.x - g!.x, dy: ahead!.y - g!.y };
-  // A drag's first prediction whole (it starts from rest, nothing to ease from); mid-drag, eased.
-  gain = predicted ? (predictedThisDrag ? Math.min(1, gain + EASE_STEP) : 1) : Math.max(0, gain - EASE_STEP);
-  if (predicted) predictedThisDrag = true;
-  if (gain <= 0) lead = { dx: 0, dy: 0 };
-  const next = g && gain > 0 ? { ...g, x: g.x + lead.dx * gain, y: g.y + lead.dy * gain } : g;
+  const place = g && following ? sharedPlace() : null;
+  const next = g && place ? { ...g, x: place.x, y: place.y } : g;
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (place && place.count !== sharedCount) {
+    sharedCount = place.count;
+    sharedChangedAt = now;
+  }
   const moved = !same(next, shown);
   shown = next;
   if (moved && screenGeometry()) changed();
-  if (shown !== geometry || gain > 0) askFrame();
+  if (place && now - sharedChangedAt < FOLLOW_MS) askFrame();
+  for (const listener of [...frameListeners]) listener();
 }
 
 /** A geometry heard or asked: the background follows it in the next frame, if it is new. */
@@ -398,34 +373,8 @@ function take(g: unknown): void {
   // None: minimised, or not to be had; what was shown stays.
   if (!isGeometry(g) || same(g, geometry)) return;
   geometry = g;
-  if (dragging) {
-    places.push(g);
-    const latest = g.at ?? 0;
-    places = places.filter((p) => !p.at || latest - p.at <= 200);
-  }
   // Heard: watched after all.
   setFailure(null);
-  askFrame();
-}
-
-/**
- * The window's drag started (`moving`) or ended, signal `seq` (null: unnumbered): predicted while it
- * lasts; at its end exact at once. A signal older than the latest is dropped (a
- * start arriving after its own end, a quick click on the caption).
- */
-function drag(moving: boolean, seq: number | null = null): void {
-  if (seq !== null) {
-    if (seq <= dragSeq) return;
-    dragSeq = seq;
-  }
-  dragging = moving;
-  if (moving) predictedThisDrag = false;
-  // Its end: exact at once (a snap or a jump at the drop is never shown carried on by a fading lead).
-  if (!moving) {
-    gain = 0;
-    lead = { dx: 0, dy: 0 };
-  }
-  places = moving && geometry ? [geometry] : [];
   askFrame();
 }
 
@@ -448,11 +397,6 @@ function follow(): void {
     const webview = getCurrentWebviewWindow();
     webview.listen<unknown>(GEOMETRY_EVENT, (e) => take(e.payload)).then(keep)
       .catch((e) => log.warn('background', 'Could not hear the screen geometry:', e));
-    webview.listen<unknown>(DRAG_EVENT, (e) => {
-      const p = e.payload as { moving?: unknown; seq?: unknown } | null;
-      drag(p?.moving === true, typeof p?.seq === 'number' ? p.seq : null);
-    }).then(keep)
-      .catch((e) => log.warn('background', 'Could not hear the window\'s drags:', e));
     webview.listen<unknown>(FAILED_EVENT, (e) => setFailure(typeof e.payload === 'string' ? e.payload : 'The window\'s place could not be watched.')).then(keep)
       .catch((e) => log.warn('background', 'Could not hear the screen space\'s failure:', e));
     poll = setInterval(ask, POLL_MS);
@@ -465,8 +409,6 @@ function follow(): void {
     // What it was is stale once the window may have moved: screen space shown again waits for a new one.
     geometry = null;
     shown = null;
-    dragging = false;
-    places = [];
     setFailure(null);
   }
 }
@@ -480,6 +422,7 @@ export function startScreenSpace(why: string | null): void {
   if (!started) {
     started = true;
     document.addEventListener('visibilitychange', ask);
+    listenShared();
   }
   follow();
   changed();
@@ -507,15 +450,10 @@ export const screenSpaceForTests = {
     watching = false;
     geometry = null;
     shown = null;
-    predicting = true;
-    dragging = false;
-    places = [];
-    frameMs = 1000 / 60;
-    lastFrameAt = 0;
-    gain = 0;
-    lead = { dx: 0, dy: 0 };
-    predictedThisDrag = false;
-    dragSeq = -1;
+    following = true;
+    shared = null;
+    sharedCount = 0;
+    sharedChangedAt = 0;
     unlisten = [];
     failure = null;
     if (poll !== null) clearInterval(poll);
@@ -535,8 +473,10 @@ export const screenSpaceForTests = {
     }
     frame();
   },
-  drag,
-  dragging: (): boolean => dragging,
+  share(mem: Float64Array | null): void {
+    shared = mem;
+    sharedCount = 0;
+  },
   setWanted(on: boolean): void {
     wanted = on;
   },

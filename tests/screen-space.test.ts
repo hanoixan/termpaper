@@ -14,8 +14,8 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 }));
 
 import {
-  cover, desktopInWindow, GEOMETRY_EVENT, heardGeometry, imagePlacement, onScreenGeometry, onScreenSpaceFailure, pagePlacement, predictAt, screenGeometry,
-  setScreenSpacePrediction,
+  cover, desktopInWindow, GEOMETRY_EVENT, heardGeometry, imagePad, imagePlacement, onScreenGeometry, onScreenSpaceFailure, paddedPlacement, pagePlacement,
+  screenGeometry, setScreenSpaceFollowing, sharedPlace,
   screenSpaceForTests, setScreenSpaceWanted, startScreenSpace, type ScreenGeometry,
 } from '../src/screen-space';
 import { backgroundRect } from '../src/background-page';
@@ -168,117 +168,126 @@ describe('the image in screen space', () => {
     applyPaneBackgrounds();
     vi.unstubAllGlobals();
   });
+
+  it('shows the image padded with its edge in screen space, the image itself where it covers the desktop', async () => {
+    vi.stubGlobal('Image', class {
+      naturalWidth = 2000;
+      naturalHeight = 1000;
+      onload: (() => void) | null = null;
+      set src(_: string) {
+        setTimeout(() => this.onload?.());
+      }
+    });
+    const draws: number[][] = [];
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      () => ({ imageSmoothingEnabled: true, drawImage: (...a: unknown[]) => draws.push(a.slice(1) as number[]) }) as unknown as CanvasRenderingContext2D,
+    );
+    const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (this: HTMLCanvasElement, cb: BlobCallback) {
+      expect([this.width, this.height]).toEqual([3000, 1500]);
+      cb(new Blob(['png']));
+    });
+    const created = vi.fn(() => 'blob:padded');
+    const revoked = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: created, revokeObjectURL: revoked }));
+    document.body.innerHTML = '<div class="split-view-leaf"></div>';
+    const pane = document.querySelector<HTMLElement>('.split-view-leaf')!;
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'read_image_base64' ? 'data:image/png;base64,BBBB' : null));
+    updateSetting('backgroundImagePath', 'C:/padded.png');
+    updateSetting('backgroundScreenSpace', true);
+    await flush();
+    await flush();
+    screenSpaceForTests.take(geometry({ x: 0, y: 0, width: 4000, height: 1000 }, 500, 100));
+    await flush();
+    // The image at 500, 250 in the canvas; each edge's last row or column stretched 500 or 250 px out.
+    expect(draws[0]).toEqual([500, 250]);
+    expect(draws[1]).toEqual([0, 0, 2000, 1, 500, 0, 2000, 250]);
+    expect(draws).toHaveLength(9);
+    expect(pane.style.backgroundImage).toContain('blob:padded');
+    // Scaled 2x to cover: 1000 and 500 px of padding each way around the 4000 x 2000 picture.
+    const root = document.documentElement.style;
+    expect(root.getPropertyValue('--tp-screen-bg-size')).toBe('6000px 3000px');
+    expect(root.getPropertyValue('--tp-screen-bg-position')).toBe('-1500px -1100px');
+    // Another image: the padded copy let go.
+    updateSetting('backgroundImagePath', '');
+    expect(revoked).toHaveBeenCalledWith('blob:padded');
+    updateSetting('backgroundScreenSpace', false);
+    applyPaneBackgrounds();
+    getContext.mockRestore();
+    toBlob.mockRestore();
+    vi.unstubAllGlobals();
+  });
 });
 
-describe('a dragged window', () => {
-  it('drops a drag signal older than the latest (a quick click\'s start arriving after its end)', () => {
-    screenSpaceForTests.setWanted(true);
-    screenSpaceForTests.take({ ...geometry({ x: 0, y: 0, width: 3840, height: 2160 }, 100, 50), at: 1 });
-    screenSpaceForTests.drag(true, 5);
-    screenSpaceForTests.drag(false, 6);
-    // The start (5) told again late: dropped, so the window is not taken for dragged.
-    screenSpaceForTests.drag(true, 5);
-    expect(screenSpaceForTests.dragging()).toBe(false);
-  });
-
+describe('a moved window', () => {
   const desktop = { x: 0, y: 0, width: 3840, height: 2160 };
-  const at = (x: number, t: number, k = 1) => ({ ...geometry(desktop, x, 50, k, 1), at: t });
-  /** A steady drag: `step` px every `every` ms, `n` places, the last at `end`. */
-  const drag = (n: number, step: number, every: number, end: number) =>
-    Array.from({ length: n }, (_, i) => at(100 + step * i, end - every * (n - 1 - i)));
+  /** The shared memory as screen_space.rs `win::write` leaves it: a count, then the place. */
+  const memory = (count: number, x: number, y: number) => Float64Array.of(count, x, y, 0);
 
-  it('is drawn where it will be when the frame shows, at its speed over its last places', () => {
-    // 8 px each 16 ms: 0.5 px/ms; the frame shows 16 ms after the last place: 8 px on.
-    expect(predictAt(drag(3, 8, 16, 1000), 1000, 1016)!.x).toBe(116 + 8);
-    // At 120 Hz (8 ms frames) and places every 4 ms (a move loop's): 0.5 px/ms, 8 ms: 4 px on; not held
-    // to the last 2 px step.
-    expect(predictAt(drag(6, 2, 4, 1000), 1000, 1008)!.x).toBeCloseTo(110 + 4);
-    // A later frame, same speed: further on, by the time to its showing.
-    expect(predictAt(drag(3, 8, 16, 1000), 1010, 1026)!.x).toBe(116 + 13);
+  it('reads the shared place only once it is written whole', () => {
+    expect(sharedPlace(memory(2, 300, 40))).toEqual({ x: 300, y: 40, count: 2 });
+    // Nothing written yet, being written (odd), or no memory: none.
+    expect(sharedPlace(memory(0, 300, 40))).toBeNull();
+    expect(sharedPlace(memory(3, 300, 40))).toBeNull();
+    expect(sharedPlace(null)).toBeNull();
+    expect(sharedPlace(Float64Array.of(2, Number.NaN, 0))).toBeNull();
   });
 
-  it('is never carried far: at most 64 CSS px, 50 ms', () => {
-    // 3 px/ms for 50 ms would be 150 px: held to 64.
-    expect(predictAt(drag(4, 48, 16, 1000), 1000, 1100)!.x).toBe(100 + 48 * 3 + 64);
+  it('is drawn where the shared place has it at the frame, not where the last move heard put it', () => {
+    screenSpaceForTests.setWanted(true);
+    screenSpaceForTests.take(geometry(desktop, 100, 50, 1.5, 1));
+    screenSpaceForTests.frame();
+    expect(screenGeometry()!.x).toBe(100);
+    // The window procedure has moved it on since: the frame draws that, the rest of the geometry heard.
+    const mem = memory(2, 140, 60);
+    screenSpaceForTests.share(mem);
+    screenSpaceForTests.frame();
+    expect(screenGeometry()).toMatchObject({ x: 140, y: 60, unitsPerCss: 1.5, desktop });
+    expect(heardGeometry()!.x).toBe(100);
+    // A step the page never heard of: drawn in the next frame all the same.
+    mem.set([4, 148, 60]);
+    screenSpaceForTests.frame();
+    expect(screenGeometry()!.x).toBe(148);
+    // Mid-write: the place heard, never half a place.
+    mem[0] = 5;
+    screenSpaceForTests.frame();
+    expect(screenGeometry()!.x).toBe(100);
+    // Off (the dev harness's measure without): the place heard.
+    mem[0] = 6;
+    setScreenSpaceFollowing(false);
+    screenSpaceForTests.frame();
+    expect(screenGeometry()!.x).toBe(100);
+    setScreenSpaceFollowing(true);
+    screenSpaceForTests.frame();
+    expect(screenGeometry()!.x).toBe(148);
   });
 
-  it('is never carried on after a jump, a turn, a stop, or with too few places', () => {
-    // A snap after a drag step: 300 px within the drag's 40 ms.
-    const snapped = [...drag(3, 8, 16, 1000), at(416, 1016)];
-    expect(predictAt(snapped, 1016, 1032)).toBe(snapped[3]);
-    // A surge: the second half five times as fast as the first.
-    const surge = [at(100, 968), at(108, 984), at(148, 1000)];
-    expect(predictAt(surge, 1000, 1016)).toBe(surge[2]);
-    // A turn back.
-    const turned = [at(100, 968), at(116, 984), at(100, 1000)];
-    expect(predictAt(turned, 1000, 1016)).toBe(turned[2]);
-    // Stopped: no place for 34 ms (a pause with the button held).
-    const steady = drag(3, 8, 16, 1000);
-    expect(predictAt(steady, 1040, 1056)).toBe(steady[2]);
-    // Two places only, another scale, no times.
-    expect(predictAt(drag(2, 8, 16, 1000), 1000, 1016)!.x).toBe(108);
-    const scaled = [at(100, 968, 1.5), at(108, 984), at(116, 1000)];
-    expect(predictAt(scaled, 1000, 1016)!.x).toBe(116);
-    const timeless = [geometry(desktop, 100, 50), geometry(desktop, 108, 50), geometry(desktop, 116, 50)];
-    expect(predictAt(timeless, 1000, 1016)).toBe(timeless[2]);
-    expect(predictAt([], 1000, 1016)).toBeNull();
+  it('has nothing predicted: drawn where it is, however fast it moved', () => {
+    screenSpaceForTests.setWanted(true);
+    for (let i = 0; i < 4; i++) screenSpaceForTests.take(geometry(desktop, 100 + 40 * i, 50));
+    screenSpaceForTests.frame();
+    expect(screenGeometry()!.x).toBe(220);
+  });
+});
+
+describe('the image padded with its edge', () => {
+  it('is padded a quarter of its size each way, less where the canvas would be too big', () => {
+    expect(imagePad(1920, 1080)).toEqual({ x: 480, y: 270 });
+    // 8192 a side at most: 6000 + 2 x 1096.
+    expect(imagePad(6000, 1000).x).toBe(1096);
+    // Too big alone: unpadded (the background colour past its edge).
+    expect(imagePad(9000, 1000)).toEqual({ x: 0, y: 0 });
+    expect(imagePad(0, 100)).toEqual({ x: 0, y: 0 });
+    const big = imagePad(7000, 4000);
+    expect((7000 + 2 * big.x) * (4000 + 2 * big.y)).toBeLessThanOrEqual(8192 * 4096);
   });
 
-  it('stays predicted through a hand\'s jitter and a move loop\'s uneven steps', () => {
-    // A hand-held drag to the right at about 0.5 px/ms, places 2 to 7 ms apart (several a frame), uneven
-    // x steps and a y wobble of a px or two, as a recorded drag has them.
-    const xs = [0, 2, 5, 6, 10, 11, 15, 17, 18, 22, 25, 26, 30, 31, 35, 38];
-    const ys = [0, 1, 0, -1, 0, 1, 1, 0, -1, 0, 1, 0, -1, -1, 0, 1];
-    const ts = [0, 4, 9, 11, 18, 20, 27, 31, 33, 41, 46, 48, 56, 58, 66, 72];
-    const trace = xs.map((x, i) => ({ ...geometry(desktop, 300 + x, 200 + ys[i]!, 1, 1), at: 1000 + ts[i]! }));
-    let predictedEvery = true;
-    for (let i = 5; i < trace.length; i++) {
-      const seen = trace.slice(0, i + 1);
-      const now = seen[i]!.at;
-      const p = predictAt(seen, now, now + 8)!;
-      if (p === seen[i] || p.x <= seen[i]!.x) predictedEvery = false;
-    }
-    expect(predictedEvery).toBe(true);
-  });
-
-  it('is predicted during a drag alone, placed once a frame, and exact at the drag\'s end', () => {
-    vi.useFakeTimers({ now: 1000 });
-    try {
-      screenSpaceForTests.setWanted(true);
-      // Not dragged: a fast move is drawn where it is.
-      for (const g of drag(3, 8, 16, 1000)) screenSpaceForTests.take(g);
-      expect(screenGeometry()!.x).toBe(116);
-      // Dragged: ahead, placed in the frame.
-      vi.setSystemTime(1100);
-      screenSpaceForTests.drag(true);
-      for (const g of drag(3, 8, 16, 1100).map((g) => ({ ...g, x: g.x + 100 }))) screenSpaceForTests.take(g);
-      expect(heardGeometry()!.x).toBe(216);
-      expect(screenGeometry()!.x).toBeGreaterThan(216);
-      // The drag's first prediction whole: no frame of lag at its start.
-      const full = screenGeometry()!.x;
-      screenSpaceForTests.frame();
-      expect(screenGeometry()!.x).toBeCloseTo(full, 5);
-      // Off mid-drag: eased out to exact over three frames.
-      setScreenSpacePrediction(false);
-      screenSpaceForTests.frame();
-      expect(screenGeometry()!.x).toBeGreaterThan(216);
-      screenSpaceForTests.frame();
-      screenSpaceForTests.frame();
-      expect(screenGeometry()!.x).toBe(216);
-      // Back on mid-drag: eased in, a third of the lead first.
-      setScreenSpacePrediction(true);
-      screenSpaceForTests.frame();
-      expect(screenGeometry()!.x - 216).toBeCloseTo((full - 216) / 3, 1);
-      screenSpaceForTests.frame();
-      screenSpaceForTests.frame();
-      expect(screenGeometry()!.x).toBeCloseTo(full, 5);
-      // The drag ends: exact at once.
-      screenSpaceForTests.drag(false);
-      screenSpaceForTests.frame();
-      expect(screenGeometry()!.x).toBe(216);
-    } finally {
-      vi.useRealTimers();
-    }
+  it('places the image itself where covering the desktop puts it, its padding around', () => {
+    const g = geometry({ x: 0, y: 0, width: 3840, height: 2160 }, 100, 50);
+    const r = imagePlacement(g, 1920, 1080);
+    const p = paddedPlacement(g, 1920, 1080, { x: 480, y: 270 });
+    // Scaled 2x: 960 x 540 px of padding each way.
+    expect(p).toEqual({ left: r.left - 960, top: r.top - 540, width: r.width + 1920, height: r.height + 1080 });
+    expect(paddedPlacement(g, 1920, 1080, { x: 0, y: 0 })).toEqual(r);
   });
 });
 

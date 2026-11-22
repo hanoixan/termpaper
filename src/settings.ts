@@ -4,7 +4,7 @@ import { stableStringify } from './layout';
 import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
 import { describeError, log, warnWith } from './log';
 import { applyChrome, parseHex } from './chrome';
-import { imagePlacement, onScreenGeometry, screenGeometry, setScreenSpaceWanted } from './screen-space';
+import { imagePad, onScreenGeometry, paddedPlacement, screenGeometry, setScreenSpaceWanted } from './screen-space';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -459,16 +459,71 @@ let imageSize: { width: number; height: number } | null = null;
 
 /** The image whose size is being decoded (`measureImage`), so it is decoded once. */
 let measuring = '';
+/** Screen space's image: padded with its edge (`padImage`), and by how much, in the image's px. */
+let screenImage: { url: string; pad: { x: number; y: number } } | null = null;
 
-/** The image's own size, for screen space alone: decoded once per image, when screen space first needs it. */
+/** The screen space image let go of (its padded copy's blob). */
+function dropScreenImage(): void {
+  if (screenImage?.url.startsWith('blob:')) URL.revokeObjectURL(screenImage.url);
+  screenImage = null;
+}
+
+/**
+ * The image with each side padded by its edge texels, stretched (`imagePad`): the clamped sampling a
+ * texture's CLAMP_TO_EDGE gives, so a window drawn a frame behind its move, or hanging off the desktop,
+ * shows the picture's edge carried on, not the background colour. Called back with its blob URL and
+ * padding, or with the image itself unpadded where a canvas cannot be had or would be too big.
+ */
+function padImage(img: HTMLImageElement, dataUrl: string, done: (url: string, pad: { x: number; y: number }) => void): void {
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  const pad = imagePad(w, h);
+  const canvas = typeof document === 'undefined' || !pad.x || !pad.y ? null : document.createElement('canvas');
+  const ctx = canvas?.getContext('2d');
+  if (!canvas || !ctx || typeof canvas.toBlob !== 'function') {
+    done(dataUrl, { x: 0, y: 0 });
+    return;
+  }
+  const { x, y } = pad;
+  canvas.width = w + 2 * x;
+  canvas.height = h + 2 * y;
+  // Each edge's last row or column stretched outward, nearest: its texels, unblended.
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, x, y);
+  ctx.drawImage(img, 0, 0, w, 1, x, 0, w, y);
+  ctx.drawImage(img, 0, h - 1, w, 1, x, y + h, w, y);
+  ctx.drawImage(img, 0, 0, 1, h, 0, y, x, h);
+  ctx.drawImage(img, w - 1, 0, 1, h, x + w, y, x, h);
+  ctx.drawImage(img, 0, 0, 1, 1, 0, 0, x, y);
+  ctx.drawImage(img, w - 1, 0, 1, 1, x + w, 0, x, y);
+  ctx.drawImage(img, 0, h - 1, 1, 1, 0, y + h, x, y);
+  ctx.drawImage(img, w - 1, h - 1, 1, 1, x + w, y + h, x, y);
+  canvas.toBlob((blob) => {
+    if (blob) done(URL.createObjectURL(blob), pad);
+    else done(dataUrl, { x: 0, y: 0 });
+  }, 'image/png');
+}
+
+/**
+ * The image's own size, and its padded copy (`padImage`), for screen space alone: made once per image, when
+ * screen space first needs it.
+ */
 function measureImage(dataUrl: string): void {
   if (!dataUrl || measuring === dataUrl || typeof Image === 'undefined') return;
   measuring = dataUrl;
   const img = new Image();
   img.onload = () => {
     if (cachedImageDataUrl !== dataUrl) return;
-    imageSize = { width: img.naturalWidth, height: img.naturalHeight };
-    if (screenGeometry()) applyPaneBackgrounds();
+    padImage(img, dataUrl, (url, pad) => {
+      if (cachedImageDataUrl !== dataUrl) {
+        if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+        return;
+      }
+      dropScreenImage();
+      screenImage = { url, pad };
+      imageSize = { width: img.naturalWidth, height: img.naturalHeight };
+      if (screenGeometry()) applyPaneBackgrounds();
+    });
   };
   img.src = dataUrl;
 }
@@ -517,6 +572,7 @@ function applyBackgroundImage(): void {
         .then((dataUrl) => {
           cachedImageDataUrl = dataUrl;
           imageSize = null;
+          dropScreenImage();
           measuring = '';
           applyPaneBackgrounds();
         })
@@ -525,6 +581,7 @@ function applyBackgroundImage(): void {
           loadedImagePath = '';
           cachedImageDataUrl = '';
           imageSize = null;
+          dropScreenImage();
           applyPaneBackgrounds();
         });
     } else {
@@ -534,6 +591,7 @@ function applyBackgroundImage(): void {
     loadedImagePath = '';
     cachedImageDataUrl = '';
     imageSize = null;
+    dropScreenImage();
     applyPaneBackgrounds();
   }
 }
@@ -564,7 +622,9 @@ export function applyPaneBackgrounds(root: ParentNode = document): void {
       // Layer: semi-transparent backgroundColor on top of image controls effective opacity
       const [r, g, b] = hexToRgb(shownBackgroundColor());
       const overlayAlpha = 1 - current.backgroundImageOpacity / 100;
-      layer.style.backgroundImage = `linear-gradient(rgba(${r},${g},${b},${overlayAlpha}), rgba(${r},${g},${b},${overlayAlpha})), url(${cachedImageDataUrl})`;
+      // In screen space the padded copy (`padImage`), its edge carried on past the picture.
+      const url = screen && screenImage ? screenImage.url : cachedImageDataUrl;
+      layer.style.backgroundImage = `linear-gradient(rgba(${r},${g},${b},${overlayAlpha}), rgba(${r},${g},${b},${overlayAlpha})), url(${url})`;
       // In screen space the image's layer has the desktop's size and place (`placeScreenImage`), the
       // overlay the window's; else both cover the window.
       layer.style.backgroundSize = screen ? `auto, var(${SCREEN_SIZE})` : 'cover';
@@ -596,13 +656,13 @@ function placeScreenImage(): boolean {
   const root = document.documentElement;
   // Decoded only once screen space asks for it: placed when it is.
   if (g && !imageSize) measureImage(cachedImageDataUrl);
-  if (!g || !imageSize) {
+  if (!g || !imageSize || !screenImage) {
     root.style.removeProperty(SCREEN_SIZE);
     root.style.removeProperty(SCREEN_POSITION);
     layersInScreen = false;
     return false;
   }
-  const r = imagePlacement(g, imageSize.width, imageSize.height);
+  const r = paddedPlacement(g, imageSize.width, imageSize.height, screenImage.pad);
   root.style.setProperty(SCREEN_SIZE, `${r.width}px ${r.height}px`);
   root.style.setProperty(SCREEN_POSITION, `${r.left}px ${r.top}px`);
   layersInScreen = true;
@@ -613,7 +673,7 @@ function placeScreenImage(): boolean {
 // begun or left sets every layer again.
 onScreenGeometry(() => {
   const image = !!cachedImageDataUrl && !pageShown;
-  if (image && layersInScreen && screenGeometry() && imageSize) placeScreenImage();
+  if (image && layersInScreen && screenGeometry() && imageSize && screenImage) placeScreenImage();
   else applyPaneBackgrounds();
 });
 

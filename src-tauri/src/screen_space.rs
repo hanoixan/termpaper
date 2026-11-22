@@ -27,14 +27,12 @@
 //! up, the window's place is read from the window server at each frame (`mac`).
 //!
 //! A moved window shows at its new place at once, composed by the system with the page's last frame; the
-//! page hears of the move and draws its picture there in a later frame (about 10 ms after the move on
-//! Windows, then a frame to show: the screen-space check's drag-lag step). That frame cannot be won back
-//! by hearing sooner: on Windows WM_WINDOWPOSCHANGING comes microseconds before WM_WINDOWPOSCHANGED in
-//! the same move, and the page's frame still shows a composition after the window's. So each geometry
-//! carries when it was seen (`at`), each platform says when a drag starts and ends (`DRAG_EVENT`), and
-//! during a drag alone the page draws the picture where the window will be when its frame shows
-//! (src/screen-space.ts `predictAt`): measured on Windows against what reached the screen
-//! (dev_harness.rs `background.drag`), a mean trail of about 7 px without at 8 px a step, under 3 with.
+//! page draws its picture for where the window is at each frame it draws, the latest place known when the
+//! frame is drawn, with nothing predicted (src/screen-space.ts `frame`). On Windows that place is read in
+//! the frame itself, from memory the window procedure writes at each WM_WINDOWPOSCHANGING and
+//! WM_WINDOWPOSCHANGED, which the page reads synchronously (`win`, WebView2's shared buffer), not the
+//! place a move event brought, which is a few ms old by the frame; on macOS it is the window server's
+//! latest (`mac`), on KDE's Wayland KWin's latest report (kwin.rs).
 
 use serde::Serialize;
 use std::collections::HashSet;
@@ -47,42 +45,6 @@ pub const GEOMETRY_EVENT: &str = "termpaper://screen-geometry";
 /// Told to a window whose place could not be watched after all (kwin.rs `watch`): why, for Settings.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const FAILED_EVENT: &str = "termpaper://screen-space-failed";
-
-/// Told to a watching window when a drag of it starts and ends (`drag`): `{ moving }`. The page predicts
-/// a dragged window's place while one lasts, and goes to its exact place at its end (src/screen-space.ts).
-/// Windows: WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE (`win`); macOS: the follower's start and the button's
-/// release (`mac`); KDE's Wayland: KWin's interactive move (kwin.rs `watch_script`).
-pub const DRAG_EVENT: &str = "termpaper://screen-drag";
-
-/// The drag signals' numbers, in the order the platform gave them (`drag_numbered`).
-static DRAG_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// The next drag signal's number: taken where the platform gives the signal, so a signal told later
-/// (from another thread) still sorts as given.
-pub fn next_drag_seq() -> u64 {
-    DRAG_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-}
-
-/// Tells `window` a drag of it started (`moving`) or ended, if it watches, numbered now (the Mac's
-/// follower, KWin's reports; Windows numbers its own in the window procedure).
-#[cfg_attr(windows, allow(dead_code))]
-pub fn drag(window: &tauri::WebviewWindow, moving: bool) {
-    drag_numbered(window, moving, next_drag_seq());
-}
-
-/// Tells `window` a drag of it started (`moving`) or ended, signal `seq`: the page keeps the latest
-/// number's, so an end that overtakes its own start (a quick click on the caption) is never undone by it.
-pub fn drag_numbered(window: &tauri::WebviewWindow, moving: bool, seq: u64) {
-    use tauri::Emitter;
-    if !watching(window.label()) {
-        return;
-    }
-    let _ = window.emit_to(
-        tauri::EventTarget::webview_window(window.label()),
-        DRAG_EVENT,
-        serde_json::json!({ "moving": moving, "seq": seq }),
-    );
-}
 
 /// A rectangle in the desktop's units.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -140,8 +102,8 @@ pub struct Geometry {
     /// is laid out alike in each and shows one picture across monitors of different DPIs (Windows: the
     /// primary monitor's scale; elsewhere 1, as a CSS px is a logical one everywhere).
     pub page_units_per_css: f64,
-    /// When the window was seen at this place, in ms since 1970 (`send`): the page predicts a moving
-    /// window's place from two of them (src/screen-space.ts), and measures how late it draws.
+    /// When the window was seen at this place, in ms since 1970 (`send`): the dev harness measures how
+    /// late the page draws it (src/dev-harness/background.ts `background.trace`).
     pub at: f64,
 }
 
@@ -429,18 +391,27 @@ pub fn screen_space_watch(window: tauri::WebviewWindow, on: bool) {
     #[cfg(windows)]
     if on {
         win::observe(&window);
+        win::share(&window);
     }
     if on {
         tell(&window);
     }
 }
 
-/// Windows: a drag's start and end, WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE, which the system's move loop
-/// sends; told to the page (`drag`) from a thread of its own, as nothing of Tauri's runs inside the window
-/// procedure.
+/// Windows: the window's place, as the window procedure has it at each WM_WINDOWPOSCHANGING (where the
+/// window is about to be, a move's every step) and WM_WINDOWPOSCHANGED, written to memory shared with the
+/// page (WebView2's shared buffer, posted to it as `{"termpaper":"screen-place"}`): four f64s, a count
+/// odd while being written and even once written (0: nothing yet), then the page's top left in the
+/// desktop's units (physical px), as `Geometry` has it. The page reads it in each frame it draws, so the
+/// picture is drawn where the window is then (src/screen-space.ts `sharedPlace`).
 #[cfg(windows)]
 mod win {
     use std::sync::Mutex;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment12, ICoreWebView2SharedBuffer, ICoreWebView2_17,
+        COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
+    };
+    use windows::core::Interface;
 
     type SubclassProc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
     #[link(name = "comctl32")]
@@ -449,32 +420,157 @@ mod win {
         fn RemoveWindowSubclass(hwnd: isize, proc_: SubclassProc, id: usize) -> i32;
         fn DefSubclassProc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
     }
+    #[link(name = "user32")]
+    extern "system" {
+        fn ClientToScreen(hwnd: isize, point: *mut Point) -> i32;
+        fn GetWindowRect(hwnd: isize, rect: *mut WinRect) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+    }
     const WM_NCDESTROY: u32 = 0x0082;
+    const WM_WINDOWPOSCHANGING: u32 = 0x0046;
+    const WM_WINDOWPOSCHANGED: u32 = 0x0047;
+    #[cfg(feature = "dev-harness")]
     const WM_ENTERSIZEMOVE: u32 = 0x0231;
+    #[cfg(feature = "dev-harness")]
     const WM_EXITSIZEMOVE: u32 = 0x0232;
+    const SWP_NOMOVE: u32 = 0x0002;
     /// The subclass's id (frame.rs has its own).
     const ID: usize = 0x7470_7364;
+    /// The shared memory's size: the count, x, y, and one spare f64.
+    const SHARED_BYTES: u64 = 32;
 
     /// The windows observed, by their handle.
-    static WINDOWS: Mutex<Vec<(isize, tauri::WebviewWindow)>> = Mutex::new(Vec::new());
+    static WINDOWS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+    /// Each window's shared memory, by its handle: its address (written under this lock alone, and
+    /// dropped from here before its buffer is let go).
+    static PLACES: Mutex<Vec<(isize, usize)>> = Mutex::new(Vec::new());
+    thread_local! {
+        /// The shared buffers, by their window's handle: on the main thread, where WebView2 is.
+        static BUFFERS: std::cell::RefCell<Vec<(isize, ICoreWebView2SharedBuffer)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    #[repr(C)]
+    struct WindowPos {
+        hwnd: isize,
+        after: isize,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct WinRect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
 
     pub fn observe(window: &tauri::WebviewWindow) {
         let Ok(hwnd) = window.hwnd() else { return };
         let hwnd = hwnd.0 as isize;
         let mut all = crate::session::lock(&WINDOWS);
-        if all.iter().any(|(h, _)| *h == hwnd) {
+        if all.contains(&hwnd) {
             return;
         }
         if unsafe { SetWindowSubclass(hwnd, subclass, ID, 0) } != 0 {
-            all.push((hwnd, window.clone()));
+            all.push(hwnd);
         }
     }
 
-    fn window_of(hwnd: isize) -> Option<tauri::WebviewWindow> {
-        crate::session::lock(&WINDOWS)
-            .iter()
-            .find(|(h, _)| *h == hwnd)
-            .map(|(_, w)| w.clone())
+    /// The window's place shared with its page (a buffer made once a window, posted again to each page
+    /// that watches: a page loaded again has lost it), with its place now. Where WebView2 has no shared
+    /// buffers (a runtime before 1.0.1661), the page draws the latest place heard instead.
+    pub fn share(window: &tauri::WebviewWindow) {
+        let Ok(hwnd) = window.hwnd() else { return };
+        let hwnd = hwnd.0 as isize;
+        let label = window.label().to_string();
+        let _ = window.with_webview(move |webview| {
+            let made = (|| -> windows::core::Result<()> {
+                let buffer = match BUFFERS.with(|b| {
+                    b.borrow().iter().find(|(h, _)| *h == hwnd).map(|(_, b)| b.clone())
+                }) {
+                    Some(buffer) => buffer,
+                    None => {
+                        let env = webview.environment().cast::<ICoreWebView2Environment12>()?;
+                        let buffer = unsafe { env.CreateSharedBuffer(SHARED_BYTES)? };
+                        let mut mem: *mut u8 = std::ptr::null_mut();
+                        unsafe { buffer.Buffer(&mut mem)? };
+                        if mem.is_null() {
+                            return Err(windows::core::Error::empty());
+                        }
+                        BUFFERS.with(|b| b.borrow_mut().push((hwnd, buffer.clone())));
+                        crate::session::lock(&PLACES).push((hwnd, mem as usize));
+                        buffer
+                    }
+                };
+                write_client(hwnd);
+                let core = unsafe { webview.controller().CoreWebView2()? }.cast::<ICoreWebView2_17>()?;
+                unsafe {
+                    core.PostSharedBufferToScript(
+                        &buffer,
+                        COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
+                        windows::core::w!(r#"{"termpaper":"screen-place"}"#),
+                    )
+                }
+            })();
+            if let Err(e) = made {
+                crate::applog::warn(&format!(
+                    "screen space: window {label}'s place not shared with its page ({e}): it draws the place last heard"
+                ));
+            }
+        });
+    }
+
+    /// Writes `hwnd`'s page place, `x`, `y`, to its shared memory, if it has one.
+    fn write(hwnd: isize, x: f64, y: f64) {
+        let places = crate::session::lock(&PLACES);
+        let Some(&(_, mem)) = places.iter().find(|(h, _)| *h == hwnd) else {
+            return;
+        };
+        let p = mem as *mut f64;
+        use std::sync::atomic::{fence, Ordering};
+        // SAFETY: the buffer's memory, SHARED_BYTES long, lives while it is in PLACES (under this lock).
+        unsafe {
+            let count = std::ptr::read_volatile(p);
+            let count = if count.is_finite() && count >= 0.0 {
+                count
+            } else {
+                0.0
+            };
+            let odd = count - count % 2.0 + 1.0;
+            std::ptr::write_volatile(p, odd);
+            fence(Ordering::SeqCst);
+            std::ptr::write_volatile(p.add(1), x);
+            std::ptr::write_volatile(p.add(2), y);
+            fence(Ordering::SeqCst);
+            std::ptr::write_volatile(p, odd + 1.0);
+        }
+    }
+
+    /// Where the window's client area's top left is on the screen (the page's: `Geometry`'s place).
+    fn client_origin(hwnd: isize) -> Option<(i32, i32)> {
+        let mut at = Point::default();
+        (unsafe { ClientToScreen(hwnd, &mut at) } != 0).then_some((at.x, at.y))
+    }
+
+    /// The window's page place now, written, unless it is minimised.
+    fn write_client(hwnd: isize) {
+        if unsafe { IsIconic(hwnd) } != 0 {
+            return;
+        }
+        if let Some((x, y)) = client_origin(hwnd) {
+            write(hwnd, x as f64, y as f64);
+        }
     }
 
     unsafe extern "system" fn subclass(
@@ -486,23 +582,36 @@ mod win {
         _data: usize,
     ) -> isize {
         match msg {
-            WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
-                if let Some(window) = window_of(hwnd) {
-                    let moving = msg == WM_ENTERSIZEMOVE;
-                    // Numbered here, in the order the move loop sends them; told from a thread.
-                    let seq = super::next_drag_seq();
-                    std::thread::spawn(move || {
-                        if !moving {
-                            // Its place now, exactly, then the drag's end.
-                            super::tell(&window);
-                        }
-                        super::drag_numbered(&window, moving, seq);
-                    });
+            WM_WINDOWPOSCHANGING if lparam != 0 => {
+                // Where the window is about to be (a move's step, before it is shown there): its page
+                // as far from its frame's top left as now.
+                let pos = &*(lparam as *const WindowPos);
+                let mut frame = WinRect::default();
+                if pos.flags & SWP_NOMOVE == 0
+                    && pos.x > -32000
+                    && IsIconic(hwnd) == 0
+                    && GetWindowRect(hwnd, &mut frame) != 0
+                {
+                    if let Some((cx, cy)) = client_origin(hwnd) {
+                        write(
+                            hwnd,
+                            (pos.x + cx - frame.left) as f64,
+                            (pos.y + cy - frame.top) as f64,
+                        );
+                    }
                 }
+            }
+            WM_WINDOWPOSCHANGED => {
+                // Where it is, exactly, once the system has put it there.
+                let answer = DefSubclassProc(hwnd, msg, wparam, lparam);
+                write_client(hwnd);
+                return answer;
             }
             WM_NCDESTROY => {
                 RemoveWindowSubclass(hwnd, subclass, ID);
-                crate::session::lock(&WINDOWS).retain(|(h, _)| *h != hwnd);
+                crate::session::lock(&WINDOWS).retain(|h| *h != hwnd);
+                crate::session::lock(&PLACES).retain(|(h, _)| *h != hwnd);
+                BUFFERS.with(|b| b.borrow_mut().retain(|(h, _)| *h != hwnd));
             }
             _ => {}
         }
@@ -657,14 +766,14 @@ pub fn white_columns(x0: i32, x1: i32, rows: &[i32]) -> Option<Vec<i32>> {
     }
 }
 
-/// For the dev harness: a drag's start (`start`) or end, as the platform tells it: Windows' move loop's
-/// messages to the window (`win`), elsewhere the page told directly (`drag`).
+/// For the dev harness: a drag's start (`start`) or end as Windows' move loop sends them to the window
+/// (`win`), so a measured drag is one as the system has it; nothing elsewhere.
 #[cfg(feature = "dev-harness")]
 pub fn harness_drag(window: &tauri::WebviewWindow, start: bool) {
     #[cfg(windows)]
     win::send_move_loop(window, start);
     #[cfg(not(windows))]
-    drag(window, start);
+    let _ = (window, start);
 }
 
 /// macOS: a drag followed from the window server (the module's doc).
@@ -695,7 +804,8 @@ mod mac {
     /// kCGWindowListOptionIncludingWindow: the one window named.
     const INCLUDING_WINDOW: u32 = 1 << 3;
     /// How often a drag is followed (twice a frame: a place read just after a frame starts is not a
-    /// frame old by the next; the page predicts from each place's time), and for how long at most.
+    /// frame old by the next, so each frame draws a place at most half a frame old), and for how long at
+    /// most.
     const EVERY: Duration = Duration::from_millis(8);
     const AT_MOST: Duration = Duration::from_secs(120);
 
@@ -799,7 +909,6 @@ mod mac {
         };
         // The monitors do not change in a drag: taken once, so a tick is one window server read.
         let monitors = std::sync::Arc::new(super::monitors(&window));
-        super::drag(&window, true);
         std::thread::spawn(move || {
             let started = Instant::now();
             loop {
@@ -835,7 +944,6 @@ mod mac {
             let last = window.clone();
             let _ = window.run_on_main_thread(move || {
                 super::tell(&last);
-                super::drag(&last, false);
                 stop(last.label());
             });
         });

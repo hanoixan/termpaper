@@ -1208,8 +1208,8 @@ mod live {
     }
 
     /// How far a window's screen space picture trails (or runs ahead of) the window while it is dragged.
-    /// The page traces its frames (src/dev-harness/background.ts `background.trace`; `predict`: a dragged
-    /// window's place predicted or not). A drag starts as the platform says one does (Windows: the move
+    /// The page traces its frames (src/dev-harness/background.ts `background.trace`; `follow`: the page's
+    /// shared place read in each frame or only the place heard). A drag starts as the platform says one does (Windows: the move
     /// loop's WM_ENTERSIZEMOVE, sent to the window), the window is moved by `dx` logical px in `steps`
     /// steps `intervalMs` apart (or with `unsynced` 7 to 13 ms apart, unsynced with the display; never
     /// activated), with one step of `jump` px instead at step `jumpAt`;
@@ -1223,7 +1223,8 @@ mod live {
     /// the window (CSS px, along the move; negative: it ran ahead). `trailPx`: the mean over the drag's
     /// readings (a picture a frame late shows moved for part of each step: the mean is its time-averaged
     /// trail), `aheadPx` the furthest ahead of any; `jumpAheadPx` and `snapAheadPx` the furthest ahead from a
-    /// frame (17 ms) to 100 ms after the jump and the snap.
+    /// frame (17 ms) to 100 ms after the jump and the snap; `stepJitterPx` the mean change from one reading
+    /// to the next (the stutter) and `jitterPx` the readings' standard deviation.
     fn background_drag(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
         let window = window_of(app, &params)?;
         let steps = params["steps"].as_u64().unwrap_or(30).clamp(2, 200);
@@ -1237,7 +1238,7 @@ mod live {
         ask_page(
             app,
             "background.trace",
-            json!({ "window": label, "action": "start", "predict": params["predict"].as_bool().unwrap_or(true) }),
+            json!({ "window": label, "action": "start", "follow": params["follow"].as_bool().unwrap_or(true) }),
         )?;
         std::thread::sleep(Duration::from_millis(200));
         let scale = window.scale_factor().unwrap_or(1.0);
@@ -1357,6 +1358,19 @@ mod live {
                 .reduce(f64::min)
                 .map(round)
         };
+        let jitter = (in_drag.len() > 1).then(|| {
+            let mean = in_drag.iter().sum::<f64>() / in_drag.len() as f64;
+            round(
+                (in_drag.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / in_drag.len() as f64)
+                    .sqrt(),
+            )
+        });
+        let step_jitter = (in_drag.len() > 1).then(|| {
+            round(
+                in_drag.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f64>()
+                    / (in_drag.len() - 1) as f64,
+            )
+        });
         // The readings' 10th percentile: how far ahead, but for the read noise's outliers (a reading as the
         // screen still shows the window's last place).
         let ahead10 = {
@@ -1372,6 +1386,11 @@ mod live {
                 "trailPx": (!in_drag.is_empty()).then(|| round(in_drag.iter().sum::<f64>() / in_drag.len() as f64)),
                 "aheadPx": in_drag.iter().copied().reduce(f64::min).map(round),
                 "ahead10Px": ahead10,
+                // How much the picture's place against the window wobbles from reading to reading: the
+                // standard deviation of the drag's readings, and the mean change between successive ones
+                // (stutter, where the mean trail says nothing).
+                "jitterPx": jitter,
+                "stepJitterPx": step_jitter,
                 "behindPx": in_drag.iter().copied().reduce(f64::max).map(round),
                 "jumpAheadPx": after(jumped_at),
                 "snapAheadPx": after(snapped_at),

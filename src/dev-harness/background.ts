@@ -9,7 +9,7 @@
 import type { ViewLeaf } from '../split-view';
 import { BACKGROUND_FRAME_ID } from '../background-page';
 import { bufferText, until } from '../harness/wait';
-import { desktopInWindow, heardGeometry, screenGeometry, screenSpaceOff, setScreenSpacePrediction, type ScreenGeometry } from '../screen-space';
+import { desktopInWindow, heardGeometry, onScreenSpaceFrame, screenGeometry, screenSpaceFollowState, screenSpaceOff, setScreenSpaceFollowing, type ScreenGeometry } from '../screen-space';
 import { BACKGROUND_BOX_ID } from '../background-page';
 
 /** What the check's page says of itself. */
@@ -320,9 +320,11 @@ interface TracedFrame {
   y: number;
   unitsPerCss: number;
   heardAt: number;
+  /** The place last heard's x, against which the place the frame drew led. */
+  heardX: number;
 }
 
-let tracing: { frames: TracedFrame[]; raf: number } | null = null;
+let tracing: { frames: TracedFrame[]; ticks: number[]; raf: number; stop: () => void } | null = null;
 
 const median = (v: number[]) => {
   if (!v.length) return null;
@@ -332,8 +334,8 @@ const median = (v: number[]) => {
 
 /**
  * How far the screen space picture trails a moving window (dev_harness.rs `background.drag`): `start`
- * records each frame the page draws (when, and the place its picture followed), with a moving window's
- * place predicted or not (`predict`); `stop` reads them against the window's real places (`timeline`:
+ * records each frame the picture is placed in (when, and the place it was placed for), with the shared
+ * place read in each frame or not (`follow`); `stop` reads them against the window's real places (`timeline`:
  * when it was put where, in the desktop's units, from the Rust side). Each frame shows about a frame
  * after it is drawn, so it is held against where the window was then: `lagPx`, the picture's distance
  * behind the window in CSS px (median, of the frames while it moved; negative: ahead), and `latencyMs`,
@@ -341,28 +343,41 @@ const median = (v: number[]) => {
  */
 export function backgroundTrace(params: Record<string, unknown>) {
   if (params.action === 'start') {
-    if (tracing) cancelAnimationFrame(tracing.raf);
-    setScreenSpacePrediction(params.predict !== false);
+    if (tracing) {
+      cancelAnimationFrame(tracing.raf);
+      tracing.stop();
+    }
+    setScreenSpaceFollowing(params.follow !== false);
     const frames: TracedFrame[] = [];
-    const tick = () => {
+    const ticks: number[] = [];
+    // Each frame the picture is placed in, as it is placed (screen-space.ts `frame`, after the place is
+    // read in it); and every frame the page draws, for the frame interval.
+    const stop = onScreenSpaceFrame(() => {
       const g = screenGeometry();
       const heard = heardGeometry();
       if (g && heard) {
         // One clock with the Rust side's timeline: the system's wall clock.
-        frames.push({ t: Date.now(), x: g.x, y: g.y, unitsPerCss: g.unitsPerCss || 1, heardAt: heard.at ?? 0 });
+        frames.push({ t: Date.now(), x: g.x, y: g.y, unitsPerCss: g.unitsPerCss || 1, heardAt: heard.at ?? 0, heardX: heard.x });
       }
+    });
+    const tick = () => {
+      ticks.push(Date.now());
       if (tracing) tracing.raf = requestAnimationFrame(tick);
     };
-    tracing = { frames, raf: requestAnimationFrame(tick) };
-    return { tracing: true, predict: params.predict !== false };
+    tracing = { frames, ticks, raf: requestAnimationFrame(tick), stop };
+    return { tracing: true, follow: params.follow !== false };
   }
   const frames = tracing?.frames ?? [];
-  if (tracing) cancelAnimationFrame(tracing.raf);
+  const ticks = tracing?.ticks ?? [];
+  if (tracing) {
+    cancelAnimationFrame(tracing.raf);
+    tracing.stop();
+  }
   tracing = null;
-  setScreenSpacePrediction(true);
+  setScreenSpaceFollowing(true);
   const timeline = (Array.isArray(params.timeline) ? params.timeline : []) as { t: number; x: number; y: number }[];
   if (!timeline.length || frames.length < 2) return { frames: frames.length, moving: 0, lagPx: null, latencyMs: null };
-  const intervals = frames.slice(1).map((f, i) => f.t - frames[i]!.t).filter((d) => d > 0 && d < 100);
+  const intervals = ticks.slice(1).map((t, i) => t - ticks[i]!).filter((d) => d > 0 && d < 100);
   const frameMs = median(intervals) ?? 16.7;
   const at = (t: number) => {
     let place = null as { x: number; y: number } | null;
@@ -373,6 +388,7 @@ export function backgroundTrace(params: Record<string, unknown>) {
   const end = timeline[timeline.length - 1]!.t;
   const lags: number[] = [];
   const latencies: number[] = [];
+  const leads: number[] = [];
   for (const f of frames) {
     if (f.t < start || f.t > end) continue;
     // Shown a frame after it is drawn: against where the window is then.
@@ -384,6 +400,9 @@ export function backgroundTrace(params: Record<string, unknown>) {
     const dir = Math.sign((timeline[timeline.length - 1]!.x - timeline[0]!.x) || 1);
     lags.push(dir * dx + 0 * dy);
     if (f.heardAt) latencies.push(f.t - f.heardAt);
+    leads.push(dir * (f.x - f.heardX) / f.unitsPerCss);
   }
-  return { frames: frames.length, frameMs, moving: lags.length, lagPx: median(lags), latencyMs: median(latencies) };
+  // `readLeadPx`: how far the place the frame drew (the shared place read in it, screen-space.ts
+  // `sharedPlace`) was past the place last heard (median; 0 where nothing is shared, or with `follow` off).
+  return { frames: frames.length, frameMs, moving: lags.length, lagPx: median(lags), latencyMs: median(latencies), readLeadPx: median(leads), readLeadMaxPx: leads.length ? Math.max(...leads) : null, ...screenSpaceFollowState() };
 }
