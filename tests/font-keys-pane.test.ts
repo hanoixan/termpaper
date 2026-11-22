@@ -66,6 +66,50 @@ describe('the font size keys in a pane', () => {
     });
   }
 
+  it("leave a later key's release to the program when their own release never came (lost with the keyboard): kitty flags 11", async () => {
+    const pane = await makePane(invoke, SplitViewTree);
+    await pane.output('\x1b[>11u');
+    await settle();
+    pane.written();
+    pane.key('keydown', '=', 'Equal', { ctrl: true }); // its keyup never comes
+    expect(pane.leaf.terminal.options.fontSize).toBe(base() + 1);
+    pane.press('=', 'Equal');
+    await settle();
+    expect(pane.written()).toBe('\x1b[61u\x1b[61;1:3u');
+    // Lost with the keyboard: the pane forgets the press, and the key's next release is the program's.
+    pane.key('keydown', '=', 'Equal', { ctrl: true });
+    pane.leaf.container.querySelector('.xterm-helper-textarea')!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    pane.key('keyup', '=', 'Equal');
+    await settle();
+    expect(pane.written()).toBe('');
+    pane.dispose();
+  });
+
+  it('zoom from the mini split while the pane is scrolled back: the strip follows, and the program hears nothing', async () => {
+    const pane = await makePane(invoke, SplitViewTree);
+    await pane.output('\x1b[>11u' + Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\r\n'));
+    pane.leaf.terminal.scrollLines(-50);
+    const strip = pane.leaf.miniSplit.terminal;
+    expect(strip).not.toBeNull();
+    await settle();
+    pane.written();
+    const update = vi.spyOn(pane.leaf.miniSplit, 'update');
+    const at = strip!.textarea!;
+    const plus = pane.key('keydown', '=', 'Equal', { ctrl: true }, at);
+    pane.key('keyup', '=', 'Equal', { ctrl: true }, at);
+    expect(plus.defaultPrevented).toBe(true);
+    expect(pane.leaf.terminal.options.fontSize).toBe(base() + 1);
+    expect(update).toHaveBeenCalled();
+    // The strip (open again or still) has the pane's font.
+    expect(pane.leaf.miniSplit.terminal?.options.fontSize ?? base() + 1).toBe(base() + 1);
+    // Other keys typed there still go as the mode says.
+    pane.key('keydown', 'b', 'KeyB', {}, pane.leaf.miniSplit.terminal?.textarea ?? at);
+    await settle();
+    expect(pane.written()).toBe('\x1b[98u');
+    update.mockRestore();
+    pane.dispose();
+  });
+
   it('keep within the wheel\'s limits', async () => {
     const pane = await makePane(invoke, SplitViewTree);
     for (let i = 0; i < 100; i++) pane.press('=', 'Equal', { ctrl: true });

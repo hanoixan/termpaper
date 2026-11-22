@@ -36,7 +36,9 @@ export function offsetAfter(offset: number, key: FontKey): number {
 
 /**
  * One pane's font size keys: which presses were taken, so that their releases are too (a release whose press
- * went to the program is left to go there as well).
+ * went to the program is left to go there as well). A release may never come: macOS sends none for a key let
+ * go while Cmd is down, and none reaches the pane once it has lost the keyboard. So a fresh press of the key
+ * starts over, and the pane forgets them all when it loses the keyboard (`clear`).
  */
 export class FontKeys {
   private readonly held = new Set<string>();
@@ -55,11 +57,23 @@ export class FontKeys {
       return true;
     }
     if (e.type !== 'keydown') return false;
+    // A new press: an earlier one's release is not coming.
+    if (!e.repeat) this.held.delete(e.code);
     const key = fontKeyOf(e, this.mac());
-    if (!key) return false;
+    if (!key) {
+      if (!this.held.has(e.code)) return false;
+      // A repeat of a taken press, Ctrl let go first: still ours, as its release will be.
+      e.preventDefault();
+      return true;
+    }
     e.preventDefault();
     this.held.add(e.code);
     this.act(key, e);
     return true;
+  }
+
+  /** The pane lost the keyboard: the releases of the presses taken go elsewhere, or nowhere. */
+  clear(): void {
+    this.held.clear();
   }
 }

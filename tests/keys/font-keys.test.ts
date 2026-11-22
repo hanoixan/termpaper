@@ -32,6 +32,12 @@ describe('fontKeyOf', () => {
     expect(off('à', 'Digit0', { ctrl: true })).toBe('reset'); // AZERTY: 0 takes Shift, its key is still 0's
   });
 
+  it("on other layouts: German Shift+0 (=) and JIS Shift+- (=) are bigger, AZERTY's - (its 6 key) smaller", () => {
+    expect(off('=', 'Digit0', { ctrl: true, shift: true })).toBe('bigger');
+    expect(off('=', 'Minus', { ctrl: true, shift: true })).toBe('bigger');
+    expect(off('-', 'Digit6', { ctrl: true })).toBe('smaller');
+  });
+
   it('not without Ctrl, nor with Alt (AltGr) or the Windows key', () => {
     expect(off('=', 'Equal', {})).toBeNull();
     expect(off('=', 'Equal', { ctrl: true, alt: true })).toBeNull();
@@ -84,6 +90,34 @@ describe('FontKeys', () => {
     const keys = new FontKeys(() => false, () => {});
     expect(keys.handle(real(down('=', 'Equal')))).toBe(false);
     expect(keys.handle(real(up('=', 'Equal', { ctrl: true })))).toBe(false);
+  });
+
+  it("a press whose release never came (macOS sends none while Cmd is down) does not take a later key's release", () => {
+    const keys = new FontKeys(() => true, () => {});
+    expect(keys.handle(real(down('=', 'Equal', { meta: true })))).toBe(true);
+    // Cmd let go, no keyup for =; then a plain = , which goes to the program, press and release.
+    expect(keys.handle(real(down('=', 'Equal')))).toBe(false);
+    expect(keys.handle(real(up('=', 'Equal')))).toBe(false);
+  });
+
+  it('keeps the repeats of a taken press once Ctrl is let go, and their release', () => {
+    const act = vi.fn();
+    const keys = new FontKeys(() => false, act);
+    expect(keys.handle(real(down('=', 'Equal', { ctrl: true })))).toBe(true);
+    const repeat = real(down('=', 'Equal', { repeat: true }));
+    expect(keys.handle(repeat)).toBe(true);
+    expect(repeat.defaultPrevented).toBe(true);
+    expect(keys.handle(real(up('=', 'Equal')))).toBe(true);
+    expect(act).toHaveBeenCalledTimes(1);
+    // A repeat of a press it never took is left.
+    expect(keys.handle(real(down('=', 'Equal', { repeat: true })))).toBe(false);
+  });
+
+  it('forgets its presses when the pane loses the keyboard (clear): their releases are left', () => {
+    const keys = new FontKeys(() => false, () => {});
+    keys.handle(real(down('=', 'Equal', { ctrl: true })));
+    keys.clear();
+    expect(keys.handle(real(up('=', 'Equal')))).toBe(false);
   });
 
   it('asks which keyboard it is at each key (Cmd on macOS)', () => {

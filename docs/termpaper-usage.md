@@ -401,7 +401,7 @@ Each pane has its own zoom, in points from the **Font size** in Settings. The ke
 | `Ctrl+0`; `Cmd+0` on macOS | Back to the Settings font size |
 | `Ctrl+wheel` | Font a point bigger (up) or smaller (down), a point a step |
 
-The font size is kept between 6 and 48 points. The keys are never sent to the program, whatever keyboard mode it asked for; a picture that takes keys is offered them first and may keep them.
+The font size is kept between 6 and 48 points. The keys are never sent to the program, whatever keyboard mode it asked for; a picture that takes keys is offered them first and may keep them. With no keyboard mode a terminal sends nothing for Ctrl+=, Ctrl+- or Ctrl+0, so nothing is lost, and Ctrl+_ (Shift+-) stays the program's. Under a mode that reports them (win32-input-mode for console programs on Windows, kitty or modifyOtherKeys elsewhere) programs no longer get them: emacs's `C--` and `C-0`, Neovim's `<C-->`, `<C-=>` and `<C-0>` mappings. On French AZERTY `-` is on the 6 key, whose Ctrl+6 typed Ctrl+^ (vim's alternate file): there it is now Font a point smaller. On macOS none of this applies: the keys are Cmd's.
 
 ---
 

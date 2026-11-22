@@ -1,7 +1,7 @@
 {
   "name": "font-keys",
   "title": "Font size keys: Ctrl++, Ctrl+- and Ctrl+0 (Cmd's on macOS)",
-  "description": "The font size keys zoom the focused pane a point a press, as a Ctrl+wheel step does, and Ctrl+0 puts back the Settings size; on macOS they take Cmd instead. Whatever keyboard mode the program asked for (win32-input-mode on Windows, kitty flags 11 elsewhere, which report every key and its release), the program reads nothing of them, press or release: harness/checks/assets/keys_probe.py prints every key event it reads. The automatic steps press keys in the pane through its own input (pane.key) and read its font size (pane.input), with no window focused (run with -AutoOnly). The manual step is the real keyboard and the wheel.",
+  "description": "The font size keys zoom the focused pane a point a press, as a Ctrl+wheel step does, and Ctrl+0 puts back the Settings size; on macOS they take Cmd instead. Whatever keyboard mode the program asked for (win32-input-mode on Windows, kitty flags 11 elsewhere, which report every key and its release), the program reads nothing of them, press or release: harness/checks/assets/keys_probe.py prints every key event it reads. The automatic steps press keys in the pane through its own input (pane.key) and read its font size (pane.input), with no window focused (run with -AutoOnly). The manual steps are the real keyboard and the wheel, and on macOS a release after Cmd+=.",
   "steps": [
     {
       "id": "start",
@@ -80,7 +80,7 @@
       "id": "win32",
       "title": "Windows: the font size keys under win32-input-mode reach ConPTY as nothing",
       "kind": "auto",
-      "text": "keys_probe.py reads the console's key records. x, then Ctrl+=, Ctrl++ (with Shift), the number pad's Ctrl++, Ctrl+-, the number pad's Ctrl+-, Ctrl+0, Ctrl+= twice and the number pad's Ctrl+0, then y: the pane's font goes 15, 16, 17, 16, 15, 14, 16, 14, and the program reads x's press and release, then y's: no record of any font size key, pressed or released.",
+      "text": "keys_probe.py reads the console's key records. x, then Ctrl+=, Ctrl++ (with Shift), the number pad's Ctrl++, Ctrl+-, the number pad's Ctrl+-, Ctrl+0, Ctrl+= twice and the number pad's Ctrl+0, then y: the pane's font goes 15, 16, 17, 16, 15, 14, 16, 14, and the program reads x's press and release, then y's: no record of any font size key, pressed or released. (With a real keyboard Ctrl's and Shift's own records still reach the program, as for any key with them; pane.key presses no modifier key by itself.)",
       "platforms": [
         "windows"
       ],
@@ -398,7 +398,7 @@
       "id": "kitty",
       "title": "Linux and macOS: the font size keys under kitty flags 11 (every key and its release as an escape code) reach the program as nothing",
       "kind": "auto",
-      "text": "keys_probe.py asks for kitty flags 11. x, then the font size keys (Ctrl's on Linux, Cmd's on macOS), then y: the pane's font goes 15, 16, 17, 16, 15, 14, 16, 14, and the program reads x's press and release, then y's. On macOS Ctrl+= is the program's: it reads CSI 61;5u, and the font stays.",
+      "text": "keys_probe.py asks for kitty flags 11. x, then the font size keys (Ctrl's on Linux, Cmd's on macOS), then y: the pane's font goes 15, 16, 17, 16, 15, 14, 16, 14, and the program reads x's press and release, then y's. On macOS Ctrl+= is the program's: it reads CSI 61;5u, and the font stays. (With a real keyboard the modifier keys' own presses and releases still reach the program under flags 11, as for any key with them; pane.key presses no modifier key by itself.)",
       "platforms": [
         "linux",
         "wsl",
@@ -1436,6 +1436,19 @@
       "title": "The real keys, and Ctrl+wheel",
       "kind": "manual",
       "text": "Click the pane. Press Ctrl+= (Cmd+= on macOS) three times: the font grows a step each press. Press Ctrl+- (Cmd+-) once: it shrinks a step. Ctrl+wheel up and down still zooms. Press Ctrl+0 (Cmd+0): the font is back at the Settings size. On the number pad, Ctrl++ and Ctrl+- do the same. Nothing is typed at the prompt, and the window itself never zooms (its tabs and title bar keep their size).",
+      "run": [],
+      "shots": [
+        "main"
+      ]
+    },
+    {
+      "id": "real-keys-mac",
+      "title": "macOS: Cmd+= with a program reading every key and its release",
+      "kind": "manual",
+      "platforms": [
+        "macos"
+      ],
+      "text": "macOS sends no release for a key let go while Cmd is down: this checks the next plain key's release still reaches the program. Click the pane and run (it ends after a minute without keys, or at Ctrl+C): python3 \"{{checks}}/assets/keys_probe.py\" --tag F5 --flags 11 (Homebrew's python3 if the system's is missing). Press Cmd+=: the font grows a step, and the probe prints no line with 61 (it may print Cmd's own, 57444 or 57450). Let Cmd go, then press and release a plain =: the probe prints \\e[61u and then \\e[61;1:3u, its release. Press Cmd+0, then Ctrl+C to end the probe.",
       "run": [],
       "shots": [
         "main"

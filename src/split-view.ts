@@ -685,6 +685,8 @@ export class SplitViewTree {
     };
 
     wireZoom(leaf);
+    // The keyboard left the pane (another pane, another window): the font keys' releases will not come here.
+    container.addEventListener('focusout', () => leaf.fontKeys.clear(), { signal: listening.signal });
 
     // Right clicks and the menu key (pane-right-click.ts): a plain right click is the terminal's; Shift+right
     // click opens the pane menu at the pointer (on macOS Ctrl+click is the right button), and the menu key
