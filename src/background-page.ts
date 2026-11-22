@@ -19,11 +19,17 @@
  *   page visible: `setMinimized`). A network page in the wrapper has only the first.
  * - A page that could not be opened, or was left out for safety (background_page.rs `SAFE_MODE`), is said
  *   so in Settings (`report`), which offers to load it again (`apply` with `retry`).
+ * - Screen space (screen-space.ts): the frame is laid out at the whole desktop's size, at the desktop's
+ *   place, and clipped to the panes' area, so each window shows its part of one page. Its page is laid out
+ *   alike in every window (in the page's CSS px, `pageUnitsPerCss`), and scaled to this window's where its
+ *   monitor's DPI is not the primary one's (Windows). The engine draws only what shows of it, but a page
+ *   that sizes a canvas to its viewport has one the desktop's size in each window: the cost of a portal.
  */
 import { invoke } from './invoke';
 import { log } from './log';
 import { guardFrame } from './frame-focus';
 import { setBackgroundPageShown, shownBackgroundColor, type Settings } from './settings';
+import { onScreenGeometry, pagePlacement, screenGeometry } from './screen-space';
 
 /**
  * The frame's sandbox: scripts alone, with no origin of its own (background_page.rs says why).
@@ -45,12 +51,22 @@ interface FrameRect {
   height: number;
 }
 
+/** Where the frame is laid out (`FrameRect`), what it is scaled by, and what of it is clipped off (none: shown whole). */
+interface FramePlace extends FrameRect {
+  scale: number;
+  clip: { top: number; right: number; bottom: number; left: number } | null;
+}
+
 /**
- * Where the page is laid out and shown: over the window's panes (`area`, the panes' root), the whole of it.
- * The one place the page's position and size are decided (screen-space backgrounds will decide it here).
+ * Where the page is laid out and shown: over the window's panes (`area`, the panes' root), the whole of it;
+ * in screen space, the whole desktop's, clipped to `area` (`pagePlacement`). The one place the page's
+ * position and size are decided.
+ * @internal Exported for its tests.
  */
-function backgroundRect(area: DOMRect): FrameRect {
-  return { left: area.left, top: area.top, width: area.width, height: area.height };
+export function backgroundRect(area: DOMRect): FramePlace {
+  const g = screenGeometry();
+  if (!g) return { left: area.left, top: area.top, width: area.width, height: area.height, scale: 1, clip: null };
+  return pagePlacement(g, { left: area.left, top: area.top, width: area.width, height: area.height });
 }
 
 /**
@@ -101,6 +117,8 @@ export class BackgroundPage {
     this.resize?.observe(area);
     const win = doc.defaultView;
     win?.addEventListener('resize', () => this.place());
+    // Screen space: at each move of the window, and as it begins or ends.
+    onScreenGeometry(() => this.place());
     doc.addEventListener('visibilitychange', () => this.showWhileVisible());
     // A page Termpaper serves has run: the panes let it through.
     win?.addEventListener('message', (e) => {
@@ -201,7 +219,13 @@ export class BackgroundPage {
   private place(): void {
     if (!this.frame) return;
     const r = backgroundRect(this.area.getBoundingClientRect());
-    Object.assign(this.frame.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    const c = r.clip;
+    Object.assign(this.frame.style, {
+      left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`,
+      transform: r.scale === 1 ? '' : `scale(${r.scale})`,
+      transformOrigin: r.scale === 1 ? '' : '0 0',
+      clipPath: c ? `inset(${c.top}px ${c.right}px ${c.bottom}px ${c.left}px)` : '',
+    });
   }
 
   /** The window has been minimised (`on`) or shown again. */

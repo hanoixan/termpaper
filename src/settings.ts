@@ -4,6 +4,7 @@ import { stableStringify } from './layout';
 import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
 import { describeError, log, warnWith } from './log';
 import { applyChrome, parseHex } from './chrome';
+import { imagePlacement, onScreenGeometry, screenGeometry, setScreenSpaceWanted } from './screen-space';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -33,6 +34,11 @@ export interface Settings {
    * nothing else from the network (src-tauri/src/background_page.rs).
    */
   backgroundPageNetwork: boolean;
+  /**
+   * The background (image or webpage) spans the whole desktop, every monitor, as one picture, and each
+   * window shows its own part of it (screen-space.ts). Off where a window cannot know its place.
+   */
+  backgroundScreenSpace: boolean;
   defaultTextColor: string;
   /** The colour overrides (Settings' Color override), on every colour the terminals draw (`terminalColorTransform`) and the background. */
   overrideTemperature: number;
@@ -111,6 +117,7 @@ const DEFAULTS: Readonly<Settings> = {
   backgroundImageOpacity: 100,
   backgroundPageUrl: '',
   backgroundPageNetwork: false,
+  backgroundScreenSpace: false,
   defaultTextColor: '#ffffff',
   overrideTemperature: 0,
   overrideSaturation: 0,
@@ -329,6 +336,8 @@ function applyAll(): void {
   applyWindowOpacity();
   applyChrome(current);
   applyBackgroundColor();
+  // Before the image and the page are placed: they follow the screen's geometry while it is asked for.
+  setScreenSpaceWanted(current.backgroundScreenSpace && transparentPanes(current));
   applyBackgroundImage();
   if (onSettingsChanged) onSettingsChanged(current);
 }
@@ -445,6 +454,21 @@ export function shownBackgroundColor(): string {
 
 let cachedImageDataUrl = '';
 let loadedImagePath = '';
+/** The image's own size, once decoded: screen space covers the desktop with it (`imagePlacement`). */
+let imageSize: { width: number; height: number } | null = null;
+
+/** The image's own size, for screen space: decoded once per image. */
+function measureImage(dataUrl: string): void {
+  imageSize = null;
+  if (!dataUrl || typeof Image === 'undefined') return;
+  const img = new Image();
+  img.onload = () => {
+    if (cachedImageDataUrl !== dataUrl) return;
+    imageSize = { width: img.naturalWidth, height: img.naturalHeight };
+    if (screenGeometry()) applyPaneBackgrounds();
+  };
+  img.src = dataUrl;
+}
 
 /**
  * Whether the panes' text is drawn over a background (their renderers' default background transparent): an
@@ -489,12 +513,14 @@ function applyBackgroundImage(): void {
       invoke<string>('read_image_base64', { path })
         .then((dataUrl) => {
           cachedImageDataUrl = dataUrl;
+          measureImage(dataUrl);
           applyPaneBackgrounds();
         })
         .catch((e) => {
           log.warn('settings', 'Could not read the background image:', e);
           loadedImagePath = '';
           cachedImageDataUrl = '';
+          imageSize = null;
           applyPaneBackgrounds();
         });
     } else {
@@ -503,6 +529,7 @@ function applyBackgroundImage(): void {
   } else {
     loadedImagePath = '';
     cachedImageDataUrl = '';
+    imageSize = null;
     applyPaneBackgrounds();
   }
 }
@@ -520,6 +547,7 @@ const IMAGE_LAYERS = '.split-view-leaf, .mini-split';
  */
 export function applyPaneBackgrounds(root: ParentNode = document): void {
   const image = !!cachedImageDataUrl && !pageShown;
+  const screen = image ? placeScreenImage() : false;
   document.documentElement.classList.toggle('tp-background-image', image);
   // Over the background webpage the panes are clear (their root has the overlay), and a mini split's strip
   // is clear, its pane's text under it hidden (mini-split.ts): the strip shows the page as the pane does.
@@ -533,8 +561,10 @@ export function applyPaneBackgrounds(root: ParentNode = document): void {
       const [r, g, b] = hexToRgb(shownBackgroundColor());
       const overlayAlpha = 1 - current.backgroundImageOpacity / 100;
       layer.style.backgroundImage = `linear-gradient(rgba(${r},${g},${b},${overlayAlpha}), rgba(${r},${g},${b},${overlayAlpha})), url(${cachedImageDataUrl})`;
-      layer.style.backgroundSize = 'cover';
-      layer.style.backgroundPosition = 'center';
+      // In screen space the image's layer has the desktop's size and place (`placeScreenImage`), the
+      // overlay the window's; else both cover the window.
+      layer.style.backgroundSize = screen ? `auto, var(${SCREEN_SIZE})` : 'cover';
+      layer.style.backgroundPosition = screen ? `0 0, var(${SCREEN_POSITION})` : 'center';
       layer.style.backgroundRepeat = 'no-repeat';
       layer.style.backgroundAttachment = 'fixed';
     } else {
@@ -546,6 +576,40 @@ export function applyPaneBackgrounds(root: ParentNode = document): void {
     }
   }
 }
+
+/** The image's size and place in screen space, as properties on the root that every layer reads. */
+const SCREEN_SIZE = '--tp-screen-bg-size';
+const SCREEN_POSITION = '--tp-screen-bg-position';
+/** The layers are in screen space (their size and place the properties'), as last applied. */
+let layersInScreen = false;
+
+/**
+ * Screen space: the image's size and place on the desktop, in the window's CSS px, set as the root's
+ * properties (`SCREEN_SIZE`, `SCREEN_POSITION`): true while they hold, false for the window's own.
+ */
+function placeScreenImage(): boolean {
+  const g = screenGeometry();
+  const root = document.documentElement;
+  if (!g || !imageSize) {
+    root.style.removeProperty(SCREEN_SIZE);
+    root.style.removeProperty(SCREEN_POSITION);
+    layersInScreen = false;
+    return false;
+  }
+  const r = imagePlacement(g, imageSize.width, imageSize.height);
+  root.style.setProperty(SCREEN_SIZE, `${r.width}px ${r.height}px`);
+  root.style.setProperty(SCREEN_POSITION, `${r.left}px ${r.top}px`);
+  layersInScreen = true;
+  return true;
+}
+
+// Each move of the window (a drag's every step) changes the root's two properties alone; screen space
+// begun or left sets every layer again.
+onScreenGeometry(() => {
+  const image = !!cachedImageDataUrl && !pageShown;
+  if (image && layersInScreen && screenGeometry() && imageSize) placeScreenImage();
+  else applyPaneBackgrounds();
+});
 
 // ---------------------------------------------------------------------------
 // HSV utilities

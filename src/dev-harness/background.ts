@@ -3,11 +3,13 @@
  * check (harness/checks/background-page.json): its frame and how it sits (`background.state`), what its
  * page told the window (harness/checks/assets/background_page.html posts its state to its top), the
  * requests the check's server printed in its pane, and points over the panes where the page must be what
- * is drawn (`background.points`, which dev_harness.rs reads in the window's snapshot: background.render).
+ * is drawn (`background.points`, which dev_harness.rs reads in the window's snapshot: background.render),
+ * and for the screen-space check, where the background sits on the desktop (`background.screen`).
  */
 import type { ViewLeaf } from '../split-view';
 import { BACKGROUND_FRAME_ID } from '../background-page';
 import { bufferText, until } from '../harness/wait';
+import { desktopInWindow, pagePlacement, screenGeometry, screenSpaceOff, type ScreenGeometry } from '../screen-space';
 
 /** What the check's page says of itself. */
 interface PageReport {
@@ -212,4 +214,77 @@ export async function backgroundPoints(leaves: Leaves, params: Record<string, un
     return el instanceof HTMLCanvasElement ? `${name} canvas` : s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent' ? `${name} ${s.backgroundColor}` : null;
   }).filter(Boolean).slice(0, 6));
   return { painters, width: window.innerWidth, height: window.innerHeight, colour: PAGE_COLOUR, points, clipped, strip, renderers: leaves().map((l) => l.renderer.mode) };
+}
+
+/** The last `background.screen` reading: where the background's picture was, to say how far it moved. */
+let lastScreen: { left: number; top: number; key: string } | null = null;
+
+/**
+ * The background in screen space (screen-space.ts), for the screen-space check: whether it is in screen
+ * space or the window's (`mode`), why not where it cannot be had (`off`), the window's place on the
+ * desktop in its CSS px (`window`), where the picture's top left is from the page's (`picture`: the
+ * image's layer, else the webpage's frame), whether that is where the desktop's box says (`consistent`,
+ * within a pixel, with the frame's clip to the panes), and how far the picture moved since the last
+ * reading (`movedBy`, CSS px). With `changed`, it first waits (up to `timeoutMs`) for a geometry other
+ * than the last reading's: the window's move heard.
+ */
+export async function backgroundScreen(params: Record<string, unknown>) {
+  const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 5000;
+  const keyOf = (g: ScreenGeometry | null) => (g ? JSON.stringify(g) : '');
+  if (params.changed === true && lastScreen) {
+    const before = lastScreen.key;
+    await until(() => (keyOf(screenGeometry()) !== before ? true : null), 'the window\'s new place', ms).catch(() => {});
+  }
+  // The layers and the frame follow the geometry as it is heard; a frame to be sure it has been drawn.
+  await twoFrames();
+  const g = screenGeometry();
+  const f = frame();
+  const root = getComputedStyle(document.documentElement);
+  const size = root.getPropertyValue('--tp-screen-bg-size').trim();
+  const position = root.getPropertyValue('--tp-screen-bg-position').trim();
+  const px = (s: string) => s.split(/\s+/).map((v) => parseFloat(v));
+  const box = g ? desktopInWindow(g) : null;
+  let picture: { left: number; top: number; width: number; height: number } | null = null;
+  let consistent: boolean | null = null;
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  if (f && f.style.display !== 'none') {
+    const r = { left: parseFloat(f.style.left), top: parseFloat(f.style.top), width: parseFloat(f.style.width), height: parseFloat(f.style.height) };
+    const scale = /scale\(([^)]+)\)/.exec(f.style.transform)?.[1];
+    const k = scale ? parseFloat(scale) : 1;
+    picture = { left: r.left, top: r.top, width: r.width * k, height: r.height * k };
+    if (box) {
+      const area = document.getElementById('termpaper-root')?.getBoundingClientRect();
+      const want = area ? pagePlacement(g!, area) : null;
+      const clip = want ? `inset(${want.clip.top}px ${want.clip.right}px ${want.clip.bottom}px ${want.clip.left}px)` : '';
+      consistent = near(picture.left, box.left) && near(picture.top, box.top) && near(picture.width, box.width)
+        && near(picture.height, box.height) && f.style.clipPath.replace(/\s+/g, ' ') === clip.replace(/\s+/g, ' ');
+    }
+  } else if (size && position) {
+    const [w, h] = px(size);
+    const [left, top] = px(position);
+    picture = { left: left!, top: top!, width: w!, height: h! };
+    // It covers the desktop's box, centred on it.
+    if (box) {
+      consistent = picture.width + 1 >= box.width && picture.height + 1 >= box.height
+        && near(picture.left + picture.width / 2, box.left + box.width / 2) && near(picture.top + picture.height / 2, box.top + box.height / 2);
+    }
+  }
+  const round = (v: number) => Math.round(v);
+  const key = keyOf(g);
+  const movedBy = picture && lastScreen ? { dx: round(picture.left - lastScreen.left), dy: round(picture.top - lastScreen.top) } : null;
+  if (picture) lastScreen = { left: picture.left, top: picture.top, key };
+  const layer = document.querySelector<HTMLElement>('.split-view-leaf');
+  return {
+    mode: g ? 'screen' : 'window',
+    off: screenSpaceOff(),
+    window: g ? { x: round(g.x / (g.unitsPerCss || 1)), y: round(g.y / (g.unitsPerCss || 1)) } : null,
+    desktop: box && { left: round(box.left), top: round(box.top), width: round(box.width), height: round(box.height) },
+    unitsPerCss: g?.unitsPerCss ?? null,
+    pageUnitsPerCss: g?.pageUnitsPerCss ?? null,
+    picture: picture && { left: round(picture.left), top: round(picture.top), width: round(picture.width), height: round(picture.height) },
+    frame: !!f,
+    layerSize: layer?.style.backgroundSize ?? null,
+    consistent,
+    movedBy,
+  };
 }

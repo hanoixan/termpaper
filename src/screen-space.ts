@@ -1,0 +1,270 @@
+/**
+ * Screen space backgrounds (Settings' Screen space): the background image or webpage spans the whole
+ * desktop, every monitor's bounding box, as one picture, scaled uniformly to cover it as it would be to
+ * cover the window, and each window shows its own part of it, as a portal into it. Two windows side by side
+ * show one continuous picture; a window moved shows another part.
+ *
+ * The desktop's box and the window's place come from the Rust side (src-tauri/src/screen_space.rs), in
+ * the desktop's units (Windows: physical pixels; macOS and Linux: logical ones) with how many of them make
+ * one of this window's CSS px: at each move, size and scale change while the window watches
+ * (`termpaper://screen-geometry`), and asked every POLL_MS besides, for a monitor added, taken away or
+ * rearranged (no event tells of that). Where a window cannot know its place (Wayland, but for KDE's KWin)
+ * the option is off in Settings, with why (`screenSpaceOff`), and the background stays in the window.
+ *
+ * Placement is here (`desktopInWindow`, `cover`, `pagePlacement`); the image's layers (settings.ts) and
+ * the webpage's frame (background-page.ts) follow `screenGeometry`, and each change (`onScreenGeometry`).
+ */
+import { invoke } from './invoke';
+import { log } from './log';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+
+/**
+ * What the Rust side tells a window that watches (screen_space.rs GEOMETRY_EVENT).
+ * @internal Exported for its tests.
+ */
+export const GEOMETRY_EVENT = 'termpaper://screen-geometry';
+
+/** How often the geometry is asked while the window watches and shows, for a change of monitors. */
+const POLL_MS = 2000;
+
+/** A rectangle in the desktop's units. */
+interface DesktopRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The desktop's box and the window's place (screen_space.rs `Geometry`). */
+export interface ScreenGeometry {
+  /** Every monitor's bounding box, in the desktop's units. */
+  desktop: DesktopRect;
+  /** The window's page's top left, in the desktop's units. */
+  x: number;
+  y: number;
+  /** The desktop's units in one of this window's CSS px. */
+  unitsPerCss: number;
+  /** The desktop's units in one of a background webpage's CSS px: alike in every window. */
+  pageUnitsPerCss: number;
+}
+
+/** A rectangle in the window's CSS px, from its page's top left. */
+interface CssRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+const positive = (v: number) => (Number.isFinite(v) && v > 0 ? v : 1);
+
+/** The desktop's box in the window's CSS px, from the page's top left (its origin is up and left, or negative). */
+export function desktopInWindow(g: ScreenGeometry): CssRect {
+  const k = positive(g.unitsPerCss);
+  return {
+    left: (g.desktop.x - g.x) / k,
+    top: (g.desktop.y - g.y) / k,
+    width: g.desktop.width / k,
+    height: g.desktop.height / k,
+  };
+}
+
+/**
+ * An image of `width` x `height` scaled uniformly to cover `box` and centred on it, as CSS's `cover` does
+ * the window: the smallest scale that leaves no part of the box bare. `box` itself for an image of no size.
+ * @internal Exported for its tests.
+ */
+export function cover(width: number, height: number, box: CssRect): CssRect {
+  if (!(width > 0 && height > 0)) return { ...box };
+  const s = Math.max(box.width / width, box.height / height);
+  const w = width * s;
+  const h = height * s;
+  return { left: box.left + (box.width - w) / 2, top: box.top + (box.height - h) / 2, width: w, height: h };
+}
+
+/** Where the background image's layer is drawn in screen space: its size and its place, CSS px from the page's top left. */
+export function imagePlacement(g: ScreenGeometry, width: number, height: number): CssRect {
+  return cover(width, height, desktopInWindow(g));
+}
+
+/** The background webpage's frame in screen space. */
+interface PagePlacement {
+  /** Its place, CSS px from the page's top left. */
+  left: number;
+  top: number;
+  /** The size its page is laid out at: the desktop's, in the page's CSS px (alike in every window). */
+  width: number;
+  height: number;
+  /** What it is scaled by to this window's CSS px (1 but for a window on a monitor of another DPI than the primary's, on Windows). */
+  scale: number;
+  /** How much of each side is clipped off, in the frame's own px: all but `area`. */
+  clip: { top: number; right: number; bottom: number; left: number };
+}
+
+/**
+ * The webpage's frame laid out at the desktop's size in the page's CSS px, scaled to this window's, at the
+ * desktop's place, and clipped to `area` (the panes' root, where the page shows).
+ */
+export function pagePlacement(g: ScreenGeometry, area: CssRect): PagePlacement {
+  const box = desktopInWindow(g);
+  const pk = positive(g.pageUnitsPerCss);
+  const width = g.desktop.width / pk;
+  const height = g.desktop.height / pk;
+  const scale = width > 0 ? box.width / width : 1;
+  const local = (v: number, origin: number) => (v - origin) / scale;
+  return {
+    left: box.left,
+    top: box.top,
+    width,
+    height,
+    scale,
+    clip: {
+      top: Math.max(0, local(area.top, box.top)),
+      left: Math.max(0, local(area.left, box.left)),
+      bottom: Math.max(0, height - local(area.top + area.height, box.top)),
+      right: Math.max(0, width - local(area.left + area.width, box.left)),
+    },
+  };
+}
+
+/** Whether two geometries are the same. */
+function same(a: ScreenGeometry | null, b: ScreenGeometry | null): boolean {
+  if (!a || !b) return a === b;
+  return a.x === b.x && a.y === b.y && a.unitsPerCss === b.unitsPerCss && a.pageUnitsPerCss === b.pageUnitsPerCss
+    && a.desktop.x === b.desktop.x && a.desktop.y === b.desktop.y && a.desktop.width === b.desktop.width && a.desktop.height === b.desktop.height;
+}
+
+/** Whether `g` is a geometry as the Rust side sends one. */
+function isGeometry(g: unknown): g is ScreenGeometry {
+  const v = g as ScreenGeometry | null;
+  const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
+  return !!v && typeof v === 'object' && !!v.desktop && finite(v.x) && finite(v.y) && finite(v.unitsPerCss)
+    && finite(v.pageUnitsPerCss) && finite(v.desktop.x) && finite(v.desktop.y) && v.desktop.width > 0 && v.desktop.height > 0;
+}
+
+// ---------------------------------------------------------------------------
+// The window's watch
+// ---------------------------------------------------------------------------
+
+/** Why screen space cannot be had here, or null where it can (window_platform's `screenSpaceOff`). */
+let off: string | null = null;
+/** The settings ask for it (Screen space on, and a background to show). */
+let wanted = false;
+/** main.ts has started the watch's side here (a page in a window; not a test's). */
+let started = false;
+/** The window watches (`screen_space_watch` asked on). */
+let watching = false;
+let geometry: ScreenGeometry | null = null;
+let poll: ReturnType<typeof setInterval> | null = null;
+let unlisten: (() => void) | null = null;
+const listeners = new Set<() => void>();
+
+/** Why Settings' Screen space is off here (Wayland without KWin), or null where it can be had. */
+export function screenSpaceOff(): string | null {
+  return off;
+}
+
+/**
+ * The geometry the background follows: null while it stays in the window (Screen space off or not to be
+ * had here, or the window's place not known yet).
+ */
+export function screenGeometry(): ScreenGeometry | null {
+  return wanted && !off ? geometry : null;
+}
+
+/** Calls `listener` at each change of `screenGeometry`; a stop function. */
+export function onScreenGeometry(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function changed(): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch (e) {
+      log.warn('background', 'A screen space listener failed:', e);
+    }
+  }
+}
+
+/** A geometry heard or asked: the background follows it, if it is new. */
+function take(g: unknown): void {
+  // None: minimised, or not to be had; what was shown stays.
+  if (!isGeometry(g) || same(g, geometry)) return;
+  geometry = g;
+  if (screenGeometry()) changed();
+}
+
+function ask(): void {
+  if (!watching || document.visibilityState === 'hidden') return;
+  invoke<ScreenGeometry | null>('screen_geometry').then(take).catch((e) => log.warn('background', 'screen_geometry failed:', e));
+}
+
+/** The watch on or off, as the settings and the platform have it. */
+function follow(): void {
+  const on = started && wanted && !off;
+  if (on === watching) return;
+  watching = on;
+  invoke('screen_space_watch', { on }).catch((e) => log.warn('background', 'screen_space_watch failed:', e));
+  if (on) {
+    getCurrentWebviewWindow().listen<unknown>(GEOMETRY_EVENT, (e) => take(e.payload))
+      .then((stop) => {
+        if (watching && !unlisten) unlisten = stop;
+        else stop();
+      })
+      .catch((e) => log.warn('background', 'Could not hear the screen geometry:', e));
+    poll = setInterval(ask, POLL_MS);
+    ask();
+  } else {
+    unlisten?.();
+    unlisten = null;
+    if (poll !== null) clearInterval(poll);
+    poll = null;
+  }
+}
+
+/**
+ * The window's side starts (main.ts, once window_platform has answered): `why` it cannot be had here, or
+ * null. Shown again, the window asks at once (a monitor may have changed while it was hidden).
+ */
+export function startScreenSpace(why: string | null): void {
+  off = why;
+  if (!started) {
+    started = true;
+    document.addEventListener('visibilitychange', ask);
+  }
+  follow();
+  changed();
+}
+
+/** The settings ask for screen space (`on`) or not (settings.ts). */
+export function setScreenSpaceWanted(on: boolean): void {
+  if (on === wanted) return;
+  wanted = on;
+  follow();
+  // Screen space shown or left: the background goes where it now belongs.
+  changed();
+}
+
+/**
+ * Tests': the state as a page that never started (the listeners kept: settings.ts's and the page's
+ * are the modules' own), and a geometry taken as if heard.
+ * @internal
+ */
+export const screenSpaceForTests = {
+  reset(): void {
+    off = null;
+    wanted = false;
+    started = false;
+    watching = false;
+    geometry = null;
+    unlisten = null;
+    if (poll !== null) clearInterval(poll);
+    poll = null;
+  },
+  take,
+  setWanted(on: boolean): void {
+    wanted = on;
+  },
+};

@@ -139,6 +139,36 @@ pub fn read_script(token: &str, run: u64, pid: u32, service: &str, keep_above: b
     )
 }
 
+/// The KWin script that watches the window of process `pid` whose title has `token` (screen space
+/// backgrounds, screen_space.rs): reports its client area's place and size to `service`'s `Report`
+/// under `tag` now, and again at each change of its frame (a drag, a resize, a move KWin makes), for as
+/// long as the script is loaded (`watch`). KWin 6's `frameGeometryChanged`, else KWin 5's
+/// `geometryChanged`.
+#[cfg(any(target_os = "linux", test))]
+pub fn watch_script(token: &str, tag: &str, pid: u32, service: &str) -> String {
+    let tag = clean_token(tag);
+    let token = clean_token(token);
+    let service = clean_service(service);
+    format!(
+        r#"(function () {{
+  const all = workspace.windowList ? workspace.windowList() : workspace.clientList();
+  for (const w of all) {{
+    if (w.pid !== {pid} || String(w.caption).indexOf("{token}") < 0) continue;
+    const report = function () {{
+      const c = w.clientGeometry || w.frameGeometry;
+      callDBus("{service}", "{GEOMETRY_PATH}", "{GEOMETRY_INTERFACE}", "Report", "{tag}",
+        String(c.x), String(c.y), String(c.width), String(c.height));
+    }};
+    const changed = w.frameGeometryChanged || w.geometryChanged;
+    if (changed) changed.connect(report);
+    report();
+    return;
+  }}
+}})();
+"#
+    )
+}
+
 /// A bus name as a script's string: what a unique name has, nothing else.
 #[cfg(any(target_os = "linux", test))]
 fn clean_service(service: &str) -> String {
@@ -189,6 +219,8 @@ pub fn forget(label: &str) {
     if let Some(turns) = crate::session::lock(&TURNS).as_mut() {
         turns.remove(label);
     }
+    #[cfg(target_os = "linux")]
+    linux::stop_watch(label);
     #[cfg(not(target_os = "linux"))]
     let _ = label;
 }
@@ -245,6 +277,60 @@ pub async fn window_kwin_geometry(window: tauri::WebviewWindow) -> Option<serde_
         let _ = window;
         None
     }
+}
+
+/// Whether KWin can tell this process's windows' places as they change (`watch`): where it can be asked
+/// at all (`here`).
+pub fn watch_here() -> bool {
+    #[cfg(target_os = "linux")]
+    return here();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// Where KWin last reported window `label`'s client area (`watch`), logical px; None before its first
+/// report, or with no watch.
+#[cfg(target_os = "linux")]
+pub fn watched_place(label: &str) -> Option<Place> {
+    linux::watched(label)
+}
+
+/// Screen space backgrounds on KDE's Wayland (screen_space.rs): KWin is asked to report `window`'s place
+/// at each change (`watch_script`, loaded until the watch ends: `on` false, or the window gone), each
+/// report told to the window (`screen_space::tell`); or, `on` false, the watch ends. Its title holds a
+/// token for the moment the script takes to find it. Logged either way. In the background.
+#[cfg(target_os = "linux")]
+pub fn watch(window: tauri::WebviewWindow, on: bool) {
+    let label = window.label().to_string();
+    if !on {
+        linux::stop_watch(&label);
+        return;
+    }
+    if !here() || linux::watching(&label) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let watched = window.clone();
+        let started = with_token(&window, move |token| {
+            let file = std::env::temp_dir().join(format!("termpaper-kwin-watch-{token}.js"));
+            let plugin = format!("termpaper-watch-{token}");
+            let pid = std::process::id();
+            let tries = linux::start_watch(&file, &plugin, &token, watched, |service, tag| {
+                watch_script(&token, tag, pid, service)
+            });
+            let _ = std::fs::remove_file(&file);
+            tries
+        })
+        .await;
+        match started {
+            Ok(tries) => crate::applog::info(&format!(
+                "kwin: window {label}'s place watched (screen space background; {tries} run(s))"
+            )),
+            Err(e) => crate::applog::warn(&format!(
+                "kwin: window {label}'s place not watched ({e}): its background stays in the window"
+            )),
+        }
+    });
 }
 
 /// Keeps `window` above the others, never activated, where KWin can be asked (`here`) and the run's
@@ -313,15 +399,27 @@ mod linux {
 
     /// The tags a run waits on, and the places KWin's scripts reported under them; a wake for whoever
     /// waits on one. A report under a tag no run waits on (a late one, its run given up) is dropped.
+    /// And each window's watch (`start_watch`), by label, and the place its watch last reported.
     #[derive(Default)]
     struct Reports {
         waiting: Vec<String>,
         heard: Vec<(String, super::Place)>,
+        watches: Vec<(String, Watch)>,
+        places: Vec<(String, super::Place)>,
     }
     static REPORTS: std::sync::Mutex<Reports> = std::sync::Mutex::new(Reports {
         waiting: Vec::new(),
         heard: Vec::new(),
+        watches: Vec::new(),
+        places: Vec::new(),
     });
+
+    /// A window's watch: the tag its script reports under, the script's name in KWin, the window told.
+    struct Watch {
+        tag: String,
+        plugin: String,
+        window: tauri::WebviewWindow,
+    }
     /// The runs' numbers (`report_tag`), across every window.
     static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static HEARD: std::sync::Condvar = std::sync::Condvar::new();
@@ -341,6 +439,22 @@ mod linux {
         let n = |s: &str| s.parse::<f64>().ok();
         if let (Some(x), Some(y), Some(width), Some(height)) = (n(&x), n(&y), n(&w), n(&h)) {
             let mut reports = crate::session::lock(&REPORTS);
+            // A watch's: kept as the window's place, and the window told (outside the lock).
+            if let Some((label, watch)) = reports.watches.iter().find(|(_, w)| w.tag == token) {
+                let (label, window) = (label.clone(), watch.window.clone());
+                let place = super::Place {
+                    x,
+                    y,
+                    width,
+                    height,
+                };
+                reports.places.retain(|(l, _)| *l != label);
+                reports.places.push((label, place));
+                HEARD.notify_all();
+                drop(reports);
+                crate::screen_space::tell(&window);
+                return;
+            }
             if reports.waiting.contains(&token) {
                 reports.heard.push((
                     token,
@@ -494,6 +608,147 @@ mod linux {
 
     /// Loads, runs and unloads `script` (in `file`) in KWin; what failed, if anything.
     pub fn run(file: &std::path::Path, plugin: &str) -> Result<(), String> {
+        let ran = run_kept(file, plugin);
+        // Its work is done as run returns; unloaded whatever happened.
+        unload(plugin);
+        ran
+    }
+
+    /// Unloads script `plugin` from KWin, if it is loaded.
+    fn unload(plugin: &str) {
+        let Ok(bus) =
+            gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
+        else {
+            return;
+        };
+        let _ = call(
+            &bus,
+            "/Scripting",
+            "org.kde.kwin.Scripting",
+            "unloadScript",
+            Some(&(plugin.to_string(),).to_variant()),
+        );
+    }
+
+    /// Whether window `label` has a watch (started or starting).
+    pub fn watching(label: &str) -> bool {
+        crate::session::lock(&REPORTS)
+            .watches
+            .iter()
+            .any(|(l, _)| l == label)
+    }
+
+    /// Where window `label`'s watch last reported it.
+    pub fn watched(label: &str) -> Option<super::Place> {
+        crate::session::lock(&REPORTS)
+            .places
+            .iter()
+            .find(|(l, _)| l == label)
+            .map(|(_, p)| *p)
+    }
+
+    /// Ends window `label`'s watch: its script unloaded from KWin (on a thread of its own: the bus call
+    /// may take a moment), its place forgotten.
+    pub fn stop_watch(label: &str) {
+        let mut reports = crate::session::lock(&REPORTS);
+        let gone: Vec<String> = reports
+            .watches
+            .iter()
+            .filter(|(l, _)| l == label)
+            .map(|(_, w)| w.plugin.clone())
+            .collect();
+        reports.watches.retain(|(l, _)| l != label);
+        reports.places.retain(|(l, _)| l != label);
+        drop(reports);
+        if !gone.is_empty() {
+            std::thread::spawn(move || {
+                for plugin in gone {
+                    unload(&plugin);
+                }
+            });
+        }
+    }
+
+    /// Starts `window`'s watch: the script `text` makes for this connection's name and a tag of its
+    /// own (`watch_script`, for the window with `token`), in `file`, loaded in KWin and left loaded; run
+    /// again (the last one unloaded) until KWin reports the window: the runs it took. A watch ended
+    /// meanwhile (`stop_watch`) is unloaded.
+    pub fn start_watch(
+        file: &std::path::Path,
+        plugin: &str,
+        token: &str,
+        window: tauri::WebviewWindow,
+        text: impl Fn(&str, &str) -> String,
+    ) -> Result<u32, String> {
+        let label = window.label().to_string();
+        let bus =
+            gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
+                .map_err(|e| e.to_string())?;
+        serve(&bus)?;
+        let service = bus.unique_name().ok_or("no name on the session bus")?;
+        for tries in 1..=TRIES {
+            let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let tag = format!("{}w", super::report_tag(token, n));
+            let plugin = format!("{plugin}-{n}");
+            std::fs::write(file, text(&service, &tag)).map_err(|e| e.to_string())?;
+            {
+                let mut reports = crate::session::lock(&REPORTS);
+                reports.watches.retain(|(l, _)| *l != label);
+                reports.places.retain(|(l, _)| *l != label);
+                reports.watches.push((
+                    label.clone(),
+                    Watch {
+                        tag: tag.clone(),
+                        plugin: plugin.clone(),
+                        window: window.clone(),
+                    },
+                ));
+            }
+            let ran = run_kept(file, &plugin);
+            let mut reports = crate::session::lock(&REPORTS);
+            let until = std::time::Instant::now() + REPORT_WAIT;
+            let heard = loop {
+                if ran.is_err() {
+                    break false;
+                }
+                if reports.places.iter().any(|(l, _)| *l == label) {
+                    break true;
+                }
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    break false;
+                }
+                reports = HEARD
+                    .wait_timeout(reports, left)
+                    .unwrap_or_else(|p| p.into_inner())
+                    .0;
+            };
+            // Ended while it started: nothing kept.
+            let still = reports
+                .watches
+                .iter()
+                .any(|(l, w)| *l == label && w.tag == tag);
+            if heard && still {
+                return Ok(tries);
+            }
+            reports
+                .watches
+                .retain(|(l, w)| !(*l == label && w.tag == tag));
+            drop(reports);
+            unload(&plugin);
+            ran?;
+            if !still {
+                return Err("the watch ended as it started".into());
+            }
+        }
+        Err(format!(
+            "KWin did not find the window in {TRIES} runs (its title without the token)"
+        ))
+    }
+
+    /// Loads and runs `script` (in `file`) in KWin and leaves it loaded (unloaded if it did not run);
+    /// what failed, if anything.
+    fn run_kept(file: &std::path::Path, plugin: &str) -> Result<(), String> {
         let bus =
             gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
                 .map_err(|e| e.to_string())?;
@@ -518,14 +773,9 @@ mod linux {
             None,
         )
         .or_else(|_| call(&bus, &format!("/{id}"), "org.kde.kwin.Script", "run", None));
-        // Its work is done as run returns; unloaded whatever happened.
-        let _ = call(
-            &bus,
-            "/Scripting",
-            "org.kde.kwin.Scripting",
-            "unloadScript",
-            Some(&(plugin.to_string(),).to_variant()),
-        );
+        if ran.is_err() {
+            unload(plugin);
+        }
         ran.map(|_| ())
     }
 
@@ -857,6 +1107,24 @@ mod tests {
             s.contains("x: 10, y: 20, width: 800 + dw, height: 601 + dh"),
             "{s}"
         );
+    }
+
+    #[test]
+    fn the_watch_script_reports_this_process_window_now_and_at_each_change() {
+        let s = watch_script("ab12\"; evil()", "ab12r9w\")", 4242, ":1.95\"); x()");
+        assert!(s.contains("w.pid !== 4242"), "{s}");
+        assert!(s.contains(r#"indexOf("ab12evil")"#), "{s}");
+        assert!(s.contains(r#"callDBus(":1.95x", "/org/termpaper/Geometry", "org.termpaper.Geometry", "Report", "ab12r9w","#), "{s}");
+        // The client area's place (the page's top left), not the frame's.
+        assert!(
+            s.contains("String(c.x), String(c.y), String(c.width), String(c.height)"),
+            "{s}"
+        );
+        assert!(
+            s.contains("w.frameGeometryChanged || w.geometryChanged"),
+            "{s}"
+        );
+        assert!(s.contains("changed.connect(report);\n    report();"), "{s}");
     }
 
     /// The script as perfbox's KWin is given it, for a check by hand (`--ignored --nocapture`).

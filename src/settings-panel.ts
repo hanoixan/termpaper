@@ -39,6 +39,8 @@ interface PanelPlatform {
   updates?: Updates;
   /** Loads the background webpage again (one that could not be opened, or was left out for safety). */
   backgroundRetry?: () => void;
+  /** Why Screen space cannot be had here (Wayland without KWin; screen-space.ts), or none: it can. */
+  screenSpaceOff?: string | null;
 }
 
 /** How a slider shows its value, and what its setting is of it (`scale`: the setting times it is the slider's value). */
@@ -176,6 +178,7 @@ export class SettingsPanel {
       this.addHint(body, 'Off: only the page itself loads, from its folder or address, and nothing else reaches the network. '
         + 'On: it loads as a page does, but keeps no cookies or storage, and shows no frames from other sites.'),
     ];
+    this.addScreenSpace(body);
     this.bgOpacityRow = this.addSlider(body, 'backgroundImageOpacity', 'Background opacity', 0, 100, 1, percent, 1, 12);
 
     const overrides = this.addSection(body, 'Color override');
@@ -425,6 +428,22 @@ export class SettingsPanel {
 
     parent.appendChild(row);
     return row;
+  }
+
+  /**
+   * Screen space, for either background (screen-space.ts): off, with why, where a window cannot know its
+   * place; then it shows unticked, whatever is saved.
+   */
+  private addScreenSpace(parent: HTMLElement): void {
+    const why = this.platform.screenSpaceOff ?? null;
+    const row = this.addCheckbox(parent, 'backgroundScreenSpace', 'Screen space', false);
+    const input = this.controls.backgroundScreenSpace;
+    if (why && input) {
+      input.disabled = true;
+      row.classList.add('settings-block-disabled');
+      row.title = why;
+    }
+    this.addHint(parent, why ?? 'The background spans every monitor as one picture; each window shows its own part of it.');
   }
 
   /**
@@ -780,6 +799,7 @@ export class SettingsPanel {
     this.displayFilename(settings.backgroundImagePath);
     if (this.bgPageUrl && document.activeElement !== this.bgPageUrl) this.bgPageUrl.value = settings.backgroundPageUrl;
     if (this.controls.backgroundPageNetwork) this.controls.backgroundPageNetwork.checked = settings.backgroundPageNetwork;
+    if (this.controls.backgroundScreenSpace) this.controls.backgroundScreenSpace.checked = settings.backgroundScreenSpace && !this.platform.screenSpaceOff;
     this.updateBgOpacityEnabled(page ? !!settings.backgroundPageUrl.trim() : !!settings.backgroundImagePath);
 
     // Select controls

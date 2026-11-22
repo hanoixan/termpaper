@@ -18,7 +18,7 @@
  * Pane Settings it opens (pane.gear), a permission asked of the engine as a page would (ui.askPermission), each
  * kind of colour as drawn against the colour overrides (pane.colours, pane.colourState: colour-probe.ts), the
  * window's background webpage and what its page said (background.state), and points where it must be drawn
- * (background.points).
+ * (background.points), and where the background sits on the desktop in screen space (background.screen).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -41,7 +41,7 @@ import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
-import { backgroundPoints, backgroundState, listenToBackground } from './background';
+import { backgroundPoints, backgroundScreen, backgroundState, listenToBackground } from './background';
 import { colourProbe, colourState } from './colour-probe';
 import { paneCells, paneRecord } from './pane-record';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
@@ -1144,6 +1144,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return backgroundState(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
     case 'background.points':
       return backgroundPoints(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
+    case 'background.screen':
+      return backgroundScreen(params);
     case 'settings.get':
       return out.settings();
     case 'settings.set': {

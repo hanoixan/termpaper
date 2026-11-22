@@ -1,0 +1,677 @@
+//! Screen space backgrounds (Settings' Screen space): the background image or webpage spans the whole
+//! desktop, every monitor's bounding box, as one picture, and each window shows its own part of it, as a
+//! portal into it (src/screen-space.ts places it). Here: the desktop's box and the window's place, in one
+//! space consistent with the page's CSS pixels.
+//!
+//! The desktop's units (`Space`):
+//! - Windows: physical pixels. Windows lays its monitors out in one physical space (the per-monitor
+//!   aware process's), side by side however their DPIs differ, and a window's client area is placed in
+//!   it; one of the window's CSS px is its scale factor of them. A window on a 150% monitor and one on a
+//!   100% monitor show one continuous picture, each pixel where the desktop has it.
+//! - macOS: points. AppKit lays its screens out in points whatever their backing scale; a page's CSS px is
+//!   a point. tao gives each screen's place in its own scale's pixels (`MonitorHandle::position`: points
+//!   times that screen's scale), and the window's in its own: each is turned back into points by the
+//!   scale it was made with.
+//! - Linux: GDK's logical pixels (X11's scale is one for every monitor; tao's places are logical times
+//!   it), which are the page's CSS px. KWin's places (KDE on Wayland) are logical too.
+//!
+//! Negative places (a monitor left of or above the primary one) are the desktop's like any other: the box
+//! starts at its least corner.
+//!
+//! Where a window cannot learn its own place, the background stays in the window (`unavailable`): Wayland
+//! tells no app where its windows are, except through KWin on KDE (kwin.rs, `watch`).
+//!
+//! A window is told its geometry at each move (`changed`): Windows and X11 report a drag's every step.
+//! macOS tells an app its window moved only once the drag ends (`windowDidMove`), the window server having
+//! moved it meanwhile; so from the drag's start (`NSWindowWillMoveNotification`) until the mouse button is
+//! up, the window's place is read from the window server at each frame (`mac`).
+
+use serde::Serialize;
+use std::collections::HashSet;
+use std::sync::Mutex;
+
+/// Told to a window whose place, size, scale or desktop changed, while it watches (`screen_space_watch`):
+/// its `Geometry`.
+pub const GEOMETRY_EVENT: &str = "termpaper://screen-geometry";
+
+/// A rectangle in the desktop's units.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A monitor as tao gives it: its place and size in physical pixels (on macOS and Linux, its own scale
+/// times its logical place), and its scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Monitor {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub scale: f64,
+    pub primary: bool,
+}
+
+/// What the desktop is measured in (the module's doc).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Space {
+    /// Windows: physical pixels, one of the window's CSS px its scale factor of them.
+    Physical,
+    /// macOS, Linux: logical pixels (points), a CSS px each.
+    Logical,
+}
+
+impl Space {
+    /// This platform's.
+    pub fn here() -> Space {
+        if cfg!(windows) {
+            Space::Physical
+        } else {
+            Space::Logical
+        }
+    }
+}
+
+/// The desktop's box and the window's place in it, for the page (src/screen-space.ts).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Geometry {
+    /// Every monitor's bounding box, in the desktop's units.
+    pub desktop: Rect,
+    /// The window's page's top left (its client area's), in the desktop's units.
+    pub x: f64,
+    pub y: f64,
+    /// The desktop's units in one of this window's CSS px.
+    pub units_per_css: f64,
+    /// The desktop's units in one of a background webpage's CSS px: the same in every window, so a page
+    /// is laid out alike in each and shows one picture across monitors of different DPIs (Windows: the
+    /// primary monitor's scale; elsewhere 1, as a CSS px is a logical one everywhere).
+    pub page_units_per_css: f64,
+}
+
+/// `monitor` in the desktop's units.
+fn in_space(space: Space, m: &Monitor) -> Rect {
+    let k = match space {
+        Space::Physical => 1.0,
+        Space::Logical => valid_scale(m.scale),
+    };
+    Rect {
+        x: m.x / k,
+        y: m.y / k,
+        width: m.width / k,
+        height: m.height / k,
+    }
+}
+
+/// A scale that divides: 1 for none or nonsense.
+fn valid_scale(scale: f64) -> f64 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// The bounding box of `monitors` in the desktop's units; None for none (or none with a size).
+pub fn desktop(space: Space, monitors: &[Monitor]) -> Option<Rect> {
+    let rects: Vec<Rect> = monitors
+        .iter()
+        .map(|m| in_space(space, m))
+        .filter(|r| r.width > 0.0 && r.height > 0.0)
+        .collect();
+    let first = rects.first()?;
+    let (mut left, mut top) = (first.x, first.y);
+    let (mut right, mut bottom) = (first.x + first.width, first.y + first.height);
+    for r in &rects[1..] {
+        left = left.min(r.x);
+        top = top.min(r.y);
+        right = right.max(r.x + r.width);
+        bottom = bottom.max(r.y + r.height);
+    }
+    Some(Rect {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    })
+}
+
+/// The geometry of a window whose page's top left is at `inner` (tao's physical place: on macOS and
+/// Linux its logical place times `scale`) and whose scale is `scale`, on a desktop of `monitors`; None
+/// with no monitor.
+pub fn geometry(
+    space: Space,
+    monitors: &[Monitor],
+    inner: (f64, f64),
+    scale: f64,
+) -> Option<Geometry> {
+    let desktop = desktop(space, monitors)?;
+    let scale = valid_scale(scale);
+    let (x, y, units_per_css, page_units_per_css) = match space {
+        Space::Physical => {
+            let primary = monitors
+                .iter()
+                .find(|m| m.primary)
+                .or(monitors.first())
+                .map_or(1.0, |m| valid_scale(m.scale));
+            (inner.0, inner.1, scale, primary)
+        }
+        Space::Logical => (inner.0 / scale, inner.1 / scale, 1.0, 1.0),
+    };
+    Some(Geometry {
+        desktop,
+        x,
+        y,
+        units_per_css,
+        page_units_per_css,
+    })
+}
+
+/// The geometry of a window whose page's top left is at `at` in logical pixels already (KWin's place on
+/// Wayland), on `monitors`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn geometry_at_logical(monitors: &[Monitor], at: (f64, f64)) -> Option<Geometry> {
+    geometry(Space::Logical, monitors, at, 1.0)
+}
+
+/// Why a window here cannot show its part of the desktop's picture, or None where it can. Wayland tells
+/// no app where its windows are; KDE's KWin does, through its scripting (kwin.rs).
+pub fn unavailable() -> Option<&'static str> {
+    if wayland() && !crate::kwin::watch_here() {
+        return Some(
+            "Wayland doesn't tell Termpaper where its windows are, so the background stays in each window.",
+        );
+    }
+    None
+}
+
+/// Whether the app's windows are Wayland ones (Linux with a Wayland display, GDK not made X11).
+pub fn wayland() -> bool {
+    cfg!(target_os = "linux")
+        && std::env::var("GDK_BACKEND").map_or(true, |b| b.split(',').next() != Some("x11"))
+        && std::env::var("WAYLAND_DISPLAY").is_ok_and(|d| !d.is_empty())
+}
+
+/// tao's monitors as `Monitor`s.
+fn monitors(window: &tauri::WebviewWindow) -> Vec<Monitor> {
+    let primary = window.primary_monitor().ok().flatten().map(|m| {
+        (
+            m.position().x,
+            m.position().y,
+            m.size().width,
+            m.size().height,
+        )
+    });
+    window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let (p, s) = (m.position(), m.size());
+            Monitor {
+                x: p.x as f64,
+                y: p.y as f64,
+                width: s.width as f64,
+                height: s.height as f64,
+                scale: m.scale_factor(),
+                primary: primary == Some((p.x, p.y, s.width, s.height)),
+            }
+        })
+        .collect()
+}
+
+/// `window`'s geometry now: None where its place cannot be known (`unavailable`), it is minimised (its
+/// place then is none on the desktop: Windows puts it at -32000), or there is no monitor.
+pub fn window_geometry(window: &tauri::WebviewWindow) -> Option<Geometry> {
+    if unavailable().is_some() || window.is_minimized().unwrap_or(false) {
+        return None;
+    }
+    let monitors = monitors(window);
+    #[cfg(target_os = "linux")]
+    if wayland() {
+        // KWin's place, as its watch last reported it.
+        let at = crate::kwin::watched_place(window.label())?;
+        return geometry_at_logical(&monitors, (at.x, at.y));
+    }
+    let inner = window.inner_position().ok()?;
+    let scale = window.scale_factor().unwrap_or(1.0);
+    geometry(
+        Space::here(),
+        &monitors,
+        (inner.x as f64, inner.y as f64),
+        scale,
+    )
+}
+
+/// The windows that watch their geometry (`screen_space_watch`), by label.
+static WATCHING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+fn watching(label: &str) -> bool {
+    crate::session::lock(&WATCHING)
+        .as_ref()
+        .is_some_and(|w| w.contains(label))
+}
+
+/// `window` moved, took a new size or scale: told its geometry, if it watches.
+pub fn changed(window: &tauri::Window) {
+    use tauri::Manager;
+    if !watching(window.label()) {
+        return;
+    }
+    if let Some(webview) = window.get_webview_window(window.label()) {
+        tell(&webview);
+    }
+}
+
+/// Tells `window` its geometry now (none: nothing is told).
+pub fn tell(window: &tauri::WebviewWindow) {
+    if let Some(g) = window_geometry(window) {
+        send(window, g);
+    }
+}
+
+/// Tells `window` geometry `g`.
+fn send(window: &tauri::WebviewWindow, g: Geometry) {
+    use tauri::Emitter;
+    let _ = window.emit_to(
+        tauri::EventTarget::webview_window(window.label()),
+        GEOMETRY_EVENT,
+        g,
+    );
+}
+
+/// Window `label` is gone: it watches no more.
+pub fn forget(label: &str) {
+    if let Some(w) = crate::session::lock(&WATCHING).as_mut() {
+        w.remove(label);
+    }
+    #[cfg(target_os = "macos")]
+    mac::forget(label);
+}
+
+/// The window's geometry now (null: it cannot be known, `unavailable`, or it is minimised).
+/// On the main thread (not async), where GTK and AppKit are.
+#[tauri::command]
+pub fn screen_geometry(window: tauri::WebviewWindow) -> Option<Geometry> {
+    window_geometry(&window)
+}
+
+/// The window is told its geometry at each move, size and scale change (`on`), or no more. On KDE's
+/// Wayland KWin is asked to report its moves (kwin.rs `watch`).
+#[tauri::command]
+pub fn screen_space_watch(window: tauri::WebviewWindow, on: bool) {
+    let label = window.label().to_string();
+    {
+        let mut all = crate::session::lock(&WATCHING);
+        let all = all.get_or_insert_with(HashSet::new);
+        if on {
+            all.insert(label.clone());
+        } else {
+            all.remove(&label);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if wayland() {
+        crate::kwin::watch(window.clone(), on);
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if on {
+        mac::observe(&window);
+    }
+    if on {
+        tell(&window);
+    }
+}
+
+/// macOS: a drag followed from the window server (the module's doc).
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use std::collections::{HashMap, HashSet};
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const c_void;
+        fn CGRectMakeWithDictionaryRepresentation(dict: *const c_void, rect: *mut CGRect) -> bool;
+        static kCGWindowBounds: *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFArrayGetCount(array: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
+        fn CFDictionaryGetValue(dict: *const c_void, key: *const c_void) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+    /// kCGWindowListOptionIncludingWindow: the one window named.
+    const INCLUDING_WINDOW: u32 = 1 << 3;
+    /// How often a drag is followed, and for how long at most.
+    const EVERY: Duration = Duration::from_millis(16);
+    const AT_MOST: Duration = Duration::from_secs(120);
+
+    /// Each window's observer of its drags' starts (NSNotificationCenter's token), by label.
+    static OBSERVERS: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+    /// The windows whose drag is being followed.
+    static FOLLOWING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+    /// The window server's place for window `number`: its frame's top left, in points from the primary
+    /// display's top left (as tao's places are). Its own window's bounds need no permission.
+    fn server_origin(number: u32) -> Option<(f64, f64)> {
+        unsafe {
+            let list = CGWindowListCopyWindowInfo(INCLUDING_WINDOW, number);
+            if list.is_null() {
+                return None;
+            }
+            let mut rect = CGRect::default();
+            let found = CFArrayGetCount(list) > 0 && {
+                let info = CFArrayGetValueAtIndex(list, 0);
+                let bounds = CFDictionaryGetValue(info, kCGWindowBounds);
+                !bounds.is_null() && CGRectMakeWithDictionaryRepresentation(bounds, &mut rect)
+            };
+            CFRelease(list);
+            found.then_some((rect.origin.x, rect.origin.y))
+        }
+    }
+
+    /// Whether the left mouse button is down. On the main thread.
+    fn button_down() -> bool {
+        let pressed: usize = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
+        pressed & 1 != 0
+    }
+
+    /// Follows `window`'s drags from their start (NSWindowWillMoveNotification), once a window. On the
+    /// main thread (a command that is not async).
+    pub fn observe(window: &tauri::WebviewWindow) {
+        let label = window.label().to_string();
+        if crate::session::lock(&OBSERVERS)
+            .as_ref()
+            .is_some_and(|o| o.contains_key(&label))
+        {
+            return;
+        }
+        let Ok(ns) = window.ns_window() else { return };
+        let watched = window.clone();
+        let block = block2::RcBlock::new(move |_note: *mut AnyObject| follow(watched.clone()));
+        let name = objc2_foundation::NSString::from_str("NSWindowWillMoveNotification");
+        let token: *mut AnyObject = unsafe {
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            msg_send![center, addObserverForName: &*name, object: ns as *mut AnyObject, queue: std::ptr::null_mut::<AnyObject>(), usingBlock: &*block]
+        };
+        if !token.is_null() {
+            crate::session::lock(&OBSERVERS)
+                .get_or_insert_with(HashMap::new)
+                .insert(label, token as usize);
+        }
+    }
+
+    /// Window `label` is gone: its observer goes (the center holds it until then).
+    pub fn forget(label: &str) {
+        let token = crate::session::lock(&OBSERVERS)
+            .as_mut()
+            .and_then(|o| o.remove(label));
+        if let Some(token) = token {
+            unsafe {
+                let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+                let _: () = msg_send![center, removeObserver: token as *mut AnyObject];
+            }
+        }
+    }
+
+    /// A drag of `window` began: its place read from the window server at each frame, and told, until the
+    /// button is up (then its place as AppKit has it). On the main thread.
+    fn follow(window: tauri::WebviewWindow) {
+        let label = window.label().to_string();
+        if !super::watching(&label) {
+            return;
+        }
+        if !crate::session::lock(&FOLLOWING)
+            .get_or_insert_with(HashSet::new)
+            .insert(label.clone())
+        {
+            return;
+        }
+        let Ok(ns) = window.ns_window() else {
+            stop(&label);
+            return;
+        };
+        let number: isize = unsafe { msg_send![ns as *mut AnyObject, windowNumber] };
+        let number = number as u32;
+        // The page's top left against the frame's, in points: the same all through the drag.
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let offset = window
+            .inner_position()
+            .ok()
+            .zip(server_origin(number))
+            .map(|(inner, at)| (inner.x as f64 / scale - at.0, inner.y as f64 / scale - at.1));
+        let Some(offset) = offset else {
+            stop(&label);
+            return;
+        };
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            loop {
+                std::thread::sleep(EVERY);
+                let (tx, rx) = std::sync::mpsc::channel();
+                let on_main = window.clone();
+                let asked = window.run_on_main_thread(move || {
+                    if let Some(at) = server_origin(number) {
+                        let monitors = super::monitors(&on_main);
+                        let place = (at.0 + offset.0, at.1 + offset.1);
+                        if let Some(g) =
+                            super::geometry(super::Space::Logical, &monitors, place, 1.0)
+                        {
+                            super::send(&on_main, g);
+                        }
+                    }
+                    let _ = tx.send(button_down());
+                });
+                let down =
+                    asked.is_ok() && rx.recv_timeout(Duration::from_secs(1)).unwrap_or(false);
+                if !down || started.elapsed() > AT_MOST {
+                    break;
+                }
+            }
+            let last = window.clone();
+            let _ = window.run_on_main_thread(move || {
+                super::tell(&last);
+                stop(last.label());
+            });
+        });
+    }
+
+    fn stop(label: &str) {
+        if let Some(f) = crate::session::lock(&FOLLOWING).as_mut() {
+            f.remove(label);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(x: f64, y: f64, width: f64, height: f64, scale: f64, primary: bool) -> Monitor {
+        Monitor {
+            x,
+            y,
+            width,
+            height,
+            scale,
+            primary,
+        }
+    }
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn one_monitor_is_the_desktop() {
+        let m = [monitor(0.0, 0.0, 1920.0, 1080.0, 1.0, true)];
+        let g = geometry(Space::Physical, &m, (100.0, 50.0), 1.0).unwrap();
+        assert_eq!(g.desktop, rect(0.0, 0.0, 1920.0, 1080.0));
+        assert_eq!(
+            (g.x, g.y, g.units_per_css, g.page_units_per_css),
+            (100.0, 50.0, 1.0, 1.0)
+        );
+    }
+
+    #[test]
+    fn the_desktop_is_every_monitor_bounding_box() {
+        // Two side by side, the second lower and shorter: the box is the tallest's height from the top.
+        let m = [
+            monitor(0.0, 0.0, 1920.0, 1080.0, 1.0, true),
+            monitor(1920.0, 200.0, 1280.0, 1024.0, 1.0, false),
+        ];
+        assert_eq!(
+            desktop(Space::Physical, &m),
+            Some(rect(0.0, 0.0, 3200.0, 1224.0))
+        );
+    }
+
+    #[test]
+    fn negative_offsets_start_the_box() {
+        // A monitor left of the primary one, and one above it (Windows' and AppKit's places both go negative).
+        let m = [
+            monitor(0.0, 0.0, 1920.0, 1080.0, 1.0, true),
+            monitor(-2560.0, -300.0, 2560.0, 1440.0, 1.0, false),
+            monitor(0.0, -1080.0, 1920.0, 1080.0, 1.0, false),
+        ];
+        assert_eq!(
+            desktop(Space::Physical, &m),
+            Some(rect(-2560.0, -1080.0, 4480.0, 2220.0))
+        );
+        // A window on the left monitor has its place there, as Windows gives it.
+        let g = geometry(Space::Physical, &m, (-2000.0, 100.0), 1.0).unwrap();
+        assert_eq!((g.x, g.y), (-2000.0, 100.0));
+    }
+
+    #[test]
+    fn windows_mixed_dpi_stays_in_physical_pixels() {
+        // A 4K monitor at 150% (primary) and a 1080p one at 100% to its right, as Windows lays them out:
+        // side by side in physical pixels.
+        let m = [
+            monitor(0.0, 0.0, 3840.0, 2160.0, 1.5, true),
+            monitor(3840.0, 0.0, 1920.0, 1080.0, 1.0, false),
+        ];
+        assert_eq!(
+            desktop(Space::Physical, &m),
+            Some(rect(0.0, 0.0, 5760.0, 2160.0))
+        );
+        // On the 4K one a CSS px is 1.5 of them; on the other, 1. The page is laid out at the primary's.
+        let on_4k = geometry(Space::Physical, &m, (300.0, 150.0), 1.5).unwrap();
+        assert_eq!(
+            (on_4k.x, on_4k.units_per_css, on_4k.page_units_per_css),
+            (300.0, 1.5, 1.5)
+        );
+        let on_1080 = geometry(Space::Physical, &m, (4000.0, 100.0), 1.0).unwrap();
+        assert_eq!(
+            (on_1080.x, on_1080.units_per_css, on_1080.page_units_per_css),
+            (4000.0, 1.0, 1.5)
+        );
+    }
+
+    #[test]
+    fn mac_mixed_dpi_is_turned_back_into_points() {
+        // A Retina built-in screen (1512 x 982 points at 2x, primary) and an external 1920 x 1080 at 1x
+        // to its left, a little higher: tao gives each screen's place times its own scale.
+        let m = [
+            monitor(0.0, 0.0, 3024.0, 1964.0, 2.0, true),
+            monitor(-1920.0, -200.0, 1920.0, 1080.0, 1.0, false),
+        ];
+        assert_eq!(
+            desktop(Space::Logical, &m),
+            Some(rect(-1920.0, -200.0, 3432.0, 1182.0))
+        );
+        // A window on the Retina screen at (100, 80) points: tao's place is 200, 160 at its scale of 2.
+        let g = geometry(Space::Logical, &m, (200.0, 160.0), 2.0).unwrap();
+        assert_eq!(
+            (g.x, g.y, g.units_per_css, g.page_units_per_css),
+            (100.0, 80.0, 1.0, 1.0)
+        );
+        // And one on the external screen, at its scale of 1.
+        let g = geometry(Space::Logical, &m, (-1500.0, -100.0), 1.0).unwrap();
+        assert_eq!((g.x, g.y), (-1500.0, -100.0));
+    }
+
+    #[test]
+    fn linux_scale_is_divided_out() {
+        // X11 at 2x: GDK's logical places times 2.
+        let m = [
+            monitor(0.0, 0.0, 3840.0, 2160.0, 2.0, true),
+            monitor(3840.0, 0.0, 3840.0, 2160.0, 2.0, false),
+        ];
+        let g = geometry(Space::Logical, &m, (400.0, 200.0), 2.0).unwrap();
+        assert_eq!(g.desktop, rect(0.0, 0.0, 3840.0, 1080.0));
+        assert_eq!((g.x, g.y, g.units_per_css), (200.0, 100.0, 1.0));
+    }
+
+    #[test]
+    fn kwin_places_are_logical_already() {
+        let m = [
+            monitor(0.0, 0.0, 2560.0, 1440.0, 1.0, true),
+            // At 2x, logically 1920 x 1080 at 2560, 0: tao's places are logical times the scale.
+            monitor(5120.0, 0.0, 3840.0, 2160.0, 2.0, false),
+        ];
+        let g = geometry_at_logical(&m, (2700.0, 40.0)).unwrap();
+        assert_eq!(g.desktop, rect(0.0, 0.0, 4480.0, 1440.0));
+        assert_eq!((g.x, g.y, g.units_per_css), (2700.0, 40.0, 1.0));
+    }
+
+    #[test]
+    fn no_monitor_is_no_geometry() {
+        assert_eq!(geometry(Space::Physical, &[], (0.0, 0.0), 1.0), None);
+        // Nor one with no size (a monitor going away).
+        let m = [monitor(0.0, 0.0, 0.0, 0.0, 1.0, true)];
+        assert_eq!(geometry(Space::Logical, &m, (0.0, 0.0), 1.0), None);
+    }
+
+    #[test]
+    fn a_nonsense_scale_is_one() {
+        let m = [monitor(0.0, 0.0, 1920.0, 1080.0, 0.0, true)];
+        let g = geometry(Space::Logical, &m, (10.0, 20.0), f64::NAN).unwrap();
+        assert_eq!(g.desktop, rect(0.0, 0.0, 1920.0, 1080.0));
+        assert_eq!((g.x, g.y), (10.0, 20.0));
+    }
+
+    #[test]
+    fn the_primary_monitor_need_not_be_first() {
+        let m = [
+            monitor(-1920.0, 0.0, 1920.0, 1080.0, 1.25, false),
+            monitor(0.0, 0.0, 2560.0, 1440.0, 1.75, true),
+        ];
+        let g = geometry(Space::Physical, &m, (0.0, 0.0), 1.25).unwrap();
+        assert_eq!(g.page_units_per_css, 1.75);
+    }
+}
