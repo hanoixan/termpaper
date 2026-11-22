@@ -7,7 +7,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
-import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported } from './settings';
+import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
+import { BackgroundPage } from './background-page';
 import { setPrimarySelection } from './primary-selection';
 import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
 import { SettingsPanel } from './settings-panel';
@@ -36,6 +37,9 @@ import { watchWheelGestures } from './wheel-gesture';
 import { setLateFrames } from './late-frames';
 import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
 import { onTopBandPress, pageFrame, setFrame, systemFrame } from './frame';
+
+/** How long after a window resize whether it is minimised is asked (once the resizes have settled). */
+const MINIMIZED_ASK_MS = 100;
 
 /** How long after a window resize its maximized state is asked (once the resize has settled). */
 const MAXIMIZED_ASK_MS = 150;
@@ -170,7 +174,7 @@ async function main() {
         });
         return shown;
       },
-      backgroundImage: () => !!getSettings().backgroundImagePath,
+      backgroundImage: () => transparentPanes(),
       miniSplitOff,
     });
   }
@@ -187,12 +191,34 @@ async function main() {
     mica: !!platform.mica,
     opener: settingsButton ?? undefined,
     focusPaneOf: (el) => tabManager.forEachTerminal((terminal, leaf) => { if (leaf.container.contains(el)) terminal.focus(); }),
+    // Settings' Load again for a background page that could not be opened, or was left out for safety.
+    backgroundRetry: () => backgroundPage.apply(getSettings(), true),
   });
   document.body.appendChild(settingsPanel.element);
   settingsPanel.loadValues(getSettings());
 
+  // The background webpage (Settings' Background type: Webpage): one frame behind every pane of the window.
+  // A focus its page takes is turned back to the pane that has the window's focus.
+  // Why the page is not shown, in Settings under its address.
+  const backgroundPage = new BackgroundPage(root, () => tabManager.forEachTerminal((terminal, leaf) => {
+    if (leaf.container.classList.contains('split-view-leaf-focused') && leaf.container.offsetParent !== null) terminal.focus();
+  }), (why) => settingsPanel.showBackgroundError(why));
+  // A window minimised or shown again changes its size (WebView2 keeps a minimised window's page visible):
+  // asked once a run of resizes has settled, not at each.
+  let askingMinimized: ReturnType<typeof setTimeout> | null = null;
+  win.onResized(() => {
+    if (askingMinimized !== null) clearTimeout(askingMinimized);
+    askingMinimized = setTimeout(() => {
+      askingMinimized = null;
+      win.isMinimized().then((on) => backgroundPage.setMinimized(on)).catch(warnWith('window', 'isMinimized failed:'));
+    }, MINIMIZED_ASK_MS);
+  }).catch(warnWith('window', 'Could not watch the window size:'));
+  // Windows: a frame's own process ended: the background page is made again (crash.rs).
+  getCurrentWebviewWindow().listen('termpaper://frame-gone', () => backgroundPage.remake())
+    .catch(warnWith('window', 'Could not hear of frames ending:'));
+
   // When settings change, update all terminal themes and toggle the transparent background
-  let prevHadImage = !!getSettings().backgroundImagePath;
+  let prevHadImage = transparentPanes();
   // Windows, in the system's frame: Mica under the strip as Settings has it. Off, nothing is set: the
   // backdrop is the system's choice until Mica is turned on.
   let micaOn = false;
@@ -213,7 +239,8 @@ async function main() {
     const theme = computeTerminalTheme();
     const themeText = JSON.stringify(theme);
     const transform = terminalColorTransform();
-    const hasImage = !!settings.backgroundImagePath;
+    const hasImage = transparentPanes(settings);
+    backgroundPage.apply(settings);
     const imageToggled = hasImage !== prevHadImage;
     prevHadImage = hasImage;
 

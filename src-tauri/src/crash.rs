@@ -9,9 +9,14 @@
 //! never answered again); macOS: WebKit's webViewWebContentProcessDidTerminate, through Tauri's
 //! `on_web_content_process_terminate` (`terminated`). Each is logged.
 
+/// Told to a window whose frame's process ended (Windows): src/background-page.ts makes its page again.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const FRAME_GONE_EVENT: &str = "termpaper://frame-gone";
+
 #[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
     COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
 };
 
@@ -81,6 +86,44 @@ impl Recovery {
     }
 }
 
+/// Whether the frames whose process failed (`args`) include one whose document's address is `ours`: the
+/// window's background page (its token's own URLs, or with network access on its site's).
+#[cfg(windows)]
+fn failed_frames_include(
+    args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ProcessFailedEventArgs,
+    ours: impl Fn(&str) -> bool,
+) -> bool {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ProcessFailedEventArgs2;
+    use windows::core::Interface;
+    let Ok(args) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() else {
+        return false;
+    };
+    let Ok(frames) = (unsafe { args.FrameInfosForFailedProcess() }) else {
+        return false;
+    };
+    let Ok(it) = (unsafe { frames.GetIterator() }) else {
+        return false;
+    };
+    loop {
+        let mut has = windows::core::BOOL::default();
+        if unsafe { it.HasCurrent(&mut has) }.is_err() || !has.as_bool() {
+            return false;
+        }
+        if let Ok(frame) = unsafe { it.GetCurrent() } {
+            let mut source = windows::core::PWSTR::null();
+            if unsafe { frame.Source(&mut source) }.is_ok()
+                && ours(&webview2_com::take_pwstr(source))
+            {
+                return true;
+            }
+        }
+        let mut next = windows::core::BOOL::default();
+        if unsafe { it.MoveNext(&mut next) }.is_err() || !next.as_bool() {
+            return false;
+        }
+    }
+}
+
 /// Watched webviews, by label: the handler is added once, at the first page load.
 #[cfg(any(windows, target_os = "linux"))]
 static WATCHED: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
@@ -110,13 +153,31 @@ pub fn watch(webview: &tauri::Webview) {
                 let recovery = std::sync::Mutex::new(Recovery::default());
                 let handler = ProcessFailedEventHandler::create(Box::new(move |sender, args| {
                     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-                    if let Some(args) = args {
+                    if let Some(args) = args.as_ref() {
                         unsafe { args.ProcessFailedKind(&mut kind)? };
                     }
                     let action = recovery
                         .lock()
                         .unwrap()
                         .after(failure_of(kind), std::time::Instant::now());
+                    // The background page's own frame's process gone (crashed, ended): the page is made
+                    // again, rather than leave the engine's crashed-frame face behind the panes. Only its
+                    // frames': Termpaper's document of it, or with network access on its site's page in the
+                    // wrapper (a cross-site frame of its own); a program's page in a pane ending is no reason.
+                    if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED
+                        && args.as_ref().is_some_and(|a| {
+                            failed_frames_include(a, |source| {
+                                crate::background_page::frame_allowed(&label, source)
+                            })
+                        })
+                    {
+                        use tauri::Emitter;
+                        let _ = app.emit_to(
+                            tauri::EventTarget::webview_window(label.clone()),
+                            FRAME_GONE_EVENT,
+                            (),
+                        );
+                    }
                     // A recycle's end of the page is expected (recycle.rs): said at info, not as a crash.
                     if crate::recycle::recycling(&label) {
                         crate::applog::info(&format!(

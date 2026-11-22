@@ -1,0 +1,1357 @@
+{
+  "name": "background-page",
+  "title": "Webpage backgrounds: behind the panes, no input, the network as set",
+  "description": "Settings' Background type Webpage (src/background-page.ts, src-tauri/src/background_page.rs). harness/checks/assets/background_page.html paints one red all over, fetches http://127.0.0.1:48123/ping-<tag> from the check's own server (Python's http.server in the second pane, which prints each request), and tells the window every input event it gets; with nav=1 it then tries to leave for the server itself. The steps check, through the page's own reports and the window's snapshot: a local page shows behind the panes, and through a mini split's strip, in one sandboxed frame that takes no pointer or keyboard; with network access off its fetch and its navigation are refused and never reach the server; with it on the fetch does; a network page loads from its site with it on, and as its document alone with it off; a new window has its own; and Background type Image brings the image back. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: Settings' controls and a page that cannot be shown, an animated page paused while the window is minimised, a real website with network access on, the opacities and Mica over a page, and on perfbox a mini split looked at on the screen itself.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "Two panes at their prompts, the check's server in the second",
+      "text": "The default shell starts from the launch window; the second pane runs the check's server (assets/trap_server.py): harness/checks/assets on 127.0.0.1:48123, printing each request it gets, and a trap on 127.0.0.1:48124 (TCP and UDP) that prints anything at all that reaches it.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "py"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "require": true
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "python3"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ],
+          "require": true
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImageOpacity",
+            "value": 100
+          }
+        },
+        {
+          "method": "pane.split",
+          "params": {
+            "direction": "vertical"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 1,
+            "command": "py \"{{checks}}\\assets\\trap_server.py\" 48123"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 1,
+            "command": "python3 \"{{checks}}/assets/trap_server.py\" 48123"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 1,
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/trap_server.py\" 48123"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "Serving HTTP on 127\\.0\\.0\\.1 port 48123",
+            "timeoutMs": 30000
+          }
+        }
+      ],
+      "verify": "Two panes: a prompt in the first, the server serving in the second.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "local-off",
+      "title": "A local page, network access off: behind the panes, and off the network",
+      "text": "Background type Webpage, the check's page as a file: URL, network access off. The page shows behind both panes (its red where the panes draw nothing), in one sandboxed frame that takes no pointer and no keyboard. Its fetch to the server is refused: the server never prints it.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/background_page.html?tag=local-off"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/background_page.html?tag=local-off"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "local-off",
+            "serverPane": 1,
+            "want": {
+              "frame": true,
+              "shown": true,
+              "sandbox": "allow-scripts",
+              "inert": true,
+              "tabIndex": -1,
+              "pointerEvents": "none",
+              "zIndex": "-1",
+              "hitsFrame": false,
+              "focused": false,
+              "image": false,
+              "page.fetch": "blocked",
+              "offReached": false
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The page loaded, its fetch refused."
+    },
+    {
+      "id": "shown",
+      "title": "The page is what the window draws behind the panes",
+      "text": "The frame lies over the whole of the panes' area, rendered, and the window's snapshot has the page's red where the panes draw nothing of their own.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "visible": true
+            }
+          },
+          "expect": "\"matches\":true",
+          "require": true
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "frame": true,
+              "covers": true,
+              "display": "block"
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.render",
+          "params": {},
+          "expect": "\"matched\":true"
+        }
+      ],
+      "verify": "The page's red fills both panes behind their text, the tab strip as before.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "input",
+      "title": "Clicks and keys go to the panes, never the page",
+      "text": "A command typed into the first pane runs there; a click on the panes, a key in the first, and a script's focus() on the frame all leave the page with no event and the frame without the keyboard; nothing at the panes' points is the frame.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "echo bg-keys-{{run}}"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^bg-keys-{{run}}",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".split-view-leaf"
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "pane": 0,
+            "key": "a"
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "pane": 0,
+            "key": "Backspace"
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "local-off",
+            "tryFocus": true,
+            "want": {
+              "frame": true,
+              "shown": true,
+              "sandbox": "allow-scripts",
+              "inert": true,
+              "tabIndex": -1,
+              "pointerEvents": "none",
+              "zIndex": "-1",
+              "hitsFrame": false,
+              "focused": false,
+              "image": false,
+              "page.pointer": 0,
+              "page.keys": 0,
+              "page.focus": 0
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The echo in the first pane; the page as it was."
+    },
+    {
+      "id": "mini-split",
+      "title": "A mini split's strip shows the page too",
+      "text": "The first pane gets 200 lines of history and is scrolled back: its mini split opens, clear over the page, the pane's own text stopping where the strip begins.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "py -c \"for i in range(200): print(i)\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "python3 -c \"for i in range(200): print(i)\""
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) -c \"for i in range(200): print(i)\""
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^199$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "visible": true
+            }
+          },
+          "expect": "\"matches\":true",
+          "require": true
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "background.render",
+          "params": {
+            "miniSplit": true
+          },
+          "expect": "\"matched\":true",
+          "platforms": [
+            "windows",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "background.points",
+          "params": {
+            "miniSplit": true
+          },
+          "expect": "\"clipped\":\"inset\\(0px 0px [1-9]",
+          "platforms": [
+            "linux",
+            "-wsl"
+          ]
+        },
+        {
+          "method": "harness.shot",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "scrollBottom": true,
+            "want": {
+              "frame": true,
+              "shown": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "In the shot, the strip at the first pane's bottom shows the page's red, with no text of the history under it (on perfbox the snapshot has the strip black: look at the screen)."
+    },
+    {
+      "id": "nav-off",
+      "title": "A page with network access off cannot leave for the network",
+      "text": "The page loads again and, once its fetch is refused, sends its own frame to the server (location.href). The window refuses it: the server prints neither request. (WebView2 then shows nothing in the frame: a page that tries this loses itself, not the network.)",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/background_page.html?tag=nav-off&nav=1"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/background_page.html?tag=nav-off&nav=1"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "nav-off",
+            "nav": true,
+            "serverPane": 1,
+            "want": {
+              "frame": true,
+              "page.fetch": "blocked",
+              "page.navTried": true,
+              "offReached": false
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The server printed no /ping-nav-off or /nav-nav-off."
+    },
+    {
+      "id": "vectors-off",
+      "title": "Network access off: no way out reaches the network",
+      "required": "The network-off guarantee rests on this step: no way out of a page with network access off reaches the network. It runs on every platform and is never skipped.",
+      "text": "assets/vectors.html tries every way a page has to reach the network, at the check's trap: fetch, XHR, WebSocket, EventSource, beacon, WebTransport, images, CSS (@import, url(), fonts), scripts and modules, preconnect, DNS prefetch, prefetch and preload links (in its markup and made by script), audio, object, a form, window.open, frames (an SVG of its folder with a script, one from the network, a srcdoc one), a worker of its folder and a blob worker, WebRTC (a STUN server over UDP, TURN over TCP and UDP), from its own window and from a blank frame's, and a preconnect from a blank frame and from srcdoc ones (made by script and in its markup). The trap hears nothing: no request, no packet, not even a connection.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/vectors.html?tag=vectors-off&trap=48124"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/vectors.html?tag=vectors-off&trap=48124"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "vectors-off",
+            "serverPane": 1,
+            "timeoutMs": 20000,
+            "want": {
+              "frame": true,
+              "page.fetch": "done",
+              "trapped": [],
+              "bareConnections": 0,
+              "offReached": false
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The trap printed no TRAP line."
+    },
+    {
+      "id": "frames-off",
+      "title": "Network access off: frames made past the page's own methods connect nowhere",
+      "required": "The network-off guarantee for frames rests on this step: a frame a page with network access off makes, by any means, opens no connection. It runs on every platform and is never skipped.",
+      "text": "assets/vectors_frames.html (nothing in its markup reaches out) makes frames past the page's own methods, each with a preconnect and a DNS prefetch in its srcdoc: written by document.write in pieces, inserted by the editor (designMode, insertHTML), and parsed by Document.parseHTMLUnsafe or XSLT then put in by a Range. The trap hears not even a connection: the page's policy, which such a frame inherits, refuses its links.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/vectors_frames.html?tag=frames-off&trap=48124&only=write-pieces,editor-insert,parsed-range"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/vectors_frames.html?tag=frames-off&trap=48124&only=write-pieces,editor-insert,parsed-range"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "frames-off",
+            "serverPane": 1,
+            "timeoutMs": 20000,
+            "want": {
+              "frame": true,
+              "page.fetch": "done",
+              "trapped": [],
+              "bareConnections": 0
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The trap printed no TRAP line."
+    },
+    {
+      "id": "frames-on",
+      "title": "Network access on: the same frames connect (the trap hears them)",
+      "text": "The same page with network access on: its frames' preconnects reach the trap, which shows the step before would have heard them.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": true
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/vectors_frames.html?tag=frames-on&trap=48124&only=write-pieces,editor-insert,parsed-range"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/vectors_frames.html?tag=frames-on&trap=48124&only=write-pieces,editor-insert,parsed-range"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "frames-on",
+            "serverPane": 1,
+            "timeoutMs": 20000
+          },
+          "expect": "\"bareConnections\":[1-9]"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        }
+      ],
+      "verify": "The trap printed TRAP connection lines."
+    },
+    {
+      "id": "vectors-on",
+      "title": "Network access on: the same page reaches the trap (the trap hears what it is sent)",
+      "text": "The same page with network access on: its requests reach the trap, which shows the trap hears them. What it heard is in the log, for the table of what network access off blocks.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": true
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/vectors.html?tag=vectors-on&trap=48124"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/vectors.html?tag=vectors-on&trap=48124"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "vectors-on",
+            "serverPane": 1,
+            "timeoutMs": 20000
+          },
+          "expect": "\"trapped\":\\[\"TRAP "
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        }
+      ],
+      "verify": "The trap printed TRAP lines."
+    },
+    {
+      "id": "local-on",
+      "title": "A local page, network access on: it reaches the server",
+      "text": "Network access on: the page loads again, and its fetch reaches the server (127.0.0.1:48123), which prints the request.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": true
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/background_page.html?tag=local-on"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/background_page.html?tag=local-on"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "local-on",
+            "serverPane": 1,
+            "saw": "/ping-local-on",
+            "want": {
+              "frame": true,
+              "shown": true,
+              "sandbox": "allow-scripts",
+              "inert": true,
+              "tabIndex": -1,
+              "pointerEvents": "none",
+              "zIndex": "-1",
+              "hitsFrame": false,
+              "focused": false,
+              "image": false,
+              "page.fetch": "ok",
+              "sawIt": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The server printed GET /ping-local-on."
+    },
+    {
+      "id": "remote-on",
+      "title": "A network page, network access on: it loads from its site",
+      "text": "The page from the server itself (http://127.0.0.1:48123/background_page.html), network access on: it loads from the server in Termpaper's wrapper, and its fetch reaches the server.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "http://127.0.0.1:48123/background_page.html?tag=remote-on"
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "remote-on",
+            "serverPane": 1,
+            "saw": "/ping-remote-on",
+            "want": {
+              "frame": true,
+              "shown": true,
+              "sandbox": "allow-scripts",
+              "inert": true,
+              "tabIndex": -1,
+              "pointerEvents": "none",
+              "zIndex": "-1",
+              "hitsFrame": false,
+              "focused": false,
+              "image": false,
+              "page.fetch": "ok",
+              "sawIt": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The server printed GET /ping-remote-on."
+    },
+    {
+      "id": "remote-shown",
+      "title": "The network page is what the window draws behind the panes",
+      "text": "The page from the server, in Termpaper's wrapper, fills the panes' area as the local one did.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "visible": true
+            }
+          },
+          "expect": "\"matches\":true",
+          "require": true
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "frame": true,
+              "covers": true,
+              "display": "block"
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.render",
+          "params": {},
+          "expect": "\"matched\":true"
+        }
+      ],
+      "verify": "The page's red behind the panes again."
+    },
+    {
+      "id": "remote-off",
+      "title": "A network page, network access off: its document alone",
+      "text": "The same page with network access off: Termpaper fetches its document (the server prints that request), and nothing else of the page reaches the network: its fetch is refused.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "http://127.0.0.1:48123/background_page.html?tag=remote-off"
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "remote-off",
+            "serverPane": 1,
+            "saw": "/background_page.html?tag=remote-off",
+            "want": {
+              "frame": true,
+              "shown": true,
+              "sandbox": "allow-scripts",
+              "inert": true,
+              "tabIndex": -1,
+              "pointerEvents": "none",
+              "zIndex": "-1",
+              "hitsFrame": false,
+              "focused": false,
+              "image": false,
+              "page.fetch": "blocked",
+              "offReached": false,
+              "sawIt": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The server printed the document's request alone."
+    },
+    {
+      "id": "new-window",
+      "title": "Another window has its own page",
+      "text": "A new window (as a torn-off tab's is) shows the same background page, in a frame of its own.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "window": "{{newestWindow}}",
+            "tag": "remote-off",
+            "timeoutMs": 20000,
+            "want": {
+              "frame": true,
+              "shown": true,
+              "sandbox": "allow-scripts",
+              "inert": true,
+              "pointerEvents": "none",
+              "page.fetch": "blocked"
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        }
+      ],
+      "verify": "The second window showed the page behind its pane."
+    },
+    {
+      "id": "image",
+      "title": "Back to an image",
+      "text": "Background type Image with the app's icon: the page's frame goes, and the panes draw the image again, to their bottom.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImagePath",
+            "value": "{{checks}}\\..\\..\\art\\termpaper_icon.png"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImagePath",
+            "value": "{{checks}}/../../art/termpaper_icon.png"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "frame": false,
+              "shown": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "pane.backgroundFill",
+          "params": {
+            "pane": 0
+          },
+          "expect": "\"toBottom\":true"
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "frame": false,
+              "shown": false,
+              "image": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The icon behind the panes, no red.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "end",
+      "title": "The server stopped, the settings as they were",
+      "text": "Ctrl+C ends the server; the background settings go back to their defaults.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "pane": 1,
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImagePath",
+            "value": ""
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": ""
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        }
+      ],
+      "verify": "Nothing to see."
+    },
+    {
+      "id": "by-hand-settings",
+      "title": "By hand: Settings' background controls, and a page that cannot be shown",
+      "text": "Open Settings (the gear). Under Background color: Background type says Webpage; under it the address field, \"Background has network access\" and Background opacity look and behave like the other Settings controls (the drop-down like Spawn behavior's, the checkbox like the others, the field takes typing and a paste). The address is a page that does not exist: under it, in red, Settings says why the page is not shown, with Load again. Click Load again: the same reason comes back. Then put in the address of the check's red page, {{checks}}/assets/background_page.html, and press Enter: the reason goes, and the page's red shows behind the panes. Switch Background type to Image and back to Webpage: the image rows and the page rows trade places, and the red page comes back.",
+      "kind": "manual",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImageOpacity",
+            "value": 100
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/no-such-page.html"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/no-such-page.html"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        }
+      ],
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "by-hand-paused",
+      "title": "By hand: an animated page pauses while the window is minimised",
+      "text": "The background is assets/animated_page.html (local, network access off): a red square turns, a ball crosses the bottom, and a frame count goes up at the top right. Open Task Manager (Windows; the Details tab, termpaper.exe and msedgewebview2.exe) or Activity Monitor (macOS; Termpaper and its Web Content) and note the CPU. Minimise the Termpaper window for ten seconds: the CPU drops. Show it again: the square, the ball and the count go on from where they were (the count did not grow while it was minimised).",
+      "kind": "manual",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/animated_page.html"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/animated_page.html"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        }
+      ],
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "by-hand-website",
+      "title": "By hand: a real website, network access on",
+      "text": "The background is https://example.com with Background has network access on: the site's page (\"Example Domain\") shows behind the panes, the panes' text over it, and clicks and typing go to the panes. This machine needs the internet for it.",
+      "kind": "manual",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": true
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "https://example.com"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        }
+      ],
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "by-hand-blend",
+      "title": "By hand: Background opacity and Window opacity over a page",
+      "text": "The background is the animated page again. In Settings, drag Background opacity down and up: the page fades into the background colour and back, as an image does. Drag Window opacity (where Settings has it) down: the whole window, the page in it, lets the desktop through evenly, and comes back at 100%. On Windows, in the system's frame, turn Mica backdrop on: Mica shows under the tab row only, the page behind the panes as before; turn it off again.",
+      "kind": "manual",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImageOpacity",
+            "value": 100
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/animated_page.html"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/animated_page.html"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        }
+      ],
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "by-hand-mini-split",
+      "title": "By hand (perfbox): a mini split over a page, on the screen itself",
+      "text": "The background is the animated page. In the pane run: for i in $(seq 1 200); do echo $i; done. Then turn the wheel up over the pane: the mini split opens at its bottom. Look at the screen itself (not a screenshot): the strip shows the page through it, clear, with the live prompt in it and none of the history's text under it, and no black or stale area. Turn the wheel down to close it.",
+      "kind": "manual",
+      "platforms": [
+        "linux",
+        "-wsl"
+      ],
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/animated_page.html"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/animated_page.html"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        }
+      ],
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      }
+    }
+  ]
+}

@@ -54,9 +54,12 @@ describe('the Settings panel\'s order', () => {
     const at = (label: string) => order.indexOf(label);
     expect(at('Default text color')).toBeGreaterThan(-1);
     expect(at('Background color')).toBe(at('Default text color') + 1);
-    expect(at('Background image')).toBe(at('Background color') + 1);
-    expect(at('Background image opacity')).toBe(at('Background image') + 1);
-    expect(at('Color override')).toBe(at('Background image opacity') + 1);
+    expect(at('Background type')).toBe(at('Background color') + 1);
+    expect(at('Background image')).toBe(at('Background type') + 1);
+    expect(at('Background webpage')).toBe(at('Background image') + 1);
+    expect(at('Background has network access')).toBe(at('Background webpage') + 1);
+    expect(at('Background opacity')).toBe(at('Background has network access') + 1);
+    expect(at('Color override')).toBe(at('Background opacity') + 1);
     expect(order.slice(at('Color override') + 1, at('Color override') + 5)).toEqual(['Temperature', 'Saturation', 'Brightness', 'Contrast']);
     expect(order).not.toContain('Saturation override');
     expect(order).not.toContain('Brightness override');

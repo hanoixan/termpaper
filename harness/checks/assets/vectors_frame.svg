@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+  <!-- The background-page check: an SVG document of the page's own folder, framed by a page with network
+       access off (vectors.html), tries the network from its script. -->
+  <script>
+    const trap = new URLSearchParams(location.search).get('trap') || '48124';
+    fetch('http://127.0.0.1:' + trap + '/v-svg-frame', { mode: 'no-cors' }).catch(function () {});
+    try { new WebSocket('ws://127.0.0.1:' + trap + '/v-svg-ws'); } catch (e) {}
+  </script>
+</svg>

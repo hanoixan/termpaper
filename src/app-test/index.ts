@@ -22,6 +22,7 @@ import { ctrlAC, ctrlAPython, typingInShell } from './scenes/typing';
 import { tabClicks } from './scenes/tab-clicks';
 import { windowGuard } from './scenes/window-guard';
 import { noBrowserSurface } from './scenes/surface';
+import { backgroundPage } from './scenes/background-page';
 import { paneGear, paneRightClick } from './scenes/pane-gear';
 import { bigPaste, vimAfterPaste } from './scenes/paste';
 import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, paneLifecycleHeap, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
@@ -52,6 +53,8 @@ interface AppScene {
   name: string;
   run: (ctx: Ctx) => Promise<SceneResult>;
   timeoutMs?: number;
+  /** The app's document reports policy violations in it, which the scene checks itself. */
+  expectsViolations?: boolean;
 }
 
 /** The scenes, in order. Each starts from one window with one fresh cmd.exe tab, and is reset after. */
@@ -65,6 +68,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'tabClicks', run: tabClicks, timeoutMs: 60000 },
   { name: 'windowGuard', run: windowGuard, timeoutMs: 60000 },
   { name: 'noBrowserSurface', run: noBrowserSurface, timeoutMs: 120000 },
+  { name: 'backgroundPage', run: backgroundPage, timeoutMs: 120000, expectsViolations: true },
   { name: 'paneRightClick', run: paneRightClick, timeoutMs: 90000 },
   { name: 'paneGear', run: paneGear, timeoutMs: 120000 },
   { name: 'ctrlAPython', run: ctrlAPython, timeoutMs: 60000 },
@@ -159,6 +163,7 @@ export async function runAppSuite(tm: TabManager): Promise<void> {
     const scenes: Scene[] = chosen.map((s) => ({
       name: s.name,
       timeoutMs: s.timeoutMs,
+      expectsViolations: s.expectsViolations,
       run: async () => {
         said.length = 0;
         const result = await s.run(ctx);

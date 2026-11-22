@@ -177,11 +177,14 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 41] = [
+    const PAGE_METHODS: [&str; 44] = [
+        "background.state",
+        "background.points",
         "ui.state",
         "ui.query",
         "ui.waitFor",
         "ui.click",
+        "ui.scrollTo",
         "ui.dblclick",
         "ui.key",
         "ui.type",
@@ -490,6 +493,7 @@ mod live {
                 "window.move" => move_window(app, &params),
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),
+                "background.render" => background_render(app, params),
                 "dialog.answer" => dialog_answer(app, &params),
                 "log.read" => log_read(&params),
                 "app.quit" => quit(app),
@@ -1141,6 +1145,103 @@ mod live {
             "width": width,
             "height": height,
         }))
+    }
+
+    /// Whether the window's background webpage is what is drawn behind its panes: the page (the dev
+    /// harness's `background.points`) names points over its panes where they draw nothing of their own and
+    /// the colour its page paints there, and the window's snapshot (`shoot`) is read at each. `matched`:
+    /// every point within 24 of that colour in each channel, in a snapshot taken within RENDER_WAIT (a
+    /// terminal's drawing follows its change a few frames later: `tries` says how many were taken).
+    fn background_render(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
+        const RENDER_WAIT: Duration = Duration::from_secs(3);
+        let asked = ask_page(app, "background.points", params.clone())?;
+        let window = window_of(app, &params)?;
+        let started = Instant::now();
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let turn = app
+                .state::<crate::capture::Windows>()
+                .of(window.label())
+                .capture
+                .clone();
+            let png = shoot(window.clone(), turn)?;
+            let (matched, seen, size) = render_seen(&asked, &png)?;
+            if matched || started.elapsed() > RENDER_WAIT {
+                return Ok(
+                    json!({ "matched": matched, "seen": seen, "snapshot": size, "tries": tries, "page": asked }),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// The snapshot `png` read at the points `asked` names: whether each is the page's colour, what each is,
+    /// and the snapshot's size.
+    fn render_seen(asked: &Value, png: &[u8]) -> Result<(bool, Vec<Value>, [u32; 2]), RpcError> {
+        let (width, height, rgba) = decode_rgba(png).ok_or("the snapshot could not be read")?;
+        let view_w = asked["width"]
+            .as_f64()
+            .filter(|w| *w > 0.0)
+            .ok_or("no page width")?;
+        let view_h = asked["height"]
+            .as_f64()
+            .filter(|h| *h > 0.0)
+            .ok_or("no page height")?;
+        let want =
+            parse_hex(asked["colour"].as_str().unwrap_or("")).ok_or("no colour to look for")?;
+        let mut seen = Vec::new();
+        let mut matched = true;
+        for p in asked["points"].as_array().cloned().unwrap_or_default() {
+            let (Some(x), Some(y)) = (p["x"].as_f64(), p["y"].as_f64()) else {
+                continue;
+            };
+            let px = ((x / view_w) * width as f64) as usize;
+            let py = ((y / view_h) * height as f64) as usize;
+            let at =
+                (py.min(height as usize - 1) * width as usize + px.min(width as usize - 1)) * 4;
+            let c = [rgba[at], rgba[at + 1], rgba[at + 2]];
+            let close = c
+                .iter()
+                .zip(want.iter())
+                .all(|(a, b)| (*a as i32 - *b as i32).abs() <= 24);
+            matched &= close;
+            seen.push(json!({ "what": p["what"], "colour": format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]), "close": close }));
+        }
+        Ok((matched && !seen.is_empty(), seen, [width, height]))
+    }
+
+    fn parse_hex(text: &str) -> Option<[u8; 3]> {
+        let hex = text.strip_prefix('#')?;
+        if hex.len() != 6 {
+            return None;
+        }
+        let at = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+        Some([at(0)?, at(2)?, at(4)?])
+    }
+
+    /// A PNG's pixels as 8-bit RGBA, with its size.
+    fn decode_rgba(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = decoder.read_info().ok()?;
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).ok()?;
+        let pixels = &buf[..info.buffer_size()];
+        let rgba = match info.color_type {
+            png::ColorType::Rgba => pixels.to_vec(),
+            png::ColorType::Rgb => pixels
+                .chunks(3)
+                .flat_map(|c| [c[0], c[1], c[2], 255])
+                .collect(),
+            png::ColorType::GrayscaleAlpha => pixels
+                .chunks(2)
+                .flat_map(|c| [c[0], c[0], c[0], c[1]])
+                .collect(),
+            png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+            png::ColorType::Indexed => return None,
+        };
+        Some((info.width, info.height, rgba))
     }
 
     #[cfg(windows)]

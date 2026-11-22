@@ -37,6 +37,8 @@ interface PanelPlatform {
   focusPaneOf?: (el: Element) => void;
   /** This window's updates (updates.ts): Settings' Updates shows them. None: no Updates section. */
   updates?: Updates;
+  /** Loads the background webpage again (one that could not be opened, or was left out for safety). */
+  backgroundRetry?: () => void;
 }
 
 /** How a slider shows its value, and what its setting is of it (`scale`: the setting times it is the slider's value). */
@@ -72,6 +74,12 @@ export class SettingsPanel {
   private labels: Partial<Record<keyof Settings, HTMLElement>> = {};
   private bgImageFilenameEl: HTMLElement | null = null;
   private bgOpacityRow: HTMLElement | null = null;
+  /** The background's rows for an image (its file) and for a webpage (its URL, its network access), shown by Background type. */
+  private bgImageRows: HTMLElement[] = [];
+  private bgPageRows: HTMLElement[] = [];
+  private bgPageUrl: HTMLInputElement | null = null;
+  /** Why the background webpage is not shown, under its address, with Load again; hidden while it is. */
+  private bgPageError: HTMLElement | null = null;
   private fontSelect: HTMLSelectElement | null = null;
   private fontPreview: HTMLElement | null = null;
   /** Default shell's list: the shells listed, and the setting's own path when it is not one of them. */
@@ -156,8 +164,19 @@ export class SettingsPanel {
     // The colours: the text's, the background's (a colour, an image over it), then the overrides of the text's.
     this.addColorPicker(body, 'defaultTextColor', 'Default text color');
     this.addColorPicker(body, 'backgroundColor', 'Background color');
-    this.addFilePicker(body, 'backgroundImagePath', 'Background image');
-    this.bgOpacityRow = this.addSlider(body, 'backgroundImageOpacity', 'Background image opacity', 0, 100, 1, percent, 1, 12);
+    // Behind the panes: an image, or a webpage (background-page.ts), with the opacity of either.
+    this.addSelect(body, 'backgroundType', 'Background type', [
+      { value: 'image', label: 'Image' },
+      { value: 'webpage', label: 'Webpage' },
+    ]);
+    this.bgImageRows = [this.addFilePicker(body, 'backgroundImagePath', 'Background image')];
+    this.bgPageRows = [
+      this.addPageUrl(body),
+      this.addCheckbox(body, 'backgroundPageNetwork', 'Background has network access', false),
+      this.addHint(body, 'Off: only the page itself loads, from its folder or address, and nothing else reaches the network. '
+        + 'On: it loads as a page does, but keeps no cookies or storage, and shows no frames from other sites.'),
+    ];
+    this.bgOpacityRow = this.addSlider(body, 'backgroundImageOpacity', 'Background opacity', 0, 100, 1, percent, 1, 12);
 
     const overrides = this.addSection(body, 'Color override');
     this.addSlider(overrides, 'overrideTemperature', 'Temperature', -100, 100, 1, (v) => (v / 100).toFixed(2), 100);
@@ -374,7 +393,7 @@ export class SettingsPanel {
     return hint;
   }
 
-  private addCheckbox(parent: HTMLElement, key: KeysOf<boolean>, label: string, disabled: boolean): void {
+  private addCheckbox(parent: HTMLElement, key: KeysOf<boolean>, label: string, disabled: boolean): HTMLElement {
     const row = document.createElement('div');
     row.className = 'settings-row';
 
@@ -405,6 +424,46 @@ export class SettingsPanel {
     });
 
     parent.appendChild(row);
+    return row;
+  }
+
+  /**
+   * The background webpage's place: a full path, a `file:` URL or an `http(s)` one. Taken as it is
+   * committed (Enter, or leaving the field), not at each key: each change loads the page again.
+   */
+  private addPageUrl(parent: HTMLElement): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'settings-block';
+    const lbl = document.createElement('div');
+    lbl.textContent = 'Background webpage';
+    lbl.className = 'settings-label settings-label-above';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'settings-text';
+    input.dataset.setting = 'backgroundPageUrl';
+    input.placeholder = 'A path, file:// or http(s):// address';
+    input.addEventListener('change', () => this.onChanged('backgroundPageUrl', input.value.trim()));
+    this.bgPageUrl = input;
+    // A local page reads its own folder and the folders under it, never a hidden one.
+    const hint = document.createElement('div');
+    hint.className = 'settings-hint settings-hint-flush';
+    hint.textContent = 'A full path, ~/..., file:// or http(s)://. A local page can read the files of its own folder: give it a folder of its own.';
+    // Why the page is not shown, then Load again on a line of its own under it, at the field's left edge.
+    const error = document.createElement('div');
+    error.className = 'settings-page-error';
+    error.hidden = true;
+    const why = document.createElement('div');
+    why.className = 'settings-hint settings-hint-flush settings-error';
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'settings-button settings-browse';
+    again.textContent = 'Load again';
+    again.addEventListener('click', () => this.platform.backgroundRetry?.());
+    error.append(why, again);
+    this.bgPageError = error;
+    row.append(lbl, input, hint, error);
+    parent.appendChild(row);
+    return row;
   }
 
   /**
@@ -558,7 +617,7 @@ export class SettingsPanel {
     parent.appendChild(row);
   }
 
-  private addFilePicker(parent: HTMLElement, key: KeysOf<string>, label: string): void {
+  private addFilePicker(parent: HTMLElement, key: KeysOf<string>, label: string): HTMLElement {
     const row = document.createElement('div');
     row.className = 'settings-block';
 
@@ -602,6 +661,7 @@ export class SettingsPanel {
     row.appendChild(lbl);
     row.appendChild(controlRow);
     parent.appendChild(row);
+    return row;
   }
 
   private addSelect<K extends KeysOf<string>>(parent: HTMLElement, key: K, label: string, options: { value: Settings[K]; label: string }[]): void {
@@ -628,6 +688,15 @@ export class SettingsPanel {
     parent.appendChild(row);
   }
 
+  /** Why the background webpage is not shown (null: it is, or none is asked for). */
+  showBackgroundError(why: string | null): void {
+    const row = this.bgPageError;
+    if (!row) return;
+    row.hidden = why === null;
+    const text = row.querySelector('.settings-error');
+    if (text) text.textContent = why ?? '';
+  }
+
   private displayFilename(path: string): void {
     if (!this.bgImageFilenameEl) return;
     if (!path) {
@@ -641,7 +710,7 @@ export class SettingsPanel {
 
   private updateBgOpacityEnabled(hasImage: boolean): void {
     if (!this.bgOpacityRow) return;
-    // Dimmed, its slider off, without an image.
+    // Dimmed, its slider off, without an image or a page.
     this.bgOpacityRow.classList.toggle('settings-block-disabled', !hasImage);
     const input = this.controls.backgroundImageOpacity;
     if (input) input.disabled = !hasImage;
@@ -704,12 +773,17 @@ export class SettingsPanel {
       chromeSystem.disabled = chromeUnset || !!this.platform.systemFrame;
     }
 
-    // Background image
+    // Background: an image or a webpage, the other's rows hidden; the opacity is either's.
+    const page = settings.backgroundType === 'webpage';
+    for (const row of this.bgImageRows) row.hidden = page;
+    for (const row of this.bgPageRows) row.hidden = !page;
     this.displayFilename(settings.backgroundImagePath);
-    this.updateBgOpacityEnabled(!!settings.backgroundImagePath);
+    if (this.bgPageUrl && document.activeElement !== this.bgPageUrl) this.bgPageUrl.value = settings.backgroundPageUrl;
+    if (this.controls.backgroundPageNetwork) this.controls.backgroundPageNetwork.checked = settings.backgroundPageNetwork;
+    this.updateBgOpacityEnabled(page ? !!settings.backgroundPageUrl.trim() : !!settings.backgroundImagePath);
 
     // Select controls
-    for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame'] as const) {
+    for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType'] as const) {
       const select = this.selects[key];
       if (select) select.value = settings[key];
     }

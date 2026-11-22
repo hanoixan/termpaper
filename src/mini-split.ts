@@ -1,11 +1,14 @@
 import { Terminal } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
-import { applyPaneBackgrounds, getSettings, shownBackgroundColor, terminalColorTransform, updateSetting } from './settings';
+import { applyPaneBackgrounds, getSettings, paneColour, terminalColorTransform, updateSetting } from './settings';
 import { holdDragCursor } from './drag-cursor';
 import { log } from './log';
 import { timed, traceTerminal } from './frame-trace';
 import { copySelection } from './clipboard';
 import { cellMetrics } from './cell-metrics';
+
+/** The pane's terminal while its strip is open: over the background webpage, cut off where the strip begins. */
+const UNDER_STRIP = 'tp-under-mini-split';
 
 /** TERMPAPER_NO_MINI_SPLIT=1 (window_platform): no mini split, whatever the setting, to tell its part in a stall. */
 let off = false;
@@ -287,7 +290,8 @@ export class MiniSplit {
       own.fontSize = main.fontSize;
       own.theme = main.theme;
       this.term.setColorTransform(terminalColorTransform());
-      if (this.box) this.box.style.backgroundColor = shownBackgroundColor();
+      // The pane's colour as shown (Color override applied), or clear over the background webpage.
+      if (this.box) this.box.style.backgroundColor = paneColour();
     }
     const setting = off ? 0 : getSettings().miniSplitRows;
     let rows = miniSplitRowsFor(setting, this.main.rows);
@@ -368,6 +372,7 @@ export class MiniSplit {
     // Keys held in the strip are let go through it while it can still send (a removed element may get no blur).
     this.hooks.keysLeft?.();
     this.term.dispose();
+    this.main.element?.classList.remove(UNDER_STRIP);
     this.box?.remove();
     this.grip?.remove();
     this.grip = null;
@@ -397,7 +402,7 @@ export class MiniSplit {
 
     const box = document.createElement('div');
     box.className = 'mini-split';
-    box.style.backgroundColor = shownBackgroundColor();
+    box.style.backgroundColor = paneColour();
     const inner = document.createElement('div');
     inner.className = 'mini-split-inner';
     box.appendChild(inner);
@@ -558,6 +563,13 @@ export class MiniSplit {
     this.box.style.width = `${rect.width}px`;
     this.box.style.top = `${rect.bottom - hostRect.top - height}px`;
     this.box.style.height = `${height}px`;
+    // Over the background webpage the strip is clear: the pane's text under it is cut off at its top
+    // (panes.css), so the strip shows the page as the rest of the pane does.
+    const pane = this.main.element;
+    if (pane) {
+      pane.classList.add(UNDER_STRIP);
+      pane.style.setProperty('--tp-mini-split-clip', `${Math.max(0, pane.getBoundingClientRect().bottom - (rect.bottom - height))}px`);
+    }
     // The grip over the line (2 px above the strip), 4 px either side of it.
     if (this.grip) {
       this.grip.style.left = this.box.style.left;

@@ -15,8 +15,10 @@
  * the user's own press, src/trusted.ts actAsUser), and what came of it (pane.input); a right click in a
  * pane and what it sent, the pane menu at a Shift+right click (pane.rightClick, pane.menuItem,
  * pane.menuMuted; Copy and Paste with a clipboard of the check's own or the system's), the pane's gear and the
- * Pane Settings it opens (pane.gear), a permission asked of the engine as a page would (ui.askPermission), and each
- * kind of colour as drawn against the colour overrides (pane.colours, pane.colourState: colour-probe.ts).
+ * Pane Settings it opens (pane.gear), a permission asked of the engine as a page would (ui.askPermission), each
+ * kind of colour as drawn against the colour overrides (pane.colours, pane.colourState: colour-probe.ts), the
+ * window's background webpage and what its page said (background.state), and points where it must be drawn
+ * (background.points).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -39,6 +41,7 @@ import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
+import { backgroundPoints, backgroundState, listenToBackground } from './background';
 import { colourProbe, colourState } from './colour-probe';
 import { paneCells, paneRecord } from './pane-record';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
@@ -1006,6 +1009,13 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return state(tabs, label);
     case 'ui.query':
       return query(root, textOf(params, 'selector'));
+    case 'ui.scrollTo': {
+      // An element scrolled into the middle of the view (a Settings row below the fold, for a shot).
+      const el = root.querySelector<HTMLElement>(textOf(params, 'selector'));
+      if (!el) throw new Error(`nothing matches ${textOf(params, 'selector')}`);
+      el.scrollIntoView({ block: 'center' });
+      return query(root, textOf(params, 'selector'));
+    }
     case 'ui.click':
       return click(root, textOf(params, 'selector'), typeof params.text === 'string' ? params.text : undefined);
     case 'ui.waitFor': {
@@ -1130,6 +1140,10 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       await tabs.createWindow(shell.path, shell.name);
       return { shell: shell.name };
     }
+    case 'background.state':
+      return backgroundState(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
+    case 'background.points':
+      return backgroundPoints(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
     case 'settings.get':
       return out.settings();
     case 'settings.set': {
@@ -1155,6 +1169,7 @@ interface Request {
 /** Listens for the harness's requests to this window, then says so. */
 export async function startDevHarness(tabs: TabManager): Promise<void> {
   const win = getCurrentWebviewWindow();
+  listenToBackground();
   await win.listen<Request>(REQUEST_EVENT, ({ payload }) => {
     const { id, method } = payload;
     answer(tabs, win.label, method, payload.params ?? {})

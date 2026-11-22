@@ -15,7 +15,7 @@ import { ON_WINDOWS } from './collapse';
 import { KeyModes, type KeyModesState } from './keys/modes';
 import { ON_MAC, PaneKeys } from './keys/pane-keys';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
-import { computeTerminalTheme, terminalColorTransform, shownBackgroundColor, getSettings, applyPaneBackgrounds } from './settings';
+import { computeTerminalTheme, terminalColorTransform, shownBackgroundColor, getSettings, applyPaneBackgrounds, paneColour, transparentPanes } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { normalizeSizes, spawnCwd } from './layout';
 import { focusSizes } from './focus-size';
@@ -410,7 +410,7 @@ export class SplitViewTree {
     if (opts.exited) markExited(sessionId, opts.exited.code);
     const container = document.createElement('div');
     container.className = 'split-view-leaf';
-    container.style.backgroundColor = shownBackgroundColor();
+    container.style.backgroundColor = paneColour();
     parentContainer.appendChild(container);
 
     /** What the pane listens with outside its own elements, until it is disposed. */
@@ -424,7 +424,7 @@ export class SplitViewTree {
     const header = createPaneHeader(opts.changedAt ?? Date.now());
     applyPaneHeaderSettings(header, getSettings());
     container.prepend(header.el);
-    const hasBackgroundImage = !!getSettings().backgroundImagePath;
+    const hasBackgroundImage = transparentPanes();
     // The callbacks below that take the leaf run once it is made (none is called while it is being made:
     // events come later). Called before, one does nothing, as `otherwise`.
     let made = false;
@@ -587,7 +587,7 @@ export class SplitViewTree {
       },
       selection: () => withLeaf((leaf) => leaf.selectionCursor.getRectText() ?? (leaf.terminal.getSelection() || null), null),
       // Over the background image as the pane's text is (main.ts sets both when it changes).
-      renderer: (term) => attachRenderer(term, { transparent: !!getSettings().backgroundImagePath }),
+      renderer: (term) => attachRenderer(term, { transparent: transparentPanes() }),
     });
 
     const leaf: ViewLeaf = {

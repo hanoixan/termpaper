@@ -10,8 +10,11 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The methods Termpaper answers.
-pub const TERMPAPER_METHODS: [&str; 57] = [
+pub const TERMPAPER_METHODS: [&str; 61] = [
     "app.info",
+    "background.state",
+    "background.points",
+    "background.render",
     "app.which",
     "dialog.answer",
     "window.list",
@@ -28,6 +31,7 @@ pub const TERMPAPER_METHODS: [&str; 57] = [
     "ui.state",
     "ui.query",
     "ui.click",
+    "ui.scrollTo",
     "ui.waitFor",
     "ui.dblclick",
     "ui.key",
@@ -144,6 +148,11 @@ pub struct Step {
     /// Only in the release tests: skipped unless the harness is started with --release.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub release: bool,
+    /// Why the step must run and pass on every platform: it may not be kept to some platforms, to the release
+    /// tests, or be made "not here" by a `require` command (`validate`), and if it ever ends not here it fails
+    /// (runner.rs). What the check stands for rests on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -354,6 +363,20 @@ impl CheckList {
                 }
             }
             check_platforms(&what, &step.platforms)?;
+            if let Some(why) = &step.required {
+                if why.trim().is_empty() {
+                    return Err(format!("{what}: required says why"));
+                }
+                if step.kind != Kind::Auto
+                    || step.platforms.is_some()
+                    || step.release
+                    || step.run.iter().any(|c| c.require)
+                {
+                    return Err(format!(
+                        "{what}: a required step is an auto one run everywhere: no platforms, no release, no require"
+                    ));
+                }
+            }
             for command in &step.run {
                 let method = command.method.as_str();
                 if !TERMPAPER_METHODS.contains(&method) && !HARNESS_METHODS.contains(&method) {
@@ -566,5 +589,33 @@ mod tests {
             ),
             json!({ "command": "echo smoke-R7", "list": ["w2", 3], "keep": "{{other}}" })
         );
+    }
+
+    #[test]
+    fn a_required_step_runs_everywhere_and_says_why() {
+        let list = |step: serde_json::Value| {
+            let check: CheckList = serde_json::from_value(json!({
+                "name": "r", "title": "R", "description": "d", "steps": [step]
+            }))
+            .unwrap();
+            check.validate()
+        };
+        let base = json!({ "id": "a", "title": "A", "text": "x", "kind": "auto",
+            "run": [{ "method": "app.info" }], "required": "the guarantee rests on it" });
+        assert!(list(base.clone()).is_ok());
+        for (key, value) in [
+            ("required", json!(" ")),
+            ("platforms", json!(["windows"])),
+            ("release", json!(true)),
+            (
+                "run",
+                json!([{ "method": "app.which", "params": { "program": "x" }, "require": true }]),
+            ),
+            ("kind", json!("manual")),
+        ] {
+            let mut step = base.clone();
+            step[key] = value;
+            assert!(list(step).is_err(), "{key}");
+        }
     }
 }

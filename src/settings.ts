@@ -18,8 +18,21 @@ export interface Settings {
   defaultShell: string;
   windowOpacity: number;
   backgroundColor: string;
+  /** What is behind the panes: the image (`backgroundImagePath`), or a webpage (`backgroundPageUrl`). */
+  backgroundType: BackgroundType;
   backgroundImagePath: string;
+  /** How much of the image or the page shows through the background colour, 0 to 100. */
   backgroundImageOpacity: number;
+  /**
+   * The background webpage (background-page.ts): a local page (a full path or a `file:` URL) or an
+   * `http(s)` one; '' for none.
+   */
+  backgroundPageUrl: string;
+  /**
+   * The background webpage may use the network as any page does. Off, only its own document loads, and
+   * nothing else from the network (src-tauri/src/background_page.rs).
+   */
+  backgroundPageNetwork: boolean;
   defaultTextColor: string;
   /** The colour overrides (Settings' Color override), on every colour the terminals draw (`terminalColorTransform`) and the background. */
   overrideTemperature: number;
@@ -81,6 +94,9 @@ export interface Settings {
   checkForUpdates: boolean;
 }
 
+/** What Settings' Background type is: an image or a webpage. */
+export type BackgroundType = 'image' | 'webpage';
+
 /** The windows' frame: Termpaper's (today's look) or the system's. */
 export type WindowFrame = 'termpaper' | 'system';
 
@@ -90,8 +106,11 @@ const DEFAULTS: Readonly<Settings> = {
   defaultShell: '',
   windowOpacity: 100,
   backgroundColor: '#1e1e2e',
+  backgroundType: 'image',
   backgroundImagePath: '',
   backgroundImageOpacity: 100,
+  backgroundPageUrl: '',
+  backgroundPageNetwork: false,
   defaultTextColor: '#ffffff',
   overrideTemperature: 0,
   overrideSaturation: 0,
@@ -150,6 +169,7 @@ export function parseSettings(raw: string): Settings {
   // window, as it does with the launch window off. Once: what is saved has the new key only.
   if (!('showLaunchWindow' in parsed) && (parsed as Record<string, unknown>).restoreSession === false) merged.showLaunchWindow = false;
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
+  if (merged.backgroundType !== 'webpage') merged.backgroundType = 'image';
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
   if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
@@ -316,9 +336,11 @@ function applyAll(): void {
 function applyBackgroundColor(): void {
   const bg = shownBackgroundColor();
   const root = document.getElementById('termpaper-root');
-  if (root) root.style.backgroundColor = bg;
+  // Over the background webpage the panes' root holds the colour the opacity leaves (`pageOverlay`), once,
+  // for every pane and the space between them; the panes themselves are clear.
+  if (root) root.style.backgroundColor = pageShown ? pageOverlay() : bg;
   for (const leaf of document.querySelectorAll<HTMLElement>('.split-view-leaf')) {
-    leaf.style.backgroundColor = bg;
+    leaf.style.backgroundColor = paneColour();
   }
 }
 
@@ -424,11 +446,47 @@ export function shownBackgroundColor(): string {
 let cachedImageDataUrl = '';
 let loadedImagePath = '';
 
+/**
+ * Whether the panes' text is drawn over a background (their renderers' default background transparent): an
+ * image chosen, or a webpage. Until the image or the page shows, the pane's own colour is under the text.
+ */
+export function transparentPanes(s: Settings = current): boolean {
+  return s.backgroundType === 'webpage' ? !!s.backgroundPageUrl.trim() : !!s.backgroundImagePath;
+}
+
+/** The image the settings show: none while the background is a webpage. */
+function imagePath(): string {
+  return current.backgroundType === 'image' ? current.backgroundImagePath : '';
+}
+
+/** The background webpage shows behind the panes (background-page.ts): their colours let it through. */
+let pageShown = false;
+
+/** The background webpage's frame has loaded (true) or is gone (false): the panes' colours follow. */
+export function setBackgroundPageShown(on: boolean): void {
+  if (on === pageShown) return;
+  pageShown = on;
+  applyBackgroundColor();
+  applyPaneBackgrounds();
+}
+
+/** A pane's own colour: the background colour, or clear over the background webpage (its root has the overlay). */
+export function paneColour(): string {
+  return pageShown ? 'transparent' : shownBackgroundColor();
+}
+
+/** Over the background webpage: the background colour as much as the opacity leaves of it, as the image's overlay. */
+function pageOverlay(): string {
+  const [r, g, b] = hexToRgb(shownBackgroundColor());
+  return `rgba(${r},${g},${b},${1 - current.backgroundImageOpacity / 100})`;
+}
+
 function applyBackgroundImage(): void {
-  if (current.backgroundImagePath) {
-    if (loadedImagePath !== current.backgroundImagePath) {
-      loadedImagePath = current.backgroundImagePath;
-      invoke<string>('read_image_base64', { path: current.backgroundImagePath })
+  const path = imagePath();
+  if (path) {
+    if (loadedImagePath !== path) {
+      loadedImagePath = path;
+      invoke<string>('read_image_base64', { path })
         .then((dataUrl) => {
           cachedImageDataUrl = dataUrl;
           applyPaneBackgrounds();
@@ -461,11 +519,16 @@ const IMAGE_LAYERS = '.split-view-leaf, .mini-split';
  * (`tp-background-image` on the root, panes.css), so the image shows behind the terminal's text.
  */
 export function applyPaneBackgrounds(root: ParentNode = document): void {
-  document.documentElement.classList.toggle('tp-background-image', !!cachedImageDataUrl);
+  const image = !!cachedImageDataUrl && !pageShown;
+  document.documentElement.classList.toggle('tp-background-image', image);
+  // Over the background webpage the panes are clear (their root has the overlay), and a mini split's strip
+  // is clear, its pane's text under it hidden (mini-split.ts): the strip shows the page as the pane does.
+  document.documentElement.classList.toggle('tp-background-page', pageShown);
   const layers = [...root.querySelectorAll<HTMLElement>(IMAGE_LAYERS)];
   if (root instanceof HTMLElement && root.matches(IMAGE_LAYERS)) layers.unshift(root);
   for (const layer of layers) {
-    if (cachedImageDataUrl) {
+    layer.style.backgroundColor = paneColour();
+    if (image) {
       // Layer: semi-transparent backgroundColor on top of image controls effective opacity
       const [r, g, b] = hexToRgb(shownBackgroundColor());
       const overlayAlpha = 1 - current.backgroundImageOpacity / 100;

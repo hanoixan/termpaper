@@ -229,6 +229,14 @@ impl Runner<'_> {
                 break;
             }
         }
+        // A required step never ends "not here": its not running is a failure (checklist.rs `required`).
+        if let Some(why) = &step.required {
+            if let Some(unmet) = outcome.not_here.take() {
+                outcome
+                    .failures
+                    .push(format!("a required step did not run ({why}): {unmet}"));
+            }
+        }
         self.finish(step, &mut outcome);
         self.event(
             "step.ran",
@@ -781,6 +789,25 @@ mod tests {
         // The command before it counts; the requirement and what follows do not.
         assert_eq!(outcome.checks, (1, 1));
         assert_eq!(asked, 2);
+    }
+
+    #[test]
+    fn a_required_step_that_would_be_not_here_fails_instead() {
+        // As a check list could not say it (validate refuses `require` in a required step): built here.
+        let mut s = step(json!({
+            "id": "r", "title": "R", "text": "x", "kind": "auto",
+            "run": [
+                { "method": "app.which", "params": { "program": "zsh" }, "require": true },
+            ],
+        }));
+        s.required = Some("the guarantee rests on it".into());
+        let ((outcome, _), _) = with_runner("required", |runner, fake| {
+            (runner.run(&s), lock(&fake.asked).len())
+        });
+        assert!(!outcome.ok());
+        assert!(outcome.not_here.is_none());
+        assert!(outcome.failures[0]
+            .starts_with("a required step did not run (the guarantee rests on it)"));
     }
 
     #[test]

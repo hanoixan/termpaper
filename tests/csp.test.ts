@@ -79,10 +79,11 @@ describe('the app content security policy (tauri.conf.json)', () => {
 
 describe('the app page is never a frame (a page cannot become the app inside its own frame)', () => {
   for (const key of ['csp', 'devCsp'] as const) {
-    it(`${key}: frames load nothing by URL, and nothing may frame the app`, () => {
+    it(`${key}: frames load nothing by URL but the background page's scheme, and nothing may frame the app`, () => {
       const policy = fromConfig(security[key]);
-      // The app's frames are srcdoc documents, which frame-src does not govern.
-      expect(policy['frame-src']).toEqual(["'none'"]);
+      // The programs' frames are srcdoc documents, which frame-src does not govern; the background webpage
+      // comes through Termpaper's own scheme alone (background_page.rs), never the network or the app's pages.
+      expect(policy['frame-src']).toEqual(['tpbg://localhost', 'http://tpbg.localhost']);
       expect(policy['frame-ancestors']).toEqual(["'none'"]);
     });
   }

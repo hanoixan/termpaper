@@ -1,0 +1,215 @@
+/**
+ * The dev harness's look at the window's background webpage (background-page.ts), for the background-page
+ * check (harness/checks/background-page.json): its frame and how it sits (`background.state`), what its
+ * page told the window (harness/checks/assets/background_page.html posts its state to its top), the
+ * requests the check's server printed in its pane, and points over the panes where the page must be what
+ * is drawn (`background.points`, which dev_harness.rs reads in the window's snapshot: background.render).
+ */
+import type { ViewLeaf } from '../split-view';
+import { BACKGROUND_FRAME_ID } from '../background-page';
+import { bufferText, until } from '../harness/wait';
+
+/** What the check's page says of itself. */
+interface PageReport {
+  tag: string;
+  fetch: 'pending' | 'ok' | 'blocked';
+  pointer: number;
+  keys: number;
+  focus: number;
+  navTried: boolean;
+  visibility: string;
+}
+
+/** The colour the check's page paints all over. */
+const PAGE_COLOUR = '#cc0033';
+
+/** The latest report of each tag, as the page sent it. */
+const reports = new Map<string, PageReport & { at: number }>();
+
+/**
+ * Two animation frames, so what was laid out is what is drawn; bounded, since a hidden page (a window
+ * covered on the Mac) runs none.
+ */
+const twoFrames = () => new Promise<void>((done) => {
+  const timer = setTimeout(done, 300);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    clearTimeout(timer);
+    done();
+  }));
+});
+
+const frame = (): HTMLIFrameElement | null => document.getElementById(BACKGROUND_FRAME_ID) as HTMLIFrameElement | null;
+
+/** Whether `source` is the background frame's page, or a page in it (a network page in Termpaper's wrapper). */
+function fromBackground(source: MessageEventSource | null): boolean {
+  const own = frame()?.contentWindow;
+  if (!own || !source) return false;
+  if (source === own) return true;
+  for (let i = 0; i < own.frames.length; i++) if (own.frames[i] === source) return true;
+  return false;
+}
+
+/** Hears the check's page, from the start: its reports come whenever it loads. */
+export function listenToBackground(): void {
+  window.addEventListener('message', (e) => {
+    const data = (e.data as { termpaperBackgroundTest?: PageReport } | null)?.termpaperBackgroundTest;
+    if (!data || typeof data.tag !== 'string' || !fromBackground(e.source)) return;
+    reports.set(data.tag, { ...data, at: Date.now() });
+  });
+}
+
+/** The leaves of the active tab. */
+type Leaves = () => ViewLeaf[];
+
+/** The request paths the check's server printed in pane `pane`'s buffer (Python's http.server logs each). */
+function serverSaw(leaves: ViewLeaf[], pane: number | undefined): string[] {
+  const leaf = pane === undefined ? undefined : leaves[pane];
+  if (!leaf) return [];
+  return [...bufferText(leaf.terminal).matchAll(/"GET (\S+) HTTP/g)].map((m) => m[1]!);
+}
+
+/** The trap's lines as what reached it: requests and packets, and connections that sent nothing. */
+function trapSummary(lines: string[]) {
+  const trapped = lines.filter((l) => !l.startsWith('TRAP tcp connection'));
+  const requests = lines.filter((l) => l.startsWith('TRAP tcp request')).length;
+  const connections = lines.filter((l) => l.startsWith('TRAP tcp connection')).length;
+  return { trapped, bareConnections: Math.max(0, connections - requests) };
+}
+
+/** What the check's trap (assets/trap_server.py) heard, as it printed it in pane `pane`: its TRAP lines. */
+function trapHeard(leaves: ViewLeaf[], pane: number | undefined): string[] {
+  const leaf = pane === undefined ? undefined : leaves[pane];
+  if (!leaf) return [];
+  return bufferText(leaf.terminal).split('\n').filter((l) => l.startsWith('TRAP ')).map((l) => l.trim());
+}
+
+const rounded = (r: DOMRect) => ({ left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) });
+
+/**
+ * The background frame and how it sits: whether there is one, its sandbox and input (inert, never
+ * focusable, no pointer, under the panes), whether the panes let it through, whether it covers the panes'
+ * area, whether anything at the panes' points is the frame (hit testing never reaches it), whether it has
+ * the keyboard; with `tag`, the page's report of that tag once its fetch is done (waited for, up to
+ * `timeoutMs`), and with `nav` once it has tried to leave for the server too (and a moment more); with `serverPane`, the server's requests, whether any of a page with network access off
+ * reached it (`offReached`), and with `saw`, whether that path is among them (`sawIt`). `tryFocus` first
+ * tries to give the frame the keyboard as a script would. `want`: the fields (`page.fetch` for the page's)
+ * and the values they must have; `matches` says whether they all do, `mismatched` which do not.
+ */
+export async function backgroundState(leaves: Leaves, params: Record<string, unknown>) {
+  const tag = typeof params.tag === 'string' ? params.tag : null;
+  const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 15_000;
+  if (tag) {
+    // Done: its fetch answered, and with `nav` its try to leave made.
+    const nav = params.nav === true;
+    const done = () => {
+      const r = reports.get(tag);
+      // And shown: the page's runtime has said it ran (its own report may come first).
+      const shown = !frame() || document.documentElement.classList.contains('tp-background-page');
+      return r && r.fetch !== 'pending' && (!nav || r.navTried) && shown ? r : null;
+    };
+    await until(done, `the background page's report for ${tag}`, ms);
+    // Time for the navigation, refused or not, to have reached the server.
+    if (nav) await new Promise((r) => setTimeout(r, 2000));
+  }
+  if (params.scrollBottom === true) {
+    for (const leaf of leaves()) leaf.terminal.scrollToBottom();
+    // The mini split closes with its pane at the bottom again.
+    await until(() => !leaves().some((l) => l.miniSplit.isOpen) || null, 'the mini splits to close', 3000).catch(() => {});
+  }
+  const f = frame();
+  if (params.tryFocus === true && f) {
+    f.focus();
+    f.contentWindow?.focus();
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  const area = document.getElementById('termpaper-root')?.getBoundingClientRect();
+  const hits: boolean[] = [];
+  for (const leaf of leaves()) {
+    const r = leaf.container.getBoundingClientRect();
+    for (const [fx, fy] of [[0.5, 0.5], [0.85, 0.8], [0.1, 0.2]] as const) {
+      hits.push(document.elementsFromPoint(r.left + r.width * fx, r.top + r.height * fy).includes(f as Element));
+    }
+  }
+  const saw = serverSaw(leaves(), typeof params.serverPane === 'number' ? params.serverPane : undefined);
+  const style = f ? getComputedStyle(f) : null;
+  const report = tag ? reports.get(tag) ?? null : null;
+  const result: Record<string, unknown> = {
+    frame: !!f,
+    src: f?.src ?? null,
+    sandbox: f?.getAttribute('sandbox') ?? null,
+    inert: f?.inert ?? null,
+    tabIndex: f?.tabIndex ?? null,
+    pointerEvents: style?.pointerEvents ?? null,
+    zIndex: style?.zIndex ?? null,
+    display: style?.display ?? null,
+    covers: !!(f && area && JSON.stringify(rounded(f.getBoundingClientRect())) === JSON.stringify(rounded(area))),
+    shown: document.documentElement.classList.contains('tp-background-page'),
+    // The window's page is shown (WebKit hides a covered window's, and draws nothing there).
+    visible: document.visibilityState === 'visible',
+    image: document.documentElement.classList.contains('tp-background-image'),
+    hitsFrame: hits.some(Boolean),
+    // Each pane's renderer (webgl, dom ...), for a drawing that does not show the page.
+    renderers: leaves().map((l) => l.renderer.mode),
+    focused: !!f && document.activeElement === f,
+    page: report && { ...report, ageMs: Date.now() - report.at },
+    serverSaw: saw,
+    offReached: saw.some((p) => /^\/(ping|nav)-\S*off$/.test(p)),
+    // What the trap heard (vectors.html): requests and packets (`trapped`), and connections opened that sent
+    // nothing (`bareConnections`: WebView2 opens one as a navigation starts, refused or not).
+    ...trapSummary(trapHeard(leaves(), typeof params.serverPane === 'number' ? params.serverPane : undefined)),
+    sawIt: typeof params.saw === 'string' ? saw.includes(params.saw) : null,
+  };
+  const want = params.want && typeof params.want === 'object' ? params.want as Record<string, unknown> : {};
+  const mismatched = Object.entries(want).filter(([k, v]) => {
+    const got = k.startsWith('page.') ? (report as Record<string, unknown> | null)?.[k.slice(5)] : result[k];
+    return JSON.stringify(got) !== JSON.stringify(v);
+  }).map(([k, v]) => `${k}: ${JSON.stringify(k.startsWith('page.') ? (report as Record<string, unknown> | null)?.[k.slice(5)] : result[k])}, not ${JSON.stringify(v)}`);
+  return { matches: mismatched.length === 0, mismatched, ...result };
+}
+
+/**
+ * Points over the panes where they draw nothing of their own (each pane's lower right, away from its text),
+ * and with `miniSplit` one over pane 0's mini split (opened by scrolling the pane back: it needs history),
+ * with the colour the page paints there and the page's size, for background.render.
+ */
+export async function backgroundPoints(leaves: Leaves, params: Record<string, unknown>) {
+  const f = frame();
+  if (!f) throw new Error('no background page');
+  await until(() => document.documentElement.classList.contains('tp-background-page') || null, 'the background page to show', 10_000);
+  // Every terminal drawn again first, then a moment: WebKitGTK's snapshot of the window (perfbox's) at times
+  // still had a terminal's drawing from before the page showed, which the screen did not.
+  for (const leaf of leaves()) {
+    leaf.terminal.refresh(0, leaf.terminal.rows - 1);
+    const strip = leaf.miniSplit.terminal;
+    strip?.refresh(0, strip.rows - 1);
+  }
+  await twoFrames();
+  await new Promise((r) => setTimeout(r, 250));
+  const points: { what: string; x: number; y: number }[] = [];
+  leaves().forEach((leaf, i) => {
+    const r = leaf.container.getBoundingClientRect();
+    points.push({ what: `pane ${i}`, x: r.left + r.width * 0.9, y: r.top + r.height * 0.85 });
+  });
+  let clipped: string | null = null;
+  let strip: string | null = null;
+  if (params.miniSplit === true) {
+    const leaf = leaves()[0];
+    if (!leaf) throw new Error('no pane');
+    leaf.terminal.scrollLines(-Math.max(5, leaf.terminal.rows));
+    const box = await until(() => leaf.container.querySelector<HTMLElement>('.mini-split'), 'the mini split to open', 5000);
+    await twoFrames();
+    const b = box.getBoundingClientRect();
+    points.push({ what: 'mini split', x: b.left + b.width * 0.95, y: b.top + b.height / 2 });
+    clipped = leaf.terminal.element?.classList.contains('tp-under-mini-split') ? getComputedStyle(leaf.terminal.element).clipPath : null;
+    strip = leaf.miniSplit.rendererMode ?? 'dom';
+  }
+  await twoFrames();
+  // What paints at each point, top first, as the page lays it out: a drawing that does not show the page is
+  // either one of these (a colour of the page's own) or a terminal's canvas.
+  const painters = points.map((p) => document.elementsFromPoint(p.x, p.y).map((el) => {
+    const s = getComputedStyle(el);
+    const name = `${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/)[0] ?? ''}`;
+    return el instanceof HTMLCanvasElement ? `${name} canvas` : s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent' ? `${name} ${s.backgroundColor}` : null;
+  }).filter(Boolean).slice(0, 6));
+  return { painters, width: window.innerWidth, height: window.innerHeight, colour: PAGE_COLOUR, points, clipped, strip, renderers: leaves().map((l) => l.renderer.mode) };
+}
