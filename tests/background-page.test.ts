@@ -254,6 +254,17 @@ describe('Settings\' background', () => {
     panel.showBackgroundError('safe mode: this page was open when Termpaper last stopped without quitting');
     expect(error.hidden).toBe(false);
     expect(error.textContent).toContain('safe mode');
+    // Load again on a line of its own under the reason, at the field's left edge; a long reason wraps.
+    const [why, again] = [...error.children] as HTMLElement[];
+    expect(why!.classList.contains('settings-error')).toBe(true);
+    expect(again!.tagName).toBe('BUTTON');
+    expect(again!.textContent).toBe('Load again');
+    expect(error.previousElementSibling?.previousElementSibling?.matches('input[data-setting="backgroundPageUrl"]')).toBe(true);
+    const css = readFileSync(resolve(__dirname, '../src/styles/settings.css'), 'utf8');
+    expect(css).toMatch(/\.settings-page-error \{ display: flex; flex-direction: column; align-items: flex-start;/);
+    expect(css).toMatch(/\.settings-error \{[^}]*overflow-wrap: anywhere;/);
+    panel.showBackgroundError('not a file: ' + 'C:/a/very/long/path/'.repeat(12) + 'index.html');
+    expect(why!.textContent).toContain('index.html');
     error.querySelector('button')!.click();
     expect(retry).toHaveBeenCalledOnce();
     panel.showBackgroundError(null);

@@ -448,10 +448,11 @@ export class SettingsPanel {
     const hint = document.createElement('div');
     hint.className = 'settings-hint settings-hint-flush';
     hint.textContent = 'A full path, ~/..., file:// or http(s)://. A local page can read the files of its own folder: give it a folder of its own.';
+    // Why the page is not shown, then Load again on a line of its own under it, at the field's left edge.
     const error = document.createElement('div');
-    error.className = 'settings-file-row settings-page-error';
+    error.className = 'settings-page-error';
     error.hidden = true;
-    const why = document.createElement('span');
+    const why = document.createElement('div');
     why.className = 'settings-hint settings-hint-flush settings-error';
     const again = document.createElement('button');
     again.type = 'button';
@@ -691,7 +692,7 @@ export class SettingsPanel {
     const row = this.bgPageError;
     if (!row) return;
     row.hidden = why === null;
-    const text = row.querySelector('span');
+    const text = row.querySelector('.settings-error');
     if (text) text.textContent = why ?? '';
   }
 
