@@ -143,12 +143,14 @@ pub fn read_script(token: &str, run: u64, pid: u32, service: &str, keep_above: b
 /// backgrounds, screen_space.rs): reports its client area's place and size to `service`'s `Report`
 /// under `tag` now, and again at each change of its frame (a drag, a resize, a move KWin makes), for as
 /// long as the script is loaded (`watch`). KWin 6's `frameGeometryChanged`, else KWin 5's
-/// `geometryChanged`.
+/// `geometryChanged`. When its window goes (closed, or Termpaper ended however it ended: KWin 6's
+/// `windowRemoved`, KWin 5's `clientRemoved`) it unloads itself, by its name in KWin, `plugin`.
 #[cfg(any(target_os = "linux", test))]
-pub fn watch_script(token: &str, tag: &str, pid: u32, service: &str) -> String {
+pub fn watch_script(token: &str, tag: &str, pid: u32, service: &str, plugin: &str) -> String {
     let tag = clean_token(tag);
     let token = clean_token(token);
     let service = clean_service(service);
+    let plugin = clean_service(plugin);
     format!(
         r#"(function () {{
   const all = workspace.windowList ? workspace.windowList() : workspace.clientList();
@@ -161,12 +163,101 @@ pub fn watch_script(token: &str, tag: &str, pid: u32, service: &str) -> String {
     }};
     const changed = w.frameGeometryChanged || w.geometryChanged;
     if (changed) changed.connect(report);
+    const removed = workspace.windowRemoved || workspace.clientRemoved;
+    if (removed) removed.connect(function (gone) {{
+      if (gone === w) callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "{plugin}");
+    }});
     report();
     return;
   }}
 }})();
 "#
     )
+}
+
+/// The start of every watch script's name in KWin (`watch_plugin`).
+#[cfg(any(target_os = "linux", test))]
+const WATCH_PREFIX: &str = "termpaper-watch-";
+
+/// Window `label`'s watch script's name in KWin: Termpaper's prefix, the process and the window. One a
+/// window: loading it again replaces it (`linux::start_watch` unloads the name first), and a later start
+/// knows the process it was for (`plugin_pid`).
+#[cfg(any(target_os = "linux", test))]
+pub fn watch_plugin(pid: u32, label: &str) -> String {
+    format!("{WATCH_PREFIX}{pid}-{}", clean_token(label))
+}
+
+/// The process a watch script was loaded for, from its name (`watch_plugin`); None for another name.
+#[cfg(any(target_os = "linux", test))]
+fn plugin_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix(WATCH_PREFIX)?;
+    let (pid, label) = rest.split_once('-')?;
+    (!label.is_empty()).then_some(())?;
+    pid.parse().ok()
+}
+
+/// Of the watch scripts the list names (`names`, the list's lines), those to unload at a start (their
+/// process is not a running Termpaper: `alive` says, and this process's own are an earlier process's
+/// with the same pid unless `own` holds them) and those to keep. Lines that are no watch's name are
+/// dropped.
+#[cfg(any(target_os = "linux", test))]
+pub fn stale_watches(
+    names: &str,
+    me: u32,
+    own: &[String],
+    alive: impl Fn(u32) -> bool,
+) -> (Vec<String>, Vec<String>) {
+    let mut stale = Vec::new();
+    let mut kept = Vec::new();
+    for name in names.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let Some(pid) = plugin_pid(name) else {
+            continue;
+        };
+        let live = if pid == me {
+            own.iter().any(|o| o == name)
+        } else {
+            alive(pid)
+        };
+        let into = if live { &mut kept } else { &mut stale };
+        if !into.iter().any(|n| n == name) {
+            into.push(name.to_string());
+        }
+    }
+    (stale, kept)
+}
+
+/// Each window's watch's turn number: every on and off counts it up, and a start or a stop acts only
+/// while it is still the window's latest (`Generations::current`), so a quick on, off, on keeps one
+/// script and never one the user turned off.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+pub struct Generations(Vec<(String, u64)>);
+
+#[cfg(any(target_os = "linux", test))]
+impl Generations {
+    /// A new turn for window `label`: its number.
+    pub fn bump(&mut self, label: &str) -> u64 {
+        match self.0.iter_mut().find(|(l, _)| l == label) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
+            }
+            None => {
+                self.0.push((label.to_string(), 1));
+                1
+            }
+        }
+    }
+
+    /// Whether turn `n` is still window `label`'s latest.
+    pub fn current(&self, label: &str, n: u64) -> bool {
+        self.0.iter().any(|(l, m)| l == label && *m == n)
+    }
+
+    /// Window `label` is gone.
+    pub fn forget(&mut self, label: &str) {
+        self.0.retain(|(l, _)| l != label);
+    }
 }
 
 /// A bus name as a script's string: what a unique name has, nothing else.
@@ -184,6 +275,16 @@ type Turns = std::collections::HashMap<String, std::sync::Arc<tauri::async_runti
 #[cfg(target_os = "linux")]
 static TURNS: std::sync::Mutex<Option<Turns>> = std::sync::Mutex::new(None);
 
+/// `window`'s turn for a job with KWin (`with_token`, a watch's off).
+#[cfg(target_os = "linux")]
+fn turn_of(window: &tauri::WebviewWindow) -> std::sync::Arc<tauri::async_runtime::Mutex<()>> {
+    crate::session::lock(&TURNS)
+        .get_or_insert_with(Turns::new)
+        .entry(window.label().to_string())
+        .or_default()
+        .clone()
+}
+
 /// Runs `job` with `token` in `window`'s title, by which a script finds it, and gives the title back.
 /// One job at a time for a window: two at once (a set's Update reading the window while a restore still
 /// places it) would each put back the title they read, the other's token in it, for good (the final
@@ -194,11 +295,7 @@ async fn with_token<T: Send + 'static>(
     window: &tauri::WebviewWindow,
     job: impl FnOnce(String) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let turn = crate::session::lock(&TURNS)
-        .get_or_insert_with(Turns::new)
-        .entry(window.label().to_string())
-        .or_default()
-        .clone();
+    let turn = turn_of(window);
     let _turn = turn.lock().await;
     let token = uuid::Uuid::new_v4().simple().to_string();
     let title = window.title().unwrap_or_else(|_| "Termpaper".into());
@@ -220,7 +317,7 @@ pub fn forget(label: &str) {
         turns.remove(label);
     }
     #[cfg(target_os = "linux")]
-    linux::stop_watch(label);
+    linux::end_watch(label);
     #[cfg(not(target_os = "linux"))]
     let _ = label;
 }
@@ -296,28 +393,43 @@ pub fn watched_place(label: &str) -> Option<Place> {
 }
 
 /// Screen space backgrounds on KDE's Wayland (screen_space.rs): KWin is asked to report `window`'s place
-/// at each change (`watch_script`, loaded until the watch ends: `on` false, or the window gone), each
-/// report told to the window (`screen_space::tell`); or, `on` false, the watch ends. Its title holds a
-/// token for the moment the script takes to find it. Logged either way. In the background.
+/// at each change (`watch_script`, by its name `watch_plugin`, loaded until the watch ends: `on` false,
+/// the window gone, Termpaper's end, or failing those its window's going, which unloads it), each report
+/// told to the window (`screen_space::tell`); or, `on` false, the watch ends. Each on and off is a turn
+/// (`Generations`): a start or a stop that is no longer the latest does nothing, and leaves nothing
+/// loaded. Its title holds a token for the moment the script takes to find it. Logged either way; a
+/// start that failed is told to the window (`screen_space::failed`). In the background.
 #[cfg(target_os = "linux")]
 pub fn watch(window: tauri::WebviewWindow, on: bool) {
     let label = window.label().to_string();
-    if !on {
-        linux::stop_watch(&label);
+    if on && (!here() || linux::watching(&label)) {
         return;
     }
-    if !here() || linux::watching(&label) {
+    let turn = linux::bump(&label);
+    let pid = std::process::id();
+    let plugin = watch_plugin(pid, &label);
+    if !on {
+        linux::stop_watch(&label);
+        // Unloaded in the window's turn (after any start before it), unless an on came since: its
+        // start replaces the script.
+        tauri::async_runtime::spawn(async move {
+            let kwin = turn_of(&window);
+            let _kwin = kwin.lock().await;
+            if linux::current(&label, turn) {
+                let _ = tauri::async_runtime::spawn_blocking(move || linux::unload_watch(&plugin))
+                    .await;
+            }
+        });
         return;
     }
     tauri::async_runtime::spawn(async move {
         let watched = window.clone();
         let started = with_token(&window, move |token| {
             let file = std::env::temp_dir().join(format!("termpaper-kwin-watch-{token}.js"));
-            let plugin = format!("termpaper-watch-{token}");
-            let pid = std::process::id();
-            let tries = linux::start_watch(&file, &plugin, &token, watched, |service, tag| {
-                watch_script(&token, tag, pid, service)
-            });
+            let tries =
+                linux::start_watch(&file, &plugin, &token, watched, turn, |service, tag| {
+                    watch_script(&token, tag, pid, service, &plugin)
+                });
             let _ = std::fs::remove_file(&file);
             tries
         })
@@ -326,11 +438,78 @@ pub fn watch(window: tauri::WebviewWindow, on: bool) {
             Ok(tries) => crate::applog::info(&format!(
                 "kwin: window {label}'s place watched (screen space background; {tries} run(s))"
             )),
-            Err(e) => crate::applog::warn(&format!(
-                "kwin: window {label}'s place not watched ({e}): its background stays in the window"
-            )),
+            Err(e) => {
+                crate::applog::warn(&format!(
+                    "kwin: window {label}'s place not watched ({e}): its background stays in the window"
+                ));
+                if linux::current(&label, turn) {
+                    crate::screen_space::failed(&window, &format!("KWin did not report this window's place ({e}), so the background stays in the window."));
+                }
+            }
         }
     });
+}
+
+/// Every watch script this process loaded, unloaded now, before it ends (its `RunEvent::Exit`), and
+/// taken off the list (`linux::list`). Nothing without KWin.
+pub fn unload_all_watches() {
+    #[cfg(target_os = "linux")]
+    if here() {
+        linux::unload_all();
+    }
+}
+
+/// At a start: the watch scripts an earlier Termpaper left loaded in KWin (it crashed, or was ended
+/// before it could unload them; the list names them, `linux::list`), unloaded, those of a Termpaper
+/// still running kept. Logged. In the background: a few bus calls.
+pub fn clean_stale_watches() {
+    #[cfg(target_os = "linux")]
+    if here() {
+        std::thread::spawn(linux::clean_stale);
+    }
+}
+
+/// Where KWin has `window`'s client area (the page's top left, logical px), read by a script of its own,
+/// apart from any watch: the dev harness's outside reading of the window's place. None where KWin is
+/// not asked, or did not answer.
+#[cfg(target_os = "linux")]
+pub async fn client_place(window: &tauri::WebviewWindow) -> Option<Place> {
+    if !here() {
+        return None;
+    }
+    with_token(window, |token| {
+        let file = std::env::temp_dir().join(format!("termpaper-kwin-client-{token}.js"));
+        let plugin = format!("termpaper-client-{token}");
+        let pid = std::process::id();
+        let place = linux::ask(&file, &plugin, &token, |service, run| {
+            client_script(&token, run, pid, service)
+        });
+        let _ = std::fs::remove_file(&file);
+        place.map(|(place, _)| place)
+    })
+    .await
+    .ok()
+}
+
+/// The KWin script that reports where the window of process `pid` whose title has `token` has its
+/// client area: its place and size, under run `run`'s tag (`client_place`).
+#[cfg(any(target_os = "linux", test))]
+pub fn client_script(token: &str, run: u64, pid: u32, service: &str) -> String {
+    let tag = report_tag(token, run);
+    let token = clean_token(token);
+    let service = clean_service(service);
+    format!(
+        r#"(function () {{
+  const all = workspace.windowList ? workspace.windowList() : workspace.clientList();
+  for (const w of all) {{
+    if (w.pid !== {pid} || String(w.caption).indexOf("{token}") < 0) continue;
+    const c = w.clientGeometry || w.frameGeometry;
+    callDBus("{service}", "{GEOMETRY_PATH}", "{GEOMETRY_INTERFACE}", "Report", "{tag}",
+      String(c.x), String(c.y), String(c.width), String(c.height));
+  }}
+}})();
+"#
+    )
 }
 
 /// Keeps `window` above the others, never activated, where KWin can be asked (`here`) and the run's
@@ -406,19 +585,31 @@ mod linux {
         heard: Vec<(String, super::Place)>,
         watches: Vec<(String, Watch)>,
         places: Vec<(String, super::Place)>,
+        turns: super::Generations,
     }
     static REPORTS: std::sync::Mutex<Reports> = std::sync::Mutex::new(Reports {
         waiting: Vec::new(),
         heard: Vec::new(),
         watches: Vec::new(),
         places: Vec::new(),
+        turns: super::Generations(Vec::new()),
     });
 
-    /// A window's watch: the tag its script reports under, the script's name in KWin, the window told.
+    /// A window's watch: the tag its script reports under, and the window told (its script's name in
+    /// KWin is the window's, `watch_plugin`).
     struct Watch {
         tag: String,
-        plugin: String,
         window: tauri::WebviewWindow,
+    }
+
+    /// A new turn for window `label`'s watch (`Generations`).
+    pub fn bump(label: &str) -> u64 {
+        crate::session::lock(&REPORTS).turns.bump(label)
+    }
+
+    /// Whether turn `n` is still window `label`'s latest.
+    pub fn current(label: &str, n: u64) -> bool {
+        crate::session::lock(&REPORTS).turns.current(label, n)
     }
     /// The runs' numbers (`report_tag`), across every window.
     static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -430,8 +621,45 @@ mod linux {
     pub(super) const GEOMETRY_XML_FOR_TESTS: &str = GEOMETRY_XML;
     const GEOMETRY_XML: &str = r#"<node><interface name="org.termpaper.Geometry"><method name="Report"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/></method></interface></node>"#;
 
-    /// One Report: kept under its token while a run waits on it.
-    fn heard(params: &Variant) {
+    /// KWin's name on the session bus, as last asked (`from_kwin`).
+    static KWIN_OWNER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+    /// Whether `sender` is KWin: the owner of org.kde.KWin, asked again when it is not the one last
+    /// asked (KWin started again).
+    fn from_kwin(sender: Option<&str>) -> bool {
+        let Some(sender) = sender else { return false };
+        let mut owner = crate::session::lock(&KWIN_OWNER);
+        if owner.as_deref() == Some(sender) {
+            return true;
+        }
+        let asked =
+            gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
+                .ok()
+                .and_then(|bus| {
+                    bus.call_sync(
+                        Some("org.freedesktop.DBus"),
+                        "/org/freedesktop/DBus",
+                        "org.freedesktop.DBus",
+                        "GetNameOwner",
+                        Some(&("org.kde.KWin",).to_variant()),
+                        None,
+                        gtk::gio::DBusCallFlags::NONE,
+                        WAIT_MS,
+                        None::<&gtk::gio::Cancellable>,
+                    )
+                    .ok()
+                })
+                .and_then(|v| v.child_value(0).get::<String>());
+        *owner = asked;
+        owner.as_deref() == Some(sender)
+    }
+
+    /// One Report, from KWin alone (`from_kwin`: another process on the bus could otherwise move a
+    /// background): kept under its token while a run waits on it, or as a watched window's place.
+    fn heard(sender: Option<&str>, params: &Variant) {
+        if !from_kwin(sender) {
+            return;
+        }
         let Some((token, x, y, w, h)) = params.get::<(String, String, String, String, String)>()
         else {
             return;
@@ -495,7 +723,7 @@ mod linux {
         bus: &gtk::gio::DBusConnection,
         object: &str,
         interface: &gtk::gio::DBusInterfaceInfo,
-        on_call: fn(&Variant),
+        on_call: fn(Option<&str>, &Variant),
     ) -> Result<u32, String> {
         use gtk::gio::ffi;
         use gtk::glib::translate::{from_glib_full, from_glib_none, ToGlibPtr};
@@ -503,7 +731,7 @@ mod linux {
 
         unsafe extern "C" fn method_call(
             _bus: *mut ffi::GDBusConnection,
-            _sender: *const c_char,
+            sender: *const c_char,
             _object: *const c_char,
             _interface: *const c_char,
             _method: *const c_char,
@@ -511,10 +739,13 @@ mod linux {
             invocation: *mut ffi::GDBusMethodInvocation,
             on_call: *mut c_void,
         ) {
-            let on_call: fn(&Variant) = std::mem::transmute(on_call);
+            let on_call: fn(Option<&str>, &Variant) = std::mem::transmute(on_call);
             let params: Variant = from_glib_none(params);
+            let sender = (!sender.is_null())
+                .then(|| std::ffi::CStr::from_ptr(sender).to_str().ok())
+                .flatten();
             // A panic must not cross into C; the call is answered whatever happened.
-            let _ = std::panic::catch_unwind(|| on_call(&params));
+            let _ = std::panic::catch_unwind(|| on_call(sender, &params));
             #[cfg(test)]
             finished::watch(invocation.cast());
             ffi::g_dbus_method_invocation_return_value(invocation, std::ptr::null_mut());
@@ -630,6 +861,88 @@ mod linux {
         );
     }
 
+    /// Whether KWin has script `plugin` loaded (None: it did not say).
+    fn loaded(plugin: &str) -> Option<bool> {
+        let bus =
+            gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
+                .ok()?;
+        call(
+            &bus,
+            "/Scripting",
+            "org.kde.kwin.Scripting",
+            "isScriptLoaded",
+            Some(&(plugin.to_string(),).to_variant()),
+        )
+        .ok()?
+        .child_value(0)
+        .get::<bool>()
+    }
+
+    /// The list of the watch scripts loaded in this session's KWin, by every Termpaper (its lines are
+    /// their names, `watch_plugin`): written before a script is loaded and after it is unloaded, so a
+    /// start can unload what an ended Termpaper left (`clean_stale`). In the session's runtime folder,
+    /// which goes with the session (and KWin with it). Changed under an exclusive lock of the file.
+    fn list_path() -> std::path::PathBuf {
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .map(std::path::PathBuf::from)
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(std::env::temp_dir)
+            .join("termpaper-kwin-watches")
+    }
+
+    /// The list's names given to `change`, and what it gives back written in their place.
+    fn change_list(change: impl FnOnce(Vec<String>) -> Vec<String>) {
+        use std::io::{Read, Seek, Write};
+        use std::os::fd::AsRawFd;
+        let Ok(mut file) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(list_path())
+        else {
+            return;
+        };
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return;
+        }
+        let mut text = String::new();
+        let _ = file.read_to_string(&mut text);
+        let names = change(
+            text.lines()
+                .map(str::to_string)
+                .filter(|l| !l.is_empty())
+                .collect(),
+        );
+        let mut out = names.join("\n");
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let _ = file.set_len(0);
+        let _ = file.rewind();
+        let _ = file.write_all(out.as_bytes());
+        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    }
+
+    fn list_add(plugin: &str) {
+        change_list(|mut names| {
+            if !names.iter().any(|n| n == plugin) {
+                names.push(plugin.to_string());
+            }
+            names
+        });
+    }
+
+    fn list_remove(plugin: &str) {
+        change_list(|names| names.into_iter().filter(|n| n != plugin).collect());
+    }
+
+    /// Unloads watch script `plugin` and takes it off the list. Now: a bus call or two.
+    pub fn unload_watch(plugin: &str) {
+        unload(plugin);
+        list_remove(plugin);
+    }
+
     /// Whether window `label` has a watch (started or starting).
     pub fn watching(label: &str) -> bool {
         crate::session::lock(&REPORTS)
@@ -647,37 +960,117 @@ mod linux {
             .map(|(_, p)| *p)
     }
 
-    /// Ends window `label`'s watch: its script unloaded from KWin (on a thread of its own: the bus call
-    /// may take a moment), its place forgotten.
+    /// Window `label`'s watch stops being heard: its reports go nowhere, its place is forgotten. Its
+    /// script is unloaded by the off's turn (`super::watch`) or the window's end (`end_watch`).
     pub fn stop_watch(label: &str) {
         let mut reports = crate::session::lock(&REPORTS);
-        let gone: Vec<String> = reports
-            .watches
-            .iter()
-            .filter(|(l, _)| l == label)
-            .map(|(_, w)| w.plugin.clone())
-            .collect();
         reports.watches.retain(|(l, _)| l != label);
         reports.places.retain(|(l, _)| l != label);
-        drop(reports);
-        if !gone.is_empty() {
-            std::thread::spawn(move || {
-                for plugin in gone {
-                    unload(&plugin);
-                }
-            });
+    }
+
+    /// Window `label` is gone: its watch ends and its script is unloaded now, before the process can
+    /// end (its last window gone). On the main thread: a bus call, which KWin answers at once.
+    pub fn end_watch(label: &str) {
+        let had = {
+            let mut reports = crate::session::lock(&REPORTS);
+            let had = reports.watches.iter().any(|(l, _)| l == label);
+            reports.turns.bump(label);
+            reports.watches.retain(|(l, _)| l != label);
+            reports.places.retain(|(l, _)| l != label);
+            reports.turns.forget(label);
+            had
+        };
+        if had {
+            unload_watch(&super::watch_plugin(std::process::id(), label));
         }
     }
 
-    /// Starts `window`'s watch: the script `text` makes for this connection's name and a tag of its
-    /// own (`watch_script`, for the window with `token`), in `file`, loaded in KWin and left loaded; run
-    /// again (the last one unloaded) until KWin reports the window: the runs it took. A watch ended
-    /// meanwhile (`stop_watch`) is unloaded.
+    /// Every watch script of this process, unloaded now and taken off the list (its end).
+    pub fn unload_all() {
+        let me = std::process::id();
+        let labels: Vec<String> = {
+            let mut reports = crate::session::lock(&REPORTS);
+            let labels = reports.watches.iter().map(|(l, _)| l.clone()).collect();
+            reports.watches.clear();
+            reports.places.clear();
+            labels
+        };
+        // And any on the list for this process (one still starting).
+        let mut plugins: Vec<String> = labels.iter().map(|l| super::watch_plugin(me, l)).collect();
+        let prefix = format!("{}{me}-", super::WATCH_PREFIX);
+        change_list(|names| {
+            for n in &names {
+                if n.starts_with(&prefix) && !plugins.contains(n) {
+                    plugins.push(n.clone());
+                }
+            }
+            names
+                .into_iter()
+                .filter(|n| !n.starts_with(&prefix))
+                .collect()
+        });
+        for plugin in &plugins {
+            unload(plugin);
+        }
+        if !plugins.is_empty() {
+            crate::applog::info(&format!(
+                "kwin: {} watch script(s) unloaded as Termpaper ends",
+                plugins.len()
+            ));
+        }
+    }
+
+    /// Whether process `pid` is a running Termpaper.
+    fn termpaper_alive(pid: u32) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .is_ok_and(|c| c.trim_end().starts_with("termpaper"))
+    }
+
+    /// The watch scripts an ended Termpaper left loaded (the list's, `stale_watches`), unloaded and
+    /// taken off the list. Logged.
+    pub fn clean_stale() {
+        let own: Vec<String> = {
+            let reports = crate::session::lock(&REPORTS);
+            reports
+                .watches
+                .iter()
+                .map(|(l, _)| super::watch_plugin(std::process::id(), l))
+                .collect()
+        };
+        let mut stale = Vec::new();
+        change_list(|names| {
+            let (gone, kept) =
+                super::stale_watches(&names.join("\n"), std::process::id(), &own, termpaper_alive);
+            stale = gone;
+            kept
+        });
+        let mut unloaded = 0;
+        for plugin in &stale {
+            if loaded(plugin) == Some(true) {
+                unload(plugin);
+                unloaded += 1;
+            }
+        }
+        if !stale.is_empty() {
+            crate::applog::info(&format!(
+                "kwin: {} watch script(s) of an ended Termpaper on the list, {unloaded} still loaded and unloaded",
+                stale.len()
+            ));
+        }
+    }
+
+    /// Starts `window`'s watch, turn `turn`: the script `text` makes for this connection's name and a
+    /// tag of its own (`watch_script`, for the window with `token`), in `file`, loaded in KWin as
+    /// `plugin` (the window's one name: whatever had it is unloaded first, so a window never has two)
+    /// and left loaded; run again until KWin reports the window: the runs it took. A turn that is no
+    /// longer the window's latest (an off, or the window gone, since) loads nothing, or unloads what it
+    /// loaded.
     pub fn start_watch(
         file: &std::path::Path,
         plugin: &str,
         token: &str,
         window: tauri::WebviewWindow,
+        turn: u64,
         text: impl Fn(&str, &str) -> String,
     ) -> Result<u32, String> {
         let label = window.label().to_string();
@@ -686,11 +1079,16 @@ mod linux {
                 .map_err(|e| e.to_string())?;
         serve(&bus)?;
         let service = bus.unique_name().ok_or("no name on the session bus")?;
+        let ended = || Err("the watch ended as it started".to_string());
         for tries in 1..=TRIES {
+            if !current(&label, turn) {
+                return ended();
+            }
             let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let tag = format!("{}w", super::report_tag(token, n));
-            let plugin = format!("{plugin}-{n}");
             std::fs::write(file, text(&service, &tag)).map_err(|e| e.to_string())?;
+            unload(plugin);
+            list_add(plugin);
             {
                 let mut reports = crate::session::lock(&REPORTS);
                 reports.watches.retain(|(l, _)| *l != label);
@@ -699,12 +1097,11 @@ mod linux {
                     label.clone(),
                     Watch {
                         tag: tag.clone(),
-                        plugin: plugin.clone(),
                         window: window.clone(),
                     },
                 ));
             }
-            let ran = run_kept(file, &plugin);
+            let ran = run_kept(file, plugin);
             let mut reports = crate::session::lock(&REPORTS);
             let until = std::time::Instant::now() + REPORT_WAIT;
             let heard = loop {
@@ -723,11 +1120,7 @@ mod linux {
                     .unwrap_or_else(|p| p.into_inner())
                     .0;
             };
-            // Ended while it started: nothing kept.
-            let still = reports
-                .watches
-                .iter()
-                .any(|(l, w)| *l == label && w.tag == tag);
+            let still = reports.turns.current(&label, turn);
             if heard && still {
                 return Ok(tries);
             }
@@ -735,10 +1128,10 @@ mod linux {
                 .watches
                 .retain(|(l, w)| !(*l == label && w.tag == tag));
             drop(reports);
-            unload(&plugin);
+            unload_watch(plugin);
             ran?;
             if !still {
-                return Err("the watch ended as it started".into());
+                return ended();
             }
         }
         Err(format!(
@@ -949,7 +1342,7 @@ mod tests {
                         let info =
                             gio::DBusNodeInfo::for_xml(linux::GEOMETRY_XML_FOR_TESTS).unwrap();
                         let interface = info.lookup_interface(GEOMETRY_INTERFACE).unwrap();
-                        linux::register(conn, GEOMETRY_PATH, &interface, |_| {}).unwrap();
+                        linux::register(conn, GEOMETRY_PATH, &interface, |_, _| {}).unwrap();
                         true
                     });
                     server.start();
@@ -1111,7 +1504,13 @@ mod tests {
 
     #[test]
     fn the_watch_script_reports_this_process_window_now_and_at_each_change() {
-        let s = watch_script("ab12\"; evil()", "ab12r9w\")", 4242, ":1.95\"); x()");
+        let s = watch_script(
+            "ab12\"; evil()",
+            "ab12r9w\")",
+            4242,
+            ":1.95\"); x()",
+            "termpaper-watch-4242-main\"",
+        );
         assert!(s.contains("w.pid !== 4242"), "{s}");
         assert!(s.contains(r#"indexOf("ab12evil")"#), "{s}");
         assert!(s.contains(r#"callDBus(":1.95x", "/org/termpaper/Geometry", "org.termpaper.Geometry", "Report", "ab12r9w","#), "{s}");
@@ -1124,7 +1523,76 @@ mod tests {
             s.contains("w.frameGeometryChanged || w.geometryChanged"),
             "{s}"
         );
-        assert!(s.contains("changed.connect(report);\n    report();"), "{s}");
+        assert!(s.contains("report();\n    return;"), "{s}");
+        // It unloads itself, by its own name, when its window goes.
+        assert!(
+            s.contains("workspace.windowRemoved || workspace.clientRemoved"),
+            "{s}"
+        );
+        assert!(
+            s.contains(r#"if (gone === w) callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "termpaper-watch-4242-main");"#),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn a_watch_script_is_named_by_the_process_and_the_window() {
+        assert_eq!(watch_plugin(4242, "main"), "termpaper-watch-4242-main");
+        assert_eq!(
+            watch_plugin(7, "termpaper-1795\"x"),
+            "termpaper-watch-7-termpaper1795x"
+        );
+        assert_eq!(plugin_pid("termpaper-watch-4242-main"), Some(4242));
+        assert_eq!(plugin_pid("termpaper-watch-4242-"), None);
+        assert_eq!(plugin_pid("termpaper-read-abc"), None);
+        assert_eq!(plugin_pid("termpaper-watch-x-main"), None);
+    }
+
+    #[test]
+    fn a_start_unloads_what_ended_termpapers_left() {
+        let list = "termpaper-watch-100-main\ntermpaper-watch-200-main\n\nsomething-else\ntermpaper-watch-300-w2\ntermpaper-watch-300-main\ntermpaper-watch-100-main\n";
+        // 100 ended; 300 is this process (its main is its own, w2 an earlier process's with the pid).
+        let (stale, kept) = stale_watches(list, 300, &["termpaper-watch-300-main".into()], |pid| {
+            pid == 200
+        });
+        assert_eq!(
+            stale,
+            ["termpaper-watch-100-main", "termpaper-watch-300-w2"]
+        );
+        assert_eq!(
+            kept,
+            ["termpaper-watch-200-main", "termpaper-watch-300-main"]
+        );
+    }
+
+    #[test]
+    fn only_the_latest_turn_of_a_watch_acts() {
+        let mut turns = Generations::default();
+        // On, off, on before the first start ran: the first start and the off do nothing.
+        let first = turns.bump("main");
+        let off = turns.bump("main");
+        let again = turns.bump("main");
+        assert!(!turns.current("main", first));
+        assert!(!turns.current("main", off));
+        assert!(turns.current("main", again));
+        // Another window's turns are its own.
+        let other = turns.bump("w2");
+        assert!(turns.current("w2", other) && turns.current("main", again));
+        // A window gone: none of its turns acts.
+        turns.forget("main");
+        assert!(!turns.current("main", again));
+        assert_eq!(turns.bump("main"), 1);
+    }
+
+    #[test]
+    fn the_client_script_reports_the_client_area_place() {
+        let s = client_script("ab12", 5, 4242, ":1.95");
+        assert!(s.contains("w.pid !== 4242"), "{s}");
+        assert!(
+            s.contains("const c = w.clientGeometry || w.frameGeometry;"),
+            "{s}"
+        );
+        assert!(s.contains(r#""Report", "ab12r5","#), "{s}");
     }
 
     /// The script as perfbox's KWin is given it, for a check by hand (`--ignored --nocapture`).

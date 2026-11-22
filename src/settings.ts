@@ -457,10 +457,13 @@ let loadedImagePath = '';
 /** The image's own size, once decoded: screen space covers the desktop with it (`imagePlacement`). */
 let imageSize: { width: number; height: number } | null = null;
 
-/** The image's own size, for screen space: decoded once per image. */
+/** The image whose size is being decoded (`measureImage`), so it is decoded once. */
+let measuring = '';
+
+/** The image's own size, for screen space alone: decoded once per image, when screen space first needs it. */
 function measureImage(dataUrl: string): void {
-  imageSize = null;
-  if (!dataUrl || typeof Image === 'undefined') return;
+  if (!dataUrl || measuring === dataUrl || typeof Image === 'undefined') return;
+  measuring = dataUrl;
   const img = new Image();
   img.onload = () => {
     if (cachedImageDataUrl !== dataUrl) return;
@@ -513,7 +516,8 @@ function applyBackgroundImage(): void {
       invoke<string>('read_image_base64', { path })
         .then((dataUrl) => {
           cachedImageDataUrl = dataUrl;
-          measureImage(dataUrl);
+          imageSize = null;
+          measuring = '';
           applyPaneBackgrounds();
         })
         .catch((e) => {
@@ -590,6 +594,8 @@ let layersInScreen = false;
 function placeScreenImage(): boolean {
   const g = screenGeometry();
   const root = document.documentElement;
+  // Decoded only once screen space asks for it: placed when it is.
+  if (g && !imageSize) measureImage(cachedImageDataUrl);
   if (!g || !imageSize) {
     root.style.removeProperty(SCREEN_SIZE);
     root.style.removeProperty(SCREEN_POSITION);

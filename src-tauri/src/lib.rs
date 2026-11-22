@@ -1968,6 +1968,8 @@ pub fn run() {
         })
         .setup(move |app| {
             recycle::start(app.handle());
+            // KDE on Wayland: KWin scripts an ended Termpaper left loaded, unloaded (kwin.rs).
+            kwin::clean_stale_watches();
             // Opened before GTK (`open_log_early`); else Tauri's own path, now.
             if let Err(early) = &early_log {
                 let log_dir = match self_test::profile() {
@@ -2152,6 +2154,8 @@ pub fn run() {
             applog::info("exit: Termpaper quits (its last window closed, or asked to)");
             channel_post::exiting();
             background_page::end_trial(app_handle);
+            // KDE on Wayland: screen space backgrounds' KWin scripts unloaded before the process ends.
+            kwin::unload_all_watches();
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();
             manager.kill_all();

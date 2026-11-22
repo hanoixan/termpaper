@@ -385,6 +385,13 @@ pub fn hits(window: &tauri::WebviewWindow, points: &[[f64; 2]]) -> serde_json::V
     windows::hits(window, points)
 }
 
+/// For the dev harness: where `window`'s web view is on the screen, the top left of its host window
+/// (wry's WRY_WEBVIEW child) in physical px, as the system has it (Windows).
+#[cfg(windows)]
+pub fn webview_screen_origin(window: &tauri::WebviewWindow) -> Option<(i32, i32)> {
+    windows::webview_screen_origin(window)
+}
+
 #[cfg(windows)]
 mod windows {
     use super::Metrics;
@@ -589,6 +596,16 @@ mod windows {
     }
 
     /// wry's host window of the web view, a child of the window.
+    pub fn webview_screen_origin(window: &tauri::WebviewWindow) -> Option<(i32, i32)> {
+        let hwnd = window.hwnd().ok()?.0 as isize;
+        let host = webview_host(hwnd);
+        if host == 0 {
+            return None;
+        }
+        let mut r = Rect::default();
+        (unsafe { GetWindowRect(host, &mut r) } != 0).then_some((r.left, r.top))
+    }
+
     fn webview_host(hwnd: isize) -> isize {
         let class: Vec<u16> = "WRY_WEBVIEW".encode_utf16().chain([0]).collect();
         unsafe { FindWindowExW(hwnd, 0, class.as_ptr(), std::ptr::null()) }

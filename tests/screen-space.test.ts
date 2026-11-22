@@ -14,7 +14,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 }));
 
 import {
-  cover, desktopInWindow, GEOMETRY_EVENT, imagePlacement, onScreenGeometry, pagePlacement, screenGeometry,
+  cover, desktopInWindow, GEOMETRY_EVENT, imagePlacement, onScreenGeometry, onScreenSpaceFailure, pagePlacement, screenGeometry,
   screenSpaceForTests, setScreenSpaceWanted, startScreenSpace, type ScreenGeometry,
 } from '../src/screen-space';
 import { backgroundRect } from '../src/background-page';
@@ -83,12 +83,51 @@ describe('the image in screen space', () => {
     expect(a.width).toBeGreaterThanOrEqual(5760);
   });
 
+  it('puts its edges on the same desktop pixels in every window at a fractional scale', () => {
+    // 125% and 175% (Windows: physical px), a 16:9 image on a wide desktop: its centring is fractional.
+    const desktop = { x: -1707, y: 0, width: 5547, height: 1440 };
+    const at125 = geometry(desktop, -1000, 333, 1.25, 1.25);
+    const at175 = geometry(desktop, 1234, 77, 1.75, 1.25);
+    const a = onDesktop(at125, imagePlacement(at125, 1920, 1080));
+    const b = onDesktop(at175, imagePlacement(at175, 1920, 1080));
+    // Whole desktop pixels, the same in both.
+    expect(Math.abs(a.left - Math.round(a.left))).toBeLessThan(1e-9);
+    expect(Math.abs(a.top - Math.round(a.top))).toBeLessThan(1e-9);
+    expect(a.left).toBeCloseTo(b.left, 9);
+    expect(a.top).toBeCloseTo(b.top, 9);
+    expect(a.width).toBeCloseTo(b.width, 9);
+  });
+
   it('moves the other way as the window does', () => {
     const desktop = { x: 0, y: 0, width: 3840, height: 1080 };
     const before = imagePlacement(geometry(desktop, 100, 100), 1920, 540);
     const after = imagePlacement(geometry(desktop, 250, 60), 1920, 540);
     expect(after.left - before.left).toBe(-150);
     expect(after.top - before.top).toBe(40);
+  });
+
+  it('decodes the image only for screen space', async () => {
+    const made = vi.fn();
+    vi.stubGlobal('Image', class {
+      naturalWidth = 10;
+      naturalHeight = 10;
+      onload: (() => void) | null = null;
+      constructor() {
+        made();
+      }
+      set src(_: string) {
+        setTimeout(() => this.onload?.());
+      }
+    });
+    document.body.innerHTML = '<div class="split-view-leaf"></div>';
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'read_image_base64' ? 'data:image/png;base64,CCCC' : null));
+    updateSetting('backgroundScreenSpace', false);
+    updateSetting('backgroundImagePath', 'C:/plain.png');
+    await flush();
+    await flush();
+    expect(made).not.toHaveBeenCalled();
+    updateSetting('backgroundImagePath', '');
+    vi.unstubAllGlobals();
   });
 
   it('is set on every layer from the root\'s properties, which a move changes alone', async () => {
@@ -110,6 +149,8 @@ describe('the image in screen space', () => {
     // In the window until its place is known.
     expect(pane.style.backgroundSize).toBe('cover');
     screenSpaceForTests.take(geometry({ x: 0, y: 0, width: 4000, height: 1000 }, 500, 100));
+    // The image is decoded now that screen space needs its size; placed once it is.
+    await flush();
     expect(pane.style.backgroundSize).toBe('auto, var(--tp-screen-bg-size)');
     expect(pane.style.backgroundPosition).toBe('0 0, var(--tp-screen-bg-position)');
     expect(pane.style.backgroundAttachment).toBe('fixed');
@@ -133,7 +174,7 @@ describe('the webpage in screen space', () => {
     const g = geometry({ x: -1920, y: 0, width: 3840, height: 1080 }, 100, 200);
     const p = pagePlacement(g, { left: 0, top: 30, width: 800, height: 570 });
     expect(p).toEqual({ left: -2020, top: -200, width: 3840, height: 1080, scale: 1,
-      clip: { top: 230, left: 2020, bottom: 1080 - 800, right: 3840 - 2820 } });
+      clip: { top: 230, left: 2020, bottom: 1080 - 800, right: 3840 - 2820 }, capped: false });
   });
 
   it('is laid out alike in every window, scaled to a window on a monitor of another DPI', () => {
@@ -148,9 +189,22 @@ describe('the webpage in screen space', () => {
     expect(on1080.clip.right).toBeCloseTo(3840 - (4000 + 800) / 1.5);
   });
 
+  it('is laid out no larger than engines take, alike in every window, on a very large desktop', () => {
+    // Three 4K monitors side by side at 100%: 11520 x 2160 is past 8192 a side and 16 M px.
+    const desktop = { x: 0, y: 0, width: 11520, height: 2160 };
+    const a = pagePlacement(geometry(desktop, 100, 100), { left: 0, top: 0, width: 800, height: 600 });
+    const b = pagePlacement(geometry(desktop, 5000, 300), { left: 0, top: 0, width: 800, height: 600 });
+    expect(a.capped).toBe(true);
+    expect(a.width).toBeLessThanOrEqual(8192);
+    expect(a.width * a.height).toBeLessThanOrEqual(4096 * 4096 + 1);
+    expect([a.width, a.height, a.scale]).toEqual([b.width, b.height, b.scale]);
+    // Scaled up to the desktop's size in the window.
+    expect(a.width * a.scale).toBeCloseTo(11520);
+  });
+
   it('follows screen space as the settings have it, and the window\'s own area otherwise', () => {
     const area = new DOMRect(0, 30, 800, 570);
-    expect(backgroundRect(area)).toEqual({ left: 0, top: 30, width: 800, height: 570, scale: 1, clip: null });
+    expect(backgroundRect(area)).toEqual({ left: 0, top: 30, width: 800, height: 570, scale: 1, clip: null, capped: false });
     screenSpaceForTests.setWanted(true);
     screenSpaceForTests.take(geometry({ x: 0, y: 0, width: 1920, height: 1080 }, 100, 100));
     expect(backgroundRect(area)).toMatchObject({ left: -100, top: -100, width: 1920, height: 1080 });
@@ -180,6 +234,32 @@ describe('the window\'s watch', () => {
     expect(invoke).toHaveBeenCalledWith('screen_space_watch', { on: false });
     expect(screenGeometry()).toBeNull();
     expect(heard.has(GEOMETRY_EVENT)).toBe(false);
+  });
+
+  it('forgets the last place when it stops, so turned on again it waits for a new one', async () => {
+    startScreenSpace(null);
+    setScreenSpaceWanted(true);
+    await flush();
+    heard.get(GEOMETRY_EVENT)!({ payload: geometry({ x: 0, y: 0, width: 1920, height: 1080 }, 10, 20) });
+    expect(screenGeometry()).not.toBeNull();
+    setScreenSpaceWanted(false);
+    setScreenSpaceWanted(true);
+    // Not the old place: the window may have moved meanwhile.
+    expect(screenGeometry()).toBeNull();
+    setScreenSpaceWanted(false);
+  });
+
+  it('says when the window\'s place could not be watched after all, until it is heard', async () => {
+    const said = vi.fn();
+    onScreenSpaceFailure(said);
+    startScreenSpace(null);
+    setScreenSpaceWanted(true);
+    await flush();
+    heard.get('termpaper://screen-space-failed')!({ payload: 'KWin did not report this window\'s place.' });
+    expect(said).toHaveBeenLastCalledWith('KWin did not report this window\'s place.');
+    heard.get(GEOMETRY_EVENT)!({ payload: geometry({ x: 0, y: 0, width: 1920, height: 1080 }, 1, 2) });
+    expect(said).toHaveBeenLastCalledWith(null);
+    setScreenSpaceWanted(false);
   });
 
   it('never watches where it cannot be had', () => {
@@ -215,6 +295,17 @@ describe('Settings\' Screen space', () => {
     panel.loadValues(page({ backgroundType: 'webpage', backgroundScreenSpace: true }));
     expect(box(panel).closest('[hidden]')).toBeNull();
     expect(box(panel).disabled).toBe(false);
+  });
+
+  it('says under it why it did not work after all, and goes back once it does', () => {
+    const panel = new SettingsPanel(vi.fn());
+    const hint = () => box(panel).closest('.settings-row')!.nextElementSibling as HTMLElement;
+    const usual = hint().textContent;
+    panel.showScreenSpaceError('KWin did not report this window\'s place.');
+    expect(hint().textContent).toBe('KWin did not report this window\'s place.');
+    expect(hint().classList.contains('settings-error')).toBe(true);
+    panel.showScreenSpaceError(null);
+    expect(hint().textContent).toBe(usual);
   });
 
   it('is off, with why, where a window cannot know its place', () => {

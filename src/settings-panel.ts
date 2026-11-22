@@ -62,6 +62,9 @@ function frameHintText(chosen: Settings['windowFrame'], runningSystem: boolean):
   return `${chosen === 'system' ? 'System' : 'Termpaper'} applies at the next start: close every Termpaper window, then open Termpaper again.`;
 }
 
+/** The line under Screen space where it can be had. */
+const SCREEN_SPACE_HINT = 'The background spans every monitor as one picture; each window shows its own part of it.';
+
 const percent = (v: number) => `${v}%`;
 const px = (v: number) => `${v}px`;
 const offOrPercent = (v: number) => (v === 0 ? 'Off' : `${v}%`);
@@ -82,6 +85,8 @@ export class SettingsPanel {
   private bgPageUrl: HTMLInputElement | null = null;
   /** Why the background webpage is not shown, under its address, with Load again; hidden while it is. */
   private bgPageError: HTMLElement | null = null;
+  /** The line under Screen space: what it does, why it is off here, or why it did not work after all. */
+  private screenSpaceHint: HTMLElement | null = null;
   private fontSelect: HTMLSelectElement | null = null;
   private fontPreview: HTMLElement | null = null;
   /** Default shell's list: the shells listed, and the setting's own path when it is not one of them. */
@@ -443,7 +448,18 @@ export class SettingsPanel {
       row.classList.add('settings-block-disabled');
       row.title = why;
     }
-    this.addHint(parent, why ?? 'The background spans every monitor as one picture; each window shows its own part of it.');
+    this.screenSpaceHint = this.addHint(parent, why ?? SCREEN_SPACE_HINT);
+  }
+
+  /**
+   * Why Screen space did not work after all in this window (KWin did not report its place: the background
+   * stays in the window), or null: it does.
+   */
+  showScreenSpaceError(why: string | null): void {
+    const hint = this.screenSpaceHint;
+    if (!hint || this.platform.screenSpaceOff) return;
+    hint.textContent = why ?? SCREEN_SPACE_HINT;
+    hint.classList.toggle('settings-error', why !== null);
   }
 
   /**

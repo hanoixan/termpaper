@@ -55,6 +55,8 @@ interface FrameRect {
 interface FramePlace extends FrameRect {
   scale: number;
   clip: { top: number; right: number; bottom: number; left: number } | null;
+  /** Laid out at a larger unit than asked: the desktop is too large for a page (screen-space.ts). */
+  capped: boolean;
 }
 
 /**
@@ -65,7 +67,7 @@ interface FramePlace extends FrameRect {
  */
 export function backgroundRect(area: DOMRect): FramePlace {
   const g = screenGeometry();
-  if (!g) return { left: area.left, top: area.top, width: area.width, height: area.height, scale: 1, clip: null };
+  if (!g) return { left: area.left, top: area.top, width: area.width, height: area.height, scale: 1, clip: null, capped: false };
   return pagePlacement(g, { left: area.left, top: area.top, width: area.width, height: area.height });
 }
 
@@ -99,6 +101,8 @@ export class BackgroundPage {
   private minimized = false;
   /** The colour under the page: the background colour. */
   private backstop = '';
+  /** The desktop has been said to be too large for the page's layout (`pagePlacement`'s cap), once. */
+  private saidCapped = false;
   /** When frames were made again (`remake`), within the last minute. */
   private remakes: number[] = [];
 
@@ -219,6 +223,10 @@ export class BackgroundPage {
   private place(): void {
     if (!this.frame) return;
     const r = backgroundRect(this.area.getBoundingClientRect());
+    if (r.capped && !this.saidCapped) {
+      this.saidCapped = true;
+      log.info('background', `The desktop is larger than a page is laid out at: the screen space page is laid out at ${Math.round(r.width)} x ${Math.round(r.height)} CSS px and scaled`);
+    }
     const c = r.clip;
     Object.assign(this.frame.style, {
       left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`,

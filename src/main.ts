@@ -9,7 +9,7 @@ import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
 import { BackgroundPage } from './background-page';
-import { startScreenSpace } from './screen-space';
+import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
 import { setPrimarySelection } from './primary-selection';
 import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
 import { SettingsPanel } from './settings-panel';
@@ -218,6 +218,7 @@ async function main() {
   }).catch(warnWith('window', 'Could not watch the window size:'));
   // Screen space backgrounds (screen-space.ts): the window follows its place on the desktop while Settings
   // asks for it, where it can be had.
+  onScreenSpaceFailure((why) => settingsPanel.showScreenSpaceError(why));
   startScreenSpace(platform.screenSpaceOff ?? null);
   // Windows: a frame's own process ended: the background page is made again (crash.rs).
   getCurrentWebviewWindow().listen('termpaper://frame-gone', () => backgroundPage.remake())

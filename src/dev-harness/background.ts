@@ -225,7 +225,10 @@ let lastScreen: { left: number; top: number; key: string } | null = null;
  * desktop in its CSS px (`window`), where the picture's top left is from the page's (`picture`: the
  * image's layer, else the webpage's frame), whether that is where the desktop's box says (`consistent`,
  * within a pixel, with the frame's clip to the panes), and how far the picture moved since the last
- * reading (`movedBy`, CSS px). With `changed`, it first waits (up to `timeoutMs`) for a geometry other
+ * reading (`movedBy`, CSS px). These say the placement was applied as computed; whether it is where the
+ * window really is, and whether two windows meet, dev_harness.rs checks against the system's own reading
+ * of the window's place and against the windows' snapshots (`background.truth`, `background.match`),
+ * from the unrounded `geometry`, `pictureExact`, `view` and `area` here. With `changed`, it first waits (up to `timeoutMs`) for a geometry other
  * than the last reading's: the window's move heard.
  */
 export async function backgroundScreen(params: Record<string, unknown>) {
@@ -274,7 +277,13 @@ export async function backgroundScreen(params: Record<string, unknown>) {
   const movedBy = picture && lastScreen ? { dx: round(picture.left - lastScreen.left), dy: round(picture.top - lastScreen.top) } : null;
   if (picture) lastScreen = { left: picture.left, top: picture.top, key };
   const layer = document.querySelector<HTMLElement>('.split-view-leaf');
+  const area = document.getElementById('termpaper-root')?.getBoundingClientRect();
   return {
+    // Unrounded, for the outside checks (dev_harness.rs background.truth and background.match).
+    geometry: g,
+    pictureExact: picture,
+    view: { width: window.innerWidth, height: window.innerHeight },
+    area: area ? { left: area.left, top: area.top, width: area.width, height: area.height } : null,
     mode: g ? 'screen' : 'window',
     off: screenSpaceOff(),
     window: g ? { x: round(g.x / (g.unitsPerCss || 1)), y: round(g.y / (g.unitsPerCss || 1)) } : null,

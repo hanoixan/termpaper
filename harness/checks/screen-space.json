@@ -1,7 +1,7 @@
 {
   "name": "screen-space",
   "title": "Screen space backgrounds: one picture across the desktop, each window its part",
-  "description": "Settings' Screen space (src/screen-space.ts, src-tauri/src/screen_space.rs): the background image or webpage is sized to cover the desktop's bounding box (every monitor) and offset by the window's place, so each window shows its own part of one picture. The automatic steps move the window and read where its background's picture is (background.screen): in screen space, where the desktop's box says (`consistent`), and moved by as much as the window, the other way (`movedBy`, CSS px); for the image, then for a webpage (assets/screen_page.html, local, network access off), in a new window too, and back in the window's own space with Screen space off. Run with --auto-only: no window takes the focus. Without it, hand steps follow for what only eyes can judge: two windows side by side showing one unbroken picture, a drag that keeps the picture still on the screen, minimise and restore, and Settings' row.",
+  "description": "Settings' Screen space (src/screen-space.ts, src-tauri/src/screen_space.rs): the background image or webpage is sized to cover the desktop's bounding box (every monitor) and offset by the window's place, so each window shows its own part of one picture. The automatic steps move the window and read where its background's picture is (background.screen): in screen space, where the desktop's box says (`consistent`), and moved by as much as the window, the other way (`movedBy`, CSS px); and against an outside truth: the picture's top left on the desktop against where the system has the window's page (`background.truth`, not Termpaper's own reading), and two overlapping windows' snapshots showing the same pixels at the same desktop points (`background.match`); for the image, then for a webpage (assets/screen_page.html, local, network access off), in a new window too, and back in the window's own space with Screen space off. Run with --auto-only: no window takes the focus. Without it, hand steps follow for what only eyes can judge: two windows side by side showing one unbroken picture, a drag that keeps the picture still on the screen, minimise and restore, and Settings' row.",
   "steps": [
     {
       "id": "start",
@@ -9,31 +9,32 @@
       "text": "The default shell starts from the launch window.",
       "kind": "auto",
       "run": [
-        { "method": "harness.waitReady", "params": { "window": "main" } },
-        { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
-        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
-        { "method": "app.info", "expect": "\"positions\":true" }
+        {"method": "harness.waitReady", "params": {"window": "main"}},
+        {"method": "harness.wait", "params": {"ms": 1500}},
+        {"method": "ui.click", "params": {"selector": ".launch-shells .launch-default"}},
+        {"method": "pane.waitFor", "params": {"pattern": "\\S", "timeoutMs": 20000}},
+        {"method": "app.info", "expect": "\"positions\":true"}
       ],
       "verify": "One pane at its prompt."
     },
     {
       "id": "image-screen",
       "title": "The image covers the desktop, at the window's place on it",
-      "text": "The background is assets/screen_grid.png with Screen space on; the window is put at 200, 150. The image's layer is sized to cover the desktop's box and placed at its top left, as the window's place on it says.",
+      "text": "The background is assets/screen_grid.png with Screen space on; the window is put at 200, 150. The image's layer is sized to cover the desktop's box and placed at its top left, as the window's place on it says; and against the system's own reading of where the window's page is (not Termpaper's: background.truth), the picture's top left is where covering the desktop puts it, within 2 px.",
       "kind": "auto",
       "required": "Screen space rests on this step: the picture is where the desktop's box and the window's place say. It runs on every platform.",
       "run": [
-        { "method": "settings.set", "params": { "key": "backgroundImageOpacity", "value": 100 } },
-        { "method": "settings.set", "params": { "key": "backgroundType", "value": "image" } },
-        { "method": "settings.set", "params": { "key": "backgroundImagePath", "value": "{{checks}}/assets/screen_grid.png" } },
-        { "method": "settings.set", "params": { "key": "backgroundScreenSpace", "value": true } },
-        { "method": "window.move", "params": { "window": "main", "x": 200, "y": 150, "width": 900, "height": 560 } },
-        { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "background.screen", "params": {}, "expect": "\"consistent\":true.*\"mode\":\"screen\"" }
+        {"method": "settings.set", "params": {"key": "backgroundImageOpacity", "value": 100}},
+        {"method": "settings.set", "params": {"key": "backgroundType", "value": "image"}},
+        {"method": "settings.set", "params": {"key": "backgroundImagePath", "value": "{{checks}}/assets/screen_grid.png"}},
+        {"method": "settings.set", "params": {"key": "backgroundScreenSpace", "value": true}},
+        {"method": "window.move", "params": {"window": "main", "x": 200, "y": 150, "width": 900, "height": 560}},
+        {"method": "harness.wait", "params": {"ms": 1500}},
+        {"method": "background.screen", "params": {}, "expect": "\"consistent\":true.*\"mode\":\"screen\""},
+        {"method": "background.truth", "params": {}, "expect": "\"matches\":true"}
       ],
       "verify": "The grid shows behind the pane: the part of the desktop-sized picture under the window.",
-      "shots": { "windows": "main" }
+      "shots": {"windows": "main"}
     },
     {
       "id": "image-moves",
@@ -42,11 +43,12 @@
       "kind": "auto",
       "required": "Screen space rests on this step: a window moved shows another part of one picture. It runs on every platform.",
       "run": [
-        { "method": "window.move", "params": { "window": "main", "x": 320, "y": 110, "width": 900, "height": 560 } },
-        { "method": "background.screen", "params": { "changed": true, "timeoutMs": 5000 }, "expect": "\"consistent\":true.*\"mode\":\"screen\",\"movedBy\":\\{\"dx\":-(119|120|121),\"dy\":(39|40|41)\\}" }
+        {"method": "window.move", "params": {"window": "main", "x": 320, "y": 110, "width": 900, "height": 560}},
+        {"method": "background.screen", "params": {"changed": true, "timeoutMs": 5000}, "expect": "\"consistent\":true.*\"mode\":\"screen\",\"movedBy\":\\{\"dx\":-(119|120|121),\"dy\":(39|40|41)\\}"},
+        {"method": "background.truth", "params": {}, "expect": "\"matches\":true"}
       ],
       "verify": "The grid's cells sit further left and lower in the window than in the step before.",
-      "shots": { "windows": "main" }
+      "shots": {"windows": "main"}
     },
     {
       "id": "page-screen",
@@ -55,36 +57,46 @@
       "kind": "auto",
       "required": "Screen space for a webpage rests on this step. It runs on every platform.",
       "run": [
-        { "method": "settings.set", "params": { "key": "backgroundPageNetwork", "value": false } },
-        { "method": "settings.set", "params": { "key": "backgroundType", "value": "webpage" } },
-        { "method": "settings.set", "params": { "key": "backgroundPageUrl", "value": "file:///{{checks}}/assets/screen_page.html" }, "platforms": ["windows"] },
-        { "method": "settings.set", "params": { "key": "backgroundPageUrl", "value": "file://{{checks}}/assets/screen_page.html" }, "platforms": ["linux", "wsl", "macos"] },
-        { "method": "ui.waitFor", "params": { "selector": "html.tp-background-page", "timeoutMs": 15000 } },
-        { "method": "background.screen", "params": {}, "expect": "\"consistent\":true.*\"frame\":true.*\"mode\":\"screen\"" },
-        { "method": "window.move", "params": { "window": "main", "x": 200, "y": 150, "width": 900, "height": 560 } },
-        { "method": "background.screen", "params": { "changed": true, "timeoutMs": 5000 }, "expect": "\"consistent\":true.*\"frame\":true.*\"mode\":\"screen\",\"movedBy\":\\{\"dx\":(119|120|121),\"dy\":-(39|40|41)\\}" },
-        { "method": "background.state", "params": { "want": { "frame": true, "shown": true, "display": "block", "hitsFrame": false } }, "expect": "\"matches\":true" }
+        {"method": "settings.set", "params": {"key": "backgroundPageNetwork", "value": false}},
+        {"method": "settings.set", "params": {"key": "backgroundType", "value": "webpage"}},
+        {"method": "settings.set", "params": {"key": "backgroundPageUrl", "value": "file:///{{checks}}/assets/screen_page.html"}, "platforms": ["windows"]},
+        {"method": "settings.set", "params": {"key": "backgroundPageUrl", "value": "file://{{checks}}/assets/screen_page.html"}, "platforms": ["linux", "wsl", "macos"]},
+        {"method": "ui.waitFor", "params": {"selector": "html.tp-background-page", "timeoutMs": 15000}},
+        {"method": "background.screen", "params": {}, "expect": "\"consistent\":true.*\"frame\":true.*\"mode\":\"screen\""},
+        {"method": "window.move", "params": {"window": "main", "x": 200, "y": 150, "width": 900, "height": 560}},
+        {"method": "background.screen", "params": {"changed": true, "timeoutMs": 5000}, "expect": "\"consistent\":true.*\"frame\":true.*\"mode\":\"screen\",\"movedBy\":\\{\"dx\":(119|120|121),\"dy\":-(39|40|41)\\}"},
+        {"method": "background.state", "params": {"want": {"frame": true, "shown": true, "display": "block", "hitsFrame": false}}, "expect": "\"matches\":true"},
+        {"method": "background.truth", "params": {}, "expect": "\"matches\":true"}
       ],
       "verify": "The page's grid shows behind the pane; the size at its centre (out of view unless the window is there) is the desktop's.",
-      "shots": { "windows": "main" }
+      "shots": {"windows": "main"}
     },
     {
       "id": "new-window",
-      "title": "A new window shows its own part of the same picture",
-      "text": "A second window opens and is put to the right of the first: it is in screen space too, its page where the desktop's box says.",
+      "title": "Two windows show one picture: the same pixels where they overlap",
+      "text": "A second window opens and is put to the right of the first, overlapping it by about 200 px. It is in screen space too, where the system says it is (background.truth); and read from each window's own snapshot at the place the system has each, the two show the same colour at the same points of the desktop where both have panes (background.match): for the page, then for the image.",
       "kind": "auto",
       "run": [
-        { "method": "window.new" },
-        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
-        { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "window.move", "params": { "window": "{{newestWindow}}", "x": 1120, "y": 150, "width": 600, "height": 560 } },
-        { "method": "ui.waitFor", "params": { "window": "{{newestWindow}}", "selector": "html.tp-background-page", "timeoutMs": 15000 } },
-        { "method": "harness.wait", "params": { "ms": 1000 } },
-        { "method": "background.screen", "params": { "window": "{{newestWindow}}" }, "expect": "\"consistent\":true.*\"frame\":true.*\"mode\":\"screen\"" },
-        { "method": "window.close", "params": { "window": "{{newestWindow}}" } }
+        {"method": "window.new"},
+        {"method": "harness.waitReady", "params": {"newWindow": true, "timeoutMs": 30000}},
+        {"method": "harness.wait", "params": {"ms": 1500}},
+        {"method": "window.move", "params": {"window": "main", "x": 200, "y": 150, "width": 900, "height": 560}},
+        {"method": "window.move", "params": {"window": "{{newestWindow}}", "x": 900, "y": 260, "width": 700, "height": 560}},
+        {"method": "ui.waitFor", "params": {"window": "{{newestWindow}}", "selector": "html.tp-background-page", "timeoutMs": 15000}},
+        {"method": "harness.wait", "params": {"ms": 1500}},
+        {"method": "background.screen", "params": {"window": "{{newestWindow}}"}, "expect": "\"consistent\":true.*\"frame\":true.*\"mode\":\"screen\""},
+        {"method": "background.truth", "params": {"window": "{{newestWindow}}"}, "expect": "\"matches\":true"},
+        {"method": "background.match", "params": {"a": "main", "b": "{{newestWindow}}"}, "expect": "\"matched\":true"},
+        {"method": "settings.set", "params": {"key": "backgroundType", "value": "image"}},
+        {"method": "harness.wait", "params": {"ms": 2000}},
+        {"method": "background.truth", "params": {"window": "{{newestWindow}}"}, "expect": "\"matches\":true"},
+        {"method": "background.match", "params": {"a": "main", "b": "{{newestWindow}}"}, "expect": "\"matched\":true"},
+        {"method": "settings.set", "params": {"key": "backgroundType", "value": "webpage"}},
+        {"method": "window.close", "params": {"window": "{{newestWindow}}"}}
       ],
-      "verify": "The new window shows the page's grid continuing from the first window's, at its own place.",
-      "shots": { "windows": "all" }
+      "verify": "The new window shows the grid continuing from the first window's: where they overlap, the same cells.",
+      "shots": {"windows": "all"},
+      "required": "Two windows showing one picture is screen space's promise: checked from the windows' snapshots on every platform."
     },
     {
       "id": "window-space",
@@ -92,13 +104,13 @@
       "text": "With Screen space off, the page covers the panes' area alone, and the image covers the window as before.",
       "kind": "auto",
       "run": [
-        { "method": "settings.set", "params": { "key": "backgroundScreenSpace", "value": false } },
-        { "method": "harness.wait", "params": { "ms": 500 } },
-        { "method": "background.screen", "params": {}, "expect": "\"mode\":\"window\"" },
-        { "method": "background.state", "params": { "want": { "frame": true, "covers": true } }, "expect": "\"matches\":true" },
-        { "method": "settings.set", "params": { "key": "backgroundType", "value": "image" } },
-        { "method": "harness.wait", "params": { "ms": 500 } },
-        { "method": "background.screen", "params": {}, "expect": "\"layerSize\":\"cover\",\"mode\":\"window\"" }
+        {"method": "settings.set", "params": {"key": "backgroundScreenSpace", "value": false}},
+        {"method": "harness.wait", "params": {"ms": 500}},
+        {"method": "background.screen", "params": {}, "expect": "\"mode\":\"window\""},
+        {"method": "background.state", "params": {"want": {"frame": true, "covers": true}}, "expect": "\"matches\":true"},
+        {"method": "settings.set", "params": {"key": "backgroundType", "value": "image"}},
+        {"method": "harness.wait", "params": {"ms": 500}},
+        {"method": "background.screen", "params": {}, "expect": "\"layerSize\":\"cover\",\"mode\":\"window\""}
       ],
       "verify": "The whole grid image fits the window again."
     },
@@ -108,17 +120,17 @@
       "text": "The background is the grid image in screen space, and two windows are put side by side with a small gap. Look at the two windows on the screen (not their captures): the grid's lines, the yellow and blue diagonals and the red circle run on from one window into the other, as if the windows were holes in one sheet over the desktop; the gap hides only what lies under it. Then switch Background type to Webpage (the page's grid): the same holds for its lines and diagonals.",
       "kind": "manual",
       "run": [
-        { "method": "settings.set", "params": { "key": "backgroundType", "value": "image" } },
-        { "method": "settings.set", "params": { "key": "backgroundImagePath", "value": "{{checks}}/assets/screen_grid.png" } },
-        { "method": "settings.set", "params": { "key": "backgroundScreenSpace", "value": true } },
-        { "method": "window.move", "params": { "window": "main", "x": 120, "y": 120, "width": 760, "height": 560 } },
-        { "method": "window.new" },
-        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
-        { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "window.move", "params": { "window": "{{newestWindow}}", "x": 900, "y": 220, "width": 700, "height": 560 } }
+        {"method": "settings.set", "params": {"key": "backgroundType", "value": "image"}},
+        {"method": "settings.set", "params": {"key": "backgroundImagePath", "value": "{{checks}}/assets/screen_grid.png"}},
+        {"method": "settings.set", "params": {"key": "backgroundScreenSpace", "value": true}},
+        {"method": "window.move", "params": {"window": "main", "x": 120, "y": 120, "width": 760, "height": 560}},
+        {"method": "window.new"},
+        {"method": "harness.waitReady", "params": {"newWindow": true, "timeoutMs": 30000}},
+        {"method": "harness.wait", "params": {"ms": 1500}},
+        {"method": "window.move", "params": {"window": "{{newestWindow}}", "x": 900, "y": 220, "width": 700, "height": 560}}
       ],
-      "answer": { "type": "choice", "options": ["One unbroken picture, image and page", "Something else (say what in the note)"] },
-      "shots": { "windows": "all" }
+      "answer": {"type": "choice", "options": ["One unbroken picture, image and page", "Something else (say what in the note)"]},
+      "shots": {"windows": "all"}
     },
     {
       "id": "by-hand-drag",
@@ -126,8 +138,8 @@
       "text": "Drag either window slowly by its title row, then quickly, around the screen (and onto another monitor, if this machine has one, with another scale if it has one). The picture stays put on the screen while the window moves over it, smoothly, without lagging behind and catching up or jumping at the end of the drag; on another monitor it runs on from where it was. Resize a window by an edge: the picture stays put too. Try it with the image and with the page (Background type).",
       "kind": "manual",
       "run": [],
-      "answer": { "type": "choice", "options": ["Still and smooth, image and page", "It lags or jumps (say where in the note)", "Something else (say what in the note)"] },
-      "shots": { "windows": "all" }
+      "answer": {"type": "choice", "options": ["Still and smooth, image and page", "It lags or jumps (say where in the note)", "Something else (say what in the note)"]},
+      "shots": {"windows": "all"}
     },
     {
       "id": "by-hand-minimise",
@@ -135,8 +147,8 @@
       "text": "Minimise a window and restore it, and maximise it and restore it: each time it shows its part of the picture at once, lined up with the other window's. Open Settings (the gear): under Background type and its rows is a Screen space checkbox, ticked, with a short line under it, the same for Image and for Webpage, like the other Settings checkboxes. Untick it: both windows show the whole picture in their own space again.",
       "kind": "manual",
       "run": [],
-      "answer": { "type": "choice", "options": ["As described", "Something else (say what in the note)"] },
-      "shots": { "windows": "all" }
+      "answer": {"type": "choice", "options": ["As described", "Something else (say what in the note)"]},
+      "shots": {"windows": "all"}
     }
   ]
 }

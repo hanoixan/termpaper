@@ -24,6 +24,17 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
  */
 export const GEOMETRY_EVENT = 'termpaper://screen-geometry';
 
+/** Told when the window's place could not be watched after all (screen_space.rs FAILED_EVENT). */
+const FAILED_EVENT = 'termpaper://screen-space-failed';
+
+/**
+ * The largest a screen space page is laid out at, in its CSS px: a side, and the area (16 M px², 4096 px
+ * squared). A larger desktop lays the page out at a larger unit, alike in every window (`pagePlacement`),
+ * so a page that sizes a canvas to its viewport never gets one past the engines' limits.
+ */
+const PAGE_MAX_SIDE = 8192;
+const PAGE_MAX_AREA = 4096 * 4096;
+
 /** How often the geometry is asked while the window watches and shows, for a change of monitors. */
 const POLL_MS = 2000;
 
@@ -82,9 +93,17 @@ export function cover(width: number, height: number, box: CssRect): CssRect {
   return { left: box.left + (box.width - w) / 2, top: box.top + (box.height - h) / 2, width: w, height: h };
 }
 
-/** Where the background image's layer is drawn in screen space: its size and its place, CSS px from the page's top left. */
+/**
+ * Where the background image's layer is drawn in screen space: its size and its place, CSS px from the
+ * page's top left. Covered and rounded in the desktop's units (physical px on Windows, points elsewhere),
+ * so every window, whatever its scale, puts the picture's edges on the same pixels: no seam between two.
+ */
 export function imagePlacement(g: ScreenGeometry, width: number, height: number): CssRect {
-  return cover(width, height, desktopInWindow(g));
+  const d = g.desktop;
+  const c = cover(width, height, { left: d.x, top: d.y, width: d.width, height: d.height });
+  const k = positive(g.unitsPerCss);
+  const [x, y, w, h] = [c.left, c.top, c.width, c.height].map(Math.round) as [number, number, number, number];
+  return { left: (x - g.x) / k, top: (y - g.y) / k, width: w / k, height: h / k };
 }
 
 /** The background webpage's frame in screen space. */
@@ -99,6 +118,8 @@ interface PagePlacement {
   scale: number;
   /** How much of each side is clipped off, in the frame's own px: all but `area`. */
   clip: { top: number; right: number; bottom: number; left: number };
+  /** The desktop is larger than a page is laid out at (PAGE_MAX_SIDE, PAGE_MAX_AREA): laid out at a larger unit. */
+  capped: boolean;
 }
 
 /**
@@ -107,7 +128,9 @@ interface PagePlacement {
  */
 export function pagePlacement(g: ScreenGeometry, area: CssRect): PagePlacement {
   const box = desktopInWindow(g);
-  const pk = positive(g.pageUnitsPerCss);
+  const d = g.desktop;
+  const asked = positive(g.pageUnitsPerCss);
+  const pk = Math.max(asked, d.width / PAGE_MAX_SIDE, d.height / PAGE_MAX_SIDE, Math.sqrt((d.width * d.height) / PAGE_MAX_AREA));
   const width = g.desktop.width / pk;
   const height = g.desktop.height / pk;
   const scale = width > 0 ? box.width / width : 1;
@@ -124,6 +147,7 @@ export function pagePlacement(g: ScreenGeometry, area: CssRect): PagePlacement {
       bottom: Math.max(0, height - local(area.top + area.height, box.top)),
       right: Math.max(0, width - local(area.left + area.width, box.left)),
     },
+    capped: pk > asked,
   };
 }
 
@@ -156,8 +180,23 @@ let started = false;
 let watching = false;
 let geometry: ScreenGeometry | null = null;
 let poll: ReturnType<typeof setInterval> | null = null;
-let unlisten: (() => void) | null = null;
+let unlisten: (() => void)[] = [];
 const listeners = new Set<() => void>();
+/** Why the window's place could not be watched after all (KWin did not report it), or null. */
+let failure: string | null = null;
+const failureListeners = new Set<(why: string | null) => void>();
+
+/** Calls `listener` when the window's place cannot be watched after all (why), or can again (null); a stop function. */
+export function onScreenSpaceFailure(listener: (why: string | null) => void): () => void {
+  failureListeners.add(listener);
+  return () => failureListeners.delete(listener);
+}
+
+function setFailure(why: string | null): void {
+  if (why === failure) return;
+  failure = why;
+  for (const listener of [...failureListeners]) listener(why);
+}
 
 /** Why Settings' Screen space is off here (Wayland without KWin), or null where it can be had. */
 export function screenSpaceOff(): string | null {
@@ -193,6 +232,8 @@ function take(g: unknown): void {
   // None: minimised, or not to be had; what was shown stays.
   if (!isGeometry(g) || same(g, geometry)) return;
   geometry = g;
+  // Heard: watched after all.
+  setFailure(null);
   if (screenGeometry()) changed();
 }
 
@@ -208,19 +249,25 @@ function follow(): void {
   watching = on;
   invoke('screen_space_watch', { on }).catch((e) => log.warn('background', 'screen_space_watch failed:', e));
   if (on) {
-    getCurrentWebviewWindow().listen<unknown>(GEOMETRY_EVENT, (e) => take(e.payload))
-      .then((stop) => {
-        if (watching && !unlisten) unlisten = stop;
-        else stop();
-      })
+    const keep = (stop: () => void) => {
+      if (watching) unlisten.push(stop);
+      else stop();
+    };
+    const webview = getCurrentWebviewWindow();
+    webview.listen<unknown>(GEOMETRY_EVENT, (e) => take(e.payload)).then(keep)
       .catch((e) => log.warn('background', 'Could not hear the screen geometry:', e));
+    webview.listen<unknown>(FAILED_EVENT, (e) => setFailure(typeof e.payload === 'string' ? e.payload : 'The window\'s place could not be watched.')).then(keep)
+      .catch((e) => log.warn('background', 'Could not hear the screen space\'s failure:', e));
     poll = setInterval(ask, POLL_MS);
     ask();
   } else {
-    unlisten?.();
-    unlisten = null;
+    for (const stop of unlisten) stop();
+    unlisten = [];
     if (poll !== null) clearInterval(poll);
     poll = null;
+    // What it was is stale once the window may have moved: screen space shown again waits for a new one.
+    geometry = null;
+    setFailure(null);
   }
 }
 
@@ -259,7 +306,8 @@ export const screenSpaceForTests = {
     started = false;
     watching = false;
     geometry = null;
-    unlisten = null;
+    unlisten = [];
+    failure = null;
     if (poll !== null) clearInterval(poll);
     poll = null;
   },

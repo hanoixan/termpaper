@@ -495,6 +495,8 @@ mod live {
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),
                 "background.render" => background_render(app, params),
+                "background.truth" => background_truth(app, params),
+                "background.match" => background_match(app, params),
                 "dialog.answer" => dialog_answer(app, &params),
                 "log.read" => log_read(&params),
                 "app.quit" => quit(app),
@@ -1175,6 +1177,262 @@ mod live {
             }
             std::thread::sleep(Duration::from_millis(300));
         }
+    }
+
+    /// Where `window`'s page's top left is on the desktop, as the system has it, apart from tao and from
+    /// screen_space.rs: in the desktop's units (screen_space.rs: Windows physical px, macOS points, Linux
+    /// logical px). Windows: the web view's host window's rect; macOS: the web view's bounds converted to
+    /// the screen (from the primary display's top left); X11: the web view's widget against its toplevel
+    /// GDK window's origin; KDE on Wayland: KWin's client area, by a script of its own.
+    fn os_inner(window: &tauri::WebviewWindow) -> Result<(f64, f64), RpcError> {
+        #[cfg(target_os = "linux")]
+        if crate::screen_space::wayland() {
+            return tauri::async_runtime::block_on(crate::kwin::client_place(window))
+                .map(|p| (p.x, p.y))
+                .ok_or_else(|| RpcError::failed("KWin did not say where the window is"));
+        }
+        #[cfg(windows)]
+        {
+            crate::frame::webview_screen_origin(window)
+                .map(|(x, y)| (x as f64, y as f64))
+                .ok_or_else(|| RpcError::failed("no web view window"))
+        }
+        #[cfg(not(windows))]
+        {
+            let (tx, rx) = mpsc::channel::<Option<(f64, f64)>>();
+            window
+                .with_webview(move |webview| {
+                    #[cfg(target_os = "macos")]
+                    let at = unsafe {
+                        use objc2::msg_send;
+                        use objc2::runtime::AnyObject;
+                        use objc2_foundation::NSRect;
+                        let view = webview.inner() as *mut AnyObject;
+                        let win = webview.ns_window() as *mut AnyObject;
+                        let bounds: NSRect = msg_send![view, bounds];
+                        let in_window: NSRect = msg_send![view, convertRect: bounds, toView: std::ptr::null_mut::<AnyObject>()];
+                        let on_screen: NSRect = msg_send![win, convertRectToScreen: in_window];
+                        let screens: *mut AnyObject = msg_send![objc2::class!(NSScreen), screens];
+                        let primary: *mut AnyObject = msg_send![screens, firstObject];
+                        (!primary.is_null()).then(|| {
+                            let p: NSRect = msg_send![primary, frame];
+                            (
+                                on_screen.origin.x,
+                                p.size.height - (on_screen.origin.y + on_screen.size.height),
+                            )
+                        })
+                    };
+                    #[cfg(target_os = "linux")]
+                    let at = {
+                        use gtk::prelude::*;
+                        let view = webview.inner();
+                        let top = view.toplevel();
+                        top.as_ref()
+                            .and_then(|t| view.translate_coordinates(t, 0, 0))
+                            .zip(top.and_then(|t| t.window()))
+                            .map(|((x, y), w)| {
+                                let (_, ox, oy) = w.origin();
+                                ((ox + x) as f64, (oy + y) as f64)
+                            })
+                    };
+                    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+                    let at = {
+                        let _ = webview;
+                        None
+                    };
+                    let _ = tx.send(at);
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            rx.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the engine did not answer"))?
+                .ok_or_else(|| RpcError::failed("the web view's place could not be read"))
+        }
+    }
+
+    fn num(v: &Value, key: &str) -> Result<f64, RpcError> {
+        v[key]
+            .as_f64()
+            .ok_or_else(|| RpcError::failed(format!("background.screen gave no {key}")))
+    }
+
+    /// Whether the window's background picture is where the desktop says, against an outside reading
+    /// of the window's place (`os_inner`), not Termpaper's own: the picture's top left on the desktop
+    /// (its place in the page times the window's units per CSS px, plus where the system has the page)
+    /// against where covering the desktop's box puts it (centred on it), within `tolerance` desktop
+    /// units (2 by default). `offBy` says by how much; `termpaperOffBy` how far Termpaper's own reading of
+    /// the window's place is from the system's.
+    fn background_truth(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
+        let window = window_of(app, &params)?;
+        let page = ask_page(app, "background.screen", params.clone())?;
+        let (ox, oy) = os_inner(&window)?;
+        let g = &page["geometry"];
+        if g.is_null() {
+            return Ok(
+                json!({ "mode": page["mode"], "matches": false, "why": "not in screen space" }),
+            );
+        }
+        let pic = &page["pictureExact"];
+        let d = &g["desktop"];
+        let k = num(g, "unitsPerCss")?;
+        let tolerance = params["tolerance"].as_f64().unwrap_or(2.0);
+        let (dx, dy, dw, dh) = (
+            num(d, "x")?,
+            num(d, "y")?,
+            num(d, "width")?,
+            num(d, "height")?,
+        );
+        let (pl, pt, pw, ph) = (
+            num(pic, "left")?,
+            num(pic, "top")?,
+            num(pic, "width")?,
+            num(pic, "height")?,
+        );
+        let want = (dx + (dw - pw * k) / 2.0, dy + (dh - ph * k) / 2.0);
+        let got = (pl * k + ox, pt * k + oy);
+        let off = (got.0 - want.0, got.1 - want.1);
+        let round = |v: f64| (v * 10.0).round() / 10.0;
+        Ok(json!({
+            "matches": off.0.abs() <= tolerance && off.1.abs() <= tolerance,
+            "mode": page["mode"],
+            "offBy": { "dx": round(off.0), "dy": round(off.1) },
+            "system": { "x": ox, "y": oy },
+            "termpaperOffBy": { "dx": round(num(g, "x")? - ox), "dy": round(num(g, "y")? - oy) },
+            "unitsPerCss": k,
+        }))
+    }
+
+    /// Whether windows `a` and `b` show one picture where they overlap: points on the desktop over both
+    /// windows' panes (clear of each pane's top, where its bar and prompt are), read from each window's
+    /// own snapshot at the place the system has each window (`os_inner`). A point matches when the
+    /// other window has its colour within 40 a channel at it or a device pixel beside it; `matched`
+    /// when every point does.
+    fn background_match(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
+        struct Side {
+            os: (f64, f64),
+            k: f64,
+            view: (f64, f64),
+            area: (f64, f64, f64, f64),
+            png: (u32, u32, Vec<u8>),
+        }
+        let side = |label: &str| -> Result<Side, RpcError> {
+            let p = json!({ "window": label });
+            let window = window_of(app, &p)?;
+            let page = ask_page(app, "background.screen", p.clone())?;
+            if page["geometry"].is_null() {
+                return Err(RpcError::failed(format!(
+                    "window {label} is not in screen space"
+                )));
+            }
+            let os = os_inner(&window)?;
+            let k = num(&page["geometry"], "unitsPerCss")?;
+            let view = (num(&page["view"], "width")?, num(&page["view"], "height")?);
+            let a = &page["area"];
+            let area = (
+                num(a, "left")?,
+                num(a, "top")?,
+                num(a, "width")?,
+                num(a, "height")?,
+            );
+            let turn = app
+                .state::<crate::capture::Windows>()
+                .of(window.label())
+                .capture
+                .clone();
+            let png = shoot(window.clone(), turn)?;
+            let png = decode_rgba(&png).ok_or("the snapshot could not be read")?;
+            Ok(Side {
+                os,
+                k,
+                view,
+                area,
+                png,
+            })
+        };
+        let a = side(params["a"].as_str().unwrap_or("main"))?;
+        let b = side(params["b"].as_str().ok_or("no window b")?)?;
+        // Each pane area on the desktop, clear of its top (bar and prompt).
+        const CLEAR_TOP: f64 = 60.0;
+        let on_desktop = |s: &Side| {
+            (
+                s.os.0 + s.area.0 * s.k,
+                s.os.1 + (s.area.1 + CLEAR_TOP) * s.k,
+                s.os.0 + (s.area.0 + s.area.2) * s.k,
+                s.os.1 + (s.area.1 + s.area.3) * s.k,
+            )
+        };
+        let (ra, rb) = (on_desktop(&a), on_desktop(&b));
+        let both = (
+            ra.0.max(rb.0),
+            ra.1.max(rb.1),
+            ra.2.min(rb.2),
+            ra.3.min(rb.3),
+        );
+        if both.2 - both.0 < 8.0 || both.3 - both.1 < 8.0 {
+            return Err(RpcError::failed("the windows' panes do not overlap"));
+        }
+        let pixel = |s: &Side, x: f64, y: f64| -> (i64, i64) {
+            let cx = (x - s.os.0) / s.k;
+            let cy = (y - s.os.1) / s.k;
+            (
+                (cx / s.view.0 * s.png.0 as f64) as i64,
+                (cy / s.view.1 * s.png.1 as f64) as i64,
+            )
+        };
+        let colour = |s: &Side, (px, py): (i64, i64)| -> Option<[u8; 3]> {
+            let (w, h, rgba) = (&s.png.0, &s.png.1, &s.png.2);
+            if px < 0 || py < 0 || px >= *w as i64 || py >= *h as i64 {
+                return None;
+            }
+            let at = (py as usize * *w as usize + px as usize) * 4;
+            Some([rgba[at], rgba[at + 1], rgba[at + 2]])
+        };
+        let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+        let mut seen = Vec::new();
+        let mut matched = true;
+        for fy in [0.25, 0.5, 0.75] {
+            for fx in [0.2, 0.4, 0.6, 0.8] {
+                let (x, y) = (
+                    both.0 + (both.2 - both.0) * fx,
+                    both.1 + (both.3 - both.1) * fy,
+                );
+                let Some(ca) = colour(&a, pixel(&a, x, y)) else {
+                    continue;
+                };
+                let (bx, by) = pixel(&b, x, y);
+                let mut best: Option<([u8; 3], i32)> = None;
+                for (ddx, ddy) in [
+                    (0, 0),
+                    (-1, 0),
+                    (1, 0),
+                    (0, -1),
+                    (0, 1),
+                    (-1, -1),
+                    (1, 1),
+                    (-1, 1),
+                    (1, -1),
+                ] {
+                    if let Some(cb) = colour(&b, (bx + ddx, by + ddy)) {
+                        let diff = (0..3)
+                            .map(|i| (ca[i] as i32 - cb[i] as i32).abs())
+                            .max()
+                            .unwrap_or(0);
+                        if best.is_none_or(|(_, d)| diff < d) {
+                            best = Some((cb, diff));
+                        }
+                    }
+                }
+                let Some((cb, diff)) = best else { continue };
+                let close = diff <= 40;
+                matched &= close;
+                seen.push(json!({ "x": x.round(), "y": y.round(), "a": hex(ca), "b": hex(cb), "diff": diff, "close": close }));
+            }
+        }
+        Ok(json!({
+            "matched": matched && seen.len() >= 6,
+            "points": seen.len(),
+            "seen": seen,
+            "overlap": { "left": both.0.round(), "top": both.1.round(), "right": both.2.round(), "bottom": both.3.round() },
+        }))
     }
 
     /// The snapshot `png` read at the points `asked` names: whether each is the page's colour, what each is,

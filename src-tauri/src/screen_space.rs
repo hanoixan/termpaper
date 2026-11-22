@@ -34,6 +34,10 @@ use std::sync::Mutex;
 /// its `Geometry`.
 pub const GEOMETRY_EVENT: &str = "termpaper://screen-geometry";
 
+/// Told to a window whose place could not be watched after all (kwin.rs `watch`): why, for Settings.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const FAILED_EVENT: &str = "termpaper://screen-space-failed";
+
 /// A rectangle in the desktop's units.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Rect {
@@ -283,6 +287,45 @@ fn send(window: &tauri::WebviewWindow, g: Geometry) {
     );
 }
 
+/// `window`'s place could not be watched after all: `why`, for Settings (src/screen-space.ts).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn failed(window: &tauri::WebviewWindow, why: &str) {
+    use tauri::Emitter;
+    let _ = window.emit_to(
+        tauri::EventTarget::webview_window(window.label()),
+        FAILED_EVENT,
+        why,
+    );
+}
+
+/// What a drag's follower does after a tick (`mac`): goes on while the button is down (`down`: the
+/// main thread's answer, None when it did not answer in time) and the drag is younger than `at_most`.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum Follow {
+    On,
+    /// The button is up: the drag is over.
+    Dropped,
+    /// The main thread did not answer: it is held (logged, so a jump at the drop shows why).
+    Blocked,
+    /// Longer than any drag: given up.
+    TooLong,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn follow_on(
+    down: Option<bool>,
+    elapsed: std::time::Duration,
+    at_most: std::time::Duration,
+) -> Follow {
+    match down {
+        None => Follow::Blocked,
+        Some(false) => Follow::Dropped,
+        Some(true) if elapsed > at_most => Follow::TooLong,
+        Some(true) => Follow::On,
+    }
+}
+
 /// Window `label` is gone: it watches no more.
 pub fn forget(label: &str) {
     if let Some(w) = crate::session::lock(&WATCHING).as_mut() {
@@ -456,15 +499,17 @@ mod mac {
             stop(&label);
             return;
         };
+        // The monitors do not change in a drag: taken once, so a tick is one window server read.
+        let monitors = std::sync::Arc::new(super::monitors(&window));
         std::thread::spawn(move || {
             let started = Instant::now();
             loop {
                 std::thread::sleep(EVERY);
                 let (tx, rx) = std::sync::mpsc::channel();
                 let on_main = window.clone();
+                let monitors = monitors.clone();
                 let asked = window.run_on_main_thread(move || {
                     if let Some(at) = server_origin(number) {
-                        let monitors = super::monitors(&on_main);
                         let place = (at.0 + offset.0, at.1 + offset.1);
                         if let Some(g) =
                             super::geometry(super::Space::Logical, &monitors, place, 1.0)
@@ -474,11 +519,19 @@ mod mac {
                     }
                     let _ = tx.send(button_down());
                 });
-                let down =
-                    asked.is_ok() && rx.recv_timeout(Duration::from_secs(1)).unwrap_or(false);
-                if !down || started.elapsed() > AT_MOST {
-                    break;
+                let down = asked
+                    .ok()
+                    .and_then(|_| rx.recv_timeout(Duration::from_secs(1)).ok());
+                match super::follow_on(down, started.elapsed(), AT_MOST) {
+                    super::Follow::On => continue,
+                    super::Follow::Dropped => {}
+                    why => crate::applog::warn(&format!(
+                        "screen space: window {}'s drag no longer followed ({why:?} after {:.1} s): its background catches up at the drop",
+                        window.label(),
+                        started.elapsed().as_secs_f64()
+                    )),
                 }
+                break;
             }
             let last = window.clone();
             let _ = window.run_on_main_thread(move || {
@@ -517,6 +570,29 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn a_drag_is_followed_while_the_button_is_down_and_no_longer() {
+        use std::time::Duration;
+        let most = Duration::from_secs(120);
+        assert_eq!(
+            follow_on(Some(true), Duration::from_secs(3), most),
+            Follow::On
+        );
+        assert_eq!(
+            follow_on(Some(false), Duration::from_millis(16), most),
+            Follow::Dropped
+        );
+        // The main thread held: not followed blind.
+        assert_eq!(
+            follow_on(None, Duration::from_secs(1), most),
+            Follow::Blocked
+        );
+        assert_eq!(
+            follow_on(Some(true), Duration::from_secs(121), most),
+            Follow::TooLong
+        );
     }
 
     #[test]
