@@ -14,11 +14,16 @@
  * Placement is here (`desktopInWindow`, `cover`, `pagePlacement`); the image's layers (settings.ts) and
  * the webpage's frame (background-page.ts) follow `screenGeometry`, and each change (`onScreenGeometry`).
  *
- * A moving window: the system shows it at its new place at once, with the page's last frame, while the
+ * A dragged window: the system shows it at its new place at once, with the page's last frame, while the
  * page hears of the move and draws its picture there a frame or more later; so the picture would trail the
- * window by that (the owner saw a frame of lag in a drag). While the window moves (places heard less than
- * MOVING_MS apart), the picture is drawn where the window will be when the page's frame shows: its place
- * carried on at its speed for LEAD_MS (`predict`); once it stops, at its place exactly (SETTLE_MS on).
+ * window by that (the owner saw a frame of lag in a drag). During a drag alone (the platform says when one
+ * starts and ends: `DRAG_EVENT`), the picture is drawn where the window will be when the frame being drawn
+ * shows (`predictAt`): its speed over its last SPEED_MS of places, carried on from its last place to the
+ * frame's showing (now plus this window's measured frame interval), no further than MAX_AHEAD_CSS; and
+ * only while its last steps agree in direction and size, so a snap, a maximise or a restore's jump, never a
+ * drag's step, is never carried on. A window that has stopped (no place for STALE_MS, a pause with the
+ * button held) is drawn exactly where it is, and so is one whose drag has ended. The picture is placed once
+ * per frame, with the latest place (`frame`), whatever the rate places come at.
  */
 import { invoke } from './invoke';
 import { log } from './log';
@@ -41,32 +46,67 @@ const FAILED_EVENT = 'termpaper://screen-space-failed';
 const PAGE_MAX_SIDE = 8192;
 const PAGE_MAX_AREA = 4096 * 4096;
 
-/** Places heard closer than this are a moving window's (a drag's steps). */
-const MOVING_MS = 100;
+/** Told when the window's drag starts and ends (screen_space.rs DRAG_EVENT): `{ moving }`. */
+const DRAG_EVENT = 'termpaper://screen-drag';
+/** A drag's speed is taken over its places of the last this many ms. */
+const SPEED_MS = 40;
+/** A picture is never carried further ahead than this, in CSS px. */
+const MAX_AHEAD_CSS = 64;
+/** Nor further in time than this past the window's last place. */
+const MAX_LEAD_MS = 50;
+/** A window with no new place for this long has stopped (a pause in a drag): drawn where it is. */
+const STALE_MS = 34;
 /**
- * How far ahead a moving window's place is carried: about how late the page's frame shows after the move
- * (src/dev-harness/background.ts `background.trace` measures it).
+ * How many frame intervals after it is drawn a frame shows, against the window's move: measured on Windows
+ * and the Mac (dev_harness.rs `background.drag`), a picture drawn this far ahead neither trails nor leads.
  */
-const LEAD_MS = 16;
-/** How long after the last place heard the picture goes to it exactly. */
-const SETTLE_MS = 80;
+const SHOW_FRAMES = 0.5;
+/** A step is the drag's own while it is no more than this many CSS px. */
+const MAX_STEP_CSS = 100;
+
+const sameSpace = (a: ScreenGeometry, b: ScreenGeometry) => a.unitsPerCss === b.unitsPerCss && a.desktop.x === b.desktop.x
+  && a.desktop.y === b.desktop.y && a.desktop.width === b.desktop.width && a.desktop.height === b.desktop.height;
 
 /**
- * Where a window moving from `prev` to `g` will be `lead` ms after `g`: carried on at its speed, by no more
- * than its last step (a drag that stops is not overshot by more than that). `g` itself where they are not a
- * move's two places (another desktop or scale, no times, too far apart in time).
+ * Where a dragged window, last at `places[places.length - 1]`, will be at `showAt` (ms since 1970, the
+ * time the frame being drawn shows), as seen at `now`: its speed over the places of its last SPEED_MS,
+ * carried on from its last place, at most MAX_LEAD_MS and MAX_AHEAD_CSS ahead. Its last place itself
+ * (exactly) where it is not a steady drag's: fewer than three places in the span or no times; a step that
+ * turns back, more than doubles the one before, or is over MAX_STEP_CSS (a snap, a maximise, a restore's
+ * jump); or no place for STALE_MS (it has stopped).
  * @internal Exported for its tests.
  */
-export function predict(prev: ScreenGeometry | null, g: ScreenGeometry, lead = LEAD_MS): ScreenGeometry {
-  if (!prev || !prev.at || !g.at || prev.unitsPerCss !== g.unitsPerCss || prev.desktop.x !== g.desktop.x
-    || prev.desktop.y !== g.desktop.y || prev.desktop.width !== g.desktop.width || prev.desktop.height !== g.desktop.height) return g;
-  const dt = g.at - prev.at;
-  if (!(dt > 0 && dt < MOVING_MS)) return g;
-  const ahead = (step: number) => {
-    const by = (step / dt) * lead;
-    return Math.abs(by) > Math.abs(step) ? step : by;
-  };
-  return { ...g, x: g.x + ahead(g.x - prev.x), y: g.y + ahead(g.y - prev.y) };
+export function predictAt(places: ScreenGeometry[], now: number, showAt: number): ScreenGeometry | null {
+  const last = places[places.length - 1];
+  if (!last) return null;
+  if (!last.at || now - last.at > STALE_MS) return last;
+  const recent = places.filter((p) => p.at && last.at! - p.at <= SPEED_MS && sameSpace(p, last));
+  if (recent.length < 3) return last;
+  const k = positive(last.unitsPerCss);
+  for (let i = 2; i < recent.length; i++) {
+    const [a, b, c] = [recent[i - 2]!, recent[i - 1]!, recent[i]!];
+    for (const axis of ['x', 'y'] as const) {
+      const before = b[axis] - a[axis];
+      const step = c[axis] - b[axis];
+      if (Math.abs(step) / k > MAX_STEP_CSS || Math.abs(before) / k > MAX_STEP_CSS) return last;
+      if (before !== 0 && step !== 0 && Math.sign(before) !== Math.sign(step)) return last;
+      const big = Math.max(Math.abs(before), Math.abs(step));
+      const small = Math.min(Math.abs(before), Math.abs(step));
+      if (big > 2 * Math.max(small, k) ) return last;
+    }
+  }
+  const first = recent[0]!;
+  const span = last.at - first.at!;
+  if (!(span >= 6)) return last;
+  const lead = Math.min(Math.max(showAt - last.at, 0), MAX_LEAD_MS);
+  let dx = ((last.x - first.x) / span) * lead;
+  let dy = ((last.y - first.y) / span) * lead;
+  const length = Math.hypot(dx, dy) / k;
+  if (length > MAX_AHEAD_CSS) {
+    dx *= MAX_AHEAD_CSS / length;
+    dy *= MAX_AHEAD_CSS / length;
+  }
+  return { ...last, x: last.x + dx, y: last.y + dy };
 }
 
 /** How often the geometry is asked while the window watches and shows, for a change of monitors. */
@@ -207,11 +247,18 @@ let started = false;
 let watching = false;
 /** The window's place as last heard, exactly. */
 let geometry: ScreenGeometry | null = null;
-/** What the picture follows: `geometry`, or while the window moves, where it will be (`predict`). */
+/** What the picture follows: `geometry`, or during a drag where the window will be (`predictAt`). */
 let shown: ScreenGeometry | null = null;
-/** Whether a moving window's place is predicted (the dev harness turns it off to measure without). */
+/** Whether a dragged window's place is predicted (the dev harness turns it off to measure without). */
 let predicting = true;
-let settle: ReturnType<typeof setTimeout> | null = null;
+/** The window is being dragged (DRAG_EVENT), and its places of the last moments. */
+let dragging = false;
+let places: ScreenGeometry[] = [];
+/** This window's frame interval, as measured (ms). */
+let frameMs = 1000 / 60;
+let lastFrameAt = 0;
+/** The frame the picture is placed in, asked for (`frame`). */
+let frameAsked: number | null = null;
 let poll: ReturnType<typeof setInterval> | null = null;
 let unlisten: (() => void)[] = [];
 const listeners = new Set<() => void>();
@@ -270,25 +317,55 @@ function changed(): void {
   }
 }
 
-/** A geometry heard or asked: the background follows it, if it is new. */
+const raf = (cb: () => void): number => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(cb) : setTimeout(cb, 16) as unknown as number);
+
+/** The picture placed in the next frame (once, whatever the rate places come at). */
+function askFrame(): void {
+  if (frameAsked === null) frameAsked = raf(frame);
+}
+
+/**
+ * A frame: the picture placed with the latest place, or during a drag where the window will be when this
+ * frame shows; asked again while the drag's prediction is under way, so a pause settles to exact.
+ */
+function frame(): void {
+  frameAsked = null;
+  const now = Date.now();
+  // The frame interval, smoothed, from frames shown back to back (a pause or a clock step is not one).
+  const since = now - lastFrameAt;
+  if (lastFrameAt && since >= 4 && since < 100) frameMs = frameMs * 0.8 + since * 0.2;
+  lastFrameAt = now;
+  const g = geometry;
+  // This frame shows about half a frame after the window's move does (they land in the same composition
+  // or the next): the window's place carried on to then (measured: src/dev-harness/background.ts,
+  // dev_harness.rs `background.drag`, against what reached the screen).
+  const next = g && dragging && predicting ? predictAt(places, now, now + frameMs * SHOW_FRAMES) ?? g : g;
+  const moved = !same(next, shown);
+  shown = next;
+  if (moved && screenGeometry()) changed();
+  if (shown !== geometry) askFrame();
+}
+
+/** A geometry heard or asked: the background follows it in the next frame, if it is new. */
 function take(g: unknown): void {
   // None: minimised, or not to be had; what was shown stays.
   if (!isGeometry(g) || same(g, geometry)) return;
-  const prev = geometry;
   geometry = g;
-  shown = predicting ? predict(prev, g) : g;
-  // Once the window stops, its picture goes where it is exactly.
-  if (settle !== null) clearTimeout(settle);
-  settle = shown === g ? null : setTimeout(() => {
-    settle = null;
-    if (shown !== geometry) {
-      shown = geometry;
-      if (screenGeometry()) changed();
-    }
-  }, SETTLE_MS);
+  if (dragging) {
+    places.push(g);
+    const latest = g.at ?? 0;
+    places = places.filter((p) => !p.at || latest - p.at <= 200);
+  }
   // Heard: watched after all.
   setFailure(null);
-  if (screenGeometry()) changed();
+  askFrame();
+}
+
+/** The window's drag started (`moving`) or ended: predicted while it lasts, exact at once at its end. */
+function drag(moving: boolean): void {
+  dragging = moving;
+  places = moving && geometry ? [geometry] : [];
+  askFrame();
 }
 
 function ask(): void {
@@ -310,6 +387,8 @@ function follow(): void {
     const webview = getCurrentWebviewWindow();
     webview.listen<unknown>(GEOMETRY_EVENT, (e) => take(e.payload)).then(keep)
       .catch((e) => log.warn('background', 'Could not hear the screen geometry:', e));
+    webview.listen<unknown>(DRAG_EVENT, (e) => drag((e.payload as { moving?: unknown } | null)?.moving === true)).then(keep)
+      .catch((e) => log.warn('background', 'Could not hear the window\'s drags:', e));
     webview.listen<unknown>(FAILED_EVENT, (e) => setFailure(typeof e.payload === 'string' ? e.payload : 'The window\'s place could not be watched.')).then(keep)
       .catch((e) => log.warn('background', 'Could not hear the screen space\'s failure:', e));
     poll = setInterval(ask, POLL_MS);
@@ -322,6 +401,8 @@ function follow(): void {
     // What it was is stale once the window may have moved: screen space shown again waits for a new one.
     geometry = null;
     shown = null;
+    dragging = false;
+    places = [];
     setFailure(null);
   }
 }
@@ -363,12 +444,30 @@ export const screenSpaceForTests = {
     geometry = null;
     shown = null;
     predicting = true;
+    dragging = false;
+    places = [];
+    frameMs = 1000 / 60;
+    lastFrameAt = 0;
     unlisten = [];
     failure = null;
     if (poll !== null) clearInterval(poll);
     poll = null;
   },
-  take,
+  /** A geometry taken as if heard, and the frame it is placed in run at once. */
+  take(g: unknown): void {
+    take(g);
+    this.frame();
+  },
+  /** The frame asked for, run now. */
+  frame(): void {
+    if (frameAsked !== null) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frameAsked);
+      clearTimeout(frameAsked);
+      frameAsked = null;
+    }
+    frame();
+  },
+  drag,
   setWanted(on: boolean): void {
     wanted = on;
   },

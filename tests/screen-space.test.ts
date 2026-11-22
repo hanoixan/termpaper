@@ -14,7 +14,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 }));
 
 import {
-  cover, desktopInWindow, GEOMETRY_EVENT, heardGeometry, imagePlacement, onScreenGeometry, onScreenSpaceFailure, pagePlacement, predict, screenGeometry,
+  cover, desktopInWindow, GEOMETRY_EVENT, heardGeometry, imagePlacement, onScreenGeometry, onScreenSpaceFailure, pagePlacement, predictAt, screenGeometry,
   setScreenSpacePrediction,
   screenSpaceForTests, setScreenSpaceWanted, startScreenSpace, type ScreenGeometry,
 } from '../src/screen-space';
@@ -170,46 +170,74 @@ describe('the image in screen space', () => {
   });
 });
 
-describe('a moving window', () => {
+describe('a dragged window', () => {
   const desktop = { x: 0, y: 0, width: 3840, height: 2160 };
-  const at = (x: number, y: number, t: number, k = 1) => ({ ...geometry(desktop, x, y, k, 1), at: t });
+  const at = (x: number, t: number, k = 1) => ({ ...geometry(desktop, x, 50, k, 1), at: t });
+  /** A steady drag: `step` px every `every` ms, `n` places, the last at `end`. */
+  const drag = (n: number, step: number, every: number, end: number) =>
+    Array.from({ length: n }, (_, i) => at(100 + step * i, end - every * (n - 1 - i)));
 
-  it('is drawn where it will be a frame on, at its speed', () => {
-    // 8 px each 16 ms to the right, 2 px down: 16 ms on, another step.
-    expect(predict(at(100, 50, 1000), at(108, 52, 1016))).toMatchObject({ x: 116, y: 54 });
-    // Slower, 4 px in 16 ms: 4 px on.
-    expect(predict(at(100, 50, 1000), at(104, 50, 1016)).x).toBe(108);
+  it('is drawn where it will be when the frame shows, at its speed over its last places', () => {
+    // 8 px each 16 ms: 0.5 px/ms; the frame shows 16 ms after the last place: 8 px on.
+    expect(predictAt(drag(3, 8, 16, 1000), 1000, 1016)!.x).toBe(116 + 8);
+    // At 120 Hz (8 ms frames) and places every 4 ms (a move loop's): 0.5 px/ms, 8 ms: 4 px on; not held
+    // to the last 2 px step.
+    expect(predictAt(drag(6, 2, 4, 1000), 1000, 1008)!.x).toBeCloseTo(110 + 4);
+    // A later frame, same speed: further on, by the time to its showing.
+    expect(predictAt(drag(3, 8, 16, 1000), 1010, 1026)!.x).toBe(116 + 13);
   });
 
-  it('is never carried past its last step, and not at all when it is not moving', () => {
-    // Two places 4 ms apart, 8 px: a lead of 16 ms would be 32 px; held to the step.
-    expect(predict(at(100, 50, 1000), at(108, 50, 1004)).x).toBe(116);
-    // Seen 200 ms apart: a move of its own, not a drag's step.
-    const g = at(300, 50, 1200);
-    expect(predict(at(100, 50, 1000), g)).toBe(g);
-    // No times, another scale, or nothing before: as it is.
-    const plain = geometry(desktop, 108, 50);
-    expect(predict(geometry(desktop, 100, 50), plain)).toBe(plain);
-    expect(predict(at(100, 50, 1000, 1.5), at(108, 50, 1016))).toMatchObject({ x: 108 });
-    expect(predict(null, g)).toBe(g);
+  it('is never carried far: at most 64 CSS px, 50 ms', () => {
+    // 3 px/ms for 50 ms would be 150 px: held to 64.
+    expect(predictAt(drag(4, 48, 16, 1000), 1000, 1100)!.x).toBe(100 + 48 * 3 + 64);
   });
 
-  it('is followed predicted while it moves, then exactly once it stops', async () => {
-    vi.useFakeTimers();
+  it('is never carried on after a jump, a turn, a stop, or with too few places', () => {
+    // A snap after a drag step: 300 px within the drag's 40 ms.
+    const snapped = [...drag(3, 8, 16, 1000), at(416, 1016)];
+    expect(predictAt(snapped, 1016, 1032)).toBe(snapped[3]);
+    // A step that more than doubles the one before.
+    const surge = [at(100, 968), at(108, 984), at(130, 1000)];
+    expect(predictAt(surge, 1000, 1016)).toBe(surge[2]);
+    // A turn back.
+    const turned = [at(100, 968), at(108, 984), at(100, 1000)];
+    expect(predictAt(turned, 1000, 1016)).toBe(turned[2]);
+    // Stopped: no place for 34 ms (a pause with the button held).
+    const steady = drag(3, 8, 16, 1000);
+    expect(predictAt(steady, 1040, 1056)).toBe(steady[2]);
+    // Two places only, another scale, no times.
+    expect(predictAt(drag(2, 8, 16, 1000), 1000, 1016)!.x).toBe(108);
+    const scaled = [at(100, 968, 1.5), at(108, 984), at(116, 1000)];
+    expect(predictAt(scaled, 1000, 1016)!.x).toBe(116);
+    const timeless = [geometry(desktop, 100, 50), geometry(desktop, 108, 50), geometry(desktop, 116, 50)];
+    expect(predictAt(timeless, 1000, 1016)).toBe(timeless[2]);
+    expect(predictAt([], 1000, 1016)).toBeNull();
+  });
+
+  it('is predicted during a drag alone, placed once a frame, and exact at the drag\'s end', () => {
+    vi.useFakeTimers({ now: 1000 });
     try {
       screenSpaceForTests.setWanted(true);
-      screenSpaceForTests.take(at(100, 50, 1000));
-      screenSpaceForTests.take(at(108, 50, 1016));
+      // Not dragged: a fast move is drawn where it is.
+      for (const g of drag(3, 8, 16, 1000)) screenSpaceForTests.take(g);
       expect(screenGeometry()!.x).toBe(116);
-      expect(heardGeometry()!.x).toBe(108);
-      vi.advanceTimersByTime(100);
-      expect(screenGeometry()!.x).toBe(108);
-      // Not predicted while the dev harness measures without.
+      // Dragged: ahead, placed in the frame.
+      vi.setSystemTime(1100);
+      screenSpaceForTests.drag(true);
+      for (const g of drag(3, 8, 16, 1100).map((g) => ({ ...g, x: g.x + 100 }))) screenSpaceForTests.take(g);
+      expect(heardGeometry()!.x).toBe(216);
+      expect(screenGeometry()!.x).toBeGreaterThan(216);
+      // Measured without prediction: exact.
       setScreenSpacePrediction(false);
-      screenSpaceForTests.take(at(116, 50, 1032 + 100));
-      screenSpaceForTests.take(at(124, 50, 1048 + 100));
-      expect(screenGeometry()!.x).toBe(124);
+      screenSpaceForTests.frame();
+      expect(screenGeometry()!.x).toBe(216);
       setScreenSpacePrediction(true);
+      screenSpaceForTests.frame();
+      expect(screenGeometry()!.x).toBeGreaterThan(216);
+      // The drag ends: exact at once.
+      screenSpaceForTests.drag(false);
+      screenSpaceForTests.frame();
+      expect(screenGeometry()!.x).toBe(216);
     } finally {
       vi.useRealTimers();
     }
@@ -265,11 +293,14 @@ describe('the window\'s watch', () => {
     await flush();
     const g = geometry({ x: 0, y: 0, width: 1920, height: 1080 }, 10, 20);
     heard.get(GEOMETRY_EVENT)!({ payload: g });
+    screenSpaceForTests.frame();
     expect(screenGeometry()).toEqual(g);
     const calls = seen.mock.calls.length;
     // The same again is no change; none (a minimised window's) keeps the last.
     heard.get(GEOMETRY_EVENT)!({ payload: { ...g } });
+    screenSpaceForTests.frame();
     heard.get(GEOMETRY_EVENT)!({ payload: null });
+    screenSpaceForTests.frame();
     expect(seen.mock.calls.length).toBe(calls);
     expect(screenGeometry()).toEqual(g);
     setScreenSpaceWanted(false);
@@ -283,6 +314,7 @@ describe('the window\'s watch', () => {
     setScreenSpaceWanted(true);
     await flush();
     heard.get(GEOMETRY_EVENT)!({ payload: geometry({ x: 0, y: 0, width: 1920, height: 1080 }, 10, 20) });
+    screenSpaceForTests.frame();
     expect(screenGeometry()).not.toBeNull();
     setScreenSpaceWanted(false);
     setScreenSpaceWanted(true);
@@ -300,6 +332,7 @@ describe('the window\'s watch', () => {
     heard.get('termpaper://screen-space-failed')!({ payload: 'KWin did not report this window\'s place.' });
     expect(said).toHaveBeenLastCalledWith('KWin did not report this window\'s place.');
     heard.get(GEOMETRY_EVENT)!({ payload: geometry({ x: 0, y: 0, width: 1920, height: 1080 }, 1, 2) });
+    screenSpaceForTests.frame();
     expect(said).toHaveBeenLastCalledWith(null);
     setScreenSpaceWanted(false);
   });

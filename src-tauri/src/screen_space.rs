@@ -31,8 +31,10 @@
 //! Windows, then a frame to show: the screen-space check's drag-lag step). That frame cannot be won back
 //! by hearing sooner: on Windows WM_WINDOWPOSCHANGING comes microseconds before WM_WINDOWPOSCHANGED in
 //! the same move, and the page's frame still shows a composition after the window's. So each geometry
-//! carries when it was seen (`at`), and the page draws a moving window's picture where the window will
-//! be when its frame shows (src/screen-space.ts `predict`).
+//! carries when it was seen (`at`), each platform says when a drag starts and ends (`DRAG_EVENT`), and
+//! during a drag alone the page draws the picture where the window will be when its frame shows
+//! (src/screen-space.ts `predictAt`): measured on Windows against what reached the screen
+//! (dev_harness.rs `background.drag`), a mean trail of about 7 px without at 8 px a step, under 3 with.
 
 use serde::Serialize;
 use std::collections::HashSet;
@@ -45,6 +47,25 @@ pub const GEOMETRY_EVENT: &str = "termpaper://screen-geometry";
 /// Told to a window whose place could not be watched after all (kwin.rs `watch`): why, for Settings.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const FAILED_EVENT: &str = "termpaper://screen-space-failed";
+
+/// Told to a watching window when a drag of it starts and ends (`drag`): `{ moving }`. The page predicts
+/// a dragged window's place while one lasts, and goes to its exact place at its end (src/screen-space.ts).
+/// Windows: WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE (`win`); macOS: the follower's start and the button's
+/// release (`mac`); KDE's Wayland: KWin's interactive move (kwin.rs `watch_script`).
+pub const DRAG_EVENT: &str = "termpaper://screen-drag";
+
+/// Tells `window` a drag of it started (`moving`) or ended, if it watches.
+pub fn drag(window: &tauri::WebviewWindow, moving: bool) {
+    use tauri::Emitter;
+    if !watching(window.label()) {
+        return;
+    }
+    let _ = window.emit_to(
+        tauri::EventTarget::webview_window(window.label()),
+        DRAG_EVENT,
+        serde_json::json!({ "moving": moving }),
+    );
+}
 
 /// A rectangle in the desktop's units.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -388,9 +409,243 @@ pub fn screen_space_watch(window: tauri::WebviewWindow, on: bool) {
     if on {
         mac::observe(&window);
     }
+    #[cfg(windows)]
+    if on {
+        win::observe(&window);
+    }
     if on {
         tell(&window);
     }
+}
+
+/// Windows: a drag's start and end, WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE, which the system's move loop
+/// sends; told to the page (`drag`) from a thread of its own, as nothing of Tauri's runs inside the window
+/// procedure.
+#[cfg(windows)]
+mod win {
+    use std::sync::Mutex;
+
+    type SubclassProc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
+    #[link(name = "comctl32")]
+    extern "system" {
+        fn SetWindowSubclass(hwnd: isize, proc_: SubclassProc, id: usize, data: usize) -> i32;
+        fn RemoveWindowSubclass(hwnd: isize, proc_: SubclassProc, id: usize) -> i32;
+        fn DefSubclassProc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+    }
+    const WM_NCDESTROY: u32 = 0x0082;
+    const WM_ENTERSIZEMOVE: u32 = 0x0231;
+    const WM_EXITSIZEMOVE: u32 = 0x0232;
+    /// The subclass's id (frame.rs has its own).
+    const ID: usize = 0x7470_7364;
+
+    /// The windows observed, by their handle.
+    static WINDOWS: Mutex<Vec<(isize, tauri::WebviewWindow)>> = Mutex::new(Vec::new());
+
+    pub fn observe(window: &tauri::WebviewWindow) {
+        let Ok(hwnd) = window.hwnd() else { return };
+        let hwnd = hwnd.0 as isize;
+        let mut all = crate::session::lock(&WINDOWS);
+        if all.iter().any(|(h, _)| *h == hwnd) {
+            return;
+        }
+        if unsafe { SetWindowSubclass(hwnd, subclass, ID, 0) } != 0 {
+            all.push((hwnd, window.clone()));
+        }
+    }
+
+    fn window_of(hwnd: isize) -> Option<tauri::WebviewWindow> {
+        crate::session::lock(&WINDOWS)
+            .iter()
+            .find(|(h, _)| *h == hwnd)
+            .map(|(_, w)| w.clone())
+    }
+
+    unsafe extern "system" fn subclass(
+        hwnd: isize,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+        _id: usize,
+        _data: usize,
+    ) -> isize {
+        match msg {
+            WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
+                if let Some(window) = window_of(hwnd) {
+                    let moving = msg == WM_ENTERSIZEMOVE;
+                    std::thread::spawn(move || {
+                        if !moving {
+                            // Its place now, exactly, then the drag's end.
+                            super::tell(&window);
+                        }
+                        super::drag(&window, moving);
+                    });
+                }
+            }
+            WM_NCDESTROY => {
+                RemoveWindowSubclass(hwnd, subclass, ID);
+                crate::session::lock(&WINDOWS).retain(|(h, _)| *h != hwnd);
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, msg, wparam, lparam)
+    }
+
+    /// For the dev harness: `super::white_columns`, by one copy of each row off the screen.
+    #[cfg(feature = "dev-harness")]
+    pub fn white_columns(x0: i32, x1: i32, rows: &[i32]) -> Vec<i32> {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetDC(hwnd: isize) -> isize;
+            fn ReleaseDC(hwnd: isize, dc: isize) -> i32;
+        }
+        #[link(name = "gdi32")]
+        extern "system" {
+            fn CreateCompatibleDC(dc: isize) -> isize;
+            fn CreateCompatibleBitmap(dc: isize, w: i32, h: i32) -> isize;
+            fn SelectObject(dc: isize, object: isize) -> isize;
+            fn DeleteDC(dc: isize) -> i32;
+            fn DeleteObject(object: isize) -> i32;
+            fn BitBlt(
+                dest: isize,
+                x: i32,
+                y: i32,
+                w: i32,
+                h: i32,
+                src: isize,
+                sx: i32,
+                sy: i32,
+                rop: u32,
+            ) -> i32;
+            fn GetDIBits(
+                dc: isize,
+                bitmap: isize,
+                start: u32,
+                lines: u32,
+                bits: *mut u8,
+                info: *mut BitmapInfo,
+                usage: u32,
+            ) -> i32;
+        }
+        #[repr(C)]
+        struct BitmapInfo {
+            size: u32,
+            width: i32,
+            height: i32,
+            planes: u16,
+            bit_count: u16,
+            compression: u32,
+            size_image: u32,
+            x_ppm: i32,
+            y_ppm: i32,
+            used: u32,
+            important: u32,
+            colors: [u32; 1],
+        }
+        const SRCCOPY: u32 = 0x00CC_0020;
+        let width = (x1 - x0).max(1);
+        let mut white = vec![true; width as usize];
+        let (Some(&top), Some(&bottom)) = (rows.iter().min(), rows.iter().max()) else {
+            return Vec::new();
+        };
+        let height = bottom - top + 1;
+        unsafe {
+            let screen = GetDC(0);
+            let dc = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, width, height);
+            // The rows' block in one copy: each copy off the screen is a read back from the compositor.
+            let old = SelectObject(dc, bitmap);
+            BitBlt(dc, 0, 0, width, height, screen, x0, top, SRCCOPY);
+            SelectObject(dc, old);
+            let mut bits = vec![0u8; (width * height * 4) as usize];
+            let mut info = BitmapInfo {
+                size: 40,
+                width,
+                height: -height,
+                planes: 1,
+                bit_count: 32,
+                compression: 0,
+                size_image: 0,
+                x_ppm: 0,
+                y_ppm: 0,
+                used: 0,
+                important: 0,
+                colors: [0],
+            };
+            GetDIBits(
+                dc,
+                bitmap,
+                0,
+                height as u32,
+                bits.as_mut_ptr(),
+                &mut info,
+                0,
+            );
+            for &y in rows {
+                let row =
+                    &bits[((y - top) * width * 4) as usize..((y - top + 1) * width * 4) as usize];
+                for (i, px) in row.chunks(4).enumerate() {
+                    if px[0] < 200 || px[1] < 200 || px[2] < 200 {
+                        white[i] = false;
+                    }
+                }
+            }
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            ReleaseDC(0, screen);
+        }
+        white
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| **w)
+            .map(|(i, _)| x0 + i as i32)
+            .collect()
+    }
+
+    /// For the dev harness: a drag's start or end as the system's move loop sends them (to this
+    /// window's procedure, from the caller's thread).
+    #[cfg(feature = "dev-harness")]
+    pub fn send_move_loop(window: &tauri::WebviewWindow, start: bool) {
+        #[link(name = "user32")]
+        extern "system" {
+            #[link_name = "SendMessageW"]
+            fn send(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+        }
+        if let Ok(hwnd) = window.hwnd() {
+            let msg = if start {
+                WM_ENTERSIZEMOVE
+            } else {
+                WM_EXITSIZEMOVE
+            };
+            unsafe { send(hwnd.0 as isize, msg, 0, 0) };
+        }
+    }
+}
+
+/// For the dev harness: what the screen shows along a few rows, read off the screen itself (what reached it,
+/// not what Termpaper meant to draw): the columns, in screen px, where every row of `rows` is near white,
+/// between `x0` and `x1` (Windows; None elsewhere). The screen-space image's grid lines are such columns,
+/// and stay put on the screen while a window over them moves, if its picture keeps up.
+#[cfg(feature = "dev-harness")]
+pub fn white_columns(x0: i32, x1: i32, rows: &[i32]) -> Option<Vec<i32>> {
+    #[cfg(windows)]
+    {
+        Some(win::white_columns(x0, x1, rows))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (x0, x1, rows);
+        None
+    }
+}
+
+/// For the dev harness: a drag's start (`start`) or end, as the platform tells it: Windows' move loop's
+/// messages to the window (`win`), elsewhere the page told directly (`drag`).
+#[cfg(feature = "dev-harness")]
+pub fn harness_drag(window: &tauri::WebviewWindow, start: bool) {
+    #[cfg(windows)]
+    win::send_move_loop(window, start);
+    #[cfg(not(windows))]
+    drag(window, start);
 }
 
 /// macOS: a drag followed from the window server (the module's doc).
@@ -525,6 +780,7 @@ mod mac {
         };
         // The monitors do not change in a drag: taken once, so a tick is one window server read.
         let monitors = std::sync::Arc::new(super::monitors(&window));
+        super::drag(&window, true);
         std::thread::spawn(move || {
             let started = Instant::now();
             loop {
@@ -560,6 +816,7 @@ mod mac {
             let last = window.clone();
             let _ = window.run_on_main_thread(move || {
                 super::tell(&last);
+                super::drag(&last, false);
                 stop(last.label());
             });
         });

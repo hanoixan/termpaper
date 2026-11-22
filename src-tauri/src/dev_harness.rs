@@ -1181,20 +1181,54 @@ mod live {
         }
     }
 
-    /// How far a window's screen space picture trails it while it moves (src/dev-harness/background.ts
-    /// `background.trace`): the page traces its frames (`predict`: a moving window's place predicted or
-    /// not), the window is moved by `dx`, `dy` logical px in `steps` steps `intervalMs` apart (never
-    /// activated; on KDE's Wayland not at all: the compositor moves windows), each step's place read as
-    /// screen space has it, with when; then the page reads its frames against them.
+    /// The shift, in screen px, that best lays the columns `seen` on `reference` (each within a px), and how
+    /// many it lays; None for fewer than three.
+    fn column_shift(reference: &[i32], seen: &[i32]) -> Option<(i32, usize)> {
+        let mut best: Option<(i32, usize)> = None;
+        for s in -160..=160 {
+            let n = seen
+                .iter()
+                .filter(|c| reference.iter().any(|r| (**c - s - r).abs() <= 1))
+                .count();
+            if best.is_none_or(|(_, m)| n > m) {
+                best = Some((s, n));
+            }
+        }
+        best.filter(|(_, n)| *n >= 3)
+    }
+
+    /// Now, in ms since 1970: the page's clock (`Date.now()`) too.
+    fn now_ms() -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+    }
+
+    /// How far a window's screen space picture trails (or runs ahead of) the window while it is dragged.
+    /// The page traces its frames (src/dev-harness/background.ts `background.trace`; `predict`: a dragged
+    /// window's place predicted or not). A drag starts as the platform says one does (Windows: the move
+    /// loop's WM_ENTERSIZEMOVE, sent to the window), the window is moved by `dx` logical px in `steps`
+    /// steps `intervalMs` apart (never activated), with one step of `jump` px instead at step `jumpAt`;
+    /// the drag ends, and with `snap` the window jumps by that many px at once after it (a snap at the
+    /// drop). Each step's place is the system's (`os_inner`), on one clock with the page's.
+    ///
+    /// What reached the screen (Windows): rows across the window's panes are read off the screen before
+    /// the drag, then over and over on a thread of their own all through it (a few ms apart, wherever the
+    /// window then is); in each, the screen-space image's white grid lines, which stay put on the screen
+    /// when the picture keeps up, are laid on those before (`column_shift`): how far the picture moved with
+    /// the window (CSS px, along the move; negative: it ran ahead). `trailPx`: the mean over the drag's
+    /// readings (a picture a frame late shows moved for part of each step: the mean is its time-averaged
+    /// trail), `aheadPx` the furthest ahead of any; `jumpAheadPx` and `snapAheadPx` the furthest ahead in
+    /// the 100 ms after the jump and the snap.
     fn background_drag(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
         let window = window_of(app, &params)?;
         let steps = params["steps"].as_u64().unwrap_or(30).clamp(2, 200);
         let interval =
             Duration::from_millis(params["intervalMs"].as_u64().unwrap_or(16).clamp(4, 200));
-        let (dx, dy) = (
-            params["dx"].as_f64().unwrap_or(10.0),
-            params["dy"].as_f64().unwrap_or(0.0),
-        );
+        let dx = params["dx"].as_f64().unwrap_or(8.0);
+        let jump_at = params["jumpAt"].as_u64();
+        let jump = params["jump"].as_f64().unwrap_or(400.0);
+        let snap = params["snap"].as_f64();
         let label = window.label().to_string();
         ask_page(
             app,
@@ -1207,32 +1241,118 @@ mod live {
             .outer_position()
             .map_err(|e| RpcError::failed(e.to_string()))?
             .to_logical::<f64>(scale);
+        let size = window
+            .inner_size()
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        let (w, h) = (f64::from(size.width), f64::from(size.height));
+        // The rows read off the screen: across the panes' lower part (no text there), in screen px.
+        let read_screen = move |inner: (f64, f64)| -> Option<Vec<i32>> {
+            let y = (inner.1 + h * 0.7) as i32;
+            crate::screen_space::white_columns(
+                (inner.0 + w * 0.08) as i32,
+                (inner.0 + w * 0.92) as i32,
+                &[y, y + 6, y + 12],
+            )
+        };
+        let reference = read_screen(os_inner(&window)?);
+        let sign = if dx < 0.0 { -1.0 } else { 1.0 };
+        // The readings, on a thread of their own: (when, how far the picture moved with the window).
+        let reading = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let reader = {
+            let (reading, window, reference) = (reading.clone(), window.clone(), reference.clone());
+            std::thread::spawn(move || {
+                let mut seen: Vec<(f64, f64)> = Vec::new();
+                let Some(reference) = reference else {
+                    return seen;
+                };
+                while reading.load(Ordering::SeqCst) {
+                    if let Ok(inner) = os_inner(&window) {
+                        if let Some((s, _)) =
+                            read_screen(inner).and_then(|c| column_shift(&reference, &c))
+                        {
+                            seen.push((now_ms(), f64::from(s) * sign / scale));
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                seen
+            })
+        };
+        crate::screen_space::harness_drag(&window, true);
+        std::thread::sleep(Duration::from_millis(30));
         let mut timeline = Vec::new();
+        let drag_began = now_ms();
+        let mut jumped_at = None;
         let began = Instant::now();
+        let mut x = start.x;
         for i in 1..=steps {
             let at = began + interval * i as u32;
             if let Some(wait) = at.checked_duration_since(Instant::now()) {
                 std::thread::sleep(wait);
             }
+            let is_jump = jump_at == Some(i);
+            x += if is_jump { jump * sign } else { dx };
             window
-                .set_position(tauri::LogicalPosition::new(
-                    start.x + dx * i as f64,
-                    start.y + dy * i as f64,
-                ))
+                .set_position(tauri::LogicalPosition::new(x, start.y))
                 .map_err(|e| RpcError::failed(e.to_string()))?;
-            if let Some(g) = crate::screen_space::window_geometry(&window) {
-                let t = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
-                timeline.push(json!({ "t": t, "x": g.x, "y": g.y }));
+            if is_jump {
+                jumped_at = Some(now_ms());
             }
+            let inner = os_inner(&window)?;
+            timeline.push(json!({ "t": now_ms(), "x": inner.0, "y": inner.1 }));
         }
-        std::thread::sleep(Duration::from_millis(300));
-        ask_page(
+        std::thread::sleep(interval);
+        let drag_ended = now_ms();
+        crate::screen_space::harness_drag(&window, false);
+        // A snap at the drop: one large move at once, the drag over.
+        let mut snapped_at = None;
+        if let Some(by) = snap {
+            std::thread::sleep(Duration::from_millis(10));
+            x += by * sign;
+            window
+                .set_position(tauri::LogicalPosition::new(x, start.y))
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            snapped_at = Some(now_ms());
+            let inner = os_inner(&window)?;
+            timeline.push(json!({ "t": now_ms(), "x": inner.0, "y": inner.1 }));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        reading.store(false, Ordering::SeqCst);
+        let seen = reader.join().unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(150));
+        let model = ask_page(
             app,
             "background.trace",
             json!({ "window": label, "action": "stop", "timeline": timeline }),
-        )
+        )?;
+        let round = |v: f64| (v * 10.0).round() / 10.0;
+        // The drag's steps: from its start to its end, less the 100 ms after a jump.
+        let in_drag: Vec<f64> = seen
+            .iter()
+            .filter(|(t, _)| *t >= drag_began && *t <= drag_ended)
+            .filter(|(t, _)| jumped_at.is_none_or(|j| *t < j || *t > j + 100.0))
+            .map(|(_, s)| *s)
+            .collect();
+        let after = |from: Option<f64>| -> Option<f64> {
+            let from = from?;
+            seen.iter()
+                .filter(|(t, _)| *t >= from && *t <= from + 100.0)
+                .map(|(_, s)| *s)
+                .reduce(f64::min)
+                .map(round)
+        };
+        Ok(json!({
+            "model": model,
+            "screen": reference.as_ref().map(|r| json!({
+                "lines": r.len(),
+                "readings": in_drag.len(),
+                "trailPx": (!in_drag.is_empty()).then(|| round(in_drag.iter().sum::<f64>() / in_drag.len() as f64)),
+                "aheadPx": in_drag.iter().copied().reduce(f64::min).map(round),
+                "behindPx": in_drag.iter().copied().reduce(f64::max).map(round),
+                "jumpAheadPx": after(jumped_at),
+                "snapAheadPx": after(snapped_at),
+            })),
+        }))
     }
 
     /// Where `window`'s page's top left is on the desktop, as the system has it, apart from tao and from

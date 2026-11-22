@@ -163,6 +163,16 @@ pub fn watch_script(token: &str, tag: &str, pid: u32, service: &str, plugin: &st
     }};
     const changed = w.frameGeometryChanged || w.geometryChanged;
     if (changed) changed.connect(report);
+    // A drag's start and end (KWin 6's interactive move, KWin 5's user move), for the page's prediction.
+    const dragged = function (state) {{
+      return function () {{
+        callDBus("{service}", "{GEOMETRY_PATH}", "{GEOMETRY_INTERFACE}", "Report", "{tag}", "drag", state, "0", "0");
+      }};
+    }};
+    const started = w.interactiveMoveResizeStarted || w.clientStartUserMovedResized;
+    const finished = w.interactiveMoveResizeFinished || w.clientFinishUserMovedResized;
+    if (started) started.connect(dragged("start"));
+    if (finished) finished.connect(dragged("end"));
     const removed = workspace.windowRemoved || workspace.clientRemoved;
     if (removed) removed.connect(function (gone) {{
       if (gone === w) callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "{plugin}");
@@ -679,6 +689,21 @@ mod linux {
         else {
             return;
         };
+        // A watched window's drag starting or ending (`watch_script`): told to it.
+        if x == "drag" {
+            let window = crate::session::lock(&REPORTS)
+                .watches
+                .iter()
+                .find(|(_, w)| w.tag == token)
+                .map(|(_, w)| w.window.clone());
+            if let Some(window) = window {
+                if y == "end" {
+                    crate::screen_space::tell(&window);
+                }
+                crate::screen_space::drag(&window, y == "start");
+            }
+            return;
+        }
         let n = |s: &str| s.parse::<f64>().ok();
         if let (Some(x), Some(y), Some(width), Some(height)) = (n(&x), n(&y), n(&w), n(&h)) {
             let mut reports = crate::session::lock(&REPORTS);
@@ -1573,6 +1598,15 @@ mod tests {
             "{s}"
         );
         assert!(s.contains("report();\n    return;"), "{s}");
+        // A drag's start and end, under the same tag.
+        assert!(
+            s.contains("w.interactiveMoveResizeStarted || w.clientStartUserMovedResized"),
+            "{s}"
+        );
+        assert!(
+            s.contains(r#""Report", "ab12r9w", "drag", state, "0", "0");"#),
+            "{s}"
+        );
         // It unloads itself, by its own name, when its window goes.
         assert!(
             s.contains("workspace.windowRemoved || workspace.clientRemoved"),

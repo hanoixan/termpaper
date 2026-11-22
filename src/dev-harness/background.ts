@@ -348,7 +348,8 @@ export function backgroundTrace(params: Record<string, unknown>) {
       const g = screenGeometry();
       const heard = heardGeometry();
       if (g && heard) {
-        frames.push({ t: performance.timeOrigin + performance.now(), x: g.x, y: g.y, unitsPerCss: g.unitsPerCss || 1, heardAt: heard.at ?? 0 });
+        // One clock with the Rust side's timeline: the system's wall clock.
+        frames.push({ t: Date.now(), x: g.x, y: g.y, unitsPerCss: g.unitsPerCss || 1, heardAt: heard.at ?? 0 });
       }
       if (tracing) tracing.raf = requestAnimationFrame(tick);
     };
