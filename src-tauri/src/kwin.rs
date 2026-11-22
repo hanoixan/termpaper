@@ -473,7 +473,7 @@ pub fn clean_stale_watches() {
 /// Where KWin has `window`'s client area (the page's top left, logical px), read by a script of its own,
 /// apart from any watch: the dev harness's outside reading of the window's place. None where KWin is
 /// not asked, or did not answer.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "dev-harness"))]
 pub async fn client_place(window: &tauri::WebviewWindow) -> Option<Place> {
     if !here() {
         return None;
@@ -494,7 +494,7 @@ pub async fn client_place(window: &tauri::WebviewWindow) -> Option<Place> {
 
 /// The KWin script that reports where the window of process `pid` whose title has `token` has its
 /// client area: its place and size, under run `run`'s tag (`client_place`).
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(all(target_os = "linux", feature = "dev-harness"), test))]
 pub fn client_script(token: &str, run: u64, pid: u32, service: &str) -> String {
     let tag = report_tag(token, run);
     let token = clean_token(token);
