@@ -171,6 +171,16 @@ describe('the image in screen space', () => {
 });
 
 describe('a dragged window', () => {
+  it('drops a drag signal older than the latest (a quick click\'s start arriving after its end)', () => {
+    screenSpaceForTests.setWanted(true);
+    screenSpaceForTests.take({ ...geometry({ x: 0, y: 0, width: 3840, height: 2160 }, 100, 50), at: 1 });
+    screenSpaceForTests.drag(true, 5);
+    screenSpaceForTests.drag(false, 6);
+    // The start (5) told again late: dropped, so the window is not taken for dragged.
+    screenSpaceForTests.drag(true, 5);
+    expect(screenSpaceForTests.dragging()).toBe(false);
+  });
+
   const desktop = { x: 0, y: 0, width: 3840, height: 2160 };
   const at = (x: number, t: number, k = 1) => ({ ...geometry(desktop, x, 50, k, 1), at: t });
   /** A steady drag: `step` px every `every` ms, `n` places, the last at `end`. */
@@ -196,11 +206,11 @@ describe('a dragged window', () => {
     // A snap after a drag step: 300 px within the drag's 40 ms.
     const snapped = [...drag(3, 8, 16, 1000), at(416, 1016)];
     expect(predictAt(snapped, 1016, 1032)).toBe(snapped[3]);
-    // A step that more than doubles the one before.
-    const surge = [at(100, 968), at(108, 984), at(130, 1000)];
+    // A surge: the second half five times as fast as the first.
+    const surge = [at(100, 968), at(108, 984), at(148, 1000)];
     expect(predictAt(surge, 1000, 1016)).toBe(surge[2]);
     // A turn back.
-    const turned = [at(100, 968), at(108, 984), at(100, 1000)];
+    const turned = [at(100, 968), at(116, 984), at(100, 1000)];
     expect(predictAt(turned, 1000, 1016)).toBe(turned[2]);
     // Stopped: no place for 34 ms (a pause with the button held).
     const steady = drag(3, 8, 16, 1000);
@@ -212,6 +222,23 @@ describe('a dragged window', () => {
     const timeless = [geometry(desktop, 100, 50), geometry(desktop, 108, 50), geometry(desktop, 116, 50)];
     expect(predictAt(timeless, 1000, 1016)).toBe(timeless[2]);
     expect(predictAt([], 1000, 1016)).toBeNull();
+  });
+
+  it('stays predicted through a hand\'s jitter and a move loop\'s uneven steps', () => {
+    // A hand-held drag to the right at about 0.5 px/ms, places 2 to 7 ms apart (several a frame), uneven
+    // x steps and a y wobble of a px or two, as a recorded drag has them.
+    const xs = [0, 2, 5, 6, 10, 11, 15, 17, 18, 22, 25, 26, 30, 31, 35, 38];
+    const ys = [0, 1, 0, -1, 0, 1, 1, 0, -1, 0, 1, 0, -1, -1, 0, 1];
+    const ts = [0, 4, 9, 11, 18, 20, 27, 31, 33, 41, 46, 48, 56, 58, 66, 72];
+    const trace = xs.map((x, i) => ({ ...geometry(desktop, 300 + x, 200 + ys[i]!, 1, 1), at: 1000 + ts[i]! }));
+    let predictedEvery = true;
+    for (let i = 5; i < trace.length; i++) {
+      const seen = trace.slice(0, i + 1);
+      const now = seen[i]!.at;
+      const p = predictAt(seen, now, now + 8)!;
+      if (p === seen[i] || p.x <= seen[i]!.x) predictedEvery = false;
+    }
+    expect(predictedEvery).toBe(true);
   });
 
   it('is predicted during a drag alone, placed once a frame, and exact at the drag\'s end', () => {
@@ -227,12 +254,18 @@ describe('a dragged window', () => {
       for (const g of drag(3, 8, 16, 1100).map((g) => ({ ...g, x: g.x + 100 }))) screenSpaceForTests.take(g);
       expect(heardGeometry()!.x).toBe(216);
       expect(screenGeometry()!.x).toBeGreaterThan(216);
-      // Measured without prediction: exact.
-      setScreenSpacePrediction(false);
+      // Eased in: a third of the lead, then all of it.
+      const third = screenGeometry()!.x;
       screenSpaceForTests.frame();
+      screenSpaceForTests.frame();
+      const full = screenGeometry()!.x;
+      expect(full - 216).toBeCloseTo((third - 216) * 3, 1);
+      // Measured without prediction: eased out to exact.
+      setScreenSpacePrediction(false);
+      for (let i = 0; i < 3; i++) screenSpaceForTests.frame();
       expect(screenGeometry()!.x).toBe(216);
       setScreenSpacePrediction(true);
-      screenSpaceForTests.frame();
+      for (let i = 0; i < 3; i++) screenSpaceForTests.frame();
       expect(screenGeometry()!.x).toBeGreaterThan(216);
       // The drag ends: exact at once.
       screenSpaceForTests.drag(false);

@@ -1208,7 +1208,8 @@ mod live {
     /// The page traces its frames (src/dev-harness/background.ts `background.trace`; `predict`: a dragged
     /// window's place predicted or not). A drag starts as the platform says one does (Windows: the move
     /// loop's WM_ENTERSIZEMOVE, sent to the window), the window is moved by `dx` logical px in `steps`
-    /// steps `intervalMs` apart (never activated), with one step of `jump` px instead at step `jumpAt`;
+    /// steps `intervalMs` apart (or with `unsynced` 7 to 13 ms apart, unsynced with the display; never
+    /// activated), with one step of `jump` px instead at step `jumpAt`;
     /// the drag ends, and with `snap` the window jumps by that many px at once after it (a snap at the
     /// drop). Each step's place is the system's (`os_inner`), on one clock with the page's.
     ///
@@ -1218,8 +1219,8 @@ mod live {
     /// when the picture keeps up, are laid on those before (`column_shift`): how far the picture moved with
     /// the window (CSS px, along the move; negative: it ran ahead). `trailPx`: the mean over the drag's
     /// readings (a picture a frame late shows moved for part of each step: the mean is its time-averaged
-    /// trail), `aheadPx` the furthest ahead of any; `jumpAheadPx` and `snapAheadPx` the furthest ahead in
-    /// the 100 ms after the jump and the snap.
+    /// trail), `aheadPx` the furthest ahead of any; `jumpAheadPx` and `snapAheadPx` the furthest ahead from a
+    /// frame (17 ms) to 100 ms after the jump and the snap.
     fn background_drag(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
         let window = window_of(app, &params)?;
         let steps = params["steps"].as_u64().unwrap_or(30).clamp(2, 200);
@@ -1285,8 +1286,18 @@ mod live {
         let mut jumped_at = None;
         let began = Instant::now();
         let mut x = start.x;
+        // `unsynced`: steps 7 to 13 ms apart, from a fixed sequence that no display's rate divides, so a
+        // value fitted on it is not fitted to the display's vsync.
+        let unsynced = params["unsynced"].as_bool().unwrap_or(false);
+        let mut seed: u32 = 0x2545_f491;
+        let mut at = began;
         for i in 1..=steps {
-            let at = began + interval * i as u32;
+            at += if unsynced {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                Duration::from_millis(7 + u64::from((seed >> 16) % 7))
+            } else {
+                interval
+            };
             if let Some(wait) = at.checked_duration_since(Instant::now()) {
                 std::thread::sleep(wait);
             }
@@ -1335,8 +1346,10 @@ mod live {
             .collect();
         let after = |from: Option<f64>| -> Option<f64> {
             let from = from?;
+            // From a frame on: before, the screen may still show the window where it was (the system's
+            // place runs ahead of the composed frame), and the rows read there say nothing of the picture.
             seen.iter()
-                .filter(|(t, _)| *t >= from && *t <= from + 100.0)
+                .filter(|(t, _)| *t >= from + 17.0 && *t <= from + 100.0)
                 .map(|(_, s)| *s)
                 .reduce(f64::min)
                 .map(round)

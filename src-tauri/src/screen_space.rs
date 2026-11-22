@@ -54,8 +54,25 @@ pub const FAILED_EVENT: &str = "termpaper://screen-space-failed";
 /// release (`mac`); KDE's Wayland: KWin's interactive move (kwin.rs `watch_script`).
 pub const DRAG_EVENT: &str = "termpaper://screen-drag";
 
-/// Tells `window` a drag of it started (`moving`) or ended, if it watches.
+/// The drag signals' numbers, in the order the platform gave them (`drag_numbered`).
+static DRAG_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The next drag signal's number: taken where the platform gives the signal, so a signal told later
+/// (from another thread) still sorts as given.
+pub fn next_drag_seq() -> u64 {
+    DRAG_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Tells `window` a drag of it started (`moving`) or ended, if it watches, numbered now (the Mac's
+/// follower, KWin's reports; Windows numbers its own in the window procedure).
+#[cfg_attr(windows, allow(dead_code))]
 pub fn drag(window: &tauri::WebviewWindow, moving: bool) {
+    drag_numbered(window, moving, next_drag_seq());
+}
+
+/// Tells `window` a drag of it started (`moving`) or ended, signal `seq`: the page keeps the latest
+/// number's, so an end that overtakes its own start (a quick click on the caption) is never undone by it.
+pub fn drag_numbered(window: &tauri::WebviewWindow, moving: bool, seq: u64) {
     use tauri::Emitter;
     if !watching(window.label()) {
         return;
@@ -63,7 +80,7 @@ pub fn drag(window: &tauri::WebviewWindow, moving: bool) {
     let _ = window.emit_to(
         tauri::EventTarget::webview_window(window.label()),
         DRAG_EVENT,
-        serde_json::json!({ "moving": moving }),
+        serde_json::json!({ "moving": moving, "seq": seq }),
     );
 }
 
@@ -472,12 +489,14 @@ mod win {
             WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
                 if let Some(window) = window_of(hwnd) {
                     let moving = msg == WM_ENTERSIZEMOVE;
+                    // Numbered here, in the order the move loop sends them; told from a thread.
+                    let seq = super::next_drag_seq();
                     std::thread::spawn(move || {
                         if !moving {
                             // Its place now, exactly, then the drag's end.
                             super::tell(&window);
                         }
-                        super::drag(&window, moving);
+                        super::drag_numbered(&window, moving, seq);
                     });
                 }
             }

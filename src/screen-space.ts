@@ -22,8 +22,9 @@
  * frame's showing (now plus this window's measured frame interval), no further than MAX_AHEAD_CSS; and
  * only while its last steps agree in direction and size, so a snap, a maximise or a restore's jump, never a
  * drag's step, is never carried on. A window that has stopped (no place for STALE_MS, a pause with the
- * button held) is drawn exactly where it is, and so is one whose drag has ended. The picture is placed once
- * per frame, with the latest place (`frame`), whatever the rate places come at.
+ * button held) is drawn where it is, the lead eased in and out over three frames (EASE_STEP) so
+ * prediction starting or stopping mid-drag never jumps; one whose drag has ended, exactly, at once. The picture is placed once per
+ * frame, with the latest place (`frame`), whatever the rate places come at.
  */
 import { invoke } from './invoke';
 import { log } from './log';
@@ -57,10 +58,28 @@ const MAX_LEAD_MS = 50;
 /** A window with no new place for this long has stopped (a pause in a drag): drawn where it is. */
 const STALE_MS = 34;
 /**
- * How many frame intervals after it is drawn a frame shows, against the window's move: measured on Windows
- * and the Mac (dev_harness.rs `background.drag`), a picture drawn this far ahead neither trails nor leads.
+ * How many frame intervals after it is drawn a frame shows, against the window's move, by platform: a
+ * picture drawn this far ahead neither trails nor leads it. Windows' 0.5 is measured on the screen
+ * (dev_harness.rs `background.drag`, steps 7 to 13 ms apart, unsynced with the display, at 60 Hz); the
+ * Mac's and Linux's are taken from it, not measured there (the Mac's screen cannot be read without the
+ * Screen Recording permission; KWin moves its windows itself): the owner's hand drag checks them, and a
+ * 120 or 144 Hz display's.
  */
-const SHOW_FRAMES = 0.5;
+const SHOW_FRAMES: Record<'windows' | 'macos' | 'linux', number> = { windows: 0.5, macos: 0.5, linux: 0.5 };
+
+/** This platform, for SHOW_FRAMES. */
+function platform(): 'windows' | 'macos' | 'linux' {
+  const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+  return /Windows/.test(agent) ? 'windows' : /Mac OS X|Macintosh/.test(agent) ? 'macos' : 'linux';
+}
+
+/** A drag's motion under this many CSS px in half its span is too small to say a direction or a speed. */
+const DEADBAND_CSS = 3;
+/** The halves of a drag's span keep its speed while the faster is no more than this times the slower. */
+const MAX_SPEED_RATIO = 2.5;
+/** How much of the predicted lead is shown, eased in and out over three frames (`frame`). */
+const EASE_STEP = 1 / 3;
+
 /** A step is the drag's own while it is no more than this many CSS px. */
 const MAX_STEP_CSS = 100;
 
@@ -71,9 +90,13 @@ const sameSpace = (a: ScreenGeometry, b: ScreenGeometry) => a.unitsPerCss === b.
  * Where a dragged window, last at `places[places.length - 1]`, will be at `showAt` (ms since 1970, the
  * time the frame being drawn shows), as seen at `now`: its speed over the places of its last SPEED_MS,
  * carried on from its last place, at most MAX_LEAD_MS and MAX_AHEAD_CSS ahead. Its last place itself
- * (exactly) where it is not a steady drag's: fewer than three places in the span or no times; a step that
- * turns back, more than doubles the one before, or is over MAX_STEP_CSS (a snap, a maximise, a restore's
- * jump); or no place for STALE_MS (it has stopped).
+ * (exactly) where it is not a steady drag's:
+ * - fewer than three places in the span, no times, or no place for STALE_MS (it has stopped);
+ * - a step over MAX_STEP_CSS (a snap, a maximise, a restore's jump);
+ * - its two halves (the span's first and second half, each a vector) turning more than a right angle
+ *   apart, or one more than MAX_SPEED_RATIO times as fast as the other. A half that moved under
+ *   DEADBAND_CSS says nothing either way: a hand's wobble of a px or two across the drag, or uneven
+ *   steps (a move loop's, several a frame), never turns prediction off.
  * @internal Exported for its tests.
  */
 export function predictAt(places: ScreenGeometry[], now: number, showAt: number): ScreenGeometry | null {
@@ -83,21 +106,29 @@ export function predictAt(places: ScreenGeometry[], now: number, showAt: number)
   const recent = places.filter((p) => p.at && last.at! - p.at <= SPEED_MS && sameSpace(p, last));
   if (recent.length < 3) return last;
   const k = positive(last.unitsPerCss);
-  for (let i = 2; i < recent.length; i++) {
-    const [a, b, c] = [recent[i - 2]!, recent[i - 1]!, recent[i]!];
-    for (const axis of ['x', 'y'] as const) {
-      const before = b[axis] - a[axis];
-      const step = c[axis] - b[axis];
-      if (Math.abs(step) / k > MAX_STEP_CSS || Math.abs(before) / k > MAX_STEP_CSS) return last;
-      if (before !== 0 && step !== 0 && Math.sign(before) !== Math.sign(step)) return last;
-      const big = Math.max(Math.abs(before), Math.abs(step));
-      const small = Math.min(Math.abs(before), Math.abs(step));
-      if (big > 2 * Math.max(small, k) ) return last;
-    }
+  for (let i = 1; i < recent.length; i++) {
+    const step = Math.hypot(recent[i]!.x - recent[i - 1]!.x, recent[i]!.y - recent[i - 1]!.y) / k;
+    if (step > MAX_STEP_CSS) return last;
   }
   const first = recent[0]!;
   const span = last.at - first.at!;
   if (!(span >= 6)) return last;
+  // The place nearest the span's middle splits it in two halves.
+  const middleAt = first.at! + span / 2;
+  const middle = recent.reduce((m, p) => (Math.abs(p.at! - middleAt) < Math.abs(m.at! - middleAt) ? p : m), recent[1]!);
+  const half = (a: ScreenGeometry, b: ScreenGeometry) => {
+    const dt = b.at! - a.at!;
+    const dx = (b.x - a.x) / k;
+    const dy = (b.y - a.y) / k;
+    return { dx, dy, length: Math.hypot(dx, dy), speed: dt > 0 ? Math.hypot(dx, dy) / dt : 0 };
+  };
+  const [h1, h2] = [half(first, middle), half(middle, last)];
+  if (h1.length >= DEADBAND_CSS && h2.length >= DEADBAND_CSS) {
+    // More than a right angle apart: turning back.
+    if (h1.dx * h2.dx + h1.dy * h2.dy <= 0) return last;
+    const [fast, slow] = h1.speed > h2.speed ? [h1.speed, h2.speed] : [h2.speed, h1.speed];
+    if (slow <= 0 || fast > MAX_SPEED_RATIO * slow) return last;
+  }
   const lead = Math.min(Math.max(showAt - last.at, 0), MAX_LEAD_MS);
   let dx = ((last.x - first.x) / span) * lead;
   let dy = ((last.y - first.y) / span) * lead;
@@ -259,6 +290,12 @@ let frameMs = 1000 / 60;
 let lastFrameAt = 0;
 /** The frame the picture is placed in, asked for (`frame`). */
 let frameAsked: number | null = null;
+/** How much of the predicted lead is shown, 0 to 1, eased by EASE_STEP a frame. */
+let gain = 0;
+/** The predicted lead last drawn, in the desktop's units: what is eased out once prediction stops. */
+let lead = { dx: 0, dy: 0 };
+/** The latest drag signal's number (screen_space.rs `drag`): an older one, arriving late, is dropped. */
+let dragSeq = -1;
 let poll: ReturnType<typeof setInterval> | null = null;
 let unlisten: (() => void)[] = [];
 const listeners = new Set<() => void>();
@@ -336,14 +373,20 @@ function frame(): void {
   if (lastFrameAt && since >= 4 && since < 100) frameMs = frameMs * 0.8 + since * 0.2;
   lastFrameAt = now;
   const g = geometry;
-  // This frame shows about half a frame after the window's move does (they land in the same composition
-  // or the next): the window's place carried on to then (measured: src/dev-harness/background.ts,
-  // dev_harness.rs `background.drag`, against what reached the screen).
-  const next = g && dragging && predicting ? predictAt(places, now, now + frameMs * SHOW_FRAMES) ?? g : g;
+  // This frame shows about SHOW_FRAMES of a frame after the window's move does: the window's place
+  // carried on to then (measured: dev_harness.rs `background.drag`, against what reached the screen).
+  const ahead = g && dragging && predicting ? predictAt(places, now, now + frameMs * SHOW_FRAMES[platform()]) ?? g : g;
+  // The lead eased in and out over a few frames, so prediction turning on or off never jumps: while it
+  // is predicted, the lead now; when not, the last lead, fading.
+  const predicted = !!(ahead && g && ahead !== g);
+  if (predicted) lead = { dx: ahead!.x - g!.x, dy: ahead!.y - g!.y };
+  gain = predicted ? Math.min(1, gain + EASE_STEP) : Math.max(0, gain - EASE_STEP);
+  if (gain <= 0) lead = { dx: 0, dy: 0 };
+  const next = g && gain > 0 ? { ...g, x: g.x + lead.dx * gain, y: g.y + lead.dy * gain } : g;
   const moved = !same(next, shown);
   shown = next;
   if (moved && screenGeometry()) changed();
-  if (shown !== geometry) askFrame();
+  if (shown !== geometry || gain > 0) askFrame();
 }
 
 /** A geometry heard or asked: the background follows it in the next frame, if it is new. */
@@ -361,9 +404,22 @@ function take(g: unknown): void {
   askFrame();
 }
 
-/** The window's drag started (`moving`) or ended: predicted while it lasts, exact at once at its end. */
-function drag(moving: boolean): void {
+/**
+ * The window's drag started (`moving`) or ended, signal `seq` (null: unnumbered): predicted while it
+ * lasts; at its end exact at once. A signal older than the latest is dropped (a
+ * start arriving after its own end, a quick click on the caption).
+ */
+function drag(moving: boolean, seq: number | null = null): void {
+  if (seq !== null) {
+    if (seq <= dragSeq) return;
+    dragSeq = seq;
+  }
   dragging = moving;
+  // Its end: exact at once (a snap or a jump at the drop is never shown carried on by a fading lead).
+  if (!moving) {
+    gain = 0;
+    lead = { dx: 0, dy: 0 };
+  }
   places = moving && geometry ? [geometry] : [];
   askFrame();
 }
@@ -387,7 +443,10 @@ function follow(): void {
     const webview = getCurrentWebviewWindow();
     webview.listen<unknown>(GEOMETRY_EVENT, (e) => take(e.payload)).then(keep)
       .catch((e) => log.warn('background', 'Could not hear the screen geometry:', e));
-    webview.listen<unknown>(DRAG_EVENT, (e) => drag((e.payload as { moving?: unknown } | null)?.moving === true)).then(keep)
+    webview.listen<unknown>(DRAG_EVENT, (e) => {
+      const p = e.payload as { moving?: unknown; seq?: unknown } | null;
+      drag(p?.moving === true, typeof p?.seq === 'number' ? p.seq : null);
+    }).then(keep)
       .catch((e) => log.warn('background', 'Could not hear the window\'s drags:', e));
     webview.listen<unknown>(FAILED_EVENT, (e) => setFailure(typeof e.payload === 'string' ? e.payload : 'The window\'s place could not be watched.')).then(keep)
       .catch((e) => log.warn('background', 'Could not hear the screen space\'s failure:', e));
@@ -448,6 +507,9 @@ export const screenSpaceForTests = {
     places = [];
     frameMs = 1000 / 60;
     lastFrameAt = 0;
+    gain = 0;
+    lead = { dx: 0, dy: 0 };
+    dragSeq = -1;
     unlisten = [];
     failure = null;
     if (poll !== null) clearInterval(poll);
@@ -468,6 +530,7 @@ export const screenSpaceForTests = {
     frame();
   },
   drag,
+  dragging: (): boolean => dragging,
   setWanted(on: boolean): void {
     wanted = on;
   },
