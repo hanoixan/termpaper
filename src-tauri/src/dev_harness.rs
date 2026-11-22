@@ -496,8 +496,7 @@ mod live {
                 "background.render" => background_render(app, params),
                 "window.maximizeQuietly" => maximize_quietly(app, &params),
                 "window.captionPresses" => caption_presses(app, &params),
-                "window.captionClick" => caption_click(app, &params),
-                "window.showQuietly" => show_quietly(app, &params),
+                "window.captionPaint" => caption_paint(app, &params),
                 "dialog.answer" => dialog_answer(app, &params),
                 "log.read" => log_read(&params),
                 "app.quit" => quit(app),
@@ -1207,48 +1206,24 @@ mod live {
         }
     }
 
-    /// A click on caption button `button` (0 minimize, 1 maximize/restore, 2 close) through the window's
-    /// own hit test, as the system delivers one (frame.rs `caption_click`), never activating it; then,
-    /// a moment on, what the click reached and every window, as window.list has them (Windows).
-    fn caption_click(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+    /// Whether old-style caption buttons get painted over DWM's (Windows; frame.rs `caption_paint`): run
+    /// off the window's thread, which handles the posted hover and press meanwhile.
+    fn caption_paint(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
         let window = window_of(app, params)?;
-        let index = params["button"].as_i64().unwrap_or(-1);
-        if !(0..=2).contains(&index) {
-            return Err(RpcError::failed("button is 0, 1 or 2"));
-        }
         #[cfg(windows)]
         {
+            let mut seen = crate::frame::caption_paint(&window);
+            // The window's thread runs its loop still (DefWindowProc's tracking of a press would hold
+            // it): a turn on it, within 2 s.
             let (tx, rx) = mpsc::channel();
-            let w = window.clone();
-            window
-                .run_on_main_thread(move || {
-                    let _ = tx.send(crate::frame::caption_click(&w, index as i32));
-                })
-                .map_err(|e| RpcError::failed(e.to_string()))?;
-            let clicked = rx
-                .recv_timeout(Duration::from_secs(5))
-                .map_err(|_| RpcError::failed("the main thread did not answer"))?;
-            std::thread::sleep(Duration::from_millis(800));
-            Ok(json!({ "click": clicked, "windows": windows(app) }))
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = window;
-            Err(RpcError::failed("only on Windows"))
-        }
-    }
-
-    /// The window shown again without being activated (Windows: from minimized, as it was).
-    fn show_quietly(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
-        let window = window_of(app, params)?;
-        #[cfg(windows)]
-        {
-            let w = window.clone();
-            window
-                .run_on_main_thread(move || crate::frame::show_quietly(&w))
-                .map_err(|e| RpcError::failed(e.to_string()))?;
-            std::thread::sleep(Duration::from_millis(800));
-            Ok(windows(app))
+            let free = window.run_on_main_thread(move || {
+                let _ = tx.send(());
+            });
+            seen["responsive"] =
+                json!(free.is_ok() && rx.recv_timeout(Duration::from_secs(2)).is_ok());
+            crate::frame::release_buttons(&window);
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(seen)
         }
         #[cfg(not(windows))]
         {

@@ -1,7 +1,7 @@
 {
   "name": "maximize-buttons",
   "title": "Windows, the system's frame: the caption buttons work while maximized",
-  "description": "A maximized window's client starts a border below its rect, and DWM's own hit test (DwmDefWindowProc) then answers nothing over its caption buttons: a press there was the page's, and minimize, restore and close did nothing (src-tauri/src/frame.rs, caption_button_at). The window is maximized as the system lays a maximized window out, but never activated (window.maximizeQuietly: its style's WS_MAXIMIZE and the work area grown by the border); a press on each button is read as the system finds it (window.captionPresses: the window at the button's middle and its hit test), and clicked through the window's own hit test (window.captionClick: WM_NCLBUTTONDOWN and UP with the code the window answered), the window's state read after. The restore click activates the window, so it is a hand step. Windows only. Run with --auto-only: no window takes the focus.",
+  "description": "Maximized, a window whose client area started a border below its rect (its top kept on the screen) had DWM's own hit test (DwmDefWindowProc) answer nothing over its caption buttons: a press there was the page's, and minimize, restore and close did nothing. Its client now starts at its rect's top, maximized too, where DWM lays its buttons out and answers for them itself, hover, press and Snap Layouts included; a press on the monitor next to it, in the border it hangs off its own, is nobody's (src-tauri/src/frame.rs, WM_NCCALCSIZE and overhang_hit). Each press below is checked against DWM's own answer (`dwm`): null there, the window's code is not DWM's. The window is maximized as the system lays a maximized window out, but never activated (window.maximizeQuietly: its style's WS_MAXIMIZE and the work area grown by the border), and a press on each button is read as the system finds it (window.captionPresses). A click itself is the hand step's: DWM acts on real input alone (presses posted to the window are hit-tested but do nothing), and a real click would take the focus. Windows only. Run with --auto-only: no window takes the focus.",
   "steps": [
     {
       "id": "start",
@@ -15,68 +15,40 @@
         {"method": "ui.click", "params": {"selector": ".launch-shells .launch-default"}},
         {"method": "pane.waitFor", "params": {"pattern": "\\S", "timeoutMs": 20000}},
         {"method": "window.move", "params": {"window": "main", "x": 200, "y": 150, "width": 900, "height": 560}},
-        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,[^}]*\\}\\].*\"maximized\":false"}
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,\"dwm\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,\"dwm\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,\"dwm\":20,[^}]*\\}\\].*\"maximized\":false"},
+        {"method": "window.captionPaint", "params": {}, "expect": "\"changed\":(null|0\\.0(0\\d*|1\\d*|2\\d*)?),.*\"responsive\":true"}
       ],
       "verify": "Restored, the caption buttons are minimize, maximize and close, on the window itself."
     },
     {
       "id": "maximized-presses",
-      "title": "Maximized, each caption button is the window's: minimize, restore, close",
-      "text": "Maximized, a press on each of DWM's buttons reaches the window itself, which answers minimize, maximize (restore) and close; the same with an image behind the panes and with a webpage.",
+      "title": "Maximized, each caption button is DWM's: minimize, restore, close",
+      "text": "Maximized, a press on each of DWM's buttons reaches the window itself, and DWM answers minimize, maximize (restore) and close there; above the monitor's top a press is nobody's, and the close button's top row on the screen is DWM's close; the same with an image behind the panes and with a webpage. A hover over each button, and a press on minimize that slides off, leave the window's thread free (DefWindowProc's tracking of a press, which paints the old-style buttons, would hold it) and the buttons' rect on the screen unchanged (window.captionPaint, read where the window shows), restored or maximized.",
       "kind": "auto",
       "platforms": ["windows"],
       "run": [
         {"method": "window.maximizeQuietly", "params": {"on": true}},
-        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,\"dwm\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,\"dwm\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,\"dwm\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "window.captionPaint", "params": {}, "expect": "\"changed\":(null|0\\.0(0\\d*|1\\d*|2\\d*)?),.*\"responsive\":true"},
+        {"method": "window.captionPresses", "params": {"points": [[-23, 4], [-23, 12]]}, "expect": "^\\{\"at\":\\[\\{\"chain\":\\[[^]]*\\],\"class\":\"Tauri Window\",\"code\":0\\},\\{\"chain\":\\[[^]]*\\],\"class\":\"Tauri Window\",\"code\":20\\}\\]"},
         {"method": "settings.set", "params": {"key": "backgroundImagePath", "value": "{{checks}}/assets/background-check.png"}},
         {"method": "harness.wait", "params": {"ms": 1000}},
-        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,\"dwm\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,\"dwm\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,\"dwm\":20,[^}]*\\}\\].*\"maximized\":true"},
         {"method": "settings.set", "params": {"key": "backgroundPageUrl", "value": "file:///{{checks}}/assets/background_page.html?tag=max"}},
         {"method": "settings.set", "params": {"key": "backgroundType", "value": "webpage"}},
         {"method": "harness.wait", "params": {"ms": 2500}},
-        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,\"dwm\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,\"dwm\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,\"dwm\":20,[^}]*\\}\\].*\"maximized\":true"},
         {"method": "settings.set", "params": {"key": "backgroundType", "value": "image"}},
-        {"method": "settings.set", "params": {"key": "backgroundImagePath", "value": ""}}
+        {"method": "settings.set", "params": {"key": "backgroundImagePath", "value": ""}},
+        {"method": "window.maximizeQuietly", "params": {"on": false}, "expect": "\"maximized\":false"}
       ],
       "verify": "The window is maximized over the screen's work area.",
       "shots": {"windows": "main"}
     },
     {
-      "id": "minimize-click",
-      "title": "Maximized, a click on minimize minimizes it",
-      "text": "A click on the minimize button (through the window's own hit test) minimizes the maximized window; shown again without being activated, it is maximized again.",
-      "kind": "auto",
-      "platforms": ["windows"],
-      "run": [
-        {"method": "window.captionClick", "params": {"button": 0}, "expect": "\"clicked\":true,\"code\":8\\}.*\"label\":\"main\".*\"minimized\":true"},
-        {"method": "window.showQuietly", "params": {}, "expect": "\"minimized\":false"},
-        {"method": "window.maximizeQuietly", "params": {"on": true}, "expect": "\"maximized\":true"}
-      ],
-      "verify": "The window was minimized, then shown again."
-    },
-    {
-      "id": "close-click",
-      "title": "Maximized, a click on close closes it",
-      "text": "A second window, maximized, is closed by a click on its close button.",
-      "kind": "auto",
-      "platforms": ["windows"],
-      "run": [
-        {"method": "window.new"},
-        {"method": "harness.waitReady", "params": {"newWindow": true, "timeoutMs": 30000}},
-        {"method": "harness.wait", "params": {"ms": 1500}},
-        {"method": "window.maximizeQuietly", "params": {"window": "{{newestWindow}}", "on": true}},
-        {"method": "window.captionPresses", "params": {"window": "{{newestWindow}}"}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,[^}]*\\}\\].*\"maximized\":true"},
-        {"method": "window.captionClick", "params": {"window": "{{newestWindow}}", "button": 2}, "expect": "\"clicked\":true,\"code\":20\\}"},
-        {"method": "harness.wait", "params": {"ms": 1500}},
-        {"method": "window.list", "params": {}, "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"},
-        {"method": "window.maximizeQuietly", "params": {"on": false}, "expect": "\"maximized\":false"}
-      ],
-      "verify": "The second window closed; the first is restored."
-    },
-    {
       "id": "by-hand-buttons",
-      "title": "By hand: maximize, then minimize, restore and close with the mouse",
-      "text": "Maximize the window with its maximize button (or a double click on the strip). With the mouse: its minimize button minimizes it (show it again from the taskbar: it is maximized); its restore button (the middle one) restores it; maximize it again and its close button closes it (this ends the run's Termpaper: do it last). Each button lights under the mouse as Windows' own do. Try it in Termpaper's own frame too (Settings' Window frame, at the next start).",
+      "title": "By hand: maximize for real, then minimize, restore and close with the mouse",
+      "text": "Maximize the window for real, once with its maximize button and once by a double click on the strip's empty space. Each time, with the mouse: each button lights under the mouse and when pressed, as Windows' own do, with no old-style (classic) buttons drawn over them; resting on the restore button (the middle one) shows Snap Layouts (Windows 11); minimize minimizes it (show it again from the taskbar: it is maximized); restore restores it; a quick second press on a button, after sliding off it the first time, does no harm; close closes it (it ends the run's Termpaper: do it last). The strip lines up with the buttons, its top edge as cut as theirs. If this machine has a second monitor, repeat on it, at another scale if it has one, and with a monitor above the maximized one: a click on the upper monitor's bottom edge, just above Termpaper's buttons, does nothing to Termpaper. With a touch screen, tap each button. Try it in Termpaper's own frame too (Settings' Window frame, at the next start).",
       "kind": "manual",
       "platforms": ["windows"],
       "answer": {"type": "choice", "options": ["All three work, maximized", "One does not (say which in the note)"]},
