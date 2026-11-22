@@ -116,17 +116,15 @@ interface PagePlacement {
   height: number;
   /** What it is scaled by to this window's CSS px (1 but for a window on a monitor of another DPI than the primary's, on Windows). */
   scale: number;
-  /** How much of each side is clipped off, in the frame's own px: all but `area`. */
-  clip: { top: number; right: number; bottom: number; left: number };
   /** The desktop is larger than a page is laid out at (PAGE_MAX_SIDE, PAGE_MAX_AREA): laid out at a larger unit. */
   capped: boolean;
 }
 
 /**
  * The webpage's frame laid out at the desktop's size in the page's CSS px, scaled to this window's, at the
- * desktop's place, and clipped to `area` (the panes' root, where the page shows).
+ * desktop's place (its box, background-page.ts, shows the part over the panes).
  */
-export function pagePlacement(g: ScreenGeometry, area: CssRect): PagePlacement {
+export function pagePlacement(g: ScreenGeometry): PagePlacement {
   const box = desktopInWindow(g);
   const d = g.desktop;
   const asked = positive(g.pageUnitsPerCss);
@@ -134,19 +132,12 @@ export function pagePlacement(g: ScreenGeometry, area: CssRect): PagePlacement {
   const width = g.desktop.width / pk;
   const height = g.desktop.height / pk;
   const scale = width > 0 ? box.width / width : 1;
-  const local = (v: number, origin: number) => (v - origin) / scale;
   return {
     left: box.left,
     top: box.top,
     width,
     height,
     scale,
-    clip: {
-      top: Math.max(0, local(area.top, box.top)),
-      left: Math.max(0, local(area.left, box.left)),
-      bottom: Math.max(0, height - local(area.top + area.height, box.top)),
-      right: Math.max(0, width - local(area.left + area.width, box.left)),
-    },
     capped: pk > asked,
   };
 }

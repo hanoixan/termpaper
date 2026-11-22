@@ -9,7 +9,8 @@
 import type { ViewLeaf } from '../split-view';
 import { BACKGROUND_FRAME_ID } from '../background-page';
 import { bufferText, until } from '../harness/wait';
-import { desktopInWindow, pagePlacement, screenGeometry, screenSpaceOff, type ScreenGeometry } from '../screen-space';
+import { desktopInWindow, screenGeometry, screenSpaceOff, type ScreenGeometry } from '../screen-space';
+import { BACKGROUND_BOX_ID } from '../background-page';
 
 /** What the check's page says of itself. */
 interface PageReport {
@@ -251,16 +252,18 @@ export async function backgroundScreen(params: Record<string, unknown>) {
   let consistent: boolean | null = null;
   const near = (a: number, b: number) => Math.abs(a - b) <= 1;
   if (f && f.style.display !== 'none') {
-    const r = { left: parseFloat(f.style.left), top: parseFloat(f.style.top), width: parseFloat(f.style.width), height: parseFloat(f.style.height) };
-    const scale = /scale\(([^)]+)\)/.exec(f.style.transform)?.[1];
-    const k = scale ? parseFloat(scale) : 1;
-    picture = { left: r.left, top: r.top, width: r.width * k, height: r.height * k };
+    // As laid out and scaled (its box clips what shows, not its place).
+    const r = f.getBoundingClientRect();
+    picture = { left: r.left, top: r.top, width: r.width, height: r.height };
     if (box) {
+      // And its box is the panes' area, clipping it.
       const area = document.getElementById('termpaper-root')?.getBoundingClientRect();
-      const want = area ? pagePlacement(g!, area) : null;
-      const clip = want ? `inset(${want.clip.top}px ${want.clip.right}px ${want.clip.bottom}px ${want.clip.left}px)` : '';
+      const holder = document.getElementById(BACKGROUND_BOX_ID);
+      const b = holder?.getBoundingClientRect();
+      const clips = !!holder && getComputedStyle(holder).overflow === 'hidden' && f.parentElement === holder;
+      const over = !!(area && b) && near(b.left, area.left) && near(b.top, area.top) && near(b.width, area.width) && near(b.height, area.height);
       consistent = near(picture.left, box.left) && near(picture.top, box.top) && near(picture.width, box.width)
-        && near(picture.height, box.height) && f.style.clipPath.replace(/\s+/g, ' ') === clip.replace(/\s+/g, ' ');
+        && near(picture.height, box.height) && clips && over;
     }
   } else if (size && position) {
     const [w, h] = px(size);

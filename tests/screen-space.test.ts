@@ -170,30 +170,25 @@ describe('the image in screen space', () => {
 });
 
 describe('the webpage in screen space', () => {
-  it('is laid out at the desktop\'s size, at its place, clipped to the panes', () => {
+  it('is laid out at the desktop\'s size, at its place', () => {
     const g = geometry({ x: -1920, y: 0, width: 3840, height: 1080 }, 100, 200);
-    const p = pagePlacement(g, { left: 0, top: 30, width: 800, height: 570 });
-    expect(p).toEqual({ left: -2020, top: -200, width: 3840, height: 1080, scale: 1,
-      clip: { top: 230, left: 2020, bottom: 1080 - 800, right: 3840 - 2820 }, capped: false });
+    expect(pagePlacement(g)).toEqual({ left: -2020, top: -200, width: 3840, height: 1080, scale: 1, capped: false });
   });
 
   it('is laid out alike in every window, scaled to a window on a monitor of another DPI', () => {
     const desktop = { x: 0, y: 0, width: 5760, height: 2160 };
     // The primary's 150% lays the page out at 3840 x 1440 CSS px in every window.
-    const on4k = pagePlacement(geometry(desktop, 300, 150, 1.5, 1.5), { left: 0, top: 0, width: 800, height: 600 });
-    const on1080 = pagePlacement(geometry(desktop, 4000, 100, 1, 1.5), { left: 0, top: 0, width: 800, height: 600 });
+    const on4k = pagePlacement(geometry(desktop, 300, 150, 1.5, 1.5));
+    const on1080 = pagePlacement(geometry(desktop, 4000, 100, 1, 1.5));
     expect([on4k.width, on4k.height, on4k.scale]).toEqual([3840, 1440, 1]);
     expect([on1080.width, on1080.height, on1080.scale]).toEqual([3840, 1440, 1.5]);
-    // Clipped in its own px: the panes' 800 CSS px are 800 / 1.5 of the page's.
-    expect(on1080.clip.left).toBeCloseTo(4000 / 1.5);
-    expect(on1080.clip.right).toBeCloseTo(3840 - (4000 + 800) / 1.5);
   });
 
   it('is laid out no larger than engines take, alike in every window, on a very large desktop', () => {
     // Three 4K monitors side by side at 100%: 11520 x 2160 is past 8192 a side and 16 M px.
     const desktop = { x: 0, y: 0, width: 11520, height: 2160 };
-    const a = pagePlacement(geometry(desktop, 100, 100), { left: 0, top: 0, width: 800, height: 600 });
-    const b = pagePlacement(geometry(desktop, 5000, 300), { left: 0, top: 0, width: 800, height: 600 });
+    const a = pagePlacement(geometry(desktop, 100, 100));
+    const b = pagePlacement(geometry(desktop, 5000, 300));
     expect(a.capped).toBe(true);
     expect(a.width).toBeLessThanOrEqual(8192);
     expect(a.width * a.height).toBeLessThanOrEqual(4096 * 4096 + 1);
@@ -204,7 +199,7 @@ describe('the webpage in screen space', () => {
 
   it('follows screen space as the settings have it, and the window\'s own area otherwise', () => {
     const area = new DOMRect(0, 30, 800, 570);
-    expect(backgroundRect(area)).toEqual({ left: 0, top: 30, width: 800, height: 570, scale: 1, clip: null, capped: false });
+    expect(backgroundRect(area)).toEqual({ left: 0, top: 30, width: 800, height: 570, scale: 1, capped: false });
     screenSpaceForTests.setWanted(true);
     screenSpaceForTests.take(geometry({ x: 0, y: 0, width: 1920, height: 1080 }, 100, 100));
     expect(backgroundRect(area)).toMatchObject({ left: -100, top: -100, width: 1920, height: 1080 });
