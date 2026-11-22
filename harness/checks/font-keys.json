@@ -1443,6 +1443,231 @@
       ]
     },
     {
+      "id": "wheel",
+      "title": "Ctrl+wheel: a point a notch, however many turns the notch comes as",
+      "kind": "auto",
+      "text": "A notch as smooth scrolling or a high-resolution wheel sends it, 20 turns of 5 px 15 ms apart, zooms one point (it used to be 20); a notch of 100 px one more; half a notch up then half down nothing; a turn of a line one point; then Ctrl+0 (Cmd+0) puts back the Settings size.",
+      "run": [
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b"
+        },
+        {
+          "method": "pane.wheel",
+          "params": {
+            "deltas": [
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5,
+              -5
+            ],
+            "intervalMs": 15,
+            "deltaMode": 0,
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 100
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b"
+        },
+        {
+          "method": "pane.wheel",
+          "params": {
+            "deltas": [
+              -100
+            ],
+            "intervalMs": 0,
+            "deltaMode": 0,
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 100
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.wheel",
+          "params": {
+            "deltas": [
+              -6,
+              -6,
+              -6,
+              -6,
+              -6,
+              -6,
+              -6,
+              -6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6
+            ],
+            "intervalMs": 10,
+            "deltaMode": 0,
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 100
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.wheel",
+          "params": {
+            "deltas": [
+              -1
+            ],
+            "intervalMs": 0,
+            "deltaMode": 1,
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 100
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":3,\"fontSize\":17\\b"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.wheel",
+          "params": {
+            "deltas": [
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5
+            ],
+            "intervalMs": 15,
+            "deltaMode": 0,
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 100
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Digit0",
+            "keyCode": 48,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Digit0",
+            "keyCode": 48,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b"
+        }
+      ]
+    },
+    {
       "id": "real-keys",
       "title": "The real keys, and Ctrl+wheel",
       "kind": "manual",

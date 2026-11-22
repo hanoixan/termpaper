@@ -9,6 +9,8 @@ import { cellMetrics } from './cell-metrics';
 import { paneFontSize } from './terminal';
 import { getSettings } from './settings';
 import type { SelectionCursor } from './selection-cursor';
+import { WheelLog, WheelZoom } from './wheel-zoom';
+import { log } from './log';
 
 /** What a shell reports of a pane: its titles and folder. */
 interface TitledPane {
@@ -83,13 +85,35 @@ export function zoomPane(pane: ZoomedPane, offset: number): void {
   pane.miniSplit?.update();
 }
 
-/** Ctrl+wheel zooms this pane's font: up is bigger, down is smaller. */
+/**
+ * Ctrl+wheel zooms this pane's font: up is bigger, down is smaller, a point a notch by the distance turned
+ * (wheel-zoom.ts). Each gesture's turns go to the log as one info line (Settings' Detailed log).
+ */
 export function wireZoom(pane: ZoomedPane): void {
+  const zoom = new WheelZoom();
+  const turns = new WheelLog((line) => log.info('zoom', line));
+  let later: ReturnType<typeof setTimeout> | null = null;
+  // A notch the rate held back, taken when its time comes (wheel-zoom.ts).
+  const flushLater = (now: number) => {
+    if (later !== null) clearTimeout(later);
+    later = null;
+    const wait = zoom.waiting(now);
+    if (wait === null) return;
+    later = setTimeout(() => {
+      later = null;
+      const points = zoom.flush(performance.now());
+      turns.held(points);
+      if (points) zoomPane(pane, pane.fontOffset + points);
+    }, wait);
+  };
   pane.container.addEventListener('wheel', (e) => {
     if (!e.ctrlKey || e.deltaY === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    zoomPane(pane, pane.fontOffset + (e.deltaY < 0 ? 1 : -1));
+    const points = zoom.turn(e, pane.container.clientHeight);
+    turns.note(e, points);
+    if (points) zoomPane(pane, pane.fontOffset + points);
+    flushLater(e.timeStamp);
   }, { passive: false, capture: true });
 }
 

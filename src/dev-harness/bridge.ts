@@ -270,6 +270,28 @@ function paneKey(leaf: ViewLeaf, params: Params) {
   return { key: keyName };
 }
 
+/**
+ * Wheel turns over pane `leaf`'s text, as the engine dispatches them (on its screen, so the pane's own handlers hear
+ * them first): `deltas` (deltaY each, in `deltaMode`), `intervalMs` apart, with Ctrl if `ctrl`. A notch as smooth
+ * scrolling or a high-resolution wheel sends it: many small turns. Answers with the pane's font size after them.
+ */
+async function paneWheel(leaf: ViewLeaf, params: Params) {
+  const deltas = Array.isArray(params.deltas) ? params.deltas.filter((d): d is number => typeof d === 'number') : [];
+  if (!deltas.length || deltas.length > 500) throw new Error('deltas: 1 to 500 numbers');
+  const interval = Math.min(Math.max(numberOf(params, 'intervalMs') ?? 0, 0), 1000);
+  const deltaMode = numberOf(params, 'deltaMode') ?? 0;
+  const screen = leaf.container.querySelector<HTMLElement>('.xterm-screen');
+  if (!screen) throw new Error('the pane has no terminal screen');
+  const r = screen.getBoundingClientRect();
+  for (const [i, deltaY] of deltas.entries()) {
+    if (i && interval) await new Promise((resolve) => setTimeout(resolve, interval));
+    screen.dispatchEvent(new WheelEvent('wheel', {
+      deltaY, deltaMode, ctrlKey: params.ctrl === true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true,
+    }));
+  }
+  return { turns: deltas.length, fontSize: leaf.terminal.options.fontSize, fontOffset: leaf.fontOffset };
+}
+
 /** Pane `leaf`'s live pages under the harness's pointer: content (its shield) and canvas pages (their cells). */
 function pageBox(leaf: ViewLeaf, params: Params): { target: HTMLElement; box: { left: number; top: number; width: number; height: number } } {
   const index = numberOf(params, 'index') ?? 0;
@@ -1065,6 +1087,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return paneKey(leafOf(tabs, params), params);
     case 'pane.pointer':
       return panePointer(leafOf(tabs, params), params);
+    case 'pane.wheel':
+      return paneWheel(leafOf(tabs, params), params);
     case 'pane.input':
       return inputState(leafOf(tabs, params));
     case 'pane.rightClick':
