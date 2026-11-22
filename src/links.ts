@@ -1,18 +1,21 @@
 /**
  * Links in a pane: the web links Termpaper finds in the text (xterm's web-links addon) and OSC 8 hyperlinks.
- * Every activation of either comes here, the one path (`activateLink`), and only a Ctrl+click (Cmd+click on
- * the Mac) that is the user's own (src/trusted.ts) opens one:
+ * Every activation of either comes here, the one path (`activateLink`), and only a click that is the user's
+ * own (src/trusted.ts), with Ctrl (Cmd on the Mac) and without moving, opens one. The owner's rule, judged on
+ * the link normalised first (`normaliseLink`; src-tauri/src/links.rs `judge` has the whole of it):
  *
  * - http:, https: and mailto: links are opened at once by the system's default handler, through the app's
- *   `open_link` command (src-tauri/src/links.rs);
- * - any other scheme (file:, ssh:, an app's scheme such as vscode:) asks first, in Termpaper's own dialog
- *   (link-confirm.ts), showing the link and its scheme, with Open and Cancel;
- * - javascript: and data: links are refused outright, and logged (by scheme alone: the log never holds what
- *   a program sent).
+ *   `open_link` command;
+ * - refused outright, and logged (by scheme and kind alone: the log never holds what a program sent):
+ *   javascript:, vbscript: and data:, a drive's path parsed as a scheme (`C:\...`), Windows' abused protocol
+ *   handlers, and (judged by the Rust side, `link_check`) a file: link to a program or a script, to another
+ *   machine, or to nothing;
+ * - any other scheme, and a file: link to a document or a folder, ask first in Termpaper's own dialog
+ *   (link-confirm.ts), which shows the URL, or for a file: link the real path it resolves to.
  *
  * The engine is never asked: xterm's own handlers called `window.open` (the addon's) and `confirm` (OSC 8's),
  * which showed the engine's dialog with the app's internal address and held the window's page until it was
- * answered. The Rust side refuses the same schemes again, and the engine opens no window and goes to no page
+ * answered. The Rust side judges again before it opens, and the engine opens no window and goes to no page
  * of its own (src-tauri/src/engine.rs).
  */
 import type { ILinkHandler, Terminal } from '@xterm/xterm';
@@ -23,44 +26,92 @@ import { trustedInput } from './trusted';
 import { confirmLink } from './link-confirm';
 import { ON_MAC } from './keys/pane-keys';
 
-/** What becomes of a link: opened at once, asked about first, or refused. */
+/** What becomes of a link: opened at once, judged by the Rust side and asked about, or refused. */
 type LinkKind = 'open' | 'ask' | 'refuse';
 
 /** The schemes opened without asking. */
 const OPEN_AT_ONCE = new Set(['http', 'https', 'mailto']);
-/** The schemes never opened: script and inline documents, which no system handler should be given. */
-const REFUSED = new Set(['javascript', 'data']);
+/**
+ * The schemes never opened: script and inline documents, and Windows' protocol handlers known to have been
+ * abused (src-tauri/src/links.rs ABUSED_SCHEMES, with its sources).
+ */
+const REFUSED = new Set([
+  'javascript', 'vbscript', 'data',
+  'ms-msdt', 'search-ms', 'search', 'ms-officecmd', 'ms-cxh', 'ms-cxh-full', 'ms-word', 'ms-excel', 'ms-powerpoint',
+  'ms-visio', 'ms-access', 'ms-publisher', 'ms-project', 'ms-infopath', 'ms-spd', 'ms-appinstaller', 'hcp', 'its',
+  'ms-its', 'mk', 'mhtml', 'shell',
+]);
+
+/** Characters taken out of a link before it is judged: C0 and C1 controls, bidi and zero-width marks. */
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+/** A link as judged: hidden characters taken out, and surrounding whitespace. @internal Exported for its tests. */
+export function normaliseLink(uri: string): string {
+  return uri.replace(HIDDEN, '').trim();
+}
 
 /** A link's scheme (lower case, without its colon) and what becomes of it; null when it is not a URL. @internal Exported for its tests. */
 export function linkVerdict(uri: string): { scheme: string; kind: LinkKind; url: string } | null {
+  const text = normaliseLink(uri);
+  // A drive's path (`C:\...`, `d:/...`): refused before it is parsed, as Chromium's parser makes it a file: URL.
+  const drive = /^([a-z]):/i.exec(text);
+  if (drive) return { scheme: drive[1]!.toLowerCase(), kind: 'refuse', url: text };
   let parsed: URL;
   try {
-    parsed = new URL(uri);
+    parsed = new URL(text);
   } catch {
     return null;
   }
   const scheme = parsed.protocol.replace(/:$/, '').toLowerCase();
-  const kind: LinkKind = REFUSED.has(scheme) ? 'refuse' : OPEN_AT_ONCE.has(scheme) ? 'open' : 'ask';
+  // A scheme of one letter is a drive's path too.
+  const kind: LinkKind = REFUSED.has(scheme) || scheme.length === 1 ? 'refuse' : OPEN_AT_ONCE.has(scheme) ? 'open' : 'ask';
   return { scheme, kind, url: parsed.href };
 }
 
-/** Whether `e` is the press that opens a link: the main button with Ctrl (Cmd on the Mac), the user's own. @internal Exported for its tests. */
+/** How far (CSS pixels) the pointer may go between a link's press and its release: further, it was a drag. */
+const CLICK_SLOP = 3;
+/** Where the last press in the document was (its button and point). */
+let press: { button: number; x: number; y: number } | null = null;
+
+/** Notes a press, for `isLinkClick` to tell a click from a drag. @internal Exported for its tests. */
+export function notePress(e: MouseEvent): void {
+  press = { button: e.button, x: e.clientX, y: e.clientY };
+}
+
+/**
+ * Whether `e` (the release) opens a link: the main button with Ctrl (Cmd on the Mac; neither with Alt, which
+ * with them is the rectangle selection's on the Mac), the user's own, released where it was pressed (a Ctrl+drag
+ * selects a rectangle, and opens nothing). @internal Exported for its tests.
+ */
 export function isLinkClick(e: MouseEvent, mac: boolean): boolean {
   const modifier = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-  return e.button === 0 && modifier && trustedInput(e);
+  const still = !!press && press.button === e.button && Math.abs(press.x - e.clientX) <= CLICK_SLOP && Math.abs(press.y - e.clientY) <= CLICK_SLOP;
+  return e.button === 0 && modifier && !e.altKey && still && trustedInput(e);
+}
+
+/** What the Rust side made of a link to ask about (`link_check`). */
+export interface LinkCheck {
+  verdict: LinkKind;
+  scheme: string;
+  /** The URL, or a file: link's real path. */
+  shown: string;
+  folder: boolean;
 }
 
 /** What activating a link does outside this module: replaced in its tests. */
 export interface LinkActions {
   /** Hands the URL to the system's handler (the `open_link` command); `asked` when the user said Open. */
   open(url: string, asked: boolean): Promise<void>;
-  /** Termpaper's own question before a scheme that is not opened at once: true for Open. */
-  confirm(url: string, scheme: string): Promise<boolean>;
+  /** The Rust side's judgement of a link to ask about (`link_check`; a refusal is logged there). */
+  check(url: string): Promise<LinkCheck>;
+  /** Termpaper's own question: true for Open. */
+  confirm(shown: string, scheme: string, folder: boolean): Promise<boolean>;
   mac: boolean;
 }
 
 const actions: LinkActions = {
   open: (url, asked) => invoke('open_link', { url, asked }),
+  check: (url) => invoke<LinkCheck>('link_check', { url }),
   confirm: confirmLink,
   mac: ON_MAC,
 };
@@ -82,8 +133,12 @@ export async function activateLink(e: MouseEvent, uri: string, using: LinkAction
     log.warn('link', `A ${verdict.scheme}: link was refused`);
     return;
   }
-  if (verdict.kind === 'ask' && !(await using.confirm(verdict.url, verdict.scheme))) return;
   try {
+    if (verdict.kind === 'ask') {
+      const checked = await using.check(verdict.url);
+      if (checked.verdict === 'refuse') return;
+      if (!(await using.confirm(checked.shown, checked.scheme, checked.folder))) return;
+    }
     await using.open(verdict.url, verdict.kind === 'ask');
   } catch (err) {
     log.warn('link', `Could not open a ${verdict.scheme}: link:`, err);
@@ -95,11 +150,40 @@ function activate(e: MouseEvent, uri: string): void {
   activateLink(e, uri).catch((err) => log.warn('link', 'A link was not handled:', err));
 }
 
-/** xterm's handler for OSC 8 links (its `linkHandler` option): every scheme comes here, to be judged. @internal Exported for its tests. */
-export const oscLinkHandler: ILinkHandler = { activate, allowNonHttpProtocols: true };
+/**
+ * An OSC 8 link's address, shown while the pointer is over it when its text is something else (the text can
+ * name one address and the link be another): as the hovered element's tooltip, as Termpaper's own buttons have.
+ */
+function hover(e: MouseEvent, uri: string, range: { start: { x: number; y: number }; end: { x: number; y: number } }, terminal?: Terminal): void {
+  const el = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>('.xterm-screen') : null;
+  if (!el) return;
+  let label = '';
+  const buffer = terminal?.buffer.active;
+  if (buffer && range.start.y === range.end.y) label = buffer.getLine(range.start.y - 1)?.translateToString(true, range.start.x - 1, range.end.x) ?? '';
+  if (label.trim() !== uri) el.title = uri;
+}
+
+function leave(e: MouseEvent): void {
+  const el = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>('.xterm-screen') : null;
+  el?.removeAttribute('title');
+}
+
+/** xterm's handler for OSC 8 links (its `linkHandler` option): every scheme comes here, to be judged. */
+function oscHandler(terminal?: Terminal): ILinkHandler {
+  return { activate, hover: (e, uri, range) => hover(e, uri, range, terminal), leave, allowNonHttpProtocols: true };
+}
+
+/** xterm's OSC 8 handler without a terminal (no label read): its tests'. @internal Exported for its tests. */
+export const oscLinkHandler: ILinkHandler = oscHandler();
+
+let pressesNoted = false;
 
 /** A terminal's links, both kinds, through `activateLink`: the web links found in its text, and OSC 8's. */
 export function attachLinks(terminal: Terminal): void {
-  terminal.options.linkHandler = oscLinkHandler;
+  if (!pressesNoted && typeof document !== 'undefined') {
+    pressesNoted = true;
+    document.addEventListener('mousedown', notePress, true);
+  }
+  terminal.options.linkHandler = oscHandler(terminal);
   terminal.loadAddon(new WebLinksAddon(activate));
 }

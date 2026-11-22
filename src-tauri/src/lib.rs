@@ -1565,6 +1565,7 @@ fn app_commands() -> (
         session_history_token,
         frontend_log::log,
         links::open_link,
+        links::link_check,
         updates::update_saved,
         updates::update_restore,
         updates::update_status,

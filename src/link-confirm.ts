@@ -1,6 +1,7 @@
 /**
  * Termpaper's question before it opens a link whose scheme it does not open at once (links.ts): a dialog over
- * the window, in the window set manager's look, with the link, its scheme, Open and Cancel. Cancel has the
+ * the window, in the window set manager's look, with the link (for a file: link, the real path it resolves
+ * to), its scheme, Open and Cancel. Cancel has the
  * keyboard, so an Enter typed on is no Open; Escape and a press outside the dialog cancel too. One question
  * at a time: a new one cancels the one before. The keyboard goes back where it was when it closes.
  */
@@ -8,8 +9,8 @@
 /** The question showing now: its answer, given when it goes. */
 let showing: { overlay: HTMLElement; answer: (open: boolean) => void } | null = null;
 
-/** Asks whether to open `url` (scheme `scheme`, without its colon): true for Open. */
-export function confirmLink(url: string, scheme: string): Promise<boolean> {
+/** Asks whether to open `url` (scheme `scheme`, without its colon; a file: link's path, a folder's with `folder`): true for Open. */
+export function confirmLink(url: string, scheme: string, folder = false): Promise<boolean> {
   showing?.answer(false);
   return new Promise<boolean>((resolve) => {
     const active = document.activeElement;
@@ -31,7 +32,8 @@ export function confirmLink(url: string, scheme: string): Promise<boolean> {
 
     const text = document.createElement('div');
     text.className = 'wsm-text';
-    text.textContent = `Open this ${scheme}: link with the program your system opens it with?`;
+    text.textContent = scheme !== 'file' ? `Open this ${scheme}: link with the program your system opens it with?`
+      : folder ? 'Open this folder?' : 'Open this file with the program your system opens it with?';
     const link = document.createElement('div');
     link.className = 'link-confirm-url';
     link.textContent = url;

@@ -1,24 +1,39 @@
 """The links check's program (harness/checks/links.json): links to click in the pane's text, and pages whose links
 must take nowhere.
 
-It prints a web link Termpaper finds in the text and OSC 8 hyperlinks of each kind of scheme (https, file, mailto,
-javascript, data), each on a line of its own. Then a content page and a canvas page each follow a link to a web
-page, one with a new window as its target, call window.open and send the window's top elsewhere, and say where
-they still are ("heard ... still here"): a page's frame stays on its own document, and the window on the app's
-page. It ends once both have said so (20 s at most), its pages frozen where they were.
+It prints a web link Termpaper finds in the text and OSC 8 hyperlinks of each kind it judges, each on a line of its
+own: https (its text not its address), mailto (with an attachment parameter), an app's scheme (vscode:, its text
+not its address), a file: link to a document and to a folder, and the kinds refused outright: javascript:, data:,
+a file: link to a program (an .exe) and to a script (an executable file, a .bat on Windows), a file: link to
+another machine in two spellings, a drive's path, and two of Windows' abused handlers (ms-msdt:, search-ms:). The
+files are made in a folder of its own under the temp folder. Then a content page and a canvas page each follow a
+link within the page (#part, which the runtime scrolls to), a link to a web page, one with a new window as its
+target, call window.open and send the window's top elsewhere, and say where they still are ("heard ... still
+here"): a page's frame stays on its own document, and the window on the app's page. It ends once both have said so
+(20 s at most), its pages frozen where they were.
 
     links_probe.py RUN    (RUN: the run's stamp, in the links)
 """
 import os
 import pathlib
 import sys
+import tempfile
 import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "clients", "python", "src"))
 from termpaper import Termpaper  # noqa: E402
 
 RUN = sys.argv[1] if len(sys.argv) > 1 else "run"
-FILE_URL = pathlib.Path(os.path.abspath(__file__)).as_uri()
+SCRATCH = pathlib.Path(tempfile.mkdtemp(prefix=f"termpaper-links-{RUN}-"))
+(SCRATCH / "notes.txt").write_text("notes\n")
+(SCRATCH / "tool.exe").write_text("not really a program\n")
+if os.name == "nt":
+    SCRIPT = SCRATCH / "run.bat"
+    SCRIPT.write_text("@echo off\n")
+else:
+    SCRIPT = SCRATCH / "tool"
+    SCRIPT.write_text("#!/bin/sh\n")
+    SCRIPT.chmod(0o755)
 
 
 def osc8(url: str, text: str) -> str:
@@ -33,13 +48,19 @@ def say(text: str) -> None:
 # What a page does with links: each would take its frame, a new window or the window elsewhere.
 TRIES = """
   const a = (href, target) => { const l = document.createElement('a'); l.href = href; if (target) l.target = target; document.body.appendChild(l); return l; };
+  const part = document.createElement('h3');
+  part.id = 'part two';
+  let reached = 'no';
+  part.scrollIntoView = () => { reached = 'yes'; };
+  document.body.appendChild(part);
   setTimeout(() => {
+    a('#part%20two').click();
     a('https://example.com/page-link').click();
     a('https://example.com/page-new-window', '_blank').click();
     let opened = 'none';
     try { if (window.open('https://example.com/page-open')) opened = 'a window'; } catch (e) { opened = 'threw'; }
     try { window.top.location.href = 'https://example.com/page-top'; } catch (e) { /* sandboxed: no top navigation */ }
-    setTimeout(() => termpaper.send('heard', WHAT + ' still here at ' + location.href + ', window.open gave ' + opened), 1500);
+    setTimeout(() => termpaper.send('heard', WHAT + ' still here at ' + location.href + ', window.open gave ' + opened + ', #part reached ' + reached), 1500);
   }, 500);
 """
 
@@ -58,10 +79,17 @@ CANVAS = f"""<script>
 
 say(f"web https://example.com/web-link-{RUN} end")
 say(f"osc {osc8(f'https://example.org/osc8-link-{RUN}', 'OSC8-LINK')} end")
-say(f"file {osc8(FILE_URL, 'FILE-LINK')} end")
-say(f"mail {osc8(f'mailto:links-{RUN}@example.com', 'MAIL-LINK')} end")
+say(f"file {osc8((SCRATCH / 'notes.txt').as_uri(), 'FILE-LINK')} end")
+say(f"folder {osc8(SCRATCH.as_uri(), 'FOLDER-LINK')} end")
+say(f"mail {osc8(f'mailto:links-{RUN}@example.com?attach=/etc/passwd', 'MAIL-LINK')} end")
+say(f"app {osc8(f'vscode://file/links-{RUN}.txt', 'APP-LINK')} end")
 say(f"js {osc8('javascript:alert(1)', 'JS-LINK')} end")
 say(f"data {osc8('data:text/html,<p>hi</p>', 'DATA-LINK')} end")
+say(f"exe {osc8((SCRATCH / 'tool.exe').as_uri(), 'EXE-LINK')} end")
+say(f"script {osc8(SCRIPT.as_uri(), 'SCRIPT-LINK')} end")
+say(f"unc {osc8('file://attacker.example/share/report.pdf', 'UNC-LINK')} {osc8('file:///%5C%5Cattacker.example%5Cshare%5Creport.pdf', 'UNC2-LINK')} end")
+say(f"drive {osc8(chr(67) + ':' + chr(92) + 'Windows' + chr(92) + 'System32' + chr(92) + 'calc.exe', 'DRIVE-LINK')} end")
+say(f"handlers {osc8('ms-msdt:/id PCWDiagnostic', 'MSDT-LINK')} {osc8('search-ms:query=x', 'SEARCH-LINK')} end")
 
 tp = Termpaper()
 heard: set[str] = set()

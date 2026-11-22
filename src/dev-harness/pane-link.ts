@@ -1,13 +1,15 @@
 /**
  * The dev harness's click on a link in a pane (pane.link): the pointer brought over text on the pane's
  * screen, then pressed and released there as the user's own press (src/trusted.ts actAsUser), with Ctrl
- * (Cmd on the Mac) held unless `modifier` is false. With no window focused and no system input.
+ * (Cmd on the Mac) held unless `modifier` is false; with `drag` (cells), the pointer goes that many cells to
+ * the right between the press and the release. With no window focused and no system input.
  *
  * While it is handled, the engine's own dialogs and windows (`alert`, `confirm`, `prompt`, `window.open`)
  * are recorded instead of shown (`engine`): a check sees whether anything asked the engine, and nothing of
  * the engine's shows on the desktop or holds the page. What came of it: whether xterm took the text for a
- * link (`hovered`: its pointer cursor), the cell pressed, the engine's calls, and Termpaper's question
- * (`dialog`: its text, link and buttons) when it shows. Which links were handed to the system is the app's
+ * link (`hovered`: its pointer cursor), the cell pressed, the engine's calls, Termpaper's question
+ * (`dialog`: its text, link and buttons) when it shows, and whether a rectangle selection was left
+ * (`rectangle`: it would take the next Ctrl+C from the program). Which links were handed to the system is the app's
  * to say (app.links).
  */
 import type { Terminal } from '@xterm/xterm';
@@ -42,7 +44,7 @@ function dialogState(): { scheme: string; text: string; url: string; buttons: st
   };
 }
 
-export async function paneLink(terminal: Terminal, container: HTMLElement, params: Params): Promise<unknown> {
+export async function paneLink(terminal: Terminal, container: HTMLElement, params: Params, rectangle: () => string | null = () => null): Promise<unknown> {
   if (typeof params.text !== 'string') throw new Error('text is not a string');
   const re = new RegExp(params.text);
   const screen = container.querySelector<HTMLElement>('.xterm-screen');
@@ -55,7 +57,8 @@ export async function paneLink(terminal: Terminal, container: HTMLElement, param
   const mac = /Mac/.test(navigator.platform);
   const held = params.modifier !== false;
   const base = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, ctrlKey: held && !mac, metaKey: held && mac };
-  const fire = (type: string, buttons: number) => screen.dispatchEvent(actAsUser(new MouseEvent(type, { ...base, buttons })));
+  const fire = (type: string, buttons: number, dx = 0) => screen.dispatchEvent(actAsUser(new MouseEvent(type, { ...base, clientX: x + dx, buttons })));
+  const drag = typeof params.drag === 'number' ? params.drag * (box.width / terminal.cols) : 0;
 
   const engine: { call: string; arg: string }[] = [];
   const saved = ENGINE_CALLS.map((name) => [name, window[name]] as const);
@@ -70,11 +73,13 @@ export async function paneLink(terminal: Terminal, container: HTMLElement, param
     // xterm finds the link under the pointer as it moves (its providers may answer later): its pointer shows.
     const hovered = await until(() => screen.classList.contains('xterm-cursor-pointer') || null, 'the link under the pointer', 1500, 20).then(() => true, () => false);
     fire('mousedown', 1);
-    fire('mouseup', 0);
-    fire('click', 0);
+    if (drag) fire('mousemove', 1, drag);
+    fire('mouseup', 0, drag);
+    fire('click', 0, drag);
     await new Promise((resolve) => setTimeout(resolve, typeof params.settleMs === 'number' ? params.settleMs : 300));
+    const left = rectangle() !== null;
     fire('mousemove', 0);
-    return { at, dialog: dialogState(), engine, hovered, modifier: held ? (mac ? 'meta' : 'ctrl') : 'none' };
+    return { at, dialog: dialogState(), engine, hovered, modifier: held ? (mac ? 'meta' : 'ctrl') : 'none', rectangle: left };
   } finally {
     for (const [name, fn] of saved) (window as unknown as Record<string, unknown>)[name] = fn;
   }

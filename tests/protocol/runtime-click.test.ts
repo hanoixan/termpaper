@@ -105,13 +105,35 @@ describe('the page runtime: a link in a page takes nothing anywhere', () => {
     expect(clickOn('https://example.com/')).toBe(true);
     expect(clickOn('https://example.com/', { target: '_blank' })).toBe(true);
     expect(clickOn('file:///etc/hosts')).toBe(true);
-    expect(clickOn('javascript:void 0')).toBe(true);
+    expect(clickOn('page.html')).toBe(true);
     expect(clickOn('#part', { type: 'auxclick', button: 1 })).toBe(true);
+    expect(clickOn('javascript:void 0', { type: 'auxclick', button: 1 })).toBe(true);
   });
 
-  it('leaves a link within the page, and an anchor that is no link', () => {
+  it('follows a link within the page by script, scrolling to its part, the engine never navigating', () => {
     rf = runtimeFrame({ code: LINE_FEED_RUNTIME });
-    expect(clickOn('#part')).toBe(false);
+    const part = rf.win.document.createElement('h2');
+    part.id = 'part two';
+    rf.win.document.body.appendChild(part);
+    const named = rf.win.document.createElement('a');
+    named.setAttribute('name', 'old');
+    rf.win.document.body.appendChild(named);
+    const scrolled: string[] = [];
+    rf.win.Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.id || this.getAttribute('name') || ''); };
+    const top = vi.fn();
+    rf.win.scrollTo = top as never;
+    expect(clickOn('#part%20two')).toBe(true);
+    expect(clickOn('#old')).toBe(true);
+    expect(clickOn('#')).toBe(true);
+    expect(clickOn('#nowhere')).toBe(true);
+    expect(scrolled).toEqual(['part two', 'old']);
+    expect(top).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a javascript: link to the page (it runs there, in its sandbox), and an anchor that is no link', () => {
+    rf = runtimeFrame({ code: LINE_FEED_RUNTIME });
+    expect(clickOn('javascript:void 0')).toBe(false);
+    expect(clickOn(' JavaScript:void 0')).toBe(false);
     expect(clickOn(null)).toBe(false);
   });
 

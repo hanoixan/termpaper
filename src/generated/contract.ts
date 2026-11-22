@@ -106,6 +106,7 @@ export const APP_COMMANDS = [
   'session_history_token',
   'log',
   'open_link',
+  'link_check',
   'update_saved',
   'update_restore',
   'update_status',

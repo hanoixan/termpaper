@@ -95,7 +95,9 @@ export function startsRectSelection(e: Pick<MouseEvent, 'button' | 'ctrlKey' | '
 
 /**
  * Ctrl+drag (Option+Cmd+drag on macOS: `mac`) selects a rectangle of cells (`cursor`'s mouse rectangle). The
- * document is listened to while the drag lasts, and not after `signal` aborts.
+ * document is listened to while the drag lasts, and not after `signal` aborts. A press released on the cell it
+ * began on selects nothing (the rectangle is dropped): Ctrl+click is a link's click (links.ts), and a one-cell
+ * rectangle left behind would take the next Ctrl+C from the program.
  */
 export function wireRectSelection(container: HTMLElement, terminal: Terminal, cursor: SelectionCursor, signal: AbortSignal, mac: () => boolean = () => false): void {
   let drag: AbortController | null = null;
@@ -111,6 +113,8 @@ export function wireRectSelection(container: HTMLElement, terminal: Terminal, cu
     const col = Math.floor((e.clientX - rect.left) / dims.width);
     const row = Math.floor((e.clientY - rect.top) / dims.height) + terminal.buffer.active.viewportY;
     cursor.startMouseRect(col, row);
+    const start = { col, row };
+    let moved = false;
     e.preventDefault();
     if (drag) return;
     drag = new AbortController();
@@ -125,13 +129,24 @@ export function wireRectSelection(container: HTMLElement, terminal: Terminal, cu
       const buf = terminal.buffer.active;
       const col = Math.max(0, Math.min(Math.floor((e.clientX - rect.left) / dims.width), terminal.cols - 1));
       const row = Math.max(0, Math.min(Math.floor((e.clientY - rect.top) / dims.height) + buf.viewportY, buf.baseY + terminal.rows - 1));
+      if (col !== start.col || row !== start.row) moved = true;
       cursor.updateMouseRect(col, row);
     }, listening);
 
-    document.addEventListener('mouseup', () => {
+    document.addEventListener('mouseup', (e) => {
       drag?.abort();
       drag = null;
-      cursor.finishMouseRect();
+      // Moved by the release's own place too: xterm's selection may have kept the moves from this listener.
+      const dims = cellMetrics(terminal);
+      const screen = container.querySelector('.xterm-screen');
+      if (dims && screen) {
+        const rect = screen.getBoundingClientRect();
+        const col = Math.floor((e.clientX - rect.left) / dims.width);
+        const row = Math.floor((e.clientY - rect.top) / dims.height) + terminal.buffer.active.viewportY;
+        if (col !== start.col || row !== start.row) moved = true;
+      }
+      if (moved) cursor.finishMouseRect();
+      else cursor.exit();
     }, listening);
   });
 }

@@ -1,12 +1,12 @@
 {
   "name": "links",
   "title": "Ctrl+click opens links with the system, and nothing of the engine's shows",
-  "description": "The owner's report: clicking a web link tried to open it inside the app, showed an error and left the window taking no keyboard or mouse. Every link activation now goes through src/links.ts to the app's open command (src-tauri/src/links.rs), which hands it to the system's default handler; the dev harness takes the URL instead (app.links), so no browser opens in a check. A Ctrl+click (Cmd+click on the Mac) opens a web link Termpaper finds in the text or an OSC 8 link: http, https and mailto at once, other schemes after Termpaper's own question, javascript: and data: never. Pages' links take neither their frame nor the window anywhere. The automatic steps click through the page's own events as the user's own presses (pane.link), with no window focused (run with -AutoOnly); the engine's own dialogs are recorded, never shown. The manual step opens a real link in the real browser.",
+  "description": "The owner's report: clicking a web link tried to open it inside the app, showed an error and left the window taking no keyboard or mouse. Every link activation now goes through src/links.ts to the app's commands (src-tauri/src/links.rs: link_check, open_link), which hand it to the system's default handler; the dev harness takes the link instead (app.links), so no browser opens in a check. A Ctrl+click (Cmd+click on the Mac) without moving opens a web link Termpaper finds in the text or an OSC 8 link: http, https and mailto at once; other schemes, and a file: link to a document or a folder, after Termpaper's own question showing the real address or path; never javascript:, vbscript:, data:, a drive's path, Windows' abused handlers, or a file: link to a program, a script or another machine. Pages' links take neither their frame nor the window anywhere. The automatic steps click through the page's own events as the user's own presses (pane.link), with no window focused (run with -AutoOnly); the engine's own dialogs are recorded, never shown. The manual step opens a real link in the real browser.",
   "steps": [
     {
       "id": "start",
       "title": "The probe's links and pages are shown",
-      "text": "Content is allowed without asking; the default shell runs harness/checks/assets/links_probe.py, which prints a web link and OSC 8 links of each kind of scheme, then shows a content page and a canvas page that each follow a link, open a window and send the window elsewhere. Both pages are still on their own documents afterwards and still talk to the program (the page runtime prevents a link's click: a frame sent elsewhere is refused, and WebView2 then leaves it blank), the window is still the app's one window, and the probe ends.",
+      "text": "Content is allowed without asking; the default shell runs harness/checks/assets/links_probe.py, which prints a web link and OSC 8 links of each kind Termpaper judges, then shows a content page and a canvas page that each follow a link within the page (#part, scrolled to by the page runtime), follow a link to a web page, open a window and send the window elsewhere. Both pages are still on their own documents afterwards, reached their #part, and still talk to the program (the page runtime prevents a link's navigation: a frame sent elsewhere is refused, and WebView2 then leaves it blank); the window is still the app's one window, and the probe ends.",
       "kind": "auto",
       "run": [
         {
@@ -123,11 +123,11 @@
         },
         {
           "method": "pane.text",
-          "expect": "(?m)^heard content still here at about:(srcdoc|blank), window\\.open gave none"
+          "expect": "(?m)^heard content still here at about:(srcdoc|blank), window\\.open gave none, #part reached yes"
         },
         {
           "method": "pane.text",
-          "expect": "(?m)^heard canvas still here at about:(srcdoc|blank), window\\.open gave none"
+          "expect": "(?m)^heard canvas still here at about:(srcdoc|blank), window\\.open gave none, #part reached yes"
         },
         {
           "method": "window.list",
@@ -139,7 +139,7 @@
           "expect": "\"opened\":\\[\\]"
         }
       ],
-      "verify": "The probe's six link lines, the content page and the canvas strip (frozen), and 'links-probe done'.",
+      "verify": "The probe's link lines, the content page and the canvas strip (frozen), and 'links-probe done'.",
       "shots": {
         "windows": "main"
       }
@@ -147,7 +147,7 @@
     {
       "id": "web-link",
       "title": "Ctrl+click on a web link opens it, asking nothing",
-      "text": "A Ctrl+click (Cmd+click on the Mac) on the https link xterm finds in the text asks the app's open command for exactly that URL (the dev harness takes it, so no browser opens). Neither the engine (window.open, confirm) nor Termpaper's question is asked.",
+      "text": "A Ctrl+click (Cmd+click on the Mac) on the https link xterm finds in the text asks the app's open command for exactly that URL (the dev harness takes it, so no browser opens). Neither the engine (window.open, confirm) nor Termpaper's question is asked, and no rectangle selection is left behind.",
       "kind": "auto",
       "required": "the owner's report: a web link opened inside the app, with the engine's error",
       "run": [
@@ -156,7 +156,7 @@
           "params": {
             "text": "https://example\\.com/web-link-"
           },
-          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\""
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "app.links",
@@ -177,7 +177,7 @@
           "params": {
             "text": "OSC8-LINK"
           },
-          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\""
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "app.links",
@@ -190,8 +190,8 @@
     },
     {
       "id": "mail-link",
-      "title": "A mailto: link opens at once too",
-      "text": "Ctrl+click on an OSC 8 mailto: link: opened without a question.",
+      "title": "A mailto: link opens at once, without its attachment",
+      "text": "Ctrl+click on an OSC 8 mailto: link with an attach= parameter: opened without a question, the parameter some mail programs take as a file to attach dropped.",
       "kind": "auto",
       "run": [
         {
@@ -199,7 +199,7 @@
           "params": {
             "text": "MAIL-LINK"
           },
-          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\""
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "app.links",
@@ -222,7 +222,7 @@
             "text": "https://example\\.com/web-link-",
             "modifier": false
           },
-          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"none\""
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"none\",\"rectangle\":false"
         },
         {
           "method": "pane.link",
@@ -230,7 +230,47 @@
             "text": "OSC8-LINK",
             "modifier": false
           },
-          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"none\""
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"none\",\"rectangle\":false"
+        },
+        {
+          "method": "app.links",
+          "params": {},
+          "expect": "\"opened\":\\[\\]"
+        }
+      ]
+    },
+    {
+      "id": "app-link",
+      "title": "An app's scheme asks first, showing the link's address, not its text",
+      "text": "Ctrl+click on an OSC 8 vscode: link whose text (APP-LINK) is not its address: Termpaper's question shows the address and its scheme. Cancel opens nothing.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "APP-LINK"
+          },
+          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"scheme\":\"Scheme: vscode:\",\"text\":\"Open this vscode: link with the program your system opens it with\\?\",\"url\":\"vscode://file/links-{{run}}\\.txt\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".link-confirm-cancel"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".link-confirm",
+            "gone": true,
+            "timeoutMs": 3000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
         },
         {
           "method": "app.links",
@@ -241,17 +281,17 @@
     },
     {
       "id": "file-asks",
-      "title": "A file: link asks first, in Termpaper's own question",
-      "text": "Ctrl+click on an OSC 8 file: link shows Termpaper's question (the link, its scheme, Open and Cancel), not the engine's; nothing is opened yet, and no window opened.",
+      "title": "A file: link to a document asks first, in Termpaper's own question, showing its real path",
+      "text": "Ctrl+click on an OSC 8 file: link to a document shows Termpaper's question (the real path the link resolves to, its scheme, Open and Cancel), not the engine's; nothing is opened yet, and no window opened.",
       "kind": "auto",
-      "required": "the owner's rule: other schemes ask first in Termpaper's own confirmation, never the engine's",
+      "required": "the owner's rule: a file: link to a document asks first in Termpaper's own confirmation, showing the real path",
       "run": [
         {
           "method": "pane.link",
           "params": {
             "text": "FILE-LINK"
           },
-          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"scheme\":\"Scheme: file:\",\"text\":\"Open this file: link with the program your system opens it with\\?\",\"url\":\"file:///[^\"]*links_probe\\.py\"\\},\"engine\":\\[\\],\"hovered\":true"
+          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"scheme\":\"Scheme: file:\",\"text\":\"Open this file with the program your system opens it with\\?\",\"url\":\"[^\"]*termpaper-links-{{run}}-[^\"]*notes\\.txt\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "app.links",
@@ -263,7 +303,7 @@
           "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"
         }
       ],
-      "verify": "Termpaper's Open Link question over the window, with the file: URL of links_probe.py, 'Scheme: file:', Open and Cancel; no engine dialog.",
+      "verify": "Termpaper's Open Link question over the window, with the real path of the probe's notes.txt, 'Scheme: file:', Open and Cancel; no engine dialog.",
       "shots": {
         "windows": "main"
       }
@@ -271,7 +311,7 @@
     {
       "id": "file-cancel",
       "title": "Cancel opens nothing; Open opens the file link",
-      "text": "Cancel closes the question and nothing is opened. Asked again, Open hands the file: URL to the open command.",
+      "text": "Cancel closes the question and nothing is opened. Asked again, Open hands the file: link to the open command.",
       "kind": "auto",
       "run": [
         {
@@ -304,7 +344,7 @@
           "params": {
             "text": "FILE-LINK"
           },
-          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"scheme\":\"Scheme: file:\",\"text\":\"Open this file: link with the program your system opens it with\\?\",\"url\":\"file:///[^\"]*links_probe\\.py\"\\},\"engine\":\\[\\],\"hovered\":true"
+          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"scheme\":\"Scheme: file:\",\"text\":\"Open this file with the program your system opens it with\\?\",\"url\":\"[^\"]*termpaper-links-{{run}}-[^\"]*notes\\.txt\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "ui.click",
@@ -331,29 +371,119 @@
           "params": {
             "clear": true
           },
-          "expect": "\"opened\":\\[\"file:///[^\"]*links_probe\\.py\"\\]"
+          "expect": "\"opened\":\\[\"file:///[^\"]*termpaper-links-{{run}}-[^\"]*/notes\\.txt\"\\]"
+        }
+      ]
+    },
+    {
+      "id": "folder-asks",
+      "title": "A file: link to a folder asks to open the folder",
+      "text": "Ctrl+click on an OSC 8 file: link to a folder: the question says it opens the folder, and shows its real path. Cancel opens nothing.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "FOLDER-LINK"
+          },
+          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"scheme\":\"Scheme: file:\",\"text\":\"Open this folder\\?\",\"url\":\"[^\"]*termpaper-links-{{run}}-[^\"]*\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".link-confirm-cancel"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".link-confirm",
+            "gone": true,
+            "timeoutMs": 3000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "app.links",
+          "params": {},
+          "expect": "\"opened\":\\[\\]"
         }
       ]
     },
     {
       "id": "refused",
-      "title": "javascript: and data: links are refused, and logged",
-      "text": "Ctrl+click on an OSC 8 javascript: link and a data: link: nothing is opened, nothing asks, and the log says each was refused (by scheme alone).",
+      "title": "Programs, scripts, other machines, drives' paths, abused handlers, javascript: and data: are refused, and logged",
+      "text": "Ctrl+click on each kind refused outright: nothing is opened, no question shows, the engine is not asked, and the log says each was refused (by scheme and kind alone): a javascript: and a data: link, a file: link to a program (.exe) and to a script (an executable file; a .bat on Windows), a file: link to another machine in two spellings (a host, and an encoded UNC path), a drive's path (C:\\...), and ms-msdt: and search-ms:.",
       "kind": "auto",
+      "required": "the owner's ruling: confirm, but never run programs or reach other machines",
       "run": [
         {
           "method": "pane.link",
           "params": {
             "text": "JS-LINK"
           },
-          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\""
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "pane.link",
           "params": {
             "text": "DATA-LINK"
           },
-          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\""
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "EXE-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "SCRIPT-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "UNC-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "UNC2-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "DRIVE-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "MSDT-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "SEARCH-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "harness.wait",
@@ -365,6 +495,13 @@
           "method": "app.links",
           "params": {},
           "expect": "\"opened\":\\[\\]"
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".link-confirm"
+          },
+          "expect": "^\\[\\]$"
         },
         {
           "method": "log.read",
@@ -379,6 +516,154 @@
             "from": 0
           },
           "expect": "A data: link was refused"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "a file: link was refused: it is a program or a script[\\s\\S]*a file: link was refused: it is a program or a script"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "a file: link was refused: it is on another machine[\\s\\S]*a file: link was refused: it is on another machine"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "A c: link was refused"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "A ms-msdt: link was refused"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "A search-ms: link was refused"
+        }
+      ]
+    },
+    {
+      "id": "ctrl-c-after",
+      "title": "After a Ctrl+click on a link, Ctrl+C still interrupts the program",
+      "text": "With a program running, a Ctrl+click on a link opens it and leaves no rectangle selection behind, so the next Ctrl+C reaches the program, which ends with KeyboardInterrupt.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.links",
+          "params": {
+            "clear": true
+          },
+          "expect": "\"opened\":\\[\\]"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py -c \"import time; print('sleeping-{{run}}', flush=True); time.sleep(60)\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 -c \"import time; print('sleeping-{{run}}', flush=True); time.sleep(60)\""
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) -c \"import time; print('sleeping-{{run}}', flush=True); time.sleep(60)\""
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^sleeping-{{run}}",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "https://example\\.com/web-link-"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "app.links",
+          "params": {
+            "clear": true
+          },
+          "expect": "\"opened\":\\[\"https://example\\.com/web-link-{{run}}\"\\]"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "ctrl": true
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "KeyboardInterrupt",
+            "timeoutMs": 10000
+          }
+        }
+      ]
+    },
+    {
+      "id": "drag",
+      "title": "A Ctrl+drag over a link selects, and opens nothing",
+      "text": "A Ctrl+drag (Cmd+drag on the Mac) that starts and ends on the same web link: no link is opened, nothing asks; off the Mac the drag leaves its rectangle selection (Escape ends it).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "https://example\\.com/web-link-",
+            "drag": 6
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":(true|false)"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "app.links",
+          "params": {},
+          "expect": "\"opened\":\\[\\]"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Escape",
+            "code": "Escape"
+          }
         }
       ]
     },

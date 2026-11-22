@@ -1,33 +1,37 @@
 /**
- * Links in a pane (src/links.ts): only the user's own Ctrl+click (Cmd+click on the Mac) opens one; http,
- * https and mailto at once, other schemes after Termpaper's question (src/link-confirm.ts), javascript: and
- * data: never; and both kinds of link, the web links found in the text and OSC 8's, come to it through
- * xterm, never to the engine's window.open or confirm.
+ * Links in a pane (src/links.ts): only the user's own Ctrl+click (Cmd+click on the Mac), released where it was
+ * pressed, opens one; http, https and mailto at once; script, inline documents, drives' paths and abused
+ * Windows handlers never; other schemes after the Rust side's judgement (src-tauri/src/links.rs, whose own
+ * tests cover file: links) and Termpaper's question (src/link-confirm.ts); and both kinds of link, the web
+ * links found in the text and OSC 8's, come to it through xterm, never to the engine's window.open or confirm.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 const users = new WeakSet<Event>();
 vi.mock('../src/trusted', () => ({ trustedInput: (e: Event) => users.has(e) }));
-const invoked = vi.fn((_cmd: string, _args?: unknown) => Promise.resolve());
+const invoked = vi.fn((cmd: string, _args?: unknown): Promise<unknown> =>
+  Promise.resolve(cmd === 'link_check' ? { verdict: 'ask', scheme: 'file', shown: '/etc/hosts', folder: false } : undefined));
 vi.mock('../src/invoke', () => ({ invoke: (cmd: string, args?: unknown) => invoked(cmd, args) }));
 
 import { Terminal } from '@xterm/xterm';
-import { activateLink, attachLinks, isLinkClick, linkVerdict, oscLinkHandler, type LinkActions } from '../src/links';
+import { activateLink, attachLinks, isLinkClick, linkVerdict, normaliseLink, notePress, oscLinkHandler, type LinkActions, type LinkCheck } from '../src/links';
 import { confirmLink } from '../src/link-confirm';
 import { log } from '../src/log';
 
-/** A press as the user's own, with Ctrl or Cmd (or neither). */
-function press(init: MouseEventInit = {}, user = true): MouseEvent {
-  const e = new MouseEvent('mouseup', { button: 0, cancelable: true, ...init });
+/** A click as the user's own, with Ctrl or Cmd (or neither): its press noted at `from`, released at 10, 10. */
+function press(init: MouseEventInit = {}, user = true, from: [number, number] = [10, 10]): MouseEvent {
+  notePress(new MouseEvent('mousedown', { button: init.button ?? 0, clientX: from[0], clientY: from[1] }));
+  const e = new MouseEvent('mouseup', { button: 0, cancelable: true, clientX: 10, clientY: 10, ...init });
   if (user) users.add(e);
   return e;
 }
 
-function fakes(confirmed = true, mac = false) {
+function fakes(confirmed = true, mac = false, checked: Partial<LinkCheck> = {}) {
   const open = vi.fn((_url: string, _asked: boolean) => Promise.resolve());
-  const confirm = vi.fn((_url: string, _scheme: string) => Promise.resolve(confirmed));
-  const actions: LinkActions = { open, confirm, mac };
-  return { open, confirm, actions };
+  const check = vi.fn((url: string): Promise<LinkCheck> => Promise.resolve({ verdict: 'ask', scheme: new URL(url).protocol.slice(0, -1), shown: url, folder: false, ...checked }));
+  const confirm = vi.fn((_shown: string, _scheme: string, _folder: boolean) => Promise.resolve(confirmed));
+  const actions: LinkActions = { open, check, confirm, mac };
+  return { open, check, confirm, actions };
 }
 
 afterEach(() => {
@@ -42,17 +46,27 @@ describe('linkVerdict', () => {
     expect(linkVerdict('mailto:a@example.com')?.kind).toBe('open');
   });
 
-  it('asks before any other scheme', () => {
+  it('leaves any other scheme to the Rust side\'s judgement and the question', () => {
     for (const uri of ['file:///etc/hosts', 'file:///C:/Windows/win.ini', 'vscode://file/x', 'ssh://host', 'tel:+1555']) {
       expect(linkVerdict(uri)?.kind, uri).toBe('ask');
     }
     expect(linkVerdict('vscode://file/x')?.scheme).toBe('vscode');
   });
 
-  it('refuses script and inline documents, whatever their case', () => {
-    for (const uri of ['javascript:alert(1)', 'JavaScript:alert(1)', 'data:text/html,<b>x</b>', 'DATA:,x']) {
+  it('refuses script, inline documents, drives\' paths and abused Windows handlers, whatever their case', () => {
+    for (const uri of ['javascript:alert(1)', 'JavaScript:alert(1)', 'vbscript:x', 'data:text/html,<b>x</b>', 'DATA:,x',
+      'C:\\Windows\\System32\\calc.exe', 'd:/x.pdf', 'ms-msdt:/id PCWDiagnostic', 'MS-MSDT:x', 'search-ms:query=x', 'search:x',
+      'ms-officecmd:{}', 'ms-cxh:x', 'ms-word:ofe|u|https://x/y.docx', 'ms-appinstaller:?source=x', 'hcp://x', 'shell:startup']) {
       expect(linkVerdict(uri)?.kind, uri).toBe('refuse');
     }
+  });
+
+  it('judges the link with control, bidi and zero-width characters and surrounding whitespace taken out', () => {
+    expect(normaliseLink(' \u2066https://example.com/\u2069\n')).toBe('https://example.com/');
+    expect(linkVerdict('\u202ejavascript:alert(1)')?.kind).toBe('refuse');
+    expect(linkVerdict(' java\tscript:alert(1)')?.kind).toBe('refuse');
+    expect(linkVerdict('ms-\u200bmsdt:x')?.kind).toBe('refuse');
+    expect(linkVerdict('\u0000ms-msdt:x')?.kind).toBe('refuse');
   });
 
   it('is null for what is not a URL', () => {
@@ -62,60 +76,83 @@ describe('linkVerdict', () => {
 });
 
 describe('isLinkClick', () => {
-  it('is the user\'s Ctrl+click off the Mac, and Cmd+click on it', () => {
+  it('is the user\'s Ctrl+click off the Mac, and Cmd+click on it, without Alt', () => {
     expect(isLinkClick(press({ ctrlKey: true }), false)).toBe(true);
     expect(isLinkClick(press({ metaKey: true }), true)).toBe(true);
     expect(isLinkClick(press({ metaKey: true }), false)).toBe(false);
     expect(isLinkClick(press({ ctrlKey: true }), true)).toBe(false);
     expect(isLinkClick(press(), false)).toBe(false);
+    // Option+Cmd is the Mac's rectangle selection; Ctrl+Alt is AltGr off it.
+    expect(isLinkClick(press({ metaKey: true, altKey: true }), true)).toBe(false);
+    expect(isLinkClick(press({ ctrlKey: true, altKey: true }), false)).toBe(false);
   });
 
   it('is never a script\'s press, nor another button\'s', () => {
     expect(isLinkClick(press({ ctrlKey: true }, false), false)).toBe(false);
     expect(isLinkClick(press({ ctrlKey: true, button: 1 }), false)).toBe(false);
   });
+
+  it('is never a drag: a release away from its press is a rectangle selection\'s', () => {
+    expect(isLinkClick(press({ ctrlKey: true }, true, [12, 11]), false)).toBe(true);
+    expect(isLinkClick(press({ ctrlKey: true }, true, [40, 10]), false)).toBe(false);
+    expect(isLinkClick(press({ ctrlKey: true }, true, [10, 30]), false)).toBe(false);
+  });
 });
 
 describe('activateLink', () => {
   it('opens an https link at once, asking nothing', async () => {
-    const { open, confirm, actions } = fakes();
+    const { open, check, confirm, actions } = fakes();
     await activateLink(press({ ctrlKey: true }), 'https://example.com/x', actions);
     expect(open).toHaveBeenCalledWith('https://example.com/x', false);
+    expect(check).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  it('does nothing at a plain click, or at a click that is not the user\'s', async () => {
+  it('does nothing at a plain click, a drag, or a click that is not the user\'s', async () => {
     const { open, confirm, actions } = fakes();
     await activateLink(press(), 'https://example.com/x', actions);
+    await activateLink(press({ ctrlKey: true }, true, [80, 10]), 'https://example.com/x', actions);
     await activateLink(press({ ctrlKey: true }, false), 'https://example.com/x', actions);
     expect(open).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  it('asks before a file: link, and opens it only at Open', async () => {
-    const yes = fakes(true);
-    await activateLink(press({ ctrlKey: true }), 'file:///etc/hosts', yes.actions);
-    expect(yes.confirm).toHaveBeenCalledWith('file:///etc/hosts', 'file');
-    expect(yes.open).toHaveBeenCalledWith('file:///etc/hosts', true);
+  it('asks before a file: link, showing what the Rust side resolved, and opens it only at Open', async () => {
+    const yes = fakes(true, false, { shown: '/home/me/notes.txt' });
+    await activateLink(press({ ctrlKey: true }), 'file:///home/me/link-to-notes', yes.actions);
+    expect(yes.check).toHaveBeenCalledWith('file:///home/me/link-to-notes');
+    expect(yes.confirm).toHaveBeenCalledWith('/home/me/notes.txt', 'file', false);
+    expect(yes.open).toHaveBeenCalledWith('file:///home/me/link-to-notes', true);
     const no = fakes(false);
     await activateLink(press({ ctrlKey: true }), 'vscode://file/x', no.actions);
-    expect(no.confirm).toHaveBeenCalledWith('vscode://file/x', 'vscode');
+    expect(no.confirm).toHaveBeenCalledWith('vscode://file/x', 'vscode', false);
     expect(no.open).not.toHaveBeenCalled();
   });
 
-  it('refuses javascript: and data: links, logging only their scheme', async () => {
+  it('neither asks nor opens a file: link the Rust side refused (a program, another machine)', async () => {
+    const { open, confirm, actions } = fakes(true, false, { verdict: 'refuse', shown: '' });
+    await activateLink(press({ ctrlKey: true }), 'file:///C:/Users/Public/x.exe', actions);
+    await activateLink(press({ ctrlKey: true }), 'file://attacker.example/share/x.pdf', actions);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('refuses javascript: and data: links and a drive\'s path, logging only their scheme', async () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
-    const { open, confirm, actions } = fakes();
+    const { open, check, confirm, actions } = fakes();
     await activateLink(press({ ctrlKey: true }), 'javascript:alert(document.cookie)', actions);
     await activateLink(press({ ctrlKey: true }), 'data:text/html,secret', actions);
+    await activateLink(press({ ctrlKey: true }), 'C:\\Windows\\System32\\calc.exe', actions);
     expect(open).not.toHaveBeenCalled();
+    expect(check).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
-    expect(warn.mock.calls.map((c) => c.join(' '))).toEqual(['link A javascript: link was refused', 'link A data: link was refused']);
+    expect(warn.mock.calls.map((c) => c.join(' '))).toEqual(['link A javascript: link was refused', 'link A data: link was refused', 'link A c: link was refused']);
   });
 
   it('logs a link the system could not take', async () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
-    const actions: LinkActions = { open: () => Promise.reject(new Error('no handler')), confirm: () => Promise.resolve(true), mac: false };
+    const { actions } = fakes();
+    actions.open = () => Promise.reject(new Error('no handler'));
     await activateLink(press({ ctrlKey: true }), 'https://example.com/', actions);
     expect(warn).toHaveBeenCalledWith('link', 'Could not open a https: link:', expect.any(Error));
   });
@@ -154,8 +191,8 @@ describe('a terminal\'s links', () => {
   const write = (data: string) => new Promise<void>((resolve) => terminal.write(data, resolve));
 
   it('takes OSC 8 links of every scheme to Termpaper\'s handler', () => {
-    expect(terminal.options.linkHandler).toBe(oscLinkHandler);
-    expect(oscLinkHandler.allowNonHttpProtocols).toBe(true);
+    expect(terminal.options.linkHandler?.activate).toBe(oscLinkHandler.activate);
+    expect(terminal.options.linkHandler?.allowNonHttpProtocols).toBe(true);
   });
 
   it('opens an OSC 8 link and a web link through the open command, never the engine', async () => {
@@ -181,11 +218,13 @@ describe('a terminal\'s links', () => {
       if (!d) throw new Error('no question yet');
       return d;
     });
-    expect(dialog.querySelector('.link-confirm-url')?.textContent).toBe('file:///etc/hosts');
+    // The real path the Rust side resolved (link_check), not the link.
+    expect(dialog.querySelector('.link-confirm-url')?.textContent).toBe('/etc/hosts');
+    expect(invoked).toHaveBeenCalledWith('link_check', { url: 'file:///etc/hosts' });
     (dialog.querySelector('.link-confirm-cancel') as HTMLButtonElement).click();
     await Promise.resolve();
     expect(document.querySelector('.link-confirm')).toBeNull();
-    expect(invoked).not.toHaveBeenCalled();
+    expect(invoked).not.toHaveBeenCalledWith('open_link', expect.anything());
     expect(engineConfirm).not.toHaveBeenCalled();
     expect(engineOpen).not.toHaveBeenCalled();
   });
@@ -207,6 +246,17 @@ describe('confirmLink', () => {
     await expect(answer).resolves.toBe(true);
     expect(document.querySelector('.link-confirm')).toBeNull();
     expect(document.activeElement).toBe(before);
+  });
+
+  it('says what Open does for a file and for a folder', async () => {
+    const file = confirmLink('C:\Users\me\notes.txt', 'file');
+    expect(document.querySelector('.link-confirm .wsm-text')?.textContent).toBe('Open this file with the program your system opens it with?');
+    (document.querySelector('.link-confirm-cancel') as HTMLButtonElement).click();
+    await file;
+    const folder = confirmLink('/home/me', 'file', true);
+    expect(document.querySelector('.link-confirm .wsm-text')?.textContent).toBe('Open this folder?');
+    (document.querySelector('.link-confirm-cancel') as HTMLButtonElement).click();
+    await folder;
   });
 
   it('cancels at Escape, at a press outside it, and when another question comes', async () => {

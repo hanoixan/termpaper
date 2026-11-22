@@ -195,6 +195,7 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             apply(&webview);
             keep_frames(&webview);
             refuse_new_windows(&webview);
+            refuse_script_dialogs(&webview);
         })
         // In every frame, before its own scripts: no WebRTC in a background page with network access off or
         // in a program's page (background_page.rs `rtc_off_script`), where no policy reaches it.
@@ -306,6 +307,38 @@ fn refuse_new_windows(webview: &tauri::Webview) {
             });
             if let Err(e) = result {
                 crate::applog::error(&format!("new windows are not refused: {e}"));
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = webview;
+}
+
+/// No script dialog of the engine's shows (`AreDefaultScriptDialogsEnabled` is off): each one asked for
+/// (alert, confirm, prompt, the leave-page question) comes here, is answered with nothing (a confirm is
+/// false), and the first in each window is logged, so a WebView2 that one day shows one unanswered would
+/// still be seen in the log.
+fn refuse_script_dialogs(webview: &tauri::Webview) {
+    #[cfg(windows)]
+    {
+        use webview2_com::ScriptDialogOpeningEventHandler;
+        let label = webview.label().to_string();
+        let _ = webview.with_webview(move |platform| {
+            let result = unsafe { platform.controller().CoreWebView2() }.and_then(|core| {
+                let logged = std::sync::atomic::AtomicBool::new(false);
+                let handler = ScriptDialogOpeningEventHandler::create(Box::new(move |_, _| {
+                    if !logged.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        crate::applog::warn(&format!(
+                            "window {label}: a script dialog of the engine's was refused (and any more of them, unlogged)"
+                        ));
+                    }
+                    Ok(())
+                }));
+                let mut token = 0i64;
+                unsafe { core.add_ScriptDialogOpening(&handler, &mut token) }
+            });
+            if let Err(e) = result {
+                crate::applog::error(&format!("script dialogs are not watched: {e}"));
             }
         });
     }

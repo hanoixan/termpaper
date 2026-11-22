@@ -1066,7 +1066,7 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'pane.link': {
       // A link in the pane's text pressed as the user would, with Ctrl (Cmd on the Mac): pane-link.ts.
       const leaf = leafOf(tabs, params);
-      return paneLink(leaf.terminal, leaf.container, params);
+      return paneLink(leaf.terminal, leaf.container, params, () => leaf.selectionCursor.getRectText());
     }
     case 'pane.input':
       return inputState(leafOf(tabs, params));
