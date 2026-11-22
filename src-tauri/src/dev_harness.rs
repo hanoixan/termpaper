@@ -177,13 +177,14 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 43] = [
+    const PAGE_METHODS: [&str; 44] = [
         "background.state",
         "background.points",
         "ui.state",
         "ui.query",
         "ui.waitFor",
         "ui.click",
+        "ui.scrollTo",
         "ui.dblclick",
         "ui.key",
         "ui.type",

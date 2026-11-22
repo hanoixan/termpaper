@@ -1009,6 +1009,13 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return state(tabs, label);
     case 'ui.query':
       return query(root, textOf(params, 'selector'));
+    case 'ui.scrollTo': {
+      // An element scrolled into the middle of the view (a Settings row below the fold, for a shot).
+      const el = root.querySelector<HTMLElement>(textOf(params, 'selector'));
+      if (!el) throw new Error(`nothing matches ${textOf(params, 'selector')}`);
+      el.scrollIntoView({ block: 'center' });
+      return query(root, textOf(params, 'selector'));
+    }
     case 'ui.click':
       return click(root, textOf(params, 'selector'), typeof params.text === 'string' ? params.text : undefined);
     case 'ui.waitFor': {
