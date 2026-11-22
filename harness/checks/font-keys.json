@@ -956,11 +956,9 @@
           ]
         },
         {
-          "method": "pane.key",
+          "method": "pane.send",
           "params": {
-            "key": "q",
-            "code": "KeyQ",
-            "keyCode": 81
+            "text": "\u0003"
           },
           "platforms": [
             "linux",
