@@ -1,0 +1,58 @@
+{
+  "name": "maximize-buttons",
+  "title": "Windows, the system's frame: the caption buttons work while maximized",
+  "description": "Maximized, a window whose client area started a border below its rect (its top kept on the screen) had DWM's own hit test (DwmDefWindowProc) answer nothing over its caption buttons: a press there was the page's, and minimize, restore and close did nothing. Its client now starts at its rect's top, maximized too, where DWM lays its buttons out and answers for them itself, hover, press and Snap Layouts included; a press on the monitor next to it, in the border it hangs off its own, is nobody's (src-tauri/src/frame.rs, WM_NCCALCSIZE and overhang_hit). Each press below is checked against DWM's own answer (`dwm`): null there, the window's code is not DWM's. The window is maximized as the system lays a maximized window out, but never activated (window.maximizeQuietly: its style's WS_MAXIMIZE and the work area grown by the border), and a press on each button is read as the system finds it (window.captionPresses). A click itself is the hand step's: DWM acts on real input alone (presses posted to the window are hit-tested but do nothing), and a real click would take the focus. Windows only. Run with --auto-only: no window takes the focus.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "A pane, the window restored",
+      "text": "The default shell starts from the launch window.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {"method": "harness.waitReady", "params": {"window": "main"}},
+        {"method": "harness.wait", "params": {"ms": 1500}},
+        {"method": "ui.click", "params": {"selector": ".launch-shells .launch-default"}},
+        {"method": "pane.waitFor", "params": {"pattern": "\\S", "timeoutMs": 20000}},
+        {"method": "window.move", "params": {"window": "main", "x": 200, "y": 150, "width": 900, "height": 560}},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,\"dwm\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,\"dwm\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,\"dwm\":20,[^}]*\\}\\].*\"maximized\":false"},
+        {"method": "window.captionPaint", "params": {}, "expect": "\"classic\":0\\.0(0\\d*|1\\d*)?,\"covered\":null,.*\"responsive\":true"}
+      ],
+      "verify": "Restored, the caption buttons are minimize, maximize and close, on the window itself."
+    },
+    {
+      "id": "maximized-presses",
+      "title": "Maximized, each caption button is DWM's: minimize, restore, close",
+      "text": "Maximized, a press on each of DWM's buttons reaches the window itself, and DWM answers minimize, maximize (restore) and close there; above the monitor's top a press is nobody's, and the close button's top row on the screen is DWM's close; the same with an image behind the panes and with a webpage. A hover over each button, and a press on minimize that slides off, leave the window's thread free (DefWindowProc's tracking of a press, which paints the old-style buttons, would hold it) and paint none of the old-style buttons' face colour into the buttons' rect on the screen (window.captionPaint: read before and after, where the window shows; another window over them fails the step, as nothing was read), restored or maximized.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {"method": "window.maximizeQuietly", "params": {"on": true}},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,\"dwm\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,\"dwm\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,\"dwm\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "window.captionPaint", "params": {}, "expect": "\"classic\":0\\.0(0\\d*|1\\d*)?,\"covered\":null,.*\"responsive\":true"},
+        {"method": "window.captionPresses", "params": {"points": [[-23, 4], [-23, 12]]}, "expect": "^\\{\"at\":\\[\\{\"chain\":\\[[^]]*\\],\"class\":\"Tauri Window\",\"code\":0\\},\\{\"chain\":\\[[^]]*\\],\"class\":\"Tauri Window\",\"code\":20\\}\\]"},
+        {"method": "settings.set", "params": {"key": "backgroundImagePath", "value": "{{checks}}/assets/background-check.png"}},
+        {"method": "harness.wait", "params": {"ms": 1000}},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,\"dwm\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,\"dwm\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,\"dwm\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "settings.set", "params": {"key": "backgroundPageUrl", "value": "file:///{{checks}}/assets/background_page.html?tag=max"}},
+        {"method": "settings.set", "params": {"key": "backgroundType", "value": "webpage"}},
+        {"method": "harness.wait", "params": {"ms": 2500}},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,\"dwm\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,\"dwm\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,\"dwm\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "settings.set", "params": {"key": "backgroundType", "value": "image"}},
+        {"method": "settings.set", "params": {"key": "backgroundImagePath", "value": ""}},
+        {"method": "window.maximizeQuietly", "params": {"on": false}, "expect": "\"maximized\":false"}
+      ],
+      "verify": "The window is maximized over the screen's work area.",
+      "shots": {"windows": "main"}
+    },
+    {
+      "id": "by-hand-buttons",
+      "title": "By hand: maximize for real, then minimize, restore and close with the mouse",
+      "text": "Maximize the window for real, once with its maximize button and once by a double click on the strip's empty space. Each time, with the mouse: each button lights under the mouse and when pressed, as Windows' own do, with no old-style (classic) buttons drawn over them; resting on the restore button (the middle one) shows Snap Layouts (Windows 11); minimize minimizes it (show it again from the taskbar: it is maximized); restore restores it; a quick second press on a button, after sliding off it the first time, does no harm; close closes it (it ends the run's Termpaper: do it last). The strip lines up with the buttons, its top edge as cut as theirs. If this machine has a second monitor, repeat on it, at another scale if it has one, and with a monitor above the maximized one: a click on the upper monitor's bottom edge, just above Termpaper's buttons, does nothing to Termpaper. With a touch screen, tap each button. Try it in Termpaper's own frame too (Settings' Window frame, at the next start). With a monitor above the maximized one, nothing of Termpaper shows along that monitor's bottom edge (the strip's top rows lie there, off Termpaper's own monitor): look at 100% and at one other scale (Settings, System, Display, Scale). At 150% and at 200%, maximized, the tabs' text and glyphs are whole: only the strip's top border (as much as DWM's buttons lose) is off the screen. The harness cannot change the display's scale (a setting of the whole system), so these are looked at by hand.",
+      "kind": "manual",
+      "platforms": ["windows"],
+      "answer": {"type": "choice", "options": ["All three work, maximized", "One does not (say which in the note)"]},
+      "shots": {"windows": "main"}
+    }
+  ]
+}

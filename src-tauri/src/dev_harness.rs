@@ -499,6 +499,9 @@ mod live {
                 "background.truth" => background_truth(app, params),
                 "background.drag" => background_drag(app, params),
                 "background.match" => background_match(app, params),
+                "window.maximizeQuietly" => maximize_quietly(app, &params),
+                "window.captionPresses" => caption_presses(app, &params),
+                "window.captionPaint" => caption_paint(app, &params),
                 "dialog.answer" => dialog_answer(app, &params),
                 "log.read" => log_read(&params),
                 "app.quit" => quit(app),
@@ -1354,6 +1357,13 @@ mod live {
                 .reduce(f64::min)
                 .map(round)
         };
+        // The readings' 10th percentile: how far ahead, but for the read noise's outliers (a reading as the
+        // screen still shows the window's last place).
+        let ahead10 = {
+            let mut v = in_drag.clone();
+            v.sort_by(|a, b| a.total_cmp(b));
+            v.get(v.len() / 10).copied().map(round)
+        };
         Ok(json!({
             "model": model,
             "screen": reference.as_ref().map(|r| json!({
@@ -1361,13 +1371,7 @@ mod live {
                 "readings": in_drag.len(),
                 "trailPx": (!in_drag.is_empty()).then(|| round(in_drag.iter().sum::<f64>() / in_drag.len() as f64)),
                 "aheadPx": in_drag.iter().copied().reduce(f64::min).map(round),
-                // The readings' 10th percentile: how far ahead, but for the read noise's outliers (a
-                // reading as the screen still shows the window's last place).
-                "ahead10Px": {
-                    let mut v = in_drag.clone();
-                    v.sort_by(|a, b| a.total_cmp(b));
-                    v.get(v.len() / 10).copied().map(round)
-                },
+                "ahead10Px": ahead10,
                 "behindPx": in_drag.iter().copied().reduce(f64::max).map(round),
                 "jumpAheadPx": after(jumped_at),
                 "snapAheadPx": after(snapped_at),
@@ -1684,6 +1688,101 @@ mod live {
             "worst": worst,
             "overlap": { "left": both.0.round(), "top": both.1.round(), "right": both.2.round(), "bottom": both.3.round() },
         }))
+    }
+
+    /// Maximizes (`on`, default true) or restores a window as the system lays a maximized one out, never
+    /// activating it (Windows; frame.rs `maximize_quietly`); then every window, as window.list has them.
+    fn maximize_quietly(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let on = params["on"].as_bool().unwrap_or(true);
+        #[cfg(windows)]
+        {
+            let (tx, rx) = mpsc::channel();
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || {
+                    let _ = tx.send(crate::frame::maximize_quietly(&w, on));
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            rx.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the main thread did not answer"))?
+                .map_err(RpcError::failed)?;
+            std::thread::sleep(Duration::from_millis(500));
+            Ok(windows(app))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (window, on);
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
+    /// Whether old-style caption buttons get painted over DWM's (Windows; frame.rs `caption_paint`): run
+    /// off the window's thread, which handles the posted hover and press meanwhile.
+    fn caption_paint(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            let mut seen = crate::frame::caption_paint(&window);
+            // The window's thread runs its loop still (DefWindowProc's tracking of a press would hold
+            // it): a turn on it, within 2 s.
+            let (tx, rx) = mpsc::channel();
+            let free = window.run_on_main_thread(move || {
+                let _ = tx.send(());
+            });
+            seen["responsive"] =
+                json!(free.is_ok() && rx.recv_timeout(Duration::from_secs(2)).is_ok());
+            crate::frame::release_buttons(&window);
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(seen)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
+    /// What a press on each of DWM's caption buttons reaches (Windows, the system's frame): the window
+    /// and its hit test as the system finds them (frame.rs `caption_presses`).
+    fn caption_presses(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            let (tx, rx) = mpsc::channel();
+            let w = window.clone();
+            // And what a press at each of `points` reaches (CSS px in the client area; a negative x is
+            // from its right edge, where Termpaper's own buttons are).
+            let width = window
+                .inner_size()
+                .map(|s| s.width as f64 / window.scale_factor().unwrap_or(1.0))
+                .unwrap_or(0.0);
+            let points: Vec<[f64; 2]> = params["points"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| {
+                            let x = p[0].as_f64()?;
+                            Some([if x < 0.0 { width + x } else { x }, p[1].as_f64()?])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            window
+                .run_on_main_thread(move || {
+                    let mut presses = crate::frame::caption_presses(&w);
+                    presses["at"] = crate::frame::hits(&w, &points)["at"].clone();
+                    let _ = tx.send(presses);
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            rx.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the main thread did not answer"))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
+        }
     }
 
     /// The snapshot `png` read at the points `asked` names: whether each is the page's colour, what each is,
