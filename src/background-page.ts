@@ -23,7 +23,7 @@
 import { invoke } from './invoke';
 import { log } from './log';
 import { guardFrame } from './frame-focus';
-import { setBackgroundPageShown, type Settings } from './settings';
+import { setBackgroundPageShown, shownBackgroundColor, type Settings } from './settings';
 
 /**
  * The frame's sandbox: scripts alone, with no origin of its own (background_page.rs says why).
@@ -112,7 +112,8 @@ export class BackgroundPage {
 
   /** Follows the settings: the page they name, or none; `retry` loads a page left out for safety. */
   apply(s: Settings, retry = false): void {
-    this.backstop = s.backgroundColor;
+    // The background colour as the window shows it (Settings' Color override applied).
+    this.backstop = shownBackgroundColor();
     if (this.frame) this.frame.style.backgroundColor = this.backstop;
     const wanted = wantedPage(s);
     const key = wanted ? `${wanted.network ? 'on' : 'off'} ${wanted.source}` : null;

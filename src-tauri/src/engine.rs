@@ -198,6 +198,83 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .build()
 }
 
+/// What the engine is told when a document asks it for a permission (`tauri::Builder::on_permission_request`,
+/// for every webview of the app, and so every frame in it, the programs' pages included). Termpaper's own
+/// code asks for none (the clipboard is read and written through `clipboard.rs`), so every request is refused
+/// and the engine shows no prompt: clipboard reads, notifications, geolocation, camera, microphone, screen
+/// capture, MIDI, sensors, local fonts, window management, pointer lock, file access, downloads. Autoplay
+/// alone is the engine's own policy (the window's `--autoplay-policy`), which asks no one.
+pub fn permission(kind: tauri::webview::PermissionKind) -> tauri::webview::PermissionResponse {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+    match kind {
+        PermissionKind::Autoplay => PermissionResponse::Default,
+        _ => PermissionResponse::Deny,
+    }
+}
+
+/// The permission requests refused, by window and kind, with how many times each: one entry per pair, so
+/// a document asking in a loop grows neither this nor the log (only the first of each pair is logged).
+static REFUSED_PERMISSIONS: std::sync::Mutex<Vec<(String, String, u64)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Counts a refusal of `kind` to `window`; whether it is the first of that pair.
+fn count_refusal(refused: &mut Vec<(String, String, u64)>, window: &str, kind: &str) -> bool {
+    match refused
+        .iter_mut()
+        .find(|(w, k, _)| w == window && k == kind)
+    {
+        Some((_, _, n)) => {
+            *n += 1;
+            false
+        }
+        None => {
+            refused.push((window.to_string(), kind.to_string(), 1));
+            true
+        }
+    }
+}
+
+/// The app's answer to a permission request from `webview` (`permission`); a refusal is counted, and the
+/// first of each window's kind logged.
+pub fn on_permission_request(
+    webview: tauri::Webview,
+    kind: tauri::webview::PermissionKind,
+) -> tauri::webview::PermissionResponse {
+    let response = permission(kind);
+    if response == tauri::webview::PermissionResponse::Deny {
+        let first = count_refusal(
+            &mut REFUSED_PERMISSIONS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            webview.label(),
+            &kind.to_string(),
+        );
+        if first {
+            crate::applog::warn(&format!(
+                "window {}: a {kind} permission request was refused (and any more of them, unlogged)",
+                webview.label()
+            ));
+        }
+    }
+    response
+}
+
+/// The permission requests refused so far, as `[{ window, kind, times }]`, in the order each was first.
+#[cfg_attr(not(any(windows, feature = "dev-harness")), allow(dead_code))] // read's (Windows), the dev harness's
+pub fn refused_permissions() -> serde_json::Value {
+    let refused = REFUSED_PERMISSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    serde_json::Value::Array(
+        refused
+            .iter()
+            .map(|(window, kind, times)| {
+                serde_json::json!({ "kind": kind, "times": times, "window": window })
+            })
+            .collect(),
+    )
+}
+
 /// New windows the engine itself would open (window.open, a link with a target), refused so far.
 #[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub static REFUSED_NEW_WINDOWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -527,6 +604,7 @@ pub async fn read(window: &tauri::WebviewWindow) -> Result<serde_json::Value, We
             "refusedNewWindows".into(),
             serde_json::json!(REFUSED_NEW_WINDOWS.load(std::sync::atomic::Ordering::SeqCst)),
         );
+        map.insert("refusedPermissions".into(), refused_permissions());
         Ok(serde_json::Value::Object(map))
     }
     #[cfg(not(windows))]
@@ -609,6 +687,54 @@ mod tests {
             &url("http://localhost:5174/"),
             Some(&url("http://localhost:5173"))
         ));
+    }
+
+    #[test]
+    fn every_permission_is_refused_but_autoplay_which_asks_no_one() {
+        use tauri::webview::{PermissionKind, PermissionResponse};
+        for kind in [
+            PermissionKind::ClipboardRead,
+            PermissionKind::Notifications,
+            PermissionKind::Geolocation,
+            PermissionKind::Microphone,
+            PermissionKind::Camera,
+            PermissionKind::DisplayCapture,
+            PermissionKind::Midi,
+            PermissionKind::Sensors,
+            PermissionKind::MediaKeySystemAccess,
+            PermissionKind::LocalFonts,
+            PermissionKind::WindowManagement,
+            PermissionKind::PointerLock,
+            PermissionKind::AutomaticDownloads,
+            PermissionKind::FileSystemAccess,
+            PermissionKind::Other,
+        ] {
+            assert_eq!(permission(kind), PermissionResponse::Deny, "{kind}");
+        }
+        assert_eq!(
+            permission(PermissionKind::Autoplay),
+            PermissionResponse::Default
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_counted_once_per_window_and_kind() {
+        let mut refused = Vec::new();
+        assert!(count_refusal(&mut refused, "main", "notifications"));
+        assert!(!count_refusal(&mut refused, "main", "notifications"));
+        assert!(count_refusal(&mut refused, "main", "geolocation"));
+        assert!(count_refusal(&mut refused, "w2", "notifications"));
+        for _ in 0..1000 {
+            count_refusal(&mut refused, "main", "notifications");
+        }
+        assert_eq!(
+            refused,
+            vec![
+                ("main".into(), "notifications".into(), 1002),
+                ("main".into(), "geolocation".into(), 1),
+                ("w2".into(), "notifications".into(), 1),
+            ]
+        );
     }
 
     #[test]

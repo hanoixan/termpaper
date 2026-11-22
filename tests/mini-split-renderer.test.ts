@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import { SerializeAddon } from '@xterm/addon-serialize';
-import { MiniSplit, miniSplitPageKey, setMiniSplitOff, wheelRows } from '../src/mini-split';
+import { MiniSplit, miniSplitPageKey, programColorSequence, setMiniSplitOff, wheelRows } from '../src/mini-split';
+import { useClipboardForChecks } from '../src/clipboard';
 
 const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
 
@@ -205,8 +206,8 @@ describe('MiniSplit input (RFC 7.4)', () => {
 
 describe('MiniSplit copy', () => {
   it('Ctrl+C\'s copy takes a selection made in the strip\'s own rows', async () => {
-    const writeText = vi.fn(() => Promise.resolve());
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const writeText = vi.fn((_t: string) => Promise.resolve());
+    useClipboardForChecks({ read: async () => null, write: writeText });
     const { main, mini, done } = await pane();
     main.scrollLines(-5);
     mini.update();
@@ -216,6 +217,7 @@ describe('MiniSplit copy', () => {
     expect(mini.copySelection()).toBe(true);
     expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^line$/));
     expect(mini.terminal!.hasSelection()).toBe(false);
+    useClipboardForChecks(null);
     done();
   });
 });
@@ -403,5 +405,40 @@ describe('wheelRows', () => {
     expect(wheelRows({ deltaY: -100, deltaMode: 0, shiftKey: true }, 20, 8, 1, 0).rows).toBe(0);
     expect(wheelRows({ deltaY: -100, deltaMode: 0, shiftKey: false }, 0, 8, 1, 0).rows).toBe(0);
     expect(wheelRows({ deltaY: -Infinity, deltaMode: 0, shiftKey: false }, 20, 8, 1, 0)).toEqual({ rows: 0, carry: 0 });
+  });
+});
+
+describe('MiniSplit and the colours a program set (OSC 4, 10, 11, 12)', () => {
+  const shown = (t: Terminal) => (t as unknown as { _core: { _themeService: { colors: { foreground: { rgba: number }; background: { rgba: number }; cursor: { rgba: number }; ansi: { rgba: number }[] } } } })._core._themeService.colors;
+
+  it('draws the strip in them, as the pane does: the serializer writes none', async () => {
+    const { main, mini, done } = await pane();
+    await write(main, '\x1b]4;100;rgb:ff/40/c0\x07\x1b]10;rgb:e0/b0/30\x07\x1b]11;rgb:20/30/40\x07\x1b]12;rgb:10/e0/e0\x07');
+    expect(main.programColors()).toEqual([
+      { slot: 100, rgb: 0xff40c0 },
+      { slot: 'foreground', rgb: 0xe0b030 },
+      { slot: 'background', rgb: 0x203040 },
+      { slot: 'cursor', rgb: 0x10e0e0 },
+    ]);
+    main.scrollLines(-5);
+    mini.update();
+    const strip = mini.terminal!;
+    await write(strip, '');
+    const c = shown(strip);
+    expect(c.ansi[100]!.rgba >>> 8).toBe(0xff40c0);
+    expect(c.foreground.rgba >>> 8).toBe(0xe0b030);
+    expect(c.background.rgba >>> 8).toBe(0x203040);
+    expect(c.cursor.rgba >>> 8).toBe(0x10e0e0);
+    // Set as the program set them, so the overrides go on top in the strip too.
+    strip.setColorTransform((rgb) => rgb ^ 0xffffff);
+    expect(shown(strip).ansi[100]!.rgba >>> 8).toBe(0xff40c0 ^ 0xffffff);
+    expect(strip.programColors()).toEqual(main.programColors());
+    done();
+  });
+
+  it('writes OSC 4, 10, 11 and 12', () => {
+    expect(programColorSequence([{ slot: 7, rgb: 0x0a0b0c }, { slot: 'foreground', rgb: 0xffffff }, { slot: 'background', rgb: 0 }, { slot: 'cursor', rgb: 0x123456 }]))
+      .toBe('\x1b]4;7;rgb:0a/0b/0c\x1b\\\x1b]10;rgb:ff/ff/ff\x1b\\\x1b]11;rgb:00/00/00\x1b\\\x1b]12;rgb:12/34/56\x1b\\');
+    expect(programColorSequence([])).toBe('');
   });
 });

@@ -192,7 +192,12 @@ export class InputStrip {
 
   /** Input was not sent: says why for ERROR_SHOWS_MS. */
   error(e: unknown): void {
-    this.show(`Input not sent: ${e instanceof Error ? e.message : String(e)}`, true);
+    this.notice(`Input not sent: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  /** `text` (something that did not happen, such as a paste), for ERROR_SHOWS_MS. */
+  notice(text: string): void {
+    this.show(text, true);
     this.errorTimer = setTimeout(() => this.hide(), ERROR_SHOWS_MS);
   }
 
@@ -255,6 +260,11 @@ export class PaneInput {
   /** The strip shows. */
   get visible(): boolean {
     return this.strip.visible;
+  }
+
+  /** `text` in the strip for a while, as a write's failure is (a paste that could not be made). */
+  notice(text: string): void {
+    if (!this.disposed) this.strip.notice(text);
   }
 
   /** What Rust has written (or dropped), in our count. */

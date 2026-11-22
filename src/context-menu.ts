@@ -12,7 +12,8 @@
  * (src-tauri/src/engine.rs).
  */
 
-import { warnWith } from './log';
+import { copyText, pasteNatively, readClipboard } from './clipboard';
+import { log, warnWith } from './log';
 
 function editable(target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement | HTMLElement {
   if (!(target instanceof HTMLElement)) return false;
@@ -76,9 +77,10 @@ function showFieldMenu(doc: Document, field: HTMLElement, x: number, y: number):
     field.dispatchEvent(new Event('input', { bubbles: true }));
   };
   const actions: [string, () => void][] = [
-    ['Cut', () => { const t = selected(); if (t) { navigator.clipboard?.writeText(t).catch(warnWith('clipboard', 'Could not cut:')); insert(''); } }],
-    ['Copy', () => { const t = selected(); if (t) navigator.clipboard?.writeText(t).catch(warnWith('clipboard', 'Could not copy:')); }],
-    ['Paste', () => { navigator.clipboard?.readText().then(insert).catch(warnWith('clipboard', 'Could not paste:')); }],
+    // The clipboard through Termpaper (clipboard.ts), never the engine's API, whose read asks in its own prompt.
+    ['Cut', () => { const t = selected(); if (t) { copyText(t, 'cut'); insert(''); } }],
+    ['Copy', () => { const t = selected(); if (t) copyText(t); }],
+    ['Paste', () => { if (!pasteNatively(field, (text) => log.warn('clipboard', text))) readClipboard().then((t) => { if (t) insert(t); }).catch(warnWith('clipboard', 'Could not paste:')); }],
     ['Select All', () => { field.focus(); if (input) input.select(); else doc.execCommand('selectAll'); }],
   ];
   for (const [label, act] of actions) {

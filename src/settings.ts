@@ -34,7 +34,7 @@ export interface Settings {
    */
   backgroundPageNetwork: boolean;
   defaultTextColor: string;
-  /** The colour overrides (Settings' Color override), on the text colour and the ANSI colours (`applyColorOverrides`). */
+  /** The colour overrides (Settings' Color override), on every colour the terminals draw (`terminalColorTransform`) and the background. */
   overrideTemperature: number;
   overrideSaturation: number;
   /**
@@ -334,10 +334,11 @@ function applyAll(): void {
 }
 
 function applyBackgroundColor(): void {
+  const bg = shownBackgroundColor();
   const root = document.getElementById('termpaper-root');
   // Over the background webpage the panes' root holds the colour the opacity leaves (`pageOverlay`), once,
   // for every pane and the space between them; the panes themselves are clear.
-  if (root) root.style.backgroundColor = pageShown ? pageOverlay() : current.backgroundColor;
+  if (root) root.style.backgroundColor = pageShown ? pageOverlay() : bg;
   for (const leaf of document.querySelectorAll<HTMLElement>('.split-view-leaf')) {
     leaf.style.backgroundColor = paneColour();
   }
@@ -390,26 +391,52 @@ const ANSI_BASE: Record<AnsiColor, string> = {
   brightWhite: '#ffffff',
 };
 
+/**
+ * The terminals' theme: the colours as chosen, before the colour overrides, which every terminal applies
+ * to every colour it draws (`terminalColorTransform`): this theme's, the 256-colour palette, true colour,
+ * and those a program sets (OSC 4, 10, 11, 12). So a change of the overrides leaves the theme as it is,
+ * and with it the colours a program set (a new theme puts the terminal's palette back to the theme's).
+ */
 export function computeTerminalTheme(): ITheme {
-  const overrides: ColorOverrides = {
-    temperature: current.overrideTemperature,
-    saturation: current.overrideSaturation,
-    brightness: current.overrideBrightnessLevel,
-    contrast: current.overrideContrast,
-  };
-
-  const fg = applyColorOverrides(current.defaultTextColor, overrides);
   const theme: ITheme = {
     background: current.backgroundColor,
-    foreground: fg,
-    cursor: fg,
+    foreground: current.defaultTextColor,
+    cursor: current.defaultTextColor,
   };
-
-  for (const key of Object.keys(ANSI_BASE) as AnsiColor[]) {
-    theme[key] = applyColorOverrides(ANSI_BASE[key], overrides);
-  }
-
+  for (const key of Object.keys(ANSI_BASE) as AnsiColor[]) theme[key] = ANSI_BASE[key];
   return theme;
+}
+
+function overridesOf(settings: Settings): ColorOverrides {
+  return {
+    temperature: settings.overrideTemperature,
+    saturation: settings.overrideSaturation,
+    brightness: settings.overrideBrightnessLevel,
+    contrast: settings.overrideContrast,
+  };
+}
+
+/** The last transform made, and the overrides it is for: the same overrides give the same function. */
+let transformMade: { key: string; transform: ((rgb: number) => number) | undefined } | null = null;
+
+/**
+ * The colour overrides as a terminal's colour transform (xterm's `setColorTransform`: 0xRRGGBB in and
+ * out), undefined while they change nothing. The same function while the overrides stay the same, so
+ * setting it again on every settings change redraws nothing.
+ */
+export function terminalColorTransform(): ((rgb: number) => number) | undefined {
+  const overrides = overridesOf(current);
+  const key = JSON.stringify(overrides);
+  if (transformMade?.key !== key) {
+    transformMade = { key, transform: overridesChangeNothing(overrides) ? undefined : (rgb) => overrideRgb(rgb, overrides) };
+  }
+  return transformMade.transform;
+}
+
+/** The background colour as the terminals draw it: through the colour overrides. */
+export function shownBackgroundColor(): string {
+  const overrides = overridesOf(current);
+  return overridesChangeNothing(overrides) ? current.backgroundColor : applyColorOverrides(current.backgroundColor, overrides);
 }
 
 // ---------------------------------------------------------------------------
@@ -445,12 +472,12 @@ export function setBackgroundPageShown(on: boolean): void {
 
 /** A pane's own colour: the background colour, or clear over the background webpage (its root has the overlay). */
 export function paneColour(): string {
-  return pageShown ? 'transparent' : current.backgroundColor;
+  return pageShown ? 'transparent' : shownBackgroundColor();
 }
 
 /** Over the background webpage: the background colour as much as the opacity leaves of it, as the image's overlay. */
 function pageOverlay(): string {
-  const [r, g, b] = hexToRgb(current.backgroundColor);
+  const [r, g, b] = hexToRgb(shownBackgroundColor());
   return `rgba(${r},${g},${b},${1 - current.backgroundImageOpacity / 100})`;
 }
 
@@ -503,7 +530,7 @@ export function applyPaneBackgrounds(root: ParentNode = document): void {
     layer.style.backgroundColor = paneColour();
     if (image) {
       // Layer: semi-transparent backgroundColor on top of image controls effective opacity
-      const [r, g, b] = hexToRgb(current.backgroundColor);
+      const [r, g, b] = hexToRgb(shownBackgroundColor());
       const overlayAlpha = 1 - current.backgroundImageOpacity / 100;
       layer.style.backgroundImage = `linear-gradient(rgba(${r},${g},${b},${overlayAlpha}), rgba(${r},${g},${b},${overlayAlpha})), url(${cachedImageDataUrl})`;
       layer.style.backgroundSize = 'cover';
@@ -533,41 +560,6 @@ function hexToRgb(hex: string): [number, number, number] {
   ];
 }
 
-function rgbToHsv(r: number, g: number, b: number): [number, number, number] {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const d = max - min;
-  let h = 0;
-  const s = max === 0 ? 0 : d / max;
-  const v = max;
-
-  if (d !== 0) {
-    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-    else if (max === g) h = ((b - r) / d + 2) / 6;
-    else h = ((r - g) / d + 4) / 6;
-  }
-  return [h, s, v];
-}
-
-function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
-  let r = 0, g = 0, b = 0;
-  const i = Math.floor(h * 6);
-  const f = h * 6 - i;
-  const p = v * (1 - s);
-  const q = v * (1 - f * s);
-  const t = v * (1 - (1 - f) * s);
-  switch (i % 6) {
-    case 0: r = v; g = t; b = p; break;
-    case 1: r = q; g = v; b = p; break;
-    case 2: r = p; g = v; b = t; break;
-    case 3: r = p; g = q; b = v; break;
-    case 4: r = t; g = p; b = v; break;
-    case 5: r = v; g = p; b = q; break;
-  }
-  return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
-}
-
 function rgbToHex(r: number, g: number, b: number): string {
   return '#' + [r, g, b].map(c => c.toString(16).padStart(2, '0')).join('');
 }
@@ -585,14 +577,47 @@ interface ColorOverrides {
  * @internal Exported for its tests.
  */
 export function applyColorOverrides(hex: string, overrides: ColorOverrides): string {
+  const [r, g, b] = hexToRgb(hex);
+  const out = overrideRgb((r << 16) | (g << 8) | b, overrides);
+  return rgbToHex(out >> 16 & 0xff, out >> 8 & 0xff, out & 0xff);
+}
+
+/** Whether the overrides leave every colour as it is (each at its neutral value, or nearer than a step). */
+function overridesChangeNothing(o: ColorOverrides): boolean {
+  return o.temperature === 0 && o.saturation === 0 && o.brightness === 50 && o.contrast === 0;
+}
+
+/** `v`, or the nearest end of [min, max]. */
+function within(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+/** A channel (0 to 1) as 0 to 255, spread from the middle grey by `k` (contrast). */
+function contrastChannel(c: number, k: number): number {
+  return within(Math.round(128 + (Math.round(c * 255) - 128) * k), 0, 255);
+}
+
+/**
+ * `rgb` (0xRRGGBB) with the colour overrides applied: `applyColorOverrides` on a number.
+ */
+function overrideRgb(rgb: number, overrides: ColorOverrides): number {
   // A hand-edited settings.json may hold any number: each counts as the nearest end of its range.
-  const within = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
   const temperature = within(overrides.temperature, -1, 1);
   const saturation = within(overrides.saturation, -100, 100);
   const brightness = within(overrides.brightness, 0, 100);
   const contrast = within(overrides.contrast, -100, 100);
-  const [r, g, b] = hexToRgb(hex);
-  let [h, s, v] = rgbToHsv(r, g, b);
+  // To HSV, in scalars: a transform runs for every colour drawn the first time, and allocates nothing.
+  const r0 = (rgb >> 16 & 0xff) / 255, g0 = (rgb >> 8 & 0xff) / 255, b0 = (rgb & 0xff) / 255;
+  const max = Math.max(r0, g0, b0);
+  const d = max - Math.min(r0, g0, b0);
+  let h = 0;
+  let s = max === 0 ? 0 : d / max;
+  let v = max;
+  if (d !== 0) {
+    if (max === r0) h = ((g0 - b0) / d + (g0 < b0 ? 6 : 0)) / 6;
+    else if (max === g0) h = ((b0 - r0) / d + 2) / 6;
+    else h = ((r0 - g0) / d + 4) / 6;
+  }
 
   // Temperature: shift hue by temperature * 30 degrees (temperature is -1 to +1)
   h = (h + temperature * (30 / 360) + 1) % 1;
@@ -605,6 +630,21 @@ export function applyColorOverrides(hex: string, overrides: ColorOverrides): str
 
   // Contrast: each channel away from the middle grey (twice as far at 100), or toward it (all of it at -100)
   const k = 1 + contrast / 100;
-  const [nr, ng, nb] = hsvToRgb(h, s, v).map((c) => Math.max(0, Math.min(255, Math.round(128 + (c - 128) * k)))) as [number, number, number];
-  return rgbToHex(nr, ng, nb);
+
+  // Back to RGB.
+  let r = 0, g = 0, b = 0;
+  const i = Math.floor(h * 6);
+  const f = h * 6 - i;
+  const p = v * (1 - s);
+  const q = v * (1 - f * s);
+  const t = v * (1 - (1 - f) * s);
+  switch (i % 6) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    case 5: r = v; g = p; b = q; break;
+  }
+  return (contrastChannel(r, k) << 16) | (contrastChannel(g, k) << 8) | contrastChannel(b, k);
 }

@@ -7,10 +7,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
-import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
+import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
 import { BackgroundPage } from './background-page';
 import { setPrimarySelection } from './primary-selection';
-import { applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
+import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
 import { applyPaneHeaderSettings } from './pane-header';
@@ -237,6 +237,8 @@ async function main() {
   setOnSettingsChanged((settings) => {
     applyMica(settings.windowMica);
     const theme = computeTerminalTheme();
+    const themeText = JSON.stringify(theme);
+    const transform = terminalColorTransform();
     const hasImage = transparentPanes(settings);
     backgroundPage.apply(settings);
     const imageToggled = hasImage !== prevHadImage;
@@ -249,7 +251,7 @@ async function main() {
         leaf.miniSplit.setTransparentBackground(hasImage);
       }
       leaf.scrollBar.apply(scrollBar);
-      terminal.options.theme = theme;
+      applyColours(terminal, theme, themeText, transform);
       applyTerminalPadding(terminal, settings.terminalPadding);
       const family = fontStack(settings.fontFamily);
       if (terminal.options.fontFamily !== family) terminal.options.fontFamily = family;

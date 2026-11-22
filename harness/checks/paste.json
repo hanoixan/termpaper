@@ -1,0 +1,304 @@
+{
+  "name": "paste",
+  "title": "Paste and copy go through Termpaper, and the engine asks no permission",
+  "description": "The pane menu's Paste reads the system clipboard through Termpaper's own command (src-tauri/src/clipboard.rs), never the engine's clipboard API, whose read asks the user for a permission in the engine's own prompt (the owner's report: WebView2's permission dialog at the pane menu's Paste). The pasted text goes through the pane's paste and input, as typed, and the shell runs it. Copy writes the system clipboard the same way. Every permission a document asks the engine for is refused by the app (src-tauri/src/engine.rs), so no prompt shows: a notification or location request from the page is denied at once. The automatic steps put known text on the system clipboard, first from a program apart from Termpaper (the harness: PowerShell's Set-Clipboard on Windows, pbcopy on the Mac, its own GTK clipboard on Linux) as the user's copy in another program does, then through Termpaper, and put its text back after (text only); they act through the page's own events, with no window focused (run with -AutoOnly). The list uses the system clipboard (systemClipboard), which the harness allows only under --auto-only: in a run with someone at the desktop the clipboard steps are not run. However the run ends, the harness puts the clipboard's text back at its finish.",
+  "systemClipboard": true,
+  "steps": [
+    {
+      "id": "start",
+      "title": "A pane at its shell's prompt",
+      "text": "The default shell starts from the launch window. No permission has been asked for, and Termpaper has its one window.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        },
+        {
+          "method": "window.list",
+          "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"
+        }
+      ],
+      "verify": "A prompt in the window's one pane.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "paste-outside",
+      "title": "Paste from the pane menu pastes another program's copy, with no prompt",
+      "text": "The harness, a program apart from Termpaper, puts known text on the system clipboard; the pane menu's Paste types it into the shell without calling the engine's clipboard API, and Enter runs it. No permission was asked for and no window opened. The step needs Termpaper to read and write the clipboard while it is not focused: not on Wayland, where the compositor gives the clipboard to the focused window alone (perfbox: the by-hand step covers it). On the Mac it also needs the system to let Termpaper read another program's pasteboard without its \"Allow Paste\" alert (NSPasteboard accessBehavior alwaysAllow); where it would ask, the step is not run here, so no alert shows, and the paste is the by-hand step's. On the Mac a pass shows that the native paste (AppKit's paste:, as Cmd+V) pastes another app's copy through the pane's paste; it does not show that macOS asks nothing, since the step runs only where the pasteboard is alwaysAllow. Whether an installed app at accessBehavior default shows no \"Allow Paste\" alert is the by-hand step's.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
+          "method": "app.clipboardAccess",
+          "expect": "\"access\":\"(alwaysAllow|none|x11)\"",
+          "require": true
+        },
+        {
+          "method": "harness.clipboardSet",
+          "params": {
+            "text": "echo outside-paste-{{run}}"
+          }
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "label": "Paste",
+            "clipboard": "outside",
+            "text": "echo outside-paste-{{run}}"
+          },
+          "expect": "\"label\":\"Paste\",\"menu\":false,\"pasted\":true,\"webApi\":0\\}$"
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\r"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^outside-paste-{{run}}\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        },
+        {
+          "method": "window.list",
+          "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"
+        }
+      ],
+      "verify": "The pane shows the pasted echo and what it printed; nothing over the window.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "copy-outside",
+      "title": "The pane menu's Copy reaches another program",
+      "text": "Select All, then the pane menu's Copy: the harness, a program apart from Termpaper, reads the system clipboard and finds the pane's text. Then the clipboard's text from before the run is put back. Not on Wayland, nor where the Mac would ask (as paste-outside).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
+          "method": "app.clipboardAccess",
+          "expect": "\"access\":\"(alwaysAllow|none|x11)\"",
+          "require": true
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "label": "Copy",
+            "clipboard": "outside"
+          },
+          "expect": "^\\{\"label\":\"Copy\",\"menu\":false,\"selected\":[1-9][0-9]*,\"webApi\":0\\}$"
+        },
+        {
+          "method": "harness.clipboardGet",
+          "expect": "outside-paste-{{run}}"
+        },
+        {
+          "method": "harness.clipboardRestore"
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        }
+      ],
+      "verify": "Nothing over the window."
+    },
+    {
+      "id": "paste",
+      "title": "The pane menu's Paste pastes the system clipboard, with no prompt",
+      "text": "Known text on the system clipboard; the pane menu's Paste (a Shift+right click, then Paste) types it into the shell, through the pane's paste, without calling the engine's clipboard API; Enter runs it. No permission was asked for and no window opened.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "label": "Paste",
+            "clipboard": "system",
+            "text": "echo paste-prompt-{{run}}"
+          },
+          "expect": "\"label\":\"Paste\",\"menu\":false,\"pasted\":true,\"webApi\":0\\}$"
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\r"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^paste-prompt-{{run}}\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        },
+        {
+          "method": "window.list",
+          "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"
+        }
+      ],
+      "verify": "The pane shows the pasted echo and what it printed; nothing over the window.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "copy",
+      "title": "The pane menu's Copy writes the system clipboard",
+      "text": "Select All, then the pane menu's Copy: the system clipboard holds the selection, written by Termpaper, not the engine's clipboard API. No permission was asked for.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
+          "method": "pane.menuItem",
+          "params": {
+            "label": "Copy",
+            "clipboard": "system",
+            "text": "copy-sentinel-{{run}}"
+          },
+          "expect": "^\\{\"copied\":[1-9][0-9]*,\"label\":\"Copy\",\"menu\":false,\"same\":true,\"webApi\":0\\}$"
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        }
+      ],
+      "verify": "Nothing over the window."
+    },
+    {
+      "id": "clipboard-back",
+      "title": "The clipboard's text from before the run is put back",
+      "text": "The text the system clipboard held before the first clipboard step, put back however those steps went (the harness's finish does it again if a step left it out).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
+          "method": "harness.clipboardRestore"
+        }
+      ]
+    },
+    {
+      "id": "permissions",
+      "title": "A permission asked of the engine is refused, with no prompt",
+      "text": "The page asks for notifications (and, off the Mac, the location) as a program's page could: each is denied at once (or the engine has no such API), and only those were refused: on Windows and Linux the app's refusal of the notification request is seen (the Mac's engine denies it before asking the app). No prompt and no window.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "ui.askPermission",
+          "params": {
+            "kind": "notifications"
+          },
+          "expect": "\"outcome\":\"(denied|unsupported)\""
+        },
+        {
+          "method": "ui.askPermission",
+          "params": {
+            "kind": "geolocation"
+          },
+          "expect": "\"outcome\":\"denied\"",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[(\\{\"kind\":\"(notifications|geolocation)\",\"times\":[0-9]+,\"window\":\"main\"\\},?)*\\]\\}$"
+        },
+        {
+          "method": "app.permissions",
+          "expect": "\"kind\":\"notifications\",\"times\":[1-9]",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "window.list",
+          "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"
+        }
+      ],
+      "verify": "Nothing over the window: no permission prompt, bubble or dialog.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "by-hand",
+      "title": "Paste by hand",
+      "text": "Copy some text in another program. In the pane, Shift+right click (Ctrl+Shift+click on the Mac) and choose Paste: the text is typed at the prompt, and nothing asks for a permission. Open Settings, right click a text field and choose Paste: the text goes into the field, with no prompt. Copy from that field's menu, and from the pane menu, then paste in another program: it has the text. On the Mac, use an installed Termpaper.app that has never shown macOS's \"Allow Paste\" alert (not listed in System Settings > Privacy & Security > Paste from Other Apps): Paste from the pane menu and from a Settings field's menu must show no alert. Say in the note which it was.",
+      "kind": "manual",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "Pasted and copied, no prompt",
+          "A prompt showed, or the text did not arrive (say where in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    }
+  ]
+}

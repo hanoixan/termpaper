@@ -278,7 +278,7 @@ export class DomRendererRowFactory {
         }
         if (!cell.isUnderlineColorDefault()) {
           if (cell.isUnderlineColorRGB()) {
-            charElement.style.textDecorationColor = `rgb(${AttributeData.toColorRGB(cell.getUnderlineColor()).join(',')})`;
+            charElement.style.textDecorationColor = `rgb(${AttributeData.toColorRGB(this._themeService.transformRgb(cell.getUnderlineColor())).join(',')})`; // Termpaper: through the colour transform
           } else {
             let fg = cell.getUnderlineColor();
             if (this._optionsService.rawOptions.drawBoldTextInBrightColors && cell.isBold() && fg < 8) {
@@ -310,6 +310,9 @@ export class DomRendererRowFactory {
       let fgColorMode = cell.getFgColorMode();
       let bg = cell.getBgColor();
       let bgColorMode = cell.getBgColorMode();
+      // Termpaper: true colours through the colour transform (the palette's are in the theme's colours).
+      if (fgColorMode === Attributes.CM_RGB) fg = this._themeService.transformRgb(fg);
+      if (bgColorMode === Attributes.CM_RGB) bg = this._themeService.transformRgb(bg);
       const isInverse = !!cell.isInverse();
       if (isInverse) {
         const temp = fg;
@@ -331,13 +334,15 @@ export class DomRendererRowFactory {
         }
         if (d.backgroundColorRGB) {
           bgColorMode = Attributes.CM_RGB;
-          bg = d.backgroundColorRGB.rgba >> 8 & 0xFFFFFF;
-          bgOverride = d.backgroundColorRGB;
+          // Termpaper: through the colour transform.
+          bg = this._themeService.transformRgb(d.backgroundColorRGB.rgba >> 8 & 0xFFFFFF);
+          bgOverride = channels.toColor(bg >> 16 & 0xFF, bg >> 8 & 0xFF, bg & 0xFF, d.backgroundColorRGB.rgba & 0xFF);
         }
         if (d.foregroundColorRGB) {
           fgColorMode = Attributes.CM_RGB;
-          fg = d.foregroundColorRGB.rgba >> 8 & 0xFFFFFF;
-          fgOverride = d.foregroundColorRGB;
+          // Termpaper: through the colour transform.
+          fg = this._themeService.transformRgb(d.foregroundColorRGB.rgba >> 8 & 0xFFFFFF);
+          fgOverride = channels.toColor(fg >> 16 & 0xFF, fg >> 8 & 0xFF, fg & 0xFF, d.foregroundColorRGB.rgba & 0xFF);
         }
         isTop = d.options.layer === 'top';
       });

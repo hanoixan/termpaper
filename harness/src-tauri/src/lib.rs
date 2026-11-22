@@ -5,7 +5,9 @@
 //! `--soak` it runs the load and soak test instead of a check list (soak/). A development tool only:
 //! no release script builds it.
 
+mod agent_env;
 mod checklist;
+mod clipboard;
 mod layout;
 mod results;
 mod runner;
@@ -174,6 +176,7 @@ impl Session {
             output: Some(dir.join("termpaper-output.txt")),
             disclaim: false,
             env: check.env.clone().into_iter().collect(),
+            remove_env: agent_env::own(),
         };
         let lines = check
             .steps
@@ -306,10 +309,15 @@ impl Session {
             target: self,
             results: &self.results,
             platform: &self.platform,
+            // The system clipboard is the owner's: only a list that says it uses it, run with no one at
+            // the desktop (--auto-only).
+            system_clipboard: self.check.system_clipboard && self.args.auto_only,
             vars: vec![
                 ("run", self.stamp.clone()),
                 ("platform", self.label.clone()),
                 ("os", self.platform.os.clone()),
+                // What an agent's shell added that Termpaper starts without (agent_env.rs), comma-separated.
+                ("agentVariables", self.launch.remove_env.join(",")),
                 // The check list's folder (its files beside it: harness/checks/assets/).
                 (
                     "checks",
@@ -449,6 +457,17 @@ impl Session {
                     Err(e) => self.event("harness.picture", json!({ "error": e })),
                 }
             }
+            // The owner's clipboard as it was, however the run ended (a step that failed before its
+            // restore, Finish, the harness closed): the clipboard methods saved it at their first set.
+            if let Some(restored) = clipboard::restore_saved() {
+                self.event(
+                    "harness.clipboardRestored",
+                    match restored {
+                        Ok(r) => r,
+                        Err(e) => json!({ "error": e }),
+                    },
+                );
+            }
             self.stop_termpaper();
             let log = termpaper::log_of(&self.launch.profile);
             let copied = lock(&self.results).copy(&log, "termpaper.log");
@@ -539,7 +558,7 @@ impl runner::Target for Session {
     }
 }
 
-static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+pub(crate) static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 type State<'a> = tauri::State<'a, Arc<Session>>;
 

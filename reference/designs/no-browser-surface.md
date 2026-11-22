@@ -26,6 +26,7 @@ Termpaper is drawn with a web engine (WebView2 on Windows, WKWebView on macOS, W
   In a pane these keys are the program's: xterm sends them on as terminal keys (Ctrl+R reaches readline, F5 a program, Ctrl+F the shell). Termpaper's own shortcuts are unchanged.
 - **Other surfaces.** None of these appear:
   - the link status bubble;
+  - permission prompts: the clipboard, notifications, location, camera and microphone, screen capture, MIDI, sensors, local fonts, window management, pointer lock, file access, the multiple-downloads prompt (a single download is no permission: the programs' frames have no `allow-downloads`, so none starts, and the app's document starts none);
   - autofill and password prompts;
   - spellcheck squiggles, autocorrect and autocapitalisation in the app's text fields;
   - the engine's error and crash pages (after a renderer crash the window reloads, see `crash.rs`);
@@ -62,7 +63,12 @@ Termpaper is drawn with a web engine (WebView2 on Windows, WKWebView on macOS, W
 - Not restyled: Settings' drop-down lists (`<select>`) open GTK's popup menu and its colour fields GTK's colour chooser, which look like GTK, not Termpaper (Windows shows Chromium's own; backlog).
 - This is GTK 3's (webkit2gtk-4.1, as wry uses): GtkBindingSet is gone in GTK 4, so a move to webkitgtk-6.0 needs another way to unbind the keys. `tests/webkitgtk_keys.rs` would catch the chooser coming back.
 
-**Every platform.** Each part of the app's documents does its share:
+**Every platform.**
+- **Permissions.** The app asks the engine for none, and refuses every request a document makes (`engine::permission`, given to `tauri::Builder::on_permission_request`, so it is every webview's: WebView2's `PermissionRequested`, WebKitGTK's `permission-request`, WKWebView's media capture decision, which wry would otherwise grant), the programs' pages included, so the engine shows no prompt. The first refusal of each kind in a window is logged, and the rest counted. A decision the engine saved in an old profile before this (WebView2 keeps one, as when the user answered its clipboard dialog) still stands, and the engine does not ask the app again: harmless, as the app's code no longer calls those APIs and the frames' opaque origins save none. Autoplay alone is left to the engine's policy (the window's `--autoplay-policy`), which asks no one.
+- **The clipboard.** Termpaper reads and writes the system clipboard itself (`src/clipboard.ts`, through `src-tauri/src/clipboard.rs`: the Win32 clipboard, the general NSPasteboard, GTK's CLIPBOARD), never through the engine's clipboard API, whose read asks for a permission in the engine's own prompt (WebView2's dialog; WKWebView's Paste callout). The pane menu's Paste pastes what it reads through the pane (xterm's paste, bracketed when asked, then the pane's input), and a text field's menu inserts it. A lint rule (`eslint.config.js`) keeps `navigator.clipboard` (however reached) and `execCommand` copy, cut and paste out of the app's code. Off the Mac, a read through the command of more than 64 MiB pastes nothing, and the pane's strip says why (the Mac's native paste is WebKit's, as Cmd+V's, with no such cap) (as it does when another program holds the clipboard).
+- **macOS's paste alert.** macOS 15.4 and later can show its own "Allow Paste" alert when an app reads another app's pasteboard other than by a native paste (Cmd+V, the Edit menu, AppKit's `paste:`): `NSPasteboard.accessBehavior` is `default` (ask) for an app that has never shown it, then `ask`, `alwaysAllow` or `alwaysDeny` as the user chooses in System Settings > Privacy & Security > Paste from Other Apps. No API or entitlement avoids it for a read through a command. So on the Mac the pane menu's Paste and a text field's menu Paste are native pastes: the pane's xterm textarea (or the field) gets the keyboard, and AppKit's `paste:` is sent to the window's WKWebView (`clipboard.rs` `native_paste`), which pastes as Cmd+V does; the page gets a paste event, which xterm turns into the pane's paste (bracketed when asked, then the pane's input and its progress). Whether AppKit counts that `paste:`, sent after a click in an HTML menu, as the user's own is for a hand check on an installed app whose behaviour is `default`; if it does not, the pane menu becomes a native NSMenu on the Mac. The dev harness's `app.clipboardAccess` says what the Mac reports.
+
+Each part of the app's documents does its share:
 - `src/context-menu.ts`, in the app's document:
   - prevents the engine's menu everywhere and draws Termpaper's menu for text fields;
   - prevents the engine's shortcuts everywhere but in the terminal, whose keys xterm sends to the program and whose defaults it prevents itself;
@@ -74,7 +80,7 @@ Termpaper is drawn with a web engine (WebView2 on Windows, WKWebView on macOS, W
 
 ## Checks
 
-Unit tests: `tests/context-menu.test.ts`, the page runtime's tests, and `engine.rs`.
+Unit tests: `tests/context-menu.test.ts`, `tests/clipboard.test.ts`, the page runtime's tests, and `engine.rs` (every permission refused).
 
 On Linux, `src-tauri/tests/webkitgtk_keys.rs` (in `cargo test`, so in `scripts/ci-wsl.sh`) guards a WebKitGTK view in an offscreen window (nothing shown, no focus taken) and sends it real GDK events through GTK's dispatch: Ctrl+. and Ctrl+; reach the page's text field and open no chooser, the keys after them still reach the field, a right click opens no engine menu, a touchpad pinch leaves the page's scale as it was, and a middle click whose mouseup the page prevents pastes nothing. With `-- --control` it leaves the guard out and the guard's checks fail, as they did before it. It needs a display (WSLg); with none it says SKIPPED and passes, unless `TERMPAPER_REQUIRE_DISPLAY=1`, which `ci-wsl.sh` sets, makes it fail. `tests/primary-selection.test.ts` covers the pane's middle click.
 
@@ -82,6 +88,9 @@ The app self-test's `noBrowserSurface` scene checks these on Windows:
 - every window's engine settings, read back;
 - a right click on a tab, the tab bar, empty chrome, a Settings input, a pane, line feed content and a canvas page shows only Termpaper's menu or none;
 - the reload, find and zoom keys do nothing browser-like;
-- terminal keys still arrive in the pane.
+- terminal keys still arrive in the pane;
+- a focused page's clipboard read through the engine's API is refused (a clipboard-read request, refused by the app), with no prompt.
+
+`harness/checks/paste.json` (the dev harness, `--auto-only` on every platform) puts known text on the system clipboard, first from the harness, a program apart from Termpaper (Set-Clipboard, pbcopy, its own GTK clipboard), and chooses the pane menu's Paste; Copy is read back the same way (on the Mac only where the pasteboard would not ask, so no alert shows); then with text Termpaper put there itself: the text reaches the shell through the pane, the engine's clipboard API is never called, nothing is refused and no window opens; Copy writes the system clipboard the same way; a notification and (off the Mac) a location request from the page are denied at once.
 
 DevTools input enters inside the renderer, past the engine's own shortcut handling, so the scene cannot show that the engine would have acted on a real key: the settings check covers that. A real keyboard check is in the sub-project D backlog, with what macOS and Linux still need.

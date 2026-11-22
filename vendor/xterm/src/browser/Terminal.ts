@@ -213,9 +213,10 @@ export class Terminal extends CoreTerminal implements ITerminal {
       }
       switch (req.type) {
         case ColorRequestType.REPORT:
+          // Termpaper: the program's own colour (or the theme's), before the colour transform.
           const colorRgb = color.toColorRGB(acc === 'ansi'
-            ? this._themeService.colors.ansi[req.index]
-            : this._themeService.colors[acc]);
+            ? this._themeService.baseColors.ansi[req.index]
+            : this._themeService.baseColors[acc]);
           this.coreService.triggerDataEvent(`${C0.ESC}]${ident};${toRgbString(colorRgb)}${C1_ESCAPED.ST}`);
           break;
         case ColorRequestType.SET:
@@ -268,6 +269,20 @@ export class Terminal extends CoreTerminal implements ITerminal {
     if (!this._renderService) return undefined;
     const { css, device } = this._renderService.dimensions;
     return { css: { width: css.cell.width, height: css.cell.height }, device: { width: device.cell.width, height: device.cell.height } };
+  }
+
+  /** Termpaper: the colour transform, kept for the theme service made at open. */
+  private _colorTransform: ((rgb: number) => number) | undefined;
+
+  /** Termpaper: every colour drawn through `transform` (0xRRGGBB to 0xRRGGBB), or none with undefined. */
+  public setColorTransform(transform: ((rgb: number) => number) | undefined): void {
+    this._colorTransform = transform;
+    this._themeService?.setColorTransform(transform);
+  }
+
+  /** Termpaper: the colours the program set (OSC 4, 10, 11, 12) and still has, as set; none before open. */
+  public programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[] {
+    return this._themeService?.programColors() ?? [];
   }
 
   /** Termpaper: hold rendering (the screen keeps the last frame drawn), or let it go on with a full redraw. */
@@ -520,6 +535,7 @@ export class Terminal extends CoreTerminal implements ITerminal {
 
     this._themeService = this._instantiationService.createInstance(ThemeService);
     this._instantiationService.setService(IThemeService, this._themeService);
+    this._themeService.setColorTransform(this._colorTransform);
 
     this._characterJoinerService = this._instantiationService.createInstance(CharacterJoinerService);
     this._instantiationService.setService(ICharacterJoinerService, this._characterJoinerService);

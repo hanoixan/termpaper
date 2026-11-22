@@ -182,6 +182,8 @@ pub struct Runner<'a> {
     pub target: &'a dyn Target,
     pub results: &'a Mutex<Results>,
     pub platform: &'a checklist::Platform,
+    /// The run may use the system clipboard (the list says it does, under --auto-only).
+    pub system_clipboard: bool,
     /// `{{run}}`, `{{platform}}` and the like, for commands' params and expects.
     pub vars: Vec<(&'static str, String)>,
 }
@@ -397,6 +399,21 @@ impl Runner<'_> {
                 )?;
                 Ok(json!({ "offsets": offsets }))
             }
+            // Whether this run may use the system clipboard: a step's requirement (`require`).
+            "harness.systemClipboard" | "harness.clipboardSet" | "harness.clipboardGet"
+                if !self.system_clipboard =>
+            {
+                Err("the system clipboard is the owner's: used only by a list with systemClipboard, under --auto-only".into())
+            }
+            "harness.systemClipboard" => Ok(json!({ "systemClipboard": true })),
+            // The system clipboard, as another program than Termpaper sets and reads it (clipboard.rs).
+            "harness.clipboardSet" => crate::clipboard::set(
+                params["text"]
+                    .as_str()
+                    .ok_or("harness.clipboardSet needs a text")?,
+            ),
+            "harness.clipboardGet" => crate::clipboard::get(),
+            "harness.clipboardRestore" => crate::clipboard::restore(),
             "harness.wait" => {
                 std::thread::sleep(Duration::from_millis(params["ms"].as_u64().unwrap_or(1000)));
                 Ok(Value::Null)
@@ -664,6 +681,7 @@ mod tests {
             target: &fake,
             results: &results,
             platform: &platform,
+            system_clipboard: false,
             vars: vec![("run", "R1".into())],
         };
         let out = f(&runner, &fake);

@@ -15,7 +15,7 @@ import { ON_WINDOWS } from './collapse';
 import { KeyModes, type KeyModesState } from './keys/modes';
 import { ON_MAC, PaneKeys } from './keys/pane-keys';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
-import { computeTerminalTheme, getSettings, applyPaneBackgrounds, paneColour, transparentPanes } from './settings';
+import { computeTerminalTheme, terminalColorTransform, shownBackgroundColor, getSettings, applyPaneBackgrounds, paneColour, transparentPanes } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { normalizeSizes, spawnCwd } from './layout';
 import { focusSizes } from './focus-size';
@@ -43,7 +43,7 @@ import { INPUT_HOLD_MAX_MS } from './pane-resize';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 import { spawnSession } from './session';
 import type { PaneMeta } from './session';
-import { copySelection } from './clipboard';
+import { copySelection, pasteClipboard } from './clipboard';
 import { createPaneServices } from './pane-services';
 import { wireRectSelection, wireTitleHandlers, wireZoom } from './pane-wiring';
 import { wirePrimarySelection } from './primary-selection';
@@ -447,6 +447,7 @@ export class SplitViewTree {
       getSettings().terminalPadding,
       { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, 0).size },
       (e, via) => paneKeys?.handle(e, via) ?? false,
+      terminalColorTransform(),
     );
     segmentManager.init(terminal);
     const scrollBar = new PaneScrollBar(terminal, scrollBarLook(getSettings()));
@@ -1371,9 +1372,7 @@ export class SplitViewTree {
         else leaf.miniSplit.copySelection();
       });
       menu.item('Paste', () => {
-        navigator.clipboard.readText().then((text) => {
-          if (text) leaf.terminal.paste(text);
-        }).catch(warnWith('clipboard', 'Could not paste:'));
+        pasteClipboard(leaf.terminal, (text) => leaf.input.notice(text)).catch(warnWith('clipboard', 'Could not paste:'));
       });
       menu.item('Select All', () => {
         leaf.terminal.selectAll();
