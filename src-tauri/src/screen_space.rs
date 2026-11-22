@@ -420,8 +420,9 @@ mod mac {
     }
     /// kCGWindowListOptionIncludingWindow: the one window named.
     const INCLUDING_WINDOW: u32 = 1 << 3;
-    /// How often a drag is followed, and for how long at most.
-    const EVERY: Duration = Duration::from_millis(16);
+    /// How often a drag is followed (twice a frame: a place read just after a frame starts is not a
+    /// frame old by the next; the page predicts from each place's time), and for how long at most.
+    const EVERY: Duration = Duration::from_millis(8);
     const AT_MOST: Duration = Duration::from_secs(120);
 
     /// Each window's observer of its drags' starts (NSNotificationCenter's token), by label.
