@@ -74,7 +74,7 @@
     {
       "id": "new-window",
       "title": "Two windows show one picture: the same pixels where they overlap",
-      "text": "A second window opens and is put to the right of the first, overlapping it by about 200 px. It is in screen space too, where the system says it is (background.truth); and read from each window's own snapshot at the place the system has each, the two show the same colour at the same points of the desktop where both have panes (background.match): for the page, then for the image.",
+      "text": "A second window opens and is put to the right of the first, overlapping it by about 200 px; both panes are cleared, so no text lies over the picture where they are compared. It is in screen space too, where the system says it is (background.truth); and read from each window's own snapshot at the place the system has each, the two show the same colour at the same points of the desktop where both have panes (background.match): for the page, then for the image.",
       "kind": "auto",
       "run": [
         {"method": "window.new"},
@@ -83,6 +83,10 @@
         {"method": "window.move", "params": {"window": "main", "x": 200, "y": 150, "width": 900, "height": 560}},
         {"method": "window.move", "params": {"window": "{{newestWindow}}", "x": 900, "y": 260, "width": 700, "height": 560}},
         {"method": "ui.waitFor", "params": {"window": "{{newestWindow}}", "selector": "html.tp-background-page", "timeoutMs": 15000}},
+        {"method": "pane.run", "params": {"window": "main", "command": "cls"}, "platforms": ["windows"]},
+        {"method": "pane.run", "params": {"window": "main", "command": "clear"}, "platforms": ["linux", "wsl", "macos"]},
+        {"method": "pane.run", "params": {"window": "{{newestWindow}}", "command": "cls"}, "platforms": ["windows"]},
+        {"method": "pane.run", "params": {"window": "{{newestWindow}}", "command": "clear"}, "platforms": ["linux", "wsl", "macos"]},
         {"method": "harness.wait", "params": {"ms": 1500}},
         {"method": "background.screen", "params": {"window": "{{newestWindow}}"}, "expect": "\"consistent\":true.*\"frame\":true.*\"mode\":\"screen\""},
         {"method": "background.truth", "params": {"window": "{{newestWindow}}"}, "expect": "\"matches\":true"},
