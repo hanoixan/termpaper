@@ -245,8 +245,8 @@ function click(root: ParentNode, selector: string, text: string | undefined) {
 
 /**
  * A key pressed in pane `leaf`'s terminal, as xterm hears one (its keydown on its own textarea), though no
- * window gets the focus for it: `key` (Enter, a, ArrowUp ...), `code`, and the modifiers. Its keyCode is
- * given as the browser would, since xterm reads it.
+ * window gets the focus for it: `key` (Enter, a, ArrowUp ...), `code`, and the modifiers (`meta`: Cmd on
+ * macOS). Its keyCode is given as the browser would, since xterm reads it.
  */
 function paneKey(leaf: ViewLeaf, params: Params) {
   const keyName = textOf(params, 'key');
@@ -256,7 +256,7 @@ function paneKey(leaf: ViewLeaf, params: Params) {
   const keyCode = typeof params.keyCode === 'number' ? params.keyCode : named[keyName] ?? keyName.toUpperCase().charCodeAt(0);
   const init: KeyboardEventInit = {
     key: keyName, code: typeof params.code === 'string' ? params.code : '', shiftKey: params.shift === true,
-    ctrlKey: params.ctrl === true, altKey: params.alt === true, bubbles: true, cancelable: true,
+    ctrlKey: params.ctrl === true, altKey: params.alt === true, metaKey: params.meta === true, bubbles: true, cancelable: true,
   };
   const event = (type: 'keydown' | 'keyup') => {
     const e = new KeyboardEvent(type, init);
@@ -591,6 +591,9 @@ function inputState(leaf: ViewLeaf) {
     canvasKeyPage: !!leaf.container.querySelector('.termpaper-key-page-box'),
     // The keyboard modes its program asked for (keys/modes.ts).
     keyModes: { win32: leaf.keyModes.win32, kitty: leaf.keyModes.kitty, modifyOtherKeys: leaf.keyModes.modifyOtherKeys },
+    // Its font: the size drawn, and its zoom (points from the Settings size: Ctrl+wheel, the font size keys).
+    fontSize: leaf.terminal.options.fontSize,
+    fontOffset: leaf.fontOffset,
   };
 }
 

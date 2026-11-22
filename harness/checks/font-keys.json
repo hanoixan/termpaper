@@ -1,0 +1,1447 @@
+{
+  "name": "font-keys",
+  "title": "Font size keys: Ctrl++, Ctrl+- and Ctrl+0 (Cmd's on macOS)",
+  "description": "The font size keys zoom the focused pane a point a press, as a Ctrl+wheel step does, and Ctrl+0 puts back the Settings size; on macOS they take Cmd instead. Whatever keyboard mode the program asked for (win32-input-mode on Windows, kitty flags 11 elsewhere, which report every key and its release), the program reads nothing of them, press or release: harness/checks/assets/keys_probe.py prints every key event it reads. The automatic steps press keys in the pane through its own input (pane.key) and read its font size (pane.input), with no window focused (run with -AutoOnly). The manual step is the real keyboard and the wheel.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "A shell in the pane, at the Settings font size 14",
+      "text": "The default shell starts; Settings' font size is set to 14, and the pane has no zoom.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "py"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "require": true
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "python3"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ],
+          "require": true
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "fontSize",
+            "value": 14
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b"
+        }
+      ]
+    },
+    {
+      "id": "win32",
+      "title": "Windows: the font size keys under win32-input-mode reach ConPTY as nothing",
+      "kind": "auto",
+      "text": "keys_probe.py reads the console's key records. x, then Ctrl+=, Ctrl++ (with Shift), the number pad's Ctrl++, Ctrl+-, the number pad's Ctrl+-, Ctrl+0, Ctrl+= twice and the number pad's Ctrl+0, then y: the pane's font goes 15, 16, 17, 16, 15, 14, 16, 14, and the program reads x's press and release, then y's: no record of any font size key, pressed or released.",
+      "platforms": [
+        "windows"
+      ],
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\keys_probe.py\" --tag F1"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F1 keys-probe ready",
+            "timeoutMs": 30000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,\"win32\":true\\}",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "x",
+            "code": "KeyX",
+            "keyCode": 88
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F1 key\\ up\\ vk=88\\ ",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "+",
+            "code": "Equal",
+            "keyCode": 187,
+            "shift": true,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "+",
+            "code": "NumpadAdd",
+            "keyCode": 107,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":3,\"fontSize\":17\\b",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "-",
+            "code": "Minus",
+            "keyCode": 189,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "-",
+            "code": "NumpadSubtract",
+            "keyCode": 109,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Digit0",
+            "keyCode": 48,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Numpad0",
+            "keyCode": 96,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "y",
+            "code": "KeyY",
+            "keyCode": 89
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F1 key\\ up\\ vk=89\\ ",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "expect": "F1 key down vk=88 [^\\n]*\\nF1 key up vk=88 [^\\n]*\\nF1 key down vk=89 [^\\n]*\\nF1 key up vk=89 ",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F1 keys-probe done",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kitty",
+      "title": "Linux and macOS: the font size keys under kitty flags 11 (every key and its release as an escape code) reach the program as nothing",
+      "kind": "auto",
+      "text": "keys_probe.py asks for kitty flags 11. x, then the font size keys (Ctrl's on Linux, Cmd's on macOS), then y: the pane's font goes 15, 16, 17, 16, 15, 14, 16, 14, and the program reads x's press and release, then y's. On macOS Ctrl+= is the program's: it reads CSI 61;5u, and the font stays.",
+      "platforms": [
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/keys_probe.py\" --tag F2 --flags 11"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/keys_probe.py\" --tag F2 --flags 11"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F2 keys-probe ready",
+            "timeoutMs": 30000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F2 read\\ \\\\e\\[\\?11u",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"keyModes\":\\{\"kitty\":11,\"modifyOtherKeys\":0,\"win32\":false\\}",
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "x",
+            "code": "KeyX",
+            "keyCode": 88
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F2 read\\ .*\\\\e\\[120;1:3u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b",
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "+",
+            "code": "Equal",
+            "keyCode": 187,
+            "shift": true,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "+",
+            "code": "NumpadAdd",
+            "keyCode": 107,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":3,\"fontSize\":17\\b",
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "-",
+            "code": "Minus",
+            "keyCode": 189,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "-",
+            "code": "NumpadSubtract",
+            "keyCode": 109,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b",
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Digit0",
+            "keyCode": 48,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Numpad0",
+            "keyCode": 96,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "+",
+            "code": "Equal",
+            "keyCode": 187,
+            "shift": true,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "+",
+            "code": "NumpadAdd",
+            "keyCode": 107,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":3,\"fontSize\":17\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "-",
+            "code": "Minus",
+            "keyCode": 189,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "-",
+            "code": "NumpadSubtract",
+            "keyCode": 109,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Digit0",
+            "keyCode": 48,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Numpad0",
+            "keyCode": 96,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "y",
+            "code": "KeyY",
+            "keyCode": 89
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F2 read\\ .*\\\\e\\[121;1:3u$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "expect": "\\\\e\\[120;1:3u\\nF2 read \\\\e\\[121u",
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "ctrl": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F2 read\\ \\\\e\\[61;5u",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F2 keys-probe done",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "legacy",
+      "title": "No keyboard mode: the font size keys zoom, the shell reads nothing",
+      "kind": "auto",
+      "text": "At the shell's prompt, with no mode asked for, the font size keys zoom the pane and type nothing at the prompt: z typed after them, then F3-typed, reach the shell as zF3-typed.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "echo F3-mark"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F3-mark",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "+",
+            "code": "Equal",
+            "keyCode": 187,
+            "shift": true,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "+",
+            "code": "NumpadAdd",
+            "keyCode": 107,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":3,\"fontSize\":17\\b",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "-",
+            "code": "Minus",
+            "keyCode": 189,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "-",
+            "code": "NumpadSubtract",
+            "keyCode": 109,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Digit0",
+            "keyCode": 48,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Numpad0",
+            "keyCode": 96,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "+",
+            "code": "Equal",
+            "keyCode": 187,
+            "shift": true,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "+",
+            "code": "NumpadAdd",
+            "keyCode": 107,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":3,\"fontSize\":17\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "-",
+            "code": "Minus",
+            "keyCode": 189,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "-",
+            "code": "NumpadSubtract",
+            "keyCode": 109,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Digit0",
+            "keyCode": 48,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "=",
+            "code": "Equal",
+            "keyCode": 187,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "0",
+            "code": "Numpad0",
+            "keyCode": 96,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "z",
+            "code": "KeyZ",
+            "keyCode": 90
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "F3-typed"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "zF3-typed",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        }
+      ]
+    },
+    {
+      "id": "real-keys",
+      "title": "The real keys, and Ctrl+wheel",
+      "kind": "manual",
+      "text": "Click the pane. Press Ctrl+= (Cmd+= on macOS) three times: the font grows a step each press. Press Ctrl+- (Cmd+-) once: it shrinks a step. Ctrl+wheel up and down still zooms. Press Ctrl+0 (Cmd+0): the font is back at the Settings size. On the number pad, Ctrl++ and Ctrl+- do the same. Nothing is typed at the prompt, and the window itself never zooms (its tabs and title bar keep their size).",
+      "run": [],
+      "shots": [
+        "main"
+      ]
+    }
+  ]
+}

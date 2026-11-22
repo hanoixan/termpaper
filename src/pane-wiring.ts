@@ -57,7 +57,7 @@ export function wireTitleHandlers(pane: TitledPane, changed: () => void): IDispo
   ];
 }
 
-/** A pane Ctrl+wheel zooms. */
+/** A pane Ctrl+wheel and the font size keys zoom. */
 interface ZoomedPane {
   container: HTMLElement;
   terminal: Terminal;
@@ -65,6 +65,22 @@ interface ZoomedPane {
   fontOffset: number;
   fit(): void;
   protocol: { resized(): void };
+  /** The strip over the pane's bottom while it is scrolled back: it takes the pane's font. */
+  miniSplit?: { update(): void };
+}
+
+/**
+ * The pane's font at `offset` points from the Settings size, within the limits (paneFontSize): one Ctrl+wheel
+ * step or font size key (keys/font-keys.ts) is a point. The pane fits its new cells, and its mini split follows.
+ */
+export function zoomPane(pane: ZoomedPane, offset: number): void {
+  const { size, offset: kept } = paneFontSize(getSettings().fontSize, offset);
+  pane.fontOffset = kept;
+  if (pane.terminal.options.fontSize === size) return;
+  pane.terminal.options.fontSize = size;
+  pane.fit();
+  pane.protocol.resized();
+  pane.miniSplit?.update();
 }
 
 /** Ctrl+wheel zooms this pane's font: up is bigger, down is smaller. */
@@ -73,13 +89,7 @@ export function wireZoom(pane: ZoomedPane): void {
     if (!e.ctrlKey || e.deltaY === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    const { size, offset } = paneFontSize(getSettings().fontSize, pane.fontOffset + (e.deltaY < 0 ? 1 : -1));
-    pane.fontOffset = offset;
-    if (pane.terminal.options.fontSize !== size) {
-      pane.terminal.options.fontSize = size;
-      pane.fit();
-      pane.protocol.resized();
-    }
+    zoomPane(pane, pane.fontOffset + (e.deltaY < 0 ? 1 : -1));
   }, { passive: false, capture: true });
 }
 

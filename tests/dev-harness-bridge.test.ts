@@ -197,7 +197,8 @@ describe('the dev harness bridge: input to pages (RFC 7.4)', () => {
     document.body.appendChild(container);
     const p = {
       paneId: 'p', sessionId: 's', container,
-      terminal: { buffer: { active: { viewportY: 3, baseY: 7 } } },
+      terminal: { buffer: { active: { viewportY: 3, baseY: 7 } }, options: { fontSize: 16 } },
+      fontOffset: 2,
       canvas: { router: null, handler: { host: { liveRecords: () => [] } } },
       keyModes: { win32: true, kitty: 0, modifyOtherKeys: 0 },
     };
@@ -212,6 +213,11 @@ describe('the dev harness bridge: input to pages (RFC 7.4)', () => {
     expect(await answer(tabs, 'main', 'pane.key', { key: 'x' })).toEqual({ key: 'x' });
     await answer(tabs, 'main', 'pane.key', { key: 'ArrowUp' });
     expect(heard).toEqual([['x', 88], ['ArrowUp', 38]]);
+    // Cmd, for the Mac's font size keys.
+    let meta = false;
+    container.querySelector('textarea')!.addEventListener('keydown', (e) => { meta = e.metaKey; });
+    await answer(tabs, 'main', 'pane.key', { key: '=', code: 'Equal', keyCode: 187, meta: true });
+    expect(meta).toBe(true);
     container.remove();
   });
 
@@ -230,7 +236,7 @@ describe('the dev harness bridge: input to pages (RFC 7.4)', () => {
     await expect(answer(tabs, 'main', 'pane.pointer', { page: 'canvas', action: 'click' })).rejects.toThrow('no canvas page 0');
     expect(await answer(tabs, 'main', 'pane.input', {})).toEqual({
       viewportY: 3, baseY: 7, scrolledBack: true, keyboard: 'elsewhere', contents: [{ keyPage: true, shield: true, live: true }], canvasKeyPage: false,
-      keyModes: { win32: true, kitty: 0, modifyOtherKeys: 0 },
+      keyModes: { win32: true, kitty: 0, modifyOtherKeys: 0 }, fontSize: 16, fontOffset: 2,
     });
     container.remove();
   });

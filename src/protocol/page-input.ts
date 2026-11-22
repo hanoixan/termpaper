@@ -201,12 +201,15 @@ export interface TypedTicket {
 
 /**
  * `typed`: what the key's program is told was typed, when that is not the data (made only when it is offered).
- * `follows`: written only if that was. `textless`: bytes that type nothing (keys/pane-keys.ts).
+ * `follows`: written only if that was. `textless`: bytes that type nothing (keys/pane-keys.ts). `instead`: a
+ * key of the terminal's own (a font size key, keys/font-keys.ts), done instead of writing anything when no page
+ * claims it, in its turn; its program, on the routed path, is told it typed `typed` (nothing, for these keys).
  */
 export interface TypedExtra {
   typed?: string | (() => string);
   follows?: TypedTicket;
   textless?: boolean;
+  instead?: () => void;
 }
 
 interface TypedEntry {
@@ -217,6 +220,8 @@ interface TypedEntry {
   write: boolean;
   /** Written only if this was (a key's release, after its press: keys/pane-keys.ts). */
   follows?: TypedTicket;
+  /** Done instead of writing `data` (TypedExtra.instead). */
+  instead?: () => void;
   /** A key for a routed page: its offer, made once the keys before it allow (startTyped). */
   start?: () => void;
   scope?: Scope;
@@ -365,15 +370,17 @@ export class PageInput implements Handler {
     const found = key && !this.disposed ? this.keyPage() : null;
     // The signal keys go to no page whose program keeps them for the system (sk=0): they are its tty's.
     const page = found && key && (found.config().signalKeys || !isSignalKey(data, key)) ? found : null;
+    // A key the terminal does itself writes nothing: it holds back no routed key (startTyped).
+    const own = extra.instead ? { instead: extra.instead, textless: true } : {};
     if (!page || !key) {
       const settled: TypedEntry = {
-        data, settled: true, write: true, ...(extra.follows ? { follows: extra.follows } : {}), ...(extra.textless ? { textless: true } : {}),
+        data, settled: true, write: true, ...(extra.follows ? { follows: extra.follows } : {}), ...(extra.textless ? { textless: true } : {}), ...own,
       };
       this.typedQueue.push(settled);
       this.flushTyped();
       return settled;
     }
-    const entry: TypedEntry = { data, settled: false, write: false };
+    const entry: TypedEntry = { data, settled: false, write: false, ...own };
     this.typedQueue.push(entry);
     const routed = page.config().routed;
     const offer = () => this.offer(page, 'k', { ...key, typed: (typeof extra.typed === 'function' ? extra.typed() : extra.typed) ?? data }, (verdict) => {
@@ -381,7 +388,8 @@ export class PageInput implements Handler {
       // On the routed path the program has the key's bytes (ie), and its library types it; one the program
       // was never sent is the terminal's to type.
       // Ctrl+C is a key like any (RFC 7.4): on this path the program's library raises it if it is left.
-      entry.write = (!routed || !!verdict.unsent) && !verdict.claimed && !verdict.focus;
+      // A key the terminal does itself is done unless the page claimed it, whichever path it took.
+      entry.write = (!routed || !!verdict.unsent || !!entry.instead) && !verdict.claimed && !verdict.focus;
       this.flushTyped();
     });
     if (!routed) {
@@ -396,8 +404,11 @@ export class PageInput implements Handler {
 
   private flushTyped(): void {
     while (this.typedQueue.length && this.typedQueue[0]!.settled) {
-      const { data, write, follows } = this.typedQueue.shift()!;
-      if (write && (!follows || follows.write) && !this.disposed) this.io.writePty(data);
+      const { data, write, follows, instead } = this.typedQueue.shift()!;
+      if (write && (!follows || follows.write) && !this.disposed) {
+        if (instead) instead();
+        else this.io.writePty(data);
+      }
     }
     this.startTyped();
   }
