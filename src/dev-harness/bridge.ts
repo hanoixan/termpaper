@@ -18,7 +18,7 @@
  * Pane Settings it opens (pane.gear), a permission asked of the engine as a page would (ui.askPermission), each
  * kind of colour as drawn against the colour overrides (pane.colours, pane.colourState: colour-probe.ts), the
  * window's background webpage and what its page said (background.state), and points where it must be drawn
- * (background.points).
+ * (background.points), and a link in a pane's text pressed as the user would (pane.link: pane-link.ts).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -44,6 +44,7 @@ import { actAsUser } from '../trusted';
 import { backgroundPoints, backgroundState, listenToBackground } from './background';
 import { colourProbe, colourState } from './colour-probe';
 import { paneCells, paneRecord } from './pane-record';
+import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 
@@ -1062,6 +1063,11 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return paneKey(leafOf(tabs, params), params);
     case 'pane.pointer':
       return panePointer(leafOf(tabs, params), params);
+    case 'pane.link': {
+      // A link in the pane's text pressed as the user would, with Ctrl (Cmd on the Mac): pane-link.ts.
+      const leaf = leafOf(tabs, params);
+      return paneLink(leaf.terminal, leaf.container, params);
+    }
     case 'pane.input':
       return inputState(leafOf(tabs, params));
     case 'pane.rightClick':
