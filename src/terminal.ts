@@ -70,6 +70,16 @@ export function terminalOptions(build: number | null): { windowsPty?: { backend:
   return build ? { windowsPty: { backend: 'conpty', buildNumber: build } } : {};
 }
 
+/**
+ * Settings' colours on a terminal: the overrides as its colour transform, and `theme` (`themeText` its
+ * JSON) only when it changed. A new theme puts back the colours a program set (OSC 4, 10, 11, 12), which
+ * the overrides apply to, so a change of the overrides alone must leave it.
+ */
+export function applyColours(terminal: Terminal, theme: import('@xterm/xterm').ITheme, themeText: string, transform: ((rgb: number) => number) | undefined): void {
+  terminal.setColorTransform(transform);
+  if (JSON.stringify(terminal.options.theme) !== themeText) terminal.options.theme = theme;
+}
+
 export function createTerminal(
   container: HTMLElement,
   onAccelerator?: (event: KeyboardEvent) => boolean,
@@ -83,6 +93,8 @@ export function createTerminal(
    * its onData hands it on): true when it was (xterm then leaves the key).
    */
   encodeKey?: (event: KeyboardEvent, via: (data: string, user: boolean) => void) => boolean,
+  /** The colour overrides as a colour transform (settings.ts terminalColorTransform), set before the renderer is made. */
+  colorTransform?: (rgb: number) => number,
 ): {
   terminal: Terminal;
   /** The pane's renderer: WebGL, recreated after a lost context, released while its tab is hidden. */
@@ -105,6 +117,8 @@ export function createTerminal(
   terminal.loadAddon(fitAddon);
   terminal.loadAddon(new WebLinksAddon());
 
+  // Before open: the renderer's first atlas is made in the overrides' colours, not made again at once.
+  terminal.setColorTransform(colorTransform);
   terminal.open(container);
   reserveScrollBarGutter(terminal);
   applyTerminalPadding(terminal, padding);

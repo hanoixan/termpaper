@@ -15,7 +15,7 @@ import { ON_WINDOWS } from './collapse';
 import { KeyModes, type KeyModesState } from './keys/modes';
 import { ON_MAC, PaneKeys } from './keys/pane-keys';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
-import { computeTerminalTheme, getSettings, applyPaneBackgrounds } from './settings';
+import { computeTerminalTheme, terminalColorTransform, shownBackgroundColor, getSettings, applyPaneBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { normalizeSizes, spawnCwd } from './layout';
 import { focusSizes } from './focus-size';
@@ -410,7 +410,7 @@ export class SplitViewTree {
     if (opts.exited) markExited(sessionId, opts.exited.code);
     const container = document.createElement('div');
     container.className = 'split-view-leaf';
-    container.style.backgroundColor = getSettings().backgroundColor;
+    container.style.backgroundColor = shownBackgroundColor();
     parentContainer.appendChild(container);
 
     /** What the pane listens with outside its own elements, until it is disposed. */
@@ -447,6 +447,7 @@ export class SplitViewTree {
       getSettings().terminalPadding,
       { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, 0).size },
       (e, via) => paneKeys?.handle(e, via) ?? false,
+      terminalColorTransform(),
     );
     segmentManager.init(terminal);
     const scrollBar = new PaneScrollBar(terminal, scrollBarLook(getSettings()));

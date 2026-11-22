@@ -465,15 +465,17 @@ export class WebglRenderer extends Disposable implements IRenderer {
   private _overlayColor(x: number, row: number, blockCursor: boolean): number {
     const colors = this._themeService.colors;
     if (blockCursor) return ((colors.cursor.rgba & 0xFFFFFF00) | 0xFF) >>> 0;
+    // Termpaper: a decoration's colour through the colour transform, its alpha kept.
+    const decoration = (c: number): number => ((this._themeService.transformRgb(c >>> 8) << 8) | (c & 0xFF)) >>> 0;
     let rgba = 0;
     this._decorationService.forEachDecorationAtCell(x, row, 'bottom', d => {
-      if (d.backgroundColorRGB) rgba = d.backgroundColorRGB.rgba;
+      if (d.backgroundColorRGB) rgba = decoration(d.backgroundColorRGB.rgba);
     });
     if (this._model.selection.isCellSelected(this._terminal, x, row)) {
       rgba = (this._coreBrowserService.isFocused ? colors.selectionBackgroundTransparent : colors.selectionInactiveBackgroundTransparent).rgba;
     }
     this._decorationService.forEachDecorationAtCell(x, row, 'top', d => {
-      if (d.backgroundColorRGB) rgba = d.backgroundColorRGB.rgba;
+      if (d.backgroundColorRGB) rgba = decoration(d.backgroundColorRGB.rgba);
     });
     return rgba >>> 0;
   }

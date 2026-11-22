@@ -791,6 +791,19 @@ declare module '@xterm/xterm' {
     cellAt(clientX: number, clientY: number): { line: number; col: number; x: number; y: number; width: number; height: number } | undefined;
     // Termpaper: the cell size in CSS and in device pixels, undefined before the terminal is opened
     cellSize(): { css: { width: number; height: number }; device: { width: number; height: number } } | undefined;
+    /**
+     * Termpaper: every colour drawn goes through `transform` (0xRRGGBB in, 0xRRGGBB out), or none with
+     * undefined: the theme's, those a program sets (OSC 4, 10, 11, 12), 256-colour and true colour cells,
+     * the cursor and the selection. OSC queries still report the colours before it. The transform is
+     * called once per colour (cached); the same function again changes nothing. It must be pure: its results are kept and shared by every terminal given it, so a new behaviour needs a new function.
+     */
+    setColorTransform(transform: ((rgb: number) => number) | undefined): void;
+    /**
+     * Termpaper: the colours the program set (OSC 4, 10, 11, 12) and still has, as it set them (before the
+     * colour transform): each palette entry (`slot` its index), default foreground, background and cursor
+     * that differs from the theme's. None before the terminal is opened.
+     */
+    programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[];
     // Termpaper: hold rendering (the screen keeps the last frame drawn), or let it go on with a full redraw
     holdRendering(on: boolean): void;
     // Termpaper (RFC 8.1)

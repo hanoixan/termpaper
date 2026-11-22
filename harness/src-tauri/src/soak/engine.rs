@@ -313,6 +313,7 @@ impl Soak {
             output: Some(dir.join("termpaper-output.txt")),
             disclaim: true,
             env: Vec::new(),
+            remove_env: crate::agent_env::own(),
         };
         let loops = config
             .loops

@@ -447,6 +447,7 @@ export class SettingsPanel {
     input.max = String(max);
     input.step = String(step);
     input.className = 'settings-slider';
+    input.dataset.setting = key;
     this.controls[key] = input;
     this.sliderFormats[key] = { format, scale };
 

@@ -25,6 +25,10 @@ declare module '@xterm/xterm' {
     cellSize(): { css: { width: number; height: number }; device: { width: number; height: number } } | undefined;
     /** Hold rendering (the screen keeps the last frame drawn), or let it go on with a full redraw (patch 23). */
     holdRendering(on: boolean): void;
+    /** Every colour drawn through `transform` (0xRRGGBB in and out, cached per colour), or none (patch 25). */
+    setColorTransform(transform: ((rgb: number) => number) | undefined): void;
+    /** The colours the program set (OSC 4, 10, 11, 12) and still has, as set, before the transform (patch 25). */
+    programColors(): { slot: number | 'foreground' | 'background' | 'cursor'; rgb: number }[];
     /** RFC 8.1: delete normal-buffer lines above the cursor; false when refused (vendor/xterm/PATCHES.md, patch 15). */
     deleteLines(start: number, count: number): boolean;
     /** RFC 9.8: blank every cell bound to `handles`; the normal-buffer lines changed (patch 16). */

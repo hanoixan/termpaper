@@ -37,12 +37,20 @@ pub struct Launch {
     pub disclaim: bool,
     /// More of Termpaper's environment (a check list's `env`).
     pub env: Vec<(String, String)>,
+    /// What an agent's shell added to the harness's environment, left out of Termpaper's
+    /// (`agent_env::own`): names only, logged at each start.
+    pub remove_env: Vec<String>,
 }
 
 impl Launch {
     /// The command line and environment (the token's value aside, which is never logged).
     pub fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
+        // Termpaper starts as from the user's desktop, not from an agent's shell: what the agent's shell
+        // added goes (agent_env.rs; a check list's `env`, below, may set any of it again).
+        for name in &self.remove_env {
+            command.env_remove(name);
+        }
         command
             .arg("--profile")
             .arg(&self.profile)
@@ -87,6 +95,7 @@ impl Launch {
             "bounds": self.bounds,
             "unfocused": self.unfocused,
             "disclaim": self.disclaim && cfg!(target_os = "macos"),
+            "agentVariablesRemoved": self.remove_env,
         })
     }
 }
@@ -513,6 +522,7 @@ mod tests {
             output: None,
             disclaim: false,
             env: Vec::new(),
+            remove_env: Vec::new(),
         }
     }
 
@@ -521,6 +531,26 @@ mod tests {
             .get_envs()
             .find(|(k, _)| *k == name)
             .map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    #[test]
+    fn what_an_agents_shell_added_is_left_out_and_a_check_list_may_set_it_again() {
+        // The owner's report of 2026-11-21: panes that inherited the agent's NO_COLOR=1 drew no colour.
+        let mut agent = launch(false);
+        agent.remove_env = vec!["NO_COLOR".into(), "CLAUDECODE".into()];
+        let command = agent.command();
+        assert_eq!(env_of(&command, "NO_COLOR"), Some(None));
+        assert_eq!(env_of(&command, "CLAUDECODE"), Some(None));
+        // A check list's env sets it again.
+        agent.env = vec![("NO_COLOR".into(), "1".into())];
+        let command = agent.command();
+        assert_eq!(env_of(&command, "NO_COLOR"), Some(Some("1".into())));
+        // Nothing removed: nothing said of it.
+        assert_eq!(env_of(&launch(false).command(), "NO_COLOR"), None);
+        assert_eq!(
+            agent.describe()["agentVariablesRemoved"],
+            json!(["NO_COLOR", "CLAUDECODE"])
+        );
     }
 
     #[test]
@@ -572,6 +602,7 @@ mod tests {
             output: Some(out.clone()),
             disclaim: true,
             env: Vec::new(),
+            remove_env: Vec::new(),
             ..launch(true)
         };
         let process = Process::start(&launch, move |code, _| *lock(&into) = Some(code)).unwrap();

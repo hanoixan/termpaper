@@ -29,8 +29,8 @@ termpaper-harness-protocol = { path = "../protocol" }
 # Windows: a picture of the harness's own window at the end of a run (its web view's DevTools screenshot).
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-# Termpaper and what it starts in a job object that ends with the harness.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# Termpaper and what it starts in a job object that ends with the harness; the desktop's environment (agent_env.rs).
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading"] }
 
 # Linux and macOS: Termpaper's process group, stopped as one.
 [target.'cfg(unix)'.dependencies]

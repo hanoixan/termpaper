@@ -14,7 +14,8 @@
  * pages (RFC 7.4): a key in its terminal (pane.key), the pointer over a page (pane.pointer: a click is
  * the user's own press, src/trusted.ts actAsUser), and what came of it (pane.input); a right click in a
  * pane and what it sent, the pane menu at a Shift+right click (pane.rightClick, pane.menuItem,
- * pane.menuMuted), and the pane's gear and the Pane Settings it opens (pane.gear).
+ * pane.menuMuted), and the pane's gear and the Pane Settings it opens (pane.gear), and each kind
+ * of colour as drawn against the colour overrides (pane.colours, pane.colourState: colour-probe.ts).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -37,6 +38,8 @@ import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
+import { colourProbe, colourState } from './colour-probe';
+import { paneCells, paneRecord } from './pane-record';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -993,6 +996,18 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       tree.closePane(leafOf(tabs, params));
       return { tabs: tabs.tabIds().length };
     }
+    case 'pane.colours':
+      // Each kind of colour drawn in the pane (with `write`, written first), against the overrides.
+      return colourProbe(leafOf(tabs, params), out.settings(), params.write === true, params.scrollBack === true);
+    case 'pane.record':
+      // What the program writes to the pane, from `start` on, summed up (pane-record.ts).
+      return paneRecord(leafOf(tabs, params), params.start === true, typeof params.around === 'string' ? params.around : undefined);
+    case 'pane.cells':
+      // The screen's cells as runs of the same attributes (pane-record.ts).
+      return paneCells(leafOf(tabs, params), numberOf(params, 'from') ?? 0, numberOf(params, 'to'));
+    case 'pane.colourState':
+      // Every pane's theme (hidden tabs and mini split strips too), against the overrides.
+      return colourState(tabs.tabIds().flatMap((id, tab) => (tabs.treeOf(id)?.getAllLeaves() ?? []).map((leaf, pane) => ({ tab, pane, leaf }))), out.settings());
     case 'app.shells':
       return out.shells();
     case 'renderer.health':
