@@ -570,7 +570,7 @@
         {
           "method": "pane.run",
           "params": {
-            "command": "py -c \"import time; print('sleeping-{{run}}', flush=True); time.sleep(60)\""
+            "command": "py -c \"import time; print('sleeping-{{run}} https://example.com/sleep-link-{{run}}', flush=True); time.sleep(60)\""
           },
           "platforms": [
             "windows"
@@ -579,7 +579,7 @@
         {
           "method": "pane.run",
           "params": {
-            "command": "python3 -c \"import time; print('sleeping-{{run}}', flush=True); time.sleep(60)\""
+            "command": "python3 -c \"import time; print('sleeping-{{run}} https://example.com/sleep-link-{{run}}', flush=True); time.sleep(60)\""
           },
           "platforms": [
             "linux",
@@ -589,7 +589,7 @@
         {
           "method": "pane.run",
           "params": {
-            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) -c \"import time; print('sleeping-{{run}}', flush=True); time.sleep(60)\""
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) -c \"import time; print('sleeping-{{run}} https://example.com/sleep-link-{{run}}', flush=True); time.sleep(60)\""
           },
           "platforms": [
             "macos"
@@ -605,7 +605,7 @@
         {
           "method": "pane.link",
           "params": {
-            "text": "https://example\\.com/web-link-"
+            "text": "https://example\\.com/sleep-link-"
           },
           "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
@@ -614,7 +614,7 @@
           "params": {
             "clear": true
           },
-          "expect": "\"opened\":\\[\"https://example\\.com/web-link-{{run}}\"\\]"
+          "expect": "\"opened\":\\[\"https://example\\.com/sleep-link-{{run}}\"\\]"
         },
         {
           "method": "pane.key",
@@ -640,9 +640,22 @@
       "kind": "auto",
       "run": [
         {
+          "method": "pane.run",
+          "params": {
+            "command": "echo 'drag https://example.com/drag-link-{{run}}'"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^drag https://example\\.com/drag-link-{{run}}",
+            "timeoutMs": 10000
+          }
+        },
+        {
           "method": "pane.link",
           "params": {
-            "text": "https://example\\.com/web-link-",
+            "text": "https://example\\.com/drag-link-",
             "drag": 6
           },
           "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":(true|false)"
