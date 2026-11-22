@@ -494,6 +494,10 @@ mod live {
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),
                 "background.render" => background_render(app, params),
+                "window.maximizeQuietly" => maximize_quietly(app, &params),
+                "window.captionPresses" => caption_presses(app, &params),
+                "window.captionClick" => caption_click(app, &params),
+                "window.showQuietly" => show_quietly(app, &params),
                 "dialog.answer" => dialog_answer(app, &params),
                 "log.read" => log_read(&params),
                 "app.quit" => quit(app),
@@ -1173,6 +1177,125 @@ mod live {
                 );
             }
             std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// Maximizes (`on`, default true) or restores a window as the system lays a maximized one out, never
+    /// activating it (Windows; frame.rs `maximize_quietly`); then every window, as window.list has them.
+    fn maximize_quietly(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let on = params["on"].as_bool().unwrap_or(true);
+        #[cfg(windows)]
+        {
+            let (tx, rx) = mpsc::channel();
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || {
+                    let _ = tx.send(crate::frame::maximize_quietly(&w, on));
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            rx.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the main thread did not answer"))?
+                .map_err(RpcError::failed)?;
+            std::thread::sleep(Duration::from_millis(500));
+            Ok(windows(app))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (window, on);
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
+    /// A click on caption button `button` (0 minimize, 1 maximize/restore, 2 close) through the window's
+    /// own hit test, as the system delivers one (frame.rs `caption_click`), never activating it; then,
+    /// a moment on, what the click reached and every window, as window.list has them (Windows).
+    fn caption_click(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let index = params["button"].as_i64().unwrap_or(-1);
+        if !(0..=2).contains(&index) {
+            return Err(RpcError::failed("button is 0, 1 or 2"));
+        }
+        #[cfg(windows)]
+        {
+            let (tx, rx) = mpsc::channel();
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || {
+                    let _ = tx.send(crate::frame::caption_click(&w, index as i32));
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            let clicked = rx
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the main thread did not answer"))?;
+            std::thread::sleep(Duration::from_millis(800));
+            Ok(json!({ "click": clicked, "windows": windows(app) }))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
+    /// The window shown again without being activated (Windows: from minimized, as it was).
+    fn show_quietly(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || crate::frame::show_quietly(&w))
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            std::thread::sleep(Duration::from_millis(800));
+            Ok(windows(app))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
+    /// What a press on each of DWM's caption buttons reaches (Windows, the system's frame): the window
+    /// and its hit test as the system finds them (frame.rs `caption_presses`).
+    fn caption_presses(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            let (tx, rx) = mpsc::channel();
+            let w = window.clone();
+            // And what a press at each of `points` reaches (CSS px in the client area; a negative x is
+            // from its right edge, where Termpaper's own buttons are).
+            let width = window
+                .inner_size()
+                .map(|s| s.width as f64 / window.scale_factor().unwrap_or(1.0))
+                .unwrap_or(0.0);
+            let points: Vec<[f64; 2]> = params["points"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| {
+                            let x = p[0].as_f64()?;
+                            Some([if x < 0.0 { width + x } else { x }, p[1].as_f64()?])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            window
+                .run_on_main_thread(move || {
+                    let mut presses = crate::frame::caption_presses(&w);
+                    presses["at"] = crate::frame::hits(&w, &points)["at"].clone();
+                    let _ = tx.send(presses);
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            rx.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the main thread did not answer"))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
         }
     }
 

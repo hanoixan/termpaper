@@ -385,6 +385,42 @@ pub fn hits(window: &tauri::WebviewWindow, points: &[[f64; 2]]) -> serde_json::V
     windows::hits(window, points)
 }
 
+/// For the dev harness: `window` maximized (`on`) or restored as the system does it, but never activated
+/// (ShowWindow's maximize activates): its style's WS_MAXIMIZE set and its rect the monitor's work area
+/// grown by the frame's border, as Windows lays a maximized window out (Windows).
+#[cfg(windows)]
+pub fn maximize_quietly(window: &tauri::WebviewWindow, on: bool) -> Result<(), String> {
+    windows::maximize_quietly(window, on)
+}
+
+/// For the dev harness: a click on DWM's caption button `index` (0 minimize, 1 maximize/restore, 2
+/// close) through the window's own hit test, as the system delivers one, never activating it (Windows).
+#[cfg(windows)]
+pub fn caption_click(window: &tauri::WebviewWindow, index: i32) -> serde_json::Value {
+    windows::caption_click(window, index)
+}
+
+/// For the dev harness: `window` shown again without being activated (from minimized: as it was).
+#[cfg(windows)]
+pub fn show_quietly(window: &tauri::WebviewWindow) {
+    #[link(name = "user32")]
+    extern "system" {
+        #[link_name = "ShowWindow"]
+        fn show(hwnd: isize, cmd: i32) -> i32;
+    }
+    const SW_SHOWNOACTIVATE: i32 = 4;
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe { show(hwnd.0 as isize, SW_SHOWNOACTIVATE) };
+    }
+}
+
+/// For the dev harness: what a press on each of DWM's caption buttons of `window` reaches, as the system
+/// finds it (the deepest window there, then its hit test), with the window's maximized state (Windows).
+#[cfg(windows)]
+pub fn caption_presses(window: &tauri::WebviewWindow) -> serde_json::Value {
+    windows::caption_presses(window)
+}
+
 #[cfg(windows)]
 mod windows {
     use super::Metrics;
@@ -491,6 +527,15 @@ mod windows {
     const WM_DPICHANGED: u32 = 0x02E0;
     const WM_THEMECHANGED: u32 = 0x031A;
     const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031E;
+    const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+    const WM_NCLBUTTONUP: u32 = 0x00A2;
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    const HTMINBUTTON: isize = 8;
+    const HTMAXBUTTON: isize = 9;
+    const HTCLOSE: isize = 20;
+    const SC_MINIMIZE: usize = 0xF020;
+    const SC_RESTORE: usize = 0xF120;
+    const SC_CLOSE: usize = 0xF060;
     const HTTOP: isize = 12;
     const HTTOPLEFT: isize = 13;
     const HTTOPRIGHT: isize = 14;
@@ -601,6 +646,8 @@ mod windows {
         cut: std::cell::Cell<Option<[isize; 8]>>,
         /// The window's DPI, as last set (a DPI change scales its client from it).
         dpi: std::cell::Cell<u32>,
+        /// The caption button pressed while maximized (`caption_button_at`), until its release: 0 for none.
+        pressed: std::cell::Cell<isize>,
     }
 
     /// Makes `hwnd`'s client `width` x `height` physical px, by its window rect less its client (the
@@ -734,6 +781,49 @@ mod windows {
         })
     }
 
+    /// Which of DWM's caption buttons a maximized window has at `lparam` (a screen point): minimize,
+    /// maximize (here: restore) or close, by thirds of DWM's bounds, from the client's top (DWM's bounds
+    /// start a border above it, off the screen). None when not maximized, or not over them.
+    ///
+    /// A maximized window's client starts a border below its rect (WM_NCCALCSIZE keeps its top on the
+    /// screen), and DWM's own hit test (DwmDefWindowProc) then answers nothing over its buttons: a press
+    /// there was the page's caption, and the buttons did nothing. So the window answers for them itself.
+    fn caption_button_at(hwnd: isize, lparam: isize) -> Option<isize> {
+        if !maximized(hwnd) {
+            return None;
+        }
+        let b = buttons(hwnd)?;
+        let mut p = Point {
+            x: (lparam & 0xffff) as i16 as i32,
+            y: ((lparam >> 16) & 0xffff) as i16 as i32,
+        };
+        unsafe { ScreenToClient(hwnd, &mut p) };
+        button_of(b, p)
+    }
+
+    /// The caption button of `b` (client coordinates, maximized) at client point `p`.
+    fn button_of(b: Rect, p: Point) -> Option<isize> {
+        if p.x < b.left || p.x >= b.right || p.y < b.top.min(0) || p.y >= b.bottom {
+            return None;
+        }
+        let third = ((b.right - b.left) / 3).max(1);
+        Some(match (p.x - b.left) / third {
+            0 => HTMINBUTTON,
+            1 => HTMAXBUTTON,
+            _ => HTCLOSE,
+        })
+    }
+
+    /// The command a click on caption button `code` gives a maximized window.
+    fn caption_command(code: isize) -> Option<usize> {
+        match code {
+            HTMINBUTTON => Some(SC_MINIMIZE),
+            HTMAXBUTTON => Some(SC_RESTORE),
+            HTCLOSE => Some(SC_CLOSE),
+            _ => None,
+        }
+    }
+
     /// Tells the window's page the room for its strip may have changed (`super::EVENT`), from a thread of
     /// its own: nothing of Tauri's runs inside the window procedure.
     fn tell_page(state: Option<&State>) {
@@ -765,6 +855,33 @@ mod windows {
         let mut dwm = 0isize;
         if DwmDefWindowProc(hwnd, msg, wparam, lparam, &mut dwm) != 0 {
             return dwm;
+        }
+        // Maximized, DWM answers nothing over its buttons (`caption_button_at`): the window does, and a
+        // press and release on one gives its command (no DefWindowProc tracking: it would draw the
+        // classic buttons over DWM's).
+        match msg {
+            WM_NCHITTEST => {
+                if let Some(code) = caption_button_at(hwnd, lparam) {
+                    return code;
+                }
+            }
+            WM_NCLBUTTONDOWN if caption_command(wparam as isize).is_some() && maximized(hwnd) => {
+                if let Some(state) = state {
+                    state.pressed.set(wparam as isize);
+                }
+                return 0;
+            }
+            WM_NCLBUTTONUP if caption_command(wparam as isize).is_some() && maximized(hwnd) => {
+                let pressed = state.map_or(0, |s| s.pressed.replace(0));
+                let code = wparam as isize;
+                if pressed == code && caption_button_at(hwnd, lparam) == Some(code) {
+                    if let Some(command) = caption_command(code) {
+                        PostMessageW(hwnd, WM_SYSCOMMAND, command, lparam);
+                    }
+                }
+                return 0;
+            }
+            _ => {}
         }
         match msg {
             // The frame's sides and bottom as DefWindowProc has them; the caption is client area. A
@@ -852,6 +969,7 @@ mod windows {
         let state = Box::into_raw(Box::new(State {
             window: window.clone(),
             cut: std::cell::Cell::new(None),
+            pressed: std::cell::Cell::new(0),
             dpi: std::cell::Cell::new(dpi(hwnd)),
         }));
         unsafe {
@@ -998,6 +1116,160 @@ mod windows {
         }
     }
 
+    #[link(name = "user32")]
+    extern "system" {
+        fn MonitorFromWindow(hwnd: isize, flags: u32) -> isize;
+        fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
+        #[link_name = "GetWindowLongPtrW"]
+        fn style_of(hwnd: isize, index: i32) -> isize;
+        #[link_name = "SetWindowLongPtrW"]
+        fn set_style_of(hwnd: isize, index: i32, value: isize) -> isize;
+    }
+    #[repr(C)]
+    struct MonitorInfo {
+        size: u32,
+        monitor: Rect,
+        work: Rect,
+        flags: u32,
+    }
+
+    /// The restored rects of windows maximized quietly, to give back.
+    static RESTORED: std::sync::Mutex<Vec<(isize, Rect)>> = std::sync::Mutex::new(Vec::new());
+
+    pub fn maximize_quietly(window: &tauri::WebviewWindow, on: bool) -> Result<(), String> {
+        const GWL_STYLE: i32 = -16;
+        const WS_MAXIMIZE: isize = 0x0100_0000;
+        const MONITOR_DEFAULTTONEAREST: u32 = 2;
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        let quiet = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        unsafe {
+            let style = style_of(hwnd, GWL_STYLE);
+            if on {
+                if style & WS_MAXIMIZE != 0 {
+                    return Ok(());
+                }
+                let mut was = Rect::default();
+                GetWindowRect(hwnd, &mut was);
+                let mut info = MonitorInfo {
+                    size: std::mem::size_of::<MonitorInfo>() as u32,
+                    monitor: Rect::default(),
+                    work: Rect::default(),
+                    flags: 0,
+                };
+                if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info)
+                    == 0
+                {
+                    return Err("no monitor".into());
+                }
+                crate::session::lock(&RESTORED).retain(|(h, _)| *h != hwnd);
+                crate::session::lock(&RESTORED).push((hwnd, was));
+                set_style_of(hwnd, GWL_STYLE, style | WS_MAXIMIZE);
+                let b = band(dpi(hwnd));
+                let w = info.work;
+                SetWindowPos(
+                    hwnd,
+                    0,
+                    w.left - b,
+                    w.top - b,
+                    w.right - w.left + 2 * b,
+                    w.bottom - w.top + 2 * b,
+                    quiet,
+                );
+            } else {
+                if style & WS_MAXIMIZE == 0 {
+                    return Ok(());
+                }
+                set_style_of(hwnd, GWL_STYLE, style & !WS_MAXIMIZE);
+                let was = {
+                    let mut all = crate::session::lock(&RESTORED);
+                    let at = all.iter().position(|(h, _)| *h == hwnd);
+                    at.map(|i| all.remove(i).1)
+                };
+                if let Some(r) = was {
+                    SetWindowPos(
+                        hwnd,
+                        0,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        quiet,
+                    );
+                } else {
+                    SetWindowPos(hwnd, 0, 0, 0, 0, 0, quiet | SWP_NOMOVE | SWP_NOSIZE);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// For the dev harness: a click on DWM's caption button `index` (0 minimize, 1 maximize/restore,
+    /// 2 close) as the system delivers one: the window found at the button's middle and its hit test
+    /// there (`hit_at`), then, if that is the window itself, a press and a release with that code
+    /// (WM_NCLBUTTONDOWN, WM_NCLBUTTONUP), never moving the pointer or activating the window. What the
+    /// press reached; the window does the rest (minimizes, restores, closes) as for a user's click.
+    pub fn caption_click(window: &tauri::WebviewWindow, index: i32) -> serde_json::Value {
+        const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+        const WM_NCLBUTTONUP: u32 = 0x00A2;
+        #[link(name = "user32")]
+        extern "system" {
+            #[link_name = "SendMessageW"]
+            fn send(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+        }
+        let Ok(hwnd) = window.hwnd() else {
+            return serde_json::Value::Null;
+        };
+        let hwnd = hwnd.0 as isize;
+        let Some(b) = buttons(hwnd) else {
+            return serde_json::json!({ "clicked": false, "why": "no caption buttons" });
+        };
+        let third = (b.right - b.left) / 3;
+        let mut p = Point {
+            x: b.left + third * index + third / 2,
+            y: (b.top.max(0) + b.bottom) / 2,
+        };
+        unsafe { ClientToScreen(hwnd, &mut p) };
+        let (class, code, chain) = hit_at(hwnd, p);
+        let reached_window = chain.len() == 1;
+        let lparam = ((p.y as u16 as isize) << 16) | (p.x as u16 as isize);
+        if reached_window {
+            unsafe {
+                send(hwnd, WM_NCLBUTTONDOWN, code as usize, lparam);
+                send(hwnd, WM_NCLBUTTONUP, code as usize, lparam);
+            }
+        }
+        serde_json::json!({ "clicked": reached_window, "class": class, "code": code, "chain": chain })
+    }
+
+    pub fn caption_presses(window: &tauri::WebviewWindow) -> serde_json::Value {
+        let Ok(hwnd) = window.hwnd() else {
+            return serde_json::Value::Null;
+        };
+        let hwnd = hwnd.0 as isize;
+        let Some(b) = buttons(hwnd) else {
+            return serde_json::json!({ "buttons": null, "maximized": maximized(hwnd) });
+        };
+        let third = (b.right - b.left) / 3;
+        let presses: Vec<serde_json::Value> = (0..3)
+            .map(|i| {
+                let mut p = Point {
+                    x: b.left + third * i + third / 2,
+                    y: (b.top + b.bottom) / 2,
+                };
+                unsafe { ClientToScreen(hwnd, &mut p) };
+                let (class, code, chain) = hit_at(hwnd, p);
+                serde_json::json!({ "class": class, "code": code, "chain": chain, "x": p.x, "y": p.y })
+            })
+            .collect();
+        let c = client(hwnd);
+        serde_json::json!({
+            "buttons": presses,
+            "bounds": [b.left, b.top, b.right, b.bottom],
+            "client": [c.right, c.bottom],
+            "maximized": maximized(hwnd),
+        })
+    }
+
     /// For the self-test (`selftest_frame_hits`): DWM's caption buttons (each one's middle, what the
     /// window answers there, and whether the web view is cut away there), the top band's middle, and
     /// what is hit at each of `points` (CSS px in the client area).
@@ -1081,6 +1353,28 @@ mod windows {
                 &kind,
                 std::mem::size_of::<u32>() as u32,
             );
+        }
+    }
+
+    /// Tests': `button_of` and `caption_command` on plain numbers.
+    #[cfg(test)]
+    pub mod caption_test_api {
+        pub const MIN: isize = super::HTMINBUTTON;
+        pub const MAX: isize = super::HTMAXBUTTON;
+        pub const CLOSE: isize = super::HTCLOSE;
+        pub fn at(b: (i32, i32, i32, i32), x: i32, y: i32) -> Option<isize> {
+            super::button_of(
+                super::Rect {
+                    left: b.0,
+                    top: b.1,
+                    right: b.2,
+                    bottom: b.3,
+                },
+                super::Point { x, y },
+            )
+        }
+        pub fn command(code: isize) -> Option<usize> {
+            super::caption_command(code)
         }
     }
 }
@@ -1225,6 +1519,30 @@ mod linux {
         if focus {
             gtk_window.present();
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod caption_tests {
+    use super::windows::caption_test_api::*;
+
+    #[test]
+    fn a_maximized_window_answers_for_its_caption_buttons_from_the_top_of_the_screen() {
+        // DWM's bounds, maximized: a border (8 px) above the client's top, off the screen.
+        let b = (3693, -8, 3839, 22);
+        assert_eq!(at(b, 3700, 0), Some(MIN));
+        assert_eq!(at(b, 3766, 7), Some(MAX));
+        assert_eq!(at(b, 3838, 21), Some(CLOSE));
+        assert_eq!(at(b, 3692, 7), None, "left of them");
+        assert_eq!(at(b, 3766, 22), None, "below them");
+        assert_eq!(command(MIN), Some(0xF020));
+        assert_eq!(
+            command(MAX),
+            Some(0xF120),
+            "maximized, the middle button restores"
+        );
+        assert_eq!(command(CLOSE), Some(0xF060));
+        assert_eq!(command(2), None);
     }
 }
 

@@ -1,0 +1,86 @@
+{
+  "name": "maximize-buttons",
+  "title": "Windows, the system's frame: the caption buttons work while maximized",
+  "description": "A maximized window's client starts a border below its rect, and DWM's own hit test (DwmDefWindowProc) then answers nothing over its caption buttons: a press there was the page's, and minimize, restore and close did nothing (src-tauri/src/frame.rs, caption_button_at). The window is maximized as the system lays a maximized window out, but never activated (window.maximizeQuietly: its style's WS_MAXIMIZE and the work area grown by the border); a press on each button is read as the system finds it (window.captionPresses: the window at the button's middle and its hit test), and clicked through the window's own hit test (window.captionClick: WM_NCLBUTTONDOWN and UP with the code the window answered), the window's state read after. The restore click activates the window, so it is a hand step. Windows only. Run with --auto-only: no window takes the focus.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "A pane, the window restored",
+      "text": "The default shell starts from the launch window.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {"method": "harness.waitReady", "params": {"window": "main"}},
+        {"method": "harness.wait", "params": {"ms": 1500}},
+        {"method": "ui.click", "params": {"selector": ".launch-shells .launch-default"}},
+        {"method": "pane.waitFor", "params": {"pattern": "\\S", "timeoutMs": 20000}},
+        {"method": "window.move", "params": {"window": "main", "x": 200, "y": 150, "width": 900, "height": 560}},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,[^}]*\\}\\].*\"maximized\":false"}
+      ],
+      "verify": "Restored, the caption buttons are minimize, maximize and close, on the window itself."
+    },
+    {
+      "id": "maximized-presses",
+      "title": "Maximized, each caption button is the window's: minimize, restore, close",
+      "text": "Maximized, a press on each of DWM's buttons reaches the window itself, which answers minimize, maximize (restore) and close; the same with an image behind the panes and with a webpage.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {"method": "window.maximizeQuietly", "params": {"on": true}},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "settings.set", "params": {"key": "backgroundImagePath", "value": "{{checks}}/assets/background-check.png"}},
+        {"method": "harness.wait", "params": {"ms": 1000}},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "settings.set", "params": {"key": "backgroundPageUrl", "value": "file:///{{checks}}/assets/background_page.html?tag=max"}},
+        {"method": "settings.set", "params": {"key": "backgroundType", "value": "webpage"}},
+        {"method": "harness.wait", "params": {"ms": 2500}},
+        {"method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "settings.set", "params": {"key": "backgroundType", "value": "image"}},
+        {"method": "settings.set", "params": {"key": "backgroundImagePath", "value": ""}}
+      ],
+      "verify": "The window is maximized over the screen's work area.",
+      "shots": {"windows": "main"}
+    },
+    {
+      "id": "minimize-click",
+      "title": "Maximized, a click on minimize minimizes it",
+      "text": "A click on the minimize button (through the window's own hit test) minimizes the maximized window; shown again without being activated, it is maximized again.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {"method": "window.captionClick", "params": {"button": 0}, "expect": "\"clicked\":true,\"code\":8\\}.*\"label\":\"main\".*\"minimized\":true"},
+        {"method": "window.showQuietly", "params": {}, "expect": "\"minimized\":false"},
+        {"method": "window.maximizeQuietly", "params": {"on": true}, "expect": "\"maximized\":true"}
+      ],
+      "verify": "The window was minimized, then shown again."
+    },
+    {
+      "id": "close-click",
+      "title": "Maximized, a click on close closes it",
+      "text": "A second window, maximized, is closed by a click on its close button.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {"method": "window.new"},
+        {"method": "harness.waitReady", "params": {"newWindow": true, "timeoutMs": 30000}},
+        {"method": "harness.wait", "params": {"ms": 1500}},
+        {"method": "window.maximizeQuietly", "params": {"window": "{{newestWindow}}", "on": true}},
+        {"method": "window.captionPresses", "params": {"window": "{{newestWindow}}"}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=9\"\\],\"class\":\"Tauri Window\",\"code\":9,[^}]*\\},\\{\"chain\":\\[\"Tauri Window=20\"\\],\"class\":\"Tauri Window\",\"code\":20,[^}]*\\}\\].*\"maximized\":true"},
+        {"method": "window.captionClick", "params": {"window": "{{newestWindow}}", "button": 2}, "expect": "\"clicked\":true,\"code\":20\\}"},
+        {"method": "harness.wait", "params": {"ms": 1500}},
+        {"method": "window.list", "params": {}, "expect": "^\\[\\{[^{}]*\"label\":\"main\"[^{}]*\\}\\]$"},
+        {"method": "window.maximizeQuietly", "params": {"on": false}, "expect": "\"maximized\":false"}
+      ],
+      "verify": "The second window closed; the first is restored."
+    },
+    {
+      "id": "by-hand-buttons",
+      "title": "By hand: maximize, then minimize, restore and close with the mouse",
+      "text": "Maximize the window with its maximize button (or a double click on the strip). With the mouse: its minimize button minimizes it (show it again from the taskbar: it is maximized); its restore button (the middle one) restores it; maximize it again and its close button closes it (this ends the run's Termpaper: do it last). Each button lights under the mouse as Windows' own do. Try it in Termpaper's own frame too (Settings' Window frame, at the next start).",
+      "kind": "manual",
+      "platforms": ["windows"],
+      "answer": {"type": "choice", "options": ["All three work, maximized", "One does not (say which in the note)"]},
+      "shots": {"windows": "main"}
+    }
+  ]
+}
