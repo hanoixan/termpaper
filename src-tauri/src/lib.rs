@@ -68,6 +68,7 @@ mod image;
 mod input;
 mod installer;
 mod kwin;
+mod link_handlers;
 mod links;
 mod pane_idle;
 mod pty;

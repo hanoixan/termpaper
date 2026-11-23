@@ -300,4 +300,5 @@
   font-family: var(--tp-font-mono);
   overflow-wrap: anywhere;
 }
-.link-confirm-scheme { color: var(--tp-overlay0); font-size: 11px; padding-top: 6px; }
+.link-confirm-scheme, .link-confirm-handler { color: var(--tp-overlay0); font-size: 11px; padding-top: 6px; }
+.link-confirm-handler { padding-top: 2px; }

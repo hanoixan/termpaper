@@ -14,7 +14,8 @@ const invoked = vi.fn((cmd: string, _args?: unknown): Promise<unknown> =>
 vi.mock('../src/invoke', () => ({ invoke: (cmd: string, args?: unknown) => invoked(cmd, args) }));
 
 import { Terminal } from '@xterm/xterm';
-import { activateLink, attachLinks, isLinkClick, linkVerdict, normaliseLink, notePress, oscLinkHandler, type LinkActions, type LinkCheck } from '../src/links';
+import { activateLink, attachLinks, isLinkClick, linkVerdict, normaliseLink, notePress, oscLinkHandler, shownAddress, type LinkActions, type LinkCheck } from '../src/links';
+import { REFUSED_LINK_SCHEMES } from '../src/generated/contract';
 import { confirmLink } from '../src/link-confirm';
 import { log } from '../src/log';
 
@@ -27,9 +28,9 @@ function press(init: MouseEventInit = {}, user = true, from: [number, number] = 
 }
 
 function fakes(confirmed = true, mac = false, checked: Partial<LinkCheck> = {}) {
-  const open = vi.fn((_url: string, _asked: boolean) => Promise.resolve());
+  const open = vi.fn((_url: string, _asked: boolean, _shown?: string) => Promise.resolve());
   const check = vi.fn((url: string): Promise<LinkCheck> => Promise.resolve({ verdict: 'ask', scheme: new URL(url).protocol.slice(0, -1), shown: url, folder: false, ...checked }));
-  const confirm = vi.fn((_shown: string, _scheme: string, _folder: boolean) => Promise.resolve(confirmed));
+  const confirm = vi.fn((_shown: string, _scheme: string, _folder: boolean, _handler: string | null) => Promise.resolve(confirmed));
   const actions: LinkActions = { open, check, confirm, mac };
   return { open, check, confirm, actions };
 }
@@ -47,7 +48,7 @@ describe('linkVerdict', () => {
   });
 
   it('leaves any other scheme to the Rust side\'s judgement and the question', () => {
-    for (const uri of ['file:///etc/hosts', 'file:///C:/Windows/win.ini', 'vscode://file/x', 'ssh://host', 'tel:+1555']) {
+    for (const uri of ['file:///etc/hosts', 'file:///C:/Windows/win.ini', 'vscode://file/x', 'slack://open', 'tel:+1555']) {
       expect(linkVerdict(uri)?.kind, uri).toBe('ask');
     }
     expect(linkVerdict('vscode://file/x')?.scheme).toBe('vscode');
@@ -56,9 +57,16 @@ describe('linkVerdict', () => {
   it('refuses script, inline documents, drives\' paths and abused Windows handlers, whatever their case', () => {
     for (const uri of ['javascript:alert(1)', 'JavaScript:alert(1)', 'vbscript:x', 'data:text/html,<b>x</b>', 'DATA:,x',
       'C:\\Windows\\System32\\calc.exe', 'd:/x.pdf', 'ms-msdt:/id PCWDiagnostic', 'MS-MSDT:x', 'search-ms:query=x', 'search:x',
-      'ms-officecmd:{}', 'ms-cxh:x', 'ms-word:ofe|u|https://x/y.docx', 'ms-appinstaller:?source=x', 'hcp://x', 'shell:startup']) {
+      'ms-officecmd:{}', 'ms-cxh:x', 'ms-word:ofe|u|https://x/y.docx', 'ms-appinstaller:?source=x', 'hcp://x', 'shell:startup',
+      'ssh://host', 'telnet://host', 'rdp://x', 'ms-rd:x', 'vnc://host', 'smb://attacker/share', 'cifs://h/s', 'afp://h/s',
+      'nfs://h/x', 'dav://h/x', 'davs://h/x', 'webdav://h/x', 'ftp://h/x', 'ftps://h/x', 'sftp://h/x', 'fish://h/x',
+      'jnlp://h/a', 'jnlps://h/a', 'steam://run/1']) {
       expect(linkVerdict(uri)?.kind, uri).toBe('refuse');
     }
+  });
+
+  it('refuses every scheme of the one list the Rust side refuses too (contract.json)', () => {
+    for (const scheme of REFUSED_LINK_SCHEMES.split(' ')) expect(linkVerdict(`${scheme}://x/y`)?.kind, scheme).toBe('refuse');
   });
 
   it('judges the link with control, bidi and zero-width characters and surrounding whitespace taken out', () => {
@@ -121,11 +129,12 @@ describe('activateLink', () => {
     const yes = fakes(true, false, { shown: '/home/me/notes.txt' });
     await activateLink(press({ ctrlKey: true }), 'file:///home/me/link-to-notes', yes.actions);
     expect(yes.check).toHaveBeenCalledWith('file:///home/me/link-to-notes');
-    expect(yes.confirm).toHaveBeenCalledWith('/home/me/notes.txt', 'file', false);
-    expect(yes.open).toHaveBeenCalledWith('file:///home/me/link-to-notes', true);
+    expect(yes.confirm).toHaveBeenCalledWith('/home/me/notes.txt', 'file', false, null);
+    // What the question showed goes with Open: the Rust side opens nothing else.
+    expect(yes.open).toHaveBeenCalledWith('file:///home/me/link-to-notes', true, '/home/me/notes.txt');
     const no = fakes(false);
     await activateLink(press({ ctrlKey: true }), 'vscode://file/x', no.actions);
-    expect(no.confirm).toHaveBeenCalledWith('vscode://file/x', 'vscode', false);
+    expect(no.confirm).toHaveBeenCalledWith('vscode://file/x', 'vscode', false, null);
     expect(no.open).not.toHaveBeenCalled();
   });
 
@@ -159,7 +168,22 @@ describe('activateLink', () => {
 
   it('goes to the open command by default', async () => {
     await activateLink(press({ ctrlKey: /Mac/.test(navigator.platform) ? false : true, metaKey: /Mac/.test(navigator.platform) }), 'https://example.com/d');
-    expect(invoked).toHaveBeenCalledWith('open_link', { url: 'https://example.com/d', asked: false });
+    expect(invoked).toHaveBeenCalledWith('open_link', { url: 'https://example.com/d', asked: false, shown: null });
+  });
+
+  it('names the program that opens a file in the question, when the system named one', async () => {
+    const { confirm, actions } = fakes(false, false, { shown: 'C:\\Users\\me\\notes.txt', handler: 'Notepad' });
+    await activateLink(press({ ctrlKey: true }), 'file:///C:/Users/me/notes.txt', actions);
+    expect(confirm).toHaveBeenCalledWith('C:\\Users\\me\\notes.txt', 'file', false, 'Notepad');
+  });
+});
+
+describe('shownAddress (the hover tooltip)', () => {
+  it('shows the address normalised and as the URL parser prints it, never with a bidi control in it', () => {
+    expect(shownAddress('https://example.com/\u202egpj.exe')).toBe('https://example.com/gpj.exe');
+    expect(shownAddress(' https://exämple.com/a b')).toBe('https://xn--exmple-cua.com/a%20b');
+    expect(shownAddress('\u2066https://example.com/\u2069')).toBe('https://example.com/');
+    expect(shownAddress('not a url')).toBe('not a url');
   });
 });
 
@@ -246,6 +270,18 @@ describe('confirmLink', () => {
     await expect(answer).resolves.toBe(true);
     expect(document.querySelector('.link-confirm')).toBeNull();
     expect(document.activeElement).toBe(before);
+  });
+
+  it('names the program that opens it, when it was named, and nothing otherwise', async () => {
+    const named = confirmLink('/home/me/notes.txt', 'file', false, 'Text Editor');
+    expect(document.querySelector<HTMLElement>('.link-confirm-handler')?.textContent).toBe('Opens with: Text Editor');
+    expect(document.querySelector<HTMLElement>('.link-confirm-handler')?.hidden).toBe(false);
+    (document.querySelector('.link-confirm-cancel') as HTMLButtonElement).click();
+    await named;
+    const unnamed = confirmLink('vscode://x', 'vscode');
+    expect(document.querySelector<HTMLElement>('.link-confirm-handler')?.hidden).toBe(true);
+    (document.querySelector('.link-confirm-cancel') as HTMLButtonElement).click();
+    await unnamed;
   });
 
   it('says what Open does for a file and for a folder', async () => {

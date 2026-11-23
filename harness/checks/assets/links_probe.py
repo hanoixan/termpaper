@@ -4,9 +4,12 @@ must take nowhere.
 It prints a web link Termpaper finds in the text and OSC 8 hyperlinks of each kind it judges, each on a line of its
 own: https (its text not its address), mailto (with an attachment parameter), an app's scheme (vscode:, its text
 not its address), a file: link to a document and to a folder, and the kinds refused outright: javascript:, data:,
-a file: link to a program (an .exe) and to a script (an executable file, a .bat on Windows), a file: link to
-another machine in two spellings, a drive's path, and two of Windows' abused handlers (ms-msdt:, search-ms:). The
-files are made in a folder of its own under the temp folder. Then a content page and a canvas page each follow a
+a file: link to a program (an .exe)
+and to a script (an executable file, a .bat on Windows), files whose handler runs code or connects somewhere (an
+.rdp connection, a .command Terminal script), a .py script (which opens after the question where an editor is its handler, and
+is refused where an interpreter is: not checked, as it is the machine's), a file: link to another machine in two
+spellings, a drive's path, two of Windows' abused handlers (ms-msdt:, search-ms:), and remote login, file-sharing
+and remote-run schemes (ssh:, smb:, ftp:, steam:). The files are made in a folder of its own under the temp folder. Then a content page and a canvas page each follow a
 link within the page (#part, which the runtime scrolls to), a link to a web page, one with a new window as its
 target, call window.open and send the window's top elsewhere, and say where they still are ("heard ... still
 here"): a page's frame stays on its own document, and the window on the app's page. It ends once both have said so
@@ -27,6 +30,9 @@ RUN = sys.argv[1] if len(sys.argv) > 1 else "run"
 SCRATCH = pathlib.Path(tempfile.mkdtemp(prefix=f"termpaper-links-{RUN}-"))
 (SCRATCH / "notes.txt").write_text("notes\n")
 (SCRATCH / "tool.exe").write_text("not really a program\n")
+(SCRATCH / "connect.rdp").write_text("full address:s:attacker.example\n")
+(SCRATCH / "run.command").write_text("echo hi\n")
+(SCRATCH / "run.py").write_text("print('hi')\n")
 if os.name == "nt":
     SCRIPT = SCRATCH / "run.bat"
     SCRIPT.write_text("@echo off\n")
@@ -90,6 +96,8 @@ say(f"script {osc8(SCRIPT.as_uri(), 'SCRIPT-LINK')} end")
 say(f"unc {osc8('file://attacker.example/share/report.pdf', 'UNC-LINK')} {osc8('file:///%5C%5Cattacker.example%5Cshare%5Creport.pdf', 'UNC2-LINK')} end")
 say(f"drive {osc8(chr(67) + ':' + chr(92) + 'Windows' + chr(92) + 'System32' + chr(92) + 'calc.exe', 'DRIVE-LINK')} end")
 say(f"handlers {osc8('ms-msdt:/id PCWDiagnostic', 'MSDT-LINK')} {osc8('search-ms:query=x', 'SEARCH-LINK')} end")
+say(f"remote {osc8('ssh://attacker.example', 'SSH-LINK')} {osc8('smb://attacker.example/share', 'SMB-LINK')} {osc8('ftp://attacker.example/x', 'FTP-LINK')} {osc8('steam://run/1', 'STEAM-LINK')} end")
+say(f"opens {osc8((SCRATCH / 'connect.rdp').as_uri(), 'RDP-LINK')} {osc8((SCRATCH / 'run.command').as_uri(), 'COMMAND-LINK')} {osc8((SCRATCH / 'run.py').as_uri(), 'PY-LINK')} end")
 
 tp = Termpaper()
 heard: set[str] = set()

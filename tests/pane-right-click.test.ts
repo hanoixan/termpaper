@@ -234,6 +234,17 @@ describe('rectangle selection\'s release', () => {
     container.remove();
   });
 
+  it('drops it too for a jitter across a cell edge: the link\'s own slop decides, so a link\'s click never leaves one', async () => {
+    const { screen, cursor, at, done, container } = await wired();
+    at('mousedown', 19, 25, screen);
+    at('mousemove', 21, 25);
+    at('mouseup', 21, 25);
+    expect(cursor.exit).toHaveBeenCalledTimes(1);
+    expect(cursor.finishMouseRect).not.toHaveBeenCalled();
+    done.abort();
+    container.remove();
+  });
+
   it('keeps the rectangle of a Ctrl+drag across cells', async () => {
     const { screen, cursor, at, done, container } = await wired();
     at('mousedown', 15, 25, screen);

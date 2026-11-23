@@ -8,18 +8,22 @@
 //! - http:, https: and mailto: open at once (a mailto: link's attachment parameters dropped: some mail
 //!   programs attach the file they name);
 //! - refused outright, and logged (by kind, never the link):
-//!   - javascript:, vbscript: and data:;
+//!   - the schemes of contract.json's `REFUSED_LINK_SCHEMES` (with their sources): script and inline
+//!     documents, remote login and sessions, network file systems, and Windows' abused protocol handlers;
 //!   - a scheme of one letter: a drive's path (`C:\...`) parsed as a URL;
-//!   - Windows' protocol handlers known to have been abused (`ABUSED_SCHEMES`);
-//!   - a file: link to another machine (a host other than localhost, or a UNC path in any spelling), which
-//!     Windows would connect to with the user's credentials;
-//!   - a file: link to a program or a script (`runs`: by type, and on macOS and Linux by the execute bit),
-//!     or to nothing that is there;
+//!   - a file: link to another machine (a host other than localhost, a UNC path in any spelling, a mapped
+//!     network drive, a network mount on Linux and macOS: link_handlers.rs `mount_of`, asked before the
+//!     target is touched), which would be reached with the user's credentials;
+//!   - a file: link whose handler runs code or connects somewhere (link_handlers.rs `runs_code`: the system
+//!     is asked what would open it), or, where no handler is found, whose type is a program's
+//!     (`PROGRAM_EXTENSIONS`); an app bundle; on macOS and Linux an executable file (not on file systems whose
+//!     execute bits say nothing: FAT, exFAT, NTFS); or a target that is not there or does not answer in time
+//!     (`JUDGE_WAIT`, judged off the window's thread);
 //! - any other scheme, and a file: link to a document or a folder, after Termpaper's own question, which
-//!   shows the real path the link resolves to (symbolic links followed).
+//!   shows the real path the link resolves to (symbolic links followed) and the program that opens it.
 //!
-//! `link_check` judges for the question; `open_link` judges again before it opens, so what the question
-//! showed is what opens, and a link not asked about is not opened. Only the app's own windows may call
+//! `link_check` judges for the question; `open_link` judges again before it opens, and refuses when what it
+//! would open is not what the question showed, so a link not asked about is not opened. Only the app's own windows may call
 //! either (`frontend_log::caller_allowed`, defence in depth behind what keeps frames from the IPC: the
 //! capability is for the app's local pages only, frames' policies refuse the IPC protocol, WebView2
 //! delivers no message from a frame, and Tauri gives its script to the main frame alone on macOS and Linux).
@@ -27,6 +31,7 @@
 //! In a dev-harness run the harness takes the link instead (`dev_harness::take_link`), so a check opens no
 //! browser; it can let them through for a hand step.
 
+use crate::link_handlers::{self, mount_of, Handler, Mount};
 use std::path::{Path, PathBuf};
 
 /// What becomes of a link.
@@ -49,6 +54,8 @@ pub struct Judged {
     pub shown: String,
     /// A file: link to a folder.
     pub folder: bool,
+    /// The program that opens a file: link's target, as the question names it (when one is found).
+    pub handler: Option<String>,
     /// What the system's handler is given.
     hand_on: String,
 }
@@ -56,49 +63,21 @@ pub struct Judged {
 /// The most of a link judged (the system's handlers take less: ShellExecute's limit is about 2 KiB for some).
 pub const MAX_URL_BYTES: usize = 32 * 1024;
 
-/// Windows protocol handlers that pages and documents have used to run code, fetch and run remote content,
-/// or leak credentials, refused outright whatever the platform. Sources:
-/// - `ms-msdt`: "Follina", CVE-2022-30190 (Microsoft Security Response Center, 2022-05-30);
-/// - `search-ms`, `search`: remote search results that show attacker files as local ones (Trellix, "search-ms
-///   URI protocol handler abuse", 2022; Hacker House's Follina follow-up, 2022-06);
-/// - `ms-officecmd`: Positive Security, "Windows 10 RCE: the exploit is in the link", 2021-12;
-/// - `ms-cxh`, `ms-cxh-full`: CVE-2022-26919-era handler research (Positive Security, 2022), MSRC case;
-/// - `ms-word`, `ms-excel`, `ms-powerpoint`, `ms-visio`, `ms-access`, `ms-publisher`, `ms-project`,
-///   `ms-infopath`, `ms-spd`: Office URI schemes (Microsoft, "Office URI Schemes"), whose `ofe|u|` and `ofv|u|`
-///   commands open a remote document, sending the user's NTLM credentials (Mandiant and others, 2021-2023);
-/// - `ms-appinstaller`: installs packages from the web, abused by malware and turned off by Microsoft
-///   (MSRC, "Microsoft addresses App Installer abuse", 2023-12-28);
-/// - `hcp`: CVE-2010-1885 (Help and Support Center); `its`, `ms-its`, `mk`, `mhtml`: CHM and MHTML handlers,
-///   CVE-2005-1208 and CVE-2021-40444's family;
-/// - `shell`: opens shell folders and runs their items; `vbscript`: script, as javascript:.
-pub const ABUSED_SCHEMES: &[&str] = &[
-    "ms-msdt",
-    "search-ms",
-    "search",
-    "ms-officecmd",
-    "ms-cxh",
-    "ms-cxh-full",
-    "ms-word",
-    "ms-excel",
-    "ms-powerpoint",
-    "ms-visio",
-    "ms-access",
-    "ms-publisher",
-    "ms-project",
-    "ms-infopath",
-    "ms-spd",
-    "ms-appinstaller",
-    "hcp",
-    "its",
-    "ms-its",
-    "mk",
-    "mhtml",
-    "shell",
-];
+/// The schemes never opened (contract.json `REFUSED_LINK_SCHEMES`, with their sources).
+pub fn refused_scheme(scheme: &str) -> bool {
+    crate::contract::REFUSED_LINK_SCHEMES
+        .split_whitespace()
+        .any(|s| s == scheme)
+}
 
-/// Files that run when opened, by extension (lower case, without the dot), on any platform: Windows'
-/// programs, scripts, installers and shortcuts (with PATHEXT's too, `runs`); macOS's apps, installers and
-/// Terminal and Automator files; Linux's desktop entries, AppImages and shell scripts.
+/// How long a file: link's judgement may take (its target's place asked, resolved and its handler looked
+/// up) before it is refused: a dead share or mount must not hold the question, nor the window.
+pub const JUDGE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Files that run when opened, by extension (lower case, without the dot), on any platform, for when the
+/// system finds no handler: Windows' programs, scripts, installers, shortcuts, connections and disk images
+/// (with PATHEXT's too, `program_type`); macOS's apps, installers and Terminal and Automator files; Linux's
+/// desktop entries, AppImages and shell scripts; and the interpreters' scripts.
 pub const PROGRAM_EXTENSIONS: &[&str] = &[
     // Windows
     "exe",
@@ -193,6 +172,31 @@ pub const PROGRAM_EXTENSIONS: &[&str] = &[
     "rpm",
     "flatpakref",
     "snap",
+    // Scripts, connections, configurations that fetch, disk images (web-links review, J1)
+    "py",
+    "pyw",
+    "pyz",
+    "pyc",
+    "pl",
+    "rb",
+    "tcl",
+    "php",
+    "lua",
+    "ahk",
+    "au3",
+    "rdp",
+    "ica",
+    "jnlp",
+    "wsb",
+    "theme",
+    "themepack",
+    "deskthemepack",
+    "iso",
+    "img",
+    "vhd",
+    "vhdx",
+    "xll",
+    "shortcut",
 ];
 
 /// The link as judged: control (C0, C1), bidi and zero-width characters taken out, and surrounding whitespace.
@@ -241,9 +245,8 @@ fn remote_path(decoded: &str) -> bool {
         || lower.contains("/unc/")
 }
 
-/// Whether `path` (resolved, its `meta`) runs when opened: a program, a script, an installer, a shortcut,
-/// an app bundle (or a path inside one), or on macOS and Linux a file with an execute bit.
-fn runs(path: &Path, meta: &std::fs::Metadata) -> bool {
+/// Whether `path`'s type is a program's (`PROGRAM_EXTENSIONS`, and on Windows PATHEXT's).
+fn program_type(path: &Path) -> bool {
     let pathext: Vec<String> = if cfg!(windows) {
         std::env::var("PATHEXT")
             .unwrap_or_default()
@@ -254,39 +257,38 @@ fn runs(path: &Path, meta: &std::fs::Metadata) -> bool {
     } else {
         Vec::new()
     };
-    let program = |ext: &str| {
-        let ext = ext.to_ascii_lowercase();
-        PROGRAM_EXTENSIONS.contains(&ext.as_str()) || pathext.contains(&ext)
-    };
-    if path
-        .extension()
+    path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(program)
-    {
-        return true;
-    }
-    // A path inside a bundle (an .app's own program, say).
-    let in_bundle = path.ancestors().skip(1).any(|a| {
+        .is_some_and(|ext| {
+            let ext = ext.to_ascii_lowercase();
+            PROGRAM_EXTENSIONS.contains(&ext.as_str()) || pathext.contains(&ext)
+        })
+}
+
+/// Whether `path` is an app bundle or inside one (an .app's own program, say).
+fn in_bundle(path: &Path) -> bool {
+    path.ancestors().any(|a| {
         a.extension().and_then(|e| e.to_str()).is_some_and(|e| {
             matches!(
                 e.to_ascii_lowercase().as_str(),
                 "app" | "workflow" | "prefpane" | "pkg" | "mpkg"
             )
         })
-    });
-    if in_bundle {
-        return true;
-    }
+    })
+}
+
+/// Whether a file's execute bit makes it a program: on macOS and Linux, where the file system keeps one.
+fn executable(meta: &std::fs::Metadata, mount: Mount) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if meta.is_file() && meta.permissions().mode() & 0o111 != 0 {
-            return true;
-        }
+        mount != Mount::Foreign && meta.is_file() && meta.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
-    let _ = meta;
-    false
+    {
+        let _ = (meta, mount);
+        false
+    }
 }
 
 /// The path as the question shows it: Windows' verbatim prefix taken off.
@@ -297,38 +299,85 @@ fn shown_path(real: &Path) -> String {
         .unwrap_or_else(|| text.into_owned())
 }
 
-/// A file: link judged: the real path it resolves to and whether it is a folder, or why it is refused.
-fn judge_file(text: &str, url: &tauri::Url) -> Result<(PathBuf, bool), &'static str> {
+/// A file: link judged as allowed: the real path it resolves to, whether it is a folder, and the program
+/// that opens it (when one is found).
+#[derive(Debug)]
+struct FileTarget {
+    real: PathBuf,
+    folder: bool,
+    handler: Option<Handler>,
+}
+
+/// A file: link judged: what it opens, or why it is refused. Nothing on another machine is touched: the
+/// path's place is asked first (`mount_of`), and again once resolved.
+fn judge_file(text: &str, url: &tauri::Url) -> Result<FileTarget, &'static str> {
+    const REMOTE: &str = "it is on another machine";
     // As written: four slashes or more (in any spelling) before the path are a UNC path, whatever the
     // parser makes of them.
     let written = percent_decoded(text.get(5..).unwrap_or("")).replace('\\', "/");
     if written.starts_with("////") {
-        return Err("it is on another machine");
+        return Err(REMOTE);
     }
     match url.host_str() {
         None | Some("") => {}
         Some(host) if host.eq_ignore_ascii_case("localhost") => {}
-        Some(_) => return Err("it is on another machine"),
+        Some(_) => return Err(REMOTE),
     }
     if remote_path(&percent_decoded(url.path())) {
-        return Err("it is on another machine");
+        return Err(REMOTE);
     }
     let path = url.to_file_path().map_err(|()| "it is not a local path")?;
+    if mount_of(&path) == Mount::Remote {
+        return Err(REMOTE);
+    }
     let real = std::fs::canonicalize(&path).map_err(|_| "it is not there")?;
-    // A mapped or network drive resolves to its share: another machine too.
+    // A mapped or network drive resolves to its share, a link may lead onto a network mount: another
+    // machine too.
     if remote_path(&shown_path(&real))
         || real
             .to_string_lossy()
             .to_ascii_lowercase()
             .starts_with(r"\\?\unc\")
     {
-        return Err("it is on another machine");
+        return Err(REMOTE);
+    }
+    let mount = mount_of(&real);
+    if mount == Mount::Remote {
+        return Err(REMOTE);
     }
     let meta = std::fs::metadata(&real).map_err(|_| "it is not there")?;
-    if runs(&real, &meta) {
+    let folder = meta.is_dir();
+    if in_bundle(&real) || executable(&meta, mount) {
         return Err("it is a program or a script");
     }
-    Ok((real, meta.is_dir()))
+    let handler = link_handlers::handler_for(&real, folder);
+    match &handler {
+        Some(h) if link_handlers::runs_code(h) => {
+            return Err("it opens with a program that runs code or reaches another machine")
+        }
+        None if !folder && program_type(&real) => return Err("it is a program or a script"),
+        _ => {}
+    }
+    Ok(FileTarget {
+        real,
+        folder,
+        handler,
+    })
+}
+
+/// `judge_file` off the caller's thread, refused if it takes longer than `JUDGE_WAIT` (a dead share or
+/// mount; its thread is left to finish on its own).
+fn judge_file_bounded(text: &str, url: &tauri::Url) -> Result<FileTarget, &'static str> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (text, url) = (text.to_string(), url.clone());
+    std::thread::Builder::new()
+        .name("judge-link".into())
+        .spawn(move || {
+            let _ = tx.send(judge_file(&text, &url));
+        })
+        .map_err(|_| "it could not be judged")?;
+    rx.recv_timeout(JUDGE_WAIT)
+        .unwrap_or(Err("its place did not answer in time"))
 }
 
 /// A mailto: link without the parameters some mail programs take as files to attach.
@@ -362,6 +411,7 @@ pub fn judge(raw: &str) -> Judged {
         scheme: scheme.to_string(),
         shown: String::new(),
         folder: false,
+        handler: None,
         hand_on: String::new(),
     };
     if raw.len() > MAX_URL_BYTES {
@@ -379,6 +429,7 @@ pub fn judge(raw: &str) -> Judged {
             hand_on: url.to_string(),
             scheme,
             folder: false,
+            handler: None,
         },
         "mailto" => {
             let url = without_attachments(&url);
@@ -388,19 +439,23 @@ pub fn judge(raw: &str) -> Judged {
                 hand_on: url.to_string(),
                 scheme,
                 folder: false,
+                handler: None,
             }
         }
-        "javascript" | "vbscript" | "data" => {
-            refused(&scheme, "it is script or an inline document")
-        }
         s if s.len() == 1 => refused(&scheme, "it is a drive's path, not a link"),
-        s if ABUSED_SCHEMES.contains(&s) => {
-            refused(&scheme, "its handler has been used to run programs")
-        }
-        "file" => match judge_file(&text, &url) {
-            Ok((real, folder)) => Judged {
+        s if refused_scheme(s) => refused(
+            &scheme,
+            "it runs script, reaches another machine, or its handler has been used to run programs",
+        ),
+        "file" => match judge_file_bounded(&text, &url) {
+            Ok(FileTarget {
+                real,
+                folder,
+                handler,
+            }) => Judged {
                 verdict: Verdict::Ask,
                 shown: shown_path(&real),
+                handler: handler.map(|h| h.shown),
                 // Windows is given the path; elsewhere the path's own file: URL.
                 hand_on: if cfg!(windows) {
                     shown_path(&real)
@@ -420,6 +475,7 @@ pub fn judge(raw: &str) -> Judged {
             hand_on: url.to_string(),
             scheme,
             folder: false,
+            handler: None,
         },
     }
 }
@@ -461,17 +517,25 @@ fn log_refusal(window: &tauri::WebviewWindow, judged: &Judged) {
     }
 }
 
+/// `judge` on a blocking thread, so the window's thread never waits on a file system (a file: link's
+/// judgement is bounded by `JUDGE_WAIT` besides).
+async fn judged(url: String) -> Result<Judged, String> {
+    tauri::async_runtime::spawn_blocking(move || judge(&url))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// What the question before a link shows (src/links.ts): what becomes of it (`open`, `ask` or `refuse`,
-/// a refusal logged), its scheme, what to show (the URL, or a file: link's real path), and whether that is a
-/// folder.
+/// a refusal logged), its scheme, what to show (the URL, or a file: link's real path), whether that is a
+/// folder, and the program that opens it (`handler`, when one is found).
 #[tauri::command]
-pub fn link_check(
+pub async fn link_check(
     window: tauri::WebviewWindow,
     request: tauri::ipc::Request<'_>,
     url: String,
 ) -> Result<serde_json::Value, String> {
     from_app(&window, &request)?;
-    let judged = judge(&url);
+    let judged = judged(url).await?;
     log_refusal(&window, &judged);
     let verdict = match judged.verdict {
         Verdict::Open => "open",
@@ -483,35 +547,42 @@ pub fn link_check(
         "scheme": judged.scheme,
         "shown": judged.shown,
         "folder": judged.folder,
+        "handler": judged.handler,
     }))
 }
 
-/// Whether a link may be opened now (judged again): what the system is given, or why not.
-pub fn admit(url: &str, asked: bool) -> Result<Judged, String> {
-    let judged = judge(url);
+/// Whether a link `judged` again may be opened now: one asked about only once the user said Open (`asked`),
+/// and only when it would open what the question showed (`shown`); why not, otherwise.
+pub fn admit(judged: &Judged, asked: bool, shown: Option<&str>) -> Result<(), String> {
     match judged.verdict {
         Verdict::Refuse(why) => Err(format!("a {}: link is never opened: {why}", judged.scheme)),
         Verdict::Ask if !asked => Err(format!(
             "a {}: link is opened only once the user said so",
             judged.scheme
         )),
-        _ => Ok(judged),
+        Verdict::Ask if shown != Some(judged.shown.as_str()) => Err(format!(
+            "a {}: link no longer opens what the question showed",
+            judged.scheme
+        )),
+        _ => Ok(()),
     }
 }
 
-/// Opens a link with the system's handler for its scheme (src/links.ts), judged again first. Returns once it
-/// is handed on; a handler that fails is logged.
+/// Opens a link with the system's handler for its scheme (src/links.ts), judged again first: one asked
+/// about must still open what the question showed (`shown`, as link_check gave it). Returns once it is
+/// handed on; a handler that fails is logged.
 #[tauri::command]
-pub fn open_link(
+pub async fn open_link(
     window: tauri::WebviewWindow,
     request: tauri::ipc::Request<'_>,
     url: String,
     asked: bool,
+    shown: Option<String>,
 ) -> Result<(), String> {
     from_app(&window, &request)?;
-    let judged = judge(&url);
+    let judged = judged(url.clone()).await?;
     log_refusal(&window, &judged);
-    let judged = admit(&url, asked).inspect_err(|why| {
+    admit(&judged, asked, shown.as_deref()).inspect_err(|why| {
         if !matches!(judged.verdict, Verdict::Refuse(_)) {
             crate::applog::warn(&format!(
                 "window {}: a link was not opened: {why}",
@@ -630,9 +701,10 @@ mod tests {
     use super::*;
 
     fn refused(url: &str) -> bool {
-        matches!(judge(url).verdict, Verdict::Refuse(_))
-            && admit(url, true).is_err()
-            && admit(url, false).is_err()
+        let j = judge(url);
+        matches!(j.verdict, Verdict::Refuse(_))
+            && admit(&j, true, Some(&j.shown)).is_err()
+            && admit(&j, false, None).is_err()
     }
 
     /// A folder of the test's own, with files in it.
@@ -669,7 +741,7 @@ mod tests {
             "mailto:someone@example.com",
         ] {
             assert_eq!(judge(url).verdict, Verdict::Open, "{url}");
-            assert!(admit(url, false).is_ok(), "{url}");
+            assert!(admit(&judge(url), false, None).is_ok(), "{url}");
         }
     }
 
@@ -691,14 +763,94 @@ mod tests {
     fn other_schemes_open_only_once_asked() {
         for url in [
             "vscode://file/c:/x.txt",
-            "ssh://host",
             "tel:+15551234",
             "zoommtg://x",
+            "slack://open",
         ] {
-            assert_eq!(judge(url).verdict, Verdict::Ask, "{url}");
-            assert!(admit(url, false).is_err(), "{url}");
-            assert!(admit(url, true).is_ok(), "{url}");
+            let j = judge(url);
+            assert_eq!(j.verdict, Verdict::Ask, "{url}");
+            assert!(admit(&j, false, None).is_err(), "{url}");
+            assert!(admit(&j, true, Some(&j.shown)).is_ok(), "{url}");
+            // Open opens only what the question showed.
+            assert!(
+                admit(&j, true, Some("vscode://file/other")).is_err(),
+                "{url}"
+            );
+            assert!(admit(&j, true, None).is_err(), "{url}");
         }
+    }
+
+    #[test]
+    fn remote_login_sessions_and_network_file_systems_are_refused() {
+        for url in [
+            "ssh://host",
+            "SSH://user@host:22",
+            "telnet://host",
+            "rdp://full%20address=s:attacker.example",
+            "ms-rd:subscribe?url=https://attacker.example",
+            "vnc://host",
+            "smb://attacker.example/share",
+            "cifs://host/share",
+            "afp://host/share",
+            "nfs://host/export",
+            "dav://host/x",
+            "davs://host/x",
+            "webdav://host/x",
+            "ftp://host/x",
+            "ftps://host/x",
+            "sftp://host/x",
+            "fish://host/x",
+            "jnlp://host/app.jnlp",
+            "jnlps://host/app.jnlp",
+            "steam://run/123",
+        ] {
+            assert!(refused(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn the_refused_schemes_are_one_list_for_both_sides() {
+        // src/links.ts reads the same constant (src/generated/contract.ts), so the two cannot drift; the
+        // owner's named schemes are in it.
+        for scheme in [
+            "javascript",
+            "vbscript",
+            "data",
+            "ssh",
+            "telnet",
+            "rdp",
+            "ms-rd",
+            "vnc",
+            "smb",
+            "cifs",
+            "afp",
+            "nfs",
+            "dav",
+            "davs",
+            "webdav",
+            "ftp",
+            "ftps",
+            "sftp",
+            "fish",
+            "jnlp",
+            "jnlps",
+            "steam",
+            "ms-msdt",
+            "search-ms",
+            "search",
+            "ms-officecmd",
+            "ms-cxh",
+        ] {
+            assert!(refused_scheme(scheme), "{scheme}");
+        }
+        for scheme in ["http", "https", "mailto", "file", "vscode", "tel"] {
+            assert!(!refused_scheme(scheme), "{scheme}");
+        }
+        let generated = include_str!("../../src/generated/contract.ts");
+        assert!(generated.contains(&format!(
+            "export const REFUSED_LINK_SCHEMES = {:?};",
+            crate::contract::REFUSED_LINK_SCHEMES
+        )));
     }
 
     #[test]
@@ -767,13 +919,11 @@ mod tests {
     }
 
     #[test]
-    fn a_file_link_to_a_program_or_a_script_is_refused() {
-        let s = Scratch::new("programs");
+    fn where_no_handler_is_found_a_program_s_type_is_refused() {
         for name in [
             "tool.exe",
             "Tool.EXE",
             "run.bat",
-            "run.cmd",
             "x.ps1",
             "x.vbs",
             "x.js",
@@ -787,14 +937,47 @@ mod tests {
             "x.AppImage",
             "x.url",
             "x.reg",
+            "x.py",
+            "x.pyw",
+            "x.rdp",
+            "x.ica",
+            "x.jnlp",
+            "x.wsb",
+            "x.theme",
+            "x.iso",
+            "x.vhdx",
+            "x.xll",
+            "x.ahk",
+            "x.shortcut",
+        ] {
+            assert!(program_type(Path::new(name)), "{name}");
+        }
+        for name in [
+            "notes.txt",
+            "report.pdf",
+            "photo.JPG",
+            "song.mp3",
+            "sheet.xlsx",
+            "README",
+        ] {
+            assert!(!program_type(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_file_link_to_a_program_is_refused() {
+        let s = Scratch::new("programs");
+        for name in [
+            "tool.exe",
+            "Tool.EXE",
+            "x.msi",
+            "x.scr",
+            "x.AppImage",
+            "x.command",
         ] {
             let url = Scratch::url(&s.file(name));
-            assert_eq!(
-                judge(&url).verdict,
-                Verdict::Refuse("it is a program or a script"),
-                "{name}"
-            );
-            // Percent-encoded and upper-cased, the same.
+            assert!(refused(&url), "{name}");
+            // Percent-encoded, the same.
             let encoded = url.replace('.', "%2E");
             assert!(refused(&encoded), "{encoded}");
         }
@@ -804,6 +987,16 @@ mod tests {
         let inner = app.join("Contents/MacOS/Thing");
         std::fs::write(&inner, "x").unwrap();
         assert!(refused(&Scratch::url(&inner)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_file_whose_handler_runs_code_is_refused() {
+        let s = Scratch::new("handlers");
+        // Windows' own associations: the file is its own program, cmd, the script host, Registry Editor.
+        for name in ["x.bat", "x.cmd", "x.vbs", "x.reg"] {
+            assert!(refused(&Scratch::url(&s.file(name))), "{name}");
+        }
     }
 
     #[cfg(unix)]
@@ -830,8 +1023,10 @@ mod tests {
         let real = std::fs::canonicalize(&doc).unwrap();
         assert_eq!(judged.shown, shown_path(&real));
         assert!(!judged.shown.starts_with(r"\\?\"));
-        assert!(admit(&Scratch::url(&doc), false).is_err());
-        assert!(admit(&Scratch::url(&doc), true).is_ok());
+        assert!(admit(&judged, false, None).is_err());
+        assert!(admit(&judged, true, Some(&judged.shown)).is_ok());
+        // A question that showed another path does not open this one.
+        assert!(admit(&judged, true, Some("C:\\Users\\me\\other.txt")).is_err());
         let folder = judge(&Scratch::url(&s.0));
         assert_eq!(folder.verdict, Verdict::Ask);
         assert!(folder.folder);

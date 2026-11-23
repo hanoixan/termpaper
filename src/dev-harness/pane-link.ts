@@ -33,11 +33,12 @@ function cellOf(terminal: Terminal, re: RegExp): { row: number; col: number } | 
 }
 
 /** Termpaper's question before a link, when it shows. */
-function dialogState(): { scheme: string; text: string; url: string; buttons: string[] } | null {
+function dialogState(): { scheme: string; text: string; url: string; buttons: string[]; opens: string | null } | null {
   const dialog = document.querySelector<HTMLElement>('.link-confirm');
   if (!dialog) return null;
   return {
     buttons: [...dialog.querySelectorAll('button')].map((b) => b.textContent ?? ''),
+    opens: dialog.querySelector<HTMLElement>('.link-confirm-handler:not([hidden])')?.textContent ?? null,
     scheme: dialog.querySelector('.link-confirm-scheme')?.textContent ?? '',
     text: dialog.querySelector('.wsm-text')?.textContent ?? '',
     url: dialog.querySelector('.link-confirm-url')?.textContent ?? '',

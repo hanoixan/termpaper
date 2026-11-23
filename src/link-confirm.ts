@@ -9,8 +9,11 @@
 /** The question showing now: its answer, given when it goes. */
 let showing: { overlay: HTMLElement; answer: (open: boolean) => void } | null = null;
 
-/** Asks whether to open `url` (scheme `scheme`, without its colon; a file: link's path, a folder's with `folder`): true for Open. */
-export function confirmLink(url: string, scheme: string, folder = false): Promise<boolean> {
+/**
+ * Asks whether to open `url` (scheme `scheme`, without its colon; a file: link's path, a folder's with
+ * `folder`), naming the program that opens it when the system named one (`handler`): true for Open.
+ */
+export function confirmLink(url: string, scheme: string, folder = false, handler: string | null = null): Promise<boolean> {
   showing?.answer(false);
   return new Promise<boolean>((resolve) => {
     const active = document.activeElement;
@@ -40,6 +43,10 @@ export function confirmLink(url: string, scheme: string, folder = false): Promis
     const kind = document.createElement('div');
     kind.className = 'link-confirm-scheme';
     kind.textContent = `Scheme: ${scheme}:`;
+    const opens = document.createElement('div');
+    opens.className = 'link-confirm-handler';
+    opens.textContent = handler ? `Opens with: ${handler}` : '';
+    opens.hidden = !handler;
 
     const buttons = document.createElement('div');
     buttons.className = 'wsm-buttons';
@@ -53,7 +60,7 @@ export function confirmLink(url: string, scheme: string, folder = false): Promis
     const open = button('Open', 'link-confirm-open', true);
     const cancel = button('Cancel', 'link-confirm-cancel', false);
     buttons.append(open, cancel);
-    dialog.append(head, text, link, kind, buttons);
+    dialog.append(head, text, link, kind, opens, buttons);
     overlay.appendChild(dialog);
 
     const answer = (yes: boolean) => {

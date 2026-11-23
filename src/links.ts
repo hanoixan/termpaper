@@ -25,6 +25,8 @@ import { log } from './log';
 import { trustedInput } from './trusted';
 import { confirmLink } from './link-confirm';
 import { ON_MAC } from './keys/pane-keys';
+import { REFUSED_LINK_SCHEMES } from './generated/contract';
+import { CLICK_SLOP, movedPast } from './click-slop';
 
 /** What becomes of a link: opened at once, judged by the Rust side and asked about, or refused. */
 type LinkKind = 'open' | 'ask' | 'refuse';
@@ -32,15 +34,10 @@ type LinkKind = 'open' | 'ask' | 'refuse';
 /** The schemes opened without asking. */
 const OPEN_AT_ONCE = new Set(['http', 'https', 'mailto']);
 /**
- * The schemes never opened: script and inline documents, and Windows' protocol handlers known to have been
- * abused (src-tauri/src/links.rs ABUSED_SCHEMES, with its sources).
+ * The schemes never opened: script and inline documents, remote login and sessions, network file systems, and
+ * Windows' abused protocol handlers. One list for both sides: src-tauri/contract.json's, with its sources.
  */
-const REFUSED = new Set([
-  'javascript', 'vbscript', 'data',
-  'ms-msdt', 'search-ms', 'search', 'ms-officecmd', 'ms-cxh', 'ms-cxh-full', 'ms-word', 'ms-excel', 'ms-powerpoint',
-  'ms-visio', 'ms-access', 'ms-publisher', 'ms-project', 'ms-infopath', 'ms-spd', 'ms-appinstaller', 'hcp', 'its',
-  'ms-its', 'mk', 'mhtml', 'shell',
-]);
+const REFUSED = new Set(REFUSED_LINK_SCHEMES.split(' '));
 
 /** Characters taken out of a link before it is judged: C0 and C1 controls, bidi and zero-width marks. */
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
@@ -68,8 +65,6 @@ export function linkVerdict(uri: string): { scheme: string; kind: LinkKind; url:
   return { scheme, kind, url: parsed.href };
 }
 
-/** How far (CSS pixels) the pointer may go between a link's press and its release: further, it was a drag. */
-const CLICK_SLOP = 3;
 /** Where the last press in the document was (its button and point). */
 let press: { button: number; x: number; y: number } | null = null;
 
@@ -85,7 +80,7 @@ export function notePress(e: MouseEvent): void {
  */
 export function isLinkClick(e: MouseEvent, mac: boolean): boolean {
   const modifier = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-  const still = !!press && press.button === e.button && Math.abs(press.x - e.clientX) <= CLICK_SLOP && Math.abs(press.y - e.clientY) <= CLICK_SLOP;
+  const still = !!press && press.button === e.button && !movedPast(press, e, CLICK_SLOP);
   return e.button === 0 && modifier && !e.altKey && still && trustedInput(e);
 }
 
@@ -96,21 +91,26 @@ export interface LinkCheck {
   /** The URL, or a file: link's real path. */
   shown: string;
   folder: boolean;
+  /** The program that opens a file: link's target, when the system named one. */
+  handler?: string | null;
 }
 
 /** What activating a link does outside this module: replaced in its tests. */
 export interface LinkActions {
-  /** Hands the URL to the system's handler (the `open_link` command); `asked` when the user said Open. */
-  open(url: string, asked: boolean): Promise<void>;
+  /**
+   * Hands the URL to the system's handler (the `open_link` command); `asked` when the user said Open, with what
+   * the question showed (`shown`), which the Rust side holds it to.
+   */
+  open(url: string, asked: boolean, shown?: string): Promise<void>;
   /** The Rust side's judgement of a link to ask about (`link_check`; a refusal is logged there). */
   check(url: string): Promise<LinkCheck>;
   /** Termpaper's own question: true for Open. */
-  confirm(shown: string, scheme: string, folder: boolean): Promise<boolean>;
+  confirm(shown: string, scheme: string, folder: boolean, handler: string | null): Promise<boolean>;
   mac: boolean;
 }
 
 const actions: LinkActions = {
-  open: (url, asked) => invoke('open_link', { url, asked }),
+  open: (url, asked, shown) => invoke('open_link', { url, asked, shown: shown ?? null }),
   check: (url) => invoke<LinkCheck>('link_check', { url }),
   confirm: confirmLink,
   mac: ON_MAC,
@@ -137,9 +137,11 @@ export async function activateLink(e: MouseEvent, uri: string, using: LinkAction
     if (verdict.kind === 'ask') {
       const checked = await using.check(verdict.url);
       if (checked.verdict === 'refuse') return;
-      if (!(await using.confirm(checked.shown, checked.scheme, checked.folder))) return;
+      if (!(await using.confirm(checked.shown, checked.scheme, checked.folder, checked.handler ?? null))) return;
+      await using.open(verdict.url, true, checked.shown);
+      return;
     }
-    await using.open(verdict.url, verdict.kind === 'ask');
+    await using.open(verdict.url, false);
   } catch (err) {
     log.warn('link', `Could not open a ${verdict.scheme}: link:`, err);
   }
@@ -148,6 +150,20 @@ export async function activateLink(e: MouseEvent, uri: string, using: LinkAction
 /** Activates a link, its failures logged (xterm's handlers return nothing). */
 function activate(e: MouseEvent, uri: string): void {
   activateLink(e, uri).catch((err) => log.warn('link', 'A link was not handled:', err));
+}
+
+/**
+ * The address a link opens, as the tooltip shows it: normalised (hidden characters out) and printed by the URL
+ * parser (a punycode host, non-ASCII percent-encoded), so no bidi control can reorder what is read. The link
+ * itself where it is not a URL. @internal Exported for its tests.
+ */
+export function shownAddress(uri: string): string {
+  const text = normaliseLink(uri);
+  try {
+    return new URL(text).href;
+  } catch {
+    return text;
+  }
 }
 
 /**
@@ -160,7 +176,8 @@ function hover(e: MouseEvent, uri: string, range: { start: { x: number; y: numbe
   let label = '';
   const buffer = terminal?.buffer.active;
   if (buffer && range.start.y === range.end.y) label = buffer.getLine(range.start.y - 1)?.translateToString(true, range.start.x - 1, range.end.x) ?? '';
-  if (label.trim() !== uri) el.title = uri;
+  const address = shownAddress(uri);
+  if (shownAddress(label) !== address) el.title = address;
 }
 
 function leave(e: MouseEvent): void {

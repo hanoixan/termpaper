@@ -250,7 +250,7 @@
           "params": {
             "text": "APP-LINK"
           },
-          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"scheme\":\"Scheme: vscode:\",\"text\":\"Open this vscode: link with the program your system opens it with\\?\",\"url\":\"vscode://file/links-{{run}}\\.txt\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"opens\":(null|\"Opens with: [^\"]+\"),\"scheme\":\"Scheme: vscode:\",\"text\":\"Open this vscode: link with the program your system opens it with\\?\",\"url\":\"vscode://file/links-{{run}}\\.txt\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "ui.click",
@@ -291,7 +291,7 @@
           "params": {
             "text": "FILE-LINK"
           },
-          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"scheme\":\"Scheme: file:\",\"text\":\"Open this file with the program your system opens it with\\?\",\"url\":\"[^\"]*termpaper-links-{{run}}-[^\"]*notes\\.txt\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"opens\":(null|\"Opens with: [^\"]+\"),\"scheme\":\"Scheme: file:\",\"text\":\"Open this file with the program your system opens it with\\?\",\"url\":\"[^\"]*termpaper-links-{{run}}-[^\"]*notes\\.txt\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "app.links",
@@ -344,7 +344,7 @@
           "params": {
             "text": "FILE-LINK"
           },
-          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"scheme\":\"Scheme: file:\",\"text\":\"Open this file with the program your system opens it with\\?\",\"url\":\"[^\"]*termpaper-links-{{run}}-[^\"]*notes\\.txt\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"opens\":(null|\"Opens with: [^\"]+\"),\"scheme\":\"Scheme: file:\",\"text\":\"Open this file with the program your system opens it with\\?\",\"url\":\"[^\"]*termpaper-links-{{run}}-[^\"]*notes\\.txt\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "ui.click",
@@ -386,7 +386,7 @@
           "params": {
             "text": "FOLDER-LINK"
           },
-          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"scheme\":\"Scheme: file:\",\"text\":\"Open this folder\\?\",\"url\":\"[^\"]*termpaper-links-{{run}}-[^\"]*\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+          "expect": "\"dialog\":\\{\"buttons\":\\[\"Open\",\"Cancel\"\\],\"opens\":(null|\"Opens with: [^\"]+\"),\"scheme\":\"Scheme: file:\",\"text\":\"Open this folder\\?\",\"url\":\"[^\"]*termpaper-links-{{run}}-[^\"]*\"\\},\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
           "method": "ui.click",
@@ -417,8 +417,8 @@
     },
     {
       "id": "refused",
-      "title": "Programs, scripts, other machines, drives' paths, abused handlers, javascript: and data: are refused, and logged",
-      "text": "Ctrl+click on each kind refused outright: nothing is opened, no question shows, the engine is not asked, and the log says each was refused (by scheme and kind alone): a javascript: and a data: link, a file: link to a program (.exe) and to a script (an executable file; a .bat on Windows), a file: link to another machine in two spellings (a host, and an encoded UNC path), a drive's path (C:\\...), and ms-msdt: and search-ms:.",
+      "title": "Programs, scripts, files whose handler runs code, other machines, remote schemes, drives' paths, abused handlers, javascript: and data: are refused, and logged",
+      "text": "Ctrl+click on each kind refused outright: nothing is opened, no question shows, the engine is not asked, and the log says each was refused (by scheme and kind alone): a javascript: and a data: link, a file: link to a program (.exe) and to a script (an executable file; a .bat on Windows), files whose handler runs code or connects somewhere (an .rdp connection: Remote Desktop, or by its type where no client is installed; a .command file: Terminal on the Mac, by its type elsewhere), a file: link to another machine in two spellings (a host, and an encoded UNC path), a drive's path (C:\\...), ms-msdt: and search-ms:, and ssh:, smb:, ftp: and steam:.",
       "kind": "auto",
       "required": "the owner's ruling: confirm, but never run programs or reach other machines",
       "run": [
@@ -486,6 +486,48 @@
           "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
+          "method": "pane.link",
+          "params": {
+            "text": "SSH-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "SMB-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "FTP-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "STEAM-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "RDP-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "COMMAND-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
           "method": "harness.wait",
           "params": {
             "ms": 500
@@ -522,7 +564,7 @@
           "params": {
             "from": 0
           },
-          "expect": "a file: link was refused: it is a program or a script[\\s\\S]*a file: link was refused: it is a program or a script"
+          "expect": "a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*"
         },
         {
           "method": "log.read",
@@ -551,6 +593,45 @@
             "from": 0
           },
           "expect": "A search-ms: link was refused"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "A ssh: link was refused"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "A smb: link was refused"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "A ftp: link was refused"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "A steam: link was refused"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "a file: link was refused: it opens with a program that runs code or reaches another machine",
+          "platforms": [
+            "windows",
+            "macos"
+          ]
         }
       ]
     },
