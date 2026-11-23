@@ -27,7 +27,7 @@
  * was; the bar's own box is the clip (pane.headerText's "inside").
  */
 .pane-header-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-block: 0.5em; margin-block: -0.5em; }
-/* When the pane last changed (Settings' Pane shows change time), in the bar's text colour. */
+/* When the pane last changed (Settings' Show Time Last Modified), in the bar's text colour. */
 .pane-header-time { flex-shrink: 0; }
 /* Too short for text: just a line */
 .pane-header-bare { padding: 0; border-bottom: none; background: var(--tp-surface0); }

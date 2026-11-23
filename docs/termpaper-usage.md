@@ -98,7 +98,7 @@ The focused pane shows a dotted border outline. Clicking or navigating to a pane
 
 ### Pane Bar
 
-Each pane has a bar along its top showing its title (the title its shell set, else its current folder, else the shell name) and an activity glyph that flashes when output arrives and fades over 30 seconds. At the bar's right end, after the time, a gear opens the pane's [Pane Settings](#pane-settings) in the middle of the pane, and closes them pressed again. A bar under 14px has no gear (it would be too small to hit): Pane Settings… is in the pane menu too. Its height is set in Settings (**Pane bar height**, 1-48px); the text scales with the height and is hidden when it can't fit, leaving a plain 1px line at the smallest. **Show pane bar only on hover** overlays it on the top of the pane while the mouse is over it, so the terminal keeps its full height.
+Each pane has a bar along its top showing its title (the title its shell set, else its current folder, else the shell name), and with **Show Time Last Modified** (Settings, off by default) the time its pane last changed. The focused pane's bar is in the selected tab's colour, the other panes' in a tab's. At the bar's right end, after the time, a gear opens the pane's [Pane Settings](#pane-settings), sliding in from the pane's right, and closes them pressed again. A bar under 14px has no gear (it would be too small to hit): Pane Settings… is in the pane menu too. Its height is set in Settings (**Pane bar height**, 10-48px); the text scales with the height. A height under 10px set by hand in settings.json hides the text where it can't fit, leaving a plain 1px line at the smallest. **Show pane bar only on hover** overlays it on the top of the pane while the mouse is over it, so the terminal keeps its full height.
 
 ### Mini Split
 
@@ -106,7 +106,7 @@ While a pane is scrolled back, by the mouse wheel or by moving the cursor up in 
 
 ### Pane Settings
 
-Press the gear at the right end of a pane's bar (or choose **Pane Settings…** from the pane menu) to set its shell, the folder it starts in, and a command typed into the shell once it starts. A shell chosen from the **Shell** list replaces the running one at once, after a warning that the programs running in the pane end and its history is cleared: the new shell starts in the pane's starting folder (else the folder it was last in; one that does not exist for that shell gives the default) and runs the initial command. Choosing the pane's own shell offers to restart it, keeping its history. The starting folder and initial command otherwise apply the next time the pane starts (when the session is restored, or when it opens from a preset). A pane with a starting folder starts there every time (a restored session, a preset, a shell switched or restarted); one without starts in the folder it was last in. A starting folder may be a Windows folder for any shell, or, for bash (WSL's or Git Bash), a path of its own (`/home/me/code`, `/c/work`, `~/code`, where `~` is bash's home); for the other shells `~` is your home folder. The pane bar's height is in Settings, for every pane.
+Press the gear at the right end of a pane's bar (or choose **Pane Settings…** from the pane menu) to open its settings: they slide in along the pane's right side, under its bar, as the settings panel does from the window's, and their **×**, **Escape**, or a press outside them closes them. They set the pane's shell, the folder it starts in, and a command typed into the shell once it starts. A shell chosen from the **Shell** list replaces the running one at once, after a warning that the programs running in the pane end and its history is cleared: the new shell starts in the pane's starting folder (else the folder it was last in; one that does not exist for that shell gives the default) and runs the initial command. Choosing the pane's own shell offers to restart it, keeping its history. The starting folder and initial command otherwise apply the next time the pane starts (when the session is restored, or when it opens from a preset). A pane with a starting folder starts there every time (a restored session, a preset, a shell switched or restarted); one without starts in the folder it was last in. A starting folder may be a Windows folder for any shell, or, for bash (WSL's or Git Bash), a path of its own (`/home/me/code`, `/c/work`, `~/code`, where `~` is bash's home); for the other shells `~` is your home folder. The pane bar's height is in Settings, for every pane.
 
 ---
 
@@ -214,7 +214,8 @@ Click the **gear** at the right of the title bar, left of the window buttons, to
 | Color override: Contrast | Slider | -100% -- 100% | 0% |
 | Show tab activity | Checkbox | On / Off | On |
 | View tab on hover | Checkbox | On / Off | On |
-| Pane bar height | Slider | 1px -- 48px | 18px |
+| Pane bar height | Slider | 10px -- 48px | 18px |
+| Show Time Last Modified | Checkbox | On / Off | Off |
 | Show pane bar only on hover | Checkbox | On / Off | Off |
 | Focused pane min width | Slider | Off, 5% -- 95% | Off |
 | Focused pane min height | Slider | Off, 5% -- 95% | Off |

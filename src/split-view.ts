@@ -471,7 +471,7 @@ export class SplitViewTree {
       container,
       segmentManager,
       writeTerminal: (data) => {
-        // The pane's change time (its bar, Settings' Pane shows change time): any bytes received.
+        // The pane's change time (its bar, Settings' Show Time Last Modified): any bytes received.
         notePaneChange(header);
         withLeaf((leaf) => this.callbacks.onLeafActivity(leaf, data), undefined);
         terminal.write(data);
@@ -704,7 +704,7 @@ export class SplitViewTree {
       mac: macClicks,
       signal: listening.signal,
     });
-    // The pane's gear opens its Pane Settings, centred in the pane, or closes them. Its press takes no keyboard,
+    // The pane's gear opens its Pane Settings, slid in at its right, or closes them. Its press takes no keyboard,
     // as the title bar's gear's does not: the settings take it as they open, and give it back as they close.
     header.gear.addEventListener('mousedown', (e) => {
       e.preventDefault();
@@ -1374,7 +1374,7 @@ export class SplitViewTree {
   // Private helpers
   // -------------------------------------------------------------------------
 
-  /** `leaf`'s Pane Settings, centred in it (pane-config.ts). */
+  /** `leaf`'s Pane Settings, slid in at its right under its bar (pane-config.ts). */
   private openPaneSettings(leaf: ViewLeaf): void {
     openPaneConfig(leaf, { restart: (shell, keepHistory) => this.restartPane(leaf, shell, keepHistory) })
       .catch(warnWith('split', 'Could not open the pane settings:'));

@@ -1,6 +1,8 @@
 /**
- * Per-pane settings, opened from the pane's right-click menu: the shell, the
- * folder to start in and a command to run at start. A shell chosen here
+ * Per-pane settings, opened from the pane's gear or its menu: the shell, the
+ * folder to start in and a command to run at start. They slide in from the
+ * pane's right, under its bar, as Settings does from the window's, with its
+ * header (the title, and × to close them). A shell chosen here
  * replaces the running one at once, after a warning that the pane's programs
  * end and its history is cleared (the pane's own shell chosen: restarted, its
  * history kept). Folder and command apply when the pane next starts (a
@@ -107,12 +109,27 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   closePaneConfig();
   const panel = document.createElement('div');
   panel.className = 'pane-config';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'Pane settings');
   open = panel;
 
-  const title = document.createElement('div');
-  title.className = 'pane-config-title';
+  // Its header, as the Settings panel's: the title, and × to close it.
+  const header = document.createElement('div');
+  header.className = 'settings-header pane-config-header';
+  const title = document.createElement('span');
+  title.className = 'settings-title pane-config-title';
   title.textContent = 'Pane settings';
-  panel.appendChild(title);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'settings-close pane-config-close';
+  close.textContent = '×';
+  close.title = 'Close';
+  close.setAttribute('aria-label', 'Close');
+  close.addEventListener('click', () => finish());
+  header.append(title, close);
+  const body = document.createElement('div');
+  body.className = 'pane-config-body';
+  panel.append(header, body);
 
   const row = (label: string, control: HTMLElement) => {
     const el = document.createElement('label');
@@ -120,7 +137,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     const text = document.createElement('span');
     text.textContent = label;
     el.append(text, control);
-    panel.appendChild(el);
+    body.appendChild(el);
   };
 
   // The shell: Termpaper's own list (any shell may be chosen, the pane's own included, to restart it).
@@ -153,13 +170,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   const note = document.createElement('div');
   note.className = 'pane-config-note';
   note.textContent = 'Starting folder and initial command apply the next time this pane starts.';
-  panel.appendChild(note);
-
-  const done = document.createElement('button');
-  done.className = 'pane-config-done';
-  done.textContent = 'Done';
-  done.addEventListener('click', () => finish());
-  panel.appendChild(done);
+  body.appendChild(note);
 
   /** The shell list, then the warning; on yes, the chosen shell replaces the pane's. */
   async function chooseShell(): Promise<void> {
@@ -207,8 +218,36 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   });
   panel.addEventListener('keyup', (e) => e.stopPropagation());
 
+  // Under the pane's bar, along the pane's right side, from which it slides in (`pane-config-open`).
+  const bar = leaf.container.querySelector<HTMLElement>(':scope > .pane-header');
+  panel.style.setProperty('--tp-pane-config-top', `${bar?.offsetHeight ?? 0}px`);
   leaf.container.appendChild(panel);
+  void panel.offsetWidth;
+  panel.classList.add('pane-config-open');
   closeOpen = () => finish();
   document.addEventListener('mousedown', onOutside, true);
   shell.focus();
+}
+
+/** A box as getBoundingClientRect gives it. */
+interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+}
+
+/** The slide-in's width (dialogs.css), or the pane's where it is narrower. */
+const PANEL_PX = 280;
+
+/**
+ * Whether Pane Settings (`panel`'s box) lie as they slide in to in `pane`: along its right side, from the
+ * bottom of its bar (`barBottom`) to the pane's bottom, PANEL_PX wide or the pane's width, within a pixel.
+ * @internal Exported for the scenes and the dev harness.
+ */
+export function slidIn(panel: Box, pane: Box, barBottom: number): boolean {
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  return near(panel.right, pane.right) && near(panel.top, barBottom) && near(panel.bottom, pane.bottom)
+    && near(panel.width, Math.min(PANEL_PX, pane.width));
 }

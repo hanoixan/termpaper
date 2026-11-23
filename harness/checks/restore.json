@@ -607,11 +607,12 @@
     {
       "id": "activity-glyph",
       "title": "The activity glyph, version 3: where the tab's panes changed; the pane bar's change time",
-      "text": "In a new tab, a command clears the alternate screen, waits, then writes one red \"a\" in its bottom left cell and waits; once quiet, the tab's glyph has a dot for each cell with text: the bottom left cell's alone. The harness reads the tab's glyph and the pane bar's change time (on by default, h:mm am/pm). Then the same in yellow, and the change time off.",
+      "text": "In a new tab, a command clears the alternate screen, waits, then writes one red \"a\" in its bottom left cell and waits; once quiet, the tab's glyph has a dot for each cell with text: the bottom left cell's alone. The harness reads the tab's glyph and the pane bar's change time (Show Time Last Modified, off by default, turned on here: h:mm am/pm). Then the same in yellow, and the change time off again.",
       "kind": "auto",
       "run": [
         {"method": "ui.key", "params": {"key": "Escape"}},
         {"method": "ui.waitFor", "params": {"selector": ".launch-overlay", "gone": true}},
+        {"method": "settings.set", "params": {"key": "paneShowsTimeModified", "value": true}},
         {"method": "tab.new", "expect": "\"tabs\":\\d+"},
         {"method": "pane.waitFor", "params": {"pattern": "\\S", "timeoutMs": 20000}},
         {"method": "harness.wait", "params": {"ms": 1500}},
@@ -626,9 +627,8 @@
         {"method": "harness.wait", "params": {"ms": 3000}},
         {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":10304,\"colour\":\"yellow\"\\},\"time\":\\{\"shown\":true,\"text\":\"\\d{1,2}:\\d{2}(am|pm)\"\\}"},
         {"method": "harness.wait", "params": {"ms": 5000}},
-        {"method": "settings.set", "params": {"key": "paneShowsChangeTime", "value": false}},
+        {"method": "settings.set", "params": {"key": "paneShowsTimeModified", "value": false}},
         {"method": "pane.glyph", "expect": "\"time\":\\{\"shown\":false"},
-        {"method": "settings.set", "params": {"key": "paneShowsChangeTime", "value": true}},
         {"method": "pane.run", "params": {"command": "clear"}, "platforms": ["linux", "macos"]},
         {"method": "pane.run", "params": {"command": "cls"}, "platforms": ["windows"]},
         {"method": "harness.wait", "params": {"ms": 1500}},
@@ -637,7 +637,7 @@
         {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":(102[4-9]\\d|103\\d\\d|104[0-8]\\d|1049[0-4]),"},
         {"method": "tab.close"}
       ],
-      "verify": "The tab's glyph ⡀ (U+2840, the bottom left dot alone): red, then yellow, in the title bar's colours. The pane bar shows the time it last changed, as 3:07pm, and nothing with Pane shows change time off; no glyph on the pane bar. After a resize of the window, the glyph is not all 8 dots: the cells are compared as usual.",
+      "verify": "The tab's glyph ⡀ (U+2840, the bottom left dot alone): red, then yellow, in the title bar's colours. The pane bar shows the time it last changed, as 3:07pm, and nothing with Show Time Last Modified off; no glyph on the pane bar. After a resize of the window, the glyph is not all 8 dots: the cells are compared as usual.",
       "shots": { "windows": "main" }
     },
     {

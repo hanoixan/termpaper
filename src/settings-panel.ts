@@ -65,6 +65,9 @@ function frameHintText(chosen: Settings['windowFrame'], runningSystem: boolean):
 /** The line under Screen space where it can be had. */
 const SCREEN_SPACE_HINT = 'The background spans every monitor as one picture; each window shows its own part of it.';
 
+/** The least Pane bar height Settings offers. */
+export const PANE_BAR_MIN_PX = 10;
+
 const percent = (v: number) => `${v}%`;
 const px = (v: number) => `${v}px`;
 const offOrPercent = (v: number) => (v === 0 ? 'Off' : `${v}%`);
@@ -199,9 +202,10 @@ export class SettingsPanel {
     this.addCheckbox(body, 'viewTabOnHover', 'View tab on hover', false);
 
     this.addCheckbox(body, 'equalizePanes', 'Equal pane sizes on split/close', false);
-    this.addSlider(body, 'paneHeaderHeight', 'Pane bar height', 1, 48, 1, px);
+    // From PANE_BAR_MIN_PX, where the bar still has its text (a hand-edited settings.json may go lower).
+    this.addSlider(body, 'paneHeaderHeight', 'Pane bar height', PANE_BAR_MIN_PX, 48, 1, px);
+    this.addCheckbox(body, 'paneShowsTimeModified', 'Show Time Last Modified', false);
     this.addCheckbox(body, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
-    this.addCheckbox(body, 'paneShowsChangeTime', 'Pane shows change time', false);
     this.addSlider(body, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, offOrPercent);
     this.addSlider(body, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, offOrPercent);
     // Dragging the strip's top edge sets it too, up to a pane's rows less 2 (mini-split.ts).
@@ -754,7 +758,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates', 'viewTabOnHover'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'viewTabOnHover'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {

@@ -48,6 +48,7 @@ import { paneCells, paneRecord } from './pane-record';
 import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
+import { slidIn } from '../pane-config';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -417,18 +418,11 @@ function boxOf(el: Element) {
   return { left: round(b.left), top: round(b.top), right: round(b.right), bottom: round(b.bottom), width: round(b.width), height: round(b.height) };
 }
 
-/** Whether `shown` is centred in `pane` (within a pixel), or kept inside the window where it would not fit. */
-function centredIn(shown: ReturnType<typeof boxOf>, pane: ReturnType<typeof boxOf>): boolean {
-  const inside = shown.left >= 0 && shown.top >= 0 && shown.right <= window.innerWidth && shown.bottom <= window.innerHeight;
-  return inside
-    && (Math.abs(shown.left + shown.width / 2 - (pane.left + pane.width / 2)) <= 1 || shown.left <= 4.5 || shown.right >= window.innerWidth - 4.5)
-    && (Math.abs(shown.top + shown.height / 2 - (pane.top + pane.height / 2)) <= 1 || shown.top <= 4.5 || shown.bottom >= window.innerHeight - 4.5);
-}
-
 /**
  * Pane `leaf`'s gear pressed (a click on it, as the page hears one): the gear's box against the pane bar's and
  * the change time's (`inBar`: in the bar, after the time, at its right end), and the Pane Settings it opens
- * (`config`), whether they are centred in the pane, and whether the pane menu showed (it must not).
+ * (`config`), whether they slid in along the pane's right side under its bar (`slidIn`, once they have: 0.2 s),
+ * and whether the pane menu showed (it must not).
  */
 async function paneGear(leaf: ViewLeaf) {
   const gear = leaf.header.gear;
@@ -439,17 +433,19 @@ async function paneGear(leaf: ViewLeaf) {
   gear.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
   gear.click();
   const panel = await until(() => leaf.container.querySelector<HTMLElement>('.pane-config'), 'the pane settings', 3000, 20).catch(() => null);
+  const placed = () => !!panel && slidIn(panel.getBoundingClientRect(), leaf.container.getBoundingClientRect(), leaf.header.el.getBoundingClientRect().bottom);
+  if (panel) await until(() => placed() || null, 'the pane settings to slide in', 2000, 20).catch(() => null);
   const pane = boxOf(leaf.container);
   const config = panel ? boxOf(panel) : null;
   return {
     bar,
-    centred: !!config && centredIn(config, pane),
     config,
     gear: g,
     icon: !!gear.querySelector('svg'),
     inBar: g.top >= bar.top - 0.5 && g.bottom <= bar.bottom + 0.5 && bar.right - g.right <= 4 && (!time || g.left >= time.right),
     menu: !!paneMenu(),
     pane,
+    slidIn: placed(),
   };
 }
 

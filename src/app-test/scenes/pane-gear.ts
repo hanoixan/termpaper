@@ -14,7 +14,7 @@
  *
  * paneGear:
  * - Each pane's bar has the gear at its right end, after the change time.
- * - It opens the pane's settings (Pane Settings) centred in its pane, and no menu.
+ * - It opens the pane's settings (Pane Settings), slid in along its pane's right side under its bar, and no menu.
  * - Every item of the pane menu works from a Shift+right click: Copy, Paste and Select All (through a clipboard of the scene's own, never the
  *   system's), New H Split and New V Split (the shell list; Escape makes nothing, Enter a pane), Remove
  *   Pane, Mute Window Audio, Pane Settings, Save Tab as Template and Save Window as Preset (their name box).
@@ -27,6 +27,7 @@ import { nth } from '../../bounds';
 import { useClipboardForChecks } from '../../clipboard';
 import { getWindowAudio } from '../../audio/window-audio';
 import type { ViewLeaf } from '../../split-view';
+import { slidIn } from '../../pane-config';
 
 /** Each mouse report the reader prints: press or release, its button. */
 const READ = /^mouse (press|release) (\d+) at \d+,\d+(?: \w+)*$/gm;
@@ -220,7 +221,7 @@ export async function paneGear(ctx: Ctx): Promise<SceneResult> {
         c.ok(bar.right - g.right <= 4 && g.left >= time.right, `pane ${i}'s gear (${g.left}-${g.right}) is not between the time (ends ${time.right}) and the bar's end (${bar.right})`);
       }
     });
-    await c.step('the gear opens the pane\'s settings centred in its pane, and no menu', async () => {
+    await c.step('the gear opens the pane\'s settings slid in at its pane\'s right, and no menu', async () => {
       // Its press leaves the keyboard where it was (the settings take it as they open, at the release's click).
       await w.focus(0);
       const had = document.activeElement;
@@ -231,8 +232,10 @@ export async function paneGear(ctx: Ctx): Promise<SceneResult> {
       c.ok(document.activeElement === had, 'the gear\'s press took the keyboard');
       await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', buttons: 0, clickCount: 1, modifiers: 0 });
       const config = await until(() => pane(1).container.querySelector<HTMLElement>('.pane-config'), 'the pane settings from the gear', 3000, 20);
-      c.ok(centred(config.getBoundingClientRect(), pane(1).container.getBoundingClientRect()),
-        `the pane settings ${JSON.stringify(config.getBoundingClientRect())} are not centred in the pane ${JSON.stringify(pane(1).container.getBoundingClientRect())}`);
+      const placed = () => slidIn(config.getBoundingClientRect(), pane(1).container.getBoundingClientRect(), pane(1).header.el.getBoundingClientRect().bottom);
+      // Once it has slid in (0.2 s).
+      await until(() => placed() || null, 'the pane settings to slide in', 2000, 20).catch(() => {});
+      c.ok(placed(), `the pane settings ${JSON.stringify(config.getBoundingClientRect())} are not slid in at the right of the pane ${JSON.stringify(pane(1).container.getBoundingClientRect())}, under its bar`);
       c.ok(!paneMenuShown(), 'the gear showed the pane menu');
       escape(config);
       await until(() => !document.querySelector('.pane-config') || null, 'the pane settings to close', 3000, 20);

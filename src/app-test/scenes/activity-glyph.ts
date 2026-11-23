@@ -17,7 +17,7 @@
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, split, writeFile } from '../app';
-import { getSettings, updateSetting } from '../../settings';
+import { defaultSetting, getSettings, updateSetting } from '../../settings';
 import { nth } from '../../bounds';
 import { chromeGlyphColours } from '../../chrome';
 import { glyphsSettled } from '../../activity-glyph';
@@ -104,20 +104,23 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
     c.ok(seen.size >= 3, `the glyph took ${seen.size} patterns over 2 s of output`);
   });
 
-  await c.step('the pane bar shows when its pane last changed (on by default), and nothing with the setting off', async () => {
+  await c.step('the pane bar shows when its pane last changed with Show Time Last Modified (off by default), and nothing with it off', async () => {
     const time = leaf.header.time;
-    c.ok(getSettings().paneShowsChangeTime === true, 'Pane shows change time is not on by default');
-    const box = [...document.querySelectorAll<HTMLInputElement>('.settings-panel input[type="checkbox"]')]
-      .find((i) => i.parentElement?.textContent?.includes('Pane shows change time'));
-    c.ok(!!box?.checked, 'Settings\' Pane shows change time box is not ticked');
-    c.ok(/^\d{1,2}:\d{2}(am|pm)$/.test(time.textContent ?? ''), `the bar's time reads "${time.textContent}"`);
-    c.ok(!time.hidden && time.getClientRects().length > 0, 'the bar\'s time is not shown');
-    c.ok(!leaf.header.el.querySelector('.pane-header-activity'), 'the bar still has a glyph');
-    updateSetting('paneShowsChangeTime', false);
+    const was = getSettings().paneShowsTimeModified;
+    c.ok(defaultSetting('paneShowsTimeModified') === false, 'Show Time Last Modified is not off by default');
+    const box = () => [...document.querySelectorAll<HTMLInputElement>('.settings-panel input[type="checkbox"]')]
+      .find((i) => i.parentElement?.textContent?.includes('Show Time Last Modified'));
+    c.ok(!!box(), 'Settings has no Show Time Last Modified box');
+    updateSetting('paneShowsTimeModified', true);
     try {
+      c.ok(!!box()?.checked, 'Settings\' Show Time Last Modified box is not ticked with it on');
+      c.ok(/^\d{1,2}:\d{2}(am|pm)$/.test(time.textContent ?? ''), `the bar's time reads "${time.textContent}"`);
+      c.ok(!time.hidden && time.getClientRects().length > 0, 'the bar\'s time is not shown');
+      c.ok(!leaf.header.el.querySelector('.pane-header-activity'), 'the bar still has a glyph');
+      updateSetting('paneShowsTimeModified', false);
       c.ok(time.hidden, 'the bar\'s time is shown with the setting off');
     } finally {
-      updateSetting('paneShowsChangeTime', true);
+      updateSetting('paneShowsTimeModified', was);
     }
   });
 
