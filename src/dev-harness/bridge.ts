@@ -632,7 +632,8 @@ async function paneDrag(leaf: ViewLeaf, params: Params) {
   const x = box.left + (at.col + 0.5) * cw;
   const y = box.top + (at.row + 0.5) * ch;
   const cells = typeof params.cells === 'number' ? params.cells : 5;
-  const base = { bubbles: true, cancelable: true, composed: true, clientY: y, button: 0, shiftKey: params.shift === true, altKey: params.alt === true };
+  // One click's press (`detail` 1): xterm starts a selection only from a click it can count.
+  const base = { bubbles: true, cancelable: true, composed: true, clientY: y, button: 0, detail: 1, shiftKey: params.shift === true, altKey: params.alt === true };
   const sent: string[] = [];
   const listening = t.onData((d) => sent.push(d));
   try {
