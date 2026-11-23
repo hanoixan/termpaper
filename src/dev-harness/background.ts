@@ -3,11 +3,14 @@
  * check (harness/checks/background-page.json): its frame and how it sits (`background.state`), what its
  * page told the window (harness/checks/assets/background_page.html posts its state to its top), the
  * requests the check's server printed in its pane, and points over the panes where the page must be what
- * is drawn (`background.points`, which dev_harness.rs reads in the window's snapshot: background.render).
+ * is drawn (`background.points`, which dev_harness.rs reads in the window's snapshot: background.render),
+ * and for the screen-space check, where the background sits on the desktop (`background.screen`).
  */
 import type { ViewLeaf } from '../split-view';
 import { BACKGROUND_FRAME_ID } from '../background-page';
 import { bufferText, until } from '../harness/wait';
+import { desktopInWindow, heardGeometry, onScreenSpaceFrame, screenGeometry, screenSpaceFollowState, screenSpaceOff, setScreenSpaceFollowing, type ScreenGeometry } from '../screen-space';
+import { BACKGROUND_BOX_ID } from '../background-page';
 
 /** What the check's page says of itself. */
 interface PageReport {
@@ -212,4 +215,194 @@ export async function backgroundPoints(leaves: Leaves, params: Record<string, un
     return el instanceof HTMLCanvasElement ? `${name} canvas` : s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent' ? `${name} ${s.backgroundColor}` : null;
   }).filter(Boolean).slice(0, 6));
   return { painters, width: window.innerWidth, height: window.innerHeight, colour: PAGE_COLOUR, points, clipped, strip, renderers: leaves().map((l) => l.renderer.mode) };
+}
+
+/** The last `background.screen` reading: where the background's picture was, to say how far it moved. */
+let lastScreen: { left: number; top: number; key: string } | null = null;
+
+/**
+ * The background in screen space (screen-space.ts), for the screen-space check: whether it is in screen
+ * space or the window's (`mode`), why not where it cannot be had (`off`), the window's place on the
+ * desktop in its CSS px (`window`), where the picture's top left is from the page's (`picture`: the
+ * image's layer, else the webpage's frame), whether that is where the desktop's box says (`consistent`,
+ * within a pixel, with the frame's clip to the panes), and how far the picture moved since the last
+ * reading (`movedBy`, CSS px). These say the placement was applied as computed; whether it is where the
+ * window really is, and whether two windows meet, dev_harness.rs checks against the system's own reading
+ * of the window's place and against the windows' snapshots (`background.truth`, `background.match`),
+ * from the unrounded `geometry`, `pictureExact`, `view` and `area` here. With `changed`, it first waits (up to `timeoutMs`) for a geometry other
+ * than the last reading's: the window's move heard.
+ */
+export async function backgroundScreen(leaves: Leaves, params: Record<string, unknown>) {
+  const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 5000;
+  // With `refresh`, every terminal drawn again first, for a snapshot: WebKitGTK's (perfbox's) had a
+  // terminal's drawing from before its background changed, opaque, which its screen did not (seen).
+  if (params.refresh === true) {
+    for (const leaf of leaves()) {
+      leaf.terminal.refresh(0, leaf.terminal.rows - 1);
+      const strip = leaf.miniSplit.terminal;
+      strip?.refresh(0, strip.rows - 1);
+    }
+    await twoFrames();
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const keyOf = (g: ScreenGeometry | null) => (g ? JSON.stringify(g) : '');
+  if (params.changed === true && lastScreen) {
+    const before = lastScreen.key;
+    await until(() => (keyOf(screenGeometry()) !== before ? true : null), 'the window\'s new place', ms).catch(() => {});
+  }
+  // The layers and the frame follow the geometry as it is heard; a frame to be sure it has been drawn.
+  await twoFrames();
+  const g = screenGeometry();
+  const f = frame();
+  const root = getComputedStyle(document.documentElement);
+  const size = root.getPropertyValue('--tp-screen-bg-size').trim();
+  const position = root.getPropertyValue('--tp-screen-bg-position').trim();
+  const px = (s: string) => s.split(/\s+/).map((v) => parseFloat(v));
+  const box = g ? desktopInWindow(g) : null;
+  let picture: { left: number; top: number; width: number; height: number } | null = null;
+  let consistent: boolean | null = null;
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  if (f && f.style.display !== 'none') {
+    // As laid out and scaled (its box clips what shows, not its place).
+    const r = f.getBoundingClientRect();
+    picture = { left: r.left, top: r.top, width: r.width, height: r.height };
+    if (box) {
+      // And its box is the panes' area, clipping it.
+      const area = document.getElementById('termpaper-root')?.getBoundingClientRect();
+      const holder = document.getElementById(BACKGROUND_BOX_ID);
+      const b = holder?.getBoundingClientRect();
+      const clips = !!holder && ['clip', 'hidden'].includes(getComputedStyle(holder).overflow) && f.parentElement === holder;
+      const over = !!(area && b) && near(b.left, area.left) && near(b.top, area.top) && near(b.width, area.width) && near(b.height, area.height);
+      consistent = near(picture.left, box.left) && near(picture.top, box.top) && near(picture.width, box.width)
+        && near(picture.height, box.height) && clips && over;
+    }
+  } else if (size && position) {
+    const [w, h] = px(size);
+    const [left, top] = px(position);
+    picture = { left: left!, top: top!, width: w!, height: h! };
+    // It covers the desktop's box, centred on it.
+    if (box) {
+      consistent = picture.width + 1 >= box.width && picture.height + 1 >= box.height
+        && near(picture.left + picture.width / 2, box.left + box.width / 2) && near(picture.top + picture.height / 2, box.top + box.height / 2);
+    }
+  }
+  const round = (v: number) => Math.round(v);
+  const key = keyOf(g);
+  const movedBy = picture && lastScreen ? { dx: round(picture.left - lastScreen.left), dy: round(picture.top - lastScreen.top) } : null;
+  if (picture) lastScreen = { left: picture.left, top: picture.top, key };
+  const layer = document.querySelector<HTMLElement>('.split-view-leaf');
+  const area = document.getElementById('termpaper-root')?.getBoundingClientRect();
+  return {
+    // Unrounded, for the outside checks (dev_harness.rs background.truth and background.match).
+    geometry: g,
+    pictureExact: picture,
+    view: { width: window.innerWidth, height: window.innerHeight },
+    area: area ? { left: area.left, top: area.top, width: area.width, height: area.height } : null,
+    mode: g ? 'screen' : 'window',
+    off: screenSpaceOff(),
+    window: g ? { x: round(g.x / (g.unitsPerCss || 1)), y: round(g.y / (g.unitsPerCss || 1)) } : null,
+    desktop: box && { left: round(box.left), top: round(box.top), width: round(box.width), height: round(box.height) },
+    unitsPerCss: g?.unitsPerCss ?? null,
+    pageUnitsPerCss: g?.pageUnitsPerCss ?? null,
+    picture: picture && { left: round(picture.left), top: round(picture.top), width: round(picture.width), height: round(picture.height) },
+    frame: !!f,
+    layerSize: layer?.style.backgroundSize ?? null,
+    consistent,
+    movedBy,
+  };
+}
+
+
+/** One frame the page drew while traced: when (ms since 1970), and the place its picture followed. */
+interface TracedFrame {
+  t: number;
+  x: number;
+  y: number;
+  unitsPerCss: number;
+  heardAt: number;
+  /** The place last heard's x, against which the place the frame drew led. */
+  heardX: number;
+}
+
+let tracing: { frames: TracedFrame[]; ticks: number[]; raf: number; stop: () => void } | null = null;
+
+const median = (v: number[]) => {
+  if (!v.length) return null;
+  const s = [...v].sort((a, b) => a - b);
+  return Math.round(s[Math.floor(s.length / 2)]! * 10) / 10;
+};
+
+/**
+ * How far the screen space picture trails a moving window (dev_harness.rs `background.drag`): `start`
+ * records each frame the picture is placed in (when, and the place it was placed for), with the shared
+ * place read in each frame or not (`follow`); `stop` reads them against the window's real places (`timeline`:
+ * when it was put where, in the desktop's units, from the Rust side). Each frame shows about a frame
+ * after it is drawn, so it is held against where the window was then: `lagPx`, the picture's distance
+ * behind the window in CSS px (median, of the frames while it moved; negative: ahead), and `latencyMs`,
+ * how long after the window was seen at a place the page drew with it.
+ */
+export function backgroundTrace(params: Record<string, unknown>) {
+  if (params.action === 'start') {
+    if (tracing) {
+      cancelAnimationFrame(tracing.raf);
+      tracing.stop();
+    }
+    setScreenSpaceFollowing(params.follow !== false);
+    const frames: TracedFrame[] = [];
+    const ticks: number[] = [];
+    // Each frame the picture is placed in, as it is placed (screen-space.ts `frame`, after the place is
+    // read in it); and every frame the page draws, for the frame interval.
+    const stop = onScreenSpaceFrame(() => {
+      const g = screenGeometry();
+      const heard = heardGeometry();
+      if (g && heard) {
+        // One clock with the Rust side's timeline: the system's wall clock.
+        frames.push({ t: Date.now(), x: g.x, y: g.y, unitsPerCss: g.unitsPerCss || 1, heardAt: heard.at ?? 0, heardX: heard.x });
+      }
+    });
+    const tick = () => {
+      ticks.push(Date.now());
+      if (tracing) tracing.raf = requestAnimationFrame(tick);
+    };
+    tracing = { frames, ticks, raf: requestAnimationFrame(tick), stop };
+    return { tracing: true, follow: params.follow !== false };
+  }
+  const frames = tracing?.frames ?? [];
+  const ticks = tracing?.ticks ?? [];
+  if (tracing) {
+    cancelAnimationFrame(tracing.raf);
+    tracing.stop();
+  }
+  tracing = null;
+  setScreenSpaceFollowing(true);
+  const timeline = (Array.isArray(params.timeline) ? params.timeline : []) as { t: number; x: number; y: number }[];
+  if (!timeline.length || frames.length < 2) return { frames: frames.length, moving: 0, lagPx: null, latencyMs: null };
+  const intervals = ticks.slice(1).map((t, i) => t - ticks[i]!).filter((d) => d > 0 && d < 100);
+  const frameMs = median(intervals) ?? 16.7;
+  const at = (t: number) => {
+    let place = null as { x: number; y: number } | null;
+    for (const step of timeline) if (step.t <= t) place = step;
+    return place;
+  };
+  const start = timeline[0]!.t;
+  const end = timeline[timeline.length - 1]!.t;
+  const lags: number[] = [];
+  const latencies: number[] = [];
+  const leads: number[] = [];
+  for (const f of frames) {
+    if (f.t < start || f.t > end) continue;
+    // Shown a frame after it is drawn: against where the window is then.
+    const real = at(f.t + frameMs);
+    if (!real) continue;
+    const dx = (real.x - f.x) / f.unitsPerCss;
+    const dy = (real.y - f.y) / f.unitsPerCss;
+    // Along the move's direction (signed: negative is ahead of the window).
+    const dir = Math.sign((timeline[timeline.length - 1]!.x - timeline[0]!.x) || 1);
+    lags.push(dir * dx + 0 * dy);
+    if (f.heardAt) latencies.push(f.t - f.heardAt);
+    leads.push(dir * (f.x - f.heardX) / f.unitsPerCss);
+  }
+  // `readLeadPx`: how far the place the frame drew (the shared place read in it, screen-space.ts
+  // `sharedPlace`) was past the place last heard (median; 0 where nothing is shared, or with `follow` off).
+  return { frames: frames.length, frameMs, moving: lags.length, lagPx: median(lags), latencyMs: median(latencies), readLeadPx: median(leads), readLeadMaxPx: leads.length ? Math.max(...leads) : null, ...screenSpaceFollowState() };
 }

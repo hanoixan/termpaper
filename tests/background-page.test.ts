@@ -5,7 +5,7 @@ import { resolve } from 'path';
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-import { BACKGROUND_FRAME_ID, BACKGROUND_SANDBOX, BackgroundPage, wantedPage } from '../src/background-page';
+import { BACKGROUND_BOX_ID, BACKGROUND_FRAME_ID, BACKGROUND_SANDBOX, BackgroundPage, wantedPage } from '../src/background-page';
 import { applyPaneBackgrounds, getSettings, parseSettings, setBackgroundPageShown, transparentPanes, type Settings } from '../src/settings';
 import { SettingsPanel } from '../src/settings-panel';
 import { log } from '../src/log';
@@ -84,11 +84,22 @@ describe('the background page\'s frame', () => {
     expect(f.tabIndex).toBe(-1);
     expect(f.inert).toBe(true);
     expect(f.style.pointerEvents).toBe('none');
-    expect(f.style.zIndex).toBe('-1');
-    expect(f.style.position).toBe('fixed');
+    // In its box, under the window's content, over the panes' area, which clips it.
+    const box = f.parentElement!;
+    expect(box.id).toBe(BACKGROUND_BOX_ID);
+    expect(box.style.zIndex).toBe('-1');
+    expect(box.style.position).toBe('fixed');
+    // Clipped, and not a scroller where the engine has `clip`; scrolled anyway, put back.
+    expect(['clip', 'hidden']).toContain(box.style.overflow);
+    box.scrollTo = vi.fn();
+    Object.defineProperty(box, 'scrollTop', { value: 40, configurable: true });
+    box.dispatchEvent(new Event('scroll'));
+    expect(box.scrollTo).toHaveBeenCalledWith(0, 0);
+    expect(box.style.pointerEvents).toBe('none');
+    expect(f.style.position).toBe('absolute');
     // Its transparent parts lie on the background colour, never the desktop.
     expect(f.style.backgroundColor).toBe('rgb(30, 30, 46)');
-    expect(document.body.firstElementChild).toBe(f);
+    expect(document.body.firstElementChild).toBe(box);
     // Loaded is not enough for a page Termpaper serves (a "Not found" loads too): its runtime must say so.
     f.dispatchEvent(new Event('load'));
     expect(shown()).toBe(false);

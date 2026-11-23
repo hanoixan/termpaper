@@ -19,17 +19,29 @@
  *   page visible: `setMinimized`). A network page in the wrapper has only the first.
  * - A page that could not be opened, or was left out for safety (background_page.rs `SAFE_MODE`), is said
  *   so in Settings (`report`), which offers to load it again (`apply` with `retry`).
+ * - In a box of its own (`BACKGROUND_BOX_ID`) over the panes' area, which clips it: the frame fills the box,
+ *   or in screen space (screen-space.ts) is laid out at the whole desktop's size, at the desktop's place, and
+ *   the box shows the part over the panes, so each window shows its part of one page. A box's overflow, not
+ *   a clip-path on the frame: WebKitGTK on Wayland drew a clip-pathed frame nowhere on the screen (its
+ *   snapshot had it), and the window's desktop showed through. Its page is laid out
+ *   alike in every window (in the page's CSS px, `pageUnitsPerCss`), and scaled to this window's where its
+ *   monitor's DPI is not the primary one's (Windows). The engine draws only what shows of it, but a page
+ *   that sizes a canvas to its viewport has one the desktop's size in each window: the cost of a portal.
  */
 import { invoke } from './invoke';
 import { log } from './log';
 import { guardFrame } from './frame-focus';
 import { setBackgroundPageShown, shownBackgroundColor, type Settings } from './settings';
+import { onScreenGeometry, pagePlacement, screenGeometry } from './screen-space';
 
 /**
  * The frame's sandbox: scripts alone, with no origin of its own (background_page.rs says why).
  * @internal Exported for its tests.
  */
 export const BACKGROUND_SANDBOX = 'allow-scripts';
+
+/** The id of the box the frame lies in, which clips it to the panes' area. */
+export const BACKGROUND_BOX_ID = 'tp-background-box';
 
 /** The frame's id, by which the dev harness and the app suite find it. */
 export const BACKGROUND_FRAME_ID = 'tp-background-page';
@@ -45,12 +57,24 @@ interface FrameRect {
   height: number;
 }
 
+/** Where the frame is laid out (`FrameRect`, the window's CSS px), and what it is scaled by. */
+interface FramePlace extends FrameRect {
+  scale: number;
+  /** Laid out at a larger unit than asked: the desktop is too large for a page (screen-space.ts). */
+  capped: boolean;
+}
+
 /**
- * Where the page is laid out and shown: over the window's panes (`area`, the panes' root), the whole of it.
- * The one place the page's position and size are decided (screen-space backgrounds will decide it here).
+ * Where the page is laid out: over the window's panes (`area`, the panes' root), the whole of it; in screen
+ * space, the whole desktop's (`pagePlacement`), shown over `area` alone (its box). The one place the page's
+ * position and size are decided.
+ * @internal Exported for its tests.
  */
-function backgroundRect(area: DOMRect): FrameRect {
-  return { left: area.left, top: area.top, width: area.width, height: area.height };
+export function backgroundRect(area: DOMRect): FramePlace {
+  const g = screenGeometry();
+  if (!g) return { left: area.left, top: area.top, width: area.width, height: area.height, scale: 1, capped: false };
+  const p = pagePlacement(g);
+  return { left: p.left, top: p.top, width: p.width, height: p.height, scale: p.scale, capped: p.capped };
 }
 
 /**
@@ -72,6 +96,8 @@ interface Opened {
 
 export class BackgroundPage {
   private frame: HTMLIFrameElement | null = null;
+  /** The box the frame lies in: the panes' area, clipping it. */
+  private box: HTMLDivElement | null = null;
   /** The frame's page, while there is one: what `remake` loads again. */
   private opened: Opened | null = null;
   /** What the frame shows (its page and network access), or is being opened for. */
@@ -83,6 +109,8 @@ export class BackgroundPage {
   private minimized = false;
   /** The colour under the page: the background colour. */
   private backstop = '';
+  /** The desktop has been said to be too large for the page's layout (`pagePlacement`'s cap), once. */
+  private saidCapped = false;
   /** When frames were made again (`remake`), within the last minute. */
   private remakes: number[] = [];
 
@@ -101,6 +129,8 @@ export class BackgroundPage {
     this.resize?.observe(area);
     const win = doc.defaultView;
     win?.addEventListener('resize', () => this.place());
+    // Screen space: at each move of the window, and as it begins or ends.
+    onScreenGeometry(() => this.place());
     doc.addEventListener('visibilitychange', () => this.showWhileVisible());
     // A page Termpaper serves has run: the panes let it through.
     win?.addEventListener('message', (e) => {
@@ -167,19 +197,34 @@ export class BackgroundPage {
     frame.tabIndex = -1;
     frame.inert = true;
     Object.assign(frame.style, {
-      position: 'fixed', border: '0', margin: '0', padding: '0', zIndex: '-1', pointerEvents: 'none',
+      position: 'absolute', border: '0', margin: '0', padding: '0', pointerEvents: 'none',
       // Under the page's transparent parts: the background colour, never the desktop.
       backgroundColor: this.backstop,
     });
+    const box = this.doc.createElement('div');
+    box.id = BACKGROUND_BOX_ID;
+    box.setAttribute('aria-hidden', 'true');
+    Object.assign(box.style, {
+      position: 'fixed', overflow: 'hidden', zIndex: '-1', pointerEvents: 'none', margin: '0', padding: '0',
+    });
+    // Clipped without being a scroller where the engine has `clip` (a page's scrollIntoView or #fragment
+    // could scroll a hidden-overflow box, and move its picture against the desktop); `hidden` stays
+    // where it has not. Scrolled anyway, it is put back.
+    box.style.overflow = 'clip';
+    box.addEventListener('scroll', () => {
+      if (box.scrollLeft !== 0 || box.scrollTop !== 0) box.scrollTo(0, 0);
+    });
+    box.appendChild(frame);
     frame.addEventListener('load', () => {
       // A network page in the wrapper has no runtime to say it ran: its load is all there is.
       if (this.frame === frame && !opened.served) this.shown(frame);
     });
     frame.src = opened.url;
     this.frame = frame;
+    this.box = box;
     this.place();
     this.showWhileVisible();
-    this.doc.body.prepend(frame);
+    this.doc.body.prepend(box);
     guardFrame(frame, this.focusPane);
   }
 
@@ -193,15 +238,29 @@ export class BackgroundPage {
     this.opened = null;
     if (!this.frame) return;
     this.frame.remove();
+    this.box?.remove();
     this.frame = null;
+    this.box = null;
     setBackgroundPageShown(false);
   }
 
-  /** The frame laid where `backgroundRect` says. */
+  /** The box over the panes' area, and the frame in it where `backgroundRect` says. */
   private place(): void {
-    if (!this.frame) return;
-    const r = backgroundRect(this.area.getBoundingClientRect());
-    Object.assign(this.frame.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    if (!this.frame || !this.box) return;
+    const area = this.area.getBoundingClientRect();
+    const r = backgroundRect(area);
+    if (r.capped && !this.saidCapped) {
+      this.saidCapped = true;
+      log.info('background', `The desktop is larger than a page is laid out at: the screen space page is laid out at ${Math.round(r.width)} x ${Math.round(r.height)} CSS px and scaled`);
+    }
+    Object.assign(this.box.style, {
+      left: `${area.left}px`, top: `${area.top}px`, width: `${area.width}px`, height: `${area.height}px`,
+    });
+    Object.assign(this.frame.style, {
+      left: `${r.left - area.left}px`, top: `${r.top - area.top}px`, width: `${r.width}px`, height: `${r.height}px`,
+      transform: r.scale === 1 ? '' : `scale(${r.scale})`,
+      transformOrigin: r.scale === 1 ? '' : '0 0',
+    });
   }
 
   /** The window has been minimised (`on`) or shown again. */

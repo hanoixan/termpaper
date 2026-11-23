@@ -543,7 +543,9 @@ fn frontmost(_app: &tauri::AppHandle) -> Option<Source> {
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
         fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const c_void;
-        fn CGRectMakeWithDictionaryRepresentation(dict: *const c_void, rect: *mut CgRect) -> bool;
+        // A CGRect's four doubles (screen_space.rs declares it so too: one signature).
+        fn CGRectMakeWithDictionaryRepresentation(dict: *const c_void, rect: *mut [f64; 4])
+            -> bool;
         static kCGWindowLayer: *const c_void;
         static kCGWindowBounds: *const c_void;
     }
@@ -578,7 +580,7 @@ fn frontmost(_app: &tauri::AppHandle) -> Option<Source> {
             let bounds = CFDictionaryGetValue(info, kCGWindowBounds);
             let mut r = CgRect::default();
             if !bounds.is_null()
-                && CGRectMakeWithDictionaryRepresentation(bounds, &mut r)
+                && CGRectMakeWithDictionaryRepresentation(bounds, (&mut r as *mut CgRect).cast())
                 && r.width > 0.0
             {
                 found = Some(Source::Logical(Rect {

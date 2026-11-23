@@ -9,6 +9,7 @@ import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
 import { BackgroundPage } from './background-page';
+import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
 import { setPrimarySelection } from './primary-selection';
 import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
 import { SettingsPanel } from './settings-panel';
@@ -95,12 +96,13 @@ async function main() {
   const platformAsked = invoke<{
     windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean; reproSplitWheel?: boolean;
     chrome?: unknown; windowRadius?: number; frame?: unknown; mica?: boolean; kwin?: boolean; lateFrames?: boolean;
+    screenSpaceOff?: string | null;
   }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
     return {
       windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, reproSplitWheel: false, chrome: undefined, windowRadius: 0,
       // The frame the page was opened in (its first paint's), not Termpaper's: the window's is the run's.
-      frame: pageFrame(), mica: false, kwin: false, lateFrames: false,
+      frame: pageFrame(), mica: false, kwin: false, lateFrames: false, screenSpaceOff: null,
     };
   });
   // Load settings before creating tabs
@@ -193,6 +195,7 @@ async function main() {
     focusPaneOf: (el) => tabManager.forEachTerminal((terminal, leaf) => { if (leaf.container.contains(el)) terminal.focus(); }),
     // Settings' Load again for a background page that could not be opened, or was left out for safety.
     backgroundRetry: () => backgroundPage.apply(getSettings(), true),
+    screenSpaceOff: platform.screenSpaceOff ?? null,
   });
   document.body.appendChild(settingsPanel.element);
   settingsPanel.loadValues(getSettings());
@@ -213,6 +216,10 @@ async function main() {
       win.isMinimized().then((on) => backgroundPage.setMinimized(on)).catch(warnWith('window', 'isMinimized failed:'));
     }, MINIMIZED_ASK_MS);
   }).catch(warnWith('window', 'Could not watch the window size:'));
+  // Screen space backgrounds (screen-space.ts): the window follows its place on the desktop while Settings
+  // asks for it, where it can be had.
+  onScreenSpaceFailure((why) => settingsPanel.showScreenSpaceError(why));
+  startScreenSpace(platform.screenSpaceOff ?? null);
   // Windows: a frame's own process ended: the background page is made again (crash.rs).
   getCurrentWebviewWindow().listen('termpaper://frame-gone', () => backgroundPage.remake())
     .catch(warnWith('window', 'Could not hear of frames ending:'));

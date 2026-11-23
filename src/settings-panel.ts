@@ -39,6 +39,8 @@ interface PanelPlatform {
   updates?: Updates;
   /** Loads the background webpage again (one that could not be opened, or was left out for safety). */
   backgroundRetry?: () => void;
+  /** Why Screen space cannot be had here (Wayland without KWin; screen-space.ts), or none: it can. */
+  screenSpaceOff?: string | null;
 }
 
 /** How a slider shows its value, and what its setting is of it (`scale`: the setting times it is the slider's value). */
@@ -60,6 +62,9 @@ function frameHintText(chosen: Settings['windowFrame'], runningSystem: boolean):
   return `${chosen === 'system' ? 'System' : 'Termpaper'} applies at the next start: close every Termpaper window, then open Termpaper again.`;
 }
 
+/** The line under Screen space where it can be had. */
+const SCREEN_SPACE_HINT = 'The background spans every monitor as one picture; each window shows its own part of it.';
+
 const percent = (v: number) => `${v}%`;
 const px = (v: number) => `${v}px`;
 const offOrPercent = (v: number) => (v === 0 ? 'Off' : `${v}%`);
@@ -80,6 +85,8 @@ export class SettingsPanel {
   private bgPageUrl: HTMLInputElement | null = null;
   /** Why the background webpage is not shown, under its address, with Load again; hidden while it is. */
   private bgPageError: HTMLElement | null = null;
+  /** The line under Screen space: what it does, why it is off here, or why it did not work after all. */
+  private screenSpaceHint: HTMLElement | null = null;
   private fontSelect: HTMLSelectElement | null = null;
   private fontPreview: HTMLElement | null = null;
   /** Default shell's list: the shells listed, and the setting's own path when it is not one of them. */
@@ -176,6 +183,7 @@ export class SettingsPanel {
       this.addHint(body, 'Off: only the page itself loads, from its folder or address, and nothing else reaches the network. '
         + 'On: it loads as a page does, but keeps no cookies or storage, and shows no frames from other sites.'),
     ];
+    this.addScreenSpace(body);
     this.bgOpacityRow = this.addSlider(body, 'backgroundImageOpacity', 'Background opacity', 0, 100, 1, percent, 1, 12);
 
     const overrides = this.addSection(body, 'Color override');
@@ -425,6 +433,33 @@ export class SettingsPanel {
 
     parent.appendChild(row);
     return row;
+  }
+
+  /**
+   * Screen space, for either background (screen-space.ts): off, with why, where a window cannot know its
+   * place; then it shows unticked, whatever is saved.
+   */
+  private addScreenSpace(parent: HTMLElement): void {
+    const why = this.platform.screenSpaceOff ?? null;
+    const row = this.addCheckbox(parent, 'backgroundScreenSpace', 'Screen space', false);
+    const input = this.controls.backgroundScreenSpace;
+    if (why && input) {
+      input.disabled = true;
+      row.classList.add('settings-block-disabled');
+      row.title = why;
+    }
+    this.screenSpaceHint = this.addHint(parent, why ?? SCREEN_SPACE_HINT);
+  }
+
+  /**
+   * Why Screen space did not work after all in this window (KWin did not report its place: the background
+   * stays in the window), or null: it does.
+   */
+  showScreenSpaceError(why: string | null): void {
+    const hint = this.screenSpaceHint;
+    if (!hint || this.platform.screenSpaceOff) return;
+    hint.textContent = why ?? SCREEN_SPACE_HINT;
+    hint.classList.toggle('settings-error', why !== null);
   }
 
   /**
@@ -780,6 +815,7 @@ export class SettingsPanel {
     this.displayFilename(settings.backgroundImagePath);
     if (this.bgPageUrl && document.activeElement !== this.bgPageUrl) this.bgPageUrl.value = settings.backgroundPageUrl;
     if (this.controls.backgroundPageNetwork) this.controls.backgroundPageNetwork.checked = settings.backgroundPageNetwork;
+    if (this.controls.backgroundScreenSpace) this.controls.backgroundScreenSpace.checked = settings.backgroundScreenSpace && !this.platform.screenSpaceOff;
     this.updateBgOpacityEnabled(page ? !!settings.backgroundPageUrl.trim() : !!settings.backgroundImagePath);
 
     // Select controls

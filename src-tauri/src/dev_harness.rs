@@ -190,9 +190,11 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 45] = [
+    const PAGE_METHODS: [&str; 47] = [
         "background.state",
         "background.points",
+        "background.screen",
+        "background.trace",
         "ui.state",
         "ui.query",
         "ui.waitFor",
@@ -535,6 +537,14 @@ mod live {
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),
                 "background.render" => background_render(app, params),
+                "background.truth" => background_truth(app, params),
+                "background.drag" => background_drag(app, params),
+                "background.match" => background_match(app, params),
+                "window.maximizeQuietly" => maximize_quietly(app, &params),
+                "window.captionPresses" => caption_presses(app, &params),
+                "window.captionClick" => caption_click(app, &params),
+                "window.showQuietly" => show_quietly(app, &params),
+                "window.captionPaint" => caption_paint(app, &params),
                 "dialog.answer" => dialog_answer(app, &params),
                 // The links the app was asked to open, taken instead of opened (links.rs).
                 "app.links" => Ok(links(&params)),
@@ -1216,6 +1226,706 @@ mod live {
                 );
             }
             std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// The shift, in screen px, that best lays the columns `seen` on `reference` (each within a px), and how
+    /// many it lays; None for fewer than three.
+    fn column_shift(reference: &[i32], seen: &[i32]) -> Option<(i32, usize)> {
+        let mut best: Option<(i32, usize)> = None;
+        for s in -160..=160 {
+            let n = seen
+                .iter()
+                .filter(|c| reference.iter().any(|r| (**c - s - r).abs() <= 1))
+                .count();
+            if best.is_none_or(|(_, m)| n > m) {
+                best = Some((s, n));
+            }
+        }
+        best.filter(|(_, n)| *n >= 3)
+    }
+
+    /// Now, in ms since 1970: the page's clock (`Date.now()`) too.
+    fn now_ms() -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+    }
+
+    /// How far a window's screen space picture trails (or runs ahead of) the window while it is dragged.
+    /// The page traces its frames (src/dev-harness/background.ts `background.trace`; `follow`: the page's
+    /// shared place read in each frame or only the place heard). A drag starts as the platform says one does (Windows: the move
+    /// loop's WM_ENTERSIZEMOVE, sent to the window), the window is moved by `dx` logical px in `steps`
+    /// steps `intervalMs` apart (or with `unsynced` 7 to 13 ms apart, unsynced with the display; never
+    /// activated), with one step of `jump` px instead at step `jumpAt`;
+    /// the drag ends, and with `snap` the window jumps by that many px at once after it (a snap at the
+    /// drop). Each step's place is the system's (`os_inner`), on one clock with the page's.
+    ///
+    /// What reached the screen (Windows): rows across the window's panes are read off the screen before
+    /// the drag, then over and over on a thread of their own all through it (a few ms apart, wherever the
+    /// window then is); in each, the screen-space image's white grid lines, which stay put on the screen
+    /// when the picture keeps up, are laid on those before (`column_shift`): how far the picture moved with
+    /// the window (CSS px, along the move; negative: it ran ahead). `trailPx`: the mean over the drag's
+    /// readings (a picture a frame late shows moved for part of each step: the mean is its time-averaged
+    /// trail), `aheadPx` the furthest ahead of any; `jumpAheadPx` and `snapAheadPx` the furthest ahead from a
+    /// frame (17 ms) to 100 ms after the jump and the snap; `stepJitterPx` the mean change from one reading
+    /// to the next (the stutter) and `jitterPx` the readings' standard deviation.
+    fn background_drag(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
+        let window = window_of(app, &params)?;
+        let steps = params["steps"].as_u64().unwrap_or(30).clamp(2, 200);
+        let interval =
+            Duration::from_millis(params["intervalMs"].as_u64().unwrap_or(16).clamp(4, 200));
+        let dx = params["dx"].as_f64().unwrap_or(8.0);
+        let jump_at = params["jumpAt"].as_u64();
+        let jump = params["jump"].as_f64().unwrap_or(400.0);
+        let snap = params["snap"].as_f64();
+        let label = window.label().to_string();
+        ask_page(
+            app,
+            "background.trace",
+            json!({ "window": label, "action": "start", "follow": params["follow"].as_bool().unwrap_or(true) }),
+        )?;
+        std::thread::sleep(Duration::from_millis(200));
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let start = window
+            .outer_position()
+            .map_err(|e| RpcError::failed(e.to_string()))?
+            .to_logical::<f64>(scale);
+        let size = window
+            .inner_size()
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        let (w, h) = (f64::from(size.width), f64::from(size.height));
+        // The rows read off the screen: across the panes' lower part (no text there), in screen px.
+        let read_screen = move |inner: (f64, f64)| -> Option<Vec<i32>> {
+            let y = (inner.1 + h * 0.7) as i32;
+            crate::screen_space::white_columns(
+                (inner.0 + w * 0.08) as i32,
+                (inner.0 + w * 0.92) as i32,
+                &[y, y + 6, y + 12],
+            )
+        };
+        let reference = read_screen(os_inner(&window)?);
+        let sign = if dx < 0.0 { -1.0 } else { 1.0 };
+        // The readings, on a thread of their own: (when, how far the picture moved with the window).
+        let reading = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let reader = {
+            let (reading, window, reference) = (reading.clone(), window.clone(), reference.clone());
+            std::thread::spawn(move || {
+                let mut seen: Vec<(f64, f64)> = Vec::new();
+                let Some(reference) = reference else {
+                    return seen;
+                };
+                while reading.load(Ordering::SeqCst) {
+                    if let Ok(inner) = os_inner(&window) {
+                        if let Some((s, _)) =
+                            read_screen(inner).and_then(|c| column_shift(&reference, &c))
+                        {
+                            seen.push((now_ms(), f64::from(s) * sign / scale));
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                seen
+            })
+        };
+        crate::screen_space::harness_drag(&window, true);
+        std::thread::sleep(Duration::from_millis(30));
+        let mut timeline = Vec::new();
+        let drag_began = now_ms();
+        let mut jumped_at = None;
+        let began = Instant::now();
+        let mut x = start.x;
+        // `unsynced`: steps 7 to 13 ms apart, from a fixed sequence that no display's rate divides, so a
+        // value fitted on it is not fitted to the display's vsync.
+        let unsynced = params["unsynced"].as_bool().unwrap_or(false);
+        let mut seed: u32 = 0x2545_f491;
+        let mut at = began;
+        for i in 1..=steps {
+            at += if unsynced {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                Duration::from_millis(7 + u64::from((seed >> 16) % 7))
+            } else {
+                interval
+            };
+            if let Some(wait) = at.checked_duration_since(Instant::now()) {
+                std::thread::sleep(wait);
+            }
+            let is_jump = jump_at == Some(i);
+            x += if is_jump { jump * sign } else { dx };
+            window
+                .set_position(tauri::LogicalPosition::new(x, start.y))
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            if is_jump {
+                jumped_at = Some(now_ms());
+            }
+            let inner = os_inner(&window)?;
+            timeline.push(json!({ "t": now_ms(), "x": inner.0, "y": inner.1 }));
+        }
+        std::thread::sleep(interval);
+        let drag_ended = now_ms();
+        crate::screen_space::harness_drag(&window, false);
+        // A snap at the drop: one large move at once, the drag over.
+        let mut snapped_at = None;
+        if let Some(by) = snap {
+            std::thread::sleep(Duration::from_millis(10));
+            x += by * sign;
+            window
+                .set_position(tauri::LogicalPosition::new(x, start.y))
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            snapped_at = Some(now_ms());
+            let inner = os_inner(&window)?;
+            timeline.push(json!({ "t": now_ms(), "x": inner.0, "y": inner.1 }));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        reading.store(false, Ordering::SeqCst);
+        let seen = reader.join().unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(150));
+        let model = ask_page(
+            app,
+            "background.trace",
+            json!({ "window": label, "action": "stop", "timeline": timeline }),
+        )?;
+        let round = |v: f64| (v * 10.0).round() / 10.0;
+        // The drag's steps: from its start to its end, less the 100 ms after a jump.
+        let in_drag: Vec<f64> = seen
+            .iter()
+            .filter(|(t, _)| *t >= drag_began && *t <= drag_ended)
+            .filter(|(t, _)| jumped_at.is_none_or(|j| *t < j || *t > j + 100.0))
+            .map(|(_, s)| *s)
+            .collect();
+        let after = |from: Option<f64>| -> Option<f64> {
+            let from = from?;
+            // From a frame on: before, the screen may still show the window where it was (the system's
+            // place runs ahead of the composed frame), and the rows read there say nothing of the picture.
+            seen.iter()
+                .filter(|(t, _)| *t >= from + 17.0 && *t <= from + 100.0)
+                .map(|(_, s)| *s)
+                .reduce(f64::min)
+                .map(round)
+        };
+        let jitter = (in_drag.len() > 1).then(|| {
+            let mean = in_drag.iter().sum::<f64>() / in_drag.len() as f64;
+            round(
+                (in_drag.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / in_drag.len() as f64)
+                    .sqrt(),
+            )
+        });
+        let step_jitter = (in_drag.len() > 1).then(|| {
+            round(
+                in_drag.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f64>()
+                    / (in_drag.len() - 1) as f64,
+            )
+        });
+        // The readings' 10th percentile: how far ahead, but for the read noise's outliers (a reading as the
+        // screen still shows the window's last place).
+        let ahead10 = {
+            let mut v = in_drag.clone();
+            v.sort_by(|a, b| a.total_cmp(b));
+            v.get(v.len() / 10).copied().map(round)
+        };
+        Ok(json!({
+            "model": model,
+            "screen": reference.as_ref().map(|r| json!({
+                "lines": r.len(),
+                "readings": in_drag.len(),
+                "trailPx": (!in_drag.is_empty()).then(|| round(in_drag.iter().sum::<f64>() / in_drag.len() as f64)),
+                "aheadPx": in_drag.iter().copied().reduce(f64::min).map(round),
+                "ahead10Px": ahead10,
+                // How much the picture's place against the window wobbles from reading to reading: the
+                // standard deviation of the drag's readings, and the mean change between successive ones
+                // (stutter, where the mean trail says nothing).
+                "jitterPx": jitter,
+                "stepJitterPx": step_jitter,
+                "behindPx": in_drag.iter().copied().reduce(f64::max).map(round),
+                "jumpAheadPx": after(jumped_at),
+                "snapAheadPx": after(snapped_at),
+            })),
+        }))
+    }
+
+    /// Where `window`'s page's top left is on the desktop, as the system has it, apart from tao and from
+    /// screen_space.rs: in the desktop's units (screen_space.rs: Windows physical px, macOS points, Linux
+    /// logical px). Windows: the web view's host window's rect; macOS: the web view's bounds converted to
+    /// the screen (from the primary display's top left); X11: the web view's widget against its toplevel
+    /// GDK window's origin; KDE on Wayland: KWin's client area, by a script of its own.
+    fn os_inner(window: &tauri::WebviewWindow) -> Result<(f64, f64), RpcError> {
+        #[cfg(target_os = "linux")]
+        if crate::screen_space::wayland() {
+            return tauri::async_runtime::block_on(crate::kwin::client_place(window))
+                .map(|p| (p.x, p.y))
+                .ok_or_else(|| RpcError::failed("KWin did not say where the window is"));
+        }
+        #[cfg(windows)]
+        {
+            crate::frame::webview_screen_origin(window)
+                .map(|(x, y)| (x as f64, y as f64))
+                .ok_or_else(|| RpcError::failed("no web view window"))
+        }
+        #[cfg(not(windows))]
+        {
+            let (tx, rx) = mpsc::channel::<Option<(f64, f64)>>();
+            window
+                .with_webview(move |webview| {
+                    #[cfg(target_os = "macos")]
+                    let at = unsafe {
+                        use objc2::msg_send;
+                        use objc2::runtime::AnyObject;
+                        use objc2_foundation::NSRect;
+                        let view = webview.inner() as *mut AnyObject;
+                        let win = webview.ns_window() as *mut AnyObject;
+                        let bounds: NSRect = msg_send![view, bounds];
+                        let in_window: NSRect = msg_send![view, convertRect: bounds, toView: std::ptr::null_mut::<AnyObject>()];
+                        let on_screen: NSRect = msg_send![win, convertRectToScreen: in_window];
+                        let screens: *mut AnyObject = msg_send![objc2::class!(NSScreen), screens];
+                        let primary: *mut AnyObject = msg_send![screens, firstObject];
+                        (!primary.is_null()).then(|| {
+                            let p: NSRect = msg_send![primary, frame];
+                            (
+                                on_screen.origin.x,
+                                p.size.height - (on_screen.origin.y + on_screen.size.height),
+                            )
+                        })
+                    };
+                    #[cfg(target_os = "linux")]
+                    let at = {
+                        use gtk::prelude::*;
+                        let view = webview.inner();
+                        let top = view.toplevel();
+                        top.as_ref()
+                            .and_then(|t| view.translate_coordinates(t, 0, 0))
+                            .zip(top.and_then(|t| t.window()))
+                            .map(|((x, y), w)| {
+                                let (_, ox, oy) = w.origin();
+                                ((ox + x) as f64, (oy + y) as f64)
+                            })
+                    };
+                    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+                    let at = {
+                        let _ = webview;
+                        None
+                    };
+                    let _ = tx.send(at);
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            rx.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the engine did not answer"))?
+                .ok_or_else(|| RpcError::failed("the web view's place could not be read"))
+        }
+    }
+
+    /// The client area's size where the place is KWin's (`os_inner` on KDE's Wayland), logical px; None
+    /// elsewhere, where the place is read from the web view itself.
+    fn os_size(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+        #[cfg(target_os = "linux")]
+        if crate::screen_space::wayland() {
+            return tauri::async_runtime::block_on(crate::kwin::client_place(window))
+                .map(|p| (p.width, p.height));
+        }
+        let _ = window;
+        None
+    }
+
+    fn num(v: &Value, key: &str) -> Result<f64, RpcError> {
+        v[key]
+            .as_f64()
+            .ok_or_else(|| RpcError::failed(format!("background.screen gave no {key}")))
+    }
+
+    /// Whether the window's background picture is where the desktop says, against an outside reading
+    /// of the window's place (`os_inner`), not Termpaper's own: the picture's top left on the desktop
+    /// (its place in the page times the window's units per CSS px, plus where the system has the page)
+    /// against where covering the desktop's box puts it (centred on it), within `tolerance` desktop
+    /// units (2 by default). `offBy` says by how much; `termpaperOffBy` how far Termpaper's own reading of
+    /// the window's place is from the system's.
+    fn background_truth(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
+        let window = window_of(app, &params)?;
+        let page = ask_page(app, "background.screen", params.clone())?;
+        let (ox, oy) = os_inner(&window)?;
+        let g = &page["geometry"];
+        if g.is_null() {
+            return Ok(
+                json!({ "mode": page["mode"], "matches": false, "why": "not in screen space" }),
+            );
+        }
+        let pic = &page["pictureExact"];
+        let d = &g["desktop"];
+        let k = num(g, "unitsPerCss")?;
+        let tolerance = params["tolerance"].as_f64().unwrap_or(2.0);
+        let (dx, dy, dw, dh) = (
+            num(d, "x")?,
+            num(d, "y")?,
+            num(d, "width")?,
+            num(d, "height")?,
+        );
+        let (pl, pt, pw, ph) = (
+            num(pic, "left")?,
+            num(pic, "top")?,
+            num(pic, "width")?,
+            num(pic, "height")?,
+        );
+        let want = (dx + (dw - pw * k) / 2.0, dy + (dh - ph * k) / 2.0);
+        let got = (pl * k + ox, pt * k + oy);
+        let off = (got.0 - want.0, got.1 - want.1);
+        let round = |v: f64| (v * 10.0).round() / 10.0;
+        // KDE on Wayland: the place is KWin's clientGeometry, the source the watch follows too, so a
+        // margin between it and the page (a shadow, a decoration) would move both alike. Its size must
+        // then be the page's own (its view times the units per CSS px), which such a margin breaks.
+        let size_off = os_size(&window)
+            .map(|(w, h)| -> Result<(f64, f64), RpcError> {
+                Ok((
+                    w - num(&page["view"], "width")? * k,
+                    h - num(&page["view"], "height")? * k,
+                ))
+            })
+            .transpose()?;
+        let size_ok = size_off.is_none_or(|(w, h)| w.abs() <= tolerance && h.abs() <= tolerance);
+        Ok(json!({
+            "matches": off.0.abs() <= tolerance && off.1.abs() <= tolerance && size_ok,
+            "mode": page["mode"],
+            "offBy": { "dx": round(off.0), "dy": round(off.1) },
+            "sizeOffBy": size_off.map(|(w, h)| json!({ "dw": round(w), "dh": round(h) })),
+            "system": { "x": ox, "y": oy },
+            "termpaperOffBy": { "dx": round(num(g, "x")? - ox), "dy": round(num(g, "y")? - oy) },
+            "unitsPerCss": k,
+        }))
+    }
+
+    /// Whether windows `a` and `b` show one picture where they overlap: points on the desktop over both
+    /// windows' panes (clear of each pane's top, where its bar and prompt are), read from each window's
+    /// own snapshot at the place the system has each window (`os_inner`), along runs a pixel apart. A
+    /// point matches when the other window has its colour within 40 a channel at it or a device pixel
+    /// beside it; `matched` when every point does, and the same runs read 4 px apart do not
+    /// (`discriminates`: the picture has the detail to show a misalignment).
+    fn background_match(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
+        struct Side {
+            os: (f64, f64),
+            k: f64,
+            view: (f64, f64),
+            area: (f64, f64, f64, f64),
+            png: (u32, u32, Vec<u8>),
+        }
+        let side = |label: &str| -> Result<Side, RpcError> {
+            let p = json!({ "window": label });
+            let window = window_of(app, &p)?;
+            // Its terminals drawn again first: a snapshot then has them as the screen does.
+            let page = ask_page(
+                app,
+                "background.screen",
+                json!({ "window": label, "refresh": true }),
+            )?;
+            if page["geometry"].is_null() {
+                return Err(RpcError::failed(format!(
+                    "window {label} is not in screen space"
+                )));
+            }
+            let os = os_inner(&window)?;
+            let k = num(&page["geometry"], "unitsPerCss")?;
+            let view = (num(&page["view"], "width")?, num(&page["view"], "height")?);
+            let a = &page["area"];
+            let area = (
+                num(a, "left")?,
+                num(a, "top")?,
+                num(a, "width")?,
+                num(a, "height")?,
+            );
+            let turn = app
+                .state::<crate::capture::Windows>()
+                .of(window.label())
+                .capture
+                .clone();
+            let png = shoot(window.clone(), turn)?;
+            let png = decode_rgba(&png).ok_or("the snapshot could not be read")?;
+            Ok(Side {
+                os,
+                k,
+                view,
+                area,
+                png,
+            })
+        };
+        let a = side(params["a"].as_str().unwrap_or("main"))?;
+        let b = side(params["b"].as_str().ok_or("no window b")?)?;
+        // Each pane area on the desktop, clear of its top (bar and prompt).
+        const CLEAR_TOP: f64 = 60.0;
+        let on_desktop = |s: &Side| {
+            (
+                s.os.0 + s.area.0 * s.k,
+                s.os.1 + (s.area.1 + CLEAR_TOP) * s.k,
+                s.os.0 + (s.area.0 + s.area.2) * s.k,
+                s.os.1 + (s.area.1 + s.area.3) * s.k,
+            )
+        };
+        let (ra, rb) = (on_desktop(&a), on_desktop(&b));
+        let both = (
+            ra.0.max(rb.0),
+            ra.1.max(rb.1),
+            ra.2.min(rb.2),
+            ra.3.min(rb.3),
+        );
+        if both.2 - both.0 < 8.0 || both.3 - both.1 < 8.0 {
+            return Err(RpcError::failed("the windows' panes do not overlap"));
+        }
+        let pixel = |s: &Side, x: f64, y: f64| -> (i64, i64) {
+            let cx = (x - s.os.0) / s.k;
+            let cy = (y - s.os.1) / s.k;
+            (
+                (cx / s.view.0 * s.png.0 as f64) as i64,
+                (cy / s.view.1 * s.png.1 as f64) as i64,
+            )
+        };
+        let colour = |s: &Side, (px, py): (i64, i64)| -> Option<[u8; 3]> {
+            let (w, h, rgba) = (&s.png.0, &s.png.1, &s.png.2);
+            if px < 0 || py < 0 || px >= *w as i64 || py >= *h as i64 {
+                return None;
+            }
+            let at = (py as usize * *w as usize + px as usize) * 4;
+            Some([rgba[at], rgba[at + 1], rgba[at + 2]])
+        };
+        let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+        // The colour of b nearest a's at desktop point (x, y), b read `shift` device px off (along the
+        // run), within a device pixel each way: (a's, b's, the largest channel difference).
+        let compare = |x: f64, y: f64, shift: (i64, i64)| -> Option<([u8; 3], [u8; 3], i32)> {
+            let ca = colour(&a, pixel(&a, x, y))?;
+            let (bx, by) = pixel(&b, x, y);
+            let mut best: Option<([u8; 3], i32)> = None;
+            for ddx in -1..=1 {
+                for ddy in -1..=1 {
+                    if let Some(cb) = colour(&b, (bx + shift.0 + ddx, by + shift.1 + ddy)) {
+                        let diff = (0..3)
+                            .map(|i| (ca[i] as i32 - cb[i] as i32).abs())
+                            .max()
+                            .unwrap_or(0);
+                        if best.is_none_or(|(_, d)| diff < d) {
+                            best = Some((cb, diff));
+                        }
+                    }
+                }
+            }
+            best.map(|(cb, d)| (ca, cb, d))
+        };
+        // Runs a desktop unit apart across the whole overlap, three across and three down, so each
+        // crosses the picture's lines (the grid's, the diagonals): a window off by 2 px or more shows
+        // there. The same runs read with b shifted 4 px along them must not all match (`discriminates`):
+        // the picture has the detail to tell, else the check proves nothing.
+        let mut runs: Vec<(f64, f64, (i64, i64))> = Vec::new();
+        for f in [0.25, 0.5, 0.75] {
+            let y = both.1 + (both.3 - both.1) * f;
+            let mut x = both.0 + 2.0;
+            while x < both.2 - 2.0 {
+                runs.push((x, y, (4, 0)));
+                x += 1.0;
+            }
+            let x = both.0 + (both.2 - both.0) * f;
+            let mut y = both.1 + 2.0;
+            while y < both.3 - 2.0 {
+                runs.push((x, y, (0, 4)));
+                y += 1.0;
+            }
+        }
+        const CLOSE: i32 = 40;
+        let mut points = 0;
+        let mut worst: Option<Value> = None;
+        let mut worst_diff = -1;
+        let mut shifted_off = 0;
+        for (x, y, shift) in runs {
+            let Some((ca, cb, diff)) = compare(x, y, (0, 0)) else {
+                continue;
+            };
+            points += 1;
+            if diff > worst_diff {
+                worst_diff = diff;
+                worst = Some(
+                    json!({ "x": x.round(), "y": y.round(), "a": hex(ca), "b": hex(cb), "diff": diff }),
+                );
+            }
+            if compare(x, y, shift).is_some_and(|(_, _, d)| d > CLOSE) {
+                shifted_off += 1;
+            }
+        }
+        let matched = points >= 100 && worst_diff <= CLOSE;
+        let discriminates = shifted_off >= 4;
+        Ok(json!({
+            "matched": matched && discriminates,
+            "discriminates": discriminates,
+            "points": points,
+            "shiftedOff": shifted_off,
+            "worst": worst,
+            "overlap": { "left": both.0.round(), "top": both.1.round(), "right": both.2.round(), "bottom": both.3.round() },
+        }))
+    }
+
+    /// Maximizes (`on`, default true) or restores a window as the system lays a maximized one out, never
+    /// activating it (Windows; frame.rs `maximize_quietly`); then every window, as window.list has them.
+    fn maximize_quietly(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let on = params["on"].as_bool().unwrap_or(true);
+        #[cfg(windows)]
+        {
+            let (tx, rx) = mpsc::channel();
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || {
+                    let _ = tx.send(crate::frame::maximize_quietly(&w, on));
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            rx.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the main thread did not answer"))?
+                .map_err(RpcError::failed)?;
+            std::thread::sleep(Duration::from_millis(500));
+            Ok(windows(app))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (window, on);
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
+    /// Whether old-style caption buttons get painted over DWM's (Windows; frame.rs `caption_paint`): run
+    /// off the window's thread, which handles the posted hover and press meanwhile.
+    fn caption_paint(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            let mut seen = crate::frame::caption_paint(&window);
+            // The window's thread runs its loop still (DefWindowProc's tracking of a press would hold
+            // it): a turn on it, within 2 s.
+            let (tx, rx) = mpsc::channel();
+            let free = window.run_on_main_thread(move || {
+                let _ = tx.send(());
+            });
+            seen["responsive"] =
+                json!(free.is_ok() && rx.recv_timeout(Duration::from_secs(2)).is_ok());
+            crate::frame::release_buttons(&window);
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(seen)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
+    /// A click on DWM's caption button `button` (0 minimize, 1 maximize or restore, 2 close) as the system
+    /// delivers one, posted, never activating the window (Windows, the system's frame; frame.rs
+    /// `caption_click`); with `dry` the command it gives is recorded, not carried out. Then, 700 ms on, the
+    /// command given (`issued`: minimize, maximize, restore, close; null for none) and whether the window
+    /// is minimized; a minimized one is shown again as it was, never activated (`maximizedAfter`).
+    fn caption_click(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            let index = params["button"].as_i64().unwrap_or(0).clamp(0, 2) as i32;
+            let dry = params["dry"].as_bool().unwrap_or(false);
+            let (tx, rx) = mpsc::channel();
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || {
+                    let _ = tx.send(crate::frame::caption_click(&w, index, dry));
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            let mut click = rx
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the main thread did not answer"))?;
+            std::thread::sleep(Duration::from_millis(700));
+            let minimized = window.is_minimized().unwrap_or(false);
+            click["issued"] = json!(crate::frame::caption_issued());
+            click["minimized"] = json!(minimized);
+            click["maximized"] = json!(window.is_maximized().unwrap_or(false));
+            if minimized {
+                let w = window.clone();
+                let _ = window.run_on_main_thread(move || crate::frame::show_quietly(&w));
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            click["maximizedAfter"] = json!(window.is_maximized().unwrap_or(false));
+            click["minimizedAfter"] = json!(window.is_minimized().unwrap_or(false));
+            Ok(click)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
+    /// A minimized window shown again as it was, never activated (Windows; frame.rs `show_quietly`); then
+    /// every window, as window.list has them.
+    fn show_quietly(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || crate::frame::show_quietly(&w))
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            std::thread::sleep(Duration::from_millis(700));
+            Ok(windows(app))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
+    /// What a press on each of DWM's caption buttons reaches (Windows, the system's frame): the window
+    /// and its hit test as the system finds them (frame.rs `caption_presses`).
+    fn caption_presses(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            let (tx, rx) = mpsc::channel();
+            let w = window.clone();
+            // And what a press at each of `points` reaches (CSS px in the client area; a negative x is
+            // from its right edge, where Termpaper's own buttons are).
+            let width = window
+                .inner_size()
+                .map(|s| s.width as f64 / window.scale_factor().unwrap_or(1.0))
+                .unwrap_or(0.0);
+            let mut points: Vec<[f64; 2]> = params["points"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| {
+                            let x = p[0].as_f64()?;
+                            Some([if x < 0.0 { width + x } else { x }, p[1].as_f64()?])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            // And the middle of the first element each of `selectors` matches (Termpaper's own buttons).
+            for selector in params["selectors"].as_array().into_iter().flatten() {
+                let found = ask_page(
+                    app,
+                    "ui.query",
+                    json!({ "window": window.label(), "selector": selector, "rects": true }),
+                )?;
+                let r = &found[0]["rect"];
+                let (Some(l), Some(t), Some(w), Some(h)) = (
+                    r["left"].as_f64(),
+                    r["top"].as_f64(),
+                    r["width"].as_f64(),
+                    r["height"].as_f64(),
+                ) else {
+                    return Err(RpcError::failed(format!("nothing matches {selector}")));
+                };
+                points.push([l + w / 2.0, t + h / 2.0]);
+            }
+            window
+                .run_on_main_thread(move || {
+                    let mut presses = crate::frame::caption_presses(&w);
+                    presses["at"] = crate::frame::hits(&w, &points)["at"].clone();
+                    let _ = tx.send(presses);
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            rx.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the main thread did not answer"))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
         }
     }
 

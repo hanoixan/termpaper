@@ -18,7 +18,8 @@
  * Pane Settings it opens (pane.gear), a permission asked of the engine as a page would (ui.askPermission), each
  * kind of colour as drawn against the colour overrides (pane.colours, pane.colourState: colour-probe.ts), the
  * window's background webpage and what its page said (background.state), and points where it must be drawn
- * (background.points), and a link in a pane's text pressed as the user would (pane.link: pane-link.ts).
+ * (background.points), where the background sits on the desktop in screen space (background.screen), and a
+ * link in a pane's text pressed as the user would (pane.link: pane-link.ts).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -41,7 +42,7 @@ import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
-import { backgroundPoints, backgroundState, listenToBackground } from './background';
+import { backgroundPoints, backgroundScreen, backgroundState, backgroundTrace, listenToBackground } from './background';
 import { colourProbe, colourState } from './colour-probe';
 import { paneCells, paneRecord } from './pane-record';
 import { paneLink } from './pane-link';
@@ -159,8 +160,10 @@ const QUERY_LIMIT = 50;
 const TEXT_LIMIT = 200;
 
 /** The page's elements `selector` matches: their tag, id, class, text and whether they show. */
-function query(root: ParentNode, selector: string) {
+function query(root: ParentNode, selector: string, rects = false) {
   return [...root.querySelectorAll<HTMLElement>(selector)].slice(0, QUERY_LIMIT).map((e) => ({
+    // With `rects`, where it is in the page (CSS px), for the Rust side's hit test there.
+    ...(rects ? { rect: (({ left, top, width, height }) => ({ left, top, width, height }))(e.getBoundingClientRect()) } : {}),
     tag: e.tagName.toLowerCase(),
     id: e.id || undefined,
     className: typeof e.className === 'string' && e.className ? e.className : undefined,
@@ -237,9 +240,23 @@ function doubleClick(root: ParentNode, selector: string, text: string | undefine
 }
 
 /** Clicks the first element `selector` matches whose text has `text` (any, without it). */
-function click(root: ParentNode, selector: string, text: string | undefined) {
+function click(root: ParentNode, selector: string, text: string | undefined, atPoint = false, dry = false) {
   const target = [...root.querySelectorAll<HTMLElement>(selector)].find((e) => text === undefined || (e.textContent ?? '').includes(text));
   if (!target) throw new Error(`nothing matches ${selector}${text === undefined ? '' : ` with "${text}"`}`);
+  if (atPoint) {
+    // As a pointer's click lands: on whatever is topmost at the element's middle, so one covered by
+    // another element, or off the view, is not clicked (`hit` false). With `dry`, only where it would land.
+    const r = target.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const doc = target.ownerDocument;
+    const there = doc.elementFromPoint(x, y);
+    const hit = !!there && (there === target || target.contains(there));
+    const inView = x >= 0 && y >= 0 && x < doc.documentElement.clientWidth && y < doc.documentElement.clientHeight;
+    // On what is there (a button's icon is an SVG element, which has no click()), bubbling to the button.
+    if (hit && !dry) there.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: doc.defaultView, clientX: x, clientY: y }));
+    return { clicked: hit && !dry, hit, inView, x: Math.round(x), y: Math.round(y) };
+  }
   target.click();
   return { clicked: (target.textContent ?? '').trim().slice(0, TEXT_LIMIT) };
 }
@@ -1009,7 +1026,7 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'ui.state':
       return state(tabs, label);
     case 'ui.query':
-      return query(root, textOf(params, 'selector'));
+      return query(root, textOf(params, 'selector'), params.rects === true);
     case 'ui.scrollTo': {
       // An element scrolled into the middle of the view (a Settings row below the fold, for a shot).
       const el = root.querySelector<HTMLElement>(textOf(params, 'selector'));
@@ -1018,7 +1035,7 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return query(root, textOf(params, 'selector'));
     }
     case 'ui.click':
-      return click(root, textOf(params, 'selector'), typeof params.text === 'string' ? params.text : undefined);
+      return click(root, textOf(params, 'selector'), typeof params.text === 'string' ? params.text : undefined, params.atPoint === true, params.dry === true);
     case 'ui.waitFor': {
       // An element `selector` matches (with `text`, when given), or none with `gone`.
       const selector = textOf(params, 'selector');
@@ -1150,6 +1167,10 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return backgroundState(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
     case 'background.points':
       return backgroundPoints(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
+    case 'background.trace':
+      return backgroundTrace(params);
+    case 'background.screen':
+      return backgroundScreen(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
     case 'settings.get':
       return out.settings();
     case 'settings.set': {

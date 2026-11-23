@@ -74,6 +74,7 @@ mod pane_idle;
 mod pty;
 mod pty_capture;
 pub(crate) mod recycle;
+mod screen_space;
 pub mod scrollbar;
 mod self_test;
 mod session;
@@ -408,6 +409,9 @@ struct WindowPlatform {
     mica: bool,
     /// KDE on Wayland: KWin places a window and tells its place (`kwin`); the app does neither.
     kwin: bool,
+    /// Why Settings' Screen space cannot be had here (screen_space.rs `unavailable`: Wayland without
+    /// KWin), or none where it can.
+    screen_space_off: Option<&'static str>,
     /// WebKit shows a frame only once the next is drawn (WSLg with the DMA-BUF renderer off,
     /// `backend::late_frames`): the page follows each drawing with one more frame (src/late-frames.ts).
     late_frames: bool,
@@ -571,6 +575,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             mica: false,
             kwin: kwin::here(),
             late_frames: backend::late_frames(),
+            screen_space_off: screen_space::unavailable(),
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -591,6 +596,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             mica: false,
             kwin: false,
             late_frames: false,
+            screen_space_off: screen_space::unavailable(),
         }
     }
 }
@@ -1536,6 +1542,8 @@ fn app_commands() -> (
         read_image_base64,
         background_page::background_page_open,
         background_page::background_page_close,
+        screen_space::screen_geometry,
+        screen_space::screen_space_watch,
         get_launch_args,
         launch_pending,
         finish_self_test,
@@ -1900,6 +1908,15 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| {
+            // A screen space background follows the window's place, size and scale (screen_space.rs).
+            if matches!(
+                event,
+                tauri::WindowEvent::Moved(_)
+                    | tauri::WindowEvent::Resized(_)
+                    | tauri::WindowEvent::ScaleFactorChanged { .. }
+            ) {
+                screen_space::changed(window);
+            }
             // macOS: dark or light mode changed, and the window background's colour with it.
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::ThemeChanged(_) = event {
@@ -1932,6 +1949,7 @@ pub fn run() {
                 crash::forget(window.label());
                 recycle::forget(window.label());
                 background_page::forget(window.label());
+                screen_space::forget(window.label());
                 kwin::forget(window.label());
                 launch_window_gone(window);
                 window
@@ -1954,6 +1972,8 @@ pub fn run() {
         })
         .setup(move |app| {
             recycle::start(app.handle());
+            // KDE on Wayland: KWin scripts an ended Termpaper left loaded, unloaded (kwin.rs).
+            kwin::clean_stale_watches();
             // Opened before GTK (`open_log_early`); else Tauri's own path, now.
             if let Err(early) = &early_log {
                 let log_dir = match self_test::profile() {
@@ -2138,6 +2158,8 @@ pub fn run() {
             applog::info("exit: Termpaper quits (its last window closed, or asked to)");
             channel_post::exiting();
             background_page::end_trial(app_handle);
+            // KDE on Wayland: screen space backgrounds' KWin scripts unloaded before the process ends.
+            kwin::unload_all_watches();
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();
             manager.kill_all();

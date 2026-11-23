@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Background page: screen space</title>
+<!-- The screen-space check's hand steps (harness/checks/screen-space.json): a page laid out to its viewport,
+     which in screen space is the whole desktop. A grid of labelled 200 px cells, two diagonals corner to
+     corner, all against the viewport: two windows side by side show one
+     unbroken picture, and a window dragged moves over a picture that stays where it is on the screen. Its viewport's size is at the
+     centre. Local and offline; nothing moves of itself. -->
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; color: #fff; font: bold 22px sans-serif; }
+  body {
+    background:
+      linear-gradient(90deg, rgba(255,255,255,0.8) 2px, transparent 2px) 0 0 / 200px 200px,
+      linear-gradient(0deg, rgba(255,255,255,0.8) 2px, transparent 2px) 0 0 / 200px 200px,
+      linear-gradient(135deg, #2a1fc8, #7d2a8c 40%, #d8323a 70%, #e0a030);
+  }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .cell { position: absolute; width: 200px; height: 200px; padding: 8px 10px; box-sizing: border-box; }
+  #size { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 40px; background: rgba(0,0,0,0.5); padding: 8px 16px; }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 100 100" preserveAspectRatio="none">
+  <line x1="0" y1="0" x2="100" y2="100" stroke="#ffe600" stroke-width="0.3" vector-effect="non-scaling-stroke" style="stroke-width:6px"/>
+  <line x1="0" y1="100" x2="100" y2="0" stroke="#00e6ff" stroke-width="0.3" vector-effect="non-scaling-stroke" style="stroke-width:6px"/>
+</svg>
+<div id="cells"></div>
+<div id="size"></div>
+<script>
+  const cells = document.getElementById('cells');
+  const size = document.getElementById('size');
+  const lay = () => {
+    const w = innerWidth;
+    const h = innerHeight;
+    size.textContent = `${w} x ${h}`;
+    cells.textContent = '';
+    for (let y = 0; y * 200 < h; y++) {
+      for (let x = 0; x * 200 < w; x++) {
+        const c = document.createElement('div');
+        c.className = 'cell';
+        c.style.left = `${x * 200}px`;
+        c.style.top = `${y * 200}px`;
+        c.textContent = `${String.fromCharCode(65 + (y % 26))}${x + 1}`;
+        cells.appendChild(c);
+      }
+    }
+  };
+  lay();
+  addEventListener('resize', lay);
+</script>
+</body>
+</html>
