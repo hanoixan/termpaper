@@ -29,6 +29,7 @@ import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
 import type { PaneHeader } from './pane-header';
 import { closePaneConfigIn, openPaneConfig } from './pane-config';
+import { applyCursor } from './cursor-style';
 import { isPaneMenuKey, wirePaneRightClick } from './pane-right-click';
 import { frameNow } from './frame';
 import { MiniSplit, miniSplitPageKey } from './mini-split';
@@ -456,6 +457,8 @@ export class SplitViewTree {
       terminalColorTransform(),
     );
     segmentManager.init(terminal);
+    // Settings' Focused Cursor and Unfocused Cursor (cursor-style.ts).
+    applyCursor(terminal, getSettings());
     const scrollBar = new PaneScrollBar(terminal, scrollBarLook(getSettings()));
     const serializer = new SerializeAddon();
     terminal.loadAddon(serializer);

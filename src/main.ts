@@ -15,6 +15,7 @@ import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFont
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
 import { applyPaneHeaderSettings } from './pane-header';
+import { applyCursor } from './cursor-style';
 import {
   WindowSession, deletePreset, deleteTemplate, listPresets, listTemplates, openPresetWindow, openTemplateTab,
   openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, setKwinPlaces, templateExists,
@@ -265,6 +266,8 @@ async function main() {
       const { size } = paneFontSize(settings.fontSize, leaf.fontOffset);
       if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
       applyPaneHeaderSettings(leaf.header, settings);
+      applyCursor(terminal, settings);
+      if (leaf.miniSplit.terminal) applyCursor(leaf.miniSplit.terminal, settings);
       leaf.miniSplit.update();
       leaf.fit();
       leaf.protocol.resized();

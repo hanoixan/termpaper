@@ -5,6 +5,7 @@ import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
 import { describeError, log, warnWith } from './log';
 import { applyChrome, parseHex } from './chrome';
 import { imagePad, onScreenGeometry, paddedPlacement, screenGeometry, setScreenSpaceWanted } from './screen-space';
+import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, type UnfocusedCursor } from './cursor-style';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -68,6 +69,9 @@ export interface Settings {
   focusMinHeight: number;
   /** Rows in the live strip shown while a pane is scrolled back; 0 is off. */
   miniSplitRows: number;
+  /** The cursor in the pane with the keyboard, and in the others (cursor-style.ts). */
+  focusedCursor: FocusedCursor;
+  unfocusedCursor: UnfocusedCursor;
   /** Settings' Show Time Last Modified: the pane bar shows when its pane last changed (pane-header.ts). Off by default. */
   paneShowsTimeModified: boolean;
   /** Show content from programs without asking (RFC 6.7). Off by default: each pane's consent bar asks first (RFC 11). */
@@ -137,6 +141,8 @@ const DEFAULTS: Readonly<Settings> = {
   focusMinWidth: 0,
   focusMinHeight: 0,
   miniSplitRows: 6,
+  focusedCursor: 'blinkingBar',
+  unfocusedCursor: 'bar',
   paneShowsTimeModified: false,
   alwaysAllowContent: false,
   windowFrame: 'system',
@@ -180,6 +186,8 @@ export function parseSettings(raw: string): Settings {
   if (!('showLaunchWindow' in parsed) && (parsed as Record<string, unknown>).restoreSession === false) merged.showLaunchWindow = false;
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   if (merged.backgroundType !== 'webpage') merged.backgroundType = 'image';
+  merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
+  merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
   if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.

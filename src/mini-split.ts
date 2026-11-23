@@ -445,6 +445,11 @@ export class MiniSplit {
       allowTransparency: true,
       // As the pane's (terminal.ts): a right click selects nothing.
       rightClickSelectsWord: false,
+      // The pane's cursor (Settings' Focused Cursor and Unfocused Cursor): the strip has the keyboard.
+      cursorStyle: this.main.options.cursorStyle,
+      cursorBlink: this.main.options.cursorBlink,
+      cursorBlinkInterval: this.main.options.cursorBlinkInterval,
+      cursorInactiveStyle: this.main.options.cursorInactiveStyle,
       cols: this.main.cols,
       rows: this.main.rows,
       scrollback: 0,

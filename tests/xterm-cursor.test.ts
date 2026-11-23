@@ -3,9 +3,12 @@
  * cursor (27).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type ITerminalOptions } from '@xterm/xterm';
 import { CursorBlinkStateManager } from 'browser/renderer/shared/CursorBlinkStateManager';
 import { FAINT_CURSOR_OPACITY } from 'browser/renderer/shared/Constants';
+
+/** The faint bar: the vendored xterm's (patch 27), not in the npm typings the type check reads. */
+const FAINT_BAR = 'faintBar' as ITerminalOptions['cursorInactiveStyle'];
 
 /** The browser service the blink needs: focused, its window this one. */
 const browser = (focused = true) => ({ isFocused: focused, window }) as unknown as ConstructorParameters<typeof CursorBlinkStateManager>[1];
@@ -68,13 +71,13 @@ describe('patch 26, the blink interval', () => {
 
 describe('patch 27, the faint bar cursor', () => {
   it('is an inactive style', () => {
-    expect(new Terminal({ cursorInactiveStyle: 'faintBar' }).options.cursorInactiveStyle).toBe('faintBar');
+    expect(new Terminal({ cursorInactiveStyle: FAINT_BAR }).options.cursorInactiveStyle).toBe('faintBar');
     expect(FAINT_CURSOR_OPACITY).toBeGreaterThan(0);
     expect(FAINT_CURSOR_OPACITY).toBeLessThan(0.5);
   });
 
   it('is drawn by the DOM renderer as the bar, in the cursor\'s colour at a low opacity', async () => {
-    const { term } = opened({ cursorInactiveStyle: 'faintBar', theme: { cursor: '#ffffff' } });
+    const { term } = opened({ cursorInactiveStyle: FAINT_BAR, theme: { cursor: '#ffffff' } });
     await new Promise<void>((done) => term.write('ab', done));
     // The row as the DOM renderer makes it (jsdom lays out nothing, so it draws none itself), not focused.
     type Renderer = { _rowFactory: { createRow(...args: unknown[]): HTMLElement[] }; _widthCache: unknown };

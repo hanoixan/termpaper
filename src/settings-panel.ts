@@ -9,6 +9,7 @@ import { log, warnWith } from './log';
 import { listShells, shellsByName } from './shell-picker';
 import type { Updates } from './updates';
 import { labelMatches, searchTerms } from './settings-search';
+import { FOCUSED_CURSORS, UNFOCUSED_CURSORS } from './cursor-style';
 
 /** The settings whose value is of type `T`. */
 type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
@@ -227,6 +228,12 @@ export class SettingsPanel {
     this.addSlider(body, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, offOrPercent);
     // Dragging the strip's top edge sets it too, up to a pane's rows less 2 (mini-split.ts).
     this.addSlider(body, 'miniSplitRows', 'Mini split rows', 0, 60, 1, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
+
+    this.addSeparator(body);
+
+    // The cursor (cursor-style.ts): in the pane with the keyboard, and in the others.
+    this.addSelect(body, 'focusedCursor', 'Focused Cursor', [...FOCUSED_CURSORS]);
+    this.addSelect(body, 'unfocusedCursor', 'Unfocused Cursor', [...UNFOCUSED_CURSORS]);
 
     this.addSeparator(body);
 
@@ -943,7 +950,7 @@ export class SettingsPanel {
     this.updateBgOpacityEnabled(page ? !!settings.backgroundPageUrl.trim() : !!settings.backgroundImagePath);
 
     // Select controls
-    for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType'] as const) {
+    for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType', 'focusedCursor', 'unfocusedCursor'] as const) {
       const select = this.selects[key];
       if (select) select.value = settings[key];
     }
