@@ -14,13 +14,15 @@
 //!   - a file: link to another machine (a host other than localhost, a UNC path in any spelling, a mapped
 //!     network drive, a network mount on Linux and macOS: link_handlers.rs `mount_of`, asked before the
 //!     target is touched), which would be reached with the user's credentials;
-//!   - a file: link whose handler runs code or connects somewhere (link_handlers.rs `runs_code`: the system
-//!     is asked what would open it), or, where no handler is found, whose type is a program's
-//!     (`PROGRAM_EXTENSIONS`); an app bundle; on macOS and Linux an executable file (not on file systems whose
-//!     execute bits say nothing: FAT, exFAT, NTFS); or a target that is not there or does not answer in time
-//!     (`JUDGE_WAIT`, judged off the window's thread);
+//!   - a file: link whose type is a program's (`PROGRAM_EXTENSIONS`), or whose handler runs code or connects
+//!     somewhere (link_handlers.rs `runs_code`: the system is asked what would open it): either rule refuses;
+//!     one no program is set to open; an app bundle; on macOS and Linux an executable file (not on file
+//!     systems whose execute bits say nothing: FAT, exFAT, NTFS); a link in its path to another machine (each
+//!     judged before it is followed, `follow_links`); or a target that is not there or does not answer in time
+//!     (`JUDGE_WAIT`, judged off the window's thread, one stuck judgement at a time);
 //! - any other scheme, and a file: link to a document or a folder, after Termpaper's own question, which
-//!   shows the real path the link resolves to (symbolic links followed) and the program that opens it.
+//!   shows the real path the link resolves to (symbolic links followed) and the program that opens it; that
+//!   program is then launched itself (GIO's desktop entry, NSWorkspace's application), nothing choosing again.
 //!
 //! `link_check` judges for the question; `open_link` judges again before it opens, and refuses when what it
 //! would open is not what the question showed, so a link not asked about is not opened. Only the app's own windows may call
@@ -58,6 +60,9 @@ pub struct Judged {
     pub handler: Option<String>,
     /// What the system's handler is given.
     hand_on: String,
+    /// The application a file: link opens with, as judged (macOS's bundle, Linux's desktop entry): it is
+    /// launched itself, with the path, so nothing chooses again. None for the system's own choice.
+    open_with: Option<String>,
 }
 
 /// The most of a link judged (the system's handlers take less: ShellExecute's limit is about 2 KiB for some).
@@ -74,8 +79,8 @@ pub fn refused_scheme(scheme: &str) -> bool {
 /// up) before it is refused: a dead share or mount must not hold the question, nor the window.
 pub const JUDGE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Files that run when opened, by extension (lower case, without the dot), on any platform, for when the
-/// system finds no handler: Windows' programs, scripts, installers, shortcuts, connections and disk images
+/// Files that run when opened, by extension (lower case, without the dot), on any platform, refused whatever
+/// their handler: Windows' programs, scripts, installers, shortcuts, connections and disk images
 /// (with PATHEXT's too, `program_type`); macOS's apps, installers and Terminal and Automator files; Linux's
 /// desktop entries, AppImages and shell scripts; and the interpreters' scripts.
 pub const PROGRAM_EXTENSIONS: &[&str] = &[
@@ -153,6 +158,8 @@ pub const PROGRAM_EXTENSIONS: &[&str] = &[
     "webloc",
     "inetloc",
     "fileloc",
+    "afploc",
+    "ftploc",
     "prefpane",
     "osax",
     "kext",
@@ -308,8 +315,104 @@ struct FileTarget {
     handler: Option<Handler>,
 }
 
+/// The most links (symbolic links, junctions) followed in one path, as the system's own limit is about.
+const MAX_LINKS: usize = 40;
+
+/// A link's target as read (`read_link`), judged as a path before anything follows it: Windows' NT and verbatim
+/// prefixes taken off a local target (`\??\C:\...`, `\\?\C:\...`), and refused when it names another machine
+/// (`UNC\...`, `\\server\...`, `\\?\UNC\...`, the network redirector's device) or lies on a network mount.
+fn judge_link_target(target: &Path) -> Result<PathBuf, &'static str> {
+    const REMOTE: &str = "it is on another machine";
+    let text = target.to_string_lossy();
+    let lower = text.replace('/', "\\").to_ascii_lowercase();
+    if lower.contains("globalroot")
+        || lower.contains("\\device\\mup")
+        || lower.contains("\\device\\lanman")
+    {
+        return Err(REMOTE);
+    }
+    let stripped = text
+        .strip_prefix(r"\??\")
+        .or_else(|| text.strip_prefix(r"\\?\"))
+        .unwrap_or(&text);
+    let lower = stripped.to_ascii_lowercase();
+    if lower.starts_with(r"unc\") || remote_path(stripped) {
+        return Err(REMOTE);
+    }
+    let path = PathBuf::from(stripped);
+    if path.is_absolute() && mount_of(&path) == Mount::Remote {
+        return Err(REMOTE);
+    }
+    Ok(path)
+}
+
+/// `path` with every link in it followed by hand, one component at a time (`symlink_metadata`, which does not
+/// follow, then `read_link`), each target judged before it is followed (`judge_link_target`): so a local
+/// link or junction to another machine is refused without anything opening it, where `canonicalize` would
+/// have connected first.
+fn follow_links(path: &Path) -> Result<PathBuf, &'static str> {
+    use std::path::Component;
+    let mut links = 0;
+    let mut pending: Vec<std::ffi::OsString> = Vec::new();
+    let mut resolved = PathBuf::new();
+    let push_all = |p: &Path, pending: &mut Vec<std::ffi::OsString>| {
+        let mut parts: Vec<std::ffi::OsString> = p
+            .components()
+            .map(|c| c.as_os_str().to_os_string())
+            .collect();
+        parts.reverse();
+        pending.extend(parts);
+    };
+    push_all(path, &mut pending);
+    while let Some(part) = pending.pop() {
+        let component = Path::new(&part).components().next();
+        match component {
+            Some(Component::Prefix(_)) | Some(Component::RootDir) => {
+                resolved.push(&part);
+                continue;
+            }
+            Some(Component::CurDir) | None => continue,
+            Some(Component::ParentDir) => {
+                resolved.pop();
+                continue;
+            }
+            Some(Component::Normal(_)) => {}
+        }
+        let next = resolved.join(&part);
+        let Ok(meta) = std::fs::symlink_metadata(&next) else {
+            return Err("it is not there");
+        };
+        if !meta.file_type().is_symlink() {
+            resolved = next;
+            continue;
+        }
+        links += 1;
+        if links > MAX_LINKS {
+            return Err("it is not there");
+        }
+        let target = std::fs::read_link(&next).map_err(|_| "it is not there")?;
+        let target = judge_link_target(&target)?;
+        // The rest of the path, after the target's own parts.
+        if target.is_absolute() {
+            resolved = PathBuf::new();
+        }
+        let mut rest: Vec<std::ffi::OsString> = Vec::new();
+        push_all(&target, &mut rest);
+        pending.extend(rest);
+    }
+    Ok(resolved)
+}
+
+/// The judging threads that did not finish in time (stuck on a dead share or mount): while one is, the next
+/// file: link is refused at once rather than start another.
+static STUCK_JUDGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// A file: link judged: what it opens, or why it is refused. Nothing on another machine is touched: the
-/// path's place is asked first (`mount_of`), and again once resolved.
+/// path's place is asked first (`mount_of`), each link in it is judged before it is followed
+/// (`follow_links`), and the resolved path is asked again. Refused when either rule says code runs or
+/// something is reached: its type is a program's (`program_type`), or its handler runs code
+/// (`runs_code`; Explorer may open a .zip or .cab, as the folder it is); and when no program is set to open
+/// it (the system would ask, or choose by rules of its own).
 fn judge_file(text: &str, url: &tauri::Url) -> Result<FileTarget, &'static str> {
     const REMOTE: &str = "it is on another machine";
     // As written: four slashes or more (in any spelling) before the path are a UNC path, whatever the
@@ -330,9 +433,12 @@ fn judge_file(text: &str, url: &tauri::Url) -> Result<FileTarget, &'static str> 
     if mount_of(&path) == Mount::Remote {
         return Err(REMOTE);
     }
-    let real = std::fs::canonicalize(&path).map_err(|_| "it is not there")?;
-    // A mapped or network drive resolves to its share, a link may lead onto a network mount: another
-    // machine too.
+    let followed = follow_links(&path)?;
+    if mount_of(&followed) == Mount::Remote {
+        return Err(REMOTE);
+    }
+    let real = std::fs::canonicalize(&followed).map_err(|_| "it is not there")?;
+    // A mapped or network drive resolves to its share: another machine too.
     if remote_path(&shown_path(&real))
         || real
             .to_string_lossy()
@@ -347,16 +453,21 @@ fn judge_file(text: &str, url: &tauri::Url) -> Result<FileTarget, &'static str> 
     }
     let meta = std::fs::metadata(&real).map_err(|_| "it is not there")?;
     let folder = meta.is_dir();
-    if in_bundle(&real) || executable(&meta, mount) {
+    if in_bundle(&real) || executable(&meta, mount) || (!folder && program_type(&real)) {
         return Err("it is a program or a script");
     }
-    let handler = link_handlers::handler_for(&real, folder);
+    let handler = link_handlers::handler_for(&real, folder)?;
+    let archive = real
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "zip" | "cab"));
     match &handler {
+        Some(h) if h.program == "explorer" && archive => {}
         Some(h) if link_handlers::runs_code(h) => {
             return Err("it opens with a program that runs code or reaches another machine")
         }
-        None if !folder && program_type(&real) => return Err("it is a program or a script"),
-        _ => {}
+        Some(_) => {}
+        None => return Err("no program is set to open it"),
     }
     Ok(FileTarget {
         real,
@@ -366,18 +477,49 @@ fn judge_file(text: &str, url: &tauri::Url) -> Result<FileTarget, &'static str> 
 }
 
 /// `judge_file` off the caller's thread, refused if it takes longer than `JUDGE_WAIT` (a dead share or
-/// mount; its thread is left to finish on its own).
+/// mount; its thread is left to finish on its own, and while it is stuck the next link is refused at once).
 fn judge_file_bounded(text: &str, url: &tauri::Url) -> Result<FileTarget, &'static str> {
-    let (tx, rx) = std::sync::mpsc::channel();
     let (text, url) = (text.to_string(), url.clone());
+    bounded(&STUCK_JUDGES, JUDGE_WAIT, move || judge_file(&text, &url))
+}
+
+/// `work` on a thread of its own, given `wait` to finish: past it, refused, and counted in `stuck` until it
+/// does finish; while any is, new work is refused at once (one stuck thread, not one per click).
+fn bounded<T: Send + 'static>(
+    stuck: &'static std::sync::atomic::AtomicUsize,
+    wait: std::time::Duration,
+    work: impl FnOnce() -> Result<T, &'static str> + Send + 'static,
+) -> Result<T, &'static str> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    const LATE: &str = "its place did not answer in time";
+    if stuck.load(Ordering::SeqCst) > 0 {
+        return Err(LATE);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let late = Arc::new(AtomicBool::new(false));
+    let late_here = late.clone();
     std::thread::Builder::new()
         .name("judge-link".into())
         .spawn(move || {
-            let _ = tx.send(judge_file(&text, &url));
+            let done = work();
+            // Counted stuck by the caller once it gave up: no longer, now it is done.
+            if late_here.swap(true, Ordering::SeqCst) {
+                stuck.fetch_sub(1, Ordering::SeqCst);
+            }
+            let _ = tx.send(done);
         })
         .map_err(|_| "it could not be judged")?;
-    rx.recv_timeout(JUDGE_WAIT)
-        .unwrap_or(Err("its place did not answer in time"))
+    match rx.recv_timeout(wait) {
+        Ok(done) => done,
+        Err(_) => {
+            // Stuck, unless it finished just now.
+            if !late.swap(true, Ordering::SeqCst) {
+                stuck.fetch_add(1, Ordering::SeqCst);
+            }
+            Err(LATE)
+        }
+    }
 }
 
 /// A mailto: link without the parameters some mail programs take as files to attach.
@@ -412,6 +554,7 @@ pub fn judge(raw: &str) -> Judged {
         shown: String::new(),
         folder: false,
         handler: None,
+        open_with: None,
         hand_on: String::new(),
     };
     if raw.len() > MAX_URL_BYTES {
@@ -430,6 +573,7 @@ pub fn judge(raw: &str) -> Judged {
             scheme,
             folder: false,
             handler: None,
+            open_with: None,
         },
         "mailto" => {
             let url = without_attachments(&url);
@@ -440,6 +584,7 @@ pub fn judge(raw: &str) -> Judged {
                 scheme,
                 folder: false,
                 handler: None,
+                open_with: None,
             }
         }
         s if s.len() == 1 => refused(&scheme, "it is a drive's path, not a link"),
@@ -455,15 +600,10 @@ pub fn judge(raw: &str) -> Judged {
             }) => Judged {
                 verdict: Verdict::Ask,
                 shown: shown_path(&real),
+                open_with: handler.as_ref().and_then(|h| h.app.clone()),
                 handler: handler.map(|h| h.shown),
-                // Windows is given the path; elsewhere the path's own file: URL.
-                hand_on: if cfg!(windows) {
-                    shown_path(&real)
-                } else {
-                    tauri::Url::from_file_path(&real)
-                        .map(|u| u.to_string())
-                        .unwrap_or_default()
-                },
+                // The path: Windows' ShellExecute is given it, and elsewhere the judged application.
+                hand_on: shown_path(&real),
                 scheme,
                 folder,
             },
@@ -476,6 +616,7 @@ pub fn judge(raw: &str) -> Judged {
             scheme,
             folder: false,
             handler: None,
+            open_with: None,
         },
     }
 }
@@ -602,12 +743,18 @@ pub async fn open_link(
     }
     let scheme = judged.scheme;
     let given = judged.hand_on;
+    let with = judged.open_with;
     let label = window.label().to_string();
     // Off the main thread: a handler may take its time to start (and ShellExecute wants COM of its own).
     std::thread::Builder::new()
         .name("open-link".into())
         .spawn(move || {
-            if let Err(e) = system_open(&given) {
+            let opened = match with {
+                #[cfg(not(windows))]
+                Some(app) => link_handlers::open_with(Path::new(&given), &app),
+                _ => system_open(&given),
+            };
+            if let Err(e) = opened {
                 crate::applog::warn(&format!(
                     "window {label}: the system did not open a {scheme}: link: {e}"
                 ));
@@ -994,9 +1141,25 @@ mod tests {
     fn on_windows_a_file_whose_handler_runs_code_is_refused() {
         let s = Scratch::new("handlers");
         // Windows' own associations: the file is its own program, cmd, the script host, Registry Editor.
-        for name in ["x.bat", "x.cmd", "x.vbs", "x.reg"] {
-            assert!(refused(&Scratch::url(&s.file(name))), "{name}");
+        // The handler rule alone (their types are refused before it too).
+        for name in ["x.bat", "x.cmd", "x.vbs", "x.reg", "x.exe"] {
+            let path = std::fs::canonicalize(s.file(name)).unwrap();
+            let handler = link_handlers::handler_for(&path, false).unwrap();
+            assert!(
+                handler.as_ref().is_some_and(link_handlers::runs_code),
+                "{name}: {handler:?}"
+            );
+            assert!(refused(&Scratch::url(&path)), "{name}");
         }
+        // A document's handler does not.
+        let doc = std::fs::canonicalize(s.file("notes.txt")).unwrap();
+        let handler = link_handlers::handler_for(&doc, false).unwrap();
+        assert!(
+            handler
+                .as_ref()
+                .is_some_and(|h| !link_handlers::runs_code(h)),
+            "{handler:?}"
+        );
     }
 
     #[cfg(unix)]
@@ -1018,9 +1181,18 @@ mod tests {
         let s = Scratch::new("docs");
         let doc = s.file("notes.txt");
         let judged = judge(&Scratch::url(&doc));
+        let real = std::fs::canonicalize(&doc).unwrap();
+        // A machine with no program for text (WSL's) refuses it: nothing would open it but another's choice.
+        if link_handlers::handler_for(&real, false) == Ok(None) {
+            assert_eq!(
+                judged.verdict,
+                Verdict::Refuse("no program is set to open it")
+            );
+            eprintln!("SKIPPED the rest: no program here opens a .txt");
+            return;
+        }
         assert_eq!(judged.verdict, Verdict::Ask);
         assert!(!judged.folder);
-        let real = std::fs::canonicalize(&doc).unwrap();
         assert_eq!(judged.shown, shown_path(&real));
         assert!(!judged.shown.starts_with(r"\\?\"));
         assert!(admit(&judged, false, None).is_err());
@@ -1033,6 +1205,125 @@ mod tests {
         // localhost is this machine.
         let local = Scratch::url(&doc).replacen("file:///", "file://localhost/", 1);
         assert_eq!(judge(&local).verdict, Verdict::Ask, "{local}");
+    }
+
+    #[test]
+    fn a_program_s_type_is_refused_whatever_its_handler() {
+        // The type rule and the handler rule both refuse: a .js, .sh or .xll that some editor or Office opens
+        // is still refused (L1), and so are .webloc and .inetloc, whose handler opens the address inside.
+        let s = Scratch::new("types");
+        for name in [
+            "x.js",
+            "x.sh",
+            "x.xll",
+            "x.xbap",
+            "x.webloc",
+            "x.inetloc",
+            "x.fileloc",
+            "x.afploc",
+            "x.ftploc",
+        ] {
+            assert_eq!(
+                judge(&Scratch::url(&s.file(name))).verdict,
+                Verdict::Refuse("it is a program or a script"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_stuck_judgement_refuses_the_next_at_once_until_it_ends() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+        static STUCK: AtomicUsize = AtomicUsize::new(0);
+        let (release, wait_for_release) = std::sync::mpsc::channel::<()>();
+        let stuck = bounded(&STUCK, Duration::from_millis(50), move || {
+            let _ = wait_for_release.recv();
+            Ok(1)
+        });
+        assert_eq!(stuck, Err("its place did not answer in time"));
+        let t = Instant::now();
+        let next = bounded(&STUCK, Duration::from_secs(5), || Ok(2));
+        assert_eq!(next, Err("its place did not answer in time"));
+        assert!(t.elapsed() < Duration::from_secs(1), "the next waited");
+        release.send(()).unwrap();
+        let t = Instant::now();
+        while STUCK.load(std::sync::atomic::Ordering::SeqCst) > 0
+            && t.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(bounded(&STUCK, Duration::from_secs(5), || Ok(3)), Ok(3));
+    }
+
+    #[test]
+    fn a_link_to_another_machine_is_refused_before_anything_follows_it() {
+        // Judged as read, before it is followed: no part of the path past the link is opened (no SMB).
+        for target in [
+            r"\\127.0.0.1\x",
+            r"\??\UNC\127.0.0.1\x",
+            r"\\?\UNC\127.0.0.1\x",
+            r"\\?\GLOBALROOT\Device\Mup\127.0.0.1\x",
+            "//127.0.0.1/x",
+        ] {
+            assert_eq!(
+                judge_link_target(Path::new(target)),
+                Err("it is on another machine"),
+                "{target}"
+            );
+        }
+        // A local junction's target (NT and verbatim spellings) is followed.
+        assert_eq!(
+            judge_link_target(Path::new(r"\??\C:\Users\me")),
+            Ok(PathBuf::from(r"C:\Users\me"))
+        );
+        assert_eq!(
+            judge_link_target(Path::new(r"\\?\C:\Users\me")),
+            Ok(PathBuf::from(r"C:\Users\me"))
+        );
+        assert_eq!(
+            judge_link_target(Path::new("../docs")),
+            Ok(PathBuf::from("../docs"))
+        );
+    }
+
+    #[test]
+    fn a_symbolic_link_to_another_machine_is_refused_without_following_it() {
+        let s = Scratch::new("remote-link");
+        let link = s.0.join("share");
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_dir(r"\\127.0.0.1\x", &link);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink("//127.0.0.1/x", &link);
+        if let Err(e) = made {
+            eprintln!("SKIPPED: no symbolic link could be made here ({e})");
+            return;
+        }
+        let doc = link.join("report.pdf");
+        assert_eq!(follow_links(&doc), Err("it is on another machine"));
+        assert!(refused(&Scratch::url(&doc)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_local_junction_is_followed() {
+        let s = Scratch::new("junction");
+        let target = s.0.join("real");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("notes.txt"), "x").unwrap();
+        let link = s.0.join("link");
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let followed = follow_links(&link.join("notes.txt")).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(followed).unwrap(),
+            std::fs::canonicalize(target.join("notes.txt")).unwrap()
+        );
     }
 
     #[test]

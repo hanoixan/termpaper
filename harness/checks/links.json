@@ -284,7 +284,6 @@
       "title": "A file: link to a document asks first, in Termpaper's own question, showing its real path",
       "text": "Ctrl+click on an OSC 8 file: link to a document shows Termpaper's question (the real path the link resolves to, its scheme, Open and Cancel), not the engine's; nothing is opened yet, and no window opened.",
       "kind": "auto",
-      "required": "the owner's rule: a file: link to a document asks first in Termpaper's own confirmation, showing the real path",
       "run": [
         {
           "method": "pane.link",
@@ -306,7 +305,13 @@
       "verify": "Termpaper's Open Link question over the window, with the real path of the probe's notes.txt, 'Scheme: file:', Open and Cancel; no engine dialog.",
       "shots": {
         "windows": "main"
-      }
+      },
+      "platforms": [
+        "windows",
+        "macos",
+        "linux",
+        "-wsl"
+      ]
     },
     {
       "id": "file-cancel",
@@ -373,6 +378,12 @@
           },
           "expect": "\"opened\":\\[\"file:///[^\"]*termpaper-links-{{run}}-[^\"]*/notes\\.txt\"\\]"
         }
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux",
+        "-wsl"
       ]
     },
     {
@@ -412,6 +423,49 @@
           "method": "app.links",
           "params": {},
           "expect": "\"opened\":\\[\\]"
+        }
+      ],
+      "platforms": [
+        "windows",
+        "macos",
+        "linux",
+        "-wsl"
+      ]
+    },
+    {
+      "id": "no-program",
+      "title": "Where no program is set to open a document, its link is refused (WSL)",
+      "text": "WSL has no default programs: a file: link to a document or a folder is refused (no program is set to open it), rather than left to another opener's own choice. Nothing is opened and no question shows.",
+      "kind": "auto",
+      "platforms": [
+        "wsl"
+      ],
+      "run": [
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "FILE-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "FOLDER-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "app.links",
+          "params": {},
+          "expect": "\"opened\":\\[\\]"
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "a file: link was refused: no program is set to open it[\\s\\S]*a file: link was refused: no program is set to open it"
         }
       ]
     },
@@ -528,6 +582,20 @@
           "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
+          "method": "pane.link",
+          "params": {
+            "text": "WEBLOC-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "pane.link",
+          "params": {
+            "text": "SHELL-LINK"
+          },
+          "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
           "method": "harness.wait",
           "params": {
             "ms": 500
@@ -564,7 +632,7 @@
           "params": {
             "from": 0
           },
-          "expect": "a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*"
+          "expect": "a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*a file: link was refused: (it is a program or a script|it opens with a program that runs code or reaches another machine)[\\s\\S]*"
         },
         {
           "method": "log.read",
@@ -621,17 +689,6 @@
             "from": 0
           },
           "expect": "A steam: link was refused"
-        },
-        {
-          "method": "log.read",
-          "params": {
-            "from": 0
-          },
-          "expect": "a file: link was refused: it opens with a program that runs code or reaches another machine",
-          "platforms": [
-            "windows",
-            "macos"
-          ]
         }
       ]
     },

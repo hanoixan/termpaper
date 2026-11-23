@@ -8,8 +8,8 @@
 //!
 //! The owner's rule: a handler that runs code or connects somewhere (`runs_code`: an interpreter, a shell or a
 //! terminal, a script host, an installer, Remote Desktop and other remote-access clients, a disk image
-//! mounter, a Java launcher) refuses the link; the extension list (links.rs `PROGRAM_EXTENSIONS`) decides only
-//! when no handler is found.
+//! mounter, a Java launcher) refuses the link, as a program's type does (links.rs `PROGRAM_EXTENSIONS`):
+//! either rule refuses. The handler found is the one the link then opens with (`open_with`).
 
 use std::path::Path;
 
@@ -19,6 +19,9 @@ use std::path::Path;
 pub struct Handler {
     pub shown: String,
     pub program: String,
+    /// The application itself, which the link is then opened with (links.rs): Linux's desktop entry id, macOS's
+    /// application bundle; None on Windows, where ShellExecute uses the same association.
+    pub app: Option<String>,
 }
 
 /// Handlers that run code or connect somewhere, by program name (lower case, `.exe` and `.app` taken off): an
@@ -139,10 +142,24 @@ pub const CODE_RUNNERS: &[&str] = &[
     "teamviewer",
     "anydesk",
     "rustdesk",
-    // Disk image mounters (Explorer mounts .iso and .vhd, and opens .zip and saved searches)
+    // Disk image mounters (Explorer mounts .iso and .vhd, and runs saved searches; links.rs lets it open a
+    // .zip or .cab, as the folder it is)
     "diskimagemounter",
     "gnome-disk-image-mounter",
     "explorer",
+    // Windows programs that run what they are given (web-links review, round 3)
+    "presentationhost",
+    "git-bash",
+    "mintty",
+    "cmstp",
+    "msbuild",
+    "installutil",
+    "regasm",
+    "regsvcs",
+    "pcalua",
+    "forfiles",
+    "scriptrunner",
+    "infdefaultinstall",
 ];
 
 /// Whether `handler` runs code or connects somewhere (`CODE_RUNNERS`).
@@ -282,22 +299,168 @@ pub fn mount_of(path: &Path) -> Mount {
     }
 }
 
-/// The program the system would open `path` with (a folder's too), when one is found.
-pub fn handler_for(path: &Path, folder: bool) -> Option<Handler> {
+/// The program a desktop entry's command runs, judged by `runs_code` (lower case): its first program, but for
+/// the wrappers that start another (`env` and its settings, `flatpak run <app-id>`, `sh -c "exec X"`), X; and
+/// for an interpreter given a script of its own (`python3 /usr/bin/meld`), the script. An interpreter given the
+/// file itself (a field code), or code (`-c`), stays the interpreter.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Linux's; tested everywhere
+pub fn program_of_command(line: &str) -> String {
+    let words = shell_words(line);
+    program_of_words(&words, 0)
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn program_of_words(words: &[String], depth: usize) -> String {
+    let name = |w: &str| {
+        Path::new(w)
+            .file_name()
+            .map(|f| f.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    let mut i = 0;
+    // env and its settings, exec.
+    while let Some(w) = words.get(i) {
+        if name(w) == "exec" || (w.contains('=') && !w.starts_with('-')) {
+            i += 1;
+        } else if name(w) == "env" {
+            i += 1;
+            // env's options (those that take a value, with it) and settings.
+            while let Some(a) = words.get(i) {
+                if matches!(a.as_str(), "-u" | "--unset" | "-C" | "--chdir") {
+                    i += 2;
+                } else if a.starts_with('-') || a.contains('=') {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+        } else {
+            break;
+        }
+    }
+    let Some(first) = words.get(i) else {
+        return String::new();
+    };
+    let program = name(first);
+    let rest = &words[i + 1..];
+    // flatpak run [options] <app-id>: the app, by its id's last part (org.gnome.Evince: evince) and whole.
+    if program == "flatpak" && rest.first().is_some_and(|w| w == "run") {
+        if let Some(id) = rest[1..].iter().find(|w| !w.starts_with('-')) {
+            let id = id.to_ascii_lowercase();
+            let last = id.rsplit('.').next().unwrap_or(&id).to_string();
+            let judged = Handler {
+                shown: String::new(),
+                program: last.clone(),
+                app: None,
+            };
+            let whole = Handler {
+                shown: String::new(),
+                program: id.clone(),
+                app: None,
+            };
+            return if runs_code(&judged) || runs_code(&whole) {
+                last
+            } else {
+                format!("flatpak:{id}")
+            };
+        }
+        return program;
+    }
+    // sh -c "exec X ...": X.
+    if matches!(program.as_str(), "sh" | "bash" | "dash" | "zsh")
+        && rest.first().is_some_and(|w| w == "-c")
+        && depth < 4
+    {
+        if let Some(script) = rest.get(1) {
+            let inner = program_of_words(&shell_words(script), depth + 1);
+            return if inner.is_empty() { program } else { inner };
+        }
+        return program;
+    }
+    // An interpreter given a script of its own (an absolute path, not a field code or code): the script.
+    let interpreter = Handler {
+        shown: String::new(),
+        program: program.clone(),
+        app: None,
+    };
+    if runs_code(&interpreter) {
+        if let Some(arg) = rest.first() {
+            if arg.starts_with('/') && !arg.contains('%') {
+                return name(arg);
+            }
+        }
+    }
+    program
+}
+
+/// A command line's words, as a shell would split them (quotes and backslashes; enough for desktop entries).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn shell_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut quote: Option<char> = None;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') => {
+                if let Some(n) = chars.next() {
+                    word.push(n);
+                }
+            }
+            (Some(_), c) => word.push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                in_word = true;
+            }
+            (None, '\\') => {
+                if let Some(n) = chars.next() {
+                    word.push(n);
+                    in_word = true;
+                }
+            }
+            (None, c) if c.is_whitespace() => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            (None, c) => {
+                word.push(c);
+                in_word = true;
+            }
+        }
+    }
+    if in_word {
+        words.push(word);
+    }
+    words
+}
+
+/// The program the system would open `path` with (a folder's too): None when none is set, or why it cannot
+/// be told (Linux: a type guessed from the name with no certainty, which another opener could sniff otherwise).
+pub fn handler_for(path: &Path, folder: bool) -> Result<Option<Handler>, &'static str> {
     #[cfg(windows)]
     {
         if folder {
-            return Some(Handler {
+            return Ok(Some(Handler {
                 shown: "File Explorer".into(),
                 program: "explorer (folder)".into(),
-            });
+                app: None,
+            }));
         }
-        let ext = path.extension()?.to_string_lossy().into_owned();
-        win::associated(&format!(".{ext}"), path)
+        let Some(ext) = path.extension() else {
+            return Ok(None);
+        };
+        Ok(win::associated(
+            &format!(".{}", ext.to_string_lossy()),
+            path,
+        ))
     }
     #[cfg(target_os = "macos")]
     {
-        mac::application_for(path, folder)
+        Ok(mac::application_for(path, folder))
     }
     #[cfg(target_os = "linux")]
     {
@@ -306,27 +469,23 @@ pub fn handler_for(path: &Path, folder: bool) -> Option<Handler> {
             gio::glib::GString::from("inode/directory")
         } else {
             // By the name alone: nothing is read from the file.
-            gio::content_type_guess(Some(path), &[]).0
+            let (kind, uncertain) = gio::content_type_guess(Some(path), &[]);
+            if uncertain {
+                return Err("its type cannot be told from its name");
+            }
+            kind
         };
-        let app = gio::AppInfo::default_for_type(&kind, false)?;
-        // The command's program: its first word (a desktop entry's Exec may start with env or a wrapper).
+        let Some(app) = gio::AppInfo::default_for_type(&kind, false) else {
+            return Ok(None);
+        };
         let program = app
             .commandline()
-            .and_then(|c| {
-                let line = c.to_string_lossy().into_owned();
-                line.split_whitespace()
-                    .find(|w| !w.contains('=') && *w != "env")
-                    .map(|w| {
-                        Path::new(w)
-                            .file_name()
-                            .map(|f| f.to_string_lossy().into_owned())
-                            .unwrap_or_default()
-                    })
-            })
+            .map(|c| program_of_command(&c.to_string_lossy()))
+            .filter(|p| !p.is_empty())
             .unwrap_or_else(|| {
                 app.executable()
                     .file_name()
-                    .map(|f| f.to_string_lossy().into_owned())
+                    .map(|f| f.to_string_lossy().to_ascii_lowercase())
                     .unwrap_or_default()
             });
         let program = if folder {
@@ -334,10 +493,11 @@ pub fn handler_for(path: &Path, folder: bool) -> Option<Handler> {
         } else {
             program
         };
-        Some(Handler {
+        Ok(Some(Handler {
             shown: app.display_name().to_string(),
             program,
-        })
+            app: app.id().map(|id| id.to_string()),
+        }))
     }
 }
 
@@ -388,7 +548,11 @@ mod win {
                 .unwrap_or(exe.clone())
         };
         let shown = query(ASSOCSTR_FRIENDLYAPPNAME, ext).unwrap_or_else(|| program.clone());
-        Some(Handler { shown, program })
+        Some(Handler {
+            shown,
+            program,
+            app: None,
+        })
     }
 }
 
@@ -414,6 +578,7 @@ mod mac {
             return Some(Handler {
                 shown: name,
                 program: "installer".into(),
+                app: None,
             });
         }
         let program = if folder {
@@ -424,7 +589,51 @@ mod mac {
         Some(Handler {
             shown: name,
             program,
+            app: Some(app_path),
         })
+    }
+
+    /// Opens `file` with the application at `app` (the one judged): NSWorkspace, not `open`, which would
+    /// choose again.
+    pub fn open_with(file: &Path, app: &str) -> Result<(), String> {
+        use objc2_app_kit::NSWorkspaceOpenConfiguration;
+        use objc2_foundation::NSArray;
+        let file = NSURL::fileURLWithPath(&NSString::from_str(&file.to_string_lossy()));
+        let app = NSURL::fileURLWithPath(&NSString::from_str(app));
+        let urls = NSArray::from_retained_slice(&[file]);
+        NSWorkspace::sharedWorkspace()
+            .openURLs_withApplicationAtURL_configuration_completionHandler(
+                &urls,
+                &app,
+                &NSWorkspaceOpenConfiguration::configuration(),
+                None,
+            );
+        Ok(())
+    }
+}
+
+/// Opens `file` with the application judged for it (`Handler::app`): macOS's NSWorkspace with that bundle, or
+/// Linux's GIO with that desktop entry, its environment as it was before an AppImage's start set it. Never
+/// a second choice by `open` or `xdg-open`.
+#[cfg(not(windows))]
+pub fn open_with(file: &Path, app: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::open_with(file, app)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gio::prelude::{AppInfoExt, AppLaunchContextExt};
+        let info = gio::DesktopAppInfo::new(app).ok_or("its program is gone")?;
+        let context = gio::AppLaunchContext::new();
+        for (name, value) in crate::appimage::changes() {
+            match value {
+                Some(value) => context.setenv(name, value),
+                None => context.unsetenv(name),
+            }
+        }
+        info.launch(&[gio::File::for_path(file)], Some(&context))
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -432,10 +641,41 @@ mod mac {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_command_s_program_is_the_one_its_wrappers_start() {
+        for (line, program) in [
+            ("evince %U", "evince"),
+            ("/usr/bin/okular %U", "okular"),
+            ("env GTK_THEME=x evince %U", "evince"),
+            ("env -u FOO evince %U", "evince"),
+            (
+                "flatpak run --branch=stable --arch=x86_64 org.gnome.Evince @@u %U @@",
+                "flatpak:org.gnome.evince",
+            ),
+            (
+                "/usr/bin/flatpak run org.gnome.TextEditor %U",
+                "flatpak:org.gnome.texteditor",
+            ),
+            ("flatpak run org.python.Python3 %f", "python3"),
+            ("sh -c \"exec evince %U\"", "evince"),
+            ("bash -c 'exec python3 %f'", "python3"),
+            ("python3 /usr/bin/meld %F", "meld"),
+            ("python3 %f", "python3"),
+            ("python3 -c 'import x' %f", "python3"),
+            ("sh %f", "sh"),
+            ("", ""),
+        ] {
+            assert_eq!(program_of_command(line), program, "{line}");
+        }
+        assert!(!runs_code(&h("flatpak:org.gnome.evince")));
+        assert!(runs_code(&h("python3")));
+    }
+
     fn h(program: &str) -> Handler {
         Handler {
             shown: program.into(),
             program: program.into(),
+            app: None,
         }
     }
 

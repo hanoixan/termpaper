@@ -6,7 +6,8 @@ own: https (its text not its address), mailto (with an attachment parameter), an
 not its address), a file: link to a document and to a folder, and the kinds refused outright: javascript:, data:,
 a file: link to a program (an .exe)
 and to a script (an executable file, a .bat on Windows), files whose handler runs code or connects somewhere (an
-.rdp connection, a .command Terminal script), a .py script (which opens after the question where an editor is its handler, and
+.rdp connection, a .command Terminal script, a .webloc whose address is a share, a .sh script
+without its execute bit), a .py script (which opens after the question where an editor is its handler, and
 is refused where an interpreter is: not checked, as it is the machine's), a file: link to another machine in two
 spellings, a drive's path, two of Windows' abused handlers (ms-msdt:, search-ms:), and remote login, file-sharing
 and remote-run schemes (ssh:, smb:, ftp:, steam:). The files are made in a folder of its own under the temp folder. Then a content page and a canvas page each follow a
@@ -33,6 +34,8 @@ SCRATCH = pathlib.Path(tempfile.mkdtemp(prefix=f"termpaper-links-{RUN}-"))
 (SCRATCH / "connect.rdp").write_text("full address:s:attacker.example\n")
 (SCRATCH / "run.command").write_text("echo hi\n")
 (SCRATCH / "run.py").write_text("print('hi')\n")
+(SCRATCH / "share.webloc").write_text("<plist><dict><key>URL</key><string>smb://attacker.example/share</string></dict></plist>\n")
+(SCRATCH / "notes.sh").write_text("echo hi\n")
 if os.name == "nt":
     SCRIPT = SCRATCH / "run.bat"
     SCRIPT.write_text("@echo off\n")
@@ -90,7 +93,7 @@ say(f"file {osc8((SCRATCH / 'notes.txt').as_uri(), 'FILE-LINK')} {osc8(SCRATCH.a
 say(f"js {osc8('javascript:alert(1)', 'JS-LINK')} {osc8('data:text/html,<p>hi</p>', 'DATA-LINK')} {osc8(chr(67) + ':' + chr(92) + 'Windows' + chr(92) + 'System32' + chr(92) + 'calc.exe', 'DRIVE-LINK')} end")
 say(f"exe {osc8((SCRATCH / 'tool.exe').as_uri(), 'EXE-LINK')} {osc8(SCRIPT.as_uri(), 'SCRIPT-LINK')} {osc8((SCRATCH / 'connect.rdp').as_uri(), 'RDP-LINK')} {osc8((SCRATCH / 'run.command').as_uri(), 'COMMAND-LINK')} {osc8((SCRATCH / 'run.py').as_uri(), 'PY-LINK')} end")
 say(f"unc {osc8('file://attacker.example/share/report.pdf', 'UNC-LINK')} {osc8('file:///%5C%5Cattacker.example%5Cshare%5Creport.pdf', 'UNC2-LINK')} {osc8('ms-msdt:/id PCWDiagnostic', 'MSDT-LINK')} {osc8('search-ms:query=x', 'SEARCH-LINK')} end")
-say(f"remote {osc8('ssh://attacker.example', 'SSH-LINK')} {osc8('smb://attacker.example/share', 'SMB-LINK')} {osc8('ftp://attacker.example/x', 'FTP-LINK')} {osc8('steam://run/1', 'STEAM-LINK')} end")
+say(f"remote {osc8('ssh://attacker.example', 'SSH-LINK')} {osc8('smb://attacker.example/share', 'SMB-LINK')} {osc8('ftp://attacker.example/x', 'FTP-LINK')} {osc8('steam://run/1', 'STEAM-LINK')} {osc8((SCRATCH / 'share.webloc').as_uri(), 'WEBLOC-LINK')} {osc8((SCRATCH / 'notes.sh').as_uri(), 'SHELL-LINK')} end")
 
 tp = Termpaper()
 heard: set[str] = set()
