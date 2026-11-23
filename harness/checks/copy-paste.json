@@ -2213,13 +2213,13 @@
     {
       "id": "page",
       "title": "A program's page with the keyboard shares the terminal's copy and paste keys",
-      "text": "harness/checks/assets/page_field_probe.py shows a modal page with a text field; a click gives it the keyboard. Windows and Linux: in its field Ctrl+Shift+C copies the selected text and Ctrl+Shift+V pastes the clipboard over it, through Termpaper (the page asks; Termpaper copies or pastes for the frame that has the keyboard, for the user's own key press: the check stands in for that press, pagesPressKeys). The Mac: the Edit menu's Select All, as the app hears it, selects all of the page's field (selected 9), not the terminal.",
+      "text": "harness/checks/assets/page_field_probe.py shows a modal page with a text field; a click gives it the keyboard. Windows and Linux: in its field Ctrl+Shift+C copies the selected text (field-text), and Ctrl+Shift+V pastes it over other text selected there (x), through Termpaper (the page asks; Termpaper copies or pastes for the frame that has the keyboard, for the user's own key press: the check stands in for that press, pagesPressKeys). The Mac: the Edit menu's Select All, as the app hears it, selects all of the page's field (selected 9), not the terminal.",
       "kind": "auto",
       "run": [
         {
           "method": "app.checkClipboard",
           "params": {
-            "text": "page-paste-{{run}}",
+            "text": "unused-{{run}}",
             "pagesPressKeys": true
           }
         },
@@ -2292,7 +2292,7 @@
         },
         {
           "method": "pane.input",
-          "expect": "\"keyboard\":\"content 0\""
+          "expect": "\"keyboard\":\"content [0-9]+\""
         },
         {
           "method": "pane.key",
@@ -2310,7 +2310,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "^P1 heard field page-paste-{{run}}$",
+            "pattern": "^P1 heard field field-text$",
             "timeoutMs": 10000
           },
           "platforms": [

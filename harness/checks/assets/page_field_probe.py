@@ -3,8 +3,8 @@ keyboard shares the terminal's copy and paste keys (src/protocol/page-runtime.ts
 
 It shows one modal page with a text field. A click gives the page the keyboard (modal focus). Then a plain f typed
 in the pane's terminal tells the page to try the keys in its field, as the user would press them there: it fills
-the field with `field-text`, selects it, and presses Ctrl+Shift+C, then Ctrl+Shift+V (the check's clipboard
-pastes over the selection). The check stands in for the user's own presses (app.checkClipboard pagesPressKeys).
+the field with `field-text`, selects it, and presses Ctrl+Shift+C; then puts `x` in it, selected, and presses
+Ctrl+Shift+V, which pastes what was copied over it (`heard field field-text`). The check stands in for the user's own presses (app.checkClipboard pagesPressKeys).
 A plain s selects nothing first and waits for the Mac's Edit menu's Select All (app.editSelectAll). The page says
 what came of it: `heard field <value>`, `heard selected <n>` (the field's selected length).
 
@@ -31,8 +31,13 @@ PAGE = """<input id="f" style="position:fixed;left:4px;top:4px;width:60%;font:14
     f.value = 'field-text';
     f.select();
     key('C', 'KeyC', { ctrlKey: true, shiftKey: true });
-    key('V', 'KeyV', { ctrlKey: true, shiftKey: true });
-    setTimeout(tell, 600);
+    // Then other text, selected, which the paste replaces with what was copied.
+    setTimeout(() => {
+      f.value = 'x';
+      f.select();
+      key('V', 'KeyV', { ctrlKey: true, shiftKey: true });
+      setTimeout(tell, 600);
+    }, 400);
   });
   termpaper.on('ready', () => {
     f.focus();
