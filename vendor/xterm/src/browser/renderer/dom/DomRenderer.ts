@@ -182,7 +182,9 @@ export class DomRenderer extends Disposable implements IRenderer {
       `${this._terminalSelector} span.${RowCss.ITALIC_CLASS} {` +
       ` font-style: italic;` +
       `}`;
-    // Blink animation
+    // Blink animation: shown for the terminal's blink interval, then hidden for it (Termpaper: its
+    // cursorBlinkInterval, patch 26; upstream's 1 s period).
+    const blinkPeriod = `${2 * (this._optionsService.rawOptions.cursorBlinkInterval || 500)}ms`;
     const blinkAnimationUnderlineId = `blink_underline_${this._terminalClass}`;
     const blinkAnimationBarId = `blink_bar_${this._terminalClass}`;
     const blinkAnimationBlockId = `blink_block_${this._terminalClass}`;
@@ -212,13 +214,13 @@ export class DomRenderer extends Disposable implements IRenderer {
     // Cursor
     styles +=
       `${this._terminalSelector} .${ROW_CONTAINER_CLASS}.${FOCUS_CLASS} .${RowCss.CURSOR_CLASS}.${RowCss.CURSOR_BLINK_CLASS}.${RowCss.CURSOR_STYLE_UNDERLINE_CLASS} {` +
-      ` animation: ${blinkAnimationUnderlineId} 1s step-end infinite;` +
+      ` animation: ${blinkAnimationUnderlineId} ${blinkPeriod} step-end infinite;` +
       `}` +
       `${this._terminalSelector} .${ROW_CONTAINER_CLASS}.${FOCUS_CLASS} .${RowCss.CURSOR_CLASS}.${RowCss.CURSOR_BLINK_CLASS}.${RowCss.CURSOR_STYLE_BAR_CLASS} {` +
-      ` animation: ${blinkAnimationBarId} 1s step-end infinite;` +
+      ` animation: ${blinkAnimationBarId} ${blinkPeriod} step-end infinite;` +
       `}` +
       `${this._terminalSelector} .${ROW_CONTAINER_CLASS}.${FOCUS_CLASS} .${RowCss.CURSOR_CLASS}.${RowCss.CURSOR_BLINK_CLASS}.${RowCss.CURSOR_STYLE_BLOCK_CLASS} {` +
-      ` animation: ${blinkAnimationBlockId} 1s step-end infinite;` +
+      ` animation: ${blinkAnimationBlockId} ${blinkPeriod} step-end infinite;` +
       `}` +
       // !important helps fix an issue where the cursor will not render on top of the selection,
       // however it's very hard to fix this issue and retain the blink animation without the use of

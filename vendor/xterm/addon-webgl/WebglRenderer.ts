@@ -506,9 +506,10 @@ export class WebglRenderer extends Disposable implements IRenderer {
 
   private _updateCursorBlink(): void {
     if (this._terminal.options.cursorBlink) {
+      // Termpaper: at the terminal's blink interval (patch 26).
       this._cursorBlinkStateManager.value = new CursorBlinkStateManager(() => {
         this._requestRedrawCursor();
-      }, this._coreBrowserService);
+      }, this._coreBrowserService, this._terminal.options.cursorBlinkInterval);
     } else {
       this._cursorBlinkStateManager.clear();
     }

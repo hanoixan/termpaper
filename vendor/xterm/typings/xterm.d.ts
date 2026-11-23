@@ -61,6 +61,12 @@ declare module '@xterm/xterm' {
     cursorBlink?: boolean;
 
     /**
+     * Termpaper: how long the blinking cursor (`cursorBlink`) is shown, and then hidden, in
+     * milliseconds: half its blink's period. 600 by default, as upstream's fixed interval.
+     */
+    cursorBlinkInterval?: number;
+
+    /**
      * The style of the cursor when the terminal is focused.
      */
     cursorStyle?: 'block' | 'underline' | 'bar';

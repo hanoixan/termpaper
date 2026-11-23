@@ -13,6 +13,8 @@ export const DEFAULT_OPTIONS: Readonly<Required<ITerminalOptions>> = {
   cols: 80,
   rows: 24,
   cursorBlink: false,
+  // Termpaper: how long the blinking cursor is shown and hidden, each (upstream's fixed 600 ms).
+  cursorBlinkInterval: 600,
   cursorStyle: 'block',
   cursorWidth: 1,
   cursorInactiveStyle: 'outline',
@@ -166,6 +168,10 @@ export class OptionsService extends Disposable implements IOptionsService {
           break;
         }
         value = FONT_WEIGHT_OPTIONS.includes(value) ? value : DEFAULT_OPTIONS[key];
+        break;
+      // Termpaper: a blink interval is a whole number of milliseconds, at least 1.
+      case 'cursorBlinkInterval':
+        value = Math.max(1, Math.floor(Number.isFinite(value) ? value : DEFAULT_OPTIONS.cursorBlinkInterval));
         break;
       case 'cursorWidth':
         value = Math.floor(value);
