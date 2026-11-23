@@ -413,6 +413,28 @@ pub fn release_buttons(window: &tauri::WebviewWindow) {
     windows::release_buttons(window)
 }
 
+/// For the dev harness: a click on DWM's caption button `index` (0 minimize, 1 maximize or restore, 2
+/// close) as the system delivers one: the window found at the button's middle and its hit test there,
+/// then, if that is the window itself, a press and a release with that code posted to it (never moving
+/// the pointer or activating it). With `dry`, the command the click gives is recorded and not carried
+/// out (`caption_issued`): restore and maximize activate the window, close may ask.
+#[cfg(all(windows, feature = "dev-harness"))]
+pub fn caption_click(window: &tauri::WebviewWindow, index: i32, dry: bool) -> serde_json::Value {
+    windows::caption_click(window, index, dry)
+}
+
+/// For the dev harness: the command the last caption click gave (`caption_click`), or None.
+#[cfg(all(windows, feature = "dev-harness"))]
+pub fn caption_issued() -> Option<&'static str> {
+    *crate::session::lock(&windows::ISSUED)
+}
+
+/// For the dev harness: `window` shown again from minimized as it was, never activated (Windows).
+#[cfg(all(windows, feature = "dev-harness"))]
+pub fn show_quietly(window: &tauri::WebviewWindow) {
+    windows::show_quietly(window)
+}
+
 /// For the dev harness: what a press on each of DWM's caption buttons of `window` reaches, as the system
 /// finds it (the deepest window there, then its hit test), with the window's maximized state (Windows).
 #[cfg(all(windows, feature = "dev-harness"))]
@@ -530,6 +552,11 @@ mod windows {
     const HTMINBUTTON: usize = 8;
     const HTMAXBUTTON: usize = 9;
     const HTCLOSE: usize = 20;
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    const SC_MINIMIZE: usize = 0xF020;
+    const SC_MAXIMIZE: usize = 0xF030;
+    const SC_RESTORE: usize = 0xF120;
+    const SC_CLOSE: usize = 0xF060;
     const WM_NCMOUSEMOVE: u32 = 0x00A0;
     const WM_NCLBUTTONDOWN: u32 = 0x00A1;
     const WM_NCLBUTTONUP: u32 = 0x00A2;
@@ -656,6 +683,8 @@ mod windows {
         cut: std::cell::Cell<Option<[isize; 8]>>,
         /// The window's DPI, as last set (a DPI change scales its client from it).
         dpi: std::cell::Cell<u32>,
+        /// The caption button pressed (its hit code), until its release or the mouse leaving: 0 for none.
+        pressed: std::cell::Cell<usize>,
     }
 
     /// Makes `hwnd`'s client `width` x `height` physical px, by its window rect less its client (the
@@ -852,6 +881,50 @@ mod windows {
         ) && matches!(wparam, HTMINBUTTON | HTMAXBUTTON | HTCLOSE)
     }
 
+    /// The command a click on caption button `code` gives: minimize; maximize, or restore when `maximized`;
+    /// close. None for anything else.
+    fn caption_command(code: usize, maximized: bool) -> Option<usize> {
+        match code {
+            HTMINBUTTON => Some(SC_MINIMIZE),
+            HTMAXBUTTON if maximized => Some(SC_RESTORE),
+            HTMAXBUTTON => Some(SC_MAXIMIZE),
+            HTCLOSE => Some(SC_CLOSE),
+            _ => None,
+        }
+    }
+
+    /// A caption button's press (`WM_NCLBUTTONDOWN`, or a double click's second press) and release
+    /// (`WM_NCLBUTTONUP`) that DWM left to the window: a release on the button pressed gives its command
+    /// (`caption_command`), posted, as DefWindowProc's own tracking would, without its drawing. A press
+    /// that slides off and is let go elsewhere gives none.
+    fn press(hwnd: isize, state: &State, msg: u32, code: usize, lparam: isize) {
+        match msg {
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => state.pressed.set(code),
+            WM_NCLBUTTONUP => {
+                let pressed = state.pressed.replace(0);
+                if pressed != code {
+                    return;
+                }
+                if let Some(command) = caption_command(code, maximized(hwnd)) {
+                    #[cfg(feature = "dev-harness")]
+                    {
+                        *crate::session::lock(&ISSUED) = Some(match command {
+                            SC_MINIMIZE => "minimize",
+                            SC_MAXIMIZE => "maximize",
+                            SC_RESTORE => "restore",
+                            _ => "close",
+                        });
+                        if DRY.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                            return;
+                        }
+                    }
+                    unsafe { PostMessageW(hwnd, WM_SYSCOMMAND, command, lparam) };
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Tells the window's page the room for its strip may have changed (`super::EVENT`), from a thread of
     /// its own: nothing of Tauri's runs inside the window procedure.
     fn tell_page(state: Option<&State>) {
@@ -886,9 +959,19 @@ mod windows {
         }
         // Never DefWindowProc's caption buttons: for a hover, press, double click or release on one that
         // DWM did not take, it hot-tracks and paints the old-style buttons over DWM's (the owner saw them
-        // on a maximized window). DWM draws and runs the buttons; a message it leaves is nobody's.
+        // on a maximized window). DWM answers their hit test and draws their hover and pressed look, but
+        // gives no command: a press and a release on the same button give it here (`press`). Swallowing
+        // them all instead left the buttons doing nothing (the owner's hand step, run 20261122-201906Z).
         if classic_button_message(msg, wparam) {
+            if let Some(state) = state {
+                press(hwnd, state, msg, wparam, lparam);
+            }
             return 0;
+        }
+        if msg == WM_NCMOUSELEAVE {
+            if let Some(state) = state {
+                state.pressed.set(0);
+            }
         }
         match msg {
             // The frame's sides and bottom as DefWindowProc has them; the caption is client area, from the
@@ -982,6 +1065,7 @@ mod windows {
             window: window.clone(),
             cut: std::cell::Cell::new(None),
             dpi: std::cell::Cell::new(dpi(hwnd)),
+            pressed: std::cell::Cell::new(0),
         }));
         unsafe {
             if SetWindowSubclass(hwnd, subclass, SUBCLASS_ID, state as usize) == 0 {
@@ -1427,6 +1511,58 @@ mod windows {
         }
     }
 
+    /// The command the last caption click gave (dev harness), and whether the next is only recorded.
+    #[cfg(feature = "dev-harness")]
+    pub static ISSUED: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+    #[cfg(feature = "dev-harness")]
+    pub static DRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    #[cfg(feature = "dev-harness")]
+    pub fn caption_click(
+        window: &tauri::WebviewWindow,
+        index: i32,
+        dry: bool,
+    ) -> serde_json::Value {
+        let Ok(hwnd) = window.hwnd() else {
+            return serde_json::Value::Null;
+        };
+        let hwnd = hwnd.0 as isize;
+        let Some(b) = buttons(hwnd) else {
+            return serde_json::json!({ "clicked": false, "why": "no caption buttons" });
+        };
+        let third = (b.right - b.left) / 3;
+        let mut p = Point {
+            x: b.left + third * index + third / 2,
+            y: (b.top + b.bottom) / 2,
+        };
+        unsafe { ClientToScreen(hwnd, &mut p) };
+        let (class, code, chain) = hit_at(hwnd, p);
+        let reached = chain.len() == 1 && class == class_of(hwnd);
+        *crate::session::lock(&ISSUED) = None;
+        DRY.store(dry, std::sync::atomic::Ordering::SeqCst);
+        if reached {
+            let lparam = ((p.y as u16 as isize) << 16) | (p.x as u16 as isize);
+            unsafe {
+                PostMessageW(hwnd, WM_NCLBUTTONDOWN, code as usize, lparam);
+                PostMessageW(hwnd, WM_NCLBUTTONUP, code as usize, lparam);
+            }
+        }
+        serde_json::json!({ "clicked": reached, "class": class, "code": code, "chain": chain })
+    }
+
+    #[cfg(feature = "dev-harness")]
+    pub fn show_quietly(window: &tauri::WebviewWindow) {
+        #[link(name = "user32")]
+        extern "system" {
+            #[link_name = "ShowWindow"]
+            fn show(hwnd: isize, cmd: i32) -> i32;
+        }
+        const SW_SHOWNOACTIVATE: i32 = 4;
+        if let Ok(hwnd) = window.hwnd() {
+            unsafe { show(hwnd.0 as isize, SW_SHOWNOACTIVATE) };
+        }
+    }
+
     #[cfg(feature = "dev-harness")]
     pub fn caption_presses(window: &tauri::WebviewWindow) -> serde_json::Value {
         let Ok(hwnd) = window.hwnd() else {
@@ -1553,6 +1689,9 @@ mod windows {
     pub mod overhang_test_api {
         pub fn classic(msg: u32, code: usize) -> bool {
             super::classic_button_message(msg, code)
+        }
+        pub fn command(code: usize, maximized: bool) -> Option<usize> {
+            super::caption_command(code, maximized)
         }
         pub fn off(x: i32, y: i32, m: (i32, i32, i32, i32)) -> bool {
             super::off_monitor(
@@ -1746,6 +1885,17 @@ mod overhang_tests {
             assert!(!classic(msg, 2) && !classic(msg, 1));
         }
         assert!(!classic(0x0084, 20), "the hit test itself");
+    }
+
+    #[test]
+    fn a_click_on_a_caption_button_gives_its_command() {
+        use super::windows::overhang_test_api::command;
+        // Minimize; maximize, or restore when maximized; close: as the system's own buttons.
+        assert_eq!(command(8, false), Some(0xF020));
+        assert_eq!(command(9, false), Some(0xF030));
+        assert_eq!(command(9, true), Some(0xF120));
+        assert_eq!(command(20, true), Some(0xF060));
+        assert_eq!(command(2, false), None, "the caption gives none");
     }
 }
 
