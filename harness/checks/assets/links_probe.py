@@ -84,20 +84,13 @@ CANVAS = f"""<script>
 </script>"""
 
 say(f"web https://example.com/web-link-{RUN} end")
-say(f"osc {osc8(f'https://example.org/osc8-link-{RUN}', 'OSC8-LINK')} end")
-say(f"file {osc8((SCRATCH / 'notes.txt').as_uri(), 'FILE-LINK')} end")
-say(f"folder {osc8(SCRATCH.as_uri(), 'FOLDER-LINK')} end")
-say(f"mail {osc8(f'mailto:links-{RUN}@example.com?attach=/etc/passwd', 'MAIL-LINK')} end")
-say(f"app {osc8(f'vscode://file/links-{RUN}.txt', 'APP-LINK')} end")
-say(f"js {osc8('javascript:alert(1)', 'JS-LINK')} end")
-say(f"data {osc8('data:text/html,<p>hi</p>', 'DATA-LINK')} end")
-say(f"exe {osc8((SCRATCH / 'tool.exe').as_uri(), 'EXE-LINK')} end")
-say(f"script {osc8(SCRIPT.as_uri(), 'SCRIPT-LINK')} end")
-say(f"unc {osc8('file://attacker.example/share/report.pdf', 'UNC-LINK')} {osc8('file:///%5C%5Cattacker.example%5Cshare%5Creport.pdf', 'UNC2-LINK')} end")
-say(f"drive {osc8(chr(67) + ':' + chr(92) + 'Windows' + chr(92) + 'System32' + chr(92) + 'calc.exe', 'DRIVE-LINK')} end")
-say(f"handlers {osc8('ms-msdt:/id PCWDiagnostic', 'MSDT-LINK')} {osc8('search-ms:query=x', 'SEARCH-LINK')} end")
+# Several links a line, so they all stay on a short screen (WSLg's window) with the pages under them.
+say(f"osc {osc8(f'https://example.org/osc8-link-{RUN}', 'OSC8-LINK')} {osc8(f'mailto:links-{RUN}@example.com?attach=/etc/passwd', 'MAIL-LINK')} {osc8(f'vscode://file/links-{RUN}.txt', 'APP-LINK')} end")
+say(f"file {osc8((SCRATCH / 'notes.txt').as_uri(), 'FILE-LINK')} {osc8(SCRATCH.as_uri(), 'FOLDER-LINK')} end")
+say(f"js {osc8('javascript:alert(1)', 'JS-LINK')} {osc8('data:text/html,<p>hi</p>', 'DATA-LINK')} {osc8(chr(67) + ':' + chr(92) + 'Windows' + chr(92) + 'System32' + chr(92) + 'calc.exe', 'DRIVE-LINK')} end")
+say(f"exe {osc8((SCRATCH / 'tool.exe').as_uri(), 'EXE-LINK')} {osc8(SCRIPT.as_uri(), 'SCRIPT-LINK')} {osc8((SCRATCH / 'connect.rdp').as_uri(), 'RDP-LINK')} {osc8((SCRATCH / 'run.command').as_uri(), 'COMMAND-LINK')} {osc8((SCRATCH / 'run.py').as_uri(), 'PY-LINK')} end")
+say(f"unc {osc8('file://attacker.example/share/report.pdf', 'UNC-LINK')} {osc8('file:///%5C%5Cattacker.example%5Cshare%5Creport.pdf', 'UNC2-LINK')} {osc8('ms-msdt:/id PCWDiagnostic', 'MSDT-LINK')} {osc8('search-ms:query=x', 'SEARCH-LINK')} end")
 say(f"remote {osc8('ssh://attacker.example', 'SSH-LINK')} {osc8('smb://attacker.example/share', 'SMB-LINK')} {osc8('ftp://attacker.example/x', 'FTP-LINK')} {osc8('steam://run/1', 'STEAM-LINK')} end")
-say(f"opens {osc8((SCRATCH / 'connect.rdp').as_uri(), 'RDP-LINK')} {osc8((SCRATCH / 'run.command').as_uri(), 'COMMAND-LINK')} {osc8((SCRATCH / 'run.py').as_uri(), 'PY-LINK')} end")
 
 tp = Termpaper()
 heard: set[str] = set()
