@@ -93,6 +93,8 @@ export interface LinkCheck {
   folder: boolean;
   /** The program that opens a file: link's target, when the system named one. */
   handler?: string | null;
+  /** Why it is refused (when it is). */
+  why?: string | null;
 }
 
 /** What activating a link does outside this module: replaced in its tests. */
@@ -106,6 +108,8 @@ export interface LinkActions {
   check(url: string): Promise<LinkCheck>;
   /** Termpaper's own question: true for Open. */
   confirm(shown: string, scheme: string, folder: boolean, handler: string | null): Promise<boolean>;
+  /** Says in the pane why a link was not opened (its strip, as for a paste not made). */
+  notice(text: string): void;
   mac: boolean;
 }
 
@@ -113,8 +117,26 @@ const actions: LinkActions = {
   open: (url, asked, shown) => invoke('open_link', { url, asked, shown: shown ?? null }),
   check: (url) => invoke<LinkCheck>('link_check', { url }),
   confirm: confirmLink,
+  notice: () => {},
   mac: ON_MAC,
 };
+
+/** What the pane says for a link the Rust side refused, by its reason (src-tauri/src/links.rs). */
+const REFUSALS: Record<string, string> = {
+  'no program is set to open it': 'no program is set to open this file',
+  'it is a program or a script': 'a program or a script',
+  'it opens with a program that runs code or reaches another machine': 'the program that opens it runs code or reaches another machine',
+  'it is on another machine': 'on another machine',
+  'it is not there': 'it is not there',
+  "its place did not answer in time": 'its folder did not answer in time',
+  "a previous link's place is not answering": "a previous link's folder is not answering",
+};
+
+/** The pane's words for a refusal's reason. @internal Exported for its tests. */
+export function refusalNotice(why: string | null | undefined): string {
+  if (!why) return 'Not opened';
+  return `Not opened: ${REFUSALS[why] ?? why.replace(/^it is /, '')}`;
+}
 
 /**
  * A link activated (xterm calls this at a click on one): opened, asked about, refused, or, for a click
@@ -127,16 +149,21 @@ export async function activateLink(e: MouseEvent, uri: string, using: LinkAction
   const verdict = linkVerdict(uri);
   if (!verdict) {
     log.warn('link', 'A link that is not a URL was not opened');
+    using.notice('Not opened: not a link');
     return;
   }
   if (verdict.kind === 'refuse') {
     log.warn('link', `A ${verdict.scheme}: link was refused`);
+    using.notice(verdict.scheme.length === 1 ? "Not opened: a drive's path, not a link" : `Not opened: ${verdict.scheme}: links are never opened`);
     return;
   }
   try {
     if (verdict.kind === 'ask') {
       const checked = await using.check(verdict.url);
-      if (checked.verdict === 'refuse') return;
+      if (checked.verdict === 'refuse') {
+        using.notice(refusalNotice(checked.why));
+        return;
+      }
       if (!(await using.confirm(checked.shown, checked.scheme, checked.folder, checked.handler ?? null))) return;
       await using.open(verdict.url, true, checked.shown);
       return;
@@ -144,12 +171,26 @@ export async function activateLink(e: MouseEvent, uri: string, using: LinkAction
     await using.open(verdict.url, false);
   } catch (err) {
     log.warn('link', `Could not open a ${verdict.scheme}: link:`, err);
+    using.notice(`Not opened: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
-/** Activates a link, its failures logged (xterm's handlers return nothing). */
+/** Where each terminal's refused links are said (setLinkNotice). */
+const notices = new WeakMap<Terminal, (text: string) => void>();
+
+/** Where `terminal`'s refused links say why: its pane's strip (split-view.ts). */
+export function setLinkNotice(terminal: Terminal, notice: (text: string) => void): void {
+  notices.set(terminal, notice);
+}
+
+/** Activates a link in `terminal`, its failures logged (xterm's handlers return nothing). */
+function activateIn(terminal: Terminal | undefined, e: MouseEvent, uri: string): void {
+  const notice = terminal ? notices.get(terminal) : undefined;
+  activateLink(e, uri, notice ? { ...actions, notice } : actions).catch((err) => log.warn('link', 'A link was not handled:', err));
+}
+
 function activate(e: MouseEvent, uri: string): void {
-  activateLink(e, uri).catch((err) => log.warn('link', 'A link was not handled:', err));
+  activateIn(undefined, e, uri);
 }
 
 /**
@@ -187,7 +228,7 @@ function leave(e: MouseEvent): void {
 
 /** xterm's handler for OSC 8 links (its `linkHandler` option): every scheme comes here, to be judged. */
 function oscHandler(terminal?: Terminal): ILinkHandler {
-  return { activate, hover: (e, uri, range) => hover(e, uri, range, terminal), leave, allowNonHttpProtocols: true };
+  return { activate: terminal ? (e, uri) => activateIn(terminal, e, uri) : activate, hover: (e, uri, range) => hover(e, uri, range, terminal), leave, allowNonHttpProtocols: true };
 }
 
 /** xterm's OSC 8 handler without a terminal (no label read): its tests'. @internal Exported for its tests. */
@@ -202,5 +243,5 @@ export function attachLinks(terminal: Terminal): void {
     document.addEventListener('mousedown', notePress, true);
   }
   terminal.options.linkHandler = oscHandler(terminal);
-  terminal.loadAddon(new WebLinksAddon(activate));
+  terminal.loadAddon(new WebLinksAddon((e, uri) => activateIn(terminal, e, uri)));
 }

@@ -449,6 +449,13 @@
           "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
+          "method": "ui.query",
+          "params": {
+            "selector": ".input-progress"
+          },
+          "expect": "Not opened: no program is set to open this file"
+        },
+        {
           "method": "pane.link",
           "params": {
             "text": "FOLDER-LINK"
@@ -472,7 +479,7 @@
     {
       "id": "refused",
       "title": "Programs, scripts, files whose handler runs code, other machines, remote schemes, drives' paths, abused handlers, javascript: and data: are refused, and logged",
-      "text": "Ctrl+click on each kind refused outright: nothing is opened, no question shows, the engine is not asked, and the log says each was refused (by scheme and kind alone): a javascript: and a data: link, a file: link to a program (.exe) and to a script (an executable file; a .bat on Windows), files whose handler runs code or connects somewhere (an .rdp connection: Remote Desktop, or by its type where no client is installed; a .command file: Terminal on the Mac, by its type elsewhere), a file: link to another machine in two spellings (a host, and an encoded UNC path), a drive's path (C:\\...), ms-msdt: and search-ms:, and ssh:, smb:, ftp: and steam:.",
+      "text": "Ctrl+click on each kind refused outright: nothing is opened, no question shows, the engine is not asked, and the pane's strip says why (Not opened: ...), the log says each was refused (by scheme and kind alone): a javascript: and a data: link, a file: link to a program (.exe) and to a script (an executable file; a .bat on Windows), files whose handler runs code or connects somewhere (an .rdp connection: Remote Desktop, or by its type where no client is installed; a .command file: Terminal on the Mac, by its type elsewhere), a file: link to another machine in two spellings (a host, and an encoded UNC path), a drive's path (C:\\...), ms-msdt: and search-ms:, and ssh:, smb:, ftp: and steam:.",
       "kind": "auto",
       "required": "the owner's ruling: confirm, but never run programs or reach other machines",
       "run": [
@@ -498,6 +505,13 @@
           "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
         },
         {
+          "method": "ui.query",
+          "params": {
+            "selector": ".input-progress"
+          },
+          "expect": "Not opened: a program or a script"
+        },
+        {
           "method": "pane.link",
           "params": {
             "text": "SCRIPT-LINK"
@@ -510,6 +524,13 @@
             "text": "UNC-LINK"
           },
           "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".input-progress"
+          },
+          "expect": "Not opened: on another machine"
         },
         {
           "method": "pane.link",
@@ -552,6 +573,13 @@
             "text": "SMB-LINK"
           },
           "expect": "\"dialog\":null,\"engine\":\\[\\],\"hovered\":true,\"modifier\":\"(ctrl|meta)\",\"rectangle\":false"
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".input-progress"
+          },
+          "expect": "Not opened: smb: links are never opened"
         },
         {
           "method": "pane.link",

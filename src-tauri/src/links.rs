@@ -339,7 +339,12 @@ fn judge_link_target(target: &Path) -> Result<PathBuf, &'static str> {
     if lower.starts_with(r"unc\") || remote_path(stripped) {
         return Err(REMOTE);
     }
-    let path = PathBuf::from(stripped);
+    // A local volume mounted in a folder: its GUID path, absolute, kept verbatim.
+    let path = if lower.starts_with("volume{") {
+        PathBuf::from(format!(r"\\?\{stripped}"))
+    } else {
+        PathBuf::from(stripped)
+    };
     if path.is_absolute() && mount_of(&path) == Mount::Remote {
         return Err(REMOTE);
     }
@@ -388,7 +393,7 @@ fn follow_links(path: &Path) -> Result<PathBuf, &'static str> {
         }
         links += 1;
         if links > MAX_LINKS {
-            return Err("it is not there");
+            return Err("it leads through too many links");
         }
         let target = std::fs::read_link(&next).map_err(|_| "it is not there")?;
         let target = judge_link_target(&target)?;
@@ -403,9 +408,10 @@ fn follow_links(path: &Path) -> Result<PathBuf, &'static str> {
     Ok(resolved)
 }
 
-/// The judging threads that did not finish in time (stuck on a dead share or mount): while one is, the next
-/// file: link is refused at once rather than start another.
-static STUCK_JUDGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The judging threads that did not finish in time (stuck on a dead device), by the mount point they were
+/// judging on (link_handlers.rs `mount_key`), with how many: while one is, the next file: link there is
+/// refused at once rather than start another; links elsewhere are judged as ever.
+static STUCK_JUDGES: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
 
 /// A file: link judged: what it opens, or why it is refused. Nothing on another machine is touched: the
 /// path's place is asked first (`mount_of`), each link in it is judged before it is followed
@@ -476,36 +482,68 @@ fn judge_file(text: &str, url: &tauri::Url) -> Result<FileTarget, &'static str> 
     })
 }
 
-/// `judge_file` off the caller's thread, refused if it takes longer than `JUDGE_WAIT` (a dead share or
-/// mount; its thread is left to finish on its own, and while it is stuck the next link is refused at once).
+/// `judge_file` off the caller's thread, refused if it takes longer than `JUDGE_WAIT` (a dead device; its
+/// thread is left to finish on its own, and while it is stuck the next link on the same mount is refused at once).
 fn judge_file_bounded(text: &str, url: &tauri::Url) -> Result<FileTarget, &'static str> {
+    let key = url
+        .to_file_path()
+        .map(|p| link_handlers::mount_key(&p))
+        .unwrap_or_default();
     let (text, url) = (text.to_string(), url.clone());
-    bounded(&STUCK_JUDGES, JUDGE_WAIT, move || judge_file(&text, &url))
+    bounded(&STUCK_JUDGES, key, JUDGE_WAIT, move || {
+        judge_file(&text, &url)
+    })
 }
 
-/// `work` on a thread of its own, given `wait` to finish: past it, refused, and counted in `stuck` until it
-/// does finish; while any is, new work is refused at once (one stuck thread, not one per click).
+/// Refused while an earlier judgement on the same mount is still stuck.
+const STILL_STUCK: &str = "a previous link's place is not answering";
+
+/// `work` on a thread of its own, given `wait` to finish: past it, refused, and counted in `stuck` under `key`
+/// until it does finish; while any is under `key`, new work there is refused at once (one stuck thread per
+/// mount, not one per click).
 fn bounded<T: Send + 'static>(
-    stuck: &'static std::sync::atomic::AtomicUsize,
+    stuck: &'static std::sync::Mutex<Vec<(String, usize)>>,
+    key: String,
     wait: std::time::Duration,
     work: impl FnOnce() -> Result<T, &'static str> + Send + 'static,
 ) -> Result<T, &'static str> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     const LATE: &str = "its place did not answer in time";
-    if stuck.load(Ordering::SeqCst) > 0 {
-        return Err(LATE);
+    let count = |key: &str, by: isize| {
+        let mut all = stuck.lock().unwrap_or_else(|e| e.into_inner());
+        match all.iter_mut().position(|(k, _)| k == key) {
+            Some(i) => {
+                let n = (all[i].1 as isize + by).max(0) as usize;
+                if n == 0 {
+                    all.remove(i);
+                } else {
+                    all[i].1 = n;
+                }
+            }
+            None if by > 0 => all.push((key.to_string(), by as usize)),
+            None => {}
+        }
+    };
+    if stuck
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|(k, n)| *k == key && *n > 0)
+    {
+        return Err(STILL_STUCK);
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let late = Arc::new(AtomicBool::new(false));
     let late_here = late.clone();
+    let key_here = key.clone();
     std::thread::Builder::new()
         .name("judge-link".into())
         .spawn(move || {
             let done = work();
             // Counted stuck by the caller once it gave up: no longer, now it is done.
             if late_here.swap(true, Ordering::SeqCst) {
-                stuck.fetch_sub(1, Ordering::SeqCst);
+                count(&key_here, -1);
             }
             let _ = tx.send(done);
         })
@@ -515,7 +553,7 @@ fn bounded<T: Send + 'static>(
         Err(_) => {
             // Stuck, unless it finished just now.
             if !late.swap(true, Ordering::SeqCst) {
-                stuck.fetch_add(1, Ordering::SeqCst);
+                count(&key, 1);
             }
             Err(LATE)
         }
@@ -667,7 +705,7 @@ async fn judged(url: String) -> Result<Judged, String> {
 }
 
 /// What the question before a link shows (src/links.ts): what becomes of it (`open`, `ask` or `refuse`,
-/// a refusal logged), its scheme, what to show (the URL, or a file: link's real path), whether that is a
+/// a refusal logged, and why: the pane says it), its scheme, what to show (the URL, or a file: link's real path), whether that is a
 /// folder, and the program that opens it (`handler`, when one is found).
 #[tauri::command]
 pub async fn link_check(
@@ -678,13 +716,14 @@ pub async fn link_check(
     from_app(&window, &request)?;
     let judged = judged(url).await?;
     log_refusal(&window, &judged);
-    let verdict = match judged.verdict {
-        Verdict::Open => "open",
-        Verdict::Ask => "ask",
-        Verdict::Refuse(_) => "refuse",
+    let (verdict, why) = match judged.verdict {
+        Verdict::Open => ("open", None),
+        Verdict::Ask => ("ask", None),
+        Verdict::Refuse(why) => ("refuse", Some(why)),
     };
     Ok(serde_json::json!({
         "verdict": verdict,
+        "why": why,
         "scheme": judged.scheme,
         "shown": judged.shown,
         "folder": judged.folder,
@@ -1232,28 +1271,42 @@ mod tests {
     }
 
     #[test]
-    fn one_stuck_judgement_refuses_the_next_at_once_until_it_ends() {
-        use std::sync::atomic::AtomicUsize;
+    fn one_stuck_judgement_refuses_the_next_on_its_mount_at_once_until_it_ends() {
         use std::time::{Duration, Instant};
-        static STUCK: AtomicUsize = AtomicUsize::new(0);
+        static STUCK: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
         let (release, wait_for_release) = std::sync::mpsc::channel::<()>();
-        let stuck = bounded(&STUCK, Duration::from_millis(50), move || {
-            let _ = wait_for_release.recv();
-            Ok(1)
-        });
+        let stuck = bounded(
+            &STUCK,
+            "/mnt/dying".into(),
+            Duration::from_millis(50),
+            move || {
+                let _ = wait_for_release.recv();
+                Ok(1)
+            },
+        );
         assert_eq!(stuck, Err("its place did not answer in time"));
         let t = Instant::now();
-        let next = bounded(&STUCK, Duration::from_secs(5), || Ok(2));
-        assert_eq!(next, Err("its place did not answer in time"));
+        let next = bounded(&STUCK, "/mnt/dying".into(), Duration::from_secs(5), || {
+            Ok(2)
+        });
+        assert_eq!(next, Err(STILL_STUCK));
         assert!(t.elapsed() < Duration::from_secs(1), "the next waited");
+        // Another mount is judged as ever.
+        assert_eq!(
+            bounded(&STUCK, "/".into(), Duration::from_secs(5), || Ok(3)),
+            Ok(3)
+        );
         release.send(()).unwrap();
         let t = Instant::now();
-        while STUCK.load(std::sync::atomic::Ordering::SeqCst) > 0
-            && t.elapsed() < Duration::from_secs(5)
-        {
+        while !STUCK.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(bounded(&STUCK, Duration::from_secs(5), || Ok(3)), Ok(3));
+        assert_eq!(
+            bounded(&STUCK, "/mnt/dying".into(), Duration::from_secs(5), || Ok(
+                4
+            )),
+            Ok(4)
+        );
     }
 
     #[test]
@@ -1304,26 +1357,159 @@ mod tests {
         assert!(refused(&Scratch::url(&doc)));
     }
 
+    /// A junction (mount point) at `link` to `target`, by `mklink /J` (no privilege needed).
+    #[cfg(windows)]
+    fn junction(link: &Path, target: &Path) {
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+
     #[cfg(windows)]
     #[test]
-    fn a_local_junction_is_followed() {
+    fn a_local_junction_is_followed_and_a_loop_stops() {
         let s = Scratch::new("junction");
         let target = s.0.join("real");
         std::fs::create_dir_all(&target).unwrap();
         std::fs::write(target.join("notes.txt"), "x").unwrap();
         let link = s.0.join("link");
-        let made = std::process::Command::new("cmd")
-            .args(["/c", "mklink", "/J"])
-            .arg(&link)
-            .arg(&target)
-            .output()
-            .unwrap();
-        assert!(made.status.success(), "{made:?}");
+        junction(&link, &target);
+        // Its target reads \??\C:\... (or \\?\C:\...): taken as the local path it is, not refused.
         let followed = follow_links(&link.join("notes.txt")).unwrap();
         assert_eq!(
             std::fs::canonicalize(followed).unwrap(),
             std::fs::canonicalize(target.join("notes.txt")).unwrap()
         );
+        // Two junctions to each other: stopped at MAX_LINKS.
+        let (a, b) = (s.0.join("a"), s.0.join("b"));
+        std::fs::create_dir_all(&b).unwrap();
+        junction(&a, &b);
+        std::fs::remove_dir(&b).unwrap();
+        junction(&b, &a);
+        assert_eq!(
+            follow_links(&a.join("x.txt")),
+            Err("it leads through too many links")
+        );
+    }
+
+    /// Writes a mount point's reparse data to the empty folder `dir`, naming `substitute` (an NT path) as its
+    /// target, as `mklink /J` would, but with no check that the target is a local volume.
+    #[cfg(windows)]
+    fn set_mount_point(dir: &Path, substitute: &str) {
+        use windows::core::HSTRING;
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+        use windows::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
+        use windows::Win32::System::IO::DeviceIoControl;
+        const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+        let sub: Vec<u16> = substitute.encode_utf16().collect();
+        let print: Vec<u16> = Vec::new();
+        // REPARSE_DATA_BUFFER, MountPointReparseBuffer: the substitute name, then the print name, each with a
+        // terminating NUL.
+        let path_bytes = (sub.len() + 1 + print.len() + 1) * 2;
+        let mut buf: Vec<u8> = Vec::new();
+        buf.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+        buf.extend_from_slice(&((8 + path_bytes) as u16).to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes()); // SubstituteNameOffset
+        buf.extend_from_slice(&((sub.len() * 2) as u16).to_le_bytes());
+        buf.extend_from_slice(&(((sub.len() + 1) * 2) as u16).to_le_bytes()); // PrintNameOffset
+        buf.extend_from_slice(&((print.len() * 2) as u16).to_le_bytes());
+        for u in sub
+            .iter()
+            .chain([0u16].iter())
+            .chain(print.iter())
+            .chain([0u16].iter())
+        {
+            buf.extend_from_slice(&u.to_le_bytes());
+        }
+        unsafe {
+            let handle = CreateFileW(
+                &HSTRING::from(dir.as_os_str()),
+                FILE_GENERIC_WRITE.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                None,
+            )
+            .unwrap();
+            let mut returned = 0u32;
+            let set = DeviceIoControl(
+                handle,
+                FSCTL_SET_REPARSE_POINT,
+                Some(buf.as_ptr() as *const _),
+                buf.len() as u32,
+                None,
+                0,
+                Some(&mut returned),
+                None,
+            );
+            let _ = CloseHandle(handle);
+            set.unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_to_another_machine_is_refused_from_its_target_alone() {
+        // NTFS takes a mount point naming a share when its data is written (mklink /J refuses one): only
+        // following it would connect. The walk reads the target and refuses it; nothing follows it.
+        let s = Scratch::new("unc-junction");
+        let link = s.0.join("share");
+        std::fs::create_dir_all(&link).unwrap();
+        set_mount_point(&link, r"\??\UNC\127.0.0.1\x");
+        let read = std::fs::read_link(&link).unwrap();
+        assert_eq!(
+            judge_link_target(&read),
+            Err("it is on another machine"),
+            "{read:?}"
+        );
+        let doc = link.join("report.pdf");
+        let t = std::time::Instant::now();
+        assert_eq!(follow_links(&doc), Err("it is on another machine"));
+        assert!(refused(&Scratch::url(&doc)));
+        // Refused at once: no connection was tried (one to an absent share takes seconds to fail).
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(1),
+            "{:?}",
+            t.elapsed()
+        );
+        // Removed as a folder, not followed.
+        std::fs::remove_dir(&link).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_volume_mounted_in_a_folder_is_local() {
+        use windows::core::HSTRING;
+        use windows::Win32::Storage::FileSystem::GetVolumeNameForVolumeMountPointW;
+        // The system drive's own volume path, as a folder mount's target reads.
+        let mut name = [0u16; 64];
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        unsafe {
+            GetVolumeNameForVolumeMountPointW(&HSTRING::from(format!("{drive}\\")), &mut name)
+        }
+        .unwrap();
+        let volume = String::from_utf16_lossy(&name)
+            .trim_end_matches('\0')
+            .to_string();
+        assert!(volume.starts_with(r"\\?\Volume{"), "{volume}");
+        let nt = volume.replacen(r"\\?\", r"\??\", 1);
+        for target in [&volume, &nt] {
+            let judged = judge_link_target(Path::new(target)).unwrap();
+            assert!(judged.is_absolute(), "{judged:?}");
+            assert_eq!(mount_of(&judged), Mount::Local, "{judged:?}");
+            // The volume's root is there, through its GUID path.
+            assert!(std::fs::symlink_metadata(&judged).is_ok(), "{judged:?}");
+        }
     }
 
     #[test]

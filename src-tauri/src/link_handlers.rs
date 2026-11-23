@@ -73,6 +73,18 @@ pub const CODE_RUNNERS: &[&str] = &[
     "wine*",
     "mono",
     "dotnet",
+    // Runners that run the file or script given them (web-links review, round 4)
+    "ipython*",
+    "jupyter*",
+    "uv",
+    "uvx",
+    "pipx",
+    "pip",
+    "pip3*",
+    "npx",
+    "tsx",
+    "ts-node",
+    "bunx",
     // Shells and terminals
     "cmd",
     "conhost",
@@ -96,6 +108,31 @@ pub const CODE_RUNNERS: &[&str] = &[
     "kgx",
     "xfce4-terminal",
     "alacritty",
+    "ptyxis",
+    "ghostty",
+    "foot",
+    "footclient",
+    "blackbox*",
+    "contour",
+    "rio",
+    "tabby",
+    "hyper",
+    "qterminal",
+    "lxterminal",
+    "mate-terminal",
+    "sakura",
+    "st",
+    "urxvt*",
+    "rxvt*",
+    "terminology",
+    "guake",
+    "yakuake",
+    "tilda",
+    "cosmic-term",
+    "cool-retro-term",
+    "deepin-terminal",
+    "warp*",
+    "console",
     "kitty",
     "wezterm*",
     "tilix",
@@ -243,6 +280,53 @@ pub fn mount_in_table(table: &str, path: &Path) -> Option<String> {
     best.map(|(_, kind)| kind)
 }
 
+/// The mount point `path` (absolute) is on, as a key: Linux's and macOS's mount point, Windows' drive or volume;
+/// asked without touching it.
+pub fn mount_key(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        let text = text
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&text)
+            .to_ascii_lowercase();
+        if let Some(end) = text.find("}\\").filter(|_| text.starts_with("volume{")) {
+            return text[..=end].to_string();
+        }
+        text.get(..2).unwrap_or("").to_string()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let table = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+        mount_point_in_table(&table, path).unwrap_or_else(|| "/".into())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        mac_mounts(path)
+            .map(|(point, _)| point)
+            .unwrap_or_else(|| "/".into())
+    }
+}
+
+/// The mount point `path` is under, from a mount table (as `mount_in_table`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Linux's; tested everywhere
+pub fn mount_point_in_table(table: &str, path: &Path) -> Option<String> {
+    let path = path.to_string_lossy();
+    let mut best: Option<String> = None;
+    for line in table.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(_), Some(point)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let point = point.replace("\\040", " ");
+        let under = point == "/" || path == point || path.starts_with(&format!("{point}/"));
+        if under && best.as_ref().is_none_or(|b| point.len() >= b.len()) {
+            best = Some(point);
+        }
+    }
+    best
+}
+
 /// Where `path` lives, asked without touching it.
 pub fn mount_of(path: &Path) -> Mount {
     #[cfg(windows)]
@@ -252,15 +336,22 @@ pub fn mount_of(path: &Path) -> Mount {
         let text = path.to_string_lossy();
         let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
         let bytes = text.as_bytes();
-        if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-            let root = HSTRING::from(format!("{}:\\", bytes[0] as char));
-            // DRIVE_REMOTE: a mapped network drive.
-            if unsafe { GetDriveTypeW(&root) } == 4 {
-                return Mount::Remote;
-            }
-            return Mount::Local;
+        // A drive (C:\), or a volume by its GUID (\\?\Volume{...}\, a local disk mounted in a folder).
+        let root = if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+            format!("{}:\\", bytes[0] as char)
+        } else if let Some(end) = text
+            .find("}\\")
+            .filter(|_| text.to_ascii_lowercase().starts_with("volume{"))
+        {
+            format!(r"\\?\{}", &text[..=end + 1])
+        } else {
+            return Mount::Remote;
+        };
+        // DRIVE_REMOTE: a mapped network drive; DRIVE_NO_ROOT_DIR: no such volume, taken as unknown.
+        match unsafe { GetDriveTypeW(&HSTRING::from(root)) } {
+            4 | 1 => Mount::Remote,
+            _ => Mount::Local,
         }
-        Mount::Remote
     }
     #[cfg(target_os = "linux")]
     {
@@ -269,34 +360,41 @@ pub fn mount_of(path: &Path) -> Mount {
     }
     #[cfg(target_os = "macos")]
     {
-        // The mounts as last known, without asking any of them (MNT_NOWAIT): a dead share does not hang.
-        let mut mounts: *mut libc::statfs = std::ptr::null_mut();
-        let n = unsafe { libc::getmntinfo(&mut mounts, libc::MNT_NOWAIT) };
-        if n <= 0 || mounts.is_null() {
-            return Mount::Local;
-        }
-        let all = unsafe { std::slice::from_raw_parts(mounts, n as usize) };
-        let text = |chars: &[libc::c_char]| {
-            let bytes: Vec<u8> = chars
-                .iter()
-                .take_while(|&&c| c != 0)
-                .map(|&c| c as u8)
-                .collect();
-            String::from_utf8_lossy(&bytes).into_owned()
-        };
-        let path = path.to_string_lossy();
-        let mut best: Option<(usize, Mount)> = None;
-        for m in all {
-            let point = text(&m.f_mntonname);
-            let under =
-                point == "/" || path == point.as_str() || path.starts_with(&format!("{point}/"));
-            if under && best.as_ref().is_none_or(|(len, _)| point.len() >= *len) {
-                let local = m.f_flags & (libc::MNT_LOCAL as u32) != 0;
-                best = Some((point.len(), mount_kind(&text(&m.f_fstypename), Some(local))));
-            }
-        }
-        best.map_or(Mount::Local, |(_, kind)| kind)
+        mac_mounts(path).map_or(Mount::Local, |(_, kind)| kind)
     }
+}
+
+/// macOS: the mount point `path` is under and its kind, from the mounts as last known, without asking any of
+/// them (`getmntinfo` with MNT_NOWAIT): a dead share does not hang.
+#[cfg(target_os = "macos")]
+fn mac_mounts(path: &Path) -> Option<(String, Mount)> {
+    let mut mounts: *mut libc::statfs = std::ptr::null_mut();
+    let n = unsafe { libc::getmntinfo(&mut mounts, libc::MNT_NOWAIT) };
+    if n <= 0 || mounts.is_null() {
+        return None;
+    }
+    let all = unsafe { std::slice::from_raw_parts(mounts, n as usize) };
+    let text = |chars: &[libc::c_char]| {
+        let bytes: Vec<u8> = chars
+            .iter()
+            .take_while(|&&c| c != 0)
+            .map(|&c| c as u8)
+            .collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let path = path.to_string_lossy();
+    let mut best: Option<(String, Mount)> = None;
+    for m in all {
+        let point = text(&m.f_mntonname);
+        let under =
+            point == "/" || path == point.as_str() || path.starts_with(&format!("{point}/"));
+        if under && best.as_ref().is_none_or(|(p, _)| point.len() >= p.len()) {
+            let local = m.f_flags & (libc::MNT_LOCAL as u32) != 0;
+            let kind = mount_kind(&text(&m.f_fstypename), Some(local));
+            best = Some((point, kind));
+        }
+    }
+    best
 }
 
 /// The program a desktop entry's command runs, judged by `runs_code` (lower case): its first program, but for
@@ -343,41 +441,103 @@ fn program_of_words(words: &[String], depth: usize) -> String {
     };
     let program = name(first);
     let rest = &words[i + 1..];
-    // flatpak run [options] <app-id>: the app, by its id's last part (org.gnome.Evince: evince) and whole.
+    // flatpak run [options] <app-id>: the app, by its id's last part (org.gnome.Evince: evince) and whole, or
+    // the command it is told to run instead (--command=X, --command X).
     if program == "flatpak" && rest.first().is_some_and(|w| w == "run") {
-        if let Some(id) = rest[1..].iter().find(|w| !w.starts_with('-')) {
-            let id = id.to_ascii_lowercase();
-            let last = id.rsplit('.').next().unwrap_or(&id).to_string();
-            let judged = Handler {
-                shown: String::new(),
-                program: last.clone(),
-                app: None,
-            };
-            let whole = Handler {
-                shown: String::new(),
-                program: id.clone(),
-                app: None,
-            };
-            return if runs_code(&judged) || runs_code(&whole) {
-                last
+        // flatpak run's options that take the next word as their value, in the two-word form.
+        const VALUED: &[&str] = &[
+            "--branch",
+            "--arch",
+            "--runtime",
+            "--runtime-version",
+            "--command",
+            "--cwd",
+            "--filesystem",
+            "--socket",
+            "--nosocket",
+            "--device",
+            "--nodevice",
+            "--share",
+            "--unshare",
+            "--allow",
+            "--disallow",
+            "--env",
+            "--unset-env",
+            "--talk-name",
+            "--own-name",
+            "--system-talk-name",
+            "--system-own-name",
+            "--add-policy",
+            "--remove-policy",
+            "--persist",
+            "--app-path",
+            "--usr-path",
+            "--instance-id-fd",
+            "--parent-pid",
+            "--commit",
+            "--runtime-commit",
+        ];
+        let mut command: Option<String> = None;
+        let mut id: Option<String> = None;
+        let mut j = 1;
+        while let Some(w) = rest.get(j) {
+            if let Some(value) = w.strip_prefix("--command=") {
+                command = Some(value.to_string());
+                j += 1;
+            } else if VALUED.contains(&w.as_str()) {
+                if w == "--command" {
+                    command = rest.get(j + 1).cloned();
+                }
+                j += 2;
+            } else if w.starts_with('-') {
+                j += 1;
             } else {
-                format!("flatpak:{id}")
-            };
+                id = Some(w.to_ascii_lowercase());
+                break;
+            }
         }
-        return program;
+        if let Some(command) = command {
+            return name(&command);
+        }
+        let Some(id) = id else {
+            return program;
+        };
+        let last = id.rsplit('.').next().unwrap_or(&id).to_string();
+        let judged = Handler {
+            shown: String::new(),
+            program: last.clone(),
+            app: None,
+        };
+        let whole = Handler {
+            shown: String::new(),
+            program: id.clone(),
+            app: None,
+        };
+        return if runs_code(&judged) || runs_code(&whole) {
+            last
+        } else {
+            format!("flatpak:{id}")
+        };
     }
-    // sh -c "exec X ...": X.
+    // sh -c "exec X ..." or sh -c "X ...": X, but only for one plain command; a script with anything more
+    // (;, &, |, $(...), `...`, < or >, or several lines) stays the shell, which is refused.
     if matches!(program.as_str(), "sh" | "bash" | "dash" | "zsh")
         && rest.first().is_some_and(|w| w == "-c")
         && depth < 4
     {
         if let Some(script) = rest.get(1) {
+            let plain =
+                !script.contains([';', '&', '|', '`', '<', '>', '\n']) && !script.contains("$(");
+            if !plain {
+                return program;
+            }
             let inner = program_of_words(&shell_words(script), depth + 1);
             return if inner.is_empty() { program } else { inner };
         }
         return program;
     }
-    // An interpreter given a script of its own (an absolute path, not a field code or code): the script.
+    // An interpreter given a script of its own (an absolute path, not a field code or code): the script, which
+    // is itself judged (ipython3, jupyter and the like run what they are given).
     let interpreter = Handler {
         shown: String::new(),
         program: program.clone(),
@@ -663,12 +823,70 @@ mod tests {
             ("python3 %f", "python3"),
             ("python3 -c 'import x' %f", "python3"),
             ("sh %f", "sh"),
+            // One plain command only through sh -c (M-b).
+            ("sh -c 'cd /opt/x && ./run %f'", "sh"),
+            ("sh -c 'evince %f; rm -rf ~'", "sh"),
+            ("sh -c 'evince $(cat x) %f'", "sh"),
+            ("sh -c 'evince %f > /dev/null'", "sh"),
+            ("sh -c 'evince %f | cat'", "sh"),
+            // flatpak run's own options (M-c).
+            ("flatpak run --command=sh org.gnome.Evince %f", "sh"),
+            ("flatpak run --command sh org.gnome.Evince %f", "sh"),
+            (
+                "flatpak run --branch stable --arch x86_64 org.gnome.Evince %U",
+                "flatpak:org.gnome.evince",
+            ),
+            (
+                "flatpak run --filesystem host org.gnome.Ptyxis %f",
+                "ptyxis",
+            ),
+            ("flatpak run com.mitchellh.ghostty %f", "ghostty"),
+            // A script that is a runner itself (M-a).
+            ("python3 /usr/bin/ipython3 %f", "ipython3"),
+            (
+                "/usr/bin/python3 /usr/local/bin/jupyter-notebook %f",
+                "jupyter-notebook",
+            ),
             ("", ""),
         ] {
             assert_eq!(program_of_command(line), program, "{line}");
         }
         assert!(!runs_code(&h("flatpak:org.gnome.evince")));
         assert!(runs_code(&h("python3")));
+        for runner in [
+            "ipython3",
+            "jupyter-lab",
+            "uv",
+            "uvx",
+            "pipx",
+            "npx",
+            "tsx",
+            "ts-node",
+            "ptyxis",
+            "ghostty",
+            "foot",
+            "blackbox",
+            "qterminal",
+            "mate-terminal",
+            "lxterminal",
+            "terminology",
+            "guake",
+            "yakuake",
+            "urxvt",
+            "rxvt-unicode",
+            "cosmic-term",
+            "cool-retro-term",
+            "deepin-terminal",
+            "kitty",
+            "st",
+        ] {
+            assert!(runs_code(&h(runner)), "{runner}");
+        }
+        assert_eq!(
+            program_of_command("sh -c 'exec evince %U'"),
+            "evince",
+            "one plain command is seen through"
+        );
     }
 
     fn h(program: &str) -> Handler {
@@ -799,5 +1017,13 @@ mod tests {
         assert_eq!(kind("/mnt/my share/b.pdf").as_deref(), Some("cifs"));
         assert_eq!(kind("/home/me/remote/x").as_deref(), Some("fuse.sshfs"));
         assert_eq!(kind("/media/stick/doc.pdf").as_deref(), Some("vfat"));
+        // The mount point, the key a stuck judgement is kept under.
+        let point = |p: &str| mount_point_in_table(table, Path::new(p));
+        assert_eq!(point("/mnt/nfs/a/b.pdf").as_deref(), Some("/mnt/nfs"));
+        assert_eq!(
+            point("/mnt/my share/b.pdf").as_deref(),
+            Some("/mnt/my share")
+        );
+        assert_eq!(point("/home/me/notes.txt").as_deref(), Some("/"));
     }
 }

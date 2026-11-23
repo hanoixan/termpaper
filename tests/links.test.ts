@@ -14,7 +14,7 @@ const invoked = vi.fn((cmd: string, _args?: unknown): Promise<unknown> =>
 vi.mock('../src/invoke', () => ({ invoke: (cmd: string, args?: unknown) => invoked(cmd, args) }));
 
 import { Terminal } from '@xterm/xterm';
-import { activateLink, attachLinks, isLinkClick, linkVerdict, normaliseLink, notePress, oscLinkHandler, shownAddress, type LinkActions, type LinkCheck } from '../src/links';
+import { activateLink, attachLinks, isLinkClick, linkVerdict, normaliseLink, notePress, oscLinkHandler, refusalNotice, setLinkNotice, shownAddress, type LinkActions, type LinkCheck } from '../src/links';
 import { REFUSED_LINK_SCHEMES } from '../src/generated/contract';
 import { confirmLink } from '../src/link-confirm';
 import { log } from '../src/log';
@@ -31,8 +31,9 @@ function fakes(confirmed = true, mac = false, checked: Partial<LinkCheck> = {}) 
   const open = vi.fn((_url: string, _asked: boolean, _shown?: string) => Promise.resolve());
   const check = vi.fn((url: string): Promise<LinkCheck> => Promise.resolve({ verdict: 'ask', scheme: new URL(url).protocol.slice(0, -1), shown: url, folder: false, ...checked }));
   const confirm = vi.fn((_shown: string, _scheme: string, _folder: boolean, _handler: string | null) => Promise.resolve(confirmed));
-  const actions: LinkActions = { open, check, confirm, mac };
-  return { open, check, confirm, actions };
+  const notice = vi.fn((_text: string) => {});
+  const actions: LinkActions = { open, check, confirm, notice, mac };
+  return { open, check, confirm, notice, actions };
 }
 
 afterEach(() => {
@@ -138,12 +139,40 @@ describe('activateLink', () => {
     expect(no.open).not.toHaveBeenCalled();
   });
 
-  it('neither asks nor opens a file: link the Rust side refused (a program, another machine)', async () => {
-    const { open, confirm, actions } = fakes(true, false, { verdict: 'refuse', shown: '' });
-    await activateLink(press({ ctrlKey: true }), 'file:///C:/Users/Public/x.exe', actions);
-    await activateLink(press({ ctrlKey: true }), 'file://attacker.example/share/x.pdf', actions);
-    expect(confirm).not.toHaveBeenCalled();
-    expect(open).not.toHaveBeenCalled();
+  it('neither asks nor opens a file: link the Rust side refused, and the pane says why', async () => {
+    const program = fakes(true, false, { verdict: 'refuse', shown: '', why: 'it is a program or a script' });
+    await activateLink(press({ ctrlKey: true }), 'file:///C:/Users/Public/x.exe', program.actions);
+    const remote = fakes(true, false, { verdict: 'refuse', shown: '', why: 'it is on another machine' });
+    await activateLink(press({ ctrlKey: true }), 'file://attacker.example/share/x.pdf', remote.actions);
+    const none = fakes(true, false, { verdict: 'refuse', shown: '', why: 'no program is set to open it' });
+    await activateLink(press({ ctrlKey: true }), 'file:///home/me/notes.txt', none.actions);
+    for (const f of [program, remote, none]) {
+      expect(f.confirm).not.toHaveBeenCalled();
+      expect(f.open).not.toHaveBeenCalled();
+    }
+    expect(program.notice).toHaveBeenCalledWith('Not opened: a program or a script');
+    expect(remote.notice).toHaveBeenCalledWith('Not opened: on another machine');
+    expect(none.notice).toHaveBeenCalledWith('Not opened: no program is set to open this file');
+  });
+
+  it('says why for a scheme refused outright, a drive\'s path, and a link the system could not take', async () => {
+    vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const { notice, actions } = fakes();
+    await activateLink(press({ ctrlKey: true }), 'ssh://attacker.example', actions);
+    await activateLink(press({ ctrlKey: true }), 'C:\\Windows\\System32\\calc.exe', actions);
+    actions.open = () => Promise.reject(new Error('a file: link no longer opens what the question showed'));
+    await activateLink(press({ ctrlKey: true }), 'https://example.com/', actions);
+    expect(notice.mock.calls.map((c) => c[0])).toEqual([
+      'Not opened: ssh: links are never opened',
+      "Not opened: a drive's path, not a link",
+      'Not opened: a file: link no longer opens what the question showed',
+    ]);
+  });
+
+  it('says nothing at a plain click', async () => {
+    const { notice, actions } = fakes();
+    await activateLink(press(), 'javascript:alert(1)', actions);
+    expect(notice).not.toHaveBeenCalled();
   });
 
   it('refuses javascript: and data: links and a drive\'s path, logging only their scheme', async () => {
@@ -175,6 +204,15 @@ describe('activateLink', () => {
     const { confirm, actions } = fakes(false, false, { shown: 'C:\\Users\\me\\notes.txt', handler: 'Notepad' });
     await activateLink(press({ ctrlKey: true }), 'file:///C:/Users/me/notes.txt', actions);
     expect(confirm).toHaveBeenCalledWith('C:\\Users\\me\\notes.txt', 'file', false, 'Notepad');
+  });
+});
+
+describe('refusalNotice', () => {
+  it('words each reason for the pane, and any other as it is', () => {
+    expect(refusalNotice('it opens with a program that runs code or reaches another machine')).toBe('Not opened: the program that opens it runs code or reaches another machine');
+    expect(refusalNotice("a previous link's place is not answering")).toBe("Not opened: a previous link's folder is not answering");
+    expect(refusalNotice('it is too long')).toBe('Not opened: too long');
+    expect(refusalNotice(null)).toBe('Not opened');
   });
 });
 
@@ -215,7 +253,8 @@ describe('a terminal\'s links', () => {
   const write = (data: string) => new Promise<void>((resolve) => terminal.write(data, resolve));
 
   it('takes OSC 8 links of every scheme to Termpaper\'s handler', () => {
-    expect(terminal.options.linkHandler?.activate).toBe(oscLinkHandler.activate);
+    expect(typeof terminal.options.linkHandler?.activate).toBe('function');
+    expect(oscLinkHandler.allowNonHttpProtocols).toBe(true);
     expect(terminal.options.linkHandler?.allowNonHttpProtocols).toBe(true);
   });
 
@@ -229,6 +268,17 @@ describe('a terminal\'s links', () => {
     expect(invoked.mock.calls.map((c) => (c[1] as { url: string }).url).sort()).toEqual(['https://example.com/web', 'https://example.org/osc']);
     expect(engineConfirm).not.toHaveBeenCalled();
     expect(engineOpen).not.toHaveBeenCalled();
+  });
+
+  it('says in the terminal\'s pane why a link was refused', async () => {
+    vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const said = vi.fn();
+    setLinkNotice(terminal, said);
+    await write('\x1b]8;;javascript:alert(1)\x1b\\JS\x1b]8;;\x1b\\\r\n');
+    const [link] = await linksOn(1);
+    const mac = /Mac/.test(navigator.platform);
+    link!.activate(press({ ctrlKey: !mac, metaKey: mac }), link!.text);
+    await vi.waitFor(() => expect(said).toHaveBeenCalledWith('Not opened: javascript: links are never opened'));
   });
 
   it('gives an OSC 8 file: link to Termpaper\'s question, not the engine\'s', async () => {
