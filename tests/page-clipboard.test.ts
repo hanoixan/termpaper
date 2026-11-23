@@ -79,12 +79,14 @@ describe('the terminal answers a page only for the user\'s own key press, in the
     const source = frameWindow();
     let pressed = true;
     let focused = true;
+    let windowHasKeyboard = true;
     const copies: string[] = [];
     const io = {
       pressed: vi.fn(async () => pressed),
       read: async () => 'the clipboard',
       copy: (t: string) => { copies.push(t); },
       focusedFrame: (s: MessageEventSource | null) => (focused && s === (source as unknown) ? ({} as HTMLIFrameElement) : null),
+      hasFocus: () => windowHasKeyboard,
     };
     const ac = new AbortController();
     wirePageClipboard(window, ac.signal, io);
@@ -112,6 +114,25 @@ describe('the terminal answers a page only for the user\'s own key press, in the
     ask(window, source, '_paste');
     await flush();
     expect(io.pressed).not.toHaveBeenCalled();
+
+    // Another app or another Termpaper window has the keyboard (the user pastes there): this window's page,
+    // its frame still the active element here, gets nothing, and no press is asked about.
+    focused = true;
+    windowHasKeyboard = false;
+    source.postMessage.mockClear();
+    ask(window, source, '_paste');
+    ask(window, source, '_copy', { text: 'planted' });
+    await flush(); await flush();
+    expect(io.pressed).not.toHaveBeenCalled();
+    expect(source.postMessage).not.toHaveBeenCalled();
+    expect(copies).toEqual(['selected']);
+
+    // The window loses the keyboard while the press is checked: nothing is pasted.
+    windowHasKeyboard = true;
+    io.pressed.mockImplementation(async () => { windowHasKeyboard = false; return true; });
+    ask(window, source, '_paste');
+    await flush(); await flush();
+    expect(source.postMessage).not.toHaveBeenCalled();
     ac.abort();
   });
 });

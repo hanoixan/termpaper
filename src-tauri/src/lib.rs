@@ -1510,6 +1510,7 @@ fn app_commands() -> (
         clipboard::clipboard_write_text,
         clipboard::native_paste,
         clipboard::clipboard_key_pressed,
+        clipboard::clipboard_key_taken,
         window_is_maximized,
         window_set_maximized,
         window_corners_square,

@@ -111,7 +111,7 @@ export interface Settings {
    * the pane menu's; on the pane's bar it still opens the menu.
    */
   shiftRightClickToProgram: boolean;
-  /** A program may set the clipboard with OSC 52 (osc52.ts); off, such a set is refused. Reading it never is allowed. */
+  /** A program may set the clipboard with OSC 52 (osc52.ts), as NEXT.md asks: on by default; off, such a set is refused. Reading it never is allowed. */
   programsSetClipboard: boolean;
 }
 
@@ -157,7 +157,7 @@ const DEFAULTS: Readonly<Settings> = {
   checkForUpdates: true,
   warnMultiLinePaste: true,
   shiftRightClickToProgram: false,
-  programsSetClipboard: false,
+  programsSetClipboard: true,
   frozenContentCapture: 'page',
 };
 

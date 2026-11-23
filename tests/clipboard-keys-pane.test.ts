@@ -198,8 +198,10 @@ describe('the copy and paste keys in a Linux pane', () => {
     pane.dispose();
   });
 
-  it('a program sets the clipboard with OSC 52 where Settings allow it (off by default), and cannot read it', async () => {
+  it('a program sets the clipboard with OSC 52 unless Settings turn it off (on by default), and cannot read it', async () => {
     const pane = await makePane(invoke, SplitViewTree);
+    expect(getSettings().programsSetClipboard).toBe(true);
+    getSettings().programsSetClipboard = false;
     const off = vi.spyOn(log, 'warn').mockImplementation(() => {});
     await pane.output(`\x1b]52;c;${btoa('not allowed')}\x07`);
     await settle();
@@ -209,7 +211,6 @@ describe('the copy and paste keys in a Linux pane', () => {
     getSettings().programsSetClipboard = true;
     await pane.output(`\x1b]52;c;${btoa('from the program')}\x07`);
     await settle();
-    getSettings().programsSetClipboard = false;
     expect(copies).toEqual(['from the program']);
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     await pane.output('\x1b]52;c;?\x07');

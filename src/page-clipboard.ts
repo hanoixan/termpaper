@@ -7,11 +7,14 @@
  * and Cmd+V are the Edit menu's, which reach its field natively, and its Select All is passed on to it (main.ts).
  *
  * A page gets no clipboard read, nor write, it controls. Termpaper answers a request only
- * - from the frame that has the keyboard (frame-focus.ts focusedFrameOf), and
- * - when the user has just pressed that key themselves (src-tauri/src/clipboard.rs `clipboard_key_pressed`):
- *   on Windows the keyboard's own state, the key still down as its request arrives; on Linux GTK's key event,
- *   which only the keyboard makes, noted as the view gets it and taken by the one request it answers.
- *   A page's script can post a request, or make up a KeyboardEvent, but cannot press the user's keys.
+ * - while this window has the keyboard (document.hasFocus, and Rust's own check of the window), and in it the
+ *   frame that asks (frame-focus.ts focusedFrameOf), and
+ * - for the user's own press of that key in this window (src-tauri/src/clipboard.rs `clipboard_key_pressed`):
+ *   the engine's key events for this window's view, which only the keyboard makes (WebView2's
+ *   AcceleratorKeyPressed on Windows, GTK's key-press on Linux), noted per window and taken by the one request
+ *   it answers, within a second and a half. A press another app or another Termpaper window had answers
+ *   nothing here, and a press the pane took itself is let go (`clipboard_key_taken`). A page's script can post
+ *   a request, or make up a KeyboardEvent, but cannot press the user's keys.
  * The text goes back only to that frame, whose runtime inserts it into the field the key was pressed in, if
  * that field still has the keyboard: what any paste gives the page it is pasted into, and no more.
  */
@@ -29,6 +32,8 @@ interface PageClipboardIO {
   read(): Promise<string | null>;
   copy(text: string): void;
   focusedFrame(source: MessageEventSource | null): HTMLIFrameElement | null;
+  /** Whether this window has the keyboard (document.hasFocus). */
+  hasFocus(): boolean;
 }
 
 const real: PageClipboardIO = {
@@ -36,9 +41,10 @@ const real: PageClipboardIO = {
   read: readClipboard,
   copy: (text) => copyText(text, 'copy (a page)'),
   focusedFrame: (source) => focusedFrameOf(source),
+  hasFocus: () => document.hasFocus(),
 };
 
-/** The dev harness's checks stand in for the user's key press: only its build ever sets this. */
+/** The dev harness's checks stand in for the user's key press, in a window they never focus: only its build ever sets this. */
 let checksPressKeys = false;
 
 /** The dev harness: a page's copy or paste request is taken as the user's own key press (its keys are made up). */
@@ -51,13 +57,14 @@ export function wirePageClipboard(win: Window, signal: AbortSignal, io: PageClip
   win.addEventListener('message', (event: MessageEvent) => {
     const { type, name, data } = (event.data ?? {}) as { type?: string; name?: string; data?: { text?: unknown } };
     if (type !== 'termpaper' || (name !== '_paste' && name !== '_copy')) return;
-    if (!io.focusedFrame(event.source)) return;
+    // This window has the keyboard, and in it this frame.
+    if (!(checksPressKeys || io.hasFocus()) || !io.focusedFrame(event.source)) return;
     const source = event.source as Window;
     const key = name === '_copy' ? 'copy' : 'paste';
     const pressed = checksPressKeys ? Promise.resolve(true) : io.pressed(key);
     pressed.then(async (yes) => {
-      // The frame may have lost the keyboard meanwhile.
-      if (!yes || !io.focusedFrame(source)) return;
+      // The window or the frame may have lost the keyboard meanwhile.
+      if (!yes || !(checksPressKeys || io.hasFocus()) || !io.focusedFrame(source)) return;
       if (key === 'copy') {
         const text = data?.text;
         if (typeof text === 'string' && text && text.length <= MAX_COPY_CHARS) io.copy(text);

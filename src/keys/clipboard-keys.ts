@@ -40,7 +40,8 @@ export function ctrlVPastesSetting(setting: boolean | undefined, platform: KeyPl
 export interface ClipboardKeyState {
   platform: KeyPlatform;
   ctrlVPastes: boolean;
-  hasSelection: boolean;
+  /** Whether text is selected: asked only for Ctrl+C, the one key it decides (a function, so other keys cost nothing). */
+  hasSelection: boolean | (() => boolean);
   /** No paste key acts (a pane's selection cursor mode, which takes the keys): they go on as any key. */
   noPaste?: boolean;
 }
@@ -82,7 +83,7 @@ function keyAction(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'a
   }
   if (!e.ctrlKey) return null;
   if (e.shiftKey) return letter === 'c' ? 'copy' : letter === 'v' ? 'paste' : null;
-  if (letter === 'c' && state.hasSelection) return 'copy';
+  if (letter === 'c' && (typeof state.hasSelection === 'function' ? state.hasSelection() : state.hasSelection)) return 'copy';
   if (letter === 'v' && state.ctrlVPastes) return 'paste';
   return null;
 }

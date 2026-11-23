@@ -654,10 +654,13 @@ export class SplitViewTree {
         const platform = keysPlatform();
         // Selection cursor mode keeps the paste keys (it takes the keys); copy acts there.
         return {
-          platform, ctrlVPastes: ctrlVPastesSetting(getSettings().ctrlVPastes, platform), hasSelection: hasSelectionIn(leaf),
+          platform, ctrlVPastes: ctrlVPastesSetting(getSettings().ctrlVPastes, platform), hasSelection: () => hasSelectionIn(leaf),
           noPaste: leaf.selectionCursor.active,
         };
       }, (action, e) => {
+        // The press is the pane's: no program's page in this window may take it for a request of its own
+        // (page-clipboard.ts).
+        if (keysPlatform() !== 'mac') invoke('clipboard_key_taken').catch(() => {});
         services.pageInput.typed('', keyInfo(e), { typed: '', instead: () => this.clipboardAction(leaf, action) });
       }),
       cwd: opts.cwd ?? null,

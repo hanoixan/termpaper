@@ -1455,7 +1455,7 @@
     {
       "id": "osc52",
       "title": "OSC 52 sets the clipboard; a read is refused",
-      "text": "With Settings' Programs may set the clipboard off (the default), an OSC 52 sets nothing. On: harness/checks/assets/osc52_probe.py sets the clipboard with OSC 52 (base64), then asks to read it back: the clipboard has its text, and the program gets no reply. A set past the 1 MiB limit (1.1 MiB) sets nothing. A set of the primary selection (p) goes there on Linux, and to the clipboard where there is none. The log says what was refused.",
+      "text": "With Settings' Programs may set the clipboard turned off (it is on by default), an OSC 52 sets nothing. On: harness/checks/assets/osc52_probe.py sets the clipboard with OSC 52 (base64), then asks to read it back: the clipboard has its text, and the program gets no reply. A set past the 1 MiB limit (1.1 MiB) sets nothing. A set of the primary selection (p) goes there on Linux, and to the clipboard where there is none. The log says what was refused.",
       "kind": "auto",
       "run": [
         {

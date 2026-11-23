@@ -387,6 +387,8 @@ pub fn apply(webview: &tauri::Webview) {
     {
         let label = webview.label().to_string();
         let _ = webview.with_webview(move |platform| {
+            // The user's own copy and paste keys in this window, for a program's page that asks (clipboard.rs).
+            crate::clipboard::watch_keys(&platform, label.clone());
             let result = win::settings(&platform).and_then(|s| {
                 let mut missing = Vec::new();
                 for (name, on) in SETTINGS {
@@ -422,8 +424,11 @@ pub fn apply(webview: &tauri::Webview) {
     #[cfg(target_os = "linux")]
     {
         let label = webview.label().to_string();
-        if let Err(e) = webview.with_webview(|platform| {
+        let keys_label = label.clone();
+        if let Err(e) = webview.with_webview(move |platform| {
             linux::guard(&platform.inner());
+            // The user's own copy and paste keys in this window, for a program's page that asks (clipboard.rs).
+            crate::clipboard::watch_keys(&platform.inner(), keys_label);
             // The system's frame has its border outside the page: no band in it to hold presses from.
             if !crate::frame::system() {
                 crate::scrollbar::hold_band_presses(&platform.inner());
@@ -522,8 +527,6 @@ pub mod linux {
             }
         }
         let_go_when_destroyed(webview);
-        // The user's own copy and paste keys, for a program's page that asks Termpaper to paste (clipboard.rs).
-        crate::clipboard::watch_keys(webview);
         #[cfg(feature = "dev-harness")]
         count_views(webview);
         webview.connect_context_menu(|_, _, _, _| true);

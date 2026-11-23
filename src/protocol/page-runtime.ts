@@ -201,6 +201,9 @@ window.termpaper = (() => {
   // prevented). The page never reads the clipboard: it asks the terminal, which pastes only while the user's own
   // key press is fresh and this frame has the keyboard, the text going into the field that had it.
   var ON_MAC_KEYS = /Mac/.test(navigator.platform);
+  // Windows: the Insert keys are left to the engine, which copies and pastes with them in a field itself
+  // (WebView2 tells Termpaper of keys with Ctrl or Alt alone, so it could not see Shift+Insert pressed).
+  var INSERT_IS_ENGINES = /Windows/.test(navigator.userAgent);
   var pasteInto = null;
   function editableField(el) {
     if (!el) return false;
@@ -216,8 +219,9 @@ window.termpaper = (() => {
   window.addEventListener('keydown', function(event) {
     if (ON_MAC_KEYS || event.defaultPrevented || event.altKey || event.metaKey || event.isComposing) return;
     var letter = keyLetter(event);
-    var copy = (event.ctrlKey && event.shiftKey && letter === 'c') || (event.key === 'Insert' && event.ctrlKey && !event.shiftKey);
-    var paste = (event.ctrlKey && event.shiftKey && letter === 'v') || (event.key === 'Insert' && event.shiftKey && !event.ctrlKey);
+    var insert = event.key === 'Insert' && !INSERT_IS_ENGINES;
+    var copy = (event.ctrlKey && event.shiftKey && letter === 'c') || (insert && event.ctrlKey && !event.shiftKey);
+    var paste = (event.ctrlKey && event.shiftKey && letter === 'v') || (insert && event.shiftKey && !event.ctrlKey);
     if (!copy && !paste) return;
     event.preventDefault();
     if (event.repeat) return;

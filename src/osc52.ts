@@ -1,7 +1,7 @@
 /**
  * OSC 52: a program sets the clipboard (`ESC ] 52 ; Pc ; Pd ST`, Pd the text in base64), as tmux, Neovim and
- * programs over SSH do, when Settings' "Programs may set the clipboard" is on (off by default: output from any
- * program, a file `cat`, a remote host, could otherwise put text on the clipboard unseen). Setting only: a read (`Pd` of `?`), which would hand the clipboard's text to whatever
+ * programs over SSH do, unless Settings' "Programs may set the clipboard" is off (it is on by default: a paste
+ * carries no control characters, vendor/xterm PATCHES.md 27, so text set so cannot break out of bracketed paste). Setting only: a read (`Pd` of `?`), which would hand the clipboard's text to whatever
  * runs in the pane, is refused, and answered with nothing. The text goes to the system clipboard through
  * Termpaper's own command (clipboard.ts), never the engine's API; where the program names the primary selection
  * (`p` in Pc) it goes there too, on Linux, the one platform that has one. Elsewhere every target is the
