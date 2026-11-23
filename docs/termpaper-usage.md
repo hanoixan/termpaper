@@ -16,7 +16,7 @@ In Termpaper's own frame (Settings > **Window frame** > **Termpaper**), the titl
 | **[ ]** | Toggle maximize / restore |
 | **X** | Close window |
 
-The empty space between the tabs and the gear, and the gap between the gear and the window controls, are drag regions for moving the window.
+The window sets button and the gear sit one window button's width from the window controls. The empty space between the tabs and the window sets button, and the gap between the gear and the window controls, are drag regions for moving the window.
 
 In Termpaper's frame, on Linux the outer 5 px of the window (10 px at 200% scale) is its resize border: a press there resizes the window, even over the title bar's tabs and buttons, and a double click there does not maximize it. A maximized window has no such border.
 
@@ -44,6 +44,8 @@ Click the **+** button next to the tab bar to open a dropdown of available shell
 
 Click any tab in the tab bar to switch to it.
 
+With **View tab on hover** on (Settings, on by default), the mouse on a tab shows that tab's panes at once, in place of the selected tab's; moved off the tab bar, or onto the selected tab, it shows the selected tab's again. Nothing else changes: the selected tab stays selected and keeps the keyboard. Click the tab to keep it. Scrolling a long tab bar with **Shift**+wheel shows the tab that comes under the mouse once the bar has been still for 80 ms, so a fast scroll does not show every tab it passes.
+
 ### Closing Tabs
 
 Click the **X** button on a tab to close it. The close button appears on hover or when the tab is active. Closing the last tab closes the window.
@@ -58,7 +60,9 @@ Drag a tab away from the tab bar to tear it off into a new window. If you drop i
 
 ### Tab Titles
 
-Tab titles are set automatically from the shell via OSC escape sequences (OSC 0, 1, 2). Long titles are truncated to 20 characters with an ellipsis.
+Each tab shows its title on top, and below it, smaller, its activity glyph, a space and its shell's name (the glyph and the bell with **Show tab activity**). The selected tab hides its title: its pane bar, in the tab's colour, shows it. Tabs have a rounded upper right corner, and sit 2 px from the title bar's top (the first 2 px from its left).
+
+Tab titles are set automatically from the shell via OSC escape sequences (OSC 0, 1, 2). Long titles are shortened to 20 characters with an ellipsis in the middle; a title or shell name still too long for its tab fades out over its last fifth, to half its opacity.
 
 ---
 
@@ -208,6 +212,8 @@ Click the **gear** at the right of the title bar, left of the window buttons, to
 | Color override: Saturation | Slider | -100% -- 100% | 0% |
 | Color override: Brightness | Slider | 0% -- 100% | 50% |
 | Color override: Contrast | Slider | -100% -- 100% | 0% |
+| Show tab activity | Checkbox | On / Off | On |
+| View tab on hover | Checkbox | On / Off | On |
 | Pane bar height | Slider | 1px -- 48px | 18px |
 | Show pane bar only on hover | Checkbox | On / Off | Off |
 | Focused pane min width | Slider | Off, 5% -- 95% | Off |
@@ -224,7 +230,7 @@ Click the **gear** at the right of the title bar, left of the window buttons, to
 - **Window opacity** controls the overall window transparency (see through to the desktop). It is offered where the window can be made see-through: Windows, macOS, and Linux with a compositor (every Wayland desktop, and X11 with a compositing manager). On an X11 desktop without one, Settings leaves it out.
 - **Window frame** is the system's frame and window buttons (the default; see [The system's frame](#the-systems-frame)), or Termpaper's own title bar. It applies at the next start: windows already open keep theirs, and so do new ones until every Termpaper window has closed and Termpaper is opened again. Until then, Settings says so under it.
 - **Mica backdrop** (Windows 11 22H2 and later, in the system's frame) puts Mica under the tab row instead of the title bar colour.
-- **Window chrome color** colours the title bar row: the tabs and the buttons beside them (the pane bars, dividers and this panel keep Termpaper's colours). Until you set it, it is the system's own title bar colour: on Windows, the accent colour when *Show accent color on title bars and window borders* is on (Personalization, Colors), else the dark or light mode's for apps, and under a contrast theme its title bar colours; on macOS, the window background of dark or light mode; on Linux, the title bar of KDE Plasma's colour scheme, elsewhere the GTK theme's. It follows a change of these as you make it. A window in the background takes the system's colour for an inactive title bar where it has its own (Windows' *AccentColorInactive* with the accent on title bars, KDE's colour scheme's inactive Header colour); a colour you set is the same in both. In a window in the background the text and icons are dimmed too, the set colour's included, as the systems dim an inactive title bar's: the active tab's title still at 4.5:1, the icons and the other tabs' titles at 3:1. The tabs, their hover and the active tab are shades of it, and the text and icons on it are dark or light so they read on it (at least WCAG's 4.5:1 contrast). **System** beside it goes back to the system's colour. In the system's frame it is greyed out: the row has the system's colour.
+- **Window chrome color** colours the title bar row: the tabs and the buttons beside them, and the pane bars as the tabs (the focused pane's bar in the selected tab's colour, the others' in a tab's; dividers and this panel keep Termpaper's colours). Until you set it, it is the system's own title bar colour: on Windows, the accent colour when *Show accent color on title bars and window borders* is on (Personalization, Colors), else the dark or light mode's for apps, and under a contrast theme its title bar colours; on macOS, the window background of dark or light mode; on Linux, the title bar of KDE Plasma's colour scheme, elsewhere the GTK theme's. It follows a change of these as you make it. A window in the background takes the system's colour for an inactive title bar where it has its own (Windows' *AccentColorInactive* with the accent on title bars, KDE's colour scheme's inactive Header colour); a colour you set is the same in both. In a window in the background the text and icons are dimmed too, the set colour's included, as the systems dim an inactive title bar's: the active tab's title still at 4.5:1, the icons and the other tabs' titles at 3:1. The tabs, their hover and the active tab are shades of it, and the text and icons on it are dark or light so they read on it (at least WCAG's 4.5:1 contrast). **System** beside it goes back to the system's colour. In the system's frame it is greyed out: the row has the system's colour.
 - **Background type** is what is behind the terminal text: an **Image** (**Background image**) or a **Webpage** (**Background webpage**; see [Webpage backgrounds](#webpage-backgrounds)). The **Background opacity** slider controls how visible either is; it is disabled when none is set. **Screen space** spans either across the whole desktop (see [Screen space backgrounds](#screen-space-backgrounds)).
 - **Color override** (closed at first: click it to open it) changes every color the terminals draw: the default text and background colors, the 16 ANSI colors, the 256-color palette, true color (24-bit) text and backgrounds, the cursor and the selection, and the colors a program sets for itself (OSC 4, 10, 11, 12), which it takes as they are set and changes as it does the others. It applies in every window at once. Pictures a program shows (canvas textures, content pages) are drawn as the program sent them. A program's own background colour (OSC 11) fills its cells, but the pane's padding keeps the background color from Settings. Changing Background color or Default text color in Settings puts back the colors a program set for itself. **Temperature** shifts their hue. **Saturation** above 0 boosts their saturation toward its maximum, and below 0 takes it away, to grey at -100%. **Brightness** is normal at 50%: below, it darkens them toward black (black at 0%); above, it boosts their brightness toward its maximum (at 100%). A brightness saved before 50% was normal keeps its look (the old 0-100% becomes 50-100%). **Contrast** above 0 spreads each color's channels away from the middle grey, and below 0 gathers them toward it (all of it at -100%, where all text and its background are the same grey).
 - **Focused pane min width** and **min height** show the focused pane at least that share of the tab's width and height, shrinking the other panes to make room, while it has focus. Your own split sizes are kept: they come back when focus moves, and they are what is saved. Dragging a divider (or resizing from the keyboard) while a pane is enlarged makes the sizes you see your own.

@@ -26,6 +26,8 @@ import { chromeGlyphColours } from './chrome';
 import { log, errorKind, warnWith } from './log';
 import { BELL_ICON } from './icons';
 import { windowSize } from './window-options';
+import { TabHover } from './tab-hover';
+import { TabFades } from './tab-fade';
 
 export { setNewDropdownMode } from './tab-focus-mode';
 export type { NewButtonMode } from './tab-focus-mode';
@@ -48,7 +50,10 @@ interface TabElementActions {
   unhover(): void;
 }
 
-/** A tab's element in the tab bar: its shell, status (bell, activity), title and close button. */
+/**
+ * A tab's element in the tab bar: its title over a line of its activity glyph, a space, its shell and its
+ * bell, then its close button. The title is hidden on the selected tab, whose pane bar shows it (titlebar.css).
+ */
 function createTabElement(tabId: string, shellName: string, actions: TabElementActions): {
   tabEl: HTMLElement;
   tabLabel: HTMLSpanElement;
@@ -84,23 +89,29 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
     bellEl.removeAttribute('aria-label');
   });
 
-  const statusContainer = document.createElement('span');
-  statusContainer.className = 'tab-status';
-  statusContainer.appendChild(bellEl);
-  statusContainer.appendChild(activityEl);
-  if (!getSettings().showTabActivity) statusContainer.style.display = 'none';
+  // The status, shown with Settings' Show tab activity: the glyph first on the line, a space after it
+  // (`tab-status-lead`), then the shell; the bell at the line's end.
+  const lead = document.createElement('span');
+  lead.className = 'tab-status tab-status-lead';
+  lead.append(activityEl, document.createTextNode(' '));
+  const bellStatus = document.createElement('span');
+  bellStatus.className = 'tab-status tab-status-bell';
+  bellStatus.appendChild(bellEl);
+  if (!getSettings().showTabActivity) {
+    lead.style.display = 'none';
+    bellStatus.style.display = 'none';
+  }
 
   const shellRow = document.createElement('div');
   shellRow.className = 'tab-shell-row';
-  shellRow.appendChild(tabShellLabel);
-  shellRow.appendChild(statusContainer);
+  shellRow.append(lead, tabShellLabel, bellStatus);
 
   const tabLabel = document.createElement('span');
   tabLabel.textContent = shellName;
   tabLabel.className = 'tab-title';
 
-  tabTextWrap.appendChild(shellRow);
   tabTextWrap.appendChild(tabLabel);
+  tabTextWrap.appendChild(shellRow);
   tabEl.appendChild(tabTextWrap);
 
   const closeBtn = document.createElement('button');
@@ -166,6 +177,11 @@ export class TabManager {
   private tooltipEl: HTMLElement | null = null;
   private tooltipTimer: ReturnType<typeof setTimeout> | null = null;
   private tooltipTabId: string | null = null;
+  /** The tab whose view shows in place of the selected tab's while the mouse is on it (tab-hover.ts), or null. */
+  private viewedTabId: string | null = null;
+  private hover: TabHover;
+  /** Each tab's title and shell, faded where too long (tab-fade.ts). */
+  private fades = new TabFades();
   /** Sessions being released, waiting for the mark that their output before the hold has all arrived. */
   private heldWaits = new Map<string, () => void>();
   /** How long a tear-off waits for that mark before going on without it. */
@@ -211,6 +227,15 @@ export class TabManager {
       onDragEnd: () => {
         emit('tab-drag-end', { sourceLabel }).catch(warnWith('tab', 'Could not tell the windows a drag ended:'));
       },
+    });
+
+    this.hover = new TabHover(tabBar, {
+      enabled: () => getSettings().viewTabOnHover,
+      tabAt: (x, y) => {
+        const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('.titlebar-tab');
+        return el && tabBar.contains(el) ? el.dataset.tabId ?? null : null;
+      },
+      view: (tabId) => this.viewTab(tabId),
     });
   }
 
@@ -515,6 +540,7 @@ export class TabManager {
     // Its text's capitals centred in their lines, whatever the font's ascent and descent (text-centre.ts).
     centreCaps(tabLabel);
     centreCaps(tabShellLabel);
+    this.fades.watch(tabEl, [tabLabel, tabShellLabel]);
     this.dragController.attachTab(tabEl);
 
     const tab: TabSession = {
@@ -616,6 +642,8 @@ export class TabManager {
     }
     tab.viewTree.detach();
 
+    if (this.viewedTabId === tabId) this.viewedTabId = null;
+    this.fades.unwatch(tab.tabElement);
     tab.container.remove();
     tab.tabElement.remove();
     this.tabs.delete(tabId);
@@ -884,11 +912,59 @@ export class TabManager {
     const raw = tabLabel({ shell: tab.shellName, cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
     setText(tab.tabLabel, this.truncateTabTitle(raw));
     setText(tab.tabShellLabel, tab.shellName);
+    this.fades.refresh(tab.tabElement);
+  }
+
+  /**
+   * Show tab `tabId`'s view over the selected tab's, while the mouse is on its tab (Settings' View tab on
+   * hover, tab-hover.ts); null, or the selected tab, shows the selected tab's again. Nothing else changes:
+   * the selected tab stays selected, its pane keeps the keyboard, and its view stays under the one shown
+   * (laid over it, the same size: neither is resized), so what it has keeps going as it was.
+   */
+  viewTab(tabId: string | null): void {
+    const next = tabId !== null && tabId !== this.activeTabId && this.tabs.has(tabId) ? tabId : null;
+    if (next === this.viewedTabId) return;
+    const was = this.viewedTabId !== null ? this.tabs.get(this.viewedTabId) : undefined;
+    this.viewedTabId = next;
+    if (was) {
+      was.tabElement.classList.remove('viewed');
+      was.container.classList.remove('tab-content-viewed');
+      was.container.style.display = 'none';
+      for (const leaf of was.viewTree.getAllLeaves()) {
+        if (!leaf.miniSplit.holding) leaf.renderer.release();
+        leaf.miniSplit.release();
+      }
+    }
+    const tab = next !== null ? this.tabs.get(next) : undefined;
+    if (tab) {
+      tab.tabElement.classList.add('viewed');
+      tab.container.classList.add('tab-content-viewed');
+      tab.container.style.display = 'flex';
+      for (const leaf of tab.viewTree.getAllLeaves()) {
+        leaf.renderer.restore();
+        leaf.miniSplit.restore();
+      }
+    }
+    // Pages of the tab no longer shown left the screen, those of the one shown reached it (RFC 3.8).
+    for (const t of [was, tab]) for (const leaf of t?.viewTree.getAllLeaves() ?? []) leaf.protocol.pages.refresh();
+  }
+
+  /** The tab whose view shows over the selected tab's (`viewTab`), or null. */
+  get viewedTab(): string | null {
+    return this.viewedTabId;
   }
 
   switchTab(tabId: string): void {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
+
+    // A tab viewed on hover is selected, or another is: the view is the selected tab's alone again.
+    if (this.viewedTabId !== null) {
+      const viewed = this.tabs.get(this.viewedTabId);
+      viewed?.tabElement.classList.remove('viewed');
+      viewed?.container.classList.remove('tab-content-viewed');
+      this.viewedTabId = null;
+    }
 
     for (const [, t] of this.tabs) {
       t.container.style.display = 'none';
@@ -906,6 +982,8 @@ export class TabManager {
     tab.container.style.display = 'flex';
     tab.tabElement.classList.add('active');
     this.activeTabId = tabId;
+    // The selected tab's title is hidden, the others' shown: each faded as it fits now.
+    for (const [, t] of this.tabs) this.fades.refresh(t.tabElement);
     // Shown again: new contexts, their canvas textures uploaded again.
     for (const leaf of tab.viewTree.getAllLeaves()) {
       leaf.renderer.restore();
@@ -937,6 +1015,8 @@ export class TabManager {
     // Dispose the entire view tree (closes all PTY sessions)
     tab.tabGlyph.dispose();
     tab.viewTree.dispose();
+    if (this.viewedTabId === tabId) this.viewedTabId = null;
+    this.fades.unwatch(tab.tabElement);
 
     // Remove DOM
     tab.container.remove();
@@ -976,9 +1056,14 @@ export class TabManager {
   applyTabActivityVisibility(show: boolean): void {
     const display = show ? '' : 'none';
     for (const [, tab] of this.tabs) {
-      const status = tab.tabElement.querySelector('.tab-status') as HTMLElement | null;
-      if (status) status.style.display = display;
+      for (const status of tab.tabElement.querySelectorAll<HTMLElement>('.tab-status')) status.style.display = display;
+      this.fades.refresh(tab.tabElement);
     }
+  }
+
+  /** Settings' View tab on hover turned off: the selected tab's view again. */
+  applyViewTabOnHover(on: boolean): void {
+    if (!on) this.viewTab(null);
   }
 
   /** A tab's glyph (activity-glyph.ts), in the chrome's colours. */

@@ -196,6 +196,7 @@ export class SettingsPanel {
 
     // 13. Show tab activity
     this.addCheckbox(body, 'showTabActivity', 'Show tab activity', false);
+    this.addCheckbox(body, 'viewTabOnHover', 'View tab on hover', false);
 
     this.addCheckbox(body, 'equalizePanes', 'Equal pane sizes on split/close', false);
     this.addSlider(body, 'paneHeaderHeight', 'Pane bar height', 1, 48, 1, px);
@@ -753,7 +754,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates', 'viewTabOnHover'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {

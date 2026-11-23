@@ -51,6 +51,8 @@ export interface Settings {
   overrideBrightnessLevel: number;
   overrideContrast: number;
   showTabActivity: boolean;
+  /** Hovering a tab shows its view until the mouse leaves it (tab-hover.ts). */
+  viewTabOnHover: boolean;
   spawnBehavior: string;
   terminalPadding: number;
   fontFamily: string;
@@ -124,6 +126,7 @@ const DEFAULTS: Readonly<Settings> = {
   overrideBrightnessLevel: 50,
   overrideContrast: 0,
   showTabActivity: true,
+  viewTabOnHover: true,
   spawnBehavior: 'newWindow',
   terminalPadding: 8,
   fontFamily: 'Cascadia Code',

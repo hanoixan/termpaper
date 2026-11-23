@@ -271,6 +271,7 @@ async function main() {
       leaf.protocol.setAlwaysAllow(settings.alwaysAllowContent);
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);
+    tabManager.applyViewTabOnHover(settings.viewTabOnHover);
     tabManager.recolourActivity();
     tabManager.applyFocusSizes();
     settingsPanel.loadValues(settings);

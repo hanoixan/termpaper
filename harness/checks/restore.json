@@ -554,10 +554,14 @@
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
         { "method": "titlebar.metrics", "expect": "\"buttonsOk\":true.*\"gearGapOk\":true" },
         { "method": "pane.headerText", "expect": "\"centred\":true.*\"inside\":true" },
-        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-title" }, "expect": "\"centred\":true.*\"inside\":true" },
-        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-shell" }, "expect": "\"centred\":true.*\"inside\":true" }
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-shell" }, "expect": "\"centred\":true.*\"inside\":true" },
+        { "method": "tab.new", "expect": "\"tabs\":\\d+" },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab:not(.active) .tab-title" }, "expect": "\"centred\":true.*\"inside\":true" },
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab:not(.active) .tab-shell" }, "expect": "\"centred\":true.*\"inside\":true" },
+        { "method": "tab.close" }
       ],
-      "verify": "Termpaper's window buttons: each 28 px wide, their edges touching, the close icon 23 px from the window's right (as with 46 px buttons) and 9 px of title bar past the close button. The gear one 46 px button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title and the active tab's title and shell: their capitals' ink centred in their lines within 1 px (they sat 2 to 4 px high on WSL), and no glyph cut: the text's ink, and accented capitals' and descenders', inside every box that clips it (WSL's capitals lost 1 px, accents 3).",
+      "verify": "Termpaper's window buttons: each 28 px wide, their edges touching, the close icon 23 px from the window's right (as with 46 px buttons) and 9 px of title bar past the close button. The gear one window button's width from the window buttons (28 px from Termpaper's, 46 px from DWM's); on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title, the active tab's shell (its title is hidden: the pane bar shows it) and another tab's title and shell: their capitals' ink centred in their lines within 1 px (they sat 2 to 4 px high on WSL), and no glyph cut: the text's ink, and accented capitals' and descenders', inside every box that clips it (WSL's capitals lost 1 px, accents 3).",
       "shots": { "windows": "main" }
     },
     {

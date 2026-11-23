@@ -1,11 +1,11 @@
 /* A tab's bell (its icon, icons.ts) and activity glyph. */
 
-/* Tab status indicators */
+/* Tab status indicators, on the tab's second line (titlebar.css), in its size: the glyph and the space
+   after it first (the space kept: `pre`), the bell last. */
 .tab-status {
   flex-shrink: 0;
-  font-size: 0.9em;
   line-height: 1;
-  white-space: nowrap;
+  white-space: pre;
 }
 .tab-activity, .tab-bell {
   display: inline-block;

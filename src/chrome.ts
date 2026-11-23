@@ -6,8 +6,9 @@
  * title bar colour for its theme and accent, macOS's window background, the GTK theme's header bar or
  * KDE's Header colour (`window_platform`, then each change the platform makes, `platform-chrome`), an
  * inactive window's where the platform has one of its own (Windows' accent, KDE's Inactive group). It
- * colours the title bar row alone: the pane bars, dividers and the Settings panel keep Termpaper's
- * palette. The tabs, their hover and the active tab are worked out from it, and the text and icons on it
+ * colours the title bar row, and the pane bars as its tabs are coloured (the focused pane's bar in the
+ * active tab's colour, which it joins under the strip; pane-header.css): the dividers and the Settings
+ * panel keep Termpaper's palette. The tabs, their hover and the active tab are worked out from it, and the text and icons on it
  * take a colour that reads on each (WCAG's contrast ratio, `MIN_TEXT_CONTRAST`), as the `--tp-chrome-*`
  * tokens (src/styles/tokens.css).
  *

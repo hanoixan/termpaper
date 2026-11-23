@@ -14,10 +14,16 @@
   -webkit-user-select: none;
 }
 
+/* The tabs: 2 px of the bar above them and left of the first, flush with the bar's bottom,
+   where the selected tab meets its pane bar in the same colour. */
 #titlebar-tabs {
+  --tp-tab-gap: 2px;
+  --tp-tab-radius: 6px;
   display: flex;
   align-items: stretch;
   height: 100%;
+  box-sizing: border-box;
+  padding: var(--tp-tab-gap) 0 0 var(--tp-tab-gap);
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -28,7 +34,8 @@
   align-items: center;
   gap: 6px;
   padding: 0 12px;
-  height: 100%;
+  box-sizing: border-box;
+  border-top-right-radius: var(--tp-tab-radius);
   background: var(--tp-chrome-tab);
   color: var(--tp-chrome-text-dim);
   font-family: var(--tp-font-ui);
@@ -44,6 +51,8 @@
 }
 .titlebar-tab:hover { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
 .titlebar-tab.active { background: var(--tp-chrome-tab-active); color: var(--tp-chrome-text); }
+/* A tab whose view shows while the mouse is on it (Settings' View tab on hover, tab-hover.ts). */
+.titlebar-tab.viewed { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
 .titlebar-tab.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }
 
 .titlebar-tab .tab-close {
@@ -266,13 +275,16 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
 .titlebar-tab.dragging { visibility: hidden; }
 
 /*
- * A tab's text: its shell over its title, the shell's row with the status (tab-manager.ts). Each box hides
- * its overflow (the ellipsis) and clips at its padding box: padding above and below, taken back by a
- * negative margin, gives a font's ink room past its line (accents and descenders, and capitals on WSL's
- * fallback font, were cut) and leaves the lines where they were.
+ * A tab's text (tab-manager.ts): its title, 2 pt larger than the tab's 12 px, over a line 2 pt smaller of
+ * its activity glyph, a space, its shell and its bell. The selected tab's title is hidden: its pane bar
+ * shows it. Each box hides its overflow and clips at its padding box: padding above and below, taken back
+ * by a negative margin, gives a font's ink room past its line (accents and descenders, and capitals on
+ * WSL's fallback font, were cut) and leaves the lines where they were. A title or shell too long for its
+ * line fades over its last 20 % to half its opacity (`tab-fade`, tab-fade.ts), with no ellipsis.
  */
 .tab-text {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   padding-block: 0.5em;
   margin-block: -0.5em;
@@ -281,20 +293,28 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
   justify-content: center;
   line-height: 1.2;
 }
-.tab-shell-row { display: flex; overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
+.tab-title { font-size: calc(1em + 2pt); overflow: hidden; text-overflow: clip; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
+.titlebar-tab.active .tab-title { display: none; }
+.tab-shell-row { display: flex; align-items: baseline; font-size: calc(1em - 2pt); overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
 .tab-shell {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   white-space: nowrap;
-  font-size: 0.9em;
   opacity: 0.5;
   padding-block: 0.5em;
   margin-block: -0.5em;
 }
-.tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
+.tab-fade {
+  -webkit-mask-image: linear-gradient(to right, #000 80%, rgba(0, 0, 0, 0.5) 100%);
+  mask-image: linear-gradient(to right, #000 80%, rgba(0, 0, 0, 0.5) 100%);
+}
 /* A tab's panes (shown while it is the active tab) */
 .tab-content { width: 100%; height: 100%; }
+/* A tab's panes shown over the active tab's while the mouse is on its tab (Settings' View tab on hover):
+   laid over them at their size, so neither tab's panes are resized. */
+.tab-content.tab-content-viewed { position: absolute; inset: 0; z-index: 1; }
 
 /* An update is available (updates.ts): a dot on the gear. */
 #titlebar-settings.tp-has-update { position: relative; }
