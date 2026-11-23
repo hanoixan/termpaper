@@ -326,6 +326,56 @@ describe('PageInput: the routed path (ie, ir, ia)', () => {
   });
 });
 
+describe('PageInput: a key the terminal does itself (a font size key: keys/font-keys.ts)', () => {
+  const PLUS = { ...KEY, key: '=', code: 'Equal', ctrl: true };
+
+  it('is done at once with no key page, and nothing written', () => {
+    const t = setup();
+    const done = vi.fn();
+    t.input.typed('', PLUS, { typed: '', instead: done });
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(t.typed).toEqual([]);
+  });
+
+  it('is offered to the key page first: done when left, in its turn, and not when claimed', () => {
+    const t = setup();
+    const p = page(scopeOf('3'), FIRST);
+    p.set({ key: true });
+    t.input.add(p);
+    const done = vi.fn();
+    t.input.typed('a', KEY);
+    t.input.typed('', PLUS, { typed: '', instead: done });
+    t.input.typed('', PLUS, { typed: '', instead: done });
+    expect(p.posted.map((m) => [m.data.n, m.data.event.key, m.data.event.typed])).toEqual([[1, 'a', 'a'], [2, '=', ''], [3, '=', '']]);
+    t.input.answer(p, { n: 2, claimed: false });
+    expect(done).not.toHaveBeenCalled(); // behind a, still offered
+    t.input.answer(p, { n: 1, claimed: false });
+    expect(done).toHaveBeenCalledTimes(1);
+    t.input.answer(p, { n: 3, claimed: true });
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(t.typed).toEqual(['a']);
+  });
+
+  it('on the routed path is done unless claimed, its program told it typed nothing', () => {
+    const t = setup();
+    const scope = scopeOf('3');
+    const p = page(scope, ROUTED, 0);
+    p.set({ key: true });
+    t.input.add(p);
+    const done = vi.fn();
+    t.input.typed('', PLUS, { typed: '', instead: done });
+    expect(t.wire()).toEqual(['ie;k=3;i=0;n=1;t=k:{"key":"=","code":"Equal","alt":false,"ctrl":true,"shift":false,"meta":false,"repeat":false,"typed":""}']);
+    t.route(scope, 'ir;k=3;n=1;r=p');
+    t.input.answer(p, { n: 1, claimed: false });
+    expect(done).toHaveBeenCalledTimes(1);
+    t.input.typed('', PLUS, { typed: '', instead: done });
+    t.route(scope, 'ir;k=3;n=2;r=p');
+    t.input.answer(p, { n: 2, claimed: true });
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(t.typed).toEqual([]);
+  });
+});
+
 describe('PageInput: moves and wheel turns are coalesced', () => {
   it('keeps the newest move while one waits, and adds wheel turns together', () => {
     const t = setup();

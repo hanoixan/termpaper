@@ -263,8 +263,8 @@ function click(root: ParentNode, selector: string, text: string | undefined, atP
 
 /**
  * A key pressed in pane `leaf`'s terminal, as xterm hears one (its keydown on its own textarea), though no
- * window gets the focus for it: `key` (Enter, a, ArrowUp ...), `code`, and the modifiers. Its keyCode is
- * given as the browser would, since xterm reads it.
+ * window gets the focus for it: `key` (Enter, a, ArrowUp ...), `code`, and the modifiers (`meta`: Cmd on
+ * macOS). Its keyCode is given as the browser would, since xterm reads it.
  */
 function paneKey(leaf: ViewLeaf, params: Params) {
   const keyName = textOf(params, 'key');
@@ -274,7 +274,7 @@ function paneKey(leaf: ViewLeaf, params: Params) {
   const keyCode = typeof params.keyCode === 'number' ? params.keyCode : named[keyName] ?? keyName.toUpperCase().charCodeAt(0);
   const init: KeyboardEventInit = {
     key: keyName, code: typeof params.code === 'string' ? params.code : '', shiftKey: params.shift === true,
-    ctrlKey: params.ctrl === true, altKey: params.alt === true, bubbles: true, cancelable: true,
+    ctrlKey: params.ctrl === true, altKey: params.alt === true, metaKey: params.meta === true, bubbles: true, cancelable: true,
   };
   const event = (type: 'keydown' | 'keyup') => {
     const e = new KeyboardEvent(type, init);
@@ -286,6 +286,28 @@ function paneKey(leaf: ViewLeaf, params: Params) {
   // The release has its keyCode too, as the browser's does (win32-input-mode sends it: keys/win32-input.ts).
   textarea.dispatchEvent(event('keyup'));
   return { key: keyName };
+}
+
+/**
+ * Wheel turns over pane `leaf`'s text, as the engine dispatches them (on its screen, so the pane's own handlers hear
+ * them first): `deltas` (deltaY each, in `deltaMode`), `intervalMs` apart, with Ctrl if `ctrl`. A notch as smooth
+ * scrolling or a high-resolution wheel sends it: many small turns. Answers with the pane's font size after them.
+ */
+async function paneWheel(leaf: ViewLeaf, params: Params) {
+  const deltas = Array.isArray(params.deltas) ? params.deltas.filter((d): d is number => typeof d === 'number') : [];
+  if (!deltas.length || deltas.length > 500) throw new Error('deltas: 1 to 500 numbers');
+  const interval = Math.min(Math.max(numberOf(params, 'intervalMs') ?? 0, 0), 1000);
+  const deltaMode = numberOf(params, 'deltaMode') ?? 0;
+  const screen = leaf.container.querySelector<HTMLElement>('.xterm-screen');
+  if (!screen) throw new Error('the pane has no terminal screen');
+  const r = screen.getBoundingClientRect();
+  for (const [i, deltaY] of deltas.entries()) {
+    if (i && interval) await new Promise((resolve) => setTimeout(resolve, interval));
+    screen.dispatchEvent(new WheelEvent('wheel', {
+      deltaY, deltaMode, ctrlKey: params.ctrl === true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true,
+    }));
+  }
+  return { turns: deltas.length, fontSize: leaf.terminal.options.fontSize, fontOffset: leaf.fontOffset };
 }
 
 /** Pane `leaf`'s live pages under the harness's pointer: content (its shield) and canvas pages (their cells). */
@@ -609,6 +631,9 @@ function inputState(leaf: ViewLeaf) {
     canvasKeyPage: !!leaf.container.querySelector('.termpaper-key-page-box'),
     // The keyboard modes its program asked for (keys/modes.ts).
     keyModes: { win32: leaf.keyModes.win32, kitty: leaf.keyModes.kitty, modifyOtherKeys: leaf.keyModes.modifyOtherKeys },
+    // Its font: the size drawn, and its zoom (points from the Settings size: Ctrl+wheel, the font size keys).
+    fontSize: leaf.terminal.options.fontSize,
+    fontOffset: leaf.fontOffset,
   };
 }
 
@@ -1085,6 +1110,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       const leaf = leafOf(tabs, params);
       return paneLink(leaf.terminal, leaf.container, params, () => leaf.selectionCursor.getRectText());
     }
+    case 'pane.wheel':
+      return paneWheel(leafOf(tabs, params), params);
     case 'pane.input':
       return inputState(leafOf(tabs, params));
     case 'pane.rightClick':

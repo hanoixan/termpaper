@@ -11,8 +11,10 @@ Elsewhere it puts the terminal in raw mode, asks for the kitty keyboard protocol
 (`CSI ? u`, then a primary device attributes query, which every terminal answers), and prints each read as
 it came, ESC written \\e.
 
-A plain q (no modifier) ends it, and so does Ctrl+C (as a key: it reads them raw), or a minute without input.
-It undoes what it set on the way out.
+A plain q (no modifier) ends it, and so does Ctrl+C in whatever form the terminal sends it (it reads keys raw):
+a raw ETX, the kitty protocol's CSI 99;5u (its press, repeat or release), modifyOtherKeys' CSI 27;5;99~, or on
+Windows its key record; or a minute without input. Under kitty flag 8 (every key as an escape code) a plain q
+comes as one too, so there Ctrl+C is the way out. It undoes what it set on the way out (it pops the kitty flags it pushed).
 
     python keys_probe.py [--tag T] [--flags N] [--mok N] [--no-kitty] [--reset-9001]
 
@@ -22,10 +24,27 @@ It undoes what it set on the way out.
 whether that reaches the terminal (it should not: ConPTY keeps the mode it asked for).
 """
 import os
+import re
 import sys
 import time
 
 IDLE_S = 60
+
+# kitty: CSI code[:shifted[:base]] ; mods[:event] [; text] u
+KITTY_KEY = re.compile(rb"\x1b\[(\d+)(?::(\d*)(?::(\d+))?)?;(\d+)(?::([123]))?(?:;[\d:]*)?u")
+
+
+def is_ctrl_c(data: bytes) -> bool:
+    """Whether a read holds Ctrl+C, in any mode: ETX; kitty's CSI 99;5u (a press, repeat or release, by its code or
+    its base layout key, with the lock bits masked off); modifyOtherKeys' CSI 27;5;99~. As keys/pane-keys.ts's
+    isCtrlC reads them."""
+    if b"\x03" in data or b"\x1b[27;5;99~" in data:
+        return True
+    for m in KITTY_KEY.finditer(data):
+        is_c = m.group(1) == b"99" or m.group(3) == b"99"
+        if is_c and ((int(m.group(4)) - 1) & ~0xC0) == 4:
+            return True
+    return False
 
 
 def tagged(args: list) -> str:
@@ -165,7 +184,7 @@ def posix(args: list) -> None:
                 break
             last = time.monotonic()
             say(f"read {show(data)}")
-            if data in (b"q", b"\x03"):
+            if data == b"q" or is_ctrl_c(data):
                 break
         say("keys-probe done")
     finally:

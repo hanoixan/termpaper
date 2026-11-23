@@ -147,7 +147,7 @@ A terminal's plain keys say nothing of most modifiers: Ctrl+Enter and Shift+Ente
 - **Windows:** the pseudo console (ConPTY) asks for win32-input-mode when a pane starts, and every key press and release goes to it with its modifiers, so a console program reading its key events sees Ctrl+Enter as Ctrl+Enter (Claude Code's new line, for one). Keys typed through an input method, and dead keys, go as the text they make.
 - **Linux and macOS:** a program can turn on the kitty keyboard protocol (`CSI > flags u`; Termpaper answers its query, `CSI ? u`, and has all five of its flags) or xterm's modifyOtherKeys (`CSI > 4 ; 2 m`). Ctrl+Enter then comes as `CSI 13;5u` (or `CSI 27;5;13~`). Text typed without Ctrl or Alt comes as text, as before. What a program turned on goes when the shell has the keyboard again (at its prompt, where the shell marks it, or when the shell is back in the foreground), so a program that crashed with it on does not leave Ctrl+C an escape code; `reset` turns it off too. One consequence: a program suspended with Ctrl+Z loses what it turned on when the shell takes the foreground, so after `fg` it gets plain keys (Ctrl+Enter as Enter again) until it asks again, which most programs do when they redraw or are restarted.
 
-Termpaper's own keys stay its own whatever the program asked: the pane and tab shortcuts, Ctrl+C with a selection (it copies), the clipboard's keys (Ctrl+Shift+V and Shift+Insert paste, Ctrl+Insert copies), Shift+PageUp and Shift+PageDown, the menu key and (on Windows and Linux) Shift+F10, which open the pane menu, and on macOS the Cmd keys. A page that takes keys is offered them first, as always ([Content from programs](#content-from-programs)).
+Termpaper's own keys stay its own whatever the program asked: the pane and tab shortcuts, Ctrl+C with a selection (it copies), the clipboard's keys (Ctrl+Shift+V and Shift+Insert paste, Ctrl+Insert copies), Shift+PageUp and Shift+PageDown, the menu key and (on Windows and Linux) Shift+F10, which open the pane menu, the [font size keys](#font-size) (Ctrl+=, Ctrl+- and Ctrl+0), and on macOS the Cmd keys. A page that takes keys is offered them first, as always ([Content from programs](#content-from-programs)).
 
 ---
 
@@ -398,6 +398,19 @@ Hold two opposing arrow keys simultaneously with **Alt + Shift** to create a spl
 |----------|--------|
 | `Alt+Shift+Delete` | Remove the focused pane (closes the tab if it is the last pane) |
 | Menu key, or `Shift+F10` (Windows and Linux) | Open the [pane menu](#pane-menu) of the focused pane, with the keyboard in it |
+
+#### Font Size
+
+Each pane has its own zoom, in points from the **Font size** in Settings. The keys act on the focused pane; Ctrl+wheel zooms the pane under the pointer. A pane torn off into another window keeps its zoom, and its mini split follows it. On macOS the keys take Cmd instead of Ctrl, as Mac terminals do, so the Ctrl keys stay the program's (Ctrl+wheel stays Ctrl's).
+
+| Shortcut | Action |
+|----------|--------|
+| `Ctrl+=` or `Ctrl++` (Shift or not, the number pad's `+` too); `Cmd+=` on macOS | Font a point bigger |
+| `Ctrl+-` (the number pad's `-` too); `Cmd+-` on macOS | Font a point smaller |
+| `Ctrl+0`; `Cmd+0` on macOS | Back to the Settings font size |
+| `Ctrl+wheel` | Font a point bigger (up) or smaller (down), a point a notch |
+
+Ctrl+wheel goes by how far the wheel turns, not by how many events it sends: a wheel with smooth or high-resolution scrolling, or a touchpad, sends a notch as many small turns, and they still make one point. It takes at most a point every 50 ms, so a spinning wheel's or a touchpad's momentum does not run on. With Settings' **Detailed log** on, each Ctrl+wheel gesture is written to `termpaper.log` (`Ctrl+wheel gesture: ...`, its turns' deltaY and times). The font size is kept between 6 and 48 points. The keys are never sent to the program, whatever keyboard mode it asked for; a picture that takes keys is offered them first and may keep them. With no keyboard mode a terminal sends nothing for Ctrl+=, Ctrl+- or Ctrl+0, so nothing is lost, and Ctrl+_ (Shift+-) stays the program's. Under a mode that reports them (win32-input-mode for console programs on Windows, kitty or modifyOtherKeys elsewhere) programs no longer get them: emacs's `C--` and `C-0`, Neovim's `<C-->`, `<C-=>` and `<C-0>` mappings. On French AZERTY `-` is on the 6 key, whose Ctrl+6 types Ctrl+^ (vim's alternate file): it stays the program's, and the number pad's `-` makes the font smaller there. On macOS none of this applies: the keys are Cmd's.
 
 ---
 

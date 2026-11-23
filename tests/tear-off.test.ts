@@ -167,6 +167,26 @@ describe('a torn-off tab\'s payload', () => {
     expect(parseTearOff(JSON.stringify(bad))!.panes.s1.keys).toBeUndefined();
   });
 
+  it("carries a pane's zoom (Ctrl+wheel, the font size keys): its new window draws it at the same size", () => {
+    const leaf = {
+      paneId: 'p9', sessionId: 'zoom-session', fontOffset: 3,
+      serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [] }, protocol: { userConsent: () => null, heldOutput: () => null },
+    };
+    expect(carryPane(leaf).fontOffset).toBe(3);
+    expect(carryPane({ ...leaf, fontOffset: 0 }).fontOffset).toBeUndefined();
+    const p = payload();
+    p.panes.s1.fontOffset = -2;
+    expect(carriedOptions(parseTearOff(JSON.stringify(p))!.panes.s1).carriedFontOffset).toBe(-2);
+    expect(carriedOptions(parseTearOff(JSON.stringify(payload()))!.panes.s1).carriedFontOffset).toBeUndefined();
+    // A placeholder keeps it too; one not well formed is dropped.
+    expect(carriedOptions({ ...p.panes.s1, failed: { shell: null, error: 'x' } }).carriedFontOffset).toBe(-2);
+    for (const bad of [1.5, '2', 1000]) {
+      const q = JSON.parse(JSON.stringify(p));
+      q.panes.s1.fontOffset = bad;
+      expect(parseTearOff(JSON.stringify(q))!.panes.s1.fontOffset).toBeUndefined();
+    }
+  });
+
   it('marks a pane kept after a nonzero exit as exited, with its code and notice', () => {
     const leaf = {
       paneId: 'p9', sessionId: 'exited-session',

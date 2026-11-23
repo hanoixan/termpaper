@@ -2,7 +2,7 @@
  * What a torn-off tab takes to the window that adopts it: its layout and, for
  * each pane by session id, its buffer, line feed content (live pages and
  * PNG stills), the user's Allow or Deny, the output its consent bar held,
- * and whether its process had exited.
+ * its zoom, and whether its process had exited.
  * It goes through Rust (offer_tab, claim_tab) under a one-time token, so
  * exactly one window gets it.
  */
@@ -39,6 +39,8 @@ export interface CarriedPane {
   failed?: SpawnFailure;
   /** The keyboard modes its program and ConPTY asked for (keys/modes.ts): ConPTY asks only once, at its start. */
   keys?: KeyModesState;
+  /** Its zoom (Ctrl+wheel, the font size keys): points relative to the Settings font size, when not 0. */
+  fontOffset?: number;
   /**
    * Its terminal's size, which its shell's pseudo console has too: the new
    * window parses the buffer at this size, then resizes the pane to its new
@@ -67,6 +69,8 @@ interface CarriableLeaf {
   lineFeed: { exportState(): SavedContent[] };
   protocol: { userConsent(): 'y' | 'n' | null; heldOutput(): Uint8Array | null };
   keyModes?: { state(): KeyModesState };
+  /** Its zoom, in points relative to the Settings font size. */
+  fontOffset?: number;
 }
 
 /**
@@ -99,6 +103,7 @@ export function carryPane(leaf: CarriableLeaf): CarriedPane {
     consent: leaf.protocol.userConsent(),
     ...(leaf.terminal ? { size: { cols: leaf.terminal.cols, rows: leaf.terminal.rows } } : {}),
     ...(leaf.keyModes && !leaf.failed ? { keys: leaf.keyModes.state() } : {}),
+    ...(leaf.fontOffset ? { fontOffset: leaf.fontOffset } : {}),
   };
   const held = leaf.failed ? null : leaf.protocol.heldOutput();
   if (held) pane.held = encodeBase64(held);
@@ -117,6 +122,9 @@ export function liveSessions(payload: TearOffPayload): string[] {
 }
 
 const isDimension = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 4096;
+
+/** A zoom as carried: whole points, within any font size's reach (paneFontSize clamps it again). */
+const isFontOffset = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= 100;
 
 const isConsent = (v: unknown): v is 'y' | 'n' | null => v === 'y' || v === 'n' || v === null;
 
@@ -139,6 +147,7 @@ function parsePane(raw: unknown): CarriedPane | null {
   }
   const keys = parseKeyModesState(r.keys);
   if (keys) pane.keys = keys;
+  if (isFontOffset(r.fontOffset) && r.fontOffset !== 0) pane.fontOffset = r.fontOffset;
   return pane;
 }
 
@@ -168,8 +177,10 @@ export function parseTearOff(raw: string | null): TearOffPayload | null {
 
 /** How a carried pane's leaf is made in its new window. */
 export function carriedOptions(pane: CarriedPane): LeafOptions {
-  if (pane.failed) return { consent: pane.consent, scrollback: pane.scrollback };
+  const zoom = pane.fontOffset ? { carriedFontOffset: pane.fontOffset } : {};
+  if (pane.failed) return { consent: pane.consent, scrollback: pane.scrollback, ...zoom };
   return {
+    ...zoom,
     consent: pane.consent,
     carriedScrollback: pane.scrollback,
     ...(pane.held ? { carriedHeld: pane.held } : {}),

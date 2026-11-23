@@ -46,7 +46,8 @@ import { spawnSession } from './session';
 import type { PaneMeta } from './session';
 import { copySelection, pasteClipboard } from './clipboard';
 import { createPaneServices } from './pane-services';
-import { wireRectSelection, wireTitleHandlers, wireZoom } from './pane-wiring';
+import { wireRectSelection, wireTitleHandlers, wireZoom, zoomPane } from './pane-wiring';
+import { FontKeys, offsetAfter } from './keys/font-keys';
 import { wirePrimarySelection } from './primary-selection';
 import { arrowToDirection, PaneNavigator } from './pane-navigator';
 import type { NavigationDirection } from './pane-navigator';
@@ -102,8 +103,10 @@ export interface ViewLeaf extends PaneMeta {
   renderer: PaneRenderer<ITextureProvider>;
   /** Re-fit rows and columns after padding or font changes. */
   fit: () => void;
-  /** Ctrl+wheel zoom for this pane, in points relative to the Settings font size. */
+  /** Ctrl+wheel and font size key zoom for this pane, in points relative to the Settings font size. */
   fontOffset: number;
+  /** Its font size keys (keys/font-keys.ts): Ctrl++, Ctrl+- and Ctrl+0, Cmd's on macOS. */
+  fontKeys: FontKeys;
   /** Working directory last reported by the shell (OSC 7 or OSC 9;9), if any. */
   cwd: string | null;
   /** Serializes the buffer, with colours, for the session file. */
@@ -171,6 +174,8 @@ export interface LeafOptions {
   carriedHeld?: string;
   /** The torn-off pane's keyboard modes, which its program (and ConPTY) asked for in its old window. */
   carriedKeys?: KeyModesState;
+  /** The torn-off pane's zoom: points relative to the Settings font size. */
+  carriedFontOffset?: number;
   /** A pane torn off after its process exited: it has no session; `notice` shows if its buffer did not come. */
   exited?: { code: number | null; notice: string };
   /** The pane's shell failed to start: a placeholder saying so, where Enter starts the default shell. */
@@ -446,7 +451,7 @@ export class SplitViewTree {
       computeTerminalTheme(),
       hasBackgroundImage,
       getSettings().terminalPadding,
-      { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, 0).size },
+      { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, opts.carriedFontOffset ?? 0).size },
       (e, via) => paneKeys?.handle(e, via) ?? false,
       terminalColorTransform(),
     );
@@ -616,7 +621,11 @@ export class SplitViewTree {
       disposables: [],
       renderer,
       fit,
-      fontOffset: 0,
+      fontOffset: paneFontSize(getSettings().fontSize, opts.carriedFontOffset ?? 0).offset,
+      // A font size key is offered to the pane's key page first (RFC 7.4), and done in its turn if left.
+      fontKeys: new FontKeys(macClicks, (key, e) => {
+        services.pageInput.typed('', keyInfo(e), { typed: '', instead: () => zoomPane(leaf, offsetAfter(leaf.fontOffset, key)) });
+      }),
       cwd: opts.cwd ?? null,
       startCwd: opts.startCwd ?? null,
       initialCommand: opts.command ?? null,
@@ -684,6 +693,8 @@ export class SplitViewTree {
     };
 
     wireZoom(leaf);
+    // The keyboard left the pane (another pane, another window): the font keys' releases will not come here.
+    container.addEventListener('focusout', () => leaf.fontKeys.clear(), { signal: listening.signal });
 
     // Right clicks and the menu key (pane-right-click.ts): a plain right click is the terminal's; Shift+right
     // click opens the pane menu at the pointer (on macOS Ctrl+click is the right button), and the menu key
@@ -1153,7 +1164,9 @@ export class SplitViewTree {
       // Else a selection made in the strip's own rows, as the pane at the bottom copies its own.
       if (leaf.miniSplit.copySelection()) return true;
     }
-    // The pane menu's keys, the selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
+    // The font size keys, the pane menu's keys, the selection cursor (Alt+` and its keys) and Alt's pane keys,
+    // as in the pane.
+    if (leaf.fontKeys.handle(event)) return true;
     if (!event.altKey && !leaf.selectionCursor.active && !isPaneMenuKey(event, macClicks())) return false;
     return this.handleKeyAccelerator(event, leaf);
   }
@@ -1166,6 +1179,9 @@ export class SplitViewTree {
       if (event.type === 'keydown' && !event.repeat) this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
       return true;
     }
+
+    // The font size keys (keys/font-keys.ts), here for the same reason: neither press nor release is the program's.
+    if (leaf.fontKeys.handle(event)) return true;
 
     // Alt+`: enter selection cursor mode
     if (event.type === 'keydown' && event.altKey && event.key === '`'

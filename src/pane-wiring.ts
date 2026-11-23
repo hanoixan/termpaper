@@ -10,6 +10,8 @@ import { movedPast } from './click-slop';
 import { paneFontSize } from './terminal';
 import { getSettings } from './settings';
 import type { SelectionCursor } from './selection-cursor';
+import { WheelLog, WheelZoom } from './wheel-zoom';
+import { log } from './log';
 
 /** What a shell reports of a pane: its titles and folder. */
 interface TitledPane {
@@ -58,7 +60,7 @@ export function wireTitleHandlers(pane: TitledPane, changed: () => void): IDispo
   ];
 }
 
-/** A pane Ctrl+wheel zooms. */
+/** A pane Ctrl+wheel and the font size keys zoom. */
 interface ZoomedPane {
   container: HTMLElement;
   terminal: Terminal;
@@ -66,21 +68,53 @@ interface ZoomedPane {
   fontOffset: number;
   fit(): void;
   protocol: { resized(): void };
+  /** The strip over the pane's bottom while it is scrolled back: it takes the pane's font. */
+  miniSplit?: { update(): void };
 }
 
-/** Ctrl+wheel zooms this pane's font: up is bigger, down is smaller. */
+/**
+ * The pane's font at `offset` points from the Settings size, within the limits (paneFontSize): one Ctrl+wheel
+ * step or font size key (keys/font-keys.ts) is a point. The pane fits its new cells, and its mini split follows.
+ */
+export function zoomPane(pane: ZoomedPane, offset: number): void {
+  const { size, offset: kept } = paneFontSize(getSettings().fontSize, offset);
+  pane.fontOffset = kept;
+  if (pane.terminal.options.fontSize === size) return;
+  pane.terminal.options.fontSize = size;
+  pane.fit();
+  pane.protocol.resized();
+  pane.miniSplit?.update();
+}
+
+/**
+ * Ctrl+wheel zooms this pane's font: up is bigger, down is smaller, a point a notch by the distance turned
+ * (wheel-zoom.ts). Each gesture's turns go to the log as one info line (Settings' Detailed log).
+ */
 export function wireZoom(pane: ZoomedPane): void {
+  const zoom = new WheelZoom();
+  const turns = new WheelLog((line) => log.info('zoom', line));
+  let later: ReturnType<typeof setTimeout> | null = null;
+  // A notch the rate held back, taken when its time comes (wheel-zoom.ts).
+  const flushLater = (now: number) => {
+    if (later !== null) clearTimeout(later);
+    later = null;
+    const wait = zoom.waiting(now);
+    if (wait === null) return;
+    later = setTimeout(() => {
+      later = null;
+      const points = zoom.flush(performance.now());
+      turns.held(points);
+      if (points) zoomPane(pane, pane.fontOffset + points);
+    }, wait);
+  };
   pane.container.addEventListener('wheel', (e) => {
     if (!e.ctrlKey || e.deltaY === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    const { size, offset } = paneFontSize(getSettings().fontSize, pane.fontOffset + (e.deltaY < 0 ? 1 : -1));
-    pane.fontOffset = offset;
-    if (pane.terminal.options.fontSize !== size) {
-      pane.terminal.options.fontSize = size;
-      pane.fit();
-      pane.protocol.resized();
-    }
+    const points = zoom.turn(e, pane.container.clientHeight);
+    turns.note(e, points);
+    if (points) zoomPane(pane, pane.fontOffset + points);
+    flushLater(e.timeStamp);
   }, { passive: false, capture: true });
 }
 
