@@ -239,6 +239,25 @@ describe('the copy and paste keys in a Linux pane', () => {
     pane.dispose();
   });
 
+  it('a copy left by the key page copies the selection as it was at the press', async () => {
+    const pane = await makePane(invoke, SplitViewTree);
+    await pane.output('first line\r\nsecond');
+    await settle();
+    const held: TypedExtra[] = [];
+    const typed = vi.spyOn(PageInput.prototype, 'typed').mockImplementation(function (this: PageInput, _data, _key, extra = {}) {
+      held.push(extra);
+      return { settled: false, write: false };
+    });
+    pane.leaf.terminal.select(0, 0, 5);
+    pane.press('C', 'KeyC', { ctrl: true, shift: true });
+    typed.mockRestore();
+    pane.leaf.terminal.select(0, 1, 6);
+    held[0]!.instead!();
+    await settle();
+    expect(copies).toEqual(['first']);
+    pane.dispose();
+  });
+
   it('a selection of blank cells copies nothing: it is let go, and Ctrl+C goes to the program, now and after', async () => {
     const pane = await makePane(invoke, SplitViewTree);
     await pane.output('text\r\n\r\n\r\n');

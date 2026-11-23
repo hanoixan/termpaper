@@ -661,7 +661,9 @@ export class SplitViewTree {
         // The press is the pane's: no program's page in this window may take it for a request of its own
         // (page-clipboard.ts).
         if (keysPlatform() !== 'mac') invoke('clipboard_key_taken').catch(() => {});
-        services.pageInput.typed('', keyInfo(e), { typed: '', instead: () => this.clipboardAction(leaf, action) });
+        // A copy takes the selection as it is at the press: the page's verdict may come after it changed.
+        const act = action === 'copy' ? this.copyOfNow(leaf) : () => this.clipboardAction(leaf, action);
+        services.pageInput.typed('', keyInfo(e), { typed: '', instead: act });
       }),
       cwd: opts.cwd ?? null,
       startCwd: opts.startCwd ?? null,
@@ -1418,6 +1420,21 @@ export class SplitViewTree {
     if (action === 'copy') this.copyFrom(leaf);
     else if (action === 'paste') this.pasteInto(leaf);
     else leaf.terminal.selectAll();
+  }
+
+  /**
+   * `leaf`'s selection as it is now, to copy later (when the key page has left the key): its rectangle
+   * selection, else its terminal's (then cleared), else one in the mini split's rows; nothing without one.
+   */
+  private copyOfNow(leaf: ViewLeaf): () => void {
+    const rectText = leaf.selectionCursor.getRectText();
+    if (rectText !== null) return () => copyText(rectText);
+    const own = leaf.terminal.getSelection();
+    if (own) return () => { copyText(own); leaf.terminal.clearSelection(); };
+    const strip = leaf.miniSplit.terminal;
+    const stripText = strip?.getSelection();
+    if (strip && stripText) return () => { copyText(stripText); strip.clearSelection(); };
+    return () => {};
   }
 
   /**
