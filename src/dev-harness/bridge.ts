@@ -723,8 +723,8 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
  * The title bar's buttons: the gear's gap to the strip's right end (the room the frame keeps there aside),
  * and Termpaper's window buttons' icon centres, from the window's right (`closeIcon`) and from each other
  * (`maxToClose`, `minToMax`), as Termpaper's frame lays them (a copy measured off screen where the system's
- * frame hides them). `gearGapOk`: the gap is a Windows window button's width (46 px) with Termpaper's
- * buttons or DWM's, else 4 px at most (macOS and Linux in the system's frame). `buttonsOk`: each button
+ * frame hides them). `gearGapOk`: the gap is one window button's width, beside them: Termpaper's (28 px) or
+ * DWM's (46 px), else 4 px at most (macOS and Linux in the system's frame). `buttonsOk`: each button
  * 28 px wide, their edges touching, the close icon 23 px from the right as 46 px buttons had it, and the
  * close button's right 9 px from the window's (the user's, hand check 6).
  */

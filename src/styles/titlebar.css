@@ -1,9 +1,10 @@
 /* The title bar: tabs, the + and [+] buttons and their shell list, the shell picker, tooltips, window buttons, tab drags. */
 
-/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A window button's width as
-   Windows has it, which the settings button's gap matches. */
+/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A window button's width:
+   Termpaper's own (.titlebar-btn), or DWM's in the system's frame on Windows. The gap between the window
+   sets and settings buttons and the window buttons is one of them. */
 #titlebar {
-  --tp-window-button-width: 46px;
+  --tp-window-button-width: 28px;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -115,6 +116,8 @@
    small margin at the strip's right (hand check 4). On Windows the gap stays: it keeps the gear from DWM's
    buttons and drags the window. */
 html.tp-frame-macos #titlebar-settings-gap, html.tp-frame-linux #titlebar-settings-gap { width: 4px; }
+/* Windows in the system's frame: DWM's caption buttons, 46 px wide, are the window buttons. */
+html.tp-frame-system.tp-frame-windows #titlebar { --tp-window-button-width: 46px; }
 
 #titlebar-new-dropdown {
   display: none;
