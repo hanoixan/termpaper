@@ -767,7 +767,9 @@ pub fn channel_message(out: crate::session::Out) -> tauri::ipc::InvokeResponseBo
     use tauri::ipc::InvokeResponseBody::{Json, Raw};
     match out {
         Out::Data(data) => Raw(data),
-        Out::Foreground(pgid, shell) => Json(serde_json::json!({ "foreground": pgid, "shell": shell }).to_string()),
+        Out::Foreground(pgid, shell) => {
+            Json(serde_json::json!({ "foreground": pgid, "shell": shell }).to_string())
+        }
         Out::Held => Json(serde_json::json!({ "held": true }).to_string()),
         Out::Exit(code) => Json(serde_json::json!({ "exit": code }).to_string()),
     }
@@ -849,7 +851,8 @@ pub fn start_session(
                     .with_session(&sid, |s| {
                         // None for a Flatpak pane: its shell's group is the host's, not known here.
                         let shell = s.killer.pid();
-                        s.foreground().map(|g| (g, shell.is_some_and(|p| p as i32 == g)))
+                        s.foreground()
+                            .map(|g| (g, shell.is_some_and(|p| p as i32 == g)))
                     })
                     .ok()
                     .flatten()

@@ -1908,7 +1908,11 @@ mod hold_tests {
         owner.flush();
         assert_eq!(
             outs(&got),
-            vec![data(b"$ "), Out::Foreground(42, false), data(b"\x1b]1338;sc\x07")]
+            vec![
+                data(b"$ "),
+                Out::Foreground(42, false),
+                data(b"\x1b]1338;sc\x07")
+            ]
         );
     }
 
