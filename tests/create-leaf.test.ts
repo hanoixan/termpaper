@@ -15,16 +15,15 @@ vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(async () => {}), listen: v
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn(), getCurrentWebviewWindow: () => ({ label: 'w1' }) }));
 
 /** What the terminal's own callbacks answered when called at once, while the pane was being made. */
-const early = vi.hoisted(() => ({ accelerator: [] as boolean[], rectText: [] as (string | null)[] }));
+const early = vi.hoisted(() => ({ accelerator: [] as boolean[] }));
 vi.mock('../src/terminal', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/terminal')>();
   return {
     ...real,
     createTerminal: (...args: Parameters<typeof real.createTerminal>) => {
       const made = real.createTerminal(...args);
-      const [, onAccelerator, getRectText] = args;
+      const [, onAccelerator] = args;
       early.accelerator.push(onAccelerator!(new KeyboardEvent('keydown', { key: '`', altKey: true })));
-      early.rectText.push(getRectText!());
       return made;
     },
   };
@@ -46,7 +45,6 @@ const callbacks = (): SplitViewCallbacks => ({
 describe('createLeaf', () => {
   beforeEach(() => {
     early.accelerator.length = 0;
-    early.rectText.length = 0;
     vi.stubGlobal('ResizeObserver', FakeResizeObserver);
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
   });
@@ -57,7 +55,7 @@ describe('createLeaf', () => {
     const tree = new SplitViewTree(root, callbacks());
     let leaf: ViewLeaf | null = null;
     expect(() => { leaf = tree.createLeaf('s0', root, null); }).not.toThrow();
-    expect(early).toEqual({ accelerator: [false], rectText: [null] });
+    expect(early).toEqual({ accelerator: [false] });
     expect(tree.getAllLeaves()).toEqual([leaf]);
     tree.dispose();
     root.remove();

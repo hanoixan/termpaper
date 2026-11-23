@@ -5,7 +5,6 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { attachLinks } from './links';
 import type { ITextureProvider } from './canvas/provider';
 import { ContextBudget, loadOrDispose, PaneRenderer } from './pane-renderer';
-import { copySelection } from './clipboard';
 import { log } from './log';
 import { TEXT_GUTTER_PX } from './scroll-bar';
 import { timed } from './frame-trace';
@@ -83,7 +82,6 @@ export function applyColours(terminal: Terminal, theme: import('@xterm/xterm').I
 export function createTerminal(
   container: HTMLElement,
   onAccelerator?: (event: KeyboardEvent) => boolean,
-  getRectText?: () => string | null,
   theme?: import('@xterm/xterm').ITheme,
   transparentBackground = false,
   padding = 0,
@@ -110,6 +108,9 @@ export function createTerminal(
     // A right click is the program's when it reads the mouse, else nothing: on macOS xterm's default
     // would select the word under it, for a menu no longer shown there (the pane menu is the gear's).
     rightClickSelectsWord: false,
+    // Option+drag selects past a program's mouse reporting on the Mac, as Shift+drag does everywhere
+    // (vendor/xterm PATCHES.md 26).
+    macOptionClickForcesSelection: true,
     ...terminalOptions(conptyBuild),
   });
 
@@ -125,12 +126,8 @@ export function createTerminal(
   applyTerminalPadding(terminal, padding);
 
   terminal.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
-    // Let accelerator see both keydown and keyup for chord tracking
+    // Termpaper's own keys (the copy and paste keys among them: keys/clipboard-keys.ts), both keydown and keyup.
     if (onAccelerator && onAccelerator(event)) return false;
-    // Ctrl+C copies a selection (a rectangle selection first); with none, it goes to the program.
-    if (event.type === 'keydown' && event.ctrlKey && event.key === 'c' && !event.shiftKey && !event.altKey) {
-      if (copySelection(getRectText ? getRectText() : null, terminal)) return false;
-    }
     // A key left by Termpaper's own keys, encoded as the program asked (keys/pane-keys.ts), or xterm's.
     if (encodeKey && encodeKey(event, (data, user) => terminal.input(data, user))) return false;
     return true;

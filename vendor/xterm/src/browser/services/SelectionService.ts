@@ -427,8 +427,15 @@ export class SelectionService extends Disposable implements ISelectionService {
    * @param event The mouse event.
    */
   public shouldForceSelection(event: MouseEvent): boolean {
+    // Termpaper: the right button selects nothing, so Shift does not keep it from a program that reads the
+    // mouse (Termpaper's pane menu takes a Shift+right click before xterm hears it, unless the user gives it
+    // to the program).
+    if (event.button === 2) {
+      return false;
+    }
     if (Browser.isMac) {
-      return event.altKey && this._optionsService.rawOptions.macOptionClickForcesSelection;
+      // Termpaper: Shift+drag selects past a program's mouse reporting on the Mac too, as elsewhere.
+      return event.shiftKey || (event.altKey && this._optionsService.rawOptions.macOptionClickForcesSelection);
     }
 
     return event.shiftKey;

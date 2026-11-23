@@ -187,3 +187,54 @@ describe('a file dropped where no content takes it', () => {
     }
   });
 });
+
+describe("a text field's copy and paste keys, as a pane's", () => {
+  let stop: () => void;
+  let copies: string[];
+  beforeEach(() => {
+    stop = suppressBrowserMenus(document);
+    copies = [];
+    useClipboardForChecks({ read: async () => 'from the clipboard', write: async (t) => { copies.push(t); } });
+  });
+  afterEach(() => { stop(); useClipboardForChecks(null); document.body.innerHTML = ''; });
+
+  const press = (target: Element, key: string, mods: { ctrl?: boolean; shift?: boolean } = {}) => {
+    const e = new KeyboardEvent('keydown', { key, code: key === 'Insert' ? 'Insert' : `Key${key.toUpperCase()}`, ctrlKey: !!mods.ctrl, shiftKey: !!mods.shift, bubbles: true, cancelable: true });
+    target.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  it('Ctrl+Shift+C and Ctrl+Insert copy the selected text; Ctrl+Shift+V and Shift+Insert paste over it', async () => {
+    const field = document.createElement('input');
+    field.value = 'hello world';
+    document.body.appendChild(field);
+    field.focus();
+    field.setSelectionRange(0, 5);
+    expect(press(field, 'C', { ctrl: true, shift: true })).toBe(true);
+    expect(press(field, 'Insert', { ctrl: true })).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(copies).toEqual(['hello', 'hello']);
+    expect(press(field, 'V', { ctrl: true, shift: true })).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(field.value).toBe('from the clipboard world');
+    field.setSelectionRange(field.value.length, field.value.length);
+    expect(press(field, 'Insert', { shift: true })).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(field.value).toBe('from the clipboard worldfrom the clipboard');
+  });
+
+  it("leaves Ctrl+C and Ctrl+V to the engine's own copy and paste, and a dialog that keeps its keys still has them", async () => {
+    const dialog = document.createElement('div');
+    dialog.addEventListener('keydown', (e) => e.stopPropagation());
+    const field = document.createElement('input');
+    field.value = 'abc';
+    dialog.appendChild(field);
+    document.body.appendChild(dialog);
+    field.select();
+    expect(press(field, 'c', { ctrl: true })).toBe(false);
+    expect(press(field, 'v', { ctrl: true })).toBe(false);
+    expect(press(field, 'C', { ctrl: true, shift: true })).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(copies).toEqual(['abc']);
+  });
+});

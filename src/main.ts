@@ -26,7 +26,7 @@ import { WindowSetManager } from './window-set-manager';
 import { createWindowSet, deleteWindowSet, listWindowSets, openWindows, setAutoUpdate, setFileNames } from './window-sets';
 import { dropOldCarries } from './old-carries';
 import { configureWindows, destroyWindow } from './window-options';
-import { suppressBrowserMenus } from './context-menu';
+import { selectAllInField, suppressBrowserMenus } from './context-menu';
 import { log, warnWith } from './log';
 import { startFrameTrace } from './frame-trace';
 import { miniSplitOff, setMiniSplitOff } from './mini-split';
@@ -150,6 +150,15 @@ async function main() {
   // The symbol font before the first pane draws (terminal.ts).
   await loadSymbolFont();
   const tabManager = new TabManager(root, tabBar);
+  // macOS: the Edit menu's Select All (src-tauri/src/edit_menu.rs) selects all of the text field with the
+  // keyboard, or of the pane that has it.
+  getCurrentWebviewWindow().listen('edit-select-all', () => {
+    if (selectAllInField()) return;
+    // The focused pane, unless something else of the window's has the keyboard (the settings, a dialog).
+    const leaf = tabManager.activeTab ? tabManager.treeOf(tabManager.activeTab)?.focusedLeaf : null;
+    const has = document.activeElement;
+    if (leaf && (!has || has === document.body || leaf.container.contains(has))) leaf.terminal.selectAll();
+  }).catch(warnWith('window', 'Could not hear the Edit menu:'));
   // A development build's side of the dev harness (dev-harness/bridge.ts), before anything waits on the user
   // (the launch window): a release build defines __DEV_HARNESS__ false, so its bundle has none of it.
   if (__DEV_HARNESS__ && !launch.selfTest) {

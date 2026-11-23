@@ -54,6 +54,8 @@ mod config;
 mod conpty_hello;
 mod conpty_host;
 mod crash;
+#[cfg(target_os = "macos")]
+mod edit_menu;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 mod dev_harness;
@@ -1864,6 +1866,9 @@ pub fn run() {
     // WebKitGTK's do.
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(crash::terminated);
+    // macOS: the menu bar, its Edit menu's Select All the app's (edit_menu.rs).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(edit_menu::menu).on_menu_event(edit_menu::chosen);
     let app = builder
         .channel_interceptor(channel_post::intercept)
         // No engine prompt: every permission a document asks for is refused (engine.rs).

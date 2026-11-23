@@ -44,11 +44,14 @@ import { INPUT_HOLD_MAX_MS } from './pane-resize';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 import { spawnSession } from './session';
 import type { PaneMeta } from './session';
-import { copySelection, pasteClipboard } from './clipboard';
+import { copyPrimary, copySelection, copyText, pasteClipboard } from './clipboard';
+import { ClipboardKeys, ctrlVPastesSetting, type ClipboardAction, type KeyPlatform } from './keys/clipboard-keys';
+import { wireOsc52 } from './osc52';
+import { wirePasteWarning } from './paste-warning';
 import { createPaneServices } from './pane-services';
 import { wireRectSelection, wireTitleHandlers, wireZoom, zoomPane } from './pane-wiring';
 import { FontKeys, offsetAfter } from './keys/font-keys';
-import { wirePrimarySelection } from './primary-selection';
+import { primarySelectionHere, wirePrimarySelection } from './primary-selection';
 import { arrowToDirection, PaneNavigator } from './pane-navigator';
 import type { NavigationDirection } from './pane-navigator';
 import { hidePaneMenu, showPaneMenu } from './pane-menu';
@@ -74,6 +77,12 @@ const SIZE_EPSILON = 1e-9;
 const INITIAL_COMMAND_QUIET_MS = 300;
 /** Whether Ctrl+click is the right button: macOS, as its frame says, else as the engine says. */
 const macClicks = (): boolean => frameNow().platform === 'macos' || (!frameNow().platform && /Mac/.test(navigator.platform));
+/** Whether `leaf` has anything selected: a rectangle, its terminal's selection, or one in its mini split's rows (Ctrl+C copies it). */
+function hasSelectionIn(leaf: ViewLeaf): boolean {
+  return leaf.selectionCursor.getRectText() !== null || leaf.terminal.hasSelection() || !!leaf.miniSplit.terminal?.hasSelection();
+}
+/** Which platform's copy and paste keys a pane takes (keys/clipboard-keys.ts): the Mac's as its clicks are. */
+const keysPlatform = (): KeyPlatform => (macClicks() ? 'mac' : ON_WINDOWS ? 'windows' : 'linux');
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -107,6 +116,8 @@ export interface ViewLeaf extends PaneMeta {
   fontOffset: number;
   /** Its font size keys (keys/font-keys.ts): Ctrl++, Ctrl+- and Ctrl+0, Cmd's on macOS. */
   fontKeys: FontKeys;
+  /** Its copy and paste keys (keys/clipboard-keys.ts): Ctrl+Shift+C and V, Ctrl and Shift+Insert, Ctrl+C and V; Cmd's on macOS. */
+  clipboardKeys: ClipboardKeys;
   /** Working directory last reported by the shell (OSC 7 or OSC 9;9), if any. */
   cwd: string | null;
   /** Serializes the buffer, with colours, for the session file. */
@@ -447,7 +458,6 @@ export class SplitViewTree {
     const { terminal, renderer, fit, holdFit } = createTerminal(
       segmentManager.getActiveContainer(),
       (e) => withLeaf((leaf) => this.handleKeyAccelerator(e, leaf), false),
-      () => withLeaf((leaf) => leaf.selectionCursor.getRectText(), null),
       computeTerminalTheme(),
       hasBackgroundImage,
       getSettings().terminalPadding,
@@ -626,6 +636,13 @@ export class SplitViewTree {
       fontKeys: new FontKeys(macClicks, (key, e) => {
         services.pageInput.typed('', keyInfo(e), { typed: '', instead: () => zoomPane(leaf, offsetAfter(leaf.fontOffset, key)) });
       }),
+      // So is a copy or paste key: it copies or pastes only when no page claims it.
+      clipboardKeys: new ClipboardKeys(() => {
+        const platform = keysPlatform();
+        return { platform, ctrlVPastes: ctrlVPastesSetting(getSettings().ctrlVPastes, platform), hasSelection: hasSelectionIn(leaf) };
+      }, (action, e) => {
+        services.pageInput.typed('', keyInfo(e), { typed: '', instead: () => this.clipboardAction(leaf, action) });
+      }),
       cwd: opts.cwd ?? null,
       startCwd: opts.startCwd ?? null,
       initialCommand: opts.command ?? null,
@@ -693,8 +710,24 @@ export class SplitViewTree {
     };
 
     wireZoom(leaf);
-    // The keyboard left the pane (another pane, another window): the font keys' releases will not come here.
-    container.addEventListener('focusout', () => leaf.fontKeys.clear(), { signal: listening.signal });
+    // The keyboard left the pane (another pane, another window): the font and clipboard keys' releases will not come here.
+    container.addEventListener('focusout', () => { leaf.fontKeys.clear(); leaf.clipboardKeys.clear(); }, { signal: listening.signal });
+    // A copy the engine makes in one of the pane's terminals (the Mac's Edit menu, chosen with the mouse) copies
+    // as the copy keys do, through Termpaper: its rectangle selection, its own, or the mini split's.
+    container.addEventListener('copy', (e) => {
+      if (!this.isTerminalInput(leaf, e.target)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.copyFrom(leaf);
+    }, { capture: true, signal: listening.signal });
+    // A paste of more than one line into a program that did not ask for bracketed paste asks first (paste-warning.ts).
+    wirePasteWarning(container, (target) => (this.isTerminalInput(leaf, target) ? this.typingTerminal(leaf) : null), listening.signal);
+    // A program sets the clipboard (OSC 52), and on Linux the primary selection; it never reads them (osc52.ts).
+    leaf.disposables.unshift(wireOsc52(terminal, {
+      clipboard: (text) => copyText(text, 'copy (OSC 52)'),
+      primary: (text) => copyPrimary(text, 'copy (OSC 52)'),
+      hasPrimary: primarySelectionHere,
+    }));
 
     // Right clicks and the menu key (pane-right-click.ts): a plain right click is the terminal's; Shift+right
     // click opens the pane menu at the pointer (on macOS Ctrl+click is the right button), and the menu key
@@ -702,6 +735,7 @@ export class SplitViewTree {
     wirePaneRightClick(container, {
       openMenu: (at) => this.showPaneMenuOf(leaf, at ? { at } : { centreIn: container.getBoundingClientRect() }, !at),
       mac: macClicks,
+      shiftToProgram: () => getSettings().shiftRightClickToProgram,
       signal: listening.signal,
     });
     // The pane's gear opens its Pane Settings, centred in the pane, or closes them. Its press takes no keyboard,
@@ -1158,15 +1192,11 @@ export class SplitViewTree {
       leaf.terminal.scrollPages(page);
       return true;
     }
-    // Ctrl+C copies the scrolled view's selection, as it does in the pane; with none it goes to the shell.
-    if (event.type === 'keydown' && event.ctrlKey && event.key === 'c' && !event.shiftKey && !event.altKey) {
-      if (copySelection(leaf.selectionCursor.getRectText(), leaf.terminal)) return true;
-      // Else a selection made in the strip's own rows, as the pane at the bottom copies its own.
-      if (leaf.miniSplit.copySelection()) return true;
-    }
-    // The font size keys, the pane menu's keys, the selection cursor (Alt+` and its keys) and Alt's pane keys,
-    // as in the pane.
+    // The font size keys, the copy and paste keys (Ctrl+C copies the scrolled view's selection, or else one made
+    // in the strip's own rows, as the pane does; with none it goes to the shell), the pane menu's keys, the
+    // selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
     if (leaf.fontKeys.handle(event)) return true;
+    if (leaf.clipboardKeys.handle(event)) return true;
     if (!event.altKey && !leaf.selectionCursor.active && !isPaneMenuKey(event, macClicks())) return false;
     return this.handleKeyAccelerator(event, leaf);
   }
@@ -1180,8 +1210,10 @@ export class SplitViewTree {
       return true;
     }
 
-    // The font size keys (keys/font-keys.ts), here for the same reason: neither press nor release is the program's.
+    // The font size keys (keys/font-keys.ts), and the copy and paste keys (keys/clipboard-keys.ts), here for the
+    // same reason: neither press nor release is the program's.
     if (leaf.fontKeys.handle(event)) return true;
+    if (leaf.clipboardKeys.handle(event)) return true;
 
     // Alt+`: enter selection cursor mode
     if (event.type === 'keydown' && event.altKey && event.key === '`'
@@ -1360,6 +1392,39 @@ export class SplitViewTree {
     return false;
   }
 
+  /** A copy or paste key `leaf`'s page left (keys/clipboard-keys.ts), done. */
+  private clipboardAction(leaf: ViewLeaf, action: ClipboardAction): void {
+    if (action === 'copy') this.copyFrom(leaf);
+    else if (action === 'paste') this.pasteInto(leaf);
+    else leaf.terminal.selectAll();
+  }
+
+  /**
+   * Copies `leaf`'s selection: its rectangle selection, else its terminal's (then cleared), else one made in
+   * the mini split's own rows. A selection of blank cells (no text) copies nothing.
+   */
+  private copyFrom(leaf: ViewLeaf): void {
+    const rectText = leaf.selectionCursor.getRectText();
+    if (rectText !== null || leaf.terminal.getSelection()) copySelection(rectText, leaf.terminal);
+    else leaf.miniSplit.copySelection();
+  }
+
+  /** The terminal `leaf`'s keys type into: the mini split's while it has the keyboard, else the pane's own. */
+  private typingTerminal(leaf: ViewLeaf): Terminal {
+    return (leaf.miniSplit.hasFocus() ? leaf.miniSplit.terminal : null) ?? leaf.terminal;
+  }
+
+  /** Whether `target` is in one of `leaf`'s terminals (xterm's element, its helper textarea in it). */
+  private isTerminalInput(leaf: ViewLeaf, target: EventTarget | null): boolean {
+    if (!(target instanceof Node)) return false;
+    return [leaf.terminal, leaf.miniSplit.terminal].some((t) => !!t?.element && t.element.contains(target));
+  }
+
+  /** The clipboard pasted into `leaf`, where its keys type (paste-warning.ts asks first before more than one line). */
+  private pasteInto(leaf: ViewLeaf): void {
+    pasteClipboard(this.typingTerminal(leaf), (text) => leaf.input.notice(text)).catch(warnWith('clipboard', 'Could not paste:'));
+  }
+
   private findEdgeLeaf(node: ViewNode, axis: 'vertical' | 'horizontal', pickLast: boolean): ViewLeaf {
     if (node.kind === 'leaf') return node;
     if (node.direction === axis) {
@@ -1389,15 +1454,8 @@ export class SplitViewTree {
     // item is chosen, after the menu has been placed).
     const at = showPaneMenu(place, (menu) => {
       // Clipboard actions
-      menu.item('Copy', () => {
-        const rectText = leaf.selectionCursor.getRectText();
-        // A selection of blank cells (no text) copies nothing from here; with none, the mini split's own.
-        if (rectText !== null || leaf.terminal.getSelection()) copySelection(rectText, leaf.terminal);
-        else leaf.miniSplit.copySelection();
-      });
-      menu.item('Paste', () => {
-        pasteClipboard(leaf.terminal, (text) => leaf.input.notice(text)).catch(warnWith('clipboard', 'Could not paste:'));
-      });
+      menu.item('Copy', () => this.copyFrom(leaf));
+      menu.item('Paste', () => this.pasteInto(leaf));
       menu.item('Select All', () => {
         leaf.terminal.selectAll();
       });

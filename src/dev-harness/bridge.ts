@@ -19,12 +19,15 @@
  * kind of colour as drawn against the colour overrides (pane.colours, pane.colourState: colour-probe.ts), the
  * window's background webpage and what its page said (background.state), and points where it must be drawn
  * (background.points), where the background sits on the desktop in screen space (background.screen), and a
- * link in a pane's text pressed as the user would (pane.link: pane-link.ts).
+ * link in a pane's text pressed as the user would (pane.link: pane-link.ts), a pane's text selected or not
+ * (pane.select), a text field's (ui.select), and a clipboard of the check's own in place of the system's, what was
+ * copied to it read back (app.checkClipboard), with the Mac's Edit menu's Select All as the app hears it
+ * (app.editSelectAll).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
  */
-import { emit } from '@tauri-apps/api/event';
+import { emit, emitTo } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TabManager } from '../tab-manager';
 import type { ViewLeaf } from '../split-view';
@@ -48,6 +51,7 @@ import { paneCells, paneRecord } from './pane-record';
 import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
+import { pasteWarningShown } from '../paste-warning';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -55,6 +59,9 @@ const REQUEST_EVENT = 'devharness-request';
 const REPLY_EVENT = 'devharness-reply';
 /** dev_harness.rs READY_EVENT. */
 const READY_EVENT = 'devharness-ready';
+
+/** The settings whose default is the platform's (settings.ts): absent from the settings until set. */
+const PLATFORM_DEFAULT_SETTINGS: readonly string[] = ['hideScrollbar', 'scrollbarWidth', 'windowChromeColor', 'ctrlVPastes'];
 
 /** How long pane.waitFor waits by default. */
 const WAIT_MS = 10_000;
@@ -370,7 +377,7 @@ const SGR = /\x1b\[<(\d+);\d+;\d+([Mm])/g;
 const SGR_MODIFIERS = 4 | 8 | 16;
 
 /**
- * A right click in the middle of pane `leaf`'s screen (with Shift, `shift`; or Shift at the press alone,
+ * A right click in the middle of pane `leaf`'s screen, or of its bar (`on: "bar"`) (with Shift, `shift`; or Shift at the press alone,
  * `shiftDown`, or at the release alone, `shiftUp`), as the page hears one: its press,
  * release and context menu event, at what is there, though no window gets the focus for it. What came of it:
  * what the terminal sent its program meanwhile (`sent`, and the right button's SGR reports in it, `reports`),
@@ -378,7 +385,8 @@ const SGR_MODIFIERS = 4 | 8 | 16;
  * selected.
  */
 async function paneRightClick(leaf: ViewLeaf, params: Params) {
-  const screen = leaf.container.querySelector<HTMLElement>('.xterm-screen');
+  // On the pane's text, or with `on: "bar"` on its bar (where a Shift+right click always opens the menu).
+  const screen = params.on === 'bar' ? leaf.header.el : leaf.container.querySelector<HTMLElement>('.xterm-screen');
   if (!screen) throw new Error('the pane has no screen');
   const r = screen.getBoundingClientRect();
   const x = r.left + r.width / 2;
@@ -569,6 +577,92 @@ async function paneMenuItemSystem(leaf: ViewLeaf, item: HTMLElement, label: stri
   }
 }
 
+/** The check's own clipboard (`app.checkClipboard`): its text, and what was copied to it and to the primary selection. */
+let checkClipboard: { text: string | null; copies: string[]; primary: string[] } | null = null;
+
+/**
+ * A clipboard of the check's own in place of the system's (`text`, which Paste reads and Copy replaces), so the
+ * copy and paste keys and OSC 52 can be checked where the system's cannot be read unfocused (Wayland, a Mac that
+ * asks): with `read`, what it holds now (`holds`) and what was copied to it (`copies`) and to the primary selection
+ * (`primary`), each in order, since it was put in place; with `off`, the system's again.
+ */
+function useCheckClipboard(params: Params) {
+  if (params.off === true) {
+    checkClipboard = null;
+    useClipboardForChecks(null);
+    return { off: true };
+  }
+  if (params.read === true) {
+    if (!checkClipboard) throw new Error('no check clipboard: app.checkClipboard with a text first');
+    return { copies: checkClipboard.copies, holds: checkClipboard.text, primary: checkClipboard.primary };
+  }
+  const own = { text: typeof params.text === 'string' ? params.text : null, copies: [] as string[], primary: [] as string[] };
+  checkClipboard = own;
+  useClipboardForChecks({
+    read: async () => own.text,
+    write: async (text) => { own.text = text; own.copies.push(text); },
+    writePrimary: async (text) => { own.primary.push(text); },
+  });
+  return { holds: own.text };
+}
+
+/**
+ * A left drag over pane `leaf`'s screen, as the page hears one: pressed on the first text matching `text`, moved
+ * `cells` to the right, and released there, with `shift` or `alt` (Option) held. What came of it: the selection
+ * left (`selected`), and the left button's mouse reports the terminal sent its program meanwhile (`reports`).
+ */
+async function paneDrag(leaf: ViewLeaf, params: Params) {
+  const t = leaf.terminal;
+  const screenEl = leaf.container.querySelector<HTMLElement>('.xterm-screen');
+  if (!screenEl) throw new Error('the pane has no screen');
+  const re = new RegExp(textOf(params, 'text'));
+  const b = t.buffer.active;
+  let at: { row: number; col: number } | null = null;
+  for (let row = 0; row < t.rows && !at; row++) {
+    const m = re.exec(b.getLine(b.viewportY + row)?.translateToString(true) ?? '');
+    if (m) at = { row, col: m.index };
+  }
+  if (!at) throw new Error(`/${re.source}/ is not on the pane's screen`);
+  const box = screenEl.getBoundingClientRect();
+  const cw = box.width / t.cols;
+  const ch = box.height / t.rows;
+  const x = box.left + (at.col + 0.5) * cw;
+  const y = box.top + (at.row + 0.5) * ch;
+  const cells = typeof params.cells === 'number' ? params.cells : 5;
+  const base = { bubbles: true, cancelable: true, composed: true, clientY: y, button: 0, shiftKey: params.shift === true, altKey: params.alt === true };
+  const sent: string[] = [];
+  const listening = t.onData((d) => sent.push(d));
+  try {
+    t.clearSelection();
+    const target = document.elementFromPoint(x, y) ?? screenEl;
+    target.dispatchEvent(actAsUser(new MouseEvent('mousedown', { ...base, clientX: x, buttons: 1 })));
+    for (let i = 1; i <= cells; i++) document.dispatchEvent(new MouseEvent('mousemove', { ...base, clientX: x + i * cw, buttons: 1 }));
+    document.dispatchEvent(new MouseEvent('mouseup', { ...base, clientX: x + cells * cw, buttons: 0 }));
+    await pause(200);
+  } finally {
+    listening.dispose();
+  }
+  const reports = [...sent.join('').matchAll(SGR)].filter((m) => (Number(m[1]) & ~(SGR_MODIFIERS | 32)) === 0).length;
+  return { selected: t.getSelection(), reports };
+}
+
+/** Pane `leaf`'s text selected (`all`, the whole buffer) or not (`clear`); says how much is selected. */
+function paneSelect(leaf: ViewLeaf, params: Params) {
+  if (params.all === true) leaf.terminal.selectAll();
+  else if (params.clear === true) leaf.terminal.clearSelection();
+  else throw new Error('pane.select: all or clear');
+  return { selected: leaf.terminal.getSelection().length };
+}
+
+/** The text of field `selector` selected, all of it, and the keyboard given to it (in the page: no window takes the focus). */
+function selectField(root: ParentNode, selector: string) {
+  const field = first(root, selector, undefined);
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) throw new Error(`${selector} is not a text field`);
+  field.focus();
+  field.select();
+  return { value: field.value, selected: (field.selectionEnd ?? 0) - (field.selectionStart ?? 0) };
+}
+
 /** How long a permission request may take to be answered: the engine's own answer comes at once. */
 const PERMISSION_WAIT_MS = 5000;
 
@@ -634,6 +728,11 @@ function inputState(leaf: ViewLeaf) {
     // Its font: the size drawn, and its zoom (points from the Settings size: Ctrl+wheel, the font size keys).
     fontSize: leaf.terminal.options.fontSize,
     fontOffset: leaf.fontOffset,
+    // Whether its program asked for bracketed paste (DECSET 2004), whether text is selected, and whether the
+    // question before a multi-line paste shows (paste-warning.ts).
+    bracketedPaste: leaf.terminal.modes.bracketedPasteMode,
+    selection: leaf.terminal.hasSelection(),
+    pasteWarning: pasteWarningShown(),
   };
 }
 
@@ -1120,6 +1219,19 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return paneGear(leafOf(tabs, params));
     case 'pane.menuItem':
       return paneMenuItem(leafOf(tabs, params), params);
+    case 'pane.select':
+      return paneSelect(leafOf(tabs, params), params);
+    case 'pane.drag':
+      return paneDrag(leafOf(tabs, params), params);
+    case 'ui.select':
+      return selectField(root, textOf(params, 'selector'));
+    case 'app.checkClipboard':
+      return useCheckClipboard(params);
+    case 'app.editSelectAll':
+      // The Mac's Edit menu's Select All, as the app tells the focused window (src-tauri/src/edit_menu.rs).
+      await emitTo(label, 'edit-select-all');
+      await pause(200);
+      return { selection: leafOf(tabs, params).terminal.hasSelection() };
     case 'ui.askPermission':
       return askPermission(params);
     case 'pane.menuMuted':
@@ -1202,12 +1314,13 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return out.settings();
     case 'settings.set': {
       const key = textOf(params, 'key');
-      if (!(key in out.settings())) throw new Error(`no setting ${key}`);
+      // The settings with the platform's default are absent until set; null unsets one again.
+      if (!(key in out.settings()) && !PLATFORM_DEFAULT_SETTINGS.includes(key)) throw new Error(`no setting ${key}`);
       // Answered once settings.json is written: a Termpaper stopped right after (the soak's setup, which
       // starts it again to take them) must find them there. Run 6 on WSL lost alwaysAllowContent so, and
       // every program waited on its consent prompt.
-      await out.setSetting(key as keyof Settings, params.value);
-      return out.settings()[key as keyof Settings];
+      await out.setSetting(key as keyof Settings, params.value === null ? undefined : params.value);
+      return out.settings()[key as keyof Settings] ?? null;
     }
     default:
       throw new Error(`no method ${method}`);

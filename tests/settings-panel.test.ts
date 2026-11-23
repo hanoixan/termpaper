@@ -190,3 +190,41 @@ describe('the Window frame setting', () => {
     expect(changed).toHaveBeenLastCalledWith('windowMica', true);
   });
 });
+
+describe('Settings: copy and paste', () => {
+  it('Ctrl+V pastes: the platform\'s while unset (off on Linux), said so, and back to it', () => {
+    const changed = vi.fn();
+    const panel = new SettingsPanel(changed);
+    panel.loadValues(settings());
+    const row = rowOf(panel, 'Ctrl+V pastes');
+    const box = row.querySelector<HTMLInputElement>('input')!;
+    const system = row.querySelector<HTMLButtonElement>('button')!;
+    expect(box.checked).toBe(false);
+    expect(system.disabled).toBe(true);
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    expect(changed).toHaveBeenLastCalledWith('ctrlVPastes', true);
+    panel.loadValues({ ...settings(), ctrlVPastes: true });
+    expect(box.checked).toBe(true);
+    expect(system.textContent).toBe('System: Off');
+    system.click();
+    expect(changed).toHaveBeenLastCalledWith('ctrlVPastes', undefined);
+    expect('ctrlVPastes' in settings()).toBe(false);
+    expect(parseSettings('{"ctrlVPastes":"yes"}').ctrlVPastes).toBeUndefined();
+  });
+
+  it('the multi-line paste warning (on by default) and Shift+right-click to the program (off by default)', () => {
+    const changed = vi.fn();
+    const panel = new SettingsPanel(changed);
+    panel.loadValues(settings());
+    const warn = rowOf(panel, 'Warn before a multi-line paste').querySelector<HTMLInputElement>('input')!;
+    const shift = rowOf(panel, 'Shift+right-click goes to the program').querySelector<HTMLInputElement>('input')!;
+    expect([warn.checked, shift.checked]).toEqual([true, false]);
+    warn.checked = false;
+    warn.dispatchEvent(new Event('change'));
+    expect(changed).toHaveBeenLastCalledWith('warnMultiLinePaste', false);
+    shift.checked = true;
+    shift.dispatchEvent(new Event('change'));
+    expect(changed).toHaveBeenLastCalledWith('shiftRightClickToProgram', true);
+  });
+});
