@@ -111,6 +111,8 @@ export interface Settings {
    * the pane menu's; on the pane's bar it still opens the menu.
    */
   shiftRightClickToProgram: boolean;
+  /** A program may set the clipboard with OSC 52 (osc52.ts); off, such a set is refused. Reading it never is allowed. */
+  programsSetClipboard: boolean;
 }
 
 /** What Settings' Background type is: an image or a webpage. */
@@ -155,6 +157,7 @@ const DEFAULTS: Readonly<Settings> = {
   checkForUpdates: true,
   warnMultiLinePaste: true,
   shiftRightClickToProgram: false,
+  programsSetClipboard: false,
   frozenContentCapture: 'page',
 };
 

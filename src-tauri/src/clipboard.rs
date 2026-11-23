@@ -267,8 +267,138 @@ pub fn clipboard_write_text(window: tauri::WebviewWindow, text: String) -> Resul
     write_text(&text, owner)
 }
 
+/// A copy or paste key of Windows' and Linux's (src/keys/clipboard-keys.ts): copy is Ctrl+Shift+C or
+/// Ctrl+Insert, paste Ctrl+Shift+V or Shift+Insert.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClipboardKey {
+    Copy,
+    Paste,
+}
+
+/// Which copy or paste key a press is, from its key (a letter, lower-case, or "insert") and its modifiers.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn key_of(key: &str, ctrl: bool, shift: bool, alt: bool) -> Option<ClipboardKey> {
+    if alt {
+        return None;
+    }
+    match key {
+        "c" if ctrl && shift => Some(ClipboardKey::Copy),
+        "v" if ctrl && shift => Some(ClipboardKey::Paste),
+        "insert" if ctrl && !shift => Some(ClipboardKey::Copy),
+        "insert" if shift && !ctrl => Some(ClipboardKey::Paste),
+        _ => None,
+    }
+}
+
+/// How long after the user's press a page's request still counts as that press's (the request's trip from
+/// the page's frame to here takes milliseconds).
+#[cfg(target_os = "linux")]
+const PRESS_FRESH: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Linux: the last copy or paste key the user pressed in a view, and when; taken by the request it answers.
+#[cfg(target_os = "linux")]
+static LAST_PRESS: std::sync::Mutex<Option<(ClipboardKey, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
+/// Linux: notes the user's own copy and paste key presses in `webview` (GTK's key events, which only the
+/// user's keyboard makes: a page's script cannot), ahead of WebKit's own handling (engine.rs `guard`).
+#[cfg(target_os = "linux")]
+pub fn watch_keys(webview: &webkit2gtk::WebView) {
+    use gtk::prelude::WidgetExt;
+    webview.connect_key_press_event(|_, event| {
+        let state = event.state();
+        let name = event
+            .keyval()
+            .to_lower()
+            .name()
+            .map(|n| n.to_lowercase())
+            .unwrap_or_default();
+        if let Some(key) = key_of(
+            &name,
+            state.contains(gtk::gdk::ModifierType::CONTROL_MASK),
+            state.contains(gtk::gdk::ModifierType::SHIFT_MASK),
+            state.contains(gtk::gdk::ModifierType::MOD1_MASK),
+        ) {
+            if let Ok(mut last) = LAST_PRESS.lock() {
+                *last = Some((key, std::time::Instant::now()));
+            }
+        }
+        gtk::glib::Propagation::Proceed
+    });
+}
+
+/// Whether the user's own `key` was just pressed (src/page-clipboard.ts: a program's page asks Termpaper to
+/// copy or paste for it, and gets that only for the user's own key press, never at will). Windows: the
+/// keyboard's state now (the press is held while its request makes its way here). Linux: a press of it noted
+/// within PRESS_FRESH, taken, so one press answers one request. macOS: never (Cmd's keys are the Edit
+/// menu's, which reach a page's field natively).
+#[tauri::command]
+pub fn clipboard_key_pressed(key: ClipboardKey) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_C, VK_CONTROL, VK_INSERT, VK_MENU, VK_SHIFT, VK_V,
+        };
+        let down = |vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| {
+            (unsafe { GetAsyncKeyState(i32::from(vk.0)) } as u16 & 0x8000) != 0
+        };
+        let (ctrl, shift, alt) = (down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU));
+        let letter = match key {
+            ClipboardKey::Copy => VK_C,
+            ClipboardKey::Paste => VK_V,
+        };
+        (down(letter)
+            && key_of(
+                if key == ClipboardKey::Copy { "c" } else { "v" },
+                ctrl,
+                shift,
+                alt,
+            ) == Some(key))
+            || (down(VK_INSERT) && key_of("insert", ctrl, shift, alt) == Some(key))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(mut last) = LAST_PRESS.lock() else {
+            return false;
+        };
+        match *last {
+            Some((pressed, at)) if pressed == key && at.elapsed() <= PRESS_FRESH => {
+                *last = None;
+                true
+            }
+            _ => false,
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = key;
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{key_of, ClipboardKey};
+
+    #[test]
+    fn the_copy_and_paste_keys() {
+        assert_eq!(key_of("c", true, true, false), Some(ClipboardKey::Copy));
+        assert_eq!(key_of("v", true, true, false), Some(ClipboardKey::Paste));
+        assert_eq!(
+            key_of("insert", true, false, false),
+            Some(ClipboardKey::Copy)
+        );
+        assert_eq!(
+            key_of("insert", false, true, false),
+            Some(ClipboardKey::Paste)
+        );
+        assert_eq!(key_of("v", true, false, false), None);
+        assert_eq!(key_of("v", true, true, true), None);
+        assert_eq!(key_of("insert", true, true, false), None);
+        assert_eq!(key_of("x", true, true, false), None);
+    }
+
     /// The system's clipboard, written and read back: the user's own clipboard, so only when asked
     /// (`TERMPAPER_TEST_CLIPBOARD=1`); its text is put back after.
     #[test]

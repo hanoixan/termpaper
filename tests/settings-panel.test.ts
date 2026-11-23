@@ -226,5 +226,10 @@ describe('Settings: copy and paste', () => {
     shift.checked = true;
     shift.dispatchEvent(new Event('change'));
     expect(changed).toHaveBeenLastCalledWith('shiftRightClickToProgram', true);
+    const osc = rowOf(panel, 'Programs may set the clipboard').querySelector<HTMLInputElement>('input')!;
+    expect(osc.checked).toBe(false);
+    osc.checked = true;
+    osc.dispatchEvent(new Event('change'));
+    expect(changed).toHaveBeenLastCalledWith('programsSetClipboard', true);
   });
 });

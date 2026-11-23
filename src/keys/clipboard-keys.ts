@@ -41,6 +41,8 @@ export interface ClipboardKeyState {
   platform: KeyPlatform;
   ctrlVPastes: boolean;
   hasSelection: boolean;
+  /** No paste key acts (a pane's selection cursor mode, which takes the keys): they go on as any key. */
+  noPaste?: boolean;
 }
 
 /**
@@ -61,6 +63,11 @@ function letterOf(e: Pick<KeyLike, 'key' | 'code'>): string | null {
  * @internal Exported for its tests.
  */
 export function clipboardKeyOf(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>, state: ClipboardKeyState): ClipboardAction | null {
+  const action = keyAction(e, state);
+  return action === 'paste' && state.noPaste ? null : action;
+}
+
+function keyAction(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>, state: ClipboardKeyState): ClipboardAction | null {
   if (e.altKey) return null;
   const letter = letterOf(e);
   if (state.platform === 'mac') {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isBrowserKey, suppressBrowserMenus } from '../src/context-menu';
+import { editMenuSelectAll, isBrowserKey, suppressBrowserMenus } from '../src/context-menu';
 import { useClipboardForChecks } from '../src/clipboard';
 
 const fire = (target: Element, type: string, init: MouseEventInit = {}) => {
@@ -236,5 +236,47 @@ describe("a text field's copy and paste keys, as a pane's", () => {
     expect(press(field, 'C', { ctrl: true, shift: true })).toBe(true);
     await new Promise((r) => setTimeout(r, 0));
     expect(copies).toEqual(['abc']);
+  });
+});
+
+describe("the Mac's Edit menu's Select All (editMenuSelectAll)", () => {
+  afterEach(() => { document.body.innerHTML = ''; });
+  const pane = () => {
+    const container = document.createElement('div');
+    const textarea = document.createElement('textarea');
+    textarea.className = 'xterm-helper-textarea';
+    container.appendChild(textarea);
+    document.body.appendChild(container);
+    return { container, textarea, terminal: { selectAll: vi.fn() } };
+  };
+
+  it("selects all of the text field with the keyboard, not the pane", () => {
+    const p = pane();
+    const field = document.createElement('input');
+    field.value = 'abc';
+    document.body.appendChild(field);
+    field.focus();
+    editMenuSelectAll(document, p);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 3]);
+    expect(p.terminal.selectAll).not.toHaveBeenCalled();
+  });
+
+  it("passes it on to a program's page with the keyboard, inside the pane, and selects nothing of the terminal", () => {
+    const p = pane();
+    const frame = document.createElement('iframe');
+    p.container.appendChild(frame);
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {});
+    frame.focus();
+    expect(document.activeElement).toBe(frame);
+    editMenuSelectAll(document, p);
+    expect(post).toHaveBeenCalledWith({ type: 'termpaper', name: '_select_all' }, '*');
+    expect(p.terminal.selectAll).not.toHaveBeenCalled();
+  });
+
+  it('selects all of the pane with the keyboard', () => {
+    const p = pane();
+    p.textarea.focus();
+    editMenuSelectAll(document, p);
+    expect(p.terminal.selectAll).toHaveBeenCalledTimes(1);
   });
 });

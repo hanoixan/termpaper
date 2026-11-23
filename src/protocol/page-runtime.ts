@@ -194,6 +194,61 @@ window.termpaper = (() => {
     if (message.name === '_drop') deliverDropped(message.data);
   });
 
+  // The terminal's copy and paste keys, in the page (keys/clipboard-keys.ts, page-clipboard.ts): Ctrl+Shift+C and
+  // Ctrl+Insert copy what is selected, Ctrl+Shift+V and Shift+Insert paste into the field with the keyboard, as in
+  // a pane; Ctrl+C and Ctrl+V are the engine's own, which do the same. Not on the Mac, where Cmd's keys are the
+  // Edit menu's, which reaches the page's field itself. Only a key the page's own handlers left (its default not
+  // prevented). The page never reads the clipboard: it asks the terminal, which pastes only while the user's own
+  // key press is fresh and this frame has the keyboard, the text going into the field that had it.
+  var ON_MAC_KEYS = /Mac/.test(navigator.platform);
+  var pasteInto = null;
+  function editableField(el) {
+    if (!el) return false;
+    if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
+    return el.tagName === 'INPUT' && ['button', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'reset', 'image', 'hidden'].indexOf(el.type) < 0;
+  }
+  function keyLetter(event) {
+    var k = event.key;
+    if (k.length === 1 && k.toLowerCase() >= 'a' && k.toLowerCase() <= 'z') return k.toLowerCase();
+    if (k.length === 1 && k.charCodeAt(0) > 127 && event.code.indexOf('Key') === 0 && event.code.length === 4) return event.code.charAt(3).toLowerCase();
+    return null;
+  }
+  window.addEventListener('keydown', function(event) {
+    if (ON_MAC_KEYS || event.defaultPrevented || event.altKey || event.metaKey || event.isComposing) return;
+    var letter = keyLetter(event);
+    var copy = (event.ctrlKey && event.shiftKey && letter === 'c') || (event.key === 'Insert' && event.ctrlKey && !event.shiftKey);
+    var paste = (event.ctrlKey && event.shiftKey && letter === 'v') || (event.key === 'Insert' && event.shiftKey && !event.ctrlKey);
+    if (!copy && !paste) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    var active = document.activeElement;
+    if (copy) {
+      var text = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') && typeof active.selectionStart === 'number'
+        ? active.value.slice(active.selectionStart, active.selectionEnd)
+        : String(window.getSelection() || '');
+      if (text) window.parent.postMessage({ type: 'termpaper', name: '_copy', data: { text: text } }, '*');
+      return;
+    }
+    if (!editableField(active)) return;
+    pasteInto = active;
+    window.parent.postMessage({ type: 'termpaper', name: '_paste' }, '*');
+  });
+  window.addEventListener('message', function(event) {
+    if (event.source !== window.parent) return;
+    var message = event.data || {};
+    if (message.name === '_paste_text') {
+      // Only into the field the key was pressed in, while it still has the keyboard.
+      var field = pasteInto;
+      pasteInto = null;
+      if (field && field === document.activeElement && message.data && typeof message.data.text === 'string') {
+        document.execCommand('insertText', false, message.data.text);
+      }
+    } else if (message.name === '_select_all') {
+      // The Mac's Edit menu's Select All, while this frame has the keyboard.
+      document.execCommand('selectAll');
+    }
+  });
+
   function deliverDropped(files) {
     if (!files || !files.length) return;
     for (var i = 0; i < files.length; i++) {

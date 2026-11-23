@@ -225,6 +225,8 @@ export class SettingsPanel {
     this.addHint(body, 'Asks first when the program has not asked for bracketed paste, so each line would run as it is pasted.');
     this.addCheckbox(body, 'shiftRightClickToProgram', 'Shift+right-click goes to the program', false);
     this.addHint(body, "On: Shift+right-click in a pane's text is the program's. On the pane bar it still opens the pane menu.");
+    this.addCheckbox(body, 'programsSetClipboard', 'Programs may set the clipboard', false);
+    this.addHint(body, 'On: a program may put text on the clipboard (OSC 52), as tmux and Neovim do. It may never read it.');
 
     this.addSeparator(body);
 
@@ -769,7 +771,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates', 'warnMultiLinePaste', 'shiftRightClickToProgram'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {

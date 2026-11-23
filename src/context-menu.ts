@@ -79,12 +79,22 @@ function fieldOps(field: HTMLElement) {
   };
 }
 
-/** The Mac's Edit menu's Select All (src-tauri/src/edit_menu.rs) in a text field: whether one had the keyboard. */
-export function selectAllInField(doc: Document = document): boolean {
-  const field = doc.activeElement;
-  if (!editable(field)) return false;
-  fieldOps(field).selectAll();
-  return true;
+/**
+ * The Mac's Edit menu's Select All (src-tauri/src/edit_menu.rs), for what has the keyboard: a text field of the
+ * app's, all of its text; a program's page (its frame), all of the page's own, by its runtime
+ * (protocol/page-runtime.ts); else the focused pane (`pane`), unless something else has the keyboard.
+ */
+export function editMenuSelectAll(doc: Document, pane: { container: HTMLElement; terminal: { selectAll(): void } } | null): void {
+  const has = doc.activeElement;
+  if (editable(has)) {
+    fieldOps(has).selectAll();
+    return;
+  }
+  if (has instanceof HTMLIFrameElement) {
+    has.contentWindow?.postMessage({ type: 'termpaper', name: '_select_all' }, '*');
+    return;
+  }
+  if (pane && (!has || has === doc.body || pane.container.contains(has))) pane.terminal.selectAll();
 }
 
 /**

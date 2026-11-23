@@ -1455,7 +1455,7 @@
     {
       "id": "osc52",
       "title": "OSC 52 sets the clipboard; a read is refused",
-      "text": "harness/checks/assets/osc52_probe.py sets the clipboard with OSC 52 (base64), then asks to read it back: the clipboard has its text, and the program gets no reply. A set past the 1 MiB limit (1.1 MiB) sets nothing. A set of the primary selection (p) goes there on Linux, and to the clipboard where there is none. The log says what was refused.",
+      "text": "With Settings' Programs may set the clipboard off (the default), an OSC 52 sets nothing. On: harness/checks/assets/osc52_probe.py sets the clipboard with OSC 52 (base64), then asks to read it back: the clipboard has its text, and the program gets no reply. A set past the 1 MiB limit (1.1 MiB) sets nothing. A set of the primary selection (p) goes there on Linux, and to the clipboard where there is none. The log says what was refused.",
       "kind": "auto",
       "run": [
         {
@@ -1463,6 +1463,64 @@
           "params": {
             "text": "before-{{run}}"
           }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "programsSetClipboard",
+            "value": false
+          },
+          "expect": "false"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\osc52_probe.py\" --tag O0 --text refused-{{run}}"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/osc52_probe.py\" --tag O0 --text refused-{{run}}"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/osc52_probe.py\" --tag O0 --text refused-{{run}}"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O0 osc52-probe done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "^\\{\"copies\":\\[\\],"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "programsSetClipboard",
+            "value": true
+          },
+          "expect": "true"
         },
         {
           "method": "pane.run",
@@ -2153,6 +2211,202 @@
       ]
     },
     {
+      "id": "page",
+      "title": "A program's page with the keyboard shares the terminal's copy and paste keys",
+      "text": "harness/checks/assets/page_field_probe.py shows a modal page with a text field; a click gives it the keyboard. Windows and Linux: in its field Ctrl+Shift+C copies the selected text and Ctrl+Shift+V pastes the clipboard over it, through Termpaper (the page asks; Termpaper copies or pastes for the frame that has the keyboard, for the user's own key press: the check stands in for that press, pagesPressKeys). The Mac: the Edit menu's Select All, as the app hears it, selects all of the page's field (selected 9), not the terminal.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "page-paste-{{run}}",
+            "pagesPressKeys": true
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\page_field_probe.py\" --tag P1"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/page_field_probe.py\" --tag P1"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/page_field_probe.py\" --tag P1"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^P1 page-field-probe ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.pointer",
+          "params": {
+            "page": "content",
+            "index": 0,
+            "action": "click"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyboard\":\"content 0\""
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "f",
+            "code": "KeyF",
+            "keyCode": 70
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^P1 heard field page-paste-{{run}}$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[\"field-text\"\\]",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "s",
+            "code": "KeyS",
+            "keyCode": 83
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^P1 heard field ready",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "app.editSelectAll",
+          "expect": "\"selection\":false",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^P1 heard selected 9$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"selection\":false",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^P1 page-field-probe done",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "off": true
+          }
+        }
+      ]
+    },
+    {
       "id": "check-clipboard-off",
       "title": "The system's clipboard again",
       "text": "The check's own clipboard is put away.",
@@ -2169,7 +2423,7 @@
     {
       "id": "real-keys",
       "title": "Windows and Linux: the real copy and paste keys",
-      "text": "Click the pane. Type echo one two, Enter. Drag over 'one two' with the mouse to select it, press Ctrl+Shift+C, then Ctrl+Shift+V: the text is typed at the prompt. Select it again, press Ctrl+C: it is copied (nothing is interrupted), and the selection goes; Ctrl+C again with nothing selected interrupts (^C). Shift+Insert pastes, and Ctrl+Insert copies a selection. Ctrl+V pastes on Windows and types ^V on Linux (PowerShell's line editor may paste on its own at ^V; cmd or bash shows the difference). Paste into another program: what Termpaper copied is there. In Pane Settings' Initial command field (the pane's gear) the same keys copy and paste.",
+      "text": "Click the pane. Type echo one two, Enter. Drag over 'one two' with the mouse to select it, press Ctrl+Shift+C, then Ctrl+Shift+V: the text is typed at the prompt. Select it again, press Ctrl+C: it is copied (nothing is interrupted), and the selection goes; Ctrl+C again with nothing selected interrupts (^C). Shift+Insert pastes, and Ctrl+Insert copies a selection. Ctrl+V pastes on Windows and types ^V on Linux (PowerShell's line editor may paste on its own at ^V; cmd or bash shows the difference). Paste into another program: what Termpaper copied is there. In Pane Settings' Initial command field (the pane's gear) the same keys copy and paste. Run python \"{{checks}}/assets/page_field_probe.py\" (py on Windows), click its field and type some text: select it, Ctrl+Shift+C copies it, Ctrl+Shift+V and Shift+Insert paste into the field (paste somewhere else to see what was copied); Ctrl+C ends the probe.",
       "kind": "manual",
       "platforms": [
         "windows",
@@ -2180,7 +2434,7 @@
     {
       "id": "real-keys-mac",
       "title": "macOS: Cmd keys and the Edit menu",
-      "text": "Click the pane. Type echo one two, Return. Select 'one two' with the mouse, press Cmd+C, then Cmd+V: the text is typed at the prompt. Cmd+A selects the whole pane. Ctrl+C with text selected interrupts (^C), copying nothing. From the menu bar, Edit > Copy, Edit > Paste and Edit > Select All do the same in the pane, and in Pane Settings' Initial command field (the pane's gear) Cmd+C, Cmd+V, Cmd+A and the menu work on the field. No \"Allow Paste\" alert shows.",
+      "text": "Click the pane. Type echo one two, Return. Select 'one two' with the mouse, press Cmd+C, then Cmd+V: the text is typed at the prompt. Cmd+A selects the whole pane. Ctrl+C with text selected interrupts (^C), copying nothing. From the menu bar, Edit > Copy, Edit > Paste and Edit > Select All do the same in the pane, and in Pane Settings' Initial command field (the pane's gear) Cmd+C, Cmd+V, Cmd+A and the menu work on the field. Run python3 \"{{checks}}/assets/page_field_probe.py\", click its field and type: Cmd+A and Edit > Select All select the field's text (not the terminal's), Cmd+C and Cmd+V copy and paste there. No \"Allow Paste\" alert shows.",
       "kind": "manual",
       "platforms": [
         "macos"

@@ -59,6 +59,16 @@ describe('the copy and paste keys on Windows and Linux', () => {
   });
 });
 
+describe('noPaste (selection cursor mode)', () => {
+  it('keeps the paste keys from acting, and the copy keys not', () => {
+    for (const platform of ['windows', 'linux', 'mac'] as const) {
+      const s = state(platform, { noPaste: true, hasSelection: true, ctrlVPastes: true });
+      expect(clipboardKeyOf(platform === 'mac' ? key('v', 'KeyV', { meta: true }) : key('V', 'KeyV', { ctrl: true, shift: true }), s)).toBeNull();
+      expect(clipboardKeyOf(platform === 'mac' ? key('c', 'KeyC', { meta: true }) : key('C', 'KeyC', { ctrl: true, shift: true }), s)).toBe('copy');
+    }
+  });
+});
+
 describe('the copy and paste keys on the Mac', () => {
   it('Cmd+C copies, Cmd+V pastes, Cmd+A selects all, selection or not', () => {
     const s = state('mac');

@@ -1,6 +1,7 @@
 /**
  * OSC 52: a program sets the clipboard (`ESC ] 52 ; Pc ; Pd ST`, Pd the text in base64), as tmux, Neovim and
- * programs over SSH do. Setting only: a read (`Pd` of `?`), which would hand the clipboard's text to whatever
+ * programs over SSH do, when Settings' "Programs may set the clipboard" is on (off by default: output from any
+ * program, a file `cat`, a remote host, could otherwise put text on the clipboard unseen). Setting only: a read (`Pd` of `?`), which would hand the clipboard's text to whatever
  * runs in the pane, is refused, and answered with nothing. The text goes to the system clipboard through
  * Termpaper's own command (clipboard.ts), never the engine's API; where the program names the primary selection
  * (`p` in Pc) it goes there too, on Linux, the one platform that has one. Elsewhere every target is the
@@ -53,6 +54,8 @@ export function parseOsc52(data: string, hasPrimary: boolean): Osc52 {
 
 /** Where an OSC 52's text goes. */
 interface Osc52Sink {
+  /** Settings' "Programs may set the clipboard": off, a set is refused (and said once in the log). */
+  allowed(): boolean;
   clipboard(text: string): void;
   primary(text: string): void;
   /** Linux: the primary selection is there. */
@@ -61,9 +64,13 @@ interface Osc52Sink {
 
 /** OSC 52 in `terminal`'s output, until it is disposed. */
 export function wireOsc52(terminal: Pick<Terminal, 'parser'>, sink: Osc52Sink): { dispose(): void } {
+  let saidOff = false;
   return terminal.parser.registerOscHandler(52, (data) => {
     const asked = parseOsc52(data, sink.hasPrimary());
-    if (asked.kind === 'read') {
+    if (asked.kind === 'set' && !sink.allowed()) {
+      if (!saidOff) log.warn('clipboard', "a program asked to set the clipboard (OSC 52): refused (Settings' Programs may set the clipboard is off)");
+      saidOff = true;
+    } else if (asked.kind === 'read') {
       log.warn('clipboard', 'a program asked to read the clipboard (OSC 52): refused');
     } else if (asked.kind === 'refused') {
       log.warn('clipboard', `a program's clipboard text (OSC 52) was not set: ${asked.why}`);

@@ -53,6 +53,7 @@ import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
+import { pageClipboardForChecks } from '../page-clipboard';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -591,12 +592,15 @@ function useCheckClipboard(params: Params) {
   if (params.off === true) {
     checkClipboard = null;
     useClipboardForChecks(null);
+    pageClipboardForChecks(false);
     return { off: true };
   }
   if (params.read === true) {
     if (!checkClipboard) throw new Error('no check clipboard: app.checkClipboard with a text first');
     return { copies: checkClipboard.copies, holds: checkClipboard.text, primary: checkClipboard.primary };
   }
+  // A page's copy and paste keys are made up in a check: taken as the user's own presses (page-clipboard.ts).
+  pageClipboardForChecks(params.pagesPressKeys === true);
   const own = { text: typeof params.text === 'string' ? params.text : null, copies: [] as string[], primary: [] as string[] };
   checkClipboard = own;
   useClipboardForChecks({

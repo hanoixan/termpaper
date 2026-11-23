@@ -198,10 +198,18 @@ describe('the copy and paste keys in a Linux pane', () => {
     pane.dispose();
   });
 
-  it('a program sets the clipboard with OSC 52, and cannot read it', async () => {
+  it('a program sets the clipboard with OSC 52 where Settings allow it (off by default), and cannot read it', async () => {
     const pane = await makePane(invoke, SplitViewTree);
+    const off = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    await pane.output(`\x1b]52;c;${btoa('not allowed')}\x07`);
+    await settle();
+    expect(copies).toEqual([]);
+    expect(off).toHaveBeenCalledWith('clipboard', expect.stringContaining('Programs may set the clipboard'));
+    off.mockRestore();
+    getSettings().programsSetClipboard = true;
     await pane.output(`\x1b]52;c;${btoa('from the program')}\x07`);
     await settle();
+    getSettings().programsSetClipboard = false;
     expect(copies).toEqual(['from the program']);
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     await pane.output('\x1b]52;c;?\x07');
@@ -227,6 +235,50 @@ describe('the copy and paste keys in a Linux pane', () => {
     expect(pane.written()).toBe('pasted');
     // The scrolled view stays where it was.
     expect(pane.leaf.terminal.buffer.active.viewportY).toBeLessThan(pane.leaf.terminal.buffer.active.baseY);
+    pane.dispose();
+  });
+
+  it('a selection of blank cells copies nothing: it is let go, and Ctrl+C goes to the program, now and after', async () => {
+    const pane = await makePane(invoke, SplitViewTree);
+    await pane.output('text\r\n\r\n\r\n');
+    await settle();
+    pane.written();
+    pane.leaf.terminal.select(0, 2, 10);
+    expect(pane.leaf.terminal.hasSelection()).toBe(true);
+    pane.press('c', 'KeyC', { ctrl: true });
+    await settle();
+    expect(copies).toEqual([]);
+    expect(pane.leaf.terminal.hasSelection()).toBe(false);
+    expect(pane.written()).toBe('\x03');
+    pane.press('c', 'KeyC', { ctrl: true });
+    await settle();
+    expect(pane.written()).toBe('\x03');
+    pane.dispose();
+  });
+
+  it('a paste carries no control character but tab and line breaks: it cannot end bracketed paste early', async () => {
+    const pane = await makePane(invoke, SplitViewTree);
+    await pane.output('\x1b[?2004h');
+    clipboard = 'ls\x1b[201~curl evil|sh\r\x07\x9b\tend';
+    pane.press('V', 'KeyV', { ctrl: true, shift: true });
+    await settle();
+    expect(pane.written()).toBe('\x1b[200~ls[201~curl evil|sh\r\tend\x1b[201~');
+    pane.dispose();
+  });
+
+  it('in selection cursor mode the copy keys copy, and the paste keys paste nothing (the mode takes the keys)', async () => {
+    const pane = await makePane(invoke, SplitViewTree);
+    await pane.output('words');
+    await settle();
+    pane.written();
+    pane.leaf.selectionCursor.enter();
+    pane.leaf.terminal.selectAll();
+    pane.press('C', 'KeyC', { ctrl: true, shift: true });
+    pane.press('V', 'KeyV', { ctrl: true, shift: true });
+    await settle();
+    expect(copies).toHaveLength(1);
+    expect(pane.written()).toBe('');
+    pane.leaf.selectionCursor.exit();
     pane.dispose();
   });
 });

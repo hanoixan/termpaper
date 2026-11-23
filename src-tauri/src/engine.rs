@@ -522,6 +522,8 @@ pub mod linux {
             }
         }
         let_go_when_destroyed(webview);
+        // The user's own copy and paste keys, for a program's page that asks Termpaper to paste (clipboard.rs).
+        crate::clipboard::watch_keys(webview);
         #[cfg(feature = "dev-harness")]
         count_views(webview);
         webview.connect_context_menu(|_, _, _, _| true);

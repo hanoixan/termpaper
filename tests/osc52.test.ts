@@ -49,7 +49,7 @@ describe('wireOsc52', () => {
     const t = new Terminal({ allowProposedApi: true });
     const clipboard = vi.fn();
     const primary = vi.fn();
-    const wired = wireOsc52(t, { clipboard, primary, hasPrimary: () => true });
+    const wired = wireOsc52(t, { allowed: () => true, clipboard, primary, hasPrimary: () => true });
     await write(t, `\x1b]52;c;${b64('to the clipboard')}\x07\x1b]52;p;${b64('to the primary')}\x1b\\`);
     expect(clipboard.mock.calls).toEqual([['to the clipboard']]);
     expect(primary.mock.calls).toEqual([['to the primary']]);
@@ -64,11 +64,25 @@ describe('wireOsc52', () => {
     t.onData((d) => replies.push(d));
     const clipboard = vi.fn();
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
-    wireOsc52(t, { clipboard, primary: vi.fn(), hasPrimary: () => false });
+    wireOsc52(t, { allowed: () => true, clipboard, primary: vi.fn(), hasPrimary: () => false });
     await write(t, '\x1b]52;c;?\x07');
     expect(replies).toEqual([]);
     expect(clipboard).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith('clipboard', expect.stringContaining('refused'));
+    warn.mockRestore();
+  });
+});
+
+describe('wireOsc52 with Settings\' "Programs may set the clipboard" off', () => {
+  it('sets nothing, and says so in the log once', async () => {
+    const t = new Terminal({ allowProposedApi: true });
+    const clipboard = vi.fn();
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    wireOsc52(t, { allowed: () => false, clipboard, primary: vi.fn(), hasPrimary: () => false });
+    await new Promise<void>((r) => t.write(`\x1b]52;c;${btoa('a')}\x07\x1b]52;c;${btoa('b')}\x07`, r));
+    expect(clipboard).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('clipboard', expect.stringContaining('Programs may set the clipboard'));
     warn.mockRestore();
   });
 });

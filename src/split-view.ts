@@ -77,9 +77,22 @@ const SIZE_EPSILON = 1e-9;
 const INITIAL_COMMAND_QUIET_MS = 300;
 /** Whether Ctrl+click is the right button: macOS, as its frame says, else as the engine says. */
 const macClicks = (): boolean => frameNow().platform === 'macos' || (!frameNow().platform && /Mac/.test(navigator.platform));
-/** Whether `leaf` has anything selected: a rectangle, its terminal's selection, or one in its mini split's rows (Ctrl+C copies it). */
+/** Whether `text` (a selection's) shows anything: blank cells alone copy nothing. */
+function visible(text: string | null | undefined): boolean {
+  return !!text && /\S/.test(text);
+}
+
+/**
+ * Whether `leaf` has text selected that Ctrl+C would copy: a rectangle, its terminal's selection, or one in its
+ * mini split's rows, each with something in it. A selection of blank cells alone (a drag over empty screen) is
+ * let go here, so Ctrl+C goes to the program as ^C, now and after.
+ */
 function hasSelectionIn(leaf: ViewLeaf): boolean {
-  return leaf.selectionCursor.getRectText() !== null || leaf.terminal.hasSelection() || !!leaf.miniSplit.terminal?.hasSelection();
+  const strip = leaf.miniSplit.terminal;
+  if (visible(leaf.selectionCursor.getRectText()) || visible(leaf.terminal.getSelection()) || visible(strip?.getSelection())) return true;
+  if (leaf.terminal.hasSelection()) leaf.terminal.clearSelection();
+  if (strip?.hasSelection()) strip.clearSelection();
+  return false;
 }
 /** Which platform's copy and paste keys a pane takes (keys/clipboard-keys.ts): the Mac's as its clicks are. */
 const keysPlatform = (): KeyPlatform => (macClicks() ? 'mac' : ON_WINDOWS ? 'windows' : 'linux');
@@ -639,7 +652,11 @@ export class SplitViewTree {
       // So is a copy or paste key: it copies or pastes only when no page claims it.
       clipboardKeys: new ClipboardKeys(() => {
         const platform = keysPlatform();
-        return { platform, ctrlVPastes: ctrlVPastesSetting(getSettings().ctrlVPastes, platform), hasSelection: hasSelectionIn(leaf) };
+        // Selection cursor mode keeps the paste keys (it takes the keys); copy acts there.
+        return {
+          platform, ctrlVPastes: ctrlVPastesSetting(getSettings().ctrlVPastes, platform), hasSelection: hasSelectionIn(leaf),
+          noPaste: leaf.selectionCursor.active,
+        };
       }, (action, e) => {
         services.pageInput.typed('', keyInfo(e), { typed: '', instead: () => this.clipboardAction(leaf, action) });
       }),
@@ -724,6 +741,7 @@ export class SplitViewTree {
     wirePasteWarning(container, (target) => (this.isTerminalInput(leaf, target) ? this.typingTerminal(leaf) : null), listening.signal);
     // A program sets the clipboard (OSC 52), and on Linux the primary selection; it never reads them (osc52.ts).
     leaf.disposables.unshift(wireOsc52(terminal, {
+      allowed: () => getSettings().programsSetClipboard,
       clipboard: (text) => copyText(text, 'copy (OSC 52)'),
       primary: (text) => copyPrimary(text, 'copy (OSC 52)'),
       hasPrimary: primarySelectionHere,
