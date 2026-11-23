@@ -51,6 +51,7 @@ import { paneCells, paneRecord } from './pane-record';
 import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
+import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 
 /** dev_harness.rs REQUEST_EVENT. */
@@ -624,8 +625,10 @@ async function paneDrag(leaf: ViewLeaf, params: Params) {
   }
   if (!at) throw new Error(`/${re.source}/ is not on the pane's screen`);
   const box = screenEl.getBoundingClientRect();
-  const cw = box.width / t.cols;
-  const ch = box.height / t.rows;
+  // The cell as xterm measures it (the screen's box may be taller than its rows).
+  const cell = cellMetrics(t) ?? { width: box.width / t.cols, height: box.height / t.rows };
+  const cw = cell.width;
+  const ch = cell.height;
   const x = box.left + (at.col + 0.5) * cw;
   const y = box.top + (at.row + 0.5) * ch;
   const cells = typeof params.cells === 'number' ? params.cells : 5;

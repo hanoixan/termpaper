@@ -111,7 +111,7 @@
         {
           "method": "harness.wait",
           "params": {
-            "ms": 1000
+            "ms": 2000
           }
         },
         {
@@ -997,7 +997,7 @@
         {
           "method": "harness.wait",
           "params": {
-            "ms": 1000
+            "ms": 2000
           }
         },
         {
@@ -1132,6 +1132,12 @@
             "pattern": "^C2 clipboard-probe done",
             "timeoutMs": 10000
           }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
         }
       ]
     },
@@ -1150,7 +1156,7 @@
         {
           "method": "harness.wait",
           "params": {
-            "ms": 1000
+            "ms": 2000
           }
         },
         {
@@ -1432,6 +1438,12 @@
           "params": {
             "pattern": "^C3 clipboard-probe done",
             "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
           }
         }
       ],
@@ -1816,7 +1828,7 @@
         {
           "method": "harness.wait",
           "params": {
-            "ms": 1000
+            "ms": 2000
           }
         },
         {
