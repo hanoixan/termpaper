@@ -121,7 +121,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   title.textContent = 'Pane settings';
   const close = document.createElement('button');
   close.type = 'button';
-  close.className = 'settings-close pane-config-close';
+  close.className = 'pane-config-close';
   close.textContent = '×';
   close.title = 'Close';
   close.setAttribute('aria-label', 'Close');

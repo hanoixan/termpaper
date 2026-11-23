@@ -32,7 +32,27 @@
   border-bottom: 1px solid var(--tp-surface0);
 }
 .settings-title { font-size: 14px; font-weight: 600; color: var(--tp-text); }
-.settings-close {
+/* The search (settings-panel.ts applySearch), right of the title: the text field's box (.settings-text). */
+.settings-search {
+  flex: 1;
+  min-width: 0;
+  margin: 0 8px 0 12px;
+  box-sizing: border-box;
+  background-color: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  color: var(--tp-text);
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: var(--tp-font-ui);
+  padding: 3px 6px;
+}
+.settings-search:focus { outline: none; border-color: var(--tp-faint); }
+.settings-search::placeholder { color: var(--tp-overlay0); }
+/* What a search leaves out, and a section it opens to show what it found there. */
+.settings-search-hidden { display: none !important; }
+.settings-section.settings-search-open { display: block; }
+.settings-search-empty { padding: 6px 0; }
+.settings-close, .pane-config-close {
   background: transparent;
   border: none;
   color: var(--tp-overlay0);
@@ -46,7 +66,7 @@
   border-radius: 4px;
   transition: background 0.1s, color 0.1s;
 }
-.settings-close:hover { background: var(--tp-surface0); color: var(--tp-text); }
+.settings-close:hover, .pane-config-close:hover { background: var(--tp-surface0); color: var(--tp-text); }
 
 /* Its scroll bar keeps out of the window's resize band (--tp-resize-inset, scroll-bar.ts): on Linux a press
    there resizes the window, and the engine's scroll bar under it went on dragging after the release. The

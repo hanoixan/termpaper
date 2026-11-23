@@ -8,6 +8,7 @@ import { platformChrome } from './chrome';
 import { log, warnWith } from './log';
 import { listShells, shellsByName } from './shell-picker';
 import type { Updates } from './updates';
+import { labelMatches, searchTerms } from './settings-search';
 
 /** The settings whose value is of type `T`. */
 type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
@@ -108,6 +109,9 @@ export class SettingsPanel {
   private whileOpen: AbortController | null = null;
   /** The note under Window frame (`frameHintText`). */
   private frameHint: HTMLElement | null = null;
+  /** The search field in the header, and what says nothing is found. */
+  private searchInput!: HTMLInputElement;
+  private searchEmpty: HTMLElement | null = null;
 
   constructor(onChanged: SettingChanged, platform: PanelPlatform = { windowOpacity: true }) {
     this.onChanged = onChanged;
@@ -130,7 +134,20 @@ export class SettingsPanel {
     closeBtn.className = 'settings-close';
     closeBtn.addEventListener('click', () => this.close());
 
+    // The search (settings-search.ts): a plain text field, Termpaper's (no engine's clear button or
+    // suggestions: no browser surface).
+    const search = document.createElement('input');
+    search.type = 'text';
+    search.className = 'settings-search';
+    search.placeholder = 'Search';
+    search.spellcheck = false;
+    search.autocomplete = 'off';
+    search.setAttribute('aria-label', 'Search settings');
+    search.addEventListener('input', () => this.applySearch(search.value));
+    this.searchInput = search;
+
     header.appendChild(title);
+    header.appendChild(search);
     header.appendChild(closeBtn);
     this.el.appendChild(header);
 
@@ -241,7 +258,97 @@ export class SettingsPanel {
       { value: 'screen', label: 'Screen capture' },
     ]);
 
+    // Said while a search finds nothing.
+    const empty = document.createElement('div');
+    empty.className = 'settings-hint settings-search-empty';
+    empty.textContent = 'No settings match.';
+    empty.hidden = true;
+    body.appendChild(empty);
+    this.searchEmpty = empty;
+
     this.el.appendChild(body);
+  }
+
+  /**
+   * Settings' search (the field in the header): with a phrase, only the settings whose label it finds show
+   * (settings-search.ts: any of its words, by its stem or a synonym), each with the lines under it (its
+   * hint, the font's preview); a section (Color override) shows open with what it finds in it, or whole
+   * where its heading is found. Where what is found is in different sections, a divider shows between
+   * them, one between two. An empty phrase shows every setting again, each section as it was.
+   */
+  applySearch(phrase: string): void {
+    const terms = searchTerms(phrase);
+    const searching = terms.length > 0;
+    const HIDE = 'settings-search-hidden';
+    const OPEN = 'settings-search-open';
+    const body = this.body;
+    // Shown but for the search: nothing above it, up to the body, hidden (a section's own hiding aside: the
+    // search opens it).
+    const natural = (el: Element) => {
+      for (let at: Element | null = el; at && at !== body; at = at.parentElement) {
+        if (at.hasAttribute('hidden') && !at.classList.contains('settings-section')) return false;
+      }
+      return true;
+    };
+    const seq: { el: HTMLElement; sep: boolean; shown: boolean }[] = [];
+    let lastFound = true;
+    const visit = (parent: Element) => {
+      for (const child of Array.from(parent.children) as HTMLElement[]) {
+        // A section goes with its heading, just before it.
+        if (child.classList.contains('settings-section')) continue;
+        child.classList.remove(HIDE, OPEN);
+        if (child === this.searchEmpty || child === this.unreadableEl) continue;
+        if (child.classList.contains('settings-separator')) {
+          seq.push({ el: child, sep: true, shown: false });
+          continue;
+        }
+        if (child.classList.contains('settings-updates-section')) {
+          visit(child);
+          continue;
+        }
+        const label = child.dataset.searchLabel;
+        if (child.classList.contains('settings-expander')) {
+          const section = child.nextElementSibling as HTMLElement | null;
+          const whole = labelMatches(label ?? '', terms);
+          let any = false;
+          for (const row of Array.from(section?.children ?? []) as HTMLElement[]) {
+            const found = whole || labelMatches(row.dataset.searchLabel ?? '', terms);
+            row.classList.toggle(HIDE, searching && !found);
+            any ||= found;
+          }
+          const show = !searching || whole || any;
+          child.classList.toggle(HIDE, !show);
+          section?.classList.toggle(HIDE, !show);
+          section?.classList.toggle(OPEN, searching && show);
+          seq.push({ el: child, sep: false, shown: show && natural(child) });
+          lastFound = show;
+          continue;
+        }
+        // A line under a setting (its hint, the font's preview) shows with it.
+        const show = !searching || (label !== undefined ? labelMatches(label, terms) : lastFound);
+        if (label !== undefined) lastFound = show;
+        child.classList.toggle(HIDE, !show);
+        seq.push({ el: child, sep: false, shown: show && natural(child) });
+      }
+    };
+    visit(body);
+    if (searching) {
+      // One divider between two shown runs from different sections, none at either end.
+      let before = false;
+      let pending: HTMLElement | null = null;
+      for (const item of seq) {
+        if (item.sep) {
+          item.el.classList.add(HIDE);
+          if (before && natural(item.el)) pending = item.el;
+          continue;
+        }
+        if (!item.shown) continue;
+        if (pending) pending.classList.remove(HIDE);
+        pending = null;
+        before = true;
+      }
+    }
+    if (this.searchEmpty) this.searchEmpty.hidden = !searching || seq.some((item) => !item.sep && item.shown);
   }
 
   get element(): HTMLElement {
@@ -263,6 +370,7 @@ export class SettingsPanel {
     this.fontSelect = select;
     row.appendChild(lbl);
     row.appendChild(select);
+    row.dataset.searchLabel = 'Font';
     parent.appendChild(row);
 
     invoke<string[]>('list_monospace_fonts').then((fonts) => {
@@ -295,6 +403,7 @@ export class SettingsPanel {
     select.addEventListener('change', () => this.onChanged('defaultShell', select.value));
     row.appendChild(lbl);
     row.appendChild(select);
+    row.dataset.searchLabel = 'Default shell';
     parent.appendChild(row);
 
     listShells().then((shells) => {
@@ -357,6 +466,7 @@ export class SettingsPanel {
       parent.hidden = !view.shown;
     });
     row.append(text, button);
+    row.dataset.searchLabel = 'Updates';
     parent.appendChild(row);
     this.addSeparator(parent);
     updates.loadStatus().catch(warnWith('update', 'update_status failed:'));
@@ -393,6 +503,7 @@ export class SettingsPanel {
       section.hidden = !section.hidden;
       heading.setAttribute('aria-expanded', String(!section.hidden));
     });
+    heading.dataset.searchLabel = title;
     parent.append(heading, section);
     return section;
   }
@@ -436,6 +547,7 @@ export class SettingsPanel {
       this.onChanged(key, input.checked);
     });
 
+    row.dataset.searchLabel = label;
     parent.appendChild(row);
     return row;
   }
@@ -502,6 +614,7 @@ export class SettingsPanel {
     error.append(why, again);
     this.bgPageError = error;
     row.append(lbl, input, hint, error);
+    row.dataset.searchLabel = 'Background webpage';
     parent.appendChild(row);
     return row;
   }
@@ -563,6 +676,7 @@ export class SettingsPanel {
 
     row.appendChild(labelRow);
     row.appendChild(input);
+    row.dataset.searchLabel = label;
     parent.appendChild(row);
     return row;
   }
@@ -588,6 +702,7 @@ export class SettingsPanel {
     this.systemButtons[key] = system;
     input.addEventListener('change', () => this.onChanged(key, input.checked));
     row.append(input, lbl, system);
+    row.dataset.searchLabel = label;
     parent.appendChild(row);
   }
 
@@ -621,6 +736,7 @@ export class SettingsPanel {
     row.appendChild(lbl);
     row.appendChild(hexLabel);
     row.appendChild(input);
+    row.dataset.searchLabel = label;
     parent.appendChild(row);
   }
 
@@ -654,6 +770,7 @@ export class SettingsPanel {
     system.addEventListener('click', () => this.onChanged(key, undefined));
     this.systemButtons[key] = system;
     row.append(lbl, input, system);
+    row.dataset.searchLabel = 'Window chrome color';
     parent.appendChild(row);
   }
 
@@ -700,6 +817,7 @@ export class SettingsPanel {
     controlRow.appendChild(clearBtn);
     row.appendChild(lbl);
     row.appendChild(controlRow);
+    row.dataset.searchLabel = label;
     parent.appendChild(row);
     return row;
   }
@@ -725,6 +843,7 @@ export class SettingsPanel {
     });
     row.appendChild(lbl);
     row.appendChild(select);
+    row.dataset.searchLabel = label;
     parent.appendChild(row);
   }
 
@@ -833,6 +952,8 @@ export class SettingsPanel {
       this.shellSelect.value = settings.defaultShell;
     }
     if (this.frameHint) this.frameHint.textContent = frameHintText(settings.windowFrame, !!this.platform.systemFrame);
+    // Rows shown or hidden by these (Background type's): the search's dividers again.
+    if (this.searchInput.value) this.applySearch(this.searchInput.value);
   }
 
   /** Show `value` of `key` on its slider; not on one being dragged (its value is the pointer's) unless `always`. */
@@ -901,7 +1022,9 @@ export class SettingsPanel {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      this.close();
+      // In the search, with a phrase: Esc clears it first.
+      if (document.activeElement === this.searchInput && this.searchInput.value) this.clearSearch();
+      else this.close();
     }, { capture: true, signal });
     window.addEventListener('mousedown', (e) => {
       const target = e.target instanceof Node ? e.target : null;
@@ -927,6 +1050,8 @@ export class SettingsPanel {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.el.classList.remove('settings-panel-open');
+    // Opened again, it shows every setting.
+    if (this.searchInput.value) this.clearSearch();
     this.whileOpen?.abort();
     this.whileOpen = null;
     const back = this.returnFocus;
@@ -955,5 +1080,11 @@ export class SettingsPanel {
   toggle(): void {
     if (this.isOpen) this.close();
     else this.open();
+  }
+
+  /** The search emptied: every setting shows again. */
+  private clearSearch(): void {
+    this.searchInput.value = '';
+    this.applySearch('');
   }
 }

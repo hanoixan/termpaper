@@ -33,7 +33,7 @@ describe('Pane Settings', () => {
     expect(header.querySelector('.settings-title')!.textContent).toBe('Pane settings');
     expect(panel.querySelector('.pane-config-done')).toBeNull();
     // Its × closes it, as Settings' does.
-    header.querySelector<HTMLButtonElement>('.settings-close')!.click();
+    header.querySelector<HTMLButtonElement>('.pane-config-close')!.click();
     expect(container.querySelector('.pane-config')).toBeNull();
   });
 

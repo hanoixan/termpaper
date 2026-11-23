@@ -188,6 +188,8 @@ Hover over content to reveal controls in the top-right corner:
 
 Click the **gear** at the right of the title bar, left of the window buttons, to open the settings panel. It slides in from the right side; its settings scroll under its header. It takes the keyboard while it is open. Its **×**, **Escape** (which goes no further: never to the shell), or a press of any mouse button outside it, a program's page included, closes it: the press goes on to what it lands on; after **×** or **Escape**, or a press that takes no keyboard, the keyboard goes back to what had it (a page that had it does not get it back: its pane's terminal does). A double click on a slider gives it its default.
 
+The search field right of the **Settings** title shows only the settings whose label has a word of what you type in it: a part of a word (**backg** finds the background's), the word in another form (**colours**, **blinking**), or another word for it (**panel** for pane, **colour** or **foreground** for color, **picture** for image, **bar** for split, **transparency** for opacity, **caret** for cursor, and more). A section (**Color override**) opens to show what it finds there, all of it where its own name is found. Where what is found lies in different sections, a line divides them. **Escape** in the field clears it; closing the panel clears it too.
+
 ### Available Settings
 
 | Setting | Type | Range | Default |
