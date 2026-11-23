@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const invoke = vi.hoisted(() => vi.fn(async () => null));
+vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 import { editMenuSelectAll, isBrowserKey, suppressBrowserMenus } from '../src/context-menu';
 import { useClipboardForChecks } from '../src/clipboard';
 
@@ -214,6 +217,8 @@ describe("a text field's copy and paste keys, as a pane's", () => {
     expect(press(field, 'Insert', { ctrl: true })).toBe(true);
     await new Promise((r) => setTimeout(r, 0));
     expect(copies).toEqual(['hello', 'hello']);
+    // Each press is the field's: no program's page may take it (page-clipboard.ts).
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === 'clipboard_key_taken')).toHaveLength(2);
     expect(press(field, 'V', { ctrl: true, shift: true })).toBe(true);
     await new Promise((r) => setTimeout(r, 0));
     expect(field.value).toBe('from the clipboard world');

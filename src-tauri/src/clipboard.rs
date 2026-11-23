@@ -335,11 +335,24 @@ fn take_press(label: &str, key: ClipboardKey) -> bool {
 }
 
 /// Linux: notes the user's own copy and paste key presses in window `label`'s view (GTK's key events, which
-/// only the keyboard makes, and only for the focused view), ahead of WebKit's own handling (engine.rs).
+/// only the keyboard makes, and only for the focused view), ahead of WebKit's own handling (engine.rs). A key
+/// held down notes its first press alone, not its repeats (GTK marks none: a press of the key still held is one).
 #[cfg(target_os = "linux")]
 pub fn watch_keys(webview: &webkit2gtk::WebView, label: String) {
     use gtk::prelude::WidgetExt;
+    let held = std::rc::Rc::new(std::cell::Cell::new(None::<u16>));
+    let released = held.clone();
+    webview.connect_key_release_event(move |_, event| {
+        if released.get() == Some(event.hardware_keycode()) {
+            released.set(None);
+        }
+        gtk::glib::Propagation::Proceed
+    });
     webview.connect_key_press_event(move |_, event| {
+        let code = event.hardware_keycode();
+        if held.replace(Some(code)) == Some(code) {
+            return gtk::glib::Propagation::Proceed;
+        }
         let state = event.state();
         let name = event
             .keyval()
@@ -361,12 +374,14 @@ pub fn watch_keys(webview: &webkit2gtk::WebView, label: String) {
 
 /// Windows: notes the user's own copy and paste key presses in window `label`'s web view, from WebView2's
 /// AcceleratorKeyPressed: raised only for that view while it has the keyboard, for the keyboard's own keys
-/// with Ctrl or Alt (never for a page's script), the page still getting the key (not handled here).
+/// with Ctrl or Alt (never for a page's script), the page still getting the key (not handled here). A key held
+/// down notes its first press alone, not its auto-repeats.
 #[cfg(windows)]
 pub fn watch_keys(platform: &tauri::webview::PlatformWebview, label: String) {
     use webview2_com::AcceleratorKeyPressedEventHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_PHYSICAL_KEY_STATUS,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
     let warn_label = label.clone();
@@ -375,6 +390,12 @@ pub fn watch_keys(platform: &tauri::webview::PlatformWebview, label: String) {
         let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
         unsafe { args.KeyEventKind(&mut kind)? };
         if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+            return Ok(());
+        }
+        // A key held down notes its first press alone, not its repeats.
+        let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+        unsafe { args.PhysicalKeyStatus(&mut status)? };
+        if status.WasKeyDown.as_bool() {
             return Ok(());
         }
         let mut vk = 0u32;

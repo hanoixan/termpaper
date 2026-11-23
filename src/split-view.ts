@@ -658,12 +658,13 @@ export class SplitViewTree {
           noPaste: leaf.selectionCursor.active,
         };
       }, (action, e) => {
-        // The press is the pane's: no program's page in this window may take it for a request of its own
-        // (page-clipboard.ts).
-        if (keysPlatform() !== 'mac') invoke('clipboard_key_taken').catch(() => {});
         // A copy takes the selection as it is at the press: the page's verdict may come after it changed.
         const act = action === 'copy' ? this.copyOfNow(leaf) : () => this.clipboardAction(leaf, action);
         services.pageInput.typed('', keyInfo(e), { typed: '', instead: act });
+      }, () => {
+        // The press is the pane's, a held key's repeats too: no program's page in this window may take it for
+        // a request of its own (page-clipboard.ts).
+        if (keysPlatform() !== 'mac') invoke('clipboard_key_taken').catch(() => {});
       }),
       cwd: opts.cwd ?? null,
       startCwd: opts.startCwd ?? null,

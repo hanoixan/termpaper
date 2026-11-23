@@ -98,8 +98,15 @@ function keyAction(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'a
 export class ClipboardKeys {
   private readonly held = new Set<string>();
 
-  /** `act` hears each press taken (not its repeats). */
-  constructor(private readonly state: () => ClipboardKeyState, private readonly act: (action: ClipboardAction, e: KeyboardEvent) => void) {}
+  /**
+   * `act` hears each press taken (not its repeats); `taken`, every keydown taken, repeats included (the press is
+   * the pane's: page-clipboard.ts lets no page take it).
+   */
+  constructor(
+    private readonly state: () => ClipboardKeyState,
+    private readonly act: (action: ClipboardAction, e: KeyboardEvent) => void,
+    private readonly taken: () => void = () => {},
+  ) {}
 
   /** A keydown or keyup in the pane: true when it is a copy or paste key's, taken here (its default prevented). */
   handle(e: KeyboardEvent): boolean {
@@ -111,6 +118,7 @@ export class ClipboardKeys {
     if (e.type !== 'keydown') return false;
     if (e.repeat && this.held.has(e.code)) {
       e.preventDefault();
+      this.taken();
       return true;
     }
     // A new press: an earlier one's release is not coming.
@@ -119,6 +127,7 @@ export class ClipboardKeys {
     if (!action) return false;
     e.preventDefault();
     this.held.add(e.code);
+    this.taken();
     this.act(action, e);
     return true;
   }

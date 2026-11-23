@@ -301,4 +301,15 @@ describe('the copy and paste keys in a Linux pane', () => {
     pane.leaf.selectionCursor.exit();
     pane.dispose();
   });
+
+  it("lets the pane's press go for every keydown it takes, a held key's repeats too: no page may take it", async () => {
+    const pane = await makePane(invoke, SplitViewTree);
+    const taken = () => invoke.mock.calls.filter(([cmd]) => cmd === 'clipboard_key_taken').length;
+    const before = taken();
+    pane.key('keydown', 'V', 'KeyV', { ctrl: true, shift: true });
+    pane.key('keydown', 'V', 'KeyV', { ctrl: true, shift: true, repeat: true });
+    pane.key('keyup', 'V', 'KeyV', { ctrl: true, shift: true });
+    expect(taken() - before).toBe(2);
+    pane.dispose();
+  });
 });

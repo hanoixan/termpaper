@@ -112,6 +112,17 @@ describe('ClipboardKeys', () => {
     expect(keys.handle(event('keyup', 'v', 'KeyV'))).toBe(false);
   });
 
+  it('tells `taken` of every keydown it takes, repeats included, and of no other key', () => {
+    const taken = vi.fn();
+    const keys = new ClipboardKeys(() => state('linux'), () => {}, taken);
+    keys.handle(event('keydown', 'V', 'KeyV', { ctrl: true, shift: true }));
+    keys.handle(event('keydown', 'V', 'KeyV', { ctrl: true, shift: true, repeat: true }));
+    keys.handle(event('keydown', 'V', 'KeyV', { ctrl: true, shift: true, repeat: true }));
+    keys.handle(event('keyup', 'V', 'KeyV'));
+    keys.handle(event('keydown', 'x', 'KeyX'));
+    expect(taken).toHaveBeenCalledTimes(3);
+  });
+
   it('leaves a key that is none of them, press and release, to go on', () => {
     const act = vi.fn();
     const keys = new ClipboardKeys(() => state('linux'), act);

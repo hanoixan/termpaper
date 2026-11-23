@@ -19,6 +19,7 @@
 
 import { copyText, pasteNatively, readClipboard } from './clipboard';
 import { clipboardKeyOf, keyPlatform } from './keys/clipboard-keys';
+import { invoke } from './invoke';
 import { log, warnWith } from './log';
 
 /** Whether `target` is a text field of the app's (not xterm's helper textarea, which is the terminal). */
@@ -109,6 +110,9 @@ function fieldClipboardKey(e: KeyboardEvent, field: HTMLElement, platform = keyP
   const action = clipboardKeyOf(e, { platform, ctrlVPastes: true, hasSelection: true });
   if (!action || action === 'selectAll') return false;
   e.preventDefault();
+  // The press is the field's: no program's page in this window may take it for a request of its own
+  // (page-clipboard.ts), a held key's repeats included.
+  invoke('clipboard_key_taken').catch(() => {});
   if (!e.repeat) fieldOps(field)[action]();
   return true;
 }
