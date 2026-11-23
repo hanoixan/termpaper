@@ -1684,7 +1684,7 @@
       "platforms": [
         "macos"
       ],
-      "text": "macOS sends no release for a key let go while Cmd is down: this checks the next plain key's release still reaches the program. Click the pane and run (it ends after a minute without keys, or at Ctrl+C): python3 \"{{checks}}/assets/keys_probe.py\" --tag F5 --flags 11 (Homebrew's python3 if the system's is missing). Press Cmd+=: the font grows a step, and the probe prints no line with 61 (it may print Cmd's own, 57444 or 57450). Let Cmd go, then press and release a plain =: the probe prints \\e[61u and then \\e[61;1:3u, its release. Press Cmd+0, then Ctrl+C to end the probe.",
+      "text": "macOS sends no release for a key let go while Cmd is down: this checks the next plain key's release still reaches the program. Click the pane and run (it ends after a minute without keys, or at Ctrl+C): python3 \"{{checks}}/assets/keys_probe.py\" --tag F5 --flags 11 (Homebrew's python3 if the system's is missing). Press Cmd+= (Cmd, the command key, not Option: Option+= types a character, read as \\e[8800u): the font grows a step, and the probe prints no line with 61 (it may print Cmd's own press and release, 57444). Let Cmd go, then press and release a plain = with no other key: the probe prints read \\e[61u and then read \\e[61;1:3u, its release (pass if both are there). Press Cmd+0, then Ctrl+C: the probe prints keys-probe done and ends.",
       "run": [],
       "shots": [
         "main"
