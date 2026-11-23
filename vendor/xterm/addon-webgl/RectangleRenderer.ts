@@ -84,7 +84,7 @@ export class RectangleRenderer extends Disposable {
   // Termpaper canvas mode (RFC 9)
   private _transparentDefault = false;
   private _cursorFloat!: Float32Array;
-  /** Termpaper: the faint bar cursor's colour, the cursor's at FAINT_CURSOR_OPACITY (patch 27). */
+  /** Termpaper: the faint bar cursor's colour, the cursor's at FAINT_CURSOR_OPACITY (patch 29). */
   private _cursorFaintFloat!: Float32Array;
 
   private _vertices: Vertices = new Vertices();
@@ -156,7 +156,7 @@ export class RectangleRenderer extends Disposable {
   }
 
   /**
-   * Termpaper (patch 27): blended as the overlay is, so the faint bar cursor's alpha is its own, also over
+   * Termpaper (patch 29): blended as the overlay is, so the faint bar cursor's alpha is its own, also over
    * a transparent background; an opaque cursor draws as it did. The context's standing blend state,
    * blending on with `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` (set once by GlyphRenderer's constructor, which every
    * other pass puts back), is put back as that, with no state read each frame.
@@ -324,7 +324,7 @@ export class RectangleRenderer extends Disposable {
     let offset: number;
     let rectangleCount = 0;
 
-    // Termpaper: the faint bar is the bar in the faint colour (patch 27).
+    // Termpaper: the faint bar is the bar in the faint colour (patch 29).
     const faint = cursor.style === 'faintBar';
     if (cursor.style === 'bar' || faint || cursor.style === 'outline') {
       // Left edge

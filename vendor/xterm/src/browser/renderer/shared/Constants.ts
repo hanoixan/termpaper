@@ -9,7 +9,7 @@ export const INVERTED_DEFAULT_COLOR = 257;
 
 export const DIM_OPACITY = 0.5;
 
-/** Termpaper: the opacity of the faint bar cursor (`cursorInactiveStyle: 'faintBar'`, patch 27). */
+/** Termpaper: the opacity of the faint bar cursor (`cursorInactiveStyle: 'faintBar'`, patch 29). */
 export const FAINT_CURSOR_OPACITY = 0.35;
 // The text baseline is set conditionally by browser. Using 'ideographic' for Firefox or Legacy Edge
 // would result in truncated text (Issue 3353). Using 'bottom' for Chrome would result in slightly

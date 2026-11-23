@@ -1,13 +1,13 @@
 /**
- * The vendored xterm's cursor patches (vendor/xterm/PATCHES.md): the blink interval (26) and the faint bar
- * cursor (27).
+ * The vendored xterm's cursor patches (vendor/xterm/PATCHES.md): the blink interval (28) and the faint bar
+ * cursor (29).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Terminal, type ITerminalOptions } from '@xterm/xterm';
 import { CursorBlinkStateManager } from 'browser/renderer/shared/CursorBlinkStateManager';
 import { FAINT_CURSOR_OPACITY } from 'browser/renderer/shared/Constants';
 
-/** The faint bar: the vendored xterm's (patch 27), not in the npm typings the type check reads. */
+/** The faint bar: the vendored xterm's (patch 29), not in the npm typings the type check reads. */
 const FAINT_BAR = 'faintBar' as ITerminalOptions['cursorInactiveStyle'];
 
 /** The browser service the blink needs: focused, its window this one. */
@@ -30,7 +30,7 @@ function opened(options: ConstructorParameters<typeof Terminal>[0]): { term: Ter
   return { term, host };
 }
 
-describe('patch 26, the blink interval', () => {
+describe('patch 28, the blink interval', () => {
   it('is an option, 600 ms by default, a whole number of ms at least 1', () => {
     expect(new Terminal().options.cursorBlinkInterval).toBe(600);
     expect(new Terminal({ cursorBlinkInterval: 500 }).options.cursorBlinkInterval).toBe(500);
@@ -69,7 +69,7 @@ describe('patch 26, the blink interval', () => {
   });
 });
 
-describe('patch 27, the faint bar cursor', () => {
+describe('patch 29, the faint bar cursor', () => {
   it('is an inactive style', () => {
     expect(new Terminal({ cursorInactiveStyle: FAINT_BAR }).options.cursorInactiveStyle).toBe('faintBar');
     expect(FAINT_CURSOR_OPACITY).toBeGreaterThan(0);

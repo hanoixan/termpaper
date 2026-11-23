@@ -7,7 +7,7 @@ import type { CellHit, DrawPen } from './types';
 
 declare module '@xterm/xterm' {
   interface ITerminalOptions {
-    /** How long a blinking cursor is shown, then hidden, in ms (patch 26). */
+    /** How long a blinking cursor is shown, then hidden, in ms (patch 28). */
     cursorBlinkInterval?: number;
   }
 

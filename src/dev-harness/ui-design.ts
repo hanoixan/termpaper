@@ -18,7 +18,7 @@ const frame = () => new Promise((done) => requestAnimationFrame(() => done(undef
 const shown = (el: Element | null) => !!el && el.getClientRects().length > 0;
 const near = (a: number, b: number, within = 0.6) => Math.abs(a - b) <= within;
 
-/** The faint bar's opacity (vendor/xterm's FAINT_CURSOR_OPACITY, patch 27). */
+/** The faint bar's opacity (vendor/xterm's FAINT_CURSOR_OPACITY, patch 29). */
 const FAINT_OPACITY = 0.35;
 
 /**

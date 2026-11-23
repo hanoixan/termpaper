@@ -1,7 +1,7 @@
 /**
  * Settings' cursor (Focused Cursor, Unfocused Cursor): the terminal's cursor as xterm draws it, in the pane
- * with the keyboard and in the others. The blinking bar blinks 500 ms on, 500 ms off (xterm patch 26, its
- * `cursorBlinkInterval`); the faint bar is the bar at a low opacity (patch 27, `faintBar`); the block
+ * with the keyboard and in the others. The blinking bar blinks 500 ms on, 500 ms off (xterm patch 28, its
+ * `cursorBlinkInterval`); the faint bar is the bar at a low opacity (patch 29, `faintBar`); the block
  * outline and the invisible cursor are xterm's own `outline` and `none`.
  */
 import type { ITerminalOptions } from '@xterm/xterm';
@@ -44,7 +44,7 @@ export function cursorOptions(focused: FocusedCursor, unfocused: UnfocusedCursor
     cursorStyle: focused === 'block' ? 'block' : 'bar',
     cursorBlink: focused === 'blinkingBar',
     cursorBlinkInterval: BLINK_MS,
-    // 'faintBar' is the vendored xterm's (patch 27), not in the npm typings the type check reads.
+    // 'faintBar' is the vendored xterm's (patch 29), not in the npm typings the type check reads.
     cursorInactiveStyle: unfocused as ITerminalOptions['cursorInactiveStyle'],
   };
 }

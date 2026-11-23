@@ -183,7 +183,7 @@ export class DomRenderer extends Disposable implements IRenderer {
       ` font-style: italic;` +
       `}`;
     // Blink animation: shown for the terminal's blink interval, then hidden for it (Termpaper: its
-    // cursorBlinkInterval, patch 26; upstream's 1 s period).
+    // cursorBlinkInterval, patch 28; upstream's 1 s period).
     const blinkPeriod = `${2 * this._optionsService.rawOptions.cursorBlinkInterval}ms`;
     const blinkAnimationUnderlineId = `blink_underline_${this._terminalClass}`;
     const blinkAnimationBarId = `blink_bar_${this._terminalClass}`;
@@ -240,7 +240,7 @@ export class DomRenderer extends Disposable implements IRenderer {
       `${this._terminalSelector} .${ROW_CONTAINER_CLASS} .${RowCss.CURSOR_CLASS}.${RowCss.CURSOR_STYLE_BAR_CLASS} {` +
       ` box-shadow: ${this._optionsService.rawOptions.cursorWidth}px 0 0 ${colors.cursor.css} inset;` +
       `}` +
-      // Termpaper: the faint bar, in the cursor's colour at FAINT_CURSOR_OPACITY (patch 27).
+      // Termpaper: the faint bar, in the cursor's colour at FAINT_CURSOR_OPACITY (patch 29).
       `${this._terminalSelector} .${ROW_CONTAINER_CLASS} .${RowCss.CURSOR_CLASS}.${RowCss.CURSOR_STYLE_FAINT_BAR_CLASS} {` +
       ` box-shadow: ${this._optionsService.rawOptions.cursorWidth}px 0 0 ${color.opacity(colors.cursor, FAINT_CURSOR_OPACITY).css} inset;` +
       `}` +
