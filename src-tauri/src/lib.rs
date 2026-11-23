@@ -68,6 +68,8 @@ mod image;
 mod input;
 mod installer;
 mod kwin;
+mod link_handlers;
+mod links;
 mod pane_idle;
 mod pty;
 mod pty_capture;
@@ -1563,6 +1565,8 @@ fn app_commands() -> (
         kwin::window_kwin_geometry,
         session_history_token,
         frontend_log::log,
+        links::open_link,
+        links::link_check,
         updates::update_saved,
         updates::update_restore,
         updates::update_status,

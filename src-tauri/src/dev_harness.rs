@@ -154,6 +154,19 @@ pub fn take_dialog_answer() -> Option<std::path::PathBuf> {
     None
 }
 
+/// A link the app would hand the system's handler (links.rs), taken by the harness instead: true when it
+/// was (a run the harness started, unless it let links through for a hand step with `app.links`), so no
+/// browser opens for a check. False in every other build.
+pub fn take_link(url: &str) -> bool {
+    #[cfg(feature = "dev-harness")]
+    return live::take_link(url);
+    #[cfg(not(feature = "dev-harness"))]
+    {
+        let _ = url;
+        false
+    }
+}
+
 #[cfg(feature = "dev-harness")]
 use termpaper_harness_protocol as wire;
 
@@ -177,7 +190,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 44] = [
+    const PAGE_METHODS: [&str; 45] = [
         "background.state",
         "background.points",
         "ui.state",
@@ -222,6 +235,7 @@ mod live {
         "pane.record",
         "pane.cells",
         "ui.askPermission",
+        "pane.link",
     ];
 
     /// How long a page has to answer, beyond the wait a request asks for (timeoutMs).
@@ -268,6 +282,33 @@ mod live {
     pub fn take_dialog_answer() -> Option<std::path::PathBuf> {
         allowed()?;
         lock(&DIALOG_ANSWER).take()
+    }
+
+    /// The links the app was asked to open, in order (`take_link`), and whether they go to the system
+    /// as well (`app.links` with `real`: a hand step's).
+    static LINKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static LINKS_REAL: AtomicBool = AtomicBool::new(false);
+
+    pub fn take_link(url: &str) -> bool {
+        if allowed().is_none() {
+            return false;
+        }
+        lock(&LINKS).push(url.to_string());
+        !LINKS_REAL.load(Ordering::SeqCst)
+    }
+
+    /// `app.links`: the links asked for so far (`opened`), and whether they reach the system (`real`);
+    /// `real` sets that, `clear` forgets those asked for.
+    fn links(params: &Value) -> Value {
+        if let Some(real) = params["real"].as_bool() {
+            LINKS_REAL.store(real, Ordering::SeqCst);
+        }
+        let mut links = lock(&LINKS);
+        let opened = json!(*links);
+        if params["clear"].as_bool() == Some(true) {
+            links.clear();
+        }
+        json!({ "opened": opened, "real": LINKS_REAL.load(Ordering::SeqCst) })
     }
 
     pub fn take_environment() {
@@ -495,6 +536,8 @@ mod live {
                 "app.which" => which(&params),
                 "background.render" => background_render(app, params),
                 "dialog.answer" => dialog_answer(app, &params),
+                // The links the app was asked to open, taken instead of opened (links.rs).
+                "app.links" => Ok(links(&params)),
                 "log.read" => log_read(&params),
                 "app.quit" => quit(app),
                 m if PAGE_METHODS.contains(&m) => ask_page(app, m, params),

@@ -2,7 +2,7 @@ import { followDrawing, noteWritten } from './late-frames';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { WebLinksAddon } from '@xterm/addon-web-links';
+import { attachLinks } from './links';
 import type { ITextureProvider } from './canvas/provider';
 import { ContextBudget, loadOrDispose, PaneRenderer } from './pane-renderer';
 import { copySelection } from './clipboard';
@@ -115,7 +115,8 @@ export function createTerminal(
 
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
-  terminal.loadAddon(new WebLinksAddon());
+  // Links, the web links found in the text and OSC 8's, open with the system at a Ctrl+click (links.ts).
+  attachLinks(terminal);
 
   // Before open: the renderer's first atlas is made in the overrides' colours, not made again at once.
   terminal.setColorTransform(colorTransform);

@@ -6,6 +6,7 @@
 import type { IDisposable, Terminal } from '@xterm/xterm';
 import { parseOsc7, parseOsc9Cwd } from './cwd';
 import { cellMetrics } from './cell-metrics';
+import { movedPast } from './click-slop';
 import { paneFontSize } from './terminal';
 import { getSettings } from './settings';
 import type { SelectionCursor } from './selection-cursor';
@@ -95,7 +96,10 @@ export function startsRectSelection(e: Pick<MouseEvent, 'button' | 'ctrlKey' | '
 
 /**
  * Ctrl+drag (Option+Cmd+drag on macOS: `mac`) selects a rectangle of cells (`cursor`'s mouse rectangle). The
- * document is listened to while the drag lasts, and not after `signal` aborts.
+ * document is listened to while the drag lasts, and not after `signal` aborts. A press that never went past the
+ * click's slop (click-slop.ts, the link's own rule) selects nothing, the rectangle dropped at its release:
+ * Ctrl+click is a link's click (links.ts), and a rectangle left behind would take the next Ctrl+C from the
+ * program.
  */
 export function wireRectSelection(container: HTMLElement, terminal: Terminal, cursor: SelectionCursor, signal: AbortSignal, mac: () => boolean = () => false): void {
   let drag: AbortController | null = null;
@@ -111,6 +115,8 @@ export function wireRectSelection(container: HTMLElement, terminal: Terminal, cu
     const col = Math.floor((e.clientX - rect.left) / dims.width);
     const row = Math.floor((e.clientY - rect.top) / dims.height) + terminal.buffer.active.viewportY;
     cursor.startMouseRect(col, row);
+    const pressed = { x: e.clientX, y: e.clientY };
+    let moved = false;
     e.preventDefault();
     if (drag) return;
     drag = new AbortController();
@@ -125,13 +131,17 @@ export function wireRectSelection(container: HTMLElement, terminal: Terminal, cu
       const buf = terminal.buffer.active;
       const col = Math.max(0, Math.min(Math.floor((e.clientX - rect.left) / dims.width), terminal.cols - 1));
       const row = Math.max(0, Math.min(Math.floor((e.clientY - rect.top) / dims.height) + buf.viewportY, buf.baseY + terminal.rows - 1));
+      if (movedPast(pressed, e)) moved = true;
       cursor.updateMouseRect(col, row);
     }, listening);
 
-    document.addEventListener('mouseup', () => {
+    document.addEventListener('mouseup', (e) => {
       drag?.abort();
       drag = null;
-      cursor.finishMouseRect();
+      // Moved by the release's own place too: xterm's selection may have kept the moves from this listener.
+      if (movedPast(pressed, e)) moved = true;
+      if (moved) cursor.finishMouseRect();
+      else cursor.exit();
     }, listening);
   });
 }

@@ -4,7 +4,8 @@
 //! (the program's pages too): the engine's context menus and accelerator keys
 //! (reload, find, print, save, view source, zoom, caret browsing, history),
 //! its zoom and pinch and swipe gestures, the link status bubble, autofill and
-//! password prompts, its built-in error and crash pages, and its devtools in
+//! password prompts, its built-in error and crash pages, its script dialogs
+//! (alert, confirm, prompt: none shows, a confirm answers no), and its devtools in
 //! release builds. Set once, as each webview is made (`guard`): the settings
 //! are the webview's and outlive its navigations, a reload after a renderer
 //! crash included, so setting them again at each page load would add nothing.
@@ -26,6 +27,7 @@ pub const SETTINGS: &[(&str, bool)] = &[
     ("IsGeneralAutofillEnabled", false),
     ("IsPasswordAutosaveEnabled", false),
     ("IsBuiltInErrorPageEnabled", false),
+    ("AreDefaultScriptDialogsEnabled", false),
     ("AreDevToolsEnabled", cfg!(debug_assertions)),
 ];
 
@@ -67,6 +69,7 @@ mod win {
                 "IsStatusBarEnabled" => s.SetIsStatusBarEnabled(on)?,
                 "IsZoomControlEnabled" => s.SetIsZoomControlEnabled(on)?,
                 "IsBuiltInErrorPageEnabled" => s.SetIsBuiltInErrorPageEnabled(on)?,
+                "AreDefaultScriptDialogsEnabled" => s.SetAreDefaultScriptDialogsEnabled(on)?,
                 "AreDevToolsEnabled" => s.SetAreDevToolsEnabled(on)?,
                 "AreBrowserAcceleratorKeysEnabled" => match s.cast::<ICoreWebView2Settings3>() {
                     Ok(s) => s.SetAreBrowserAcceleratorKeysEnabled(on)?,
@@ -104,6 +107,7 @@ mod win {
                 "IsStatusBarEnabled" => s.IsStatusBarEnabled(&mut v)?,
                 "IsZoomControlEnabled" => s.IsZoomControlEnabled(&mut v)?,
                 "IsBuiltInErrorPageEnabled" => s.IsBuiltInErrorPageEnabled(&mut v)?,
+                "AreDefaultScriptDialogsEnabled" => s.AreDefaultScriptDialogsEnabled(&mut v)?,
                 "AreDevToolsEnabled" => s.AreDevToolsEnabled(&mut v)?,
                 "AreBrowserAcceleratorKeysEnabled" => match s.cast::<ICoreWebView2Settings3>() {
                     Ok(s) => s.AreBrowserAcceleratorKeysEnabled(&mut v)?,
@@ -191,6 +195,7 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             apply(&webview);
             keep_frames(&webview);
             refuse_new_windows(&webview);
+            refuse_script_dialogs(&webview);
         })
         // In every frame, before its own scripts: no WebRTC in a background page with network access off or
         // in a program's page (background_page.rs `rtc_off_script`), where no policy reaches it.
@@ -302,6 +307,38 @@ fn refuse_new_windows(webview: &tauri::Webview) {
             });
             if let Err(e) = result {
                 crate::applog::error(&format!("new windows are not refused: {e}"));
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = webview;
+}
+
+/// No script dialog of the engine's shows (`AreDefaultScriptDialogsEnabled` is off): each one asked for
+/// (alert, confirm, prompt, the leave-page question) comes here, is answered with nothing (a confirm is
+/// false), and the first in each window is logged, so a WebView2 that one day shows one unanswered would
+/// still be seen in the log.
+fn refuse_script_dialogs(webview: &tauri::Webview) {
+    #[cfg(windows)]
+    {
+        use webview2_com::ScriptDialogOpeningEventHandler;
+        let label = webview.label().to_string();
+        let _ = webview.with_webview(move |platform| {
+            let result = unsafe { platform.controller().CoreWebView2() }.and_then(|core| {
+                let logged = std::sync::atomic::AtomicBool::new(false);
+                let handler = ScriptDialogOpeningEventHandler::create(Box::new(move |_, _| {
+                    if !logged.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        crate::applog::warn(&format!(
+                            "window {label}: a script dialog of the engine's was refused (and any more of them, unlogged)"
+                        ));
+                    }
+                    Ok(())
+                }));
+                let mut token = 0i64;
+                unsafe { core.add_ScriptDialogOpening(&handler, &mut token) }
+            });
+            if let Err(e) = result {
+                crate::applog::error(&format!("script dialogs are not watched: {e}"));
             }
         });
     }
@@ -488,6 +525,9 @@ pub mod linux {
         #[cfg(feature = "dev-harness")]
         count_views(webview);
         webview.connect_context_menu(|_, _, _, _| true);
+        // No script dialog of the engine's (alert, confirm, prompt, before-unload): handled, none shows,
+        // and a confirm answers no. Termpaper asks its questions in its own dialogs (src/link-confirm.ts).
+        webview.connect_script_dialog(|_, _| true);
         // A touchpad pinch would zoom the page (WebKitGTK's own gesture): it goes no further than
         // here. Ctrl+wheel and the zoom keys are the app documents' (src/context-menu.ts).
         gtk::prelude::WidgetExt::connect_event(webview, |_, event| {
@@ -630,6 +670,7 @@ mod tests {
             "IsGeneralAutofillEnabled",
             "IsPasswordAutosaveEnabled",
             "IsBuiltInErrorPageEnabled",
+            "AreDefaultScriptDialogsEnabled",
         ] {
             assert_eq!(
                 SETTINGS.iter().find(|(n, _)| *n == name).map(|(_, v)| *v),

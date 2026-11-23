@@ -83,3 +83,68 @@ describe('the page runtime: nothing dragged out of a program\'s page', () => {
     expect(drag(own)).toBe(false);
   });
 });
+
+describe('the page runtime: a link in a page takes nothing anywhere', () => {
+  let rf: RuntimeFrame | null = null;
+  afterEach(() => { rf?.dispose(); rf = null; });
+
+  const clickOn = (href: string | null, init: MouseEventInit & { type?: string; target?: string } = {}) => {
+    const a = rf!.win.document.createElement('a');
+    if (href !== null) a.setAttribute('href', href);
+    if (init.target) a.setAttribute('target', init.target);
+    const text = rf!.win.document.createElement('span');
+    a.appendChild(text);
+    rf!.win.document.body.appendChild(a);
+    const e = new rf!.win.MouseEvent(init.type ?? 'click', { bubbles: true, cancelable: true, button: init.button ?? 0 });
+    text.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  it('prevents a link to another document, whatever its target, and a middle click on any link', () => {
+    rf = runtimeFrame({ code: LINE_FEED_RUNTIME });
+    expect(clickOn('https://example.com/')).toBe(true);
+    expect(clickOn('https://example.com/', { target: '_blank' })).toBe(true);
+    expect(clickOn('file:///etc/hosts')).toBe(true);
+    expect(clickOn('page.html')).toBe(true);
+    expect(clickOn('#part', { type: 'auxclick', button: 1 })).toBe(true);
+    expect(clickOn('javascript:void 0', { type: 'auxclick', button: 1 })).toBe(true);
+  });
+
+  it('follows a link within the page by script, scrolling to its part, the engine never navigating', () => {
+    rf = runtimeFrame({ code: LINE_FEED_RUNTIME });
+    const part = rf.win.document.createElement('h2');
+    part.id = 'part two';
+    rf.win.document.body.appendChild(part);
+    const named = rf.win.document.createElement('a');
+    named.setAttribute('name', 'old');
+    rf.win.document.body.appendChild(named);
+    const scrolled: string[] = [];
+    rf.win.Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.id || this.getAttribute('name') || ''); };
+    const top = vi.fn();
+    rf.win.scrollTo = top as never;
+    expect(clickOn('#part%20two')).toBe(true);
+    expect(clickOn('#old')).toBe(true);
+    expect(clickOn('#')).toBe(true);
+    expect(clickOn('#nowhere')).toBe(true);
+    expect(scrolled).toEqual(['part two', 'old']);
+    expect(top).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a javascript: link to the page (it runs there, in its sandbox), and an anchor that is no link', () => {
+    rf = runtimeFrame({ code: LINE_FEED_RUNTIME });
+    expect(clickOn('javascript:void 0')).toBe(false);
+    expect(clickOn(' JavaScript:void 0')).toBe(false);
+    expect(clickOn(null)).toBe(false);
+  });
+
+  it('prevents a script\'s own click on a link too', () => {
+    rf = runtimeFrame({ code: LINE_FEED_RUNTIME });
+    const a = rf.win.document.createElement('a');
+    a.href = 'https://example.com/';
+    rf.win.document.body.appendChild(a);
+    let prevented = false;
+    rf.win.document.body.addEventListener('click', (e: Event) => { prevented = e.defaultPrevented; });
+    a.click();
+    expect(prevented).toBe(true);
+  });
+});

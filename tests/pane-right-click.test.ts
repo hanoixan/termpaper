@@ -205,3 +205,54 @@ describe('rectangle selection\'s press', () => {
     expect(startsRectSelection(p({ ctrlKey: true, button: 2 }), false)).toBe(false);
   });
 });
+
+describe('rectangle selection\'s release', () => {
+  async function wired() {
+    const { wireRectSelection } = await import('../src/pane-wiring');
+    const container = document.createElement('div');
+    const screen = document.createElement('div');
+    screen.className = 'xterm-screen';
+    container.appendChild(screen);
+    document.body.appendChild(container);
+    const terminal = { cellSize: () => ({ css: { width: 10, height: 20 } }), buffer: { active: { viewportY: 0, baseY: 0 } }, cols: 80, rows: 24 };
+    const cursor = { startMouseRect: vi.fn(), updateMouseRect: vi.fn(), finishMouseRect: vi.fn(), exit: vi.fn() };
+    const done = new AbortController();
+    wireRectSelection(container, terminal as never, cursor as never, done.signal);
+    const at = (type: string, x: number, y: number, target: EventTarget = document) =>
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ctrlKey: true, clientX: x, clientY: y }));
+    return { container, screen, cursor, at, done };
+  }
+
+  it('drops a Ctrl+click\'s one-cell rectangle (a link\'s click), so the next Ctrl+C is the program\'s', async () => {
+    const { screen, cursor, at, done, container } = await wired();
+    at('mousedown', 15, 25, screen);
+    at('mousemove', 17, 27);
+    at('mouseup', 17, 27);
+    expect(cursor.exit).toHaveBeenCalledTimes(1);
+    expect(cursor.finishMouseRect).not.toHaveBeenCalled();
+    done.abort();
+    container.remove();
+  });
+
+  it('drops it too for a jitter across a cell edge: the link\'s own slop decides, so a link\'s click never leaves one', async () => {
+    const { screen, cursor, at, done, container } = await wired();
+    at('mousedown', 19, 25, screen);
+    at('mousemove', 21, 25);
+    at('mouseup', 21, 25);
+    expect(cursor.exit).toHaveBeenCalledTimes(1);
+    expect(cursor.finishMouseRect).not.toHaveBeenCalled();
+    done.abort();
+    container.remove();
+  });
+
+  it('keeps the rectangle of a Ctrl+drag across cells', async () => {
+    const { screen, cursor, at, done, container } = await wired();
+    at('mousedown', 15, 25, screen);
+    at('mousemove', 55, 65);
+    at('mouseup', 55, 65);
+    expect(cursor.finishMouseRect).toHaveBeenCalledTimes(1);
+    expect(cursor.exit).not.toHaveBeenCalled();
+    done.abort();
+    container.remove();
+  });
+});

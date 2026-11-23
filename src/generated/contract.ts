@@ -32,6 +32,23 @@ export const OUTPUT_LOW_WATER = 262144;
  */
 export const READ_CHUNK = 65536;
 
+/**
+ * The schemes a link in a pane is never opened with (src/links.ts, src-tauri/src/links.rs), space-separated:
+ * script and inline documents (javascript, vbscript, data); remote login, remote sessions and remote runs
+ * (ssh, telnet, rdp, ms-rd, vnc, jnlp, jnlps, steam: steam://run); network file systems, which mount or browse
+ * a share and send the user's credentials (smb, cifs, afp, nfs, dav, davs, webdav, webdavs, ftp, ftps, sftp,
+ * fish); and Windows protocol handlers abused to run code, fetch remote content or leak credentials: ms-msdt
+ * (Follina, CVE-2022-30190, MSRC 2022-05-30); search-ms and search (remote search results shown as local files,
+ * Trellix 2022); ms-officecmd (Positive Security, 'Windows 10 RCE: the exploit is in the link', 2021-12);
+ * ms-cxh and ms-cxh-full (Positive Security, 2022); the Office URI schemes ms-word, ms-excel, ms-powerpoint,
+ * ms-visio, ms-access, ms-publisher, ms-project, ms-infopath and ms-spd, whose ofe|u| and ofv|u| commands open
+ * a remote document with the user's NTLM credentials (Microsoft, 'Office URI Schemes'); ms-appinstaller
+ * (turned off by Microsoft, MSRC 2023-12-28); hcp (CVE-2010-1885); its, ms-its, mk and mhtml (CHM and MHTML
+ * handlers, CVE-2005-1208 and CVE-2021-40444's family); shell (opens shell folders and runs their items).
+ * A scheme of one letter (a drive's path) is refused besides.
+ */
+export const REFUSED_LINK_SCHEMES = "javascript vbscript data ssh telnet rdp ms-rd vnc jnlp jnlps steam smb cifs afp nfs dav davs webdav webdavs ftp ftps sftp fish ms-msdt search-ms search ms-officecmd ms-cxh ms-cxh-full ms-word ms-excel ms-powerpoint ms-visio ms-access ms-publisher ms-project ms-infopath ms-spd ms-appinstaller hcp its ms-its mk mhtml shell";
+
 /** The app commands the Rust side registers. */
 export const APP_COMMANDS = [
   'set_window_opacity',
@@ -105,6 +122,8 @@ export const APP_COMMANDS = [
   'window_kwin_geometry',
   'session_history_token',
   'log',
+  'open_link',
+  'link_check',
   'update_saved',
   'update_restore',
   'update_status',

@@ -214,7 +214,9 @@ describe('closing panes and tabs', () => {
     leaf.container.querySelector('.xterm-screen')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, ctrlKey: true, clientX: 20, clientY: 20 }));
     expect(start).toHaveBeenCalledWith(2, 1);
     expect(doc.count).toBeGreaterThan(idle);
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    // A drag across cells (a release where it was pressed drops the rectangle instead).
+    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 60, clientY: 50 }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 60, clientY: 50 }));
     expect(finish).toHaveBeenCalledTimes(1);
     expect(doc.count, doc.types()).toBe(idle);
     measured.cell = null;

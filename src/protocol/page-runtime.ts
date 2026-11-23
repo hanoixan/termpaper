@@ -143,6 +143,36 @@ window.termpaper = (() => {
     if (!el || el.closest('[draggable="true"]') === null) event.preventDefault();
   }, true);
 
+  // A link in a page takes nothing anywhere (no browser surface): followed, it would send the page's frame to
+  // another document, which the frame guard refuses (src-tauri/src/engine.rs), and WebView2 then leaves the
+  // frame blank, the page lost; a new window's target is refused by the sandbox. So every link's click (or
+  // Enter on it, or a middle click) is prevented, a script's .click() too. A link within the page (#part) is
+  // followed here, by script: the page scrolls to its part. The engine would not do that itself: a srcdoc
+  // page's base is its parent's, so #part means the app's page, another document. A javascript: link runs
+  // in the page itself, within its sandbox, and navigates nowhere: it is left to the engine.
+  // In capture, before the page's own listeners.
+  const linkGoesElsewhere = (event) => {
+    let el = event.target;
+    while (el && el.nodeType !== 1) el = el.parentNode;
+    const link = el && el.closest('a, area');
+    if (!link) return;
+    const href = link.getAttribute('href') ?? link.getAttribute('xlink:href');
+    if (href === null) return;
+    const bare = href.replace(/[\\u0000-\\u0020]/g, '');
+    if (event.type === 'click' && /^javascript:/i.test(bare)) return;
+    event.preventDefault();
+    const target = link.getAttribute('target');
+    if (event.type !== 'click' || !bare.startsWith('#') || (target && target !== '_self')) return;
+    let part = bare.slice(1);
+    try { part = decodeURIComponent(part); } catch (e) {}
+    const to = part === '' || part.toLowerCase() === 'top'
+      ? null : document.getElementById(part) ?? document.getElementsByName(part)[0] ?? null;
+    if (to) to.scrollIntoView();
+    else if (part === '' || part.toLowerCase() === 'top') window.scrollTo(0, 0);
+  };
+  window.addEventListener('click', linkGoesElsewhere, true);
+  window.addEventListener('auxclick', linkGoesElsewhere, true);
+
   // Drag-and-drop file support
   // Base64 in JSON in an x, which is Base64 again: 4/3 of the file must fit an x's 10 MiB (RFC 3.5).
   var MAX_DROP_SIZE = ${MAX_DROP_BYTES};
