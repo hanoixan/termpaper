@@ -154,7 +154,7 @@
     {
       "id": "hover",
       "title": "View tab on hover: at once, back off the strip, and after a scroll once still for 80 ms",
-      "text": "A mouse move onto the first tab (the page's own event) shows its view at once, laid over the selected tab's at its size, the selected tab still selected; off the strip, the selected tab's view again. Then, the mouse still over the strip, the strip is scrolled in ten steps 16 ms apart, as Shift+wheel scrolls it: the view does not change while it scrolls, and changes to the tab now under the mouse once the strip has been still for 80 ms (within 60 ms more).",
+      "text": "A mouse move onto the first tab (the page's own event) shows its view at once, laid over the selected tab's at its size, the selected tab still selected; off the strip, the selected tab's view again. Then, the mouse still over the strip, the strip is scrolled in ten steps 16 ms apart, as Shift+wheel scrolls it: the view does not change while it scrolls, and changes to the tab now under the mouse once the strip has been still for 80 ms (within 150 ms more: the timer's lateness and the change itself on a loaded machine).",
       "kind": "auto",
       "run": [
         {

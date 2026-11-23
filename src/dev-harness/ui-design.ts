@@ -21,6 +21,12 @@ const near = (a: number, b: number, within = 0.6) => Math.abs(a - b) <= within;
 /** The faint bar's opacity (vendor/xterm's FAINT_CURSOR_OPACITY, patch 27). */
 const FAINT_OPACITY = 0.35;
 
+/**
+ * How much later than SCROLL_SETTLE_MS the view may change after the last scroll: the timer's lateness and
+ * the view's change itself (its panes' renderers restored), as a loaded machine has them (WSL's: 82 ms).
+ */
+const SETTLE_SLACK_MS = 150;
+
 /** 2 pt, in CSS px. */
 const TWO_PT = 8 / 3;
 
@@ -55,7 +61,8 @@ export function designMetrics() {
       shell: parseFloat(getComputedStyle(row).fontSize),
       titleShown: shown(title),
       // Their lines, their padding aside (each has room for its ink above and below, taken back by its margin).
-      above: !shown(title) || title.getBoundingClientRect().bottom - parseFloat(getComputedStyle(title).paddingBottom)
+      // (and the title's centring move, text-centre.ts).
+      above: !shown(title) || title.getBoundingClientRect().bottom - parseFloat(getComputedStyle(title).paddingBottom) - (parseFloat(title.style.top) || 0)
         <= row.getBoundingClientRect().top + parseFloat(getComputedStyle(row).paddingTop) + 1,
       leadFirst: lead.classList.contains('tab-status-lead') && !!activity && (lead.textContent ?? '').endsWith(' ')
         && (!shown(lead) || activity.getBoundingClientRect().left < shell.getBoundingClientRect().left),
@@ -162,7 +169,7 @@ export async function tabHover(params: Record<string, unknown>) {
       result.duringScroll = [...seen].filter((v) => v !== start).length;
       result.settleMs = Math.round(settle);
       result.settledOn = viewState(strip).viewed === want;
-      result.settleOk = result.duringScroll === 0 && result.settledOn === true && settle >= SCROLL_SETTLE_MS - 2 && settle <= SCROLL_SETTLE_MS + 60;
+      result.settleOk = result.duringScroll === 0 && result.settledOn === true && settle >= SCROLL_SETTLE_MS - 2 && settle <= SCROLL_SETTLE_MS + SETTLE_SLACK_MS;
     } finally {
       strip.removeEventListener('scroll', onScroll);
       strip.dispatchEvent(new MouseEvent('mouseleave'));
@@ -225,14 +232,19 @@ export async function paneCursor(terminal: Terminal, params: Record<string, unkn
     options: { style: o.cursorStyle, blink: o.cursorBlink, interval: o.cursorBlinkInterval, inactive: o.cursorInactiveStyle },
   };
   if (kind !== 'webgl') return result;
-  // No window has the focus in the check: the pane drawn as without it, then as with it.
-  result.unfocused = drawnCursor(renderer);
   const rect = (renderer._rectangleRenderer as { value?: { _cursorFloat: Float32Array; _cursorFaintFloat?: Float32Array } }).value;
   if (rect?._cursorFaintFloat) result.faintAlpha = r1((rect._cursorFaintFloat[3]! / rect._cursorFloat[3]!) * 100) / 100;
   result.faintOk = result.faintAlpha === FAINT_OPACITY;
+  // The pane drawn as without the focus, then as with it, whatever the window has (its renderer told so; a
+  // blink started anew, so its cursor is shown as it is read).
   const browser = renderer._coreBrowserService!;
-  Object.defineProperty(browser, 'isFocused', { configurable: true, get: () => true });
+  const focus = (on: boolean) => Object.defineProperty(browser, 'isFocused', { configurable: true, get: () => on });
   try {
+    focus(false);
+    (renderer._updateCursorBlink as () => void).call(renderer);
+    await redraw();
+    result.unfocused = drawnCursor(renderer);
+    focus(true);
     (renderer._updateCursorBlink as () => void).call(renderer);
     await redraw();
     result.focused = drawnCursor(renderer);
