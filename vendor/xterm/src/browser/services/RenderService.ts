@@ -106,8 +106,9 @@ export class RenderService extends Disposable implements IRenderService {
     // Refresh the cursor line when the cursor changes
     this.register(optionsService.onMultipleOptionChange([
       'cursorBlink',
-      // Termpaper: the blink interval changes the cursor too (patch 26).
+      // Termpaper: the blink interval and the inactive style change the cursor too (patches 26, 27).
       'cursorBlinkInterval',
+      'cursorInactiveStyle',
       'cursorStyle'
     ], () => this.refreshRows(bufferService.buffer.y, bufferService.buffer.y, true)));
 
