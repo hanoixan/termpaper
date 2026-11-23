@@ -80,9 +80,9 @@ describe('the tabs\' look (titlebar.css)', () => {
     expect(titlebar).toMatch(/--tp-tab-radius: 6px/);
     expect(titlebar).toMatch(/#titlebar-tabs \{[^}]*--tp-tab-gap: 2px[^}]*padding: var\(--tp-tab-gap\) 0 0 var\(--tp-tab-gap\)/);
   });
-  it('has the title 2 pt larger and the shell\'s line 2 pt smaller than the tab\'s text', () => {
+  it('has the title 2 pt larger than the tab\'s text, and the shell\'s line 66 % of the title', () => {
     expect(titlebar).toMatch(/\.tab-title \{[^}]*font-size: calc\(1em \+ 2pt\)/);
-    expect(titlebar).toMatch(/\.tab-shell-row \{[^}]*font-size: calc\(1em - 2pt\)/);
+    expect(titlebar).toMatch(/\.tab-shell-row \{[^}]*font-size: calc\(\(1em \+ 2pt\) \* 0\.66\)/);
   });
   it('hides the selected tab\'s title', () => {
     expect(titlebar).toMatch(/\.titlebar-tab\.active \.tab-title \{ display: none; \}/);
@@ -134,7 +134,8 @@ describe('View tab on hover', () => {
     expect(container(1).classList.contains('tab-content-viewed')).toBe(true);
     // The selected tab's view stays under it, as it was.
     expect(container(0).style.display).toBe('flex');
-    expect(made[1]!.renderer.restore).toHaveBeenCalled();
+    // Drawn at once without WebGL (hover-contexts.test.ts has the dwell before it).
+    expect(made[1]!.renderer.restoreForHover).not.toHaveBeenCalled();
     bar.dispatchEvent(new MouseEvent('mouseleave'));
     expect(tabs.viewedTab).toBeNull();
     expect(container(1).style.display).toBe('none');

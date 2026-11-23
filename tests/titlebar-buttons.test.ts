@@ -25,8 +25,8 @@ describe('the title bar\'s right-hand buttons', () => {
     const button = px(rule('.titlebar-btn'), 'width');
     expect(px(rule('#titlebar'), '--tp-window-button-width')).toBe(button);
     expect(rule('#titlebar-settings-gap')).toMatch(/width:\s*var\(--tp-window-button-width\)/);
-    // DWM's caption buttons (46 px) in the system's frame on Windows.
-    expect(px(rule('html.tp-frame-system.tp-frame-windows #titlebar'), '--tp-window-button-width')).toBe(46);
+    // Beside DWM's caption buttons too (the default frame on Windows): no 46 px gap of theirs.
+    expect(css).not.toMatch(/--tp-window-button-width:\s*46px/);
   });
 
   it('are the window sets and settings buttons side by side, then the gap, then the window buttons', () => {

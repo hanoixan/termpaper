@@ -29,6 +29,8 @@ const SETTLE_SLACK_MS = 150;
 
 /** 2 pt, in CSS px. */
 const TWO_PT = 8 / 3;
+/** The shell's line against the title (titlebar.css). */
+const SHELL_SHARE = 0.66;
 
 /** A line of a tab (its title or its shell): whether it fades exactly where it does not fit, and as the CSS says. */
 function fadeRight(line: HTMLElement): boolean {
@@ -89,7 +91,7 @@ export function designMetrics() {
     radiusOk: cs.borderTopRightRadius === '6px' && corners.every((c) => c === '0px'),
     fontBase: base,
     fonts: { title: r1(lines[0]!.title), shell: r1(lines[0]!.shell) },
-    fontsOk: lines.every((l) => near(l.title - base, TWO_PT, 0.1) && near(base - l.shell, TWO_PT, 0.1)),
+    fontsOk: lines.every((l) => near(l.title - base, TWO_PT, 0.1) && near(l.shell, l.title * SHELL_SHARE, 0.1)),
     titleAbove: lines.every((l) => l.above),
     activeTitleHidden: !!active && !shown(active.querySelector('.tab-title')) && others.every((t) => shown(t.querySelector('.tab-title'))),
     glyphFirst: lines.every((l) => l.leadFirst),

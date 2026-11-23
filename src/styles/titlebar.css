@@ -1,8 +1,9 @@
 /* The title bar: tabs, the + and [+] buttons and their shell list, the shell picker, tooltips, window buttons, tab drags. */
 
-/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A window button's width:
-   Termpaper's own (.titlebar-btn), or DWM's in the system's frame on Windows. The gap between the window
-   sets and settings buttons and the window buttons is one of them. */
+/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A button's width: Termpaper's
+   own (.titlebar-btn, the window sets and settings buttons'). The gap between the window sets and settings
+   buttons and the window buttons is one of them, beside Termpaper's window buttons and DWM's alike (DWM's
+   are 46 px: a gap of one of those, the frame's default on Windows, left the groups as far apart as before). */
 #titlebar {
   --tp-window-button-width: 28px;
   display: flex;
@@ -125,8 +126,6 @@
    small margin at the strip's right (hand check 4). On Windows the gap stays: it keeps the gear from DWM's
    buttons and drags the window. */
 html.tp-frame-macos #titlebar-settings-gap, html.tp-frame-linux #titlebar-settings-gap { width: 4px; }
-/* Windows in the system's frame: DWM's caption buttons, 46 px wide, are the window buttons. */
-html.tp-frame-system.tp-frame-windows #titlebar { --tp-window-button-width: 46px; }
 
 #titlebar-new-dropdown {
   display: none;
@@ -275,8 +274,8 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
 .titlebar-tab.dragging { visibility: hidden; }
 
 /*
- * A tab's text (tab-manager.ts): its title, 2 pt larger than the tab's 12 px, over a line 2 pt smaller of
- * its activity glyph, a space, its shell and its bell. The selected tab's title is hidden: its pane bar
+ * A tab's text (tab-manager.ts): its title, 2 pt larger than the tab's 12 px, over a line of its activity
+ * glyph, a space, its shell and its bell, 66 % of the title's size. The selected tab's title is hidden: its pane bar
  * shows it. Each box hides its overflow and clips at its padding box: padding above and below, taken back
  * by a negative margin, gives a font's ink room past its line (accents and descenders, and capitals on
  * WSL's fallback font, were cut) and leaves the lines where they were. A title or shell too long for its
@@ -295,7 +294,7 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
 }
 .tab-title { font-size: calc(1em + 2pt); overflow: hidden; text-overflow: clip; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
 .titlebar-tab.active .tab-title { display: none; }
-.tab-shell-row { display: flex; align-items: baseline; font-size: calc(1em - 2pt); overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
+.tab-shell-row { display: flex; align-items: baseline; font-size: calc((1em + 2pt) * 0.66); overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
 .tab-shell {
   flex: 1;
   min-width: 0;

@@ -39,6 +39,11 @@ const isLive = (leaf: ViewLeaf) => !leaf.failed && exitCode(leaf.sessionId) === 
 const PARSE_WAIT_MS = 500;
 /** How long a dropped tab waits for a window under the drop to claim it. */
 const DROP_ANSWER_MS = 300;
+/**
+ * How long a tab is viewed on hover before its panes may take WebGL contexts, from those free (`viewTab`).
+ * @internal Exported for its tests.
+ */
+export const VIEW_WEBGL_DWELL_MS = 150;
 /** How long the mouse rests on a tab before its tooltip shows. */
 const TOOLTIP_DELAY_MS = 400;
 
@@ -180,6 +185,8 @@ export class TabManager {
   /** The tab whose view shows in place of the selected tab's while the mouse is on it (tab-hover.ts), or null. */
   private viewedTabId: string | null = null;
   private hover: TabHover;
+  /** The wait before a viewed tab's panes may take WebGL contexts (`viewTab`). */
+  private viewDwell: ReturnType<typeof setTimeout> | null = null;
   /** Each tab's title and shell, faded where too long (tab-fade.ts). */
   private fades = new TabFades();
   /** Sessions being released, waiting for the mark that their output before the hold has all arrived. */
@@ -237,6 +244,11 @@ export class TabManager {
       },
       view: (tabId) => this.viewTab(tabId),
     });
+    // A key goes to the selected tab's pane: its view comes back for it, so what is typed is seen. Not a
+    // modifier alone: Shift is held to scroll the strip.
+    document.addEventListener('keydown', (e) => {
+      if (this.viewedTabId !== null && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) this.viewTab(null);
+    }, true);
   }
 
   /** Open a tab running `shellPath` (the default shell if null), or, with `spawn`, a `termpaper -w` request. */
@@ -827,24 +839,6 @@ export class TabManager {
     this.focusMode.exit();
   }
 
-  private truncateTabTitle(title: string): string {
-    const MAX = 20;
-    title = title.trim();
-    if (title.length <= MAX) return title;
-
-    const nonAlnum = title.search(/[^a-zA-Z0-9]/);
-    const spaceIdx = title.indexOf(' ');
-    const breakpoints = [nonAlnum, spaceIdx].filter(i => i > 0);
-    const breakAt = breakpoints.length > 0 ? Math.min(...breakpoints) : title.length;
-    const prefix = title.slice(0, Math.min(breakAt, 5));
-    const remainder = title.slice(breakAt);
-    const tailLen = MAX - prefix.length - 1; // 1 for ellipsis
-    const tail = remainder.length > 0
-      ? remainder.slice(-tailLen)
-      : title.slice(-tailLen);
-    return prefix + '\u2026' + tail;
-  }
-
   private scheduleTabTooltip(tabId: string, tabEl: HTMLElement): void {
     this.hideTabTooltip();
     this.tooltipTabId = tabId;
@@ -910,7 +904,8 @@ export class TabManager {
     if (!leaf) return;
 
     const raw = tabLabel({ shell: tab.shellName, cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
-    setText(tab.tabLabel, this.truncateTabTitle(raw));
+    // Whole: a title too long for its tab fades out at the tab's edge (tab-fade.ts).
+    setText(tab.tabLabel, raw.trim());
     setText(tab.tabShellLabel, tab.shellName);
     this.fades.refresh(tab.tabElement);
   }
@@ -935,15 +930,21 @@ export class TabManager {
         leaf.miniSplit.release();
       }
     }
+    if (this.viewDwell !== null) clearTimeout(this.viewDwell);
+    this.viewDwell = null;
     const tab = next !== null ? this.tabs.get(next) : undefined;
     if (tab) {
       tab.tabElement.classList.add('viewed');
       tab.container.classList.add('tab-content-viewed');
       tab.container.style.display = 'flex';
-      for (const leaf of tab.viewTree.getAllLeaves()) {
-        leaf.renderer.restore();
-        leaf.miniSplit.restore();
-      }
+      // Drawn at once by xterm's DOM renderer (its panes' WebGL released while hidden); WebGL only once the
+      // mouse has stayed VIEW_WEBGL_DWELL_MS, and only from contexts free: a glance along the strip makes no
+      // context, and the selected tab's panes never lose theirs to a tab only viewed. Mini splits stay on DOM.
+      this.viewDwell = setTimeout(() => {
+        this.viewDwell = null;
+        if (this.viewedTabId !== tab.id) return;
+        for (const leaf of tab.viewTree.getAllLeaves()) leaf.renderer.restoreForHover();
+      }, VIEW_WEBGL_DWELL_MS);
     }
     // Pages of the tab no longer shown left the screen, those of the one shown reached it (RFC 3.8).
     for (const t of [was, tab]) for (const leaf of t?.viewTree.getAllLeaves() ?? []) leaf.protocol.pages.refresh();
@@ -965,6 +966,8 @@ export class TabManager {
       viewed?.container.classList.remove('tab-content-viewed');
       this.viewedTabId = null;
     }
+    if (this.viewDwell !== null) clearTimeout(this.viewDwell);
+    this.viewDwell = null;
 
     for (const [, t] of this.tabs) {
       t.container.style.display = 'none';
@@ -984,9 +987,11 @@ export class TabManager {
     this.activeTabId = tabId;
     // The selected tab's title is hidden, the others' shown: each faded as it fits now.
     for (const [, t] of this.tabs) this.fades.refresh(t.tabElement);
-    // Shown again: new contexts, their canvas textures uploaded again.
+    // Shown again: new contexts, their canvas textures uploaded again. One taken while the tab was viewed
+    // on hover is kept, the pane now as recently used as any shown (`touch`).
     for (const leaf of tab.viewTree.getAllLeaves()) {
       leaf.renderer.restore();
+      leaf.renderer.touch();
       leaf.miniSplit.restore();
     }
     // Pages of a tab hidden now left the screen now, and those of the tab shown reached it (RFC 3.8).

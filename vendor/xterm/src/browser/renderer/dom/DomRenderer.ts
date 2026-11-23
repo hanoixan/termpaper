@@ -184,7 +184,7 @@ export class DomRenderer extends Disposable implements IRenderer {
       `}`;
     // Blink animation: shown for the terminal's blink interval, then hidden for it (Termpaper: its
     // cursorBlinkInterval, patch 26; upstream's 1 s period).
-    const blinkPeriod = `${2 * (this._optionsService.rawOptions.cursorBlinkInterval || 500)}ms`;
+    const blinkPeriod = `${2 * this._optionsService.rawOptions.cursorBlinkInterval}ms`;
     const blinkAnimationUnderlineId = `blink_underline_${this._terminalClass}`;
     const blinkAnimationBarId = `blink_bar_${this._terminalClass}`;
     const blinkAnimationBlockId = `blink_block_${this._terminalClass}`;

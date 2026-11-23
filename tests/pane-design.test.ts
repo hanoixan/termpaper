@@ -5,8 +5,8 @@ import { resolve } from 'path';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async (cmd: string) => (cmd === 'list_shells' ? [{ name: 'Command Prompt', path: 'cmd.exe' }] : [])) }));
 
 import { openPaneConfig, slidIn } from '../src/pane-config';
-import { PANE_BAR_MIN_PX, SettingsPanel } from '../src/settings-panel';
-import { defaultSetting, parseSettings } from '../src/settings';
+import { SettingsPanel } from '../src/settings-panel';
+import { defaultSetting, PANE_BAR_MIN_PX, parseSettings } from '../src/settings';
 import { applyPaneHeaderSettings, createPaneHeader, releasePaneHeader } from '../src/pane-header';
 import { paneHeaderMetrics } from '../src/layout';
 
@@ -71,6 +71,9 @@ describe('Settings\' pane bar', () => {
     expect(slider.min).toBe('10');
     // At its least the bar still has its text.
     expect(paneHeaderMetrics(PANE_BAR_MIN_PX).showText).toBe(true);
+    // A height saved lower, when the slider went to 1 px, is taken as the least.
+    expect(parseSettings('{"paneHeaderHeight": 4}').paneHeaderHeight).toBe(10);
+    expect(parseSettings('{"paneHeaderHeight": 24}').paneHeaderHeight).toBe(24);
     expect(defaultSetting('paneShowsTimeModified')).toBe(false);
     expect(panel.element.querySelector<HTMLInputElement>('input[data-setting="paneShowsTimeModified"]')!.checked).toBe(false);
     panel.close();

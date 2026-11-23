@@ -157,17 +157,16 @@ export class RectangleRenderer extends Disposable {
 
   /**
    * Termpaper (patch 27): blended as the overlay is, so the faint bar cursor's alpha is its own, also over
-   * a transparent background; an opaque cursor draws as it did.
+   * a transparent background; an opaque cursor draws as it did. The context's standing blend state,
+   * blending on with `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` (set once by GlyphRenderer's constructor, which every
+   * other pass puts back), is put back as that, with no state read each frame.
    */
   public renderCursor(): void {
     const gl = this._gl;
-    const blending = gl.isEnabled(gl.BLEND);
-    const blend = [gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map(p => gl.getParameter(p) as number);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this._renderVertices(this._verticesCursor);
-    gl.blendFuncSeparate(blend[0], blend[1], blend[2], blend[3]);
-    if (!blending) gl.disable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   }
 
   /**

@@ -65,7 +65,7 @@
     {
       "id": "buttons",
       "title": "The window sets and settings buttons one window button's width from the window buttons",
-      "text": "The harness reads the title bar: the gap from the gear to the window buttons is one of them (28 px from Termpaper's, 46 px from DWM's; at most 4 px on macOS and Linux in the system's frame), and the window sets button sits right beside the gear.",
+      "text": "The harness reads the title bar: the gap from the gear to the window buttons is one button's width, the gear's own 28 px, beside Termpaper's window buttons and DWM's alike (at most 4 px on macOS and Linux in the system's frame), and the window sets button sits right beside the gear.",
       "kind": "auto",
       "run": [
         {
@@ -85,7 +85,7 @@
     {
       "id": "tabs",
       "title": "Twelve tabs: their gap, corner, fonts and lines, the fades, the selected tab and its pane bar",
-      "text": "Eleven more tabs, so the strip overflows and each tab shrinks to its least width. The harness reads every tab: 2 px from the title bar's top (the first 2 px from the strip's left), flush with its bottom; its upper right corner rounded 6 px, the others square; its title 2 pt larger than the tab's 12 px, over a line 2 pt smaller of its activity glyph, a space and its shell; a title or shell too long for its line faded (a mask from 80 % to 50 % opacity), and only those; the selected tab's title hidden, the others' shown; the focused pane's bar in the selected tab's colour. And Settings' Pane bar height from 10 px, with Show Time Last Modified just after it, off.",
+      "text": "Eleven more tabs, so the strip overflows and each tab shrinks to its least width. The harness reads every tab: 2 px from the title bar's top (the first 2 px from the strip's left), flush with its bottom; its upper right corner rounded 6 px, the others square; its title 2 pt larger than the tab's 12 px, over a line of its activity glyph, a space and its shell, 66 % of the title's size; a title or shell too long for its line faded (a mask from 80 % to 50 % opacity), and only those; the selected tab's title hidden, the others' shown; the focused pane's bar in the selected tab's colour. And Settings' Pane bar height from 10 px, with Show Time Last Modified just after it, off.",
       "kind": "auto",
       "run": [
         {

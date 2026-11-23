@@ -112,6 +112,9 @@ export type BackgroundType = 'image' | 'webpage';
 /** The windows' frame: Termpaper's (today's look) or the system's. */
 export type WindowFrame = 'termpaper' | 'system';
 
+/** The least Pane bar height (Settings' slider, and a saved one: `parseSettings`). */
+export const PANE_BAR_MIN_PX = 10;
+
 const DEFAULTS: Readonly<Settings> = {
   windowAudioStartsMuted: true,
   showLaunchWindow: true,
@@ -186,6 +189,8 @@ export function parseSettings(raw: string): Settings {
   if (!('showLaunchWindow' in parsed) && (parsed as Record<string, unknown>).restoreSession === false) merged.showLaunchWindow = false;
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   if (merged.backgroundType !== 'webpage') merged.backgroundType = 'image';
+  // Settings' least pane bar height: one saved lower when it went to 1 px (a bare line) is taken as it.
+  if (merged.paneHeaderHeight < PANE_BAR_MIN_PX) merged.paneHeaderHeight = PANE_BAR_MIN_PX;
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
   merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.

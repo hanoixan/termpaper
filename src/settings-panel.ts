@@ -1,6 +1,6 @@
 import { invoke } from './invoke';
 import type { Settings } from './settings';
-import { defaultSetting, onSettingsUnreadable, replaceUnreadableSettings, settingsUnreadable } from './settings';
+import { defaultSetting, onSettingsUnreadable, PANE_BAR_MIN_PX, replaceUnreadableSettings, settingsUnreadable } from './settings';
 import { isDragging, wireSlider } from './slider';
 import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from './scroll-bar';
 import { fontStack } from './terminal';
@@ -66,12 +66,6 @@ function frameHintText(chosen: Settings['windowFrame'], runningSystem: boolean):
 
 /** The line under Screen space where it can be had. */
 const SCREEN_SPACE_HINT = 'The background spans every monitor as one picture; each window shows its own part of it.';
-
-/**
- * The least Pane bar height Settings offers.
- * @internal Exported for its tests.
- */
-export const PANE_BAR_MIN_PX = 10;
 
 const percent = (v: number) => `${v}%`;
 const px = (v: number) => `${v}px`;
@@ -223,7 +217,7 @@ export class SettingsPanel {
     this.addCheckbox(body, 'viewTabOnHover', 'View tab on hover', false);
 
     this.addCheckbox(body, 'equalizePanes', 'Equal pane sizes on split/close', false);
-    // From PANE_BAR_MIN_PX, where the bar still has its text (a hand-edited settings.json may go lower).
+    // From PANE_BAR_MIN_PX, where the bar still has its text (a lower one saved is taken as it: parseSettings).
     this.addSlider(body, 'paneHeaderHeight', 'Pane bar height', PANE_BAR_MIN_PX, 48, 1, px);
     this.addCheckbox(body, 'paneShowsTimeModified', 'Show Time Last Modified', false);
     this.addCheckbox(body, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
@@ -474,6 +468,8 @@ export class SettingsPanel {
       button.textContent = view.button === 'install' ? 'Install and restart' : view.button === 'restart' ? 'Restart' : 'Check now';
       button.disabled = view.busy;
       parent.hidden = !view.shown;
+      // Shown or hidden during a search: its dividers again.
+      if (this.searchInput.value) this.applySearch(this.searchInput.value);
     });
     row.append(text, button);
     row.dataset.searchLabel = 'Updates';
@@ -1029,7 +1025,8 @@ export class SettingsPanel {
     const { signal } = this.whileOpen;
     // Capture on the window: before the terminal (xterm) or anything else hears it.
     window.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // An Esc that ends an input method's composition (in the search) is the composition's.
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       // In the search, with a phrase: Esc clears it first.

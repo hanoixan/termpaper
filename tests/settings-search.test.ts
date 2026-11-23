@@ -134,6 +134,16 @@ describe('Settings\' search', () => {
     expect(empty.hidden).toBe(false);
   });
 
+  it('leaves an Esc that ends an input method\'s composition to it', () => {
+    const p = panel();
+    p.open();
+    search(p).focus();
+    type(p, 'font');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }));
+    expect(search(p).value).toBe('font');
+    expect(p.element.classList.contains('settings-panel-open')).toBe(true);
+  });
+
   it('is cleared by Esc in it, and as the panel closes', () => {
     const p = panel();
     p.open();

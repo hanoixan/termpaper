@@ -3,7 +3,7 @@
  * Modified" (off by default), the local time its view last changed on the right: the last bytes it received,
  * or its start before any (decision 21; the activity glyph is the tab's alone now); then, at the bar's
  * right end, the pane's gear, which opens its Pane Settings (split-view.ts). Its height comes from Settings
- * (10 px at least there; a hand-edited settings.json may go lower, where it is a bare line). Below 14 px the
+ * (10 px at least, a lower one saved taken as that; the bare line is for a bar given less). Below 14 px the
  * bar has no gear, which would be too small to hit, and a bare one none at all (Pane Settings stay in the
  * pane menu). The bar can be shown only while hovered.
  */

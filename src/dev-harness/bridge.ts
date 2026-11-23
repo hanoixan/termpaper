@@ -721,8 +721,9 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
  * The title bar's buttons: the gear's gap to the strip's right end (the room the frame keeps there aside),
  * and Termpaper's window buttons' icon centres, from the window's right (`closeIcon`) and from each other
  * (`maxToClose`, `minToMax`), as Termpaper's frame lays them (a copy measured off screen where the system's
- * frame hides them). `gearGapOk`: the gap is one window button's width, beside them: Termpaper's (28 px) or
- * DWM's (46 px), else 4 px at most (macOS and Linux in the system's frame). `buttonsOk`: each button
+ * frame hides them). `gearGapOk`: the gap, measured from the gear's right to the window buttons' left, is one
+ * button's width (the gear's own, 28 px), beside Termpaper's window buttons or DWM's alike, else 4 px at most
+ * (macOS and Linux in the system's frame). `buttonsOk`: each button
  * 28 px wide, their edges touching, the close icon 23 px from the right as 46 px buttons had it, and the
  * close button's right 9 px from the window's (the user's, hand check 6).
  */
@@ -731,7 +732,8 @@ function titlebarMetrics() {
   const gear = document.getElementById('titlebar-settings')!.getBoundingClientRect();
   const bar = document.getElementById('titlebar')!.getBoundingClientRect();
   const controls = document.getElementById('titlebar-controls')!;
-  const buttonWidth = parseFloat(getComputedStyle(document.getElementById('titlebar')!).getPropertyValue('--tp-window-button-width'));
+  // One button's width, as the gear is drawn (28 px), whatever the CSS calls it.
+  const buttonWidth = Math.round(gear.width * 10) / 10;
   const shown = controls.getClientRects().length > 0 ? controls.getBoundingClientRect().width : 0;
   const gearGap = Math.round((bar.right - (f.mode === 'system' ? f.right : 0) - shown - gear.right) * 10) / 10;
   const kept = f.mode === 'termpaper' || f.platform === 'windows';

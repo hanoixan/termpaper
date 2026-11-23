@@ -1,0 +1,109 @@
+/**
+ * View tab on hover and the window's WebGL contexts: a tab only viewed takes no context of the selected
+ * tab's panes, takes none until the mouse has stayed VIEW_WEBGL_DWELL_MS, and gives back what it took.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+let nextSession = 0;
+const invoke = vi.fn(async (cmd: string): Promise<unknown> => {
+  if (cmd === 'create_session') return { session_id: `s${++nextSession}` };
+  return null;
+});
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string) => invoke(cmd) }));
+vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(async () => {}), listen: vi.fn(async () => () => {}) }));
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'w1', close: vi.fn() }) }));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
+
+import { ContextBudget, PaneRenderer, type RendererAddon } from '../src/pane-renderer';
+import { TabManager, VIEW_WEBGL_DWELL_MS } from '../src/tab-manager';
+import { installFakeTree, made, setUpPage } from './fixtures/tab-harness';
+
+/** A pane renderer in `budget`, its addons faked. */
+function pane(budget: ContextBudget): PaneRenderer {
+  const addon = (): RendererAddon => ({
+    onContextLoss: () => ({ dispose: () => {} }),
+    setTransparentBackground: () => {},
+    setTextureProvider: () => {},
+    dispose: () => {},
+  });
+  return new PaneRenderer({ create: addon, budget }, { transparent: false });
+}
+
+describe('a tab viewed on hover, in the context budget', () => {
+  it('never takes a context of the selected tab\'s panes, and takes free ones', () => {
+    const budget = new ContextBudget(12);
+    // The selected tab: 10 panes, all in WebGL.
+    const selected = Array.from({ length: 10 }, () => pane(budget));
+    // A hidden tab of 4 panes, released.
+    const viewed = Array.from({ length: 4 }, () => pane(budget));
+    for (const r of viewed) r.release();
+    expect(selected.every((r) => r.mode === 'webgl')).toBe(true);
+    for (const r of viewed) r.restoreForHover();
+    // Two contexts free: two of its panes take them, the others stay on DOM (released), none waits.
+    expect(viewed.map((r) => r.mode)).toEqual(['webgl', 'webgl', 'released', 'released']);
+    expect(selected.every((r) => r.mode === 'webgl')).toBe(true);
+    expect(budget.live).toBe(12);
+    // Hovered off: given back.
+    for (const r of viewed) r.release();
+    expect(budget.live).toBe(10);
+    expect(selected.every((r) => r.mode === 'webgl')).toBe(true);
+  });
+
+  it('is outranked by any pane shown for real', () => {
+    const budget = new ContextBudget(2);
+    const viewed = pane(budget);
+    viewed.release();
+    const shown = pane(budget);
+    viewed.restoreForHover();
+    expect(viewed.mode).toBe('webgl');
+    // A third pane shown (a tab selected, a split): it takes the viewed pane's context, not the shown one's.
+    const third = pane(budget);
+    expect(third.mode).toBe('webgl');
+    expect(shown.mode).toBe('webgl');
+    expect(viewed.mode).toBe('waiting');
+  });
+});
+
+describe('View tab on hover\'s WebGL dwell', () => {
+  let tabs: TabManager;
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    installFakeTree();
+    const page = setUpPage();
+    tabs = new TabManager(page.root, page.bar);
+    await tabs.createTab(null, 'a');
+    await tabs.createTab(null, 'b');
+    tabs.switchTab(tabs.tabIds()[0]!);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('shows a tab at once without WebGL, and asks for free contexts once the mouse has stayed', () => {
+    const hovered = made[1]!.renderer;
+    vi.mocked(hovered.restore).mockClear();
+    tabs.viewTab(tabs.tabIds()[1]!);
+    expect(hovered.restore).not.toHaveBeenCalled();
+    expect(hovered.restoreForHover).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(VIEW_WEBGL_DWELL_MS - 1);
+    expect(hovered.restoreForHover).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(hovered.restoreForHover).toHaveBeenCalledTimes(1);
+    expect(hovered.restore).not.toHaveBeenCalled();
+  });
+
+  it('asks for none when the mouse leaves within the dwell', () => {
+    const hovered = made[1]!.renderer;
+    tabs.viewTab(tabs.tabIds()[1]!);
+    vi.advanceTimersByTime(VIEW_WEBGL_DWELL_MS / 2);
+    tabs.viewTab(null);
+    vi.advanceTimersByTime(VIEW_WEBGL_DWELL_MS * 2);
+    expect(hovered.restoreForHover).not.toHaveBeenCalled();
+  });
+
+  it('gives the selected tab back its view at a key', () => {
+    tabs.viewTab(tabs.tabIds()[1]!);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+    expect(tabs.viewedTab).toBe(tabs.tabIds()[1]);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    expect(tabs.viewedTab).toBeNull();
+  });
+});

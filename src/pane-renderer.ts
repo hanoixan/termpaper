@@ -169,6 +169,18 @@ export class ContextBudget {
     return true;
   }
 
+  /**
+   * A free context for `m`, never another's: false when none is free, and `m` does not wait for one (a tab
+   * viewed on hover, whose panes must never take the selected tab's).
+   */
+  acquireFree(m: BudgetMember): boolean {
+    if (this.holders.has(m)) return true;
+    if (this.holders.size >= this.cap) return false;
+    this.waiting.delete(m);
+    this.holders.add(m);
+    return true;
+  }
+
   /** `m` no longer holds or wants a context: the most recently used waiting pane gets it. */
   leave(m: BudgetMember): void {
     this.waiting.delete(m);
@@ -282,6 +294,19 @@ export class PaneRenderer<P = unknown> implements BudgetMember {
     this.recovering = false;
     if (this._failures >= MAX_FAILURES) this.tryFromDom('shown');
     else this.want('shown');
+  }
+
+  /**
+   * The pane's tab is viewed on hover (tab-manager.ts): WebGL only from a free context, never another
+   * pane's, and the pane stays no more recently used than it was, so any pane shown for real outranks it.
+   * Without one it stays released, drawn by xterm's DOM renderer.
+   */
+  restoreForHover(): void {
+    if (this._mode !== 'released' || this._failures >= MAX_FAILURES) return;
+    if (!this.budget.acquireFree(this)) return;
+    this.recovering = false;
+    this._mode = 'webgl';
+    this.attach('viewed on hover');
   }
 
   dispose(): void {
