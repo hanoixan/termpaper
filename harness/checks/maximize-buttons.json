@@ -1,7 +1,7 @@
 {
   "name": "maximize-buttons",
   "title": "Windows, the system's frame: the caption buttons work while maximized",
-  "description": "Maximized, a window whose client area started a border below its rect (its top kept on the screen) had DWM's own hit test (DwmDefWindowProc) answer nothing over its caption buttons: a press there was the page's, and minimize, restore and close did nothing. Its client now starts at its rect's top, maximized too, where DWM lays its buttons out and answers for them itself, hover, press and Snap Layouts included; a press on the monitor next to it, in the border it hangs off its own, is nobody's (src-tauri/src/frame.rs, WM_NCCALCSIZE and overhang_hit). Each press below is checked against DWM's own answer (`dwm`): null there, the window's code is not DWM's. The window is maximized as the system lays a maximized window out, but never activated (window.maximizeQuietly: its style's WS_MAXIMIZE and the work area grown by the border), and a press on each button is read as the system finds it (window.captionPresses). A click itself is the hand step's: DWM acts on real input alone (presses posted to the window are hit-tested but do nothing), and a real click would take the focus. Windows only. Run with --auto-only: no window takes the focus.",
+  "description": "Maximized, a window whose client area started a border below its rect (its top kept on the screen) had DWM's own hit test (DwmDefWindowProc) answer nothing over its caption buttons: a press there was the page's, and minimize, restore and close did nothing. Its client now starts at its rect's top, maximized too, where DWM lays its buttons out and answers for them itself, hover, press and Snap Layouts included; a press on the monitor next to it, in the border it hangs off its own, is nobody's (src-tauri/src/frame.rs, WM_NCCALCSIZE and overhang_hit). Each press below is checked against DWM's own answer (`dwm`): null there, the window's code is not DWM's. The window is maximized as the system lays a maximized window out, but never activated (window.maximizeQuietly: its style's WS_MAXIMIZE and the work area grown by the border), and a press on each button is read as the system finds it (window.captionPresses). DWM answers the buttons' hit test and draws their hover and pressed look, but gives no command: the window gives it, on a press and a release on the same button (frame.rs `press`). Swallowing those (so DefWindowProc could not paint old-style buttons) had left every button doing nothing, restored or maximized: the owner's hand step, screen-space run 20261122-201906Z. A click, as the system delivers one, is posted to the window (window.captionClick), its command recorded; maximize, restore and close are recorded only (they would activate the window, or ask). Termpaper's own frame has its own step: its HTML buttons hit by the system and the page where they are drawn, maximized, and minimize clicked there. Windows only. Run with --auto-only: no window takes the focus.",
   "steps": [
     {
       "id": "start",
@@ -44,6 +44,52 @@
       ],
       "verify": "The window is maximized over the screen's work area.",
       "shots": {"windows": "main"}
+    },
+    {
+      "id": "clicks",
+      "title": "A click on each caption button does what it says, restored and maximized",
+      "text": "A press and a release on each of DWM's caption buttons, posted to the window as the system delivers them (its hit test first: the window's own 8, 9 and 20), never activating it. Restored, minimize minimizes the window (shown again as it was, never activated), maximize gives the maximize command and close the close command; maximized, minimize minimizes it (shown again maximized), the middle button gives restore and close close. Maximize, restore and close are recorded and not carried out (`dry`: restore and maximize would activate the window, close may ask). Before this was fixed, the window swallowed every press over the buttons that DWM left to it (DWM runs only their hit test, hover and pressed look), so no command was given and the buttons did nothing (the owner's hand step, run 20261122-201906Z).",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {"method": "window.captionClick", "params": {"button": 0}, "expect": "\"clicked\":true,\"code\":8,\"issued\":\"minimize\",\"maximized\":false,\"maximizedAfter\":false,\"minimized\":true,\"minimizedAfter\":false"},
+        {"method": "window.captionClick", "params": {"button": 1, "dry": true}, "expect": "\"clicked\":true,\"code\":9,\"issued\":\"maximize\",\"maximized\":false,\"maximizedAfter\":false,\"minimized\":false,\"minimizedAfter\":false"},
+        {"method": "window.captionClick", "params": {"button": 2, "dry": true}, "expect": "\"clicked\":true,\"code\":20,\"issued\":\"close\",\"maximized\":false,\"maximizedAfter\":false,\"minimized\":false,\"minimizedAfter\":false"},
+        {"method": "window.maximizeQuietly", "params": {"on": true}, "expect": "\"maximized\":true"},
+        {"method": "window.captionClick", "params": {"button": 0}, "expect": "\"clicked\":true,\"code\":8,\"issued\":\"minimize\",\"maximized\":false,\"maximizedAfter\":true,\"minimized\":true,\"minimizedAfter\":false"},
+        {"method": "window.captionClick", "params": {"button": 1, "dry": true}, "expect": "\"clicked\":true,\"code\":9,\"issued\":\"restore\",\"maximized\":true,\"maximizedAfter\":true,\"minimized\":false,\"minimizedAfter\":false"},
+        {"method": "window.captionClick", "params": {"button": 2, "dry": true}, "expect": "\"clicked\":true,\"code\":20,\"issued\":\"close\",\"maximized\":true,\"maximizedAfter\":true,\"minimized\":false,\"minimizedAfter\":false"},
+        {"method": "window.maximizeQuietly", "params": {"on": false}, "expect": "\"maximized\":false"}
+      ],
+      "verify": "Each click gives its button's command: minimize minimizes, the middle button maximizes or restores, close closes."
+    },
+    {
+      "id": "own-frame-clicks",
+      "title": "Termpaper's own frame, maximized: its buttons take the click",
+      "text": "Window frame set to Termpaper's own and Termpaper started again; the window maximized (as the system lays a maximized window out, never activated). A press at the middle of each of its minimize, maximize and close buttons reaches the page (the system's hit test there: the web view's, client area), the button is what is topmost there in the page, inside the view; minimize clicked there minimizes the window (shown again maximized, never activated). Maximize (here restore) and close are only hit, not clicked: restore would activate the window, close may ask. Then the system's frame again, as the next step has it.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {"method": "settings.set", "params": {"key": "windowFrame", "value": "termpaper"}, "expect": "termpaper"},
+        {"method": "harness.restart"},
+        {"method": "harness.waitReady", "params": {"window": "main"}},
+        {"method": "titlebar.metrics", "expect": "\"frame\":\"termpaper"},
+        {"method": "window.move", "params": {"window": "main", "x": 200, "y": 150, "width": 900, "height": 560}},
+        {"method": "window.maximizeQuietly", "params": {"on": true}, "expect": "\"maximized\":true"},
+        {"method": "window.captionPresses", "params": {"selectors": ["#btn-minimize", "#btn-maximize", "#btn-close"]}, "expect": "^\\{\"at\":\\[\\{\"chain\":\\[\"WRY_WEBVIEW\",[^]]*\"Chrome_RenderWidgetHostHWND=1\"\\],\"class\":\"Chrome_RenderWidgetHostHWND\",\"code\":1\\},\\{\"chain\":\\[\"WRY_WEBVIEW\",[^]]*\"Chrome_RenderWidgetHostHWND=1\"\\],\"class\":\"Chrome_RenderWidgetHostHWND\",\"code\":1\\},\\{\"chain\":\\[\"WRY_WEBVIEW\",[^]]*\"Chrome_RenderWidgetHostHWND=1\"\\],\"class\":\"Chrome_RenderWidgetHostHWND\",\"code\":1\\}\\]"},
+        {"method": "ui.click", "params": {"selector": "#btn-maximize", "atPoint": true, "dry": true}, "expect": "\"clicked\":false,\"hit\":true,\"inView\":true"},
+        {"method": "ui.click", "params": {"selector": "#btn-close", "atPoint": true, "dry": true}, "expect": "\"clicked\":false,\"hit\":true,\"inView\":true"},
+        {"method": "ui.click", "params": {"selector": "#btn-minimize", "atPoint": true}, "expect": "\"clicked\":true,\"hit\":true,\"inView\":true"},
+        {"method": "harness.wait", "params": {"ms": 1000}},
+        {"method": "window.list", "params": {}, "expect": "\"label\":\"main\",\"maximized\":false,\"minimized\":true"},
+        {"method": "window.showQuietly", "params": {}, "expect": "\"label\":\"main\",\"maximized\":true,\"minimized\":false"},
+        {"method": "window.maximizeQuietly", "params": {"on": false}, "expect": "\"maximized\":false"},
+        {"method": "settings.set", "params": {"key": "windowFrame", "value": "system"}, "expect": "system"},
+        {"method": "harness.restart"},
+        {"method": "harness.waitReady", "params": {"window": "main"}},
+        {"method": "titlebar.metrics", "expect": "\"frame\":\"system"}
+      ],
+      "verify": "Each of Termpaper's own buttons is hit where it is drawn, maximized, and minimize minimizes."
     },
     {
       "id": "by-hand-buttons",

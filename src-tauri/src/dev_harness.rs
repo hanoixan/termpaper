@@ -496,6 +496,8 @@ mod live {
                 "background.render" => background_render(app, params),
                 "window.maximizeQuietly" => maximize_quietly(app, &params),
                 "window.captionPresses" => caption_presses(app, &params),
+                "window.captionClick" => caption_click(app, &params),
+                "window.showQuietly" => show_quietly(app, &params),
                 "window.captionPaint" => caption_paint(app, &params),
                 "dialog.answer" => dialog_answer(app, &params),
                 "log.read" => log_read(&params),
@@ -1232,6 +1234,68 @@ mod live {
         }
     }
 
+    /// A click on DWM's caption button `button` (0 minimize, 1 maximize or restore, 2 close) as the system
+    /// delivers one, posted, never activating the window (Windows, the system's frame; frame.rs
+    /// `caption_click`); with `dry` the command it gives is recorded, not carried out. Then, 700 ms on, the
+    /// command given (`issued`: minimize, maximize, restore, close; null for none) and whether the window
+    /// is minimized; a minimized one is shown again as it was, never activated (`maximizedAfter`).
+    fn caption_click(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            let index = params["button"].as_i64().unwrap_or(0).clamp(0, 2) as i32;
+            let dry = params["dry"].as_bool().unwrap_or(false);
+            let (tx, rx) = mpsc::channel();
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || {
+                    let _ = tx.send(crate::frame::caption_click(&w, index, dry));
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            let mut click = rx
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the main thread did not answer"))?;
+            std::thread::sleep(Duration::from_millis(700));
+            let minimized = window.is_minimized().unwrap_or(false);
+            click["issued"] = json!(crate::frame::caption_issued());
+            click["minimized"] = json!(minimized);
+            click["maximized"] = json!(window.is_maximized().unwrap_or(false));
+            if minimized {
+                let w = window.clone();
+                let _ = window.run_on_main_thread(move || crate::frame::show_quietly(&w));
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            click["maximizedAfter"] = json!(window.is_maximized().unwrap_or(false));
+            click["minimizedAfter"] = json!(window.is_minimized().unwrap_or(false));
+            Ok(click)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
+    /// A minimized window shown again as it was, never activated (Windows; frame.rs `show_quietly`); then
+    /// every window, as window.list has them.
+    fn show_quietly(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || crate::frame::show_quietly(&w))
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            std::thread::sleep(Duration::from_millis(700));
+            Ok(windows(app))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Err(RpcError::failed("only on Windows"))
+        }
+    }
+
     /// What a press on each of DWM's caption buttons reaches (Windows, the system's frame): the window
     /// and its hit test as the system finds them (frame.rs `caption_presses`).
     fn caption_presses(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
@@ -1246,7 +1310,7 @@ mod live {
                 .inner_size()
                 .map(|s| s.width as f64 / window.scale_factor().unwrap_or(1.0))
                 .unwrap_or(0.0);
-            let points: Vec<[f64; 2]> = params["points"]
+            let mut points: Vec<[f64; 2]> = params["points"]
                 .as_array()
                 .map(|a| {
                     a.iter()
@@ -1257,6 +1321,24 @@ mod live {
                         .collect()
                 })
                 .unwrap_or_default();
+            // And the middle of the first element each of `selectors` matches (Termpaper's own buttons).
+            for selector in params["selectors"].as_array().into_iter().flatten() {
+                let found = ask_page(
+                    app,
+                    "ui.query",
+                    json!({ "window": window.label(), "selector": selector, "rects": true }),
+                )?;
+                let r = &found[0]["rect"];
+                let (Some(l), Some(t), Some(w), Some(h)) = (
+                    r["left"].as_f64(),
+                    r["top"].as_f64(),
+                    r["width"].as_f64(),
+                    r["height"].as_f64(),
+                ) else {
+                    return Err(RpcError::failed(format!("nothing matches {selector}")));
+                };
+                points.push([l + w / 2.0, t + h / 2.0]);
+            }
             window
                 .run_on_main_thread(move || {
                     let mut presses = crate::frame::caption_presses(&w);
