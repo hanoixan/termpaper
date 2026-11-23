@@ -107,3 +107,26 @@ describe('View tab on hover\'s WebGL dwell', () => {
     expect(tabs.viewedTab).toBeNull();
   });
 });
+
+describe('View tab on hover while the strip scrolls', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('gives the viewed tab no WebGL while the strip keeps scrolling', async () => {
+    installFakeTree();
+    const page = setUpPage();
+    const tabs = new TabManager(page.root, page.bar);
+    await tabs.createTab(null, 'a');
+    await tabs.createTab(null, 'b');
+    tabs.switchTab(tabs.tabIds()[0]!);
+    tabs.viewTab(tabs.tabIds()[1]!);
+    const hovered = made[1]!.renderer;
+    for (let i = 0; i < 10; i++) {
+      vi.advanceTimersByTime(VIEW_WEBGL_DWELL_MS / 2);
+      page.bar.dispatchEvent(new Event('scroll'));
+    }
+    expect(hovered.restoreForHover).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(VIEW_WEBGL_DWELL_MS);
+    expect(hovered.restoreForHover).toHaveBeenCalledTimes(1);
+  });
+});

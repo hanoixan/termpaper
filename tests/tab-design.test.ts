@@ -185,7 +185,7 @@ describe('View tab on hover while the strip scrolls', () => {
     let now = 0;
     const view = vi.fn();
     let under = 't1';
-    new TabHover(strip, { enabled: () => true, tabAt: () => under, view }, () => now);
+    new TabHover(strip, { enabled: () => true, tabAt: () => under, view, scrolled: () => {} }, () => now);
     tab.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 5, clientY: 5 }));
     expect(view).toHaveBeenLastCalledWith('t2');
     view.mockClear();
@@ -210,7 +210,7 @@ describe('View tab on hover while the strip scrolls', () => {
   it('shows nothing after a scroll once the mouse has left the strip', () => {
     const strip = document.createElement('div');
     const view = vi.fn();
-    new TabHover(strip, { enabled: () => true, tabAt: () => 't1', view }, () => 0);
+    new TabHover(strip, { enabled: () => true, tabAt: () => 't1', view, scrolled: () => {} }, () => 0);
     strip.dispatchEvent(new MouseEvent('mousemove', { clientX: 5, clientY: 5 }));
     strip.dispatchEvent(new Event('scroll'));
     strip.dispatchEvent(new MouseEvent('mouseleave'));

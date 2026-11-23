@@ -17,6 +17,8 @@ interface TabHoverHost {
   tabAt(x: number, y: number): string | null;
   /** Show tab `tabId`'s view in place of the selected tab's (null: the selected tab's again). */
   view(tabId: string | null): void;
+  /** The strip scrolled: the user is passing tabs, not looking at one. */
+  scrolled(): void;
 }
 
 /** The tab an event's target is in, by its `data-tab-id`. */
@@ -47,6 +49,7 @@ export class TabHover {
     }, { signal });
     strip.addEventListener('scroll', () => {
       this.scrolledAt = this.now();
+      this.host.scrolled();
       this.clearSettle();
       this.settle = setTimeout(() => {
         this.settle = null;

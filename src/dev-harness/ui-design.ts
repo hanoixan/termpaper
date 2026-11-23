@@ -22,10 +22,10 @@ const near = (a: number, b: number, within = 0.6) => Math.abs(a - b) <= within;
 const FAINT_OPACITY = 0.35;
 
 /**
- * How much later than SCROLL_SETTLE_MS the view may change after the last scroll: the timer's lateness and
- * the view's change itself (its panes' renderers restored), as a loaded machine has them (WSL's: 82 ms).
+ * How much later than an 80 ms timer of the page's own, run alongside, the view may change after the last
+ * scroll, the view's change itself (timed on the move onto a tab) aside: the poll, and a frame.
  */
-const SETTLE_SLACK_MS = 150;
+const SETTLE_SLACK_MS = 60;
 
 /** 2 pt, in CSS px. */
 const TWO_PT = 8 / 3;
@@ -130,6 +130,8 @@ export async function tabHover(params: Record<string, unknown>) {
   strip.scrollLeft = 0;
   await frame();
   const box = target.getBoundingClientRect();
+  // The view's change itself, timed (its panes laid out and drawn): the scroll's settle is held to it too.
+  const switchStart = performance.now();
   moveAt(box.left + box.width / 2, box.top + box.height / 2);
   // At once: nothing waited for.
   const now = viewState(strip);
@@ -137,6 +139,9 @@ export async function tabHover(params: Record<string, unknown>) {
   const activeBox = [...document.querySelectorAll<HTMLElement>('.tab-content:not(.tab-content-viewed)')].find((c) => c.style.display !== 'none')?.getBoundingClientRect();
   const covers = !!viewedBox && !!activeBox && near(viewedBox.left, activeBox.left) && near(viewedBox.top, activeBox.top)
     && near(viewedBox.width, activeBox.width) && near(viewedBox.height, activeBox.height);
+  // Through the frame that draws it.
+  await frame();
+  const switchMs = performance.now() - switchStart;
   strip.dispatchEvent(new MouseEvent('mouseleave'));
   const after = viewState(strip);
   const result: Record<string, unknown> = {
@@ -154,24 +159,42 @@ export async function tabHover(params: Record<string, unknown>) {
     let lastScroll = 0;
     const onScroll = () => { lastScroll = performance.now(); };
     strip.addEventListener('scroll', onScroll);
-    const seen = new Set<number>();
+    // A change of view counts as during the scroll only when it came sooner than SCROLL_SETTLE_MS after a
+    // scroll: on a loaded machine a 16 ms step can come later than that, and the view then rightly changes.
+    let early = 0;
+    let was = start;
+    const gaps: number[] = [];
+    let previous = performance.now();
     try {
       const steps = typeof params.steps === 'number' ? params.steps : 10;
       for (let i = 0; i < steps; i++) {
         strip.scrollLeft += 40;
         await pause(16);
-        seen.add(viewState(strip).viewed);
+        const now = viewState(strip).viewed;
+        if (now !== was && performance.now() - lastScroll < SCROLL_SETTLE_MS - 2) early++;
+        was = now;
+        gaps.push(Math.round(performance.now() - previous));
+        previous = performance.now();
       }
+      // The page's own timer lateness now, for the same wait: the view's change is held to it.
+      const control = performance.now();
+      let late = SCROLL_SETTLE_MS;
+      setTimeout(() => { late = performance.now() - control; }, SCROLL_SETTLE_MS);
       const under = document.elementFromPoint(at.x, at.y)?.closest<HTMLElement>('.titlebar-tab');
       const expected = under ? tabs.indexOf(under) : -1;
       const want = expected === viewState(strip).active ? -1 : expected;
       const t0 = performance.now();
       while (viewState(strip).viewed !== want && performance.now() - t0 < 1000) await pause(2);
       const settle = performance.now() - lastScroll;
-      result.duringScroll = [...seen].filter((v) => v !== start).length;
+      await pause(Math.max(0, SCROLL_SETTLE_MS + 20 - (performance.now() - control)));
+      result.duringScroll = early;
+      result.stepGaps = gaps;
       result.settleMs = Math.round(settle);
+      result.timerMs = Math.round(late);
+      result.switchMs = Math.round(switchMs);
       result.settledOn = viewState(strip).viewed === want;
-      result.settleOk = result.duringScroll === 0 && result.settledOn === true && settle >= SCROLL_SETTLE_MS - 2 && settle <= SCROLL_SETTLE_MS + SETTLE_SLACK_MS;
+      result.settleOk = early === 0 && result.settledOn === true && settle >= SCROLL_SETTLE_MS - 2
+        && settle - switchMs <= Math.max(late, SCROLL_SETTLE_MS) + SETTLE_SLACK_MS;
     } finally {
       strip.removeEventListener('scroll', onScroll);
       strip.dispatchEvent(new MouseEvent('mouseleave'));

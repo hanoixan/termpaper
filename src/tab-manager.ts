@@ -243,6 +243,7 @@ export class TabManager {
         return el && tabBar.contains(el) ? el.dataset.tabId ?? null : null;
       },
       view: (tabId) => this.viewTab(tabId),
+      scrolled: () => this.armViewDwell(),
     });
     // A key goes to the selected tab's pane: its view comes back for it, so what is typed is seen. Not a
     // modifier alone: Shift is held to scroll the strip.
@@ -940,14 +941,26 @@ export class TabManager {
       // Drawn at once by xterm's DOM renderer (its panes' WebGL released while hidden); WebGL only once the
       // mouse has stayed VIEW_WEBGL_DWELL_MS, and only from contexts free: a glance along the strip makes no
       // context, and the selected tab's panes never lose theirs to a tab only viewed. Mini splits stay on DOM.
-      this.viewDwell = setTimeout(() => {
-        this.viewDwell = null;
-        if (this.viewedTabId !== tab.id) return;
-        for (const leaf of tab.viewTree.getAllLeaves()) leaf.renderer.restoreForHover();
-      }, VIEW_WEBGL_DWELL_MS);
+      this.armViewDwell();
     }
     // Pages of the tab no longer shown left the screen, those of the one shown reached it (RFC 3.8).
     for (const t of [was, tab]) for (const leaf of t?.viewTree.getAllLeaves() ?? []) leaf.protocol.pages.refresh();
+  }
+
+  /**
+   * The viewed tab's panes take WebGL contexts once VIEW_WEBGL_DWELL_MS pass from now (`viewTab`): armed
+   * again at each scroll of the strip, as the mouse is passing tabs then, not resting on one.
+   */
+  private armViewDwell(): void {
+    if (this.viewDwell !== null) clearTimeout(this.viewDwell);
+    this.viewDwell = null;
+    const tab = this.viewedTabId !== null ? this.tabs.get(this.viewedTabId) : undefined;
+    if (!tab) return;
+    this.viewDwell = setTimeout(() => {
+      this.viewDwell = null;
+      if (this.viewedTabId !== tab.id) return;
+      for (const leaf of tab.viewTree.getAllLeaves()) leaf.renderer.restoreForHover();
+    }, VIEW_WEBGL_DWELL_MS);
   }
 
   /** The tab whose view shows over the selected tab's (`viewTab`), or null. */
