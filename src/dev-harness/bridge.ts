@@ -19,7 +19,8 @@
  * kind of colour as drawn against the colour overrides (pane.colours, pane.colourState: colour-probe.ts), the
  * window's background webpage and what its page said (background.state), and points where it must be drawn
  * (background.points), where the background sits on the desktop in screen space (background.screen), and a
- * link in a pane's text pressed as the user would (pane.link: pane-link.ts).
+ * link in a pane's text pressed as the user would (pane.link: pane-link.ts), and the UI design's facts
+ * (ui-design.ts: ui.design, tab.hover, settings.search, pane.cursor).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -49,6 +50,7 @@ import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 import { slidIn } from '../pane-config';
+import { designMetrics, paneCursor, settingsSearch, tabHover } from './ui-design';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -1128,6 +1130,15 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return miniSplitDrag(leafOf(tabs, params), out);
     case 'titlebar.metrics':
       return titlebarMetrics();
+    case 'ui.design':
+      // The UI design's measurable facts (ui-design.ts): buttons, tabs, pane bar, Settings' pane bar rows.
+      return designMetrics();
+    case 'tab.hover':
+      return tabHover(params);
+    case 'settings.search':
+      return settingsSearch(params);
+    case 'pane.cursor':
+      return paneCursor(leafOf(tabs, params).terminal, params);
     case 'ui.textOffset':
       return textOffsetOf(root, params);
     case 'pane.headerText':

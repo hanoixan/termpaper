@@ -67,7 +67,10 @@ function frameHintText(chosen: Settings['windowFrame'], runningSystem: boolean):
 /** The line under Screen space where it can be had. */
 const SCREEN_SPACE_HINT = 'The background spans every monitor as one picture; each window shows its own part of it.';
 
-/** The least Pane bar height Settings offers. */
+/**
+ * The least Pane bar height Settings offers.
+ * @internal Exported for its tests.
+ */
 export const PANE_BAR_MIN_PX = 10;
 
 const percent = (v: number) => `${v}%`;

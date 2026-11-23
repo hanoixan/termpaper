@@ -1,0 +1,491 @@
+{
+  "name": "ui-design",
+  "title": "The UI design changes: buttons, tabs, panes, Settings' search, cursors",
+  "description": "NEXT.md's UI Design Changes, measured where they can be (gaps, fonts, the corner radius, colours, the view on hover with its timings, the search's finds and dividers, the cursors' styles and blink) through the page's own events, with no window focused (run with -AutoOnly), and looked at by hand for the rest.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "A window at its shell's prompt, 900 by 600",
+      "text": "The default shell starts from the launch window; the window is made 900 by 600 px, so a dozen tabs overflow its strip.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "main",
+            "x": 160,
+            "y": 120,
+            "width": 900,
+            "height": 600
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "A prompt in the window's one pane.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "buttons",
+      "title": "The window sets and settings buttons one window button's width from the window buttons",
+      "text": "The harness reads the title bar: the gap from the gear to the window buttons is one of them (28 px from Termpaper's, 46 px from DWM's; at most 4 px on macOS and Linux in the system's frame), and the window sets button sits right beside the gear.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "titlebar.metrics",
+          "expect": "\"buttonsOk\":true.*\"gearGapOk\":true"
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"buttonsTogether\":true"
+        }
+      ],
+      "verify": "The window sets button and the gear together, one button's width left of the window buttons.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "tabs",
+      "title": "Twelve tabs: their gap, corner, fonts and lines, the fades, the selected tab and its pane bar",
+      "text": "Eleven more tabs, so the strip overflows and each tab shrinks to its least width. The harness reads every tab: 2 px from the title bar's top (the first 2 px from the strip's left), flush with its bottom; its upper right corner rounded 6 px, the others square; its title 2 pt larger than the tab's 12 px, over a line 2 pt smaller of its activity glyph, a space and its shell; a title or shell too long for its line faded (a mask from 80 % to 50 % opacity), and only those; the selected tab's title hidden, the others' shown; the focused pane's bar in the selected tab's colour. And Settings' Pane bar height from 10 px, with Show Time Last Modified just after it, off.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 4000
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"activeTitleHidden\":true.*\"buttonsTogether\":true.*\"fadeOk\":true,\"fades\":[1-9][0-9]*,.*\"fontsOk\":true,\"glyphFirst\":true.*\"paneBarMin\":\"10\",\"paneBarOk\":true.*\"radiusOk\":true.*\"tabGapOk\":true.*\"timeAfterHeight\":true,\"timeBoxOff\":true,\"titleAbove\":true"
+        },
+        {
+          "method": "harness.shot"
+        }
+      ],
+      "verify": "The capture shows twelve tabs, the last selected, its title hidden; the long lines faded at their ends.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "hover",
+      "title": "View tab on hover: at once, back off the strip, and after a scroll once still for 80 ms",
+      "text": "A mouse move onto the first tab (the page's own event) shows its view at once, laid over the selected tab's at its size, the selected tab still selected; off the strip, the selected tab's view again. Then, the mouse still over the strip, the strip is scrolled in ten steps 16 ms apart, as Shift+wheel scrolls it: the view does not change while it scrolls, and changes to the tab now under the mouse once the strip has been still for 80 ms (within 60 ms more).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "tab.hover",
+          "params": {
+            "tab": 0
+          },
+          "expect": "\"back\":true,\"covers\":true,\"duringScroll\":0,\"immediate\":true,\"scrolls\":true,\"settleMs\":\\d+,\"settleOk\":true"
+        }
+      ],
+      "verify": "The view on hover came at once and went back; after the scroll it changed only once the strip was still for 80 ms."
+    },
+    {
+      "id": "close-tabs",
+      "title": "Back to one tab",
+      "text": "The eleven tabs opened close.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close",
+          "expect": "\"tabs\":1"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ]
+    },
+    {
+      "id": "pane-settings",
+      "title": "The gear's Pane Settings slide in on the pane",
+      "text": "The pane's gear pressed: Pane Settings slide in along the pane's right side, from under its bar to its bottom, 280 px wide (the pane's width where narrower), and no menu shows.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.gear",
+          "expect": "\"menu\":false,\"pane\":\\{[^{}]*\\},\"slidIn\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config",
+            "gone": true
+          }
+        }
+      ],
+      "verify": "The capture shows Pane Settings along the pane's right side, under its bar, with the Settings panel's header.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "search",
+      "title": "Settings' search: words, synonyms and stems, and the dividers",
+      "text": "Phrases typed into Settings' search (the page's own input event): colour finds the colors, in two sections with one divider between; panel finds Pane bar height, picture Background image, foreground Default text color, bar Mini split rows, caret the Focused Cursor, blinking (a stem) the same; xyzzy finds nothing and says so. Every divider shown lies between two shown settings.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "colour"
+          },
+          "expect": "\"dividers\":1,\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Window chrome color\".*\"Background color\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "panel"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Pane bar height\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "picture"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Background image\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "foreground"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Default text color\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "bar"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Mini split rows\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "caret"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Focused Cursor\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "blinking"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Focused Cursor\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "xyzzy",
+            "clear": true
+          },
+          "expect": "\"dividers\":0,\"dividersOk\":true,\"empty\":true,\"found\":\\[\\]"
+        }
+      ]
+    },
+    {
+      "id": "cursors",
+      "title": "The cursors: each style as the renderer draws it, and the blink's timing",
+      "text": "The pane's cursor read from its WebGL renderer, as drawn without the focus (no window has it) and with it (its renderer told it has). By default: a bar blinking 500 ms on and 500 ms off (the timer read every 4 ms for 2.3 s), and a still bar without the focus. Then Block and Block outline (four rectangles, not blinking), Vertical Line and Invisible (none drawn), and Faint Vertical Line (one rectangle, the cursor's colour at 35 %). Then the defaults again.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"bar\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":1,\"style\":\"bar\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "block"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "outline"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 1300
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":0,\"style\":\"block\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":false,\"inactive\":\"outline\",\"interval\":500,\"style\":\"block\"\\},\"unfocused\":\\{\"rects\":4,\"style\":\"outline\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "bar"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "none"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 1300
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":false,\"inactive\":\"none\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":0,\"style\":\"none\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "faintBar"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "expect": "\"faintAlpha\":0.35,\"faintOk\":true,.*\"unfocused\":\\{\"rects\":1,\"style\":\"faintBar\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "blinkingBar"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "bar"
+          }
+        }
+      ],
+      "verify": "Each style as described; the blink 500 ms each way."
+    },
+    {
+      "id": "tabs-look",
+      "title": "The tabs' look",
+      "kind": "manual",
+      "text": "Open three tabs; in one, set a long title (PowerShell: $host.ui.RawUI.WindowTitle = 'a very long title for the fade check'; bash or zsh: printf '\\e]0;a very long title for the fade check\\a'). Look at the strip: each tab's upper right corner rounded, the others square, a 2 px line of the title bar above the tabs; the title on top, larger, and below it, smaller, the activity glyph, a space and the shell; the selected tab shows no title, and its colour runs on into its pane bar below; the long title fades out at its end (no ellipsis), to half its strength.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "hover-feel",
+      "title": "View tab on hover with the real mouse",
+      "kind": "manual",
+      "text": "With several tabs, move the mouse over each: its panes show at once, and the selected tab stays selected (its pane keeps the keyboard). Move off the strip: the selected tab's panes again. Open tabs until the strip overflows, hold the mouse still over it and turn the wheel with Shift: the view does not flash through the tabs passing under the mouse, and shows the one under it once you stop. Turn View tab on hover off in Settings (under Show tab activity): hovering changes nothing.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      }
+    },
+    {
+      "id": "pane-settings-look",
+      "title": "Pane Settings' slide-in",
+      "kind": "manual",
+      "text": "Press a pane's gear: Pane Settings slide in from the pane's right, under its bar, as Settings slides in from the window's right, with the same header (its title, and a × that closes them). In a narrow pane they take the pane's width. Press the gear again, or Escape, or click outside: they close.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "search-feel",
+      "title": "Settings' search by hand",
+      "kind": "manual",
+      "text": "Open Settings and type in the search right of its title: colour, panel, picture, transparency, caret. Each shows only what it finds, a line between what lies in different sections, Color override opened where it finds something in it. Escape clears the field (the panel stays); Escape again closes it. The field shows no engine clear button, suggestions or spelling marks, and a right click in it shows Termpaper's own Cut, Copy, Paste, Select All.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      }
+    },
+    {
+      "id": "cursor-look",
+      "title": "The cursors by hand",
+      "kind": "manual",
+      "text": "Split the pane in two. In Settings, between Mini split rows and Hide scroll bar, try each Focused Cursor (Block, Vertical Line, Blinking Vertical Line: half a second on, half off) and each Unfocused Cursor (Invisible, Block outline, Faint Vertical Line, Vertical Line), looking at the pane with the keyboard and the other one. Click into the other pane: the styles go with the focus.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      }
+    }
+  ]
+}

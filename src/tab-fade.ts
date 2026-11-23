@@ -5,9 +5,15 @@
  * width does (the strip shrinks its tabs as more open).
  */
 
-/** The part of the line the fade covers, from its end. */
+/**
+ * The part of the line the fade covers, from its end.
+ * @internal Exported for its tests.
+ */
 export const FADE_PART = 0.2;
-/** The opacity the text fades to at the line's end. */
+/**
+ * The opacity the text fades to at the line's end.
+ * @internal Exported for its tests.
+ */
 export const FADE_TO = 0.5;
 
 /** The class that fades a line (titlebar.css). */
@@ -18,7 +24,10 @@ export function overflows(el: HTMLElement): boolean {
   return el.scrollWidth - el.clientWidth > 0.5;
 }
 
-/** Fade `el` where its text does not fit; true if it fades. */
+/**
+ * Fade `el` where its text does not fit; true if it fades.
+ * @internal Exported for its tests.
+ */
 export function fadeIfOverflowing(el: HTMLElement): boolean {
   const on = overflows(el);
   el.classList.toggle(FADE_CLASS, on);

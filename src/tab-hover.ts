@@ -10,7 +10,7 @@
 export const SCROLL_SETTLE_MS = 80;
 
 /** What the hover asks of the window's tabs. */
-export interface TabHoverHost {
+interface TabHoverHost {
   /** Settings' View tab on hover. */
   enabled(): boolean;
   /** The tab at a point of the window, or null. */

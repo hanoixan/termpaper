@@ -75,9 +75,15 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   spacing: ['padding'],
   // The cursor.
   caret: ['cursor'],
-  flash: ['blink'],
-  blinking: ['blink'],
+  // The cursor's styles, which are its lists' choices, not labels.
+  blink: ['cursor'],
+  flash: ['blink', 'cursor'],
   outline: ['outline', 'cursor'],
+  block: ['cursor'],
+  line: ['cursor'],
+  vertical: ['cursor'],
+  invisible: ['cursor'],
+  faint: ['cursor'],
   // Shells and starting.
   terminal: ['shell'],
   console: ['shell'],
@@ -151,7 +157,7 @@ function words(text: string): string[] {
 }
 
 /** A phrase as searched: its words, each with what it stands for (itself, its stem, its synonyms). */
-export type SearchTerms = string[][];
+type SearchTerms = string[][];
 
 /** The phrase's words to search with (none for an empty phrase). */
 export function searchTerms(phrase: string): SearchTerms {

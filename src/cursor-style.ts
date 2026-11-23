@@ -24,7 +24,10 @@ export const UNFOCUSED_CURSORS: readonly { value: UnfocusedCursor; label: string
   { value: 'bar', label: 'Vertical Line' },
 ];
 
-/** The blinking bar's time shown, and time hidden. */
+/**
+ * The blinking bar's time shown, and time hidden.
+ * @internal Exported for its tests.
+ */
 export const BLINK_MS = 500;
 
 /** `value` where it is one of `styles`, else `fallback` (a hand-edited settings.json). */
@@ -32,7 +35,10 @@ export function cursorChoice<T extends string>(value: unknown, styles: readonly 
   return styles.some((s) => s.value === value) ? (value as T) : fallback;
 }
 
-/** The terminal options that draw the cursor as the settings have it. */
+/**
+ * The terminal options that draw the cursor as the settings have it.
+ * @internal Exported for its tests.
+ */
 export function cursorOptions(focused: FocusedCursor, unfocused: UnfocusedCursor): Pick<ITerminalOptions, 'cursorStyle' | 'cursorBlink' | 'cursorBlinkInterval' | 'cursorInactiveStyle'> {
   return {
     cursorStyle: focused === 'block' ? 'block' : 'bar',

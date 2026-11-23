@@ -33,6 +33,7 @@ describe('the search\'s words', () => {
     expect(finds('picture', 'Background image')).toBe(true);
     expect(finds('foreground', 'Default text color')).toBe(true);
     expect(finds('blinking caret', 'Focused Cursor')).toBe(true);
+    expect(finds('blinking', 'Focused Cursor')).toBe(true);
     expect(finds('transparency', 'Window opacity')).toBe(true);
     expect(finds('xyzzy', 'Window opacity')).toBe(false);
   });

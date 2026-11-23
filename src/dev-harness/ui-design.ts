@@ -1,0 +1,264 @@
+/**
+ * The dev harness's reads of the UI design (harness/checks/ui-design.json), through the page's own events,
+ * with no window focused:
+ * - `ui.design`: the title bar's buttons, the tabs' shape, gap, corner, fonts and lines, their fades, the
+ *   selected tab's hidden title and its pane bar's colour, and Settings' pane bar rows.
+ * - `tab.hover`: View tab on hover: a move onto a tab, off the strip, and the strip scrolled under a still
+ *   mouse, with the timings.
+ * - `settings.search`: what Settings' search shows for a phrase, and its dividers.
+ * - `pane.cursor`: a pane's cursor as its renderer draws it, focused and not, and its blink's timing.
+ */
+import type { Terminal } from '@xterm/xterm';
+import { overflows } from '../tab-fade';
+import { SCROLL_SETTLE_MS } from '../tab-hover';
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const frame = () => new Promise((done) => requestAnimationFrame(() => done(undefined)));
+const shown = (el: Element | null) => !!el && el.getClientRects().length > 0;
+const near = (a: number, b: number, within = 0.6) => Math.abs(a - b) <= within;
+
+/** The faint bar's opacity (vendor/xterm's FAINT_CURSOR_OPACITY, patch 27). */
+const FAINT_OPACITY = 0.35;
+
+/** 2 pt, in CSS px. */
+const TWO_PT = 8 / 3;
+
+/** A line of a tab (its title or its shell): whether it fades exactly where it does not fit, and as the CSS says. */
+function fadeRight(line: HTMLElement): boolean {
+  if (!shown(line)) return true;
+  const fades = line.classList.contains('tab-fade');
+  const mask = getComputedStyle(line).getPropertyValue('mask-image') || getComputedStyle(line).getPropertyValue('-webkit-mask-image');
+  return fades === overflows(line) && (!fades || /linear-gradient/.test(mask));
+}
+
+export function designMetrics() {
+  const bar = document.getElementById('titlebar')!.getBoundingClientRect();
+  const strip = document.getElementById('titlebar-tabs')!;
+  const stripBox = strip.getBoundingClientRect();
+  const stripStyle = getComputedStyle(strip);
+  const tabs = [...strip.querySelectorAll<HTMLElement>('.titlebar-tab')];
+  const first = tabs[0]!;
+  const firstBox = first.getBoundingClientRect();
+  const cs = getComputedStyle(first);
+  const base = parseFloat(cs.fontSize);
+  const active = strip.querySelector<HTMLElement>('.titlebar-tab.active');
+  const others = tabs.filter((t) => t !== active);
+  const lines = tabs.map((tab) => {
+    const title = tab.querySelector<HTMLElement>('.tab-title')!;
+    const row = tab.querySelector<HTMLElement>('.tab-shell-row')!;
+    const lead = row.firstElementChild as HTMLElement;
+    const shell = row.querySelector<HTMLElement>('.tab-shell')!;
+    const activity = lead.querySelector<HTMLElement>('.tab-activity');
+    return {
+      title: parseFloat(getComputedStyle(title).fontSize),
+      shell: parseFloat(getComputedStyle(row).fontSize),
+      titleShown: shown(title),
+      // Their lines, their padding aside (each has room for its ink above and below, taken back by its margin).
+      above: !shown(title) || title.getBoundingClientRect().bottom - parseFloat(getComputedStyle(title).paddingBottom)
+        <= row.getBoundingClientRect().top + parseFloat(getComputedStyle(row).paddingTop) + 1,
+      leadFirst: lead.classList.contains('tab-status-lead') && !!activity && (lead.textContent ?? '').endsWith(' ')
+        && (!shown(lead) || activity.getBoundingClientRect().left < shell.getBoundingClientRect().left),
+      fades: [title, shell].filter((l) => l.classList.contains('tab-fade')).length,
+      fadeRight: fadeRight(title) && fadeRight(shell),
+    };
+  });
+  const header = document.querySelector<HTMLElement>('.tab-content:not([style*="display: none"]) .split-view-leaf-focused > .pane-header');
+  const gap = document.getElementById('titlebar-settings-gap')!.getBoundingClientRect();
+  const sets = document.getElementById('titlebar-window-sets')!.getBoundingClientRect();
+  const gear = document.getElementById('titlebar-settings')!.getBoundingClientRect();
+  const buttonWidth = parseFloat(getComputedStyle(document.getElementById('titlebar')!).getPropertyValue('--tp-window-button-width'));
+  const slider = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneHeaderHeight"]');
+  const labels = [...document.querySelectorAll<HTMLElement>('.settings-panel [data-search-label]')].map((e) => e.dataset.searchLabel);
+  const time = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneShowsTimeModified"]');
+  const corners = [cs.borderTopLeftRadius, cs.borderBottomLeftRadius, cs.borderBottomRightRadius];
+  return {
+    tabs: tabs.length,
+    tabTop: r1(firstBox.top - bar.top),
+    tabLeft: r1(firstBox.left - stripBox.left - parseFloat(stripStyle.borderLeftWidth || '0')),
+    tabBottom: r1(bar.bottom - firstBox.bottom),
+    tabGapOk: tabs.every((t) => near(t.getBoundingClientRect().top - bar.top, 2)) && near(firstBox.left - stripBox.left, 2) && near(bar.bottom - firstBox.bottom, 0),
+    radius: cs.borderTopRightRadius,
+    radiusOk: cs.borderTopRightRadius === '6px' && corners.every((c) => c === '0px'),
+    fontBase: base,
+    fonts: { title: r1(lines[0]!.title), shell: r1(lines[0]!.shell) },
+    fontsOk: lines.every((l) => near(l.title - base, TWO_PT, 0.1) && near(base - l.shell, TWO_PT, 0.1)),
+    titleAbove: lines.every((l) => l.above),
+    activeTitleHidden: !!active && !shown(active.querySelector('.tab-title')) && others.every((t) => shown(t.querySelector('.tab-title'))),
+    glyphFirst: lines.every((l) => l.leadFirst),
+    fades: lines.reduce((n, l) => n + l.fades, 0),
+    fadeOk: lines.every((l) => l.fadeRight),
+    paneBar: header ? getComputedStyle(header).backgroundColor : null,
+    activeTab: active ? getComputedStyle(active).backgroundColor : null,
+    paneBarOk: !!header && !!active && getComputedStyle(header).backgroundColor === getComputedStyle(active).backgroundColor,
+    buttonWidth,
+    buttonGap: r1(gap.width),
+    buttonsTogether: near(gear.left - sets.right, 2, 0.6),
+    paneBarMin: slider?.min ?? null,
+    timeAfterHeight: labels.indexOf('Show Time Last Modified') === labels.indexOf('Pane bar height') + 1,
+    timeBoxOff: !!time && !time.checked,
+  };
+}
+
+/** The tab viewed on hover now, by index (-1: none), and the active tab's. */
+function viewState(strip: HTMLElement) {
+  const tabs = [...strip.querySelectorAll<HTMLElement>('.titlebar-tab')];
+  return { viewed: tabs.findIndex((t) => t.classList.contains('viewed')), active: tabs.findIndex((t) => t.classList.contains('active')) };
+}
+
+/** A mouse move at `x, y`, on what is there, as the page hears one. */
+function moveAt(x: number, y: number): void {
+  (document.elementFromPoint(x, y) ?? document.body).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: 0 }));
+}
+
+export async function tabHover(params: Record<string, unknown>) {
+  const strip = document.getElementById('titlebar-tabs')!;
+  const tabs = [...strip.querySelectorAll<HTMLElement>('.titlebar-tab')];
+  const before = viewState(strip);
+  const index = typeof params.tab === 'number' ? params.tab : before.active === 0 ? 1 : 0;
+  const target = tabs[index];
+  if (!target) throw new Error(`no tab ${index}`);
+  strip.scrollLeft = 0;
+  await frame();
+  const box = target.getBoundingClientRect();
+  moveAt(box.left + box.width / 2, box.top + box.height / 2);
+  // At once: nothing waited for.
+  const now = viewState(strip);
+  const viewedBox = document.querySelector('.tab-content.tab-content-viewed')?.getBoundingClientRect();
+  const activeBox = [...document.querySelectorAll<HTMLElement>('.tab-content:not(.tab-content-viewed)')].find((c) => c.style.display !== 'none')?.getBoundingClientRect();
+  const covers = !!viewedBox && !!activeBox && near(viewedBox.left, activeBox.left) && near(viewedBox.top, activeBox.top)
+    && near(viewedBox.width, activeBox.width) && near(viewedBox.height, activeBox.height);
+  strip.dispatchEvent(new MouseEvent('mouseleave'));
+  const after = viewState(strip);
+  const result: Record<string, unknown> = {
+    immediate: now.viewed === index && now.active === before.active,
+    covers,
+    back: after.viewed === -1 && after.active === before.active,
+  };
+  // The strip scrolled under a still mouse (a Shift+wheel's steps, 16 ms apart).
+  const scrolls = strip.scrollWidth > strip.clientWidth + 1;
+  result.scrolls = scrolls;
+  if (scrolls) {
+    const at = { x: strip.getBoundingClientRect().left + Math.min(strip.clientWidth / 2, 200), y: box.top + box.height / 2 };
+    moveAt(at.x, at.y);
+    const start = viewState(strip).viewed;
+    let lastScroll = 0;
+    const onScroll = () => { lastScroll = performance.now(); };
+    strip.addEventListener('scroll', onScroll);
+    const seen = new Set<number>();
+    try {
+      const steps = typeof params.steps === 'number' ? params.steps : 10;
+      for (let i = 0; i < steps; i++) {
+        strip.scrollLeft += 40;
+        await pause(16);
+        seen.add(viewState(strip).viewed);
+      }
+      const under = document.elementFromPoint(at.x, at.y)?.closest<HTMLElement>('.titlebar-tab');
+      const expected = under ? tabs.indexOf(under) : -1;
+      const want = expected === viewState(strip).active ? -1 : expected;
+      const t0 = performance.now();
+      while (viewState(strip).viewed !== want && performance.now() - t0 < 1000) await pause(2);
+      const settle = performance.now() - lastScroll;
+      result.duringScroll = [...seen].filter((v) => v !== start).length;
+      result.settleMs = Math.round(settle);
+      result.settledOn = viewState(strip).viewed === want;
+      result.settleOk = result.duringScroll === 0 && result.settledOn === true && settle >= SCROLL_SETTLE_MS - 2 && settle <= SCROLL_SETTLE_MS + 60;
+    } finally {
+      strip.removeEventListener('scroll', onScroll);
+      strip.dispatchEvent(new MouseEvent('mouseleave'));
+      strip.scrollLeft = 0;
+    }
+  }
+  return result;
+}
+
+export function settingsSearch(params: Record<string, unknown>) {
+  const panel = document.querySelector<HTMLElement>('.settings-panel')!;
+  const input = panel.querySelector<HTMLInputElement>('.settings-search')!;
+  input.value = typeof params.phrase === 'string' ? params.phrase : '';
+  input.dispatchEvent(new Event('input'));
+  const body = panel.querySelector<HTMLElement>('.settings-body')!;
+  const items = [...body.querySelectorAll<HTMLElement>('[data-search-label], .settings-separator')].filter(shown);
+  const found = items.filter((e) => !e.classList.contains('settings-separator')).map((e) => e.dataset.searchLabel);
+  const seps = items.map((e) => e.classList.contains('settings-separator'));
+  // A divider only between two settings shown, never two together, none at either end.
+  const dividersOk = seps.every((sep, i) => !sep || (i > 0 && i < seps.length - 1 && !seps[i - 1] && !seps[i + 1]));
+  const empty = shown(panel.querySelector('.settings-search-empty'));
+  if (params.clear === true) {
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+  }
+  return { phrase: params.phrase, found, dividers: seps.filter(Boolean).length, dividersOk, empty };
+}
+
+/** What the bridge reads of xterm's renderer (internals, for this check alone). */
+interface Internals {
+  _core: { _renderService: { _renderer: { value: Record<string, unknown> & { _coreBrowserService?: object } } } };
+}
+
+/** The renderer's cursor model's style (null: none), and how many rectangles it draws. */
+function drawnCursor(renderer: Record<string, unknown>) {
+  const model = renderer._model as { cursor?: { style: string } } | undefined;
+  const rects = (renderer._rectangleRenderer as { value?: { _verticesCursor: { count: number } } } | undefined)?.value?._verticesCursor.count;
+  return { style: model?.cursor?.style ?? null, rects: rects ?? null };
+}
+
+export async function paneCursor(terminal: Terminal, params: Record<string, unknown>) {
+  const o = terminal.options;
+  const renderer = (terminal as unknown as Internals)._core._renderService._renderer.value;
+  const kind = '_cursorBlinkStateManager' in renderer ? 'webgl' : 'dom';
+  const redraw = async () => {
+    terminal.refresh(0, terminal.rows - 1);
+    await frame();
+    await frame();
+  };
+  // xterm draws no cursor until the terminal's first focus or key (its _showCursor), which no pane has had
+  // where no window has the focus: marked shown, as that first focus would.
+  const core = (terminal as unknown as { _core: { coreService: { isCursorInitialized: boolean } } })._core;
+  const initialized = core.coreService.isCursorInitialized;
+  core.coreService.isCursorInitialized = true;
+  await redraw();
+  const state = (terminal as unknown as { _core: { coreService: { isCursorInitialized: boolean; isCursorHidden: boolean }; _renderService: { _isPaused: boolean; _isHeld?: boolean } } })._core;
+  const result: Record<string, unknown> = {
+    kind,
+    cursorState: { initialized, hidden: state.coreService.isCursorHidden, paused: state._renderService._isPaused, y: terminal.buffer.active.cursorY },
+    options: { style: o.cursorStyle, blink: o.cursorBlink, interval: o.cursorBlinkInterval, inactive: o.cursorInactiveStyle },
+  };
+  if (kind !== 'webgl') return result;
+  // No window has the focus in the check: the pane drawn as without it, then as with it.
+  result.unfocused = drawnCursor(renderer);
+  const rect = (renderer._rectangleRenderer as { value?: { _cursorFloat: Float32Array; _cursorFaintFloat?: Float32Array } }).value;
+  if (rect?._cursorFaintFloat) result.faintAlpha = r1((rect._cursorFaintFloat[3]! / rect._cursorFloat[3]!) * 100) / 100;
+  result.faintOk = result.faintAlpha === FAINT_OPACITY;
+  const browser = renderer._coreBrowserService!;
+  Object.defineProperty(browser, 'isFocused', { configurable: true, get: () => true });
+  try {
+    (renderer._updateCursorBlink as () => void).call(renderer);
+    await redraw();
+    result.focused = drawnCursor(renderer);
+    if (params.blink === true) {
+      // The blink as its timer shows and hides the cursor: each change's time from the last.
+      const blink = () => (renderer._cursorBlinkStateManager as { value?: { isCursorVisible: boolean } }).value;
+      const changes: number[] = [];
+      const t0 = performance.now();
+      let was = blink()?.isCursorVisible ?? true;
+      const ms = typeof params.ms === 'number' ? params.ms : 2300;
+      while (performance.now() - t0 < ms) {
+        await pause(4);
+        const now = blink()?.isCursorVisible ?? true;
+        if (now !== was) changes.push(performance.now() - t0);
+        was = now;
+      }
+      // From one change to the next (the first, from the timer's start before the reading, is left out).
+      const gaps = changes.slice(1).map((t, i) => Math.round(t - changes[i]!));
+      const interval = o.cursorBlinkInterval ?? 600;
+      result.blinks = gaps;
+      result.blinkOk = o.cursorBlink ? gaps.length >= 3 && gaps.every((g) => Math.abs(g - interval) <= 60) : changes.length === 0;
+    }
+  } finally {
+    delete (browser as { isFocused?: boolean }).isFocused;
+    (renderer._updateCursorBlink as () => void).call(renderer);
+    await redraw();
+  }
+  return result;
+}
