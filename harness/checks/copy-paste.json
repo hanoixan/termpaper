@@ -985,7 +985,7 @@
     {
       "id": "bracketed",
       "title": "Bracketed paste wraps a paste, and a multi-line one asks nothing",
-      "text": "The probe asks for bracketed paste (DECSET 2004). Two lines pasted reach it wrapped in ESC [200~ and ESC [201~, their line break as CR, and no question shows.",
+      "text": "The probe asks for bracketed paste (DECSET 2004). Two lines pasted reach it wrapped in ESC [200~ and ESC [201~, their line break as CR (which the tty, in the client's raw mode, may hand on as LF), and no question shows.",
       "kind": "auto",
       "run": [
         {
@@ -1107,7 +1107,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "^C2 read \\\\e\\[200~b-one-{{run}}\\\\x0db-two\\\\e\\[201~$",
+            "pattern": "^C2 read \\\\e\\[200~b-one-{{run}}\\\\x0[ad]b-two\\\\e\\[201~$",
             "timeoutMs": 10000
           }
         },
@@ -1342,7 +1342,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "^C3 read w-one-{{run}}\\\\x0dw-two$",
+            "pattern": "^C3 read w-one-{{run}}\\\\x0[ad]w-two$",
             "timeoutMs": 10000
           }
         },
@@ -1400,7 +1400,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "^C3 read x-one-{{run}}\\\\x0dx-two$",
+            "pattern": "^C3 read x-one-{{run}}\\\\x0[ad]x-two$",
             "timeoutMs": 10000
           }
         },
