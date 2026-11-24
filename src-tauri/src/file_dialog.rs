@@ -1,5 +1,5 @@
-//! The system's file-open dialog: the background image's (Settings' Load) and a window set's (the
-//! launch window's Load...).
+//! The system's file-open dialog: the background image's (Settings' Load), the background webpage's
+//! (Settings' Browse...) and a window set's (the launch window's Load...).
 //!
 //! rfd's: the system's own on Windows and macOS. On Linux rfd asks the XDG desktop portal over the
 //! session bus, and, when that fails, runs `zenity`; with neither it shows nothing and says nothing
@@ -26,6 +26,13 @@ pub const IMAGES: Filter = Filter {
     title: "Background image",
     name: "Images",
     extensions: &IMAGE_EXTENSIONS,
+};
+
+/// The background webpage's (`background_page::pick_background_page`).
+pub const PAGES: Filter = Filter {
+    title: "Background webpage",
+    name: "Webpages",
+    extensions: &["html", "htm"],
 };
 
 /// A window set's file (`window_sets`).

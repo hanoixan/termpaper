@@ -8,7 +8,7 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
-import { BackgroundPage } from './background-page';
+import { BackgroundPage, type SoundFrame } from './background-page';
 import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
 import { setPrimarySelection } from './primary-selection';
 import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
@@ -231,6 +231,9 @@ async function main() {
   // Windows: a frame's own process ended: the background page is made again (crash.rs).
   getCurrentWebviewWindow().listen('termpaper://frame-gone', () => backgroundPage.remake())
     .catch(warnWith('window', 'Could not hear of frames ending:'));
+  // The system's sound, for a background page that listens, while the window wants it (system_sound.rs).
+  getCurrentWebviewWindow().listen<SoundFrame>('termpaper://sound', (e) => backgroundPage.hear(e.payload))
+    .catch(warnWith('window', 'Could not hear the system sound:'));
 
   // When settings change, update all terminal themes and toggle the transparent background
   let prevHadImage = transparentPanes();

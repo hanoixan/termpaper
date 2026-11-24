@@ -35,6 +35,11 @@ export interface Settings {
    */
   backgroundPageNetwork: boolean;
   /**
+   * A background webpage that reacts to sound is given the system's (a spectrum and a level, never its
+   * samples: src-tauri/src/system_sound.rs). Off, nothing is captured, and such a page moves by itself.
+   */
+  backgroundSound: boolean;
+  /**
    * The background (image or webpage) spans the whole desktop, every monitor, as one picture, and each
    * window shows its own part of it (screen-space.ts). Off where a window cannot know its place.
    */
@@ -132,6 +137,7 @@ const DEFAULTS: Readonly<Settings> = {
   backgroundImageOpacity: 100,
   backgroundPageUrl: '',
   backgroundPageNetwork: false,
+  backgroundSound: false,
   backgroundScreenSpace: false,
   defaultTextColor: '#ffffff',
   overrideTemperature: 0,

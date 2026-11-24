@@ -199,6 +199,9 @@
 }
 .settings-text:focus { outline: none; border-color: var(--tp-faint); }
 .settings-text::placeholder { color: var(--tp-overlay0); }
+/* The address beside its Browse... button. */
+.settings-file-row .settings-text { flex: 1; min-width: 0; width: auto; }
+.settings-page-browse { white-space: nowrap; }
 /* Under the address: what it takes, and why the page is not shown with Load again. */
 .settings-hint-flush { padding: 4px 0 0 0; }
 .settings-page-error { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }

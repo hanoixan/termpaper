@@ -201,6 +201,39 @@ describe('the background page\'s frame', () => {
     expect(frame()!.style.display).toBe('block');
     state.mockRestore();
   });
+
+  it('wants the system sound only while its page listens, Settings lets it and the window shows', async () => {
+    const asked = () => invoke.mock.calls.filter(([c]) => c === 'background_sound').map(([, a]) => (a as { on: boolean }).on);
+    const said = (f: HTMLIFrameElement, what: string) => window.dispatchEvent(new MessageEvent('message', { data: { termpaperBackground: what }, source: f.contentWindow }));
+    bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' }));
+    await flush();
+    const f = frame()!;
+    const posted = vi.spyOn(f.contentWindow!, 'postMessage');
+    const frameOf = { bands: Array(32).fill(0.5), level: 0.25 };
+    // Settings off: a page that listens is given nothing, and nothing is captured.
+    said(f, 'sound-wanted');
+    bg.hear(frameOf);
+    expect(asked()).toEqual([]);
+    expect(posted).not.toHaveBeenCalledWith(expect.objectContaining({ termpaperBackground: 'sound' }), '*');
+    bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html', backgroundSound: true }));
+    expect(asked()).toEqual([true]);
+    bg.hear(frameOf);
+    expect(posted).toHaveBeenLastCalledWith({ termpaperBackground: 'sound', bands: frameOf.bands, level: 0.25 }, '*');
+    // Minimised: not wanted, and given nothing; shown again, wanted again.
+    bg.setMinimized(true);
+    expect(asked()).toEqual([true, false]);
+    posted.mockClear();
+    bg.hear(frameOf);
+    expect(posted).not.toHaveBeenCalledWith(expect.objectContaining({ termpaperBackground: 'sound' }), '*');
+    bg.setMinimized(false);
+    expect(asked()).toEqual([true, false, true]);
+    // The page stops listening, or goes: not wanted.
+    said(f, 'sound-unwanted');
+    expect(asked()).toEqual([true, false, true, false]);
+    said(f, 'sound-wanted');
+    bg.apply(page({ backgroundType: 'image', backgroundSound: true }));
+    expect(asked()).toEqual([true, false, true, false, true, false]);
+  });
 });
 
 describe('the image under a page', () => {
@@ -256,6 +289,35 @@ describe('Settings\' background', () => {
     type.dispatchEvent(new Event('change'));
     expect(changed).toHaveBeenLastCalledWith('backgroundType', 'image');
   });
+  it('browses for a page and puts its file:// address in the field', async () => {
+    const changed = vi.fn();
+    const picks: (string | null)[] = ['file:///C:/Program%20Files/Termpaper/backgrounds/sky.html', null];
+    invoke.mockReset();
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === 'pick_background_page' ? picks.shift() : []));
+    const panel = new SettingsPanel(changed);
+    panel.loadValues(page({ backgroundType: 'webpage' }));
+    const browse = [...panel.element.querySelectorAll('button')].find((b) => b.textContent === 'Browse…')!;
+    const url = panel.element.querySelector<HTMLInputElement>('input[data-setting="backgroundPageUrl"]')!;
+    expect(browse.parentElement).toBe(url.parentElement);
+    browse.click();
+    await flush();
+    expect(invoke).toHaveBeenCalledWith('pick_background_page');
+    expect(url.value).toBe('file:///C:/Program%20Files/Termpaper/backgrounds/sky.html');
+    expect(changed).toHaveBeenLastCalledWith('backgroundPageUrl', 'file:///C:/Program%20Files/Termpaper/backgrounds/sky.html');
+    // A cancel changes nothing.
+    browse.click();
+    await flush();
+    expect(changed).toHaveBeenCalledTimes(1);
+    // Sound is off unless asked for, and shown with the page's rows.
+    expect(parseSettings('{}').backgroundSound).toBe(false);
+    const sound = panel.element.querySelector<HTMLInputElement>('input[data-setting="backgroundSound"]')!;
+    expect(sound.checked).toBe(false);
+    expect(sound.closest('[hidden]')).toBeNull();
+    panel.loadValues(page({ backgroundType: 'image', backgroundSound: true }));
+    expect(sound.checked).toBe(true);
+    expect(sound.closest('[hidden]')).not.toBeNull();
+  });
+
   it('says why the page is not shown under its address, with Load again', () => {
     const retry = vi.fn();
     const panel = new SettingsPanel(vi.fn(), { windowOpacity: true, backgroundRetry: retry });
@@ -270,7 +332,7 @@ describe('Settings\' background', () => {
     expect(why!.classList.contains('settings-error')).toBe(true);
     expect(again!.tagName).toBe('BUTTON');
     expect(again!.textContent).toBe('Load again');
-    expect(error.previousElementSibling?.previousElementSibling?.matches('input[data-setting="backgroundPageUrl"]')).toBe(true);
+    expect(error.previousElementSibling?.previousElementSibling?.querySelector('input[data-setting="backgroundPageUrl"]')).not.toBeNull();
     const css = readFileSync(resolve(__dirname, '../src/styles/settings.css'), 'utf8');
     expect(css).toMatch(/\.settings-page-error \{ display: flex; flex-direction: column; align-items: flex-start;/);
     expect(css).toMatch(/\.settings-error \{[^}]*overflow-wrap: anywhere;/);

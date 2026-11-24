@@ -37,7 +37,10 @@
 //! keyboard anyway: the frame takes no pointer and is never focused), its animations and media paused while
 //! the window is hidden or minimised, its animations stopped at `pagehide`
 //! (reference/designs/webkit-iframe-leaks.md, pattern 1), a word to the window once it has run (`ready`),
-//! and with network access off, no WebRTC.
+//! and with network access off, no WebRTC. It also gives the page `termpaperSound.listen`, through which a
+//! page that reacts to sound is handed the system's spectrum and level (system_sound.rs) while Settings
+//! lets it, and answers the window's `stats` (the frames it drew, its canvases' kinds, and what the page's
+//! own `termpaperInfo` says), which the dev harness asks.
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -792,11 +795,42 @@ fn runtime(offline: bool) -> String {
   let told = false;
   document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? hide() : !told && show()));
   if (document.visibilityState === 'hidden') hide();
+  const tell = (what) => {{ try {{ window.parent.postMessage(what, '*'); }} catch (e) {{}} }};
+  // The frames the page draws and its canvases' kinds, for the window to ask (`stats`).
+  let frames = 0, last = -1;
+  const contexts = new Set();
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (f) => raf((t) => {{ if (t !== last) {{ last = t; frames++; }} f(t); }});
+  for (const C of [window.HTMLCanvasElement, window.OffscreenCanvas]) {{
+    const get = C && C.prototype.getContext;
+    if (get) C.prototype.getContext = function (kind, ...rest) {{ const c = get.call(this, kind, ...rest); if (c) contexts.add(String(kind)); return c; }};
+  }}
+  // The system's sound, for a page that listens while Settings lets it: a spectrum and a level, never samples.
+  const hearing = new Set();
+  let heard = 0;
+  Object.defineProperty(window, 'termpaperSound', {{ value: Object.freeze({{
+    listen(f) {{
+      if (typeof f !== 'function') return () => {{}};
+      hearing.add(f);
+      if (hearing.size === 1) tell({{ termpaperBackground: 'sound-wanted' }});
+      return () => {{ if (hearing.delete(f) && !hearing.size) tell({{ termpaperBackground: 'sound-unwanted' }}); }};
+    }},
+  }}) }});
   // The window minimised or shown again, as Termpaper's page tells it (WebView2 keeps a minimised page visible).
   addEventListener('message', (e) => {{
     if (e.source !== window.parent || !e.data) return;
-    if (e.data.termpaperBackground === 'hide') {{ told = true; hide(); }}
-    else if (e.data.termpaperBackground === 'show') {{ told = false; if (document.visibilityState !== 'hidden' && held) show(); }}
+    const what = e.data.termpaperBackground;
+    if (what === 'hide') {{ told = true; hide(); }}
+    else if (what === 'show') {{ told = false; if (document.visibilityState !== 'hidden' && held) show(); }}
+    else if (what === 'sound' && Array.isArray(e.data.bands)) {{
+      heard++;
+      const frame = Object.freeze({{ bands: Float32Array.from(e.data.bands), level: +e.data.level || 0 }});
+      for (const f of hearing) try {{ f(frame); }} catch (x) {{}}
+    }} else if (what === 'stats') {{
+      let info = null;
+      try {{ info = typeof window.termpaperInfo === 'function' ? JSON.parse(JSON.stringify(window.termpaperInfo())) : null; }} catch (x) {{}}
+      tell({{ termpaperBackground: 'stats', id: e.data.id, frames, contexts: [...contexts], heard, held, info }});
+    }}
   }});
   addEventListener('pagehide', () => {{
     try {{
@@ -1503,6 +1537,50 @@ pub async fn background_page_open(
     opened
 }
 
+/// The folder of the background pages installed with Termpaper (its resources' `backgrounds`), when it is
+/// there.
+fn installed_folder(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    let dir = app.path().resource_dir().ok()?.join("backgrounds");
+    // Windows' resource folder can be given in its \\?\ form, which a file: URL cannot hold.
+    let text = dir.to_string_lossy().into_owned();
+    let dir = match text.strip_prefix(r"\\?\") {
+        Some(plain) if !plain.starts_with("UNC") => PathBuf::from(plain),
+        _ => dir,
+    };
+    dir.is_dir().then_some(dir)
+}
+
+/// `path` as a `file:` URL, the way the address field takes it.
+fn file_url(path: &Path) -> Result<String, String> {
+    tauri::Url::from_file_path(path)
+        .map(|u| u.to_string())
+        .map_err(|_| format!("not a full path: {}", path.display()))
+}
+
+/// Settings' Browse...: a page picked in the system's dialog (`file_dialog`), which opens in the folder
+/// of the pages installed with Termpaper, as a `file:` URL; None for a cancel. The dev harness's answer
+/// is taken instead of the dialog (a name alone: a page in that folder).
+#[tauri::command]
+pub async fn pick_background_page(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    use tauri::Manager;
+    let folder = installed_folder(window.app_handle());
+    crate::applog::info(&format!(
+        "background page: the file dialog opens in {}",
+        folder
+            .as_deref()
+            .map_or("the system's choice of folder".into(), |f| f
+                .display()
+                .to_string())
+    ));
+    let picked = match crate::dev_harness::take_dialog_answer() {
+        Some(file) if file.is_relative() => folder.as_ref().map(|f| f.join(file)),
+        Some(file) => Some(file),
+        None => crate::file_dialog::pick_file(window, folder, &crate::file_dialog::PAGES).await,
+    };
+    picked.map(|p| file_url(&p)).transpose()
+}
+
 /// The window has no background page now (Background type: Image, or no URL).
 #[tauri::command]
 pub fn background_page_close(window: tauri::WebviewWindow) {
@@ -1517,6 +1595,22 @@ pub fn background_page_close(window: tauri::WebviewWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picked_page_becomes_a_file_url_the_field_takes_back() {
+        let page = std::env::temp_dir().join("sky through the screen.html");
+        let url = file_url(&page).unwrap();
+        assert!(url.starts_with("file:///"), "{url}");
+        assert!(url.ends_with("/sky%20through%20the%20screen.html"), "{url}");
+        assert_eq!(
+            locate(&url, None).unwrap(),
+            Location::Local {
+                path: page,
+                query: None
+            }
+        );
+        assert!(file_url(Path::new("relative.html")).is_err());
+    }
 
     fn folder() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("termpaper-bg-{}", token(false)));

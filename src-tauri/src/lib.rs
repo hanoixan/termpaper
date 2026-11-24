@@ -85,6 +85,9 @@ mod sessionbus;
 mod shell;
 pub mod spawn;
 mod stall;
+mod system_sound;
+#[cfg(target_os = "macos")]
+mod system_sound_mac;
 mod tear_off;
 mod teardown;
 mod updates;
@@ -1546,6 +1549,8 @@ fn app_commands() -> (
         read_image_base64,
         background_page::background_page_open,
         background_page::background_page_close,
+        background_page::pick_background_page,
+        system_sound::background_sound,
         screen_space::screen_geometry,
         screen_space::screen_space_watch,
         get_launch_args,
@@ -1958,6 +1963,7 @@ pub fn run() {
                 crash::forget(window.label());
                 recycle::forget(window.label());
                 background_page::forget(window.label());
+                system_sound::forget(window.app_handle(), window.label());
                 screen_space::forget(window.label());
                 kwin::forget(window.label());
                 launch_window_gone(window);

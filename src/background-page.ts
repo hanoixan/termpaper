@@ -17,6 +17,9 @@
  * - Paused while the window is hidden or minimised: the frame is not rendered (`display: none`), and a page
  *   Termpaper serves pauses its animations and media itself (told so, as WebView2 keeps a minimised window's
  *   page visible: `setMinimized`). A network page in the wrapper has only the first.
+ * - Sound: a page Termpaper serves that listens (its runtime's `termpaperSound`) is given the system's
+ *   spectrum and level (`hear`, from system_sound.rs) while Settings' "Backgrounds may react to sound" is on
+ *   and the window shows; the window wants it captured (`background_sound`) only then.
  * - A page that could not be opened, or was left out for safety (background_page.rs `SAFE_MODE`), is said
  *   so in Settings (`report`), which offers to load it again (`apply` with `retry`).
  * - In a box of its own (`BACKGROUND_BOX_ID`) over the panes' area, which clips it: the frame fills the box,
@@ -87,6 +90,12 @@ export function wantedPage(s: Settings): { source: string; network: boolean } | 
   return { source, network: s.backgroundPageNetwork };
 }
 
+/** A frame of the system's sound (system_sound.rs): 32 bands and a level, each 0 to 1. */
+export interface SoundFrame {
+  bands: number[];
+  level: number;
+}
+
 /** What background_page_open gives the frame. */
 interface Opened {
   url: string;
@@ -113,6 +122,12 @@ export class BackgroundPage {
   private saidCapped = false;
   /** When frames were made again (`remake`), within the last minute. */
   private remakes: number[] = [];
+  /** Settings let pages react to sound. */
+  private soundAllowed = false;
+  /** The frame's page listens for sound. */
+  private soundWanted = false;
+  /** What the window last told the Rust side: it wants sound captured. */
+  private soundOn = false;
 
   /**
    * `area`: the panes' root, which the page lies under. `focusPane`: gives the keyboard to the window's
@@ -135,8 +150,13 @@ export class BackgroundPage {
     // A page Termpaper serves has run: the panes let it through.
     win?.addEventListener('message', (e) => {
       const frame = this.frame;
-      if (!frame || e.source !== frame.contentWindow) return;
-      if ((e.data as { termpaperBackground?: unknown } | null)?.termpaperBackground === 'ready' && this.opened?.served) this.shown(frame);
+      if (!frame || e.source !== frame.contentWindow || !this.opened?.served) return;
+      const what = (e.data as { termpaperBackground?: unknown } | null)?.termpaperBackground;
+      if (what === 'ready') this.shown(frame);
+      else if (what === 'sound-wanted' || what === 'sound-unwanted') {
+        this.soundWanted = what === 'sound-wanted';
+        this.followSound();
+      }
     });
   }
 
@@ -145,6 +165,8 @@ export class BackgroundPage {
     // The background colour as the window shows it (Settings' Color override applied).
     this.backstop = shownBackgroundColor();
     if (this.frame) this.frame.style.backgroundColor = this.backstop;
+    this.soundAllowed = s.backgroundSound;
+    this.followSound();
     const wanted = wantedPage(s);
     const key = wanted ? `${wanted.network ? 'on' : 'off'} ${wanted.source}` : null;
     if (key === this.key && !retry) return;
@@ -189,6 +211,8 @@ export class BackgroundPage {
   private show(opened: Opened): void {
     this.remove();
     this.opened = opened;
+    // A new page: it asks for sound itself if it listens.
+    this.soundWanted = false;
     const frame = this.doc.createElement('iframe');
     frame.id = BACKGROUND_FRAME_ID;
     frame.setAttribute('sandbox', BACKGROUND_SANDBOX);
@@ -241,6 +265,8 @@ export class BackgroundPage {
     this.box?.remove();
     this.frame = null;
     this.box = null;
+    this.soundWanted = false;
+    this.followSound();
     setBackgroundPageShown(false);
   }
 
@@ -276,8 +302,30 @@ export class BackgroundPage {
    */
   private showWhileVisible(): void {
     if (!this.frame) return;
-    const hidden = this.minimized || this.doc.visibilityState === 'hidden';
+    const hidden = this.hidden();
     this.frame.style.display = hidden ? 'none' : 'block';
     this.frame.contentWindow?.postMessage({ termpaperBackground: hidden ? 'hide' : 'show' }, '*');
+    this.followSound();
+  }
+
+  private hidden(): boolean {
+    return this.minimized || this.doc.visibilityState === 'hidden';
+  }
+
+  /**
+   * The window wants the system's sound captured while its page listens, Settings lets it, and the window
+   * shows; told to the Rust side as that changes (it captures while any window wants it).
+   */
+  private followSound(): void {
+    const on = !!this.frame && this.soundAllowed && this.soundWanted && !this.hidden();
+    if (on === this.soundOn) return;
+    this.soundOn = on;
+    invoke('background_sound', { on }).catch((e) => log.warn('background', 'background_sound failed:', e));
+  }
+
+  /** A frame of the system's sound, for the page (only while the window wants it: `followSound`). */
+  hear(frame: SoundFrame): void {
+    if (!this.soundOn || !Array.isArray(frame?.bands)) return;
+    this.frame?.contentWindow?.postMessage({ termpaperBackground: 'sound', bands: frame.bands, level: frame.level }, '*');
   }
 }

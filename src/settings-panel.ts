@@ -183,6 +183,9 @@ export class SettingsPanel {
       this.addCheckbox(body, 'backgroundPageNetwork', 'Background has network access', false),
       this.addHint(body, 'Off: only the page itself loads, from its folder or address, and nothing else reaches the network. '
         + 'On: it loads as a page does, but keeps no cookies or storage, and shows no frames from other sites.'),
+      this.addCheckbox(body, 'backgroundSound', 'Backgrounds may react to sound', false),
+      this.addHint(body, 'On: a page that reacts to sound is given what the system plays, as its loudness in 32 bands, '
+        + 'while it shows. Off: nothing is listened to.'),
     ];
     this.addScreenSpace(body);
     this.bgOpacityRow = this.addSlider(body, 'backgroundImageOpacity', 'Background opacity', 0, 100, 1, percent, 1, 12);
@@ -495,6 +498,22 @@ export class SettingsPanel {
     input.placeholder = 'A path, file:// or http(s):// address';
     input.addEventListener('change', () => this.onChanged('backgroundPageUrl', input.value.trim()));
     this.bgPageUrl = input;
+    // Browse...: a page from a file dialog that opens in the folder of those installed with Termpaper, as a
+    // file:// address (background_page.rs `pick_background_page`).
+    const browse = document.createElement('button');
+    browse.type = 'button';
+    browse.className = 'settings-button settings-browse settings-page-browse';
+    browse.textContent = 'Browse…';
+    browse.addEventListener('click', () => {
+      invoke<string | null>('pick_background_page').then((url) => {
+        if (!url) return;
+        input.value = url;
+        this.onChanged('backgroundPageUrl', url);
+      }).catch(warnWith('settings', 'Could not pick a background page:'));
+    });
+    const field = document.createElement('div');
+    field.className = 'settings-file-row';
+    field.append(input, browse);
     // A local page reads its own folder and the folders under it, never a hidden one.
     const hint = document.createElement('div');
     hint.className = 'settings-hint settings-hint-flush';
@@ -512,7 +531,7 @@ export class SettingsPanel {
     again.addEventListener('click', () => this.platform.backgroundRetry?.());
     error.append(why, again);
     this.bgPageError = error;
-    row.append(lbl, input, hint, error);
+    row.append(lbl, field, hint, error);
     parent.appendChild(row);
     return row;
   }
@@ -842,6 +861,7 @@ export class SettingsPanel {
     this.displayFilename(settings.backgroundImagePath);
     if (this.bgPageUrl && document.activeElement !== this.bgPageUrl) this.bgPageUrl.value = settings.backgroundPageUrl;
     if (this.controls.backgroundPageNetwork) this.controls.backgroundPageNetwork.checked = settings.backgroundPageNetwork;
+    if (this.controls.backgroundSound) this.controls.backgroundSound.checked = settings.backgroundSound;
     if (this.controls.backgroundScreenSpace) this.controls.backgroundScreenSpace.checked = settings.backgroundScreenSpace && !this.platform.screenSpaceOff;
     this.updateBgOpacityEnabled(page ? !!settings.backgroundPageUrl.trim() : !!settings.backgroundImagePath);
 

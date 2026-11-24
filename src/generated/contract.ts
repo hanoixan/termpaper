@@ -95,6 +95,8 @@ export const APP_COMMANDS = [
   'read_image_base64',
   'background_page_open',
   'background_page_close',
+  'pick_background_page',
+  'background_sound',
   'screen_geometry',
   'screen_space_watch',
   'get_launch_args',
