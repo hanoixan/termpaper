@@ -13,6 +13,7 @@ import { listShells, pickerEntries, pickShell } from './shell-picker';
 import type { ShellInfo } from './shell-picker';
 import type { PaneMeta } from './session';
 import { warnWith } from './log';
+import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 
 let open: HTMLElement | null = null;
 /** The open panel's close, as Escape closes it (the pane's terminal takes the keyboard back). */
@@ -101,7 +102,7 @@ function askToReplace(panel: HTMLElement, title: string, text: string, confirm: 
     });
     panel.appendChild(box);
     // Cancel has the keyboard: Enter at once leaves the pane as it is.
-    no.focus();
+    no.focus({ preventScroll: true });
   });
 }
 
@@ -177,7 +178,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     const was = current();
     const choice = await pickShell(panel, shells, leaf.shellPath, 'Shell');
     if (!choice || open !== panel) {
-      shell.focus();
+      shell.focus({ preventScroll: true });
       return;
     }
     const same = was !== undefined && choice.path === was.path;
@@ -186,7 +187,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
       : await askToReplace(panel, `Switch to ${choice.name}?`, 'Running programs in this pane end, and its history is cleared.', 'Switch',
         carriedWarning(leaf.startCwd, leaf.initialCommand));
     if (!go || open !== panel) {
-      shell.focus();
+      shell.focus({ preventScroll: true });
       return;
     }
     finish(false);
@@ -199,11 +200,18 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     // Commit a field still being edited.
     (document.activeElement as HTMLElement | null)?.blur?.();
     document.removeEventListener('mousedown', onOutside, true);
+    leaf.container.removeEventListener('scroll', keepUnscrolled);
     closePaneConfig();
     if (refocus) requestAnimationFrame(() => leaf.terminal.focus());
   }
+  /** The pane never scrolls under the panel, whatever brings it into view: it lies over the pane, moving nothing. */
+  function keepUnscrolled(): void {
+    if (leaf.container.scrollLeft !== 0) leaf.container.scrollLeft = 0;
+    if (leaf.container.scrollTop !== 0) leaf.container.scrollTop = 0;
+  }
   function onOutside(e: MouseEvent): void {
-    if (panel.contains(e.target as Node)) return;
+    // Its fields' menu (context-menu.ts) is its own, though drawn on the page's body.
+    if (panel.contains(e.target as Node) || inFieldMenu(e.target)) return;
     // The pane's own gear: its click closes the panel (closePaneConfigIn), rather than closing and opening it.
     if (e.target instanceof Element && e.target.closest('.pane-header-gear') && leaf.container.contains(e.target)) return;
     finish();
@@ -211,6 +219,12 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
 
   panel.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    // Esc with a field's menu open closes the menu alone.
+    if (e.key === 'Escape' && fieldMenuShown()) {
+      e.preventDefault();
+      hideFieldMenu();
+      return;
+    }
     if (e.key === 'Escape' || (e.key === 'Enter' && e.target instanceof HTMLInputElement)) {
       e.preventDefault();
       finish();
@@ -222,11 +236,14 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   const bar = leaf.container.querySelector<HTMLElement>(':scope > .pane-header');
   panel.style.setProperty('--tp-pane-config-top', `${bar?.offsetHeight ?? 0}px`);
   leaf.container.appendChild(panel);
+  leaf.container.addEventListener('scroll', keepUnscrolled);
   void panel.offsetWidth;
   panel.classList.add('pane-config-open');
   closeOpen = () => finish();
   document.addEventListener('mousedown', onOutside, true);
-  shell.focus();
+  // Without a scroll: the panel starts off the pane's right edge, and a focus that scrolled it into view
+  // would scroll the pane's (hidden) overflow, its contents pushed left until the slide ended.
+  shell.focus({ preventScroll: true });
 }
 
 /** A box as getBoundingClientRect gives it. */

@@ -119,8 +119,23 @@ function fieldClipboardKey(e: KeyboardEvent, field: HTMLElement, platform = keyP
 
 let fieldMenu: HTMLElement | null = null;
 
-function hideFieldMenu(): void {
+/** Hide a text field's menu. */
+export function hideFieldMenu(): void {
   if (fieldMenu) fieldMenu.style.display = 'none';
+}
+
+/** Whether a text field's menu shows now. */
+export function fieldMenuShown(): boolean {
+  return !!fieldMenu && fieldMenu.isConnected && fieldMenu.style.display === 'block';
+}
+
+/**
+ * Whether `target` is in a text field's menu. The menu is the field's, wherever it is drawn (the page's body):
+ * a panel that closes at a press outside it (Settings, Pane Settings) takes a press on its fields' menu as its
+ * own, so the menu's command finds the field, its text and its selection as they were.
+ */
+export function inFieldMenu(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest('.termpaper-field-menu');
 }
 
 /** Termpaper's menu for a text field, at (x, y). */

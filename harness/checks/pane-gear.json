@@ -343,7 +343,7 @@
       "run": [
         {
           "method": "pane.gear",
-          "expect": "\"config\":\\{[^{}]*\\},\"gear\":\\{[^{}]*\\},\"icon\":true,\"inBar\":true,\"menu\":false,\"pane\":\\{[^{}]*\\},\"slidIn\":true"
+          "expect": "\"config\":\\{[^{}]*\\},\"gear\":\\{[^{}]*\\},\"icon\":true,\"inBar\":true,\"menu\":false,\"moved\":false,\"pane\":\\{[^{}]*\\},\"slidIn\":true"
         },
         {
           "method": "harness.shot"
@@ -388,7 +388,7 @@
           "params": {
             "pane": 1
           },
-          "expect": "\"config\":\\{[^{}]*\\},\"gear\":\\{[^{}]*\\},\"icon\":true,\"inBar\":true,\"menu\":false,\"pane\":\\{[^{}]*\\},\"slidIn\":true"
+          "expect": "\"config\":\\{[^{}]*\\},\"gear\":\\{[^{}]*\\},\"icon\":true,\"inBar\":true,\"menu\":false,\"moved\":false,\"pane\":\\{[^{}]*\\},\"slidIn\":true"
         },
         {
           "method": "harness.shot"

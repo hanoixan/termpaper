@@ -219,3 +219,15 @@ describe('View tab on hover while the strip scrolls', () => {
     expect(view).not.toHaveBeenCalled();
   });
 });
+
+describe('the selected tab\'s outline (titlebar.css)', () => {
+  it('is 0.5 px in its text colour round its top and sides, along its corner, none at its bottom', () => {
+    const titlebar = css('titlebar.css');
+    const rule = /\.titlebar-tab\.active::before \{([^}]*)\}/.exec(titlebar)?.[1] ?? '';
+    expect(rule).toMatch(/border: 0\.5px solid currentColor;/);
+    expect(rule).toMatch(/border-bottom: none;/);
+    expect(rule).toMatch(/border-top-right-radius: var\(--tp-tab-radius\);/);
+    expect(rule).toMatch(/pointer-events: none;/);
+    expect(titlebar).toMatch(/\.titlebar-tab\.active \{ position: relative;/);
+  });
+});

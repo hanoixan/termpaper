@@ -81,12 +81,24 @@ export function designMetrics() {
   const labels = [...document.querySelectorAll<HTMLElement>('.settings-panel [data-search-label]')].map((e) => e.dataset.searchLabel);
   const time = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneShowsTimeModified"]');
   const corners = [cs.borderTopLeftRadius, cs.borderBottomLeftRadius, cs.borderBottomRightRadius];
+  // The selected tab's outline (its ::before): top and sides, none at the bottom, its text's colour, its corner.
+  const ring = active ? getComputedStyle(active, '::before') : null;
+  const ringWidths = ring ? [ring.borderTopWidth, ring.borderLeftWidth, ring.borderRightWidth, ring.borderBottomWidth].map((w) => parseFloat(w)) : [];
+  const outline = ring && active ? {
+    widths: ringWidths,
+    colour: ring.borderTopColor,
+    radius: ring.borderTopRightRadius,
+  } : null;
+  const outlineOk = !!outline && !!active && ringWidths.slice(0, 3).every((w) => w > 0 && w <= 1) && ringWidths[3] === 0
+    && outline.colour === getComputedStyle(active).color && outline.radius === cs.borderTopRightRadius;
   return {
     tabs: tabs.length,
     tabTop: r1(firstBox.top - bar.top),
     tabLeft: r1(firstBox.left - stripBox.left - parseFloat(stripStyle.borderLeftWidth || '0')),
     tabBottom: r1(bar.bottom - firstBox.bottom),
     tabGapOk: tabs.every((t) => near(t.getBoundingClientRect().top - bar.top, 2)) && near(firstBox.left - stripBox.left, 2) && near(bar.bottom - firstBox.bottom, 0),
+    outline,
+    outlineOk,
     radius: cs.borderTopRightRadius,
     radiusOk: cs.borderTopRightRadius === '6px' && corners.every((c) => c === '0px'),
     fontBase: base,
@@ -120,7 +132,13 @@ function moveAt(x: number, y: number): void {
   (document.elementFromPoint(x, y) ?? document.body).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: 0 }));
 }
 
-export async function tabHover(params: Record<string, unknown>) {
+/** The cell width a pane's renderer draws with now (CSS px), by xterm's render service. */
+function cellWidth(terminal: Terminal): number {
+  const dims = (terminal as unknown as { _core: { _renderService: { dimensions: { css: { cell: { width: number } } } } } })._core._renderService.dimensions;
+  return dims.css.cell.width;
+}
+
+export async function tabHover(params: Record<string, unknown>, terminalsOf: (tab: number) => Terminal[] = () => []) {
   const strip = document.getElementById('titlebar-tabs')!;
   const tabs = [...strip.querySelectorAll<HTMLElement>('.titlebar-tab')];
   const before = viewState(strip);
@@ -135,6 +153,14 @@ export async function tabHover(params: Record<string, unknown>) {
   moveAt(box.left + box.width / 2, box.top + box.height / 2);
   // At once: nothing waited for.
   const now = viewState(strip);
+  // Then unseen until its panes have drawn: how long, and the cell width they draw with as it shows, against
+  // the selected tab's (a pane's first frame drew with its old metrics, its letters spaced out).
+  const viewedContent = document.querySelector<HTMLElement>('.tab-content.tab-content-viewed');
+  const heldAtFirst = viewedContent?.style.visibility === 'hidden';
+  while (viewedContent && viewedContent.style.visibility === 'hidden' && performance.now() - switchStart < 1000) await pause(1);
+  const holdMs = performance.now() - switchStart;
+  const shownCells = terminalsOf(index).map(cellWidth);
+  const selectedCells = terminalsOf(before.active).map(cellWidth);
   const viewedBox = document.querySelector('.tab-content.tab-content-viewed')?.getBoundingClientRect();
   const activeBox = [...document.querySelectorAll<HTMLElement>('.tab-content:not(.tab-content-viewed)')].find((c) => c.style.display !== 'none')?.getBoundingClientRect();
   const covers = !!viewedBox && !!activeBox && near(viewedBox.left, activeBox.left) && near(viewedBox.top, activeBox.top)
@@ -145,6 +171,11 @@ export async function tabHover(params: Record<string, unknown>) {
   strip.dispatchEvent(new MouseEvent('mouseleave'));
   const after = viewState(strip);
   const result: Record<string, unknown> = {
+    cells: { shown: shownCells.map(r1), selected: selectedCells.map(r1) },
+    cellsOk: shownCells.length > 0 && selectedCells.length > 0 && shownCells.every((w) => w > 0 && near(w, selectedCells[0]!, 0.01)),
+    held: heldAtFirst,
+    holdMs: Math.round(holdMs),
+    holdOk: heldAtFirst && holdMs <= 150,
     immediate: now.viewed === index && now.active === before.active,
     covers,
     back: after.viewed === -1 && after.active === before.active,
@@ -298,4 +329,51 @@ export async function paneCursor(terminal: Terminal, params: Record<string, unkn
     await redraw();
   }
   return result;
+}
+
+/**
+ * `ui.fieldMenu`: a Termpaper text field's menu, as the user uses it, through the page's own events: the field
+ * (`selector`) given `text` and all of it selected, a right click on it, then the menu's `item` pressed (its
+ * press, then its click), or with `escape` an Esc instead. What came of it: whether the menu showed, whether
+ * Settings and Pane Settings are still open, the field's text after, and whether it is still in the page.
+ */
+export async function fieldMenu(root: ParentNode, params: Record<string, unknown>) {
+  const selector = typeof params.selector === 'string' ? params.selector : '';
+  const field = root.querySelector<HTMLInputElement>(selector);
+  if (!field) throw new Error(`nothing matches ${selector}`);
+  const settingsWas = !!document.querySelector('.settings-panel-open');
+  const paneWas = !!document.querySelector('.pane-config');
+  if (typeof params.text === 'string') {
+    field.focus({ preventScroll: true });
+    field.value = params.text;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  field.setSelectionRange(0, field.value.length);
+  const r = field.getBoundingClientRect();
+  const x = r.left + Math.min(20, r.width / 2);
+  const y = r.top + r.height / 2;
+  field.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2, buttons: 2 }));
+  const menu = document.querySelector<HTMLElement>('.termpaper-field-menu');
+  const shown = !!menu && menu.style.display === 'block';
+  if (params.escape === true) {
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  } else {
+    const label = typeof params.item === 'string' ? params.item : '';
+    const item = [...(menu?.querySelectorAll<HTMLElement>('.split-menu-item') ?? [])].find((i) => i.textContent === label);
+    if (!item) throw new Error(`the field's menu has no ${label}`);
+    const at = item.getBoundingClientRect();
+    const init = { bubbles: true, cancelable: true, clientX: at.left + 4, clientY: at.top + 4, button: 0 };
+    item.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }));
+    item.dispatchEvent(new MouseEvent('mouseup', init));
+    item.click();
+  }
+  await pause(100);
+  return {
+    fieldThere: field.isConnected,
+    menuGone: !menu || menu.style.display !== 'block',
+    paneSettingsOpen: paneWas ? !!document.querySelector('.pane-config') : null,
+    settingsOpen: settingsWas ? !!document.querySelector('.settings-panel-open') : null,
+    shown,
+    value: field.value,
+  };
 }

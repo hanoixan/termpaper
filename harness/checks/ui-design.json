@@ -85,7 +85,7 @@
     {
       "id": "tabs",
       "title": "Twelve tabs: their gap, corner, fonts and lines, the fades, the selected tab and its pane bar",
-      "text": "Eleven more tabs, so the strip overflows and each tab shrinks to its least width. The harness reads every tab: 2 px from the title bar's top (the first 2 px from the strip's left), flush with its bottom; its upper right corner rounded 6 px, the others square; its title 2 pt larger than the tab's 12 px, over a line of its activity glyph, a space and its shell, 66 % of the title's size; a title or shell too long for its line faded (a mask from 80 % to 50 % opacity), and only those; the selected tab's title hidden, the others' shown; the focused pane's bar in the selected tab's colour. And Settings' Pane bar height from 10 px, with Show Time Last Modified just after it, off.",
+      "text": "Eleven more tabs, so the strip overflows and each tab shrinks to its least width. The harness reads every tab: 2 px from the title bar's top (the first 2 px from the strip's left), flush with its bottom; its upper right corner rounded 6 px, the others square; its title 2 pt larger than the tab's 12 px, over a line of its activity glyph, a space and its shell, 66 % of the title's size; a title or shell too long for its line faded (a mask from 80 % to 50 % opacity), and only those; the selected tab's title hidden, the others' shown; the selected tab outlined 0.5 px (one device pixel) in its text's colour round its top and sides, along its corner, not its bottom; the focused pane's bar in the selected tab's colour. And Settings' Pane bar height from 10 px, with Show Time Last Modified just after it, off.",
       "kind": "auto",
       "run": [
         {
@@ -140,7 +140,7 @@
         },
         {
           "method": "ui.design",
-          "expect": "\"activeTitleHidden\":true.*\"buttonsTogether\":true.*\"fadeOk\":true,\"fades\":[1-9][0-9]*,.*\"fontsOk\":true,\"glyphFirst\":true.*\"paneBarMin\":\"10\",\"paneBarOk\":true.*\"radiusOk\":true.*\"tabGapOk\":true.*\"timeAfterHeight\":true,\"timeBoxOff\":true,\"titleAbove\":true"
+          "expect": "\"activeTitleHidden\":true.*\"buttonsTogether\":true.*\"fadeOk\":true,\"fades\":[1-9][0-9]*,.*\"fontsOk\":true,\"glyphFirst\":true.*\"outlineOk\":true.*\"paneBarMin\":\"10\",\"paneBarOk\":true.*\"radiusOk\":true.*\"tabGapOk\":true.*\"timeAfterHeight\":true,\"timeBoxOff\":true,\"titleAbove\":true"
         },
         {
           "method": "harness.shot"
@@ -154,7 +154,7 @@
     {
       "id": "hover",
       "title": "View tab on hover: at once, back off the strip, and after a scroll once still for 80 ms",
-      "text": "A mouse move onto the first tab (the page's own event) shows its view at once, laid over the selected tab's at its size, the selected tab still selected; off the strip, the selected tab's view again. Then, the mouse still over the strip, the strip is scrolled in ten steps 16 ms apart, as Shift+wheel scrolls it: the view does not change sooner than 80 ms after a scroll (a step later than that, on a loaded machine, rightly lets it change), and changes to the tab now under the mouse once the strip has been still for 80 ms, no later than an 80 ms timer of the page's own run alongside, plus 60 ms and the time the view's change itself takes (timed on the move onto a tab).",
+      "text": "A mouse move onto the first tab (the page's own event) shows its view at once, laid over the selected tab's at its size, the selected tab still selected; the view is kept unseen until its panes have drawn (two frames, 100 ms at most; 150 ms allowed), and as it shows its panes draw with the selected tab's cell width (their first frame drew with old metrics, letters spaced out); off the strip, the selected tab's view again. Then, the mouse still over the strip, the strip is scrolled in ten steps 16 ms apart, as Shift+wheel scrolls it: the view does not change sooner than 80 ms after a scroll (a step later than that, on a loaded machine, rightly lets it change), and changes to the tab now under the mouse once the strip has been still for 80 ms, no later than an 80 ms timer of the page's own run alongside, plus 60 ms and the time the view's change itself takes (timed on the move onto a tab).",
       "kind": "auto",
       "run": [
         {
@@ -162,7 +162,7 @@
           "params": {
             "tab": 0
           },
-          "expect": "\"back\":true,\"covers\":true,\"duringScroll\":0,\"immediate\":true,\"scrolls\":true,\"settleMs\":\\d+,\"settleOk\":true"
+          "expect": "\"back\":true,\"cells\":.*\"cellsOk\":true,\"covers\":true,\"duringScroll\":0,\"held\":true,\"holdMs\":\\d+,\"holdOk\":true,\"immediate\":true,\"scrolls\":true,\"settleMs\":\\d+,\"settleOk\":true"
         }
       ],
       "verify": "The view on hover came at once and went back; after the scroll it changed only once the strip was still for 80 ms."
@@ -218,12 +218,12 @@
     {
       "id": "pane-settings",
       "title": "The gear's Pane Settings slide in on the pane",
-      "text": "The pane's gear pressed: Pane Settings slide in along the pane's right side, from under its bar to its bottom, 280 px wide (the pane's width where narrower), and no menu shows.",
+      "text": "The pane's gear pressed: Pane Settings slide in along the pane's right side, from under its bar to its bottom, 280 px wide (the pane's width where narrower), and no menu shows. It lies over the pane: the pane's text never moves, the pane never scrolls, and its size in cells stays, through the slide.",
       "kind": "auto",
       "run": [
         {
           "method": "pane.gear",
-          "expect": "\"menu\":false,\"pane\":\\{[^{}]*\\},\"slidIn\":true"
+          "expect": "\"menu\":false,\"moved\":false,\"pane\":\\{[^{}]*\\},\"slidIn\":true"
         },
         {
           "method": "harness.shot"
@@ -312,6 +312,149 @@
           "expect": "\"dividers\":0,\"dividersOk\":true,\"empty\":true,\"found\":\\[\\]"
         }
       ]
+    },
+    {
+      "id": "field-menu",
+      "title": "A field's own menu keeps Settings and Pane Settings open, and its commands work",
+      "text": "With a clipboard of the check's own: in Settings' search, the field's menu (a right click, the page's own events) and its Copy copies the field's text and leaves Settings open; Cut empties the field, Paste puts the text back; Esc with the menu open closes the menu alone. The same in Pane Settings' Starting folder: Copy copies and Pane Settings stay open.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "fieldmenu-clipboard-{{run}}"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel-open"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "text": "fieldmenu-{{run}}",
+            "item": "Copy"
+          },
+          "expect": "\"fieldThere\":true,\"menuGone\":true,\"paneSettingsOpen\":null,\"settingsOpen\":true,\"shown\":true,\"value\":\"fieldmenu-{{run}}\""
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[\"fieldmenu-{{run}}\"\\]"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "item": "Cut"
+          },
+          "expect": "\"settingsOpen\":true,\"shown\":true,\"value\":\"\""
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "item": "Paste"
+          },
+          "expect": "\"settingsOpen\":true,\"shown\":true,\"value\":\"fieldmenu-{{run}}\""
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "escape": true
+          },
+          "expect": "\"menuGone\":true,\"paneSettingsOpen\":null,\"settingsOpen\":true,\"shown\":true"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel-open",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.gear",
+          "expect": "\"slidIn\":true"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".pane-config input",
+            "text": "fieldmenu-folder-{{run}}",
+            "item": "Copy"
+          },
+          "expect": "\"fieldThere\":true,\"menuGone\":true,\"paneSettingsOpen\":true,\"settingsOpen\":null,\"shown\":true"
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[.*\"fieldmenu-folder-{{run}}\"\\]"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".pane-config input",
+            "escape": true
+          },
+          "expect": "\"paneSettingsOpen\":true"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".pane-config input",
+            "text": "",
+            "item": "Select All"
+          },
+          "expect": "\"paneSettingsOpen\":true"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config",
+            "gone": true
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "off": true
+          }
+        }
+      ],
+      "verify": "Copy, Cut and Paste worked in both fields, and neither panel closed."
     },
     {
       "id": "cursors",
@@ -420,7 +563,7 @@
       "id": "tabs-look",
       "title": "The tabs' look",
       "kind": "manual",
-      "text": "Open three tabs; in one, set a long title (PowerShell: $host.ui.RawUI.WindowTitle = 'a very long title for the fade check'; bash or zsh: printf '\\e]0;a very long title for the fade check\\a'). Look at the strip: each tab's upper right corner rounded, the others square, a 2 px line of the title bar above the tabs; the title on top, larger, and below it, smaller, the activity glyph, a space and the shell; the selected tab shows no title, and its colour runs on into its pane bar below; the long title fades out at its end (no ellipsis), to half its strength.",
+      "text": "Open three tabs; in one, set a long title (PowerShell: $host.ui.RawUI.WindowTitle = 'a very long title for the fade check'; bash or zsh: printf '\\e]0;a very long title for the fade check\\a'). Look at the strip: each tab's upper right corner rounded, the others square, a 2 px line of the title bar above the tabs; the title on top, larger, and below it, smaller, the activity glyph, a space and the shell; the selected tab shows no title, it has a thin outline in its text's colour round its top and sides (crisp, along the corner, none at its bottom), and its colour runs on into its pane bar below (at 100 %, 150 % and 200 % scale where you can); the long title fades out at its end (no ellipsis), to half its strength.",
       "answer": {
         "type": "choice",
         "options": [
@@ -436,7 +579,7 @@
       "id": "hover-feel",
       "title": "View tab on hover with the real mouse",
       "kind": "manual",
-      "text": "With several tabs, move the mouse over each: its panes show at once, and the selected tab stays selected (its pane keeps the keyboard). Move off the strip: the selected tab's panes again. Open tabs until the strip overflows, hold the mouse still over it and turn the wheel with Shift: the view does not flash through the tabs passing under the mouse, and shows the one under it once you stop. Turn View tab on hover off in Settings (under Show tab activity): hovering changes nothing.",
+      "text": "With several tabs, move the mouse over each: its panes show at once, with no flicker of spaced-out letters as they appear, and the selected tab stays selected (its pane keeps the keyboard). Move off the strip: the selected tab's panes again. Open tabs until the strip overflows, hold the mouse still over it and turn the wheel with Shift: the view does not flash through the tabs passing under the mouse, and shows the one under it once you stop. Turn View tab on hover off in Settings (under Show tab activity): hovering changes nothing.",
       "answer": {
         "type": "choice",
         "options": [
@@ -449,7 +592,7 @@
       "id": "pane-settings-look",
       "title": "Pane Settings' slide-in",
       "kind": "manual",
-      "text": "Press a pane's gear: Pane Settings slide in from the pane's right, under its bar, as Settings slides in from the window's right, with the same header (its title, and a × that closes them). In a narrow pane they take the pane's width. Press the gear again, or Escape, or click outside: they close.",
+      "text": "Press a pane's gear: Pane Settings slide in from the pane's right, under its bar, as Settings slides in from the window's right, with the same header (its title, and a × that closes them). In a narrow pane they take the pane's width. The pane's text does not move as they open or close: they lie over it. Press the gear again, or Escape, or click outside: they close.",
       "answer": {
         "type": "choice",
         "options": [
@@ -465,7 +608,7 @@
       "id": "search-feel",
       "title": "Settings' search by hand",
       "kind": "manual",
-      "text": "Open Settings and type in the search right of its title: colour, panel, picture, transparency, caret. Each shows only what it finds, a line between what lies in different sections, Color override opened where it finds something in it. Escape clears the field (the panel stays); Escape again closes it. The field shows no engine clear button, suggestions or spelling marks, and a right click in it shows Termpaper's own Cut, Copy, Paste, Select All.",
+      "text": "Open Settings and type in the search right of its title: colour, panel, picture, transparency, caret. Each shows only what it finds, a line between what lies in different sections, Color override opened where it finds something in it. Escape clears the field (the panel stays); Escape again closes it. The field shows no engine clear button, suggestions or spelling marks, and a right click in it shows Termpaper's own Cut, Copy, Paste, Select All: select some text, Copy, then paste it in a pane: it is the text, and Settings stayed open. The same in Pane Settings' Starting folder.",
       "answer": {
         "type": "choice",
         "options": [

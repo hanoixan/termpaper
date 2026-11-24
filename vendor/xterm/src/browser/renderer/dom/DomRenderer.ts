@@ -112,7 +112,10 @@ export class DomRenderer extends Disposable implements IRenderer {
 
   private _updateDimensions(): void {
     const dpr = this._coreBrowserService.dpr;
-    this.dimensions.device.char.width = this._charSizeService.width * dpr;
+    // Termpaper (patch 30): floored to the device pixel grid, as the WebGL renderer's (WebglRenderer
+    // _updateDimensions): a pane drawn by either has the same cells, so a fit makes the same columns and a
+    // change of renderer moves no letter.
+    this.dimensions.device.char.width = Math.floor(this._charSizeService.width * dpr);
     this.dimensions.device.char.height = Math.ceil(this._charSizeService.height * dpr);
     this.dimensions.device.cell.width = this.dimensions.device.char.width + Math.round(this._optionsService.rawOptions.letterSpacing);
     this.dimensions.device.cell.height = Math.floor(this.dimensions.device.char.height * this._optionsService.rawOptions.lineHeight);

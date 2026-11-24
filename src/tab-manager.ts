@@ -44,6 +44,11 @@ const DROP_ANSWER_MS = 300;
  * @internal Exported for its tests.
  */
 export const VIEW_WEBGL_DWELL_MS = 150;
+/**
+ * The longest a viewed tab is kept unseen while its panes draw (`revealWhenDrawn`); two frames are usual.
+ * @internal Exported for its tests.
+ */
+export const VIEW_REVEAL_MAX_MS = 100;
 /** How long the mouse rests on a tab before its tooltip shows. */
 const TOOLTIP_DELAY_MS = 400;
 
@@ -185,6 +190,8 @@ export class TabManager {
   /** The tab whose view shows in place of the selected tab's while the mouse is on it (tab-hover.ts), or null. */
   private viewedTabId: string | null = null;
   private hover: TabHover;
+  /** A viewed tab's view waiting to be shown until its panes have drawn (`revealWhenDrawn`). */
+  private revealing: { frame: number; cap: ReturnType<typeof setTimeout>; subs: ({ dispose(): void } | undefined)[] } | null = null;
   /** The wait before a viewed tab's panes may take WebGL contexts (`viewTab`). */
   private viewDwell: ReturnType<typeof setTimeout> | null = null;
   /** Each tab's title and shell, faded where too long (tab-fade.ts). */
@@ -922,10 +929,12 @@ export class TabManager {
     if (next === this.viewedTabId) return;
     const was = this.viewedTabId !== null ? this.tabs.get(this.viewedTabId) : undefined;
     this.viewedTabId = next;
+    this.endReveal();
     if (was) {
       was.tabElement.classList.remove('viewed');
       was.container.classList.remove('tab-content-viewed');
       was.container.style.display = 'none';
+      was.container.style.visibility = '';
       for (const leaf of was.viewTree.getAllLeaves()) {
         if (!leaf.miniSplit.holding) leaf.renderer.release();
         leaf.miniSplit.release();
@@ -937,7 +946,12 @@ export class TabManager {
     if (tab) {
       tab.tabElement.classList.add('viewed');
       tab.container.classList.add('tab-content-viewed');
+      // Laid out, but not seen until its panes have drawn with their cells measured (`revealWhenDrawn`):
+      // the first frame of a pane shown again was drawn with its cell metrics from before, its letters
+      // spaced out, then redrawn.
+      tab.container.style.visibility = 'hidden';
       tab.container.style.display = 'flex';
+      this.revealWhenDrawn(tab);
       // Drawn at once by xterm's DOM renderer (its panes' WebGL released while hidden); WebGL only once the
       // mouse has stayed VIEW_WEBGL_DWELL_MS, and only from contexts free: a glance along the strip makes no
       // context, and the selected tab's panes never lose theirs to a tab only viewed. Mini splits stay on DOM.
@@ -945,6 +959,48 @@ export class TabManager {
     }
     // Pages of the tab no longer shown left the screen, those of the one shown reached it (RFC 3.8).
     for (const t of [was, tab]) for (const leaf of t?.viewTree.getAllLeaves() ?? []) leaf.protocol.pages.refresh();
+  }
+
+  /**
+   * Show the viewed tab's view once each of its panes has drawn since it was laid out, and two frames have
+   * passed (its cells measured and its rows drawn with them), or VIEW_REVEAL_MAX_MS at most.
+   */
+  private revealWhenDrawn(tab: TabSession): void {
+    const waiting = new Set(tab.viewTree.getAllLeaves().map((l) => l.terminal));
+    let frames = 0;
+    const subs = [...waiting].map((t) => t.onRender?.(() => {
+      waiting.delete(t);
+      check();
+    }));
+    // Drawn now it is laid out (xterm draws a terminal shown again only where it was asked to while hidden).
+    for (const t of waiting) t.refresh?.(0, t.rows - 1);
+    const done = () => {
+      if (this.revealing !== reveal) return;
+      this.endReveal();
+      if (this.viewedTabId === tab.id) tab.container.style.visibility = '';
+    };
+    const check = () => { if (frames >= 2 && waiting.size === 0) done(); };
+    const frame = () => {
+      frames++;
+      check();
+      if (frames < 2 && this.revealing === reveal) reveal.frame = requestAnimationFrame(frame);
+    };
+    const reveal = {
+      frame: requestAnimationFrame(frame),
+      cap: setTimeout(done, VIEW_REVEAL_MAX_MS),
+      subs,
+    };
+    this.revealing = reveal;
+  }
+
+  /** A reveal under way (`revealWhenDrawn`) stopped. */
+  private endReveal(): void {
+    const r = this.revealing;
+    if (!r) return;
+    this.revealing = null;
+    cancelAnimationFrame(r.frame);
+    clearTimeout(r.cap);
+    for (const s of r.subs) s?.dispose();
   }
 
   /**
@@ -981,8 +1037,10 @@ export class TabManager {
     }
     if (this.viewDwell !== null) clearTimeout(this.viewDwell);
     this.viewDwell = null;
+    this.endReveal();
 
     for (const [, t] of this.tabs) {
+      t.container.style.visibility = '';
       t.container.style.display = 'none';
       t.tabElement.classList.remove('active');
       // A hidden tab's panes give their WebGL contexts back (the webview keeps about 16), and their mini

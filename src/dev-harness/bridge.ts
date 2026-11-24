@@ -52,7 +52,7 @@ import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 import { slidIn } from '../pane-config';
-import { designMetrics, paneCursor, settingsSearch, tabHover } from './ui-design';
+import { designMetrics, fieldMenu, paneCursor, settingsSearch, tabHover } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
@@ -442,10 +442,25 @@ async function paneGear(leaf: ViewLeaf) {
   const time = leaf.header.time.hidden ? null : boxOf(leaf.header.time);
   gear.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
   gear.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+  // Where the pane's text is drawn, and its size in cells: an overlay moves neither (`moved`).
+  const screenEl = leaf.container.querySelector<HTMLElement>('.xterm-screen');
+  const at0 = screenEl?.getBoundingClientRect().left ?? 0;
+  const size0 = `${leaf.terminal.cols}x${leaf.terminal.rows}`;
+  let moved = false;
+  const watchMove = () => {
+    moved ||= Math.abs((screenEl?.getBoundingClientRect().left ?? 0) - at0) > 0.5 || leaf.container.scrollLeft !== 0 || leaf.container.scrollTop !== 0
+      || `${leaf.terminal.cols}x${leaf.terminal.rows}` !== size0;
+  };
   gear.click();
+  watchMove();
   const panel = await until(() => leaf.container.querySelector<HTMLElement>('.pane-config'), 'the pane settings', 3000, 20).catch(() => null);
-  const placed = () => !!panel && slidIn(panel.getBoundingClientRect(), leaf.container.getBoundingClientRect(), leaf.header.el.getBoundingClientRect().bottom);
-  if (panel) await until(() => placed() || null, 'the pane settings to slide in', 2000, 20).catch(() => null);
+  const placed = () => { watchMove(); return !!panel && slidIn(panel.getBoundingClientRect(), leaf.container.getBoundingClientRect(), leaf.header.el.getBoundingClientRect().bottom); };
+  if (panel) await until(() => placed() || null, 'the pane settings to slide in', 2000, 5).catch(() => null);
+  // And on past the slide, through its transition's end.
+  for (let i = 0; i < 20; i++) {
+    await pause(10);
+    watchMove();
+  }
   const pane = boxOf(leaf.container);
   const config = panel ? boxOf(panel) : null;
   return {
@@ -455,6 +470,7 @@ async function paneGear(leaf: ViewLeaf) {
     icon: !!gear.querySelector('svg'),
     inBar: g.top >= bar.top - 0.5 && g.bottom <= bar.bottom + 0.5 && bar.right - g.right <= 4 && (!time || g.left >= time.right),
     menu: !!paneMenu(),
+    moved,
     pane,
     slidIn: placed(),
   };
@@ -1255,7 +1271,9 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       // The UI design's measurable facts (ui-design.ts): buttons, tabs, pane bar, Settings' pane bar rows.
       return designMetrics();
     case 'tab.hover':
-      return tabHover(params);
+      return tabHover(params, (i) => (tabs.treeOf(tabs.tabIds()[i] ?? '')?.getAllLeaves() ?? []).map((l) => l.terminal));
+    case 'ui.fieldMenu':
+      return fieldMenu(root, params);
     case 'settings.search':
       return settingsSearch(params);
     case 'pane.cursor':

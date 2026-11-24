@@ -15,7 +15,7 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'w1
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
 
 import { ContextBudget, PaneRenderer, type RendererAddon } from '../src/pane-renderer';
-import { TabManager, VIEW_WEBGL_DWELL_MS } from '../src/tab-manager';
+import { TabManager, VIEW_REVEAL_MAX_MS, VIEW_WEBGL_DWELL_MS } from '../src/tab-manager';
 import { installFakeTree, made, setUpPage } from './fixtures/tab-harness';
 
 /** A pane renderer in `budget`, its addons faked. */
@@ -128,5 +128,42 @@ describe('View tab on hover while the strip scrolls', () => {
     expect(hovered.restoreForHover).not.toHaveBeenCalled();
     vi.advanceTimersByTime(VIEW_WEBGL_DWELL_MS);
     expect(hovered.restoreForHover).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('A tab viewed on hover, before its panes have drawn', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('is laid out unseen, then shown once they have drawn, or VIEW_REVEAL_MAX_MS at most', async () => {
+    installFakeTree();
+    const page = setUpPage();
+    const tabs = new TabManager(page.root, page.bar);
+    await tabs.createTab(null, 'a');
+    await tabs.createTab(null, 'b');
+    await tabs.createTab(null, 'c');
+    tabs.switchTab(tabs.tabIds()[0]!);
+    const box = (i: number) => made[i]!.container.parentElement!;
+    // Panes that draw: shown after the frames that follow their drawing.
+    let drew: (() => void) | null = null;
+    (made[1]!.terminal as unknown as { onRender: (f: () => void) => { dispose(): void } }).onRender = (f) => { drew = f; return { dispose: () => {} }; };
+    tabs.viewTab(tabs.tabIds()[1]!);
+    expect(box(1).style.display).toBe('flex');
+    expect(box(1).style.visibility).toBe('hidden');
+    vi.advanceTimersByTime(40);
+    expect(box(1).style.visibility).toBe('hidden');
+    drew!();
+    expect(box(1).style.visibility).toBe('');
+    // Panes that never say they drew: shown at the cap.
+    tabs.viewTab(tabs.tabIds()[2]!);
+    expect(box(2).style.visibility).toBe('hidden');
+    vi.advanceTimersByTime(VIEW_REVEAL_MAX_MS - 1);
+    expect(box(2).style.visibility).toBe('hidden');
+    vi.advanceTimersByTime(1);
+    expect(box(2).style.visibility).toBe('');
+    // Off the strip: the selected tab's again, nothing left unseen.
+    tabs.viewTab(null);
+    expect(box(2).style.visibility).toBe('');
+    expect(box(0).style.visibility).toBe('');
   });
 });

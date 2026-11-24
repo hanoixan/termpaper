@@ -9,6 +9,7 @@ import { log, warnWith } from './log';
 import { listShells, shellsByName } from './shell-picker';
 import type { Updates } from './updates';
 import { labelMatches, searchTerms } from './settings-search';
+import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 import { FOCUSED_CURSORS, UNFOCUSED_CURSORS } from './cursor-style';
 import { ctrlVPastesByDefault, keyPlatform } from './keys/clipboard-keys';
 
@@ -1052,8 +1053,15 @@ export class SettingsPanel {
     const { signal } = this.whileOpen;
     // Capture on the window: before the terminal (xterm) or anything else hears it.
     window.addEventListener('keydown', (e) => {
-      // An Esc that ends an input method's composition (in the search) is the composition's.
+      // An Esc that ends an input method's composition (in the search) is the composition's; one with a
+      // field's menu open closes the menu alone (context-menu.ts hides it).
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (fieldMenuShown()) {
+        hideFieldMenu();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       // In the search, with a phrase: Esc clears it first.
@@ -1062,7 +1070,7 @@ export class SettingsPanel {
     }, { capture: true, signal });
     window.addEventListener('mousedown', (e) => {
       const target = e.target instanceof Node ? e.target : null;
-      if (target && (this.el.contains(target) || this.platform.opener?.contains(target))) return;
+      if (target && (this.el.contains(target) || this.platform.opener?.contains(target) || inFieldMenu(target))) return;
       this.close(false);
     }, { capture: true, signal });
     // A press in a page reaches no handler here: its frame takes the keyboard, and the window loses it.
