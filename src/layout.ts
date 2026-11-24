@@ -22,8 +22,26 @@ export interface PaneLayout {
   lastCommand?: string | null;
   /** The pane's previous commands, the newest first (command-history.ts): offered in its menu, never run. */
   history?: string[];
+  /** The pane's own background (Pane Settings' Background): each field set is the pane's, the rest the window's. */
+  background?: PaneBackground;
   /** When the pane last received bytes (ms since the epoch): its bar's change time once restored. */
   changedAt?: number;
+}
+
+/**
+ * A pane's own background, over the window's (Settings'): each field it has is the pane's; one it does not
+ * have is the window's ("Use the window's"). `type` may also be `none`: the background colour alone.
+ */
+export interface PaneBackground {
+  type?: 'image' | 'webpage' | 'none';
+  /** An image file's full path. */
+  imagePath?: string;
+  /** A webpage: a full path, `~/...`, a `file:` or an `http(s)` address. */
+  pageUrl?: string;
+  pageNetwork?: boolean;
+  /** How much of the image or the page shows through the background colour, 0 to 100. */
+  opacity?: number;
+  screenSpace?: boolean;
 }
 
 export interface SplitLayout {
@@ -124,6 +142,26 @@ function command(v: unknown): string | null {
   return withoutControls(v) || null;
 }
 
+/**
+ * A pane's own background read from a file: its fields of the right type and size (a path or an address
+ * plain, the opacity clamped), the others left out; null with none.
+ * @internal Exported for its tests.
+ */
+export function parsePaneBackground(raw: unknown): PaneBackground | null {
+  const r = fields(raw);
+  if (!r) return null;
+  const out: PaneBackground = {};
+  if (r.type === 'image' || r.type === 'webpage' || r.type === 'none') out.type = r.type;
+  const imagePath = path(r.imagePath);
+  if (imagePath) out.imagePath = imagePath;
+  const pageUrl = typeof r.pageUrl === 'string' ? path(r.pageUrl.trim()) : null;
+  if (pageUrl) out.pageUrl = pageUrl;
+  if (typeof r.pageNetwork === 'boolean') out.pageNetwork = r.pageNetwork;
+  if (typeof r.opacity === 'number' && Number.isFinite(r.opacity)) out.opacity = Math.round(Math.max(0, Math.min(100, r.opacity)));
+  if (typeof r.screenSpace === 'boolean') out.screenSpace = r.screenSpace;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 /** A pane's previous commands: each a command (`command`), once, at most LIMITS.history; [] if none is. */
 function commands(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
@@ -160,11 +198,13 @@ function parseLayoutNode(raw: unknown, depth = 0): LayoutNode | null {
     if (!paneId) return null;
     const lastCommand = command(r.lastCommand);
     const history = commands(r.history);
+    const background = parsePaneBackground(r.background);
     const changedAt = typeof r.changedAt === 'number' && Number.isFinite(r.changedAt) && r.changedAt > 0 ? r.changedAt : undefined;
     return {
       type: 'pane', id: paneId, shell: path(r.shell), startCwd: path(r.startCwd), cwd: path(r.cwd), command: command(r.command),
       ...(lastCommand ? { lastCommand } : {}),
       ...(history.length > 0 ? { history } : {}),
+      ...(background ? { background } : {}),
       ...(changedAt !== undefined ? { changedAt } : {}),
     };
   }

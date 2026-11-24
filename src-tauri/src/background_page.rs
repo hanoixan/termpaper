@@ -1,6 +1,8 @@
 //! The window's background webpage (Settings' Background type: Webpage): one sandboxed frame behind every
 //! pane of the window (src/background-page.ts), whose document Termpaper serves through its own scheme,
 //! `tpbg` (`http://tpbg.localhost` on Windows, `tpbg://localhost` elsewhere), under a token of the window's.
+//! A pane with a background of its own (Pane Settings' Background) has its own page, in its own frame,
+//! kept here beside the window's under the pane's id (`slot`), with a token of its own, by the same rules.
 //! The usage doc (docs/termpaper-usage.md, "Webpage backgrounds") says what a page can and cannot do.
 //!
 //! - A local page (a path, a `~/` path, or a `file:` URL) is served from its folder and the folders under
@@ -96,8 +98,9 @@ struct Page {
     source: Source,
 }
 
-/// Each window's page, by window label, and each window's generation: every open and close counts it up,
-/// and an open that finishes after a later one began (or a close) changes nothing.
+/// Each window's page, by window label, and each of its panes' own (`slot`), and each one's generation:
+/// every open and close counts it up, and an open that finishes after a later one began (or a close)
+/// changes nothing.
 #[derive(Default)]
 struct Windows {
     pages: HashMap<String, Page>,
@@ -111,6 +114,31 @@ fn windows() -> &'static Mutex<Windows> {
 
 fn lock() -> std::sync::MutexGuard<'static, Windows> {
     windows().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What separates a window's label from a pane's id in a pane's slot.
+const SLOT_MARK: char = '\u{1f}';
+
+/// Where a page is kept: the window's own (`label`), or pane `pane`'s of the window. None for a pane id
+/// that is not one (letters, digits, `-` and `_`, as layout.ts reads them).
+fn slot(label: &str, pane: Option<&str>) -> Option<String> {
+    match pane {
+        None => Some(label.to_string()),
+        Some(id)
+            if !id.is_empty()
+                && id.len() <= 128
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+        {
+            Some(format!("{label}{SLOT_MARK}{id}"))
+        }
+        Some(_) => None,
+    }
+}
+
+/// Whether `key` is window `label`'s slot, or one of its panes'.
+fn of_window(key: &str, label: &str) -> bool {
+    key.strip_prefix(label)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(SLOT_MARK))
 }
 
 impl Windows {
@@ -989,9 +1017,14 @@ fn respond(label: &str, path: &str, range_header: Option<&str>) -> Response<Vec<
     let (token, rest) = path.split_once('/').unwrap_or((path, ""));
     let page = {
         let windows = lock();
-        match windows.pages.get(label) {
-            Some(p) if !token.is_empty() && p.token == token => p.clone(),
-            _ => return plain(StatusCode::NOT_FOUND, "Not found", NO_PAGE_POLICY),
+        // The window's page or one of its panes', by its token.
+        let found = windows
+            .pages
+            .iter()
+            .find(|(key, p)| of_window(key, label) && !token.is_empty() && p.token == token);
+        match found {
+            Some((_, p)) => p.clone(),
+            None => return plain(StatusCode::NOT_FOUND, "Not found", NO_PAGE_POLICY),
         }
     };
     let policy = if page.network {
@@ -1073,13 +1106,19 @@ pub fn handle<R: tauri::Runtime>(
     });
 }
 
-/// Whether a frame of window `label` may go to `url` as its background page: one of its own URLs under its
-/// token, or with network access on, a page of one of the `http(s)` page's hosts.
+/// Whether a frame of window `label` may go to `url` as its background page or one of its panes': one of
+/// that page's own URLs under its token, or with network access on, a page of one of the `http(s)` page's
+/// hosts.
 pub fn frame_allowed(label: &str, url: &str) -> bool {
     let windows = lock();
-    let Some(page) = windows.pages.get(label) else {
-        return false;
-    };
+    windows
+        .pages
+        .iter()
+        .any(|(key, page)| of_window(key, label) && page_allows(page, url))
+}
+
+/// Whether `page`'s frame may go to `url` (`frame_allowed`).
+fn page_allows(page: &Page, url: &str) -> bool {
     if url.starts_with(&own(&page.token)) {
         return true;
     }
@@ -1093,11 +1132,11 @@ pub fn frame_allowed(label: &str, url: &str) -> bool {
     }
 }
 
-/// The window's page is gone with it.
+/// The window's page, and its panes', are gone with it.
 pub fn forget(label: &str) {
     let mut windows = lock();
-    windows.pages.remove(label);
-    windows.generation.remove(label);
+    windows.pages.retain(|key, _| !of_window(key, label));
+    windows.generation.retain(|key, _| !of_window(key, label));
 }
 
 /// What the frame is given: its URL, and whether Termpaper serves its page itself (`served`: its runtime
@@ -1469,22 +1508,26 @@ pub fn end_trial(app: &tauri::AppHandle) {
     }
 }
 
-/// The window's background page, from Settings (`backgroundPageUrl`, `backgroundPageNetwork`): what its
-/// frame is given (src/background-page.ts). On macOS and Linux a page that was open when an earlier run
-/// ended without exiting is not opened again (`trial_file`): the error says SAFE_MODE, until `retry`.
+/// The window's background page, from Settings (`backgroundPageUrl`, `backgroundPageNetwork`), or with
+/// `pane` that pane's own (Pane Settings' Background): what its frame is given (src/background-page.ts).
+/// On macOS and Linux a page that was open when an earlier run ended without exiting is not opened again
+/// (`trial_file`): the error says SAFE_MODE, until `retry`.
 #[tauri::command]
 pub async fn background_page_open(
     window: tauri::WebviewWindow,
     source: String,
     network: bool,
     retry: Option<bool>,
+    pane: Option<String>,
 ) -> Result<Opened, String> {
     use tauri::Manager;
-    let label = window.label().to_string();
+    let label = slot(window.label(), pane.as_deref()).ok_or("not a pane's id")?;
+    // As the log says it: the window, and the pane's page (never its id: the log is the user's to send).
+    let said = format!("window {}{}", window.label(), if pane.is_some() { ", a pane's" } else { "" });
     let app = window.app_handle().clone();
     if !cfg!(windows) && retry != Some(true) && left_open_before(&app, &source) {
         crate::applog::warn(&format!(
-            "window {label}: the background page was open when Termpaper last ended without exiting: not opened again"
+            "{said}: the background page was open when Termpaper last ended without exiting: not opened again"
         ));
         return Err(format!(
             "{SAFE_MODE}: this page was open when Termpaper last stopped without quitting, so it was not opened again"
@@ -1497,17 +1540,20 @@ pub async fn background_page_open(
         Ok(_) if !cfg!(windows) => trial(&app, &source),
         Ok(_) => {}
         Err(e) => crate::applog::warn(&format!(
-            "window {label}: the background page did not open: {e}"
+            "{said}: the background page did not open: {e}"
         )),
     }
     opened
 }
 
-/// The window has no background page now (Background type: Image, or no URL).
+/// The window has no background page now (Background type: Image, or no URL), or with `pane`, that pane
+/// has none of its own.
 #[tauri::command]
-pub fn background_page_close(window: tauri::WebviewWindow) {
+pub fn background_page_close(window: tauri::WebviewWindow, pane: Option<String>) {
     use tauri::Manager;
-    close(window.label());
+    if let Some(key) = slot(window.label(), pane.as_deref()) {
+        close(&key);
+    }
     // Another window may still show the page: the trial goes on while any does.
     if lock().pages.is_empty() {
         end_trial(window.app_handle());
@@ -1911,6 +1957,33 @@ mod tests {
                 == StatusCode::OK
         );
         forget("w-policy");
+    }
+
+    #[test]
+    fn a_panes_page_is_served_to_its_window_beside_the_windows_own_and_goes_with_it() {
+        let root = folder();
+        let source = root.join("index.html").to_string_lossy().into_owned();
+        let own = opened("w-panes", &source, false).unwrap();
+        let pane = slot("w-panes", Some("p-1")).unwrap();
+        let panes = opened(&pane, &source, false).unwrap();
+        assert_ne!(path_of(&own), path_of(&panes));
+        for o in [&own, &panes] {
+            assert_eq!(respond("w-panes", &path_of(o), None).status(), StatusCode::OK);
+            assert!(frame_allowed("w-panes", &o.url));
+            // Not another window's, nor one whose label begins the same.
+            assert_eq!(respond("w-panes-2", &path_of(o), None).status(), StatusCode::NOT_FOUND);
+            assert!(!frame_allowed("w-panes-2", &o.url));
+        }
+        assert_eq!(slot("w", Some("a/b")), None);
+        assert_eq!(slot("w", Some("")), None);
+        // The pane's page closed: the window's stays.
+        close(&pane);
+        assert_eq!(respond("w-panes", &path_of(&panes), None).status(), StatusCode::NOT_FOUND);
+        assert_eq!(respond("w-panes", &path_of(&own), None).status(), StatusCode::OK);
+        let again = opened(&pane, &source, false).unwrap();
+        forget("w-panes");
+        assert_eq!(respond("w-panes", &path_of(&again), None).status(), StatusCode::NOT_FOUND);
+        assert!(!lock().pages.keys().any(|k| of_window(k, "w-panes")));
     }
 
     #[test]

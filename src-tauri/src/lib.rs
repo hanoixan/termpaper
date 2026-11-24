@@ -170,7 +170,11 @@ async fn pick_image_file(
     window: tauri::WebviewWindow,
 ) -> Result<Option<String>, String> {
     let default_dir = config::data_dir(&app_handle).ok();
-    let picked = file_dialog::pick_file(window, default_dir, &file_dialog::IMAGES).await;
+    // The dev harness's answer instead of the dialog (dev_harness.rs; none in any other build).
+    let picked = match dev_harness::take_dialog_answer() {
+        Some(file) => Some(file),
+        None => file_dialog::pick_file(window, default_dir, &file_dialog::IMAGES).await,
+    };
     Ok(picked.map(|p| p.to_string_lossy().to_string()))
 }
 

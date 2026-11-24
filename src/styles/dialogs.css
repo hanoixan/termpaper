@@ -76,6 +76,23 @@
 }
 .pane-config-button:hover { background: var(--tp-surface1); }
 .pane-config-note { color: var(--tp-overlay0); font-size: 11px; padding: 6px 0 8px; }
+/* Pane settings' Background: a heading over its fields, each "Use the window's" until set. */
+.pane-config-section { padding-top: 4px; border-top: 1px solid var(--tp-surface0); }
+.pane-config-row[hidden] { display: none; }
+.pane-config-select {
+  background-color: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  padding: 3px 6px;
+  font: inherit;
+}
+.pane-config-file { display: flex; align-items: center; gap: 6px; }
+.pane-config-filename { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--tp-overlay0); }
+.pane-config-filename.pane-config-own { color: var(--tp-text); }
+.pane-config-file .pane-config-button { padding: 1px 8px; }
+.pane-config-slider { display: flex; flex-direction: column; gap: 2px; }
+.pane-config-slider span { color: var(--tp-overlay0); }
 .pane-config-done {
   float: right;
   background: var(--tp-surface0);

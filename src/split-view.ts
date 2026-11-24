@@ -24,6 +24,8 @@ import type { PathStep } from './focus-size';
 import { restoredScrollback, SCROLLBACK_LINES } from './scrollback';
 import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
+import { PaneBackdrop } from './pane-backdrop';
+import type { PaneBackground } from './layout';
 import { StartupInput } from './startup-input';
 import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
@@ -146,6 +148,8 @@ export interface ViewLeaf extends PaneMeta {
   lastCommand: LastCommand;
   /** The commands typed at its prompt, the newest first, saved with the pane (command-history.ts). */
   commandHistory: CommandHistory;
+  /** Its background: the window's, or its own (Pane Settings' Background: pane-backdrop.ts). */
+  backdrop: PaneBackdrop;
   /** A placeholder's (its shell failed to start): the history it was restored with, saved as is. */
   keptScrollback?: string | null;
   /** A placeholder's: what failed to start, and why. */
@@ -189,6 +193,8 @@ export interface LeafOptions {
   lastCommand?: string | null;
   /** The pane's previous commands, kept with it (command-history.ts). */
   history?: readonly string[];
+  /** The pane's own background, kept with it (pane-backdrop.ts); none, the window's. */
+  background?: PaneBackground | null;
   /** When the pane last received bytes, saved with it (ms since the epoch); its start otherwise. */
   changedAt?: number;
   /** Type `lastCommand` at the shell's first prompt, without Enter (a restore). */
@@ -447,6 +453,13 @@ export class SplitViewTree {
     container.className = 'split-view-leaf';
     container.style.backgroundColor = paneColour();
     parentContainer.appendChild(container);
+    const paneId = opts.paneId ?? crypto.randomUUID();
+    // Its background, the window's or its own; its text drawn over it or not as that changes.
+    const backdrop = new PaneBackdrop(container, paneId, opts.background, getSettings(), () => withLeaf((leaf) => leaf.terminal.focus(), undefined), (on) => withLeaf((leaf) => {
+      leaf.renderer.setTransparentBackground(on);
+      leaf.miniSplit.setTransparentBackground(on);
+    }, undefined));
+    backdrop.apply(getSettings());
 
     /** What the pane listens with outside its own elements, until it is disposed. */
     const listening = new AbortController();
@@ -459,7 +472,7 @@ export class SplitViewTree {
     const header = createPaneHeader(opts.changedAt ?? Date.now());
     applyPaneHeaderSettings(header, getSettings());
     container.prepend(header.el);
-    const hasBackgroundImage = transparentPanes();
+    const hasBackgroundImage = backdrop.transparent;
     // The callbacks below that take the leaf run once it is made (none is called while it is being made:
     // events come later). Called before, one does nothing, as `otherwise`.
     let made = false;
@@ -626,7 +639,7 @@ export class SplitViewTree {
       },
       selection: () => withLeaf((leaf) => leaf.selectionCursor.getRectText() ?? (leaf.terminal.getSelection() || null), null),
       // Over the background image as the pane's text is (main.ts sets both when it changes).
-      renderer: (term) => attachRenderer(term, { transparent: transparentPanes() }),
+      renderer: (term) => attachRenderer(term, { transparent: backdrop.transparent }),
       links: (term) => {
         attachLinks(term);
         setLinkNotice(term, linkNotice);
@@ -635,7 +648,7 @@ export class SplitViewTree {
 
     const leaf: ViewLeaf = {
       kind: 'leaf',
-      paneId: opts.paneId ?? crypto.randomUUID(),
+      paneId,
       sessionId,
       shellPath,
       terminal,
@@ -682,6 +695,7 @@ export class SplitViewTree {
       outputSinceSnapshot: false,
       lastCommand,
       commandHistory,
+      backdrop,
       ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
       header,
       miniSplit,
@@ -711,6 +725,7 @@ export class SplitViewTree {
       keyModes,
       lastCommand,
       commandHistory,
+      backdrop,
       protocol,
       services.dprWatch,
       selectionCursor,
@@ -986,6 +1001,7 @@ export class SplitViewTree {
         ...(node.lastCommand.command ? { lastCommand: node.lastCommand.command } : {}),
         // Kept only while Remember previous commands is on: off, a pane's are forgotten at its next save.
         ...(getSettings().rememberCommands && node.commandHistory.commands.length > 0 ? { history: [...node.commandHistory.commands] } : {}),
+        ...(node.backdrop.background ? { background: node.backdrop.background } : {}),
         ...(node.header?.changedAt !== undefined ? { changedAt: node.header.changedAt } : {}),
       }
       : { type: 'split', direction: node.direction, sizes: normalizeSizes(node.sizes, node.children.length), children: node.children.map(capture) };
@@ -1005,7 +1021,7 @@ export class SplitViewTree {
         const leaf = this.createLeaf(session.sessionId, parentEl, node.shell, {
           paneId: node.id, startCwd: node.startCwd, command: node.command, runCommand: runCommands,
           cwd: node.cwd, scrollback: scrollback[node.id] ?? null, failed: session.failed,
-          lastCommand: node.lastCommand ?? null, typeLastCommand: runCommands, history: node.history ?? [],
+          lastCommand: node.lastCommand ?? null, typeLastCommand: runCommands, history: node.history ?? [], background: node.background ?? null,
           ...(node.changedAt !== undefined ? { changedAt: node.changedAt } : {}),
           ...(carried?.(node.id) ?? {}),
         });
@@ -1060,6 +1076,7 @@ export class SplitViewTree {
         paneId: placeholder.paneId, startCwd: placeholder.startCwd, cwd: placeholder.cwd, scrollback: history,
         // The command the restore could not type: typed at the default shell's prompt.
         lastCommand: placeholder.lastCommand.command, typeLastCommand: true, history: placeholder.commandHistory.commands,
+        background: placeholder.backdrop.background,
       }));
     } finally {
       this._startingDefault.delete(placeholder);
@@ -1098,7 +1115,7 @@ export class SplitViewTree {
       const made = this.createLeaf(sessionId, leaf.container.parentElement!, shellPath, {
         // Shown until the shell reports its folder: the pane's, not the one asked for (it may not exist).
         paneId: leaf.paneId, startCwd: leaf.startCwd, command: leaf.initialCommand, runCommand: true, cwd: leaf.cwd, scrollback: history,
-        lastCommand: leaf.lastCommand.command, history: leaf.commandHistory.commands,
+        lastCommand: leaf.lastCommand.command, history: leaf.commandHistory.commands, background: leaf.backdrop.background,
       });
       // Its history (none, or the old one marked restored) is saved anew.
       made.outputSinceSnapshot = true;
@@ -1498,7 +1515,11 @@ export class SplitViewTree {
 
   /** `leaf`'s Pane Settings, centred in it (pane-config.ts). */
   private openPaneSettings(leaf: ViewLeaf): void {
-    openPaneConfig(leaf, { restart: (shell, keepHistory) => this.restartPane(leaf, shell, keepHistory) })
+    openPaneConfig(leaf, {
+      restart: (shell, keepHistory) => this.restartPane(leaf, shell, keepHistory),
+      background: () => leaf.backdrop.background,
+      setBackground: (own) => leaf.backdrop.set(own, getSettings()),
+    })
       .catch(warnWith('split', 'Could not open the pane settings:'));
   }
 

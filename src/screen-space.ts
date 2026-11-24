@@ -428,10 +428,15 @@ export function startScreenSpace(why: string | null): void {
   changed();
 }
 
-/** The settings ask for screen space (`on`) or not (settings.ts). */
-export function setScreenSpaceWanted(on: boolean): void {
-  if (on === wanted) return;
-  wanted = on;
+/** Who asks for screen space now: the window's settings (`window`), and panes with a background of their own. */
+const askers = new Set<string>();
+
+/** The settings ask for screen space (`on`) or not (settings.ts), or with `by`, a pane's own (pane-backdrop.ts). */
+export function setScreenSpaceWanted(on: boolean, by = 'window'): void {
+  if (on) askers.add(by);
+  else askers.delete(by);
+  if (askers.size > 0 === wanted) return;
+  wanted = askers.size > 0;
   follow();
   // Screen space shown or left: the background goes where it now belongs.
   changed();
@@ -446,6 +451,7 @@ export const screenSpaceForTests = {
   reset(): void {
     off = null;
     wanted = false;
+    askers.clear();
     started = false;
     watching = false;
     geometry = null;

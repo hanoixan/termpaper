@@ -293,7 +293,7 @@ export class MiniSplit {
       own.theme = main.theme;
       this.term.setColorTransform(terminalColorTransform());
       // The pane's colour as shown (Color override applied), or clear over the background webpage.
-      if (this.box) this.box.style.backgroundColor = paneColour();
+      if (this.box) this.box.style.backgroundColor = paneColour(this.box);
     }
     const setting = off ? 0 : getSettings().miniSplitRows;
     let rows = miniSplitRowsFor(setting, this.main.rows);
@@ -404,7 +404,7 @@ export class MiniSplit {
 
     const box = document.createElement('div');
     box.className = 'mini-split';
-    box.style.backgroundColor = paneColour();
+    box.style.backgroundColor = paneColour(this.host);
     const inner = document.createElement('div');
     inner.className = 'mini-split-inner';
     box.appendChild(inner);

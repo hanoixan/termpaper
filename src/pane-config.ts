@@ -5,12 +5,20 @@
  * end and its history is cleared (the pane's own shell chosen: restarted, its
  * history kept). Folder and command apply when the pane next starts (a
  * restore, a preset, or a shell chosen here).
+ *
+ * Its Background section is Settings' background for this pane alone (pane-backdrop.ts): the type, the
+ * image or the page's address, the page's network access, the opacity and screen space, each "Use the
+ * window's" until set here, and applied at once.
  */
 
 import { listShells, pickerEntries, pickShell } from './shell-picker';
 import type { ShellInfo } from './shell-picker';
 import type { PaneMeta } from './session';
 import { warnWith } from './log';
+import { invoke } from './invoke';
+import { getSettings } from './settings';
+import { wireSlider } from './slider';
+import type { PaneBackground } from './layout';
 
 let open: HTMLElement | null = null;
 /** The open panel's close, as Escape closes it (the pane's terminal takes the keyboard back). */
@@ -39,6 +47,131 @@ interface PaneConfigActions {
    * the new pane, or null if it did not start (the pane keeps its shell).
    */
   restart(shellPath: string | null, keepHistory: boolean): Promise<unknown>;
+  /** The pane's own background (pane-backdrop.ts), or null: the window's. */
+  background(): PaneBackground | null;
+  /** The pane's own background from now on (null: the window's), applied at once. */
+  setBackground(own: PaneBackground | null): void;
+}
+
+/** What each background field says while it is the window's. */
+const WINDOWS = 'Use the window\'s';
+
+/** A file's name, from its full path. */
+const fileName = (path: string) => path.replace(/\\/g, '/').split('/').pop() || path;
+
+/**
+ * Pane settings' Background, in `panel`: each field the pane's own once set, the window's ("Use the
+ * window's") until then; a change applies at once (`actions.setBackground`).
+ */
+function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
+  const own: PaneBackground = { ...(actions.background() ?? {}) };
+  const heading = document.createElement('div');
+  heading.className = 'pane-config-title pane-config-section';
+  heading.textContent = 'Background';
+  panel.appendChild(heading);
+
+  const rows: Record<'type' | 'image' | 'page' | 'network' | 'opacity' | 'screen', HTMLElement> = {} as never;
+  const row = (key: keyof typeof rows, label: string, control: HTMLElement) => {
+    const el = document.createElement('label');
+    el.className = 'pane-config-row';
+    el.dataset.background = key;
+    const text = document.createElement('span');
+    text.textContent = label;
+    el.append(text, control);
+    panel.appendChild(el);
+    rows[key] = el;
+  };
+  const set = <K extends keyof PaneBackground>(key: K, value: PaneBackground[K] | undefined) => {
+    if (value === undefined) delete own[key];
+    else own[key] = value;
+    actions.setBackground(Object.keys(own).length > 0 ? { ...own } : null);
+    refresh();
+  };
+  /** A list of the window's choice and the pane's own ones. */
+  const choice = (key: 'type' | 'pageNetwork' | 'screenSpace', options: [string, string][], toValue: (v: string) => PaneBackground[typeof key]) => {
+    const select = document.createElement('select');
+    select.className = 'pane-config-select';
+    const all: [string, string][] = [['', WINDOWS], ...options];
+    for (const [value, label] of all) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      select.appendChild(option);
+    }
+    const now = own[key];
+    select.value = now === undefined ? '' : typeof now === 'boolean' ? (now ? 'on' : 'off') : now;
+    select.addEventListener('change', () => set(key, select.value ? toValue(select.value) : undefined));
+    return select;
+  };
+  const onOff = (v: string) => v === 'on';
+
+  row('type', 'Background type', choice('type', [['image', 'Image'], ['webpage', 'Webpage'], ['none', 'None (the color alone)']], (v) => v as PaneBackground['type']));
+
+  // The image: its file's name, ... to pick one, x for the window's again.
+  const imageRow = document.createElement('div');
+  imageRow.className = 'pane-config-file';
+  const imageName = document.createElement('span');
+  imageName.className = 'pane-config-filename';
+  const pick = document.createElement('button');
+  pick.type = 'button';
+  pick.className = 'pane-config-button pane-config-pick';
+  pick.textContent = '...';
+  pick.addEventListener('click', () => {
+    invoke<string | null>('pick_image_file').then((path) => { if (path) set('imagePath', path); }).catch(warnWith('pane', 'Could not pick an image:'));
+  });
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'pane-config-button pane-config-clear';
+  clear.textContent = '\u00d7';
+  clear.addEventListener('click', () => set('imagePath', undefined));
+  imageRow.append(imageName, pick, clear);
+  row('image', 'Background image', imageRow);
+
+  // The page's address, taken as it is committed (Enter, or leaving the field): each change loads it again.
+  const page = document.createElement('input');
+  page.type = 'text';
+  page.spellcheck = false;
+  page.placeholder = WINDOWS;
+  page.value = own.pageUrl ?? '';
+  page.addEventListener('change', () => set('pageUrl', page.value.trim() || undefined));
+  row('page', 'Background webpage', page);
+
+  row('network', 'Background has network access', choice('pageNetwork', [['on', 'On'], ['off', 'Off']], onOff));
+
+  // The opacity: Termpaper's slider; a double click gives the window's back.
+  const opacityLabel = document.createElement('span');
+  const opacity = document.createElement('input');
+  opacity.type = 'range';
+  opacity.min = '0';
+  opacity.max = '100';
+  opacity.step = '1';
+  opacity.className = 'settings-slider pane-config-opacity';
+  opacity.addEventListener('input', () => set('opacity', Number(opacity.value)));
+  wireSlider(opacity, () => set('opacity', undefined));
+  const opacityBox = document.createElement('div');
+  opacityBox.className = 'pane-config-slider';
+  opacityBox.append(opacityLabel, opacity);
+  row('opacity', 'Background opacity', opacityBox);
+
+  row('screen', 'Screen space', choice('screenSpace', [['on', 'On'], ['off', 'Off']], onOff));
+
+  /** What each field shows, and which show for the type the pane has. */
+  function refresh(): void {
+    const window = getSettings();
+    imageName.textContent = own.imagePath ? fileName(own.imagePath) : `${WINDOWS}${window.backgroundImagePath ? ` (${fileName(window.backgroundImagePath)})` : ''}`;
+    imageName.classList.toggle('pane-config-own', !!own.imagePath);
+    clear.disabled = !own.imagePath;
+    const value = own.opacity ?? window.backgroundImageOpacity;
+    if (document.activeElement !== opacity) opacity.value = String(value);
+    opacityLabel.textContent = own.opacity === undefined ? `${WINDOWS} (${value}%)` : `${value}%`;
+    const type = own.type ?? window.backgroundType;
+    rows.image.hidden = type !== 'image';
+    rows.page.hidden = type !== 'webpage';
+    rows.network.hidden = type !== 'webpage';
+    rows.opacity.hidden = type === 'none';
+    rows.screen.hidden = type === 'none';
+  }
+  refresh();
 }
 
 /**
@@ -154,6 +287,8 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   note.className = 'pane-config-note';
   note.textContent = 'Starting folder and initial command apply the next time this pane starts.';
   panel.appendChild(note);
+
+  addBackground(panel, actions);
 
   const done = document.createElement('button');
   done.className = 'pane-config-done';

@@ -371,8 +371,26 @@ function applyBackgroundColor(): void {
   // for every pane and the space between them; the panes themselves are clear.
   if (root) root.style.backgroundColor = pageShown ? pageOverlay() : bg;
   for (const leaf of document.querySelectorAll<HTMLElement>('.split-view-leaf')) {
+    if (ownBackgrounds?.style(leaf)) continue;
     leaf.style.backgroundColor = paneColour();
   }
+}
+
+/**
+ * The panes with a background of their own (pane-backdrop.ts): `style` styles a layer of such a pane (its
+ * own, or its mini split's) and says so, false for a layer of the window's; `colour` is such a layer's
+ * colour, null for the window's.
+ */
+let ownBackgrounds: { style(layer: HTMLElement): boolean; colour(layer: Element): string | null } | null = null;
+
+export function setOwnBackgrounds(own: typeof ownBackgrounds): void {
+  ownBackgrounds = own;
+}
+
+/** The background colour over a background, as much as `opacity` (0 to 100) leaves of it: an image's or a page's overlay. */
+export function overlayColour(opacity: number): string {
+  const [r, g, b] = hexToRgb(shownBackgroundColor());
+  return `rgba(${r},${g},${b},${1 - opacity / 100})`;
 }
 
 /** Whether Settings offers Window opacity here (window_platform): where it does not, the window is opaque. */
@@ -574,8 +592,13 @@ export function setBackgroundPageShown(on: boolean): void {
   applyPaneBackgrounds();
 }
 
-/** A pane's own colour: the background colour, or clear over the background webpage (its root has the overlay). */
-export function paneColour(): string {
+/**
+ * A pane's own colour: the background colour, or clear over the background webpage (its root has the
+ * overlay); a layer of a pane with a background of its own (`layer`), that pane's.
+ */
+export function paneColour(layer?: Element | null): string {
+  const own = layer ? ownBackgrounds?.colour(layer) : null;
+  if (own) return own;
   return pageShown ? 'transparent' : shownBackgroundColor();
 }
 
@@ -639,6 +662,7 @@ export function applyPaneBackgrounds(root: ParentNode = document): void {
   const layers = [...root.querySelectorAll<HTMLElement>(IMAGE_LAYERS)];
   if (root instanceof HTMLElement && root.matches(IMAGE_LAYERS)) layers.unshift(root);
   for (const layer of layers) {
+    if (ownBackgrounds?.style(layer)) continue;
     layer.style.backgroundColor = paneColour();
     if (image) {
       // Layer: semi-transparent backgroundColor on top of image controls effective opacity
@@ -674,7 +698,8 @@ let layersInScreen = false;
  * properties (`SCREEN_SIZE`, `SCREEN_POSITION`): true while they hold, false for the window's own.
  */
 function placeScreenImage(): boolean {
-  const g = screenGeometry();
+  // Only as Settings asks: a pane's own may want screen space while the window's does not.
+  const g = current.backgroundScreenSpace ? screenGeometry() : null;
   const root = document.documentElement;
   // Decoded only once screen space asks for it: placed when it is.
   if (g && !imageSize) measureImage(cachedImageDataUrl);

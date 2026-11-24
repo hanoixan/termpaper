@@ -9,6 +9,7 @@ import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
 import { BackgroundPage } from './background-page';
+import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
 import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
 import { setPrimarySelection } from './primary-selection';
 import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
@@ -221,7 +222,10 @@ async function main() {
     if (askingMinimized !== null) clearTimeout(askingMinimized);
     askingMinimized = setTimeout(() => {
       askingMinimized = null;
-      win.isMinimized().then((on) => backgroundPage.setMinimized(on)).catch(warnWith('window', 'isMinimized failed:'));
+      win.isMinimized().then((on) => {
+        backgroundPage.setMinimized(on);
+        setPanePagesMinimized(on);
+      }).catch(warnWith('window', 'isMinimized failed:'));
     }, MINIMIZED_ASK_MS);
   }).catch(warnWith('window', 'Could not watch the window size:'));
   // Screen space backgrounds (screen-space.ts): the window follows its place on the desktop while Settings
@@ -229,11 +233,13 @@ async function main() {
   onScreenSpaceFailure((why) => settingsPanel.showScreenSpaceError(why));
   startScreenSpace(platform.screenSpaceOff ?? null);
   // Windows: a frame's own process ended: the background page is made again (crash.rs).
-  getCurrentWebviewWindow().listen('termpaper://frame-gone', () => backgroundPage.remake())
+  getCurrentWebviewWindow().listen('termpaper://frame-gone', () => {
+    backgroundPage.remake();
+    remakePanePages();
+  })
     .catch(warnWith('window', 'Could not hear of frames ending:'));
 
-  // When settings change, update all terminal themes and toggle the transparent background
-  let prevHadImage = transparentPanes();
+  // When settings change, update all terminal themes, and each pane's background (its own over the window's).
   // Windows, in the system's frame: Mica under the strip as Settings has it. Off, nothing is set: the
   // backdrop is the system's choice until Mica is turned on.
   let micaOn = false;
@@ -254,17 +260,12 @@ async function main() {
     const theme = computeTerminalTheme();
     const themeText = JSON.stringify(theme);
     const transform = terminalColorTransform();
-    const hasImage = transparentPanes(settings);
     backgroundPage.apply(settings);
-    const imageToggled = hasImage !== prevHadImage;
-    prevHadImage = hasImage;
 
     const scrollBar = scrollBarLook(settings);
     tabManager.forEachTerminal((terminal, leaf) => {
-      if (imageToggled) {
-        leaf.renderer.setTransparentBackground(hasImage);
-        leaf.miniSplit.setTransparentBackground(hasImage);
-      }
+      // Its text over a background or not, as it changes (pane-backdrop.ts tells the renderers).
+      leaf.backdrop.apply(settings);
       leaf.scrollBar.apply(scrollBar);
       applyColours(terminal, theme, themeText, transform);
       applyTerminalPadding(terminal, settings.terminalPadding);

@@ -173,12 +173,19 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
 /**
  * Points over the panes where they draw nothing of their own (each pane's lower right, away from its text),
  * and with `miniSplit` one over pane 0's mini split (opened by scrolling the pane back: it needs history),
- * with the colour the page paints there and the page's size, for background.render.
+ * with the colour the page paints there and the page's size, for background.render. With `pane`, that pane
+ * alone, over its own page (Pane Settings' Background: pane-backdrop.ts) rather than the window's.
  */
-export async function backgroundPoints(leaves: Leaves, params: Record<string, unknown>) {
-  const f = frame();
-  if (!f) throw new Error('no background page');
-  await until(() => document.documentElement.classList.contains('tp-background-page') || null, 'the background page to show', 10_000);
+export async function backgroundPoints(all: Leaves, params: Record<string, unknown>) {
+  const own = typeof params.pane === 'number' ? all()[params.pane] : undefined;
+  if (typeof params.pane === 'number' && !own) throw new Error(`no pane ${params.pane}`);
+  const leaves: Leaves = own ? () => [own] : all;
+  if (own) {
+    await until(() => own.container.classList.contains('tp-pane-page') || null, "the pane's own page to show", 10_000);
+  } else {
+    if (!frame()) throw new Error('no background page');
+    await until(() => document.documentElement.classList.contains('tp-background-page') || null, 'the background page to show', 10_000);
+  }
   // Every terminal drawn again first, then a moment: WebKitGTK's snapshot of the window (perfbox's) at times
   // still had a terminal's drawing from before the page showed, which the screen did not.
   for (const leaf of leaves()) {
