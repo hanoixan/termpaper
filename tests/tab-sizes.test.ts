@@ -33,23 +33,38 @@ describe('the tabs\' sizes', () => {
     expect(tabHeight(11, 12)).toBeGreaterThan(tabHeight(11, 8));
   });
   it('are clamped into Settings\' ranges', () => {
-    const s = parseSettings('{"tabTitleSizePt": -3, "tabShellSizePt": 2, "tabWidth": 500}');
-    expect([s.tabTitleSizePt, s.tabShellSizePt, s.tabWidth]).toEqual([0, 8, 128]);
+    const s = parseSettings('{"tabTitleSizePt": -3, "tabShellSizePt": -2, "tabWidth": 500}');
+    expect([s.tabTitleSizePt, s.tabShellSizePt, s.tabWidth]).toEqual([0, 0, 256]);
+    expect(parseSettings('{"tabShellSizePt": 2}').tabShellSizePt).toBe(2);
     const t = parseSettings('{"tabTitleSizePt": 99, "tabShellSizePt": 99, "tabWidth": 3}');
     expect([t.tabTitleSizePt, t.tabShellSizePt, t.tabWidth]).toEqual([24, 24, 16]);
     expect(parseSettings('{"tabWidth": "wide"}').tabWidth).toBe(128);
   });
-  it('fit the close button in the shell line', () => {
+  it('fit the close button in the shell line, or with none in the tab', () => {
     expect(closeButtonSize(24)).toBe(16);
     expect(closeButtonSize(8)).toBeCloseTo(8 * 4 / 3 * 1.2);
     expect(closeButtonSize(8)).toBeLessThan(16);
+    // No shell line: the tab within its padding, 16 px at most (the default title's), 5 px with no lines.
+    expect(closeButtonSize(0, 11)).toBe(16);
+    expect(closeButtonSize(0, 4)).toBe(tabHeight(4, 0) - 3);
+    expect(closeButtonSize(0, 0)).toBe(5);
   });
-  it('are tokens the CSS takes, and size 0 hides the title', () => {
+  it('are 8 px tall at the least, as with neither line', () => {
+    expect(tabHeight(0, 0)).toBe(8);
+    expect(tabHeight(0, 1)).toBe(8);
+    expect(tabStripHeight(0, 0)).toBe(10);
+  });
+  it('are tokens the CSS takes, and size 0 hides the title or the shell line', () => {
     const root = document.createElement('div');
     expect(applyTabLook({ tabTitleSizePt: 0, tabShellSizePt: 10, tabWidth: 64 }, root)).toBe(tabStripHeight(0, 10));
     expect(root.classList.contains('tp-tab-no-title')).toBe(true);
+    expect(root.classList.contains('tp-tab-no-shell')).toBe(false);
     expect(root.style.getPropertyValue('--tp-tab-width')).toBe('64px');
     expect(root.style.getPropertyValue('--tp-tab-shell-size')).toBe('10pt');
+    // Shell size 0: no shell line, the close button the title line's 16 px.
+    applyTabLook({ tabTitleSizePt: 11, tabShellSizePt: 0, tabWidth: 256 }, root);
+    expect(root.classList.contains('tp-tab-no-shell')).toBe(true);
+    expect(root.style.getPropertyValue('--tp-tab-close-size')).toBe('16px');
     applyTabLook({ tabTitleSizePt: 11, tabShellSizePt: 8, tabWidth: 128 }, root);
     expect(root.classList.contains('tp-tab-no-title')).toBe(false);
   });

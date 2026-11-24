@@ -220,7 +220,7 @@ export class SettingsPanel {
     this.addCheckbox(body, 'viewTabOnHover', 'View tab on hover', false);
     // The tabs' sizes (tab-look.ts): the strip takes its height from the two fonts.
     this.addSlider(body, 'tabTitleSizePt', 'Tab title size', 0, TAB_TITLE_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
-    this.addSlider(body, 'tabShellSizePt', 'Tab shell size', TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, 1, (v) => `${v} pt`);
+    this.addSlider(body, 'tabShellSizePt', 'Tab shell size', TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
     this.addSlider(body, 'tabWidth', 'Tab width', TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, 1, px);
 
     this.addCheckbox(body, 'equalizePanes', 'Equal pane sizes on split/close', false);

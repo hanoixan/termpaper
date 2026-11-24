@@ -225,15 +225,20 @@ describe('View tab on hover while the strip scrolls', () => {
   });
 });
 
-describe('the selected tab\'s outline (titlebar.css)', () => {
-  it('is 0.5 px in its text colour round its top and sides, along its corner, none at its bottom', () => {
+describe('the tabs\' outlines (titlebar.css)', () => {
+  it('are 1 px round the top and sides, along the corner, open at the bottom: the selected tab\'s in its text colour, the others\' in its background', () => {
     const titlebar = css('titlebar.css');
-    const rule = /\.titlebar-tab\.active::before \{([^}]*)\}/.exec(titlebar)?.[1] ?? '';
-    expect(rule).toMatch(/border: 0\.5px solid currentColor;/);
+    const rule = /\.titlebar-tab::before \{([^}]*)\}/.exec(titlebar)?.[1] ?? '';
+    expect(rule).toMatch(/border: 1px solid var\(--tp-chrome-tab-active\);/);
     expect(rule).toMatch(/border-bottom: none;/);
     expect(rule).toMatch(/border-top-right-radius: var\(--tp-tab-radius\);/);
+    expect(rule).toMatch(/inset: 0;/);
     expect(rule).toMatch(/pointer-events: none;/);
-    expect(titlebar).toMatch(/\.titlebar-tab\.active \{ position: relative;/);
+    expect(titlebar).toMatch(/\.titlebar-tab\.active::before \{ border-color: currentColor; \}/);
+    expect(titlebar).toMatch(/\.titlebar-tab \{ position: relative; \}/);
+  });
+  it('hide the shell line at size 0', () => {
+    expect(css('titlebar.css')).toMatch(/html\.tp-tab-no-shell \.tab-shell-row \{ display: none; \}/);
   });
 });
 

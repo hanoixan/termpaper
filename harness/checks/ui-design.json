@@ -111,7 +111,7 @@
     {
       "id": "tabs",
       "title": "Twelve tabs: their gap, corner, width, fonts and lines, the ellipses, the height, the selected tab and its pane bar",
-      "text": "Eleven more tabs, so the strip overflows. The harness reads every tab: 2 px from the title bar's top (the first 2 px from the strip's left), flush with its bottom; its upper right corner rounded 6 px, the others square; 128 px wide (Settings' Tab width); its title in Tab title size (11 pt), over a line of its shell (and its bell) in Tab shell size (8 pt); its activity glyph in its corner, the close button's place and size: shown on the other tabs (no close button there until hovered), and on the selected tab the close button and no glyph; a title or shell too long for its line cut in the middle, its start and its end kept, an ellipsis between, fitting its line, and the others whole (the first tab's long title among the cut); every tab exactly its width, the strip scrolling where they do not fit, faded at an edge where tabs are out of view, the selected tab whole in view and clear of the fades (a new one, and one chosen from the keyboard); the first tab dragged past the strip's visible end scrolling the strip to its end and dropped last, shown whole; the tab as tall as its two lines and its padding (34 px), the strip 2 px more (or the system's buttons' height where that is more); the close button within the shell line's height; the selected tab's title hidden, the others' shown; the selected tab outlined 0.5 px (one device pixel) in its text's colour round its top and sides, along its corner, not its bottom; the focused pane's bar in the selected tab's colour. And Settings' ranges: title 0 to 24 pt, shell 8 to 24 pt, width 16 to 128 px; Pane bar height from 10 px, with Show Time Last Modified just after it, off.",
+      "text": "Eleven more tabs, so the strip overflows. The harness reads every tab: 2 px from the title bar's top (the first 2 px from the strip's left), flush with its bottom; its upper right corner rounded 6 px, the others square; 128 px wide (Settings' Tab width); its title in Tab title size (11 pt), over a line of its shell (and its bell) in Tab shell size (8 pt); its activity glyph in its corner, the close button's place and size: shown on the other tabs (no close button there until hovered), and on the selected tab the close button and no glyph; a title or shell too long for its line cut in the middle, its start and its end kept, an ellipsis between, fitting its line, and the others whole (the first tab's long title among the cut); every tab exactly its width, the strip scrolling where they do not fit, faded at an edge where tabs are out of view, the selected tab whole in view and clear of the fades (a new one, and one chosen from the keyboard); the first tab dragged past the strip's visible end scrolling the strip to its end and dropped last, shown whole; the tab as tall as its two lines and its padding (34 px), the strip 2 px more (or the system's buttons' height where that is more); the close button within the shell line's height; the selected tab's title hidden, the others' shown; every tab outlined 1 px round its top and sides, along its corner, open at its bottom: the selected tab in its title's colour, the others in the selected tab's background; the focused pane's bar in the selected tab's colour. And Settings' ranges: title 0 to 24 pt, shell 0 to 24 pt, width 16 to 256 px; Pane bar height from 10 px, with Show Time Last Modified just after it, off.",
       "kind": "auto",
       "run": [
         {
@@ -166,7 +166,7 @@
         },
         {
           "method": "ui.design",
-          "expect": "\"activeTitleHidden\":true.*\"buttonsTogether\":true,\"closeOk\":true,\"cuts\":[1-9][0-9]*,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"outlineOk\":true.*\"paneBarMin\":\"10\",\"paneBarOk\":true.*\"radiusOk\":true,\"ranges\":\\{\"shell\":\\[8,24\\],\"title\":\\[0,24\\],\"width\":\\[16,128\\]\\}.*\"tabGapOk\":true.*\"timeAfterHeight\":true,\"timeBoxOff\":true,\"titleAbove\":true.*\"widthOk\":true"
+          "expect": "\"activeTitleHidden\":true.*\"buttonsTogether\":true,\"closeOk\":true,\"cuts\":[1-9][0-9]*,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"othersOutlineOk\":true,\"outline\":.*\"outlineOk\":true.*\"paneBarMin\":\"10\",\"paneBarOk\":true.*\"radiusOk\":true,\"ranges\":\\{\"shell\":\\[0,24\\],\"title\":\\[0,24\\],\"width\":\\[16,256\\]\\}.*\"tabGapOk\":true.*\"timeAfterHeight\":true,\"timeBoxOff\":true,\"titleAbove\":true.*\"widthOk\":true"
         },
         {
           "method": "harness.shot"
@@ -210,8 +210,8 @@
     },
     {
       "id": "tab-sizes",
-      "title": "The tabs' sizes from Settings: no title at 0, taller and narrower, the strip following",
-      "text": "Tab title size 0: no tab shows a title, and the tabs and the strip are as tall as the shell line alone wants (the system's buttons' height at least, on Windows and the Mac). Title 16 pt and shell 12 pt: taller tabs and strip, the close button within the shell line. Tab width 64 px: every tab 64 px, its lines cut to it. Then the defaults again: a 36 px strip.",
+      "title": "The tabs' sizes from Settings: no title or no shell line at 0, 8 px at the least, taller, narrower and wider, the strip following",
+      "text": "Tab title size 0: no tab shows a title, and the tabs and the strip are as tall as the shell line alone wants (the system's buttons' height at least, on Windows and the Mac). Shell size 0 too: no line at all, the tabs 8 px tall, the close button 5 px. Title 11 pt and shell 0: the title alone, the close button 16 px. Title 16 pt and shell 12 pt: taller tabs and strip, the close button within the shell line. Tab width 64 px: every tab 64 px, its lines cut to it; 256 px: every tab 256 px. Then the defaults again: a 36 px strip.",
       "kind": "auto",
       "run": [
         {
@@ -247,6 +247,71 @@
         },
         {
           "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabTitleSizePt",
+            "value": 0
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabShellSizePt",
+            "value": 0
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabWidth",
+            "value": 128
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"closeOk\":true.*\"heightOk\":true.*\"shellHidden\":true.*\"tabHeightWanted\":8.*\"titleHidden\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabTitleSizePt",
+            "value": 11
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabShellSizePt",
+            "value": 0
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabWidth",
+            "value": 128
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"closeOk\":true.*\"heightOk\":true.*\"shellHidden\":true"
         },
         {
           "method": "settings.set",
@@ -334,6 +399,40 @@
           "method": "settings.set",
           "params": {
             "key": "tabWidth",
+            "value": 256
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"closeOk\":true,\"cuts\":\\d+,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"widthOk\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabTitleSizePt",
+            "value": 11
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabShellSizePt",
+            "value": 8
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabWidth",
             "value": 128
           }
         },
@@ -348,7 +447,7 @@
           "expect": "\"closeOk\":true,\"cuts\":\\d+,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"widthOk\":true"
         }
       ],
-      "verify": "The captures: no titles and a lower strip; larger text and a taller strip; narrow tabs, their lines cut in the middle.",
+      "verify": "The captures: no titles and a lower strip; no lines and an 8 px tab; larger text and a taller strip; narrow tabs, their lines cut in the middle; wide tabs.",
       "shots": {
         "windows": "main"
       }
@@ -888,7 +987,7 @@
       "id": "tabs-look",
       "title": "The tabs' look",
       "kind": "manual",
-      "text": "Open three tabs; in one, set a long title (PowerShell: $host.ui.RawUI.WindowTitle = 'a very long title for the ellipsis check'; bash or zsh: printf '\\e]0;a very long title for the ellipsis check\\a'). Look at the strip: each tab's upper right corner rounded, the others square, a 2 px line of the title bar above the tabs; the title on top, larger, and below it, smaller, the shell; the activity glyph at the right of each tab you have not selected, where its close button would be, as big (move the mouse over such a tab: its close button shows there instead, so a click where the glyph was closes it; 12.8 px at the default sizes); the selected tab shows its close button and no glyph; with Show tab activity off, the other tabs show neither until hovered; the selected tab shows no title, it has a thin outline in its text's colour round its top and sides (crisp, along the corner, none at its bottom), and its colour runs on into its pane bar below (at 100 %, 150 % and 200 % scale where you can); the long title shows its start and its end with an ellipsis between, cut to the tab's width. Open tabs until they do not fit: each keeps its width, the tab bar fades out at an edge where tabs are out of view and scrolls with Shift+wheel, and the selected tab is always brought into view whole (click one half out of view, choose one with the keyboard: Alt+Up from a pane, then Alt+Left/Right; open a new one; drag one along: held near an edge, the strip scrolls under it, faster nearer the edge, and after the drop the moved tab shows whole). Clicking a tab half out of view brings it into view without showing the tab that slides under the mouse. In Settings, under View tab on hover: Tab title size (0 hides the titles), Tab shell size and Tab width change the tabs at once, and the strip grows and shrinks with the sizes, the tabs still 2 px below its top and running into the pane bar; the close button never taller than the shell line.",
+      "text": "Open three tabs; in one, set a long title (PowerShell: $host.ui.RawUI.WindowTitle = 'a very long title for the ellipsis check'; bash or zsh: printf '\\e]0;a very long title for the ellipsis check\\a'). Look at the strip: each tab's upper right corner rounded, the others square, a 2 px line of the title bar above the tabs; the title on top, larger, and below it, smaller, the shell; the activity glyph at the right of each tab you have not selected, where its close button would be, as big (move the mouse over such a tab: its close button shows there instead, so a click where the glyph was closes it; 12.8 px at the default sizes); the selected tab shows its close button and no glyph; with Show tab activity off, the other tabs show neither until hovered; the selected tab shows no title, it has a 1 px outline in its title's colour round its top and sides (along the corner, open at its bottom), and every other tab the same outline in the selected tab's background colour, and its colour runs on into its pane bar below (at 100 %, 150 % and 200 % scale where you can); the long title shows its start and its end with an ellipsis between, cut to the tab's width. Open tabs until they do not fit: each keeps its width, the tab bar fades out at an edge where tabs are out of view and scrolls with Shift+wheel, and the selected tab is always brought into view whole (click one half out of view, choose one with the keyboard: Alt+Up from a pane, then Alt+Left/Right; open a new one; drag one along: held near an edge, the strip scrolls under it, faster nearer the edge, and after the drop the moved tab shows whole). Clicking a tab half out of view brings it into view without showing the tab that slides under the mouse. In Settings, under View tab on hover: Tab title size (0 hides the titles), Tab shell size (0 hides the shell line; both at 0 leave 8 px tabs) and Tab width (16 to 256 px) change the tabs at once, and the strip grows and shrinks with the sizes, the tabs still 2 px below its top and running into the pane bar; the close button never taller than the shell line.",
       "answer": {
         "type": "choice",
         "options": [

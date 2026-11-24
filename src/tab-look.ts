@@ -21,14 +21,19 @@ const TAB_GAP_PX = 2;
 /** The title's size before it could be set: 2 pt over the tab's 12 px, 11 pt. */
 export const TAB_TITLE_DEFAULT_PT = 11;
 export const TAB_TITLE_MAX_PT = 24;
-export const TAB_SHELL_MIN_PT = 8;
+/** The shell line's size: 0 shows no shell line (as 0 shows no title); 8 pt by default. */
+export const TAB_SHELL_MIN_PT = 0;
 export const TAB_SHELL_MAX_PT = 24;
+export const TAB_SHELL_DEFAULT_PT = 8;
 /**
- * A tab's width. Before it could be set a tab took its text's width, 80 to 180 px; the default is that most,
- * clamped into Settings' range: 128 px.
+ * A tab's width. Before it could be set a tab took its text's width, 80 to 180 px; the default is 128 px, the
+ * width the tabs had at their widest with the title's 20 characters cut, kept as the owner saw it.
  */
 export const TAB_WIDTH_MIN_PX = 16;
-export const TAB_WIDTH_MAX_PX = 128;
+export const TAB_WIDTH_MAX_PX = 256;
+export const TAB_WIDTH_DEFAULT_PX = 128;
+/** The least a tab is tall: with neither line shown, 8 px. */
+const TAB_MIN_HEIGHT_PX = 8;
 
 /** `value` within [min, max] where it is a number, else `fallback`. */
 export function clampTabSize(value: unknown, min: number, max: number, fallback: number): number {
@@ -36,10 +41,12 @@ export function clampTabSize(value: unknown, min: number, max: number, fallback:
   return Math.max(min, Math.min(max, value));
 }
 
-/** A tab's height in CSS px for its title's and shell line's sizes, in pt (the title's 0: none). */
+/** A line's height for its size in pt; 0 (no line) none. */
+const lineHeight = (pt: number) => (pt > 0 ? pt * PT_PX * LINE : 0);
+
+/** A tab's height in CSS px for its title's and shell line's sizes, in pt (either 0: no such line); 8 px at least. */
 export function tabHeight(titlePt: number, shellPt: number): number {
-  const lines = (titlePt > 0 ? titlePt * PT_PX * LINE : 0) + shellPt * PT_PX * LINE;
-  return Math.ceil(lines) + 2 * TAB_PAD_Y;
+  return Math.max(TAB_MIN_HEIGHT_PX, Math.ceil(lineHeight(titlePt) + lineHeight(shellPt)) + 2 * TAB_PAD_Y);
 }
 
 /**
@@ -50,9 +57,14 @@ export function tabStripHeight(titlePt: number, shellPt: number): number {
   return tabHeight(titlePt, shellPt) + TAB_GAP_PX;
 }
 
-/** The close button's side: its 16 px, or the shell line's height where that is less. */
-export function closeButtonSize(shellPt: number): number {
-  return Math.min(16, shellPt * PT_PX * LINE);
+/**
+ * The close button's side, and the activity glyph's in its place: its 16 px, or the shell line's height where
+ * that is less. With no shell line, the tab's own height within its padding, 16 px at most: the title line's
+ * (16 px at the default 11 pt), or 5 px in an 8 px tab of neither line.
+ */
+export function closeButtonSize(shellPt: number, titlePt = TAB_TITLE_DEFAULT_PT): number {
+  if (shellPt > 0) return Math.min(16, lineHeight(shellPt));
+  return Math.min(16, tabHeight(titlePt, 0) - 2 * TAB_PAD_Y);
 }
 
 /** The settings the look takes. */
@@ -67,8 +79,9 @@ export function applyTabLook(settings: TabLookSettings, root: HTMLElement = docu
   root.style.setProperty('--tp-tab-title-size', `${settings.tabTitleSizePt}pt`);
   root.style.setProperty('--tp-tab-shell-size', `${settings.tabShellSizePt}pt`);
   root.style.setProperty('--tp-tab-width', `${settings.tabWidth}px`);
-  root.style.setProperty('--tp-tab-close-size', `${closeButtonSize(settings.tabShellSizePt)}px`);
+  root.style.setProperty('--tp-tab-close-size', `${closeButtonSize(settings.tabShellSizePt, settings.tabTitleSizePt)}px`);
   root.style.setProperty('--tp-tab-pad-y', `${TAB_PAD_Y}px`);
   root.classList.toggle('tp-tab-no-title', settings.tabTitleSizePt <= 0);
+  root.classList.toggle('tp-tab-no-shell', settings.tabShellSizePt <= 0);
   return tabStripHeight(settings.tabTitleSizePt, settings.tabShellSizePt);
 }

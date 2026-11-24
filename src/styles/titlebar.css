@@ -71,20 +71,22 @@
   transition: background 0.1s, color 0.1s;
 }
 .titlebar-tab:hover { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
-.titlebar-tab.active { position: relative; background: var(--tp-chrome-tab-active); color: var(--tp-chrome-text); }
-/* The selected tab's outline: 0.5 px in its text's colour round its top and sides, following its corner,
-   none along its bottom, where it runs on into its pane bar. A border of its own box over the tab (the
-   tab's own right border is the separator), which the engines draw as one device pixel at any scale
-   (Chromium and WebKit round a border under 1 device px up to one): crisp at 100 %, 150 % and 200 %. */
-.titlebar-tab.active::before {
+.titlebar-tab.active { background: var(--tp-chrome-tab-active); color: var(--tp-chrome-text); }
+/* Each tab's outline: 1 px round its top and sides, following its corner, open along its bottom, where the
+   selected tab runs on into its pane bar. The selected tab's in its title's colour (its text's), every other
+   tab's in the selected tab's background. A border of a box of its own over the tab, inside its overflow's
+   clip (the tab's right border is the separator). */
+.titlebar-tab { position: relative; }
+.titlebar-tab::before {
   content: '';
   position: absolute;
-  inset: 0 -1px 0 0;
-  border: 0.5px solid currentColor;
+  inset: 0;
+  border: 1px solid var(--tp-chrome-tab-active);
   border-bottom: none;
   border-top-right-radius: var(--tp-tab-radius);
   pointer-events: none;
 }
+.titlebar-tab.active::before { border-color: currentColor; }
 /* A tab whose view shows while the mouse is on it (Settings' View tab on hover, tab-hover.ts). */
 .titlebar-tab.viewed { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
 .titlebar-tab.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }
@@ -355,6 +357,7 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
 }
 .tab-title { font-size: var(--tp-tab-title-size, 11pt); overflow: hidden; text-overflow: clip; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
 .titlebar-tab.active .tab-title, html.tp-tab-no-title .tab-title { display: none; }
+html.tp-tab-no-shell .tab-shell-row { display: none; }
 .tab-shell-row { display: flex; align-items: baseline; font-size: var(--tp-tab-shell-size, 8pt); overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
 .tab-shell {
   flex: 1;

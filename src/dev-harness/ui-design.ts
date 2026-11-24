@@ -121,8 +121,19 @@ export function designMetrics() {
     const input = document.querySelector<HTMLInputElement>(`.settings-panel input[data-setting="${key}"]`);
     return input ? [Number(input.min), Number(input.max)] : null;
   };
-  const outlineOk = !!outline && !!active && ringWidths.slice(0, 3).every((w) => w > 0 && w <= 1) && ringWidths[3] === 0
-    && outline.colour === getComputedStyle(active).color && outline.radius === cs.borderTopRightRadius;
+  // 1 px round the top and sides, open at the bottom, along the corner: the selected tab's in its title's
+  // colour, every other tab's in the selected tab's background.
+  const ringOf = (tab: HTMLElement) => {
+    const r = getComputedStyle(tab, '::before');
+    const w = [r.borderTopWidth, r.borderLeftWidth, r.borderRightWidth, r.borderBottomWidth].map((v) => parseFloat(v));
+    return { ok: w.slice(0, 3).every((v) => v === 1) && w[3] === 0 && r.borderTopRightRadius === cs.borderTopRightRadius, colour: r.borderTopColor };
+  };
+  const titleColour = active ? getComputedStyle(active.querySelector('.tab-title') ?? active).color : '';
+  const outlineOk = !!outline && !!active && ringOf(active).ok && outline.colour === titleColour;
+  const activeBackground = active ? getComputedStyle(active).backgroundColor : '';
+  const othersOutlineOk = !!active && others.every((t) => ringOf(t).ok && ringOf(t).colour === activeBackground);
+  // The close button's room: the shell line, or with none the tab within its padding.
+  const closeRoom = settings.tabShellSizePt > 0 ? shellLine : wantTab - 3;
   return {
     tabs: tabs.length,
     tabTop: r1(firstBox.top - bar.top),
@@ -131,12 +142,14 @@ export function designMetrics() {
     tabGapOk: tabs.every((t) => near(t.getBoundingClientRect().top - bar.top, 2)) && near(firstBox.left - stripBox.left, 2) && near(bar.bottom - firstBox.bottom, 0),
     outline,
     outlineOk,
+    othersOutlineOk,
     radius: cs.borderTopRightRadius,
     radiusOk: cs.borderTopRightRadius === '6px' && corners.every((c) => c === '0px'),
     fontBase: base,
     fonts: { title: r1(lines[0]!.title), shell: r1(lines[0]!.shell) },
-    fontsOk: lines.every((l) => (settings.tabTitleSizePt === 0 || near(l.title, settings.tabTitleSizePt * PT_PX, 0.1)) && near(l.shell, settings.tabShellSizePt * PT_PX, 0.1)),
+    fontsOk: lines.every((l) => (settings.tabTitleSizePt === 0 || near(l.title, settings.tabTitleSizePt * PT_PX, 0.1)) && (settings.tabShellSizePt === 0 || near(l.shell, settings.tabShellSizePt * PT_PX, 0.1))),
     titleHidden: settings.tabTitleSizePt === 0 ? tabs.every((t) => !shown(t.querySelector('.tab-title'))) : null,
+    shellHidden: settings.tabShellSizePt === 0 ? tabs.every((t) => !shown(t.querySelector('.tab-shell-row'))) : null,
     tabWidth: r1(lines[0]!.width),
     widthOk: lines.every((l) => near(l.width, settings.tabWidth)),
     tabHeight: r1(lines[0]!.height),
@@ -147,7 +160,7 @@ export function designMetrics() {
     heightOk: near(bar.height, stripHeightNow()) && bar.height >= wantTab + 2 - 0.6
       && (frameNow().mode !== 'termpaper' || near(bar.height, wantTab + 2))
       && lines.every((l) => near(l.height, bar.height - 2)),
-    closeOk: lines.every((l) => !l.close || (l.close.height <= shellLine + 0.5 && near(l.close.height, closeButtonSize(settings.tabShellSizePt)))),
+    closeOk: lines.every((l) => !l.close || (l.close.height <= closeRoom + 0.5 && near(l.close.height, closeButtonSize(settings.tabShellSizePt, settings.tabTitleSizePt)))),
     ranges: { title: range('tabTitleSizePt'), shell: range('tabShellSizePt'), width: range('tabWidth') },
     titleAbove: lines.every((l) => l.above),
     activeTitleHidden: !!active && !shown(active.querySelector('.tab-title')) && others.every((t) => shown(t.querySelector('.tab-title'))),
