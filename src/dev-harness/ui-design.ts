@@ -22,6 +22,28 @@ const frame = () => new Promise((done) => requestAnimationFrame(() => done(undef
 const shown = (el: Element | null) => !!el && el.getClientRects().length > 0;
 const near = (a: number, b: number, within = 0.6) => Math.abs(a - b) <= within;
 
+/** How long a pane's output must have been still before its blink is read. */
+const QUIET_MS = 500;
+
+/** Resolves once `terminal` has parsed no output for QUIET_MS (5 s at most): how long that took. */
+function quiet(terminal: Terminal): Promise<number> {
+  const start = performance.now();
+  return new Promise((done) => {
+    let timer = setTimeout(finish, QUIET_MS);
+    const cap = setTimeout(finish, 5000);
+    const sub = terminal.onWriteParsed(() => {
+      clearTimeout(timer);
+      timer = setTimeout(finish, QUIET_MS);
+    });
+    function finish(): void {
+      clearTimeout(timer);
+      clearTimeout(cap);
+      sub.dispose();
+      done(performance.now() - start);
+    }
+  });
+}
+
 /** The faint bar's opacity (vendor/xterm's FAINT_CURSOR_OPACITY, patch 29). */
 const FAINT_OPACITY = 0.35;
 
@@ -374,22 +396,36 @@ export async function paneCursor(terminal: Terminal, params: Record<string, unkn
     await redraw();
     result.focused = drawnCursor(renderer);
     if (params.blink === true) {
-      // The blink as its timer shows and hides the cursor: each change's time from the last.
+      // The pane's output quiet first (a shell's prompt drawn after a start moves the cursor, and xterm
+      // starts its blink again at a move): no output for QUIET_MS, 5 s at most.
+      result.blinkQuietMs = Math.round(await quiet(terminal));
+      // The blink as its timer shows and hides the cursor: each change's time from the last. A move of the
+      // cursor or output meanwhile starts the blink again: the stretch it cuts is no blink's, and left out.
       const blink = () => (renderer._cursorBlinkStateManager as { value?: { isCursorVisible: boolean } }).value;
       const changes: number[] = [];
+      const restarts: number[] = [];
       const t0 = performance.now();
+      const moved = [terminal.onCursorMove(() => restarts.push(performance.now() - t0)), terminal.onWriteParsed(() => restarts.push(performance.now() - t0))];
       let was = blink()?.isCursorVisible ?? true;
       const ms = typeof params.ms === 'number' ? params.ms : 2300;
-      while (performance.now() - t0 < ms) {
-        await pause(4);
-        const now = blink()?.isCursorVisible ?? true;
-        if (now !== was) changes.push(performance.now() - t0);
-        was = now;
+      try {
+        while (performance.now() - t0 < ms) {
+          await pause(4);
+          const now = blink()?.isCursorVisible ?? true;
+          if (now !== was) changes.push(performance.now() - t0);
+          was = now;
+        }
+      } finally {
+        for (const d of moved) d.dispose();
       }
-      // From one change to the next (the first, from the timer's start before the reading, is left out).
-      const gaps = changes.slice(1).map((t, i) => Math.round(t - changes[i]!));
+      // From one change to the next (the first, from the timer's start before the reading, is left out), but
+      // not a stretch a restart fell in.
+      const gaps = changes.slice(1).map((t, i) => ({ from: changes[i]!, to: t }))
+        .filter((g) => !restarts.some((r) => r >= g.from - 4 && r <= g.to))
+        .map((g) => Math.round(g.to - g.from));
       const interval = o.cursorBlinkInterval ?? 600;
       result.blinks = gaps;
+      result.blinkRestarts = restarts.length;
       result.blinkOk = o.cursorBlink ? gaps.length >= 3 && gaps.every((g) => Math.abs(g - interval) <= 60) : changes.length === 0;
     }
   } finally {
