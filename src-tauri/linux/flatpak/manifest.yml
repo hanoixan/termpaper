@@ -36,6 +36,8 @@ modules:
       - ar x package.deb
       - tar -xf data.tar.*
       - install -Dm755 usr/bin/@BINARY@ /app/bin/@BINARY@
+      # The resources (the background pages), where the program finds them: ../lib/<name> beside its bin.
+      - if [ -d usr/lib ]; then mkdir -p /app/lib && cp -r usr/lib/. /app/lib/; fi
       - |
         for png in usr/share/icons/hicolor/*/apps/@BINARY@.png; do
           size=$(basename "$(dirname "$(dirname "$png")")")

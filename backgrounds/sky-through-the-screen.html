@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sky through the screen</title>
+<meta name="description" content="The sun, the moon with its phase, the planets and the bright stars where they are now, seen through the screen. Parameters: lat, lon (degrees; guessed from the time zone), deg (the way the screen faces, degrees from north; south by default), alt (the view's middle above the horizon, degrees), fov (the view's height, degrees), t (a fixed time, ISO or ms), speed (time's pace), bodies (the sun and moon drawn this many times their size), fps, scale.">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#02030a}</style>
+</head>
+<body>
+<script>
+// ---- Termpaper background kit: the same in every page of backgrounds/ (scripts/backgrounds/kit.js;
+// node scripts/backgrounds/sync-kit.mjs puts it in each). One WebGL2 context, drawn at a capped frame
+// rate and a capped number of pixels (scaled up to the window), paused while hidden, and a still
+// picture where WebGL2 is missing or lost. ----
+const Kit = (() => {
+  'use strict';
+  const query = new URLSearchParams(location.search);
+  /** Query parameter `name` as a number within lo..hi, or `fallback` when it is not given. */
+  const num = (name, fallback, lo = -Infinity, hi = Infinity) => {
+    const v = parseFloat(query.get(name) ?? '');
+    return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+  };
+  const html = document.documentElement;
+  /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
+  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null };
+  let more = () => null;
+  window.termpaperInfo = () => ({ ...state, extra: more() });
+
+  // Sound: Termpaper's spectrum (32 bands and a level, 0 to 1) while it gives one, else the page's own.
+  const BANDS = 32;
+  const sound = { bands: new Float32Array(BANDS), level: 0, live: false };
+  const heard = new Float32Array(BANDS);
+  let heardLevel = 0;
+  let heardAt = -1e9;
+  const listen = () => {
+    state.sound = 'self';
+    const s = window.termpaperSound;
+    if (!s || typeof s.listen !== 'function') return;
+    s.listen((f) => {
+      for (let i = 0; i < BANDS; i++) heard[i] = f.bands[i] || 0;
+      heardLevel = f.level || 0;
+      heardAt = performance.now();
+    });
+  };
+  const hear = (t) => {
+    sound.live = performance.now() - heardAt < 750;
+    state.sound = sound.live ? 'live' : 'self';
+    if (sound.live) {
+      sound.bands.set(heard);
+      sound.level = heardLevel;
+      return;
+    }
+    // By itself: a slow beat in the low bands, and a drift through the rest.
+    const beat = Math.pow(1 - ((t * 0.9) % 1), 3);
+    for (let i = 0; i < BANDS; i++) {
+      const x = i / BANDS;
+      const drift = 0.5 + 0.5 * Math.sin(t * (0.31 + x * 0.7) + i * 1.7) * Math.sin(t * 0.13 + i * 0.5);
+      sound.bands[i] = Math.max(0, Math.min(1, (0.45 - 0.25 * x) * drift + (x < 0.2 ? beat * (0.6 - x * 2) : 0)));
+    }
+    sound.level = 0.25 + 0.2 * beat + 0.1 * Math.sin(t * 0.21);
+  };
+
+  /** A seeded random number generator: () => 0..1. */
+  const rand = (seed) => {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  // Column-major 4x4 matrices.
+  const m4 = {
+    perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+    },
+    lookAt(eye, at, up) {
+      let zx = eye[0] - at[0], zy = eye[1] - at[1], zz = eye[2] - at[2];
+      let l = Math.hypot(zx, zy, zz) || 1;
+      zx /= l; zy /= l; zz /= l;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      l = Math.hypot(xx, xy, xz) || 1;
+      xx /= l; xy /= l; xz /= l;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]), -(yx * eye[0] + yy * eye[1] + yz * eye[2]), -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1,
+      ]);
+    },
+    multiply(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        let s = 0;
+        for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+        o[c * 4 + r] = s;
+      }
+      return o;
+    },
+  };
+
+  const glsl = {
+    /** A full-screen triangle with no attributes: vUv 0..1 over the screen. */
+    screen: 'out vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n',
+    /** Hashes, value noise, fbm and curl noise. */
+    noise: `
+float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float hash12(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec2 hash22(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 hash33(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float noise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
+    mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y),
+    u.z);
+}
+float fbm2(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * noise2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+float fbm3(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * noise3(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+vec3 noise3v(vec3 p) { return vec3(noise3(p), noise3(p + vec3(31.4, 7.1, 3.3)), noise3(p + vec3(-5.2, 17.8, -11.4))) * 2.0 - 1.0; }
+vec3 curl(vec3 p) {
+  const float e = 0.1;
+  vec3 x0 = noise3v(p - vec3(e, 0, 0)), x1 = noise3v(p + vec3(e, 0, 0));
+  vec3 y0 = noise3v(p - vec3(0, e, 0)), y1 = noise3v(p + vec3(0, e, 0));
+  vec3 z0 = noise3v(p - vec3(0, 0, e)), z1 = noise3v(p + vec3(0, 0, e));
+  return vec3((y1.z - y0.z) - (z1.y - z0.y), (z1.x - z0.x) - (x1.z - x0.z), (x1.y - x0.y) - (y1.x - y0.x)) / (2.0 * e);
+}
+`,
+  };
+
+  const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
+
+  /**
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), its pixel
+   * budget `o.pixels` (or `o.lines`, a fixed height in pixels; the `scale` parameter may lower either),
+   * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
+   * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
+   */
+  function start(o) {
+    state.page = o.name;
+    const cap = Math.max(1, o.fps || 30);
+    const fps = Math.min(cap, num('fps', cap, 1, cap));
+    state.fps = fps;
+    const scale = num('scale', 1, 0.1, 1);
+    const budget = (o.pixels || 640 * 360) * scale;
+    let gl = null;
+    let app = null;
+    let running = false;
+    let told = false;
+    let timer = 0;
+    let raf = 0;
+    let due = 0;
+    let last = 0;
+    const stop = () => {
+      running = false;
+      clearTimeout(timer);
+      if (raf) cancelAnimationFrame(raf);
+      timer = 0;
+      raf = 0;
+    };
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;display:block'
+      + (o.pixelated ? ';image-rendering:crisp-edges;image-rendering:pixelated' : '');
+    document.body.appendChild(canvas);
+    const still = (why, kind) => {
+      stop();
+      state.gl = kind;
+      state.error = why;
+      canvas.style.display = 'none';
+      html.style.background = o.still || '#000';
+      html.dataset.background = kind;
+      if (why) html.dataset.error = why;
+    };
+    if (o.sound) listen();
+    try {
+      gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
+    } catch (e) { gl = null; }
+    if (!gl) return still('no WebGL2', 'none');
+    const size = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(1, innerWidth * dpr);
+      const h = Math.max(1, innerHeight * dpr);
+      let cw, ch;
+      if (o.lines) {
+        ch = Math.max(1, Math.round(o.lines * Math.sqrt(scale)));
+        cw = Math.max(1, Math.round(ch * w / h));
+      } else {
+        const s = Math.min(1, Math.sqrt(budget / (w * h)), 2048 / Math.max(w, h));
+        cw = Math.max(1, Math.round(w * s));
+        ch = Math.max(1, Math.round(h * s));
+      }
+      if (cw === canvas.width && ch === canvas.height && state.width) return;
+      canvas.width = cw;
+      canvas.height = ch;
+      state.width = cw;
+      state.height = ch;
+      if (app && app.resize) app.resize(cw, ch);
+    };
+    size();
+
+    const vao = gl.createVertexArray();
+    const program = (vs, fs, varyings) => {
+      const shader = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, HEAD + src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+          throw new Error(`${type === gl.VERTEX_SHADER ? 'vertex' : 'fragment'} shader: ${gl.getShaderInfoLog(s)}`);
+        }
+        return s;
+      };
+      const p = gl.createProgram();
+      gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs || 'out vec4 o;\nvoid main() { o = vec4(0.0); }\n'));
+      if (varyings) gl.transformFeedbackVaryings(p, varyings, gl.INTERLEAVED_ATTRIBS);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`link: ${gl.getProgramInfoLog(p)}`);
+      const found = new Map();
+      p.u = new Proxy({}, {
+        get: (_, name) => {
+          if (!found.has(name)) found.set(name, gl.getUniformLocation(p, name));
+          return found.get(name);
+        },
+      });
+      return p;
+    };
+    const buffer = (data, usage) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return b;
+    };
+    /** A vertex array for `prog` from parts: { buffer, layout: [[name, floats]...], divisor }. */
+    const mesh = (prog, parts) => {
+      const v = gl.createVertexArray();
+      gl.bindVertexArray(v);
+      for (const part of parts) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
+        const stride = part.layout.reduce((s, [, n]) => s + n, 0) * 4;
+        let off = 0;
+        for (const [name, n] of part.layout) {
+          const loc = gl.getAttribLocation(prog, name);
+          if (loc >= 0) {
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, n, gl.FLOAT, false, stride, off);
+            gl.vertexAttribDivisor(loc, part.divisor || 0);
+          }
+          off += n * 4;
+        }
+      }
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return v;
+    };
+    /**
+     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
+     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
+     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
+     */
+    const particles = (layout, data) => {
+      const per = layout.reduce((s, [, n]) => s + n, 0);
+      const count = data.length / per;
+      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
+      const tf = gl.createTransformFeedback();
+      const updates = new Map();
+      let cur = 0;
+      return {
+        count,
+        step(prog, set) {
+          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
+          gl.useProgram(prog);
+          if (set) set(prog.u);
+          gl.enable(gl.RASTERIZER_DISCARD);
+          gl.bindVertexArray(updates.get(prog)[cur]);
+          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
+          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
+          gl.beginTransformFeedback(gl.POINTS);
+          gl.drawArrays(gl.POINTS, 0, count);
+          gl.endTransformFeedback();
+          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+          gl.bindVertexArray(null);
+          gl.disable(gl.RASTERIZER_DISCARD);
+          cur = 1 - cur;
+        },
+        drawer(prog, divisor = 0, extra = []) {
+          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
+          return () => gl.bindVertexArray(vaos[cur]);
+        },
+      };
+    };
+    const api = {
+      gl, canvas, sound, num, query, rand, m4, glsl, program, buffer, mesh, particles,
+      get width() { return canvas.width; },
+      get height() { return canvas.height; },
+      /** What `termpaperInfo` adds of the page's own (`extra`). */
+      info(f) { more = f; },
+      /** Draws the full-screen triangle (glsl.screen) with the program in use. */
+      fullscreen() {
+        gl.bindVertexArray(vao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      },
+    };
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      still('the WebGL context was lost', 'lost');
+    });
+    try {
+      app = o.setup(api);
+    } catch (e) {
+      return still(String((e && e.message) || e), 'failed');
+    }
+    state.gl = 'webgl2';
+    html.dataset.background = 'running';
+    addEventListener('resize', () => { if (state.gl === 'webgl2') size(); });
+
+    const interval = 1000 / fps;
+    const plan = () => {
+      timer = setTimeout(() => {
+        timer = 0;
+        raf = requestAnimationFrame(frame);
+      }, Math.max(0, due - performance.now() - 4));
+    };
+    const frame = (now) => {
+      raf = 0;
+      if (!running) return;
+      const t = now / 1000;
+      const dt = last ? Math.min(0.25, (now - last) / 1000) : 1 / fps;
+      last = now;
+      if (o.sound) hear(t);
+      try {
+        app.draw(t, dt);
+      } catch (e) {
+        return still(String((e && e.message) || e), 'failed');
+      }
+      state.drawn++;
+      due = Math.max(due + interval, now + interval * 0.5);
+      plan();
+    };
+    // Paused while the page is hidden, or Termpaper says its window is (hide and show).
+    const follow = () => {
+      if (told || document.visibilityState === 'hidden') {
+        stop();
+        state.paused = true;
+      } else if (!running && state.gl === 'webgl2') {
+        running = true;
+        state.paused = false;
+        last = 0;
+        due = performance.now();
+        plan();
+      }
+    };
+    document.addEventListener('visibilitychange', follow);
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !e.data) return;
+      const what = e.data.termpaperBackground;
+      if (what !== 'hide' && what !== 'show') return;
+      told = what === 'hide';
+      follow();
+    });
+    follow();
+  }
+
+  return { start, num, query, rand, m4, glsl };
+})();
+// ---- end of the kit ----
+
+// ---- Where and when: the query's, else guessed (the time zone's city; facing south) ----
+const ZONES = {
+  'America/New_York': [40.71, -74.01], 'America/Detroit': [42.33, -83.05], 'America/Toronto': [43.65, -79.38],
+  'America/Chicago': [41.88, -87.63], 'America/Winnipeg': [49.9, -97.14], 'America/Denver': [39.74, -104.99],
+  'America/Edmonton': [53.55, -113.49], 'America/Phoenix': [33.45, -112.07], 'America/Los_Angeles': [34.05, -118.24],
+  'America/Vancouver': [49.28, -123.12], 'America/Anchorage': [61.22, -149.9], 'Pacific/Honolulu': [21.31, -157.86],
+  'America/Halifax': [44.65, -63.57], 'America/St_Johns': [47.56, -52.71], 'America/Mexico_City': [19.43, -99.13],
+  'America/Havana': [23.11, -82.37], 'America/Bogota': [4.71, -74.07], 'America/Caracas': [10.48, -66.9],
+  'America/Lima': [-12.05, -77.04], 'America/Santiago': [-33.45, -70.67], 'America/Sao_Paulo': [-23.55, -46.63],
+  'America/Argentina/Buenos_Aires': [-34.6, -58.38], 'America/Montevideo': [-34.9, -56.19],
+  'Europe/London': [51.51, -0.13], 'Europe/Dublin': [53.35, -6.26], 'Europe/Lisbon': [38.72, -9.14],
+  'Europe/Madrid': [40.42, -3.7], 'Europe/Paris': [48.86, 2.35], 'Europe/Brussels': [50.85, 4.35],
+  'Europe/Amsterdam': [52.37, 4.9], 'Europe/Berlin': [52.52, 13.4], 'Europe/Zurich': [47.38, 8.54],
+  'Europe/Rome': [41.9, 12.5], 'Europe/Vienna': [48.21, 16.37], 'Europe/Prague': [50.08, 14.44],
+  'Europe/Warsaw': [52.23, 21.01], 'Europe/Budapest': [47.5, 19.04], 'Europe/Stockholm': [59.33, 18.07],
+  'Europe/Oslo': [59.91, 10.75], 'Europe/Copenhagen': [55.68, 12.57], 'Europe/Helsinki': [60.17, 24.94],
+  'Europe/Athens': [37.98, 23.73], 'Europe/Bucharest': [44.43, 26.1], 'Europe/Istanbul': [41.01, 28.98],
+  'Europe/Kiev': [50.45, 30.52], 'Europe/Kyiv': [50.45, 30.52], 'Europe/Moscow': [55.76, 37.62],
+  'Africa/Casablanca': [33.57, -7.59], 'Africa/Lagos': [6.52, 3.38], 'Africa/Cairo': [30.04, 31.24],
+  'Africa/Nairobi': [-1.29, 36.82], 'Africa/Johannesburg': [-26.2, 28.05], 'Asia/Jerusalem': [31.77, 35.21],
+  'Asia/Riyadh': [24.71, 46.68], 'Asia/Tehran': [35.69, 51.39], 'Asia/Dubai': [25.2, 55.27],
+  'Asia/Karachi': [24.86, 67.01], 'Asia/Kolkata': [22.57, 88.36], 'Asia/Calcutta': [22.57, 88.36],
+  'Asia/Kathmandu': [27.72, 85.32], 'Asia/Dhaka': [23.81, 90.41], 'Asia/Yekaterinburg': [56.84, 60.61],
+  'Asia/Almaty': [43.24, 76.95], 'Asia/Novosibirsk': [55.01, 82.93], 'Asia/Bangkok': [13.76, 100.5],
+  'Asia/Jakarta': [-6.21, 106.85], 'Asia/Singapore': [1.35, 103.82], 'Asia/Hong_Kong': [22.32, 114.17],
+  'Asia/Shanghai': [31.23, 121.47], 'Asia/Taipei': [25.03, 121.57], 'Asia/Manila': [14.6, 120.98],
+  'Asia/Seoul': [37.57, 126.98], 'Asia/Tokyo': [35.68, 139.69], 'Asia/Vladivostok': [43.12, 131.89],
+  'Australia/Perth': [-31.95, 115.86], 'Australia/Darwin': [-12.46, 130.84], 'Australia/Adelaide': [-34.93, 138.6],
+  'Australia/Brisbane': [-27.47, 153.03], 'Australia/Sydney': [-33.87, 151.21], 'Australia/Melbourne': [-37.81, 144.96],
+  'Australia/Hobart': [-42.88, 147.33], 'Pacific/Auckland': [-36.85, 174.76],
+};
+function guessPlace() {
+  let zone = '';
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { zone = ''; }
+  if (ZONES[zone]) return ZONES[zone];
+  // The zone's offset from UTC, 15 degrees an hour; a temperate latitude on its side of the equator.
+  const lon = -new Date().getTimezoneOffset() / 4;
+  const south = /^(Australia|Antarctica|Pacific\/(Auckland|Chatham|Fiji|Tongatapu))|America\/(Argentina|Santiago|Sao_Paulo|Montevideo|Asuncion|La_Paz|Lima)/.test(zone);
+  return [south ? -33 : 40, Math.max(-180, Math.min(180, lon))];
+}
+const guessed = guessPlace();
+const LAT = Kit.num('lat', guessed[0], -90, 90);
+const LON = Kit.num('lon', guessed[1], -180, 180);
+const FACING = ((Kit.num('deg', 180) % 360) + 360) % 360;
+const VIEW_ALT = Kit.num('alt', 22, -10, 80);
+const FOV = Kit.num('fov', 55, 10, 120);
+const BODIES = Kit.num('bodies', 4, 1, 12);
+const SPEED = Kit.num('speed', 1, -100000, 100000);
+const fixed = (() => {
+  const t = Kit.query.get('t');
+  if (!t) return null;
+  const ms = /^-?\d+$/.test(t) ? Number(t) : Date.parse(t);
+  return Number.isFinite(ms) ? ms : null;
+})();
+const startedAt = Date.now();
+const now = () => (fixed ?? startedAt) + (Date.now() - startedAt) * (fixed === null ? SPEED : SPEED === 1 ? 0 : SPEED);
+
+// ---- The ephemeris: low precision, a fraction of a degree ----
+const RAD = Math.PI / 180;
+const rev = (x) => ((x % 360) + 360) % 360;
+// JPL's approximate Keplerian elements, 1800-2050: a (AU), e, I, L, longitude of perihelion, of the node
+// (degrees), their rates a century, and the absolute magnitude for the brightness.
+const PLANETS = {
+  mercury: [[0.38709927, 0.20563593, 7.00497902, 252.2503235, 77.45779628, 48.33076593], [0.00000037, 0.00001906, -0.00594749, 149472.67411175, 0.16047689, -0.12534081], -0.6, [0.85, 0.8, 0.75]],
+  venus: [[0.72333566, 0.00677672, 3.39467605, 181.9790995, 131.60246718, 76.67984255], [0.0000039, -0.00004107, -0.0007889, 58517.81538729, 0.00268329, -0.27769418], -4.4, [1.0, 0.97, 0.88]],
+  earth: [[1.00000261, 0.01671123, -0.00001531, 100.46457166, 102.93768193, 0], [0.00000562, -0.00004392, -0.01294668, 35999.37244981, 0.32327364, 0], 0, null],
+  mars: [[1.52371034, 0.0933941, 1.84969142, -4.55343205, -23.94362959, 49.55953891], [0.00001847, 0.00007882, -0.00813131, 19140.30268499, 0.44441088, -0.29257343], -1.5, [1.0, 0.6, 0.42]],
+  jupiter: [[5.202887, 0.04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909], [-0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106], -9.4, [1.0, 0.93, 0.82]],
+  saturn: [[9.53667594, 0.05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448], [-0.0012506, -0.00050991, 0.00193609, 1222.49362201, -0.41897216, -0.28867794], -8.9, [1.0, 0.9, 0.7]],
+  uranus: [[19.18916464, 0.04725744, 0.77263783, 313.23810451, 170.9542763, 74.01692503], [-0.00196176, -0.00004397, -0.00242939, 428.48202785, 0.40805281, 0.04240589], -7.2, [0.75, 0.92, 1.0]],
+  neptune: [[30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574], [0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.00508664], -6.9, [0.6, 0.72, 1.0]],
+};
+function helio(name, T) {
+  const [el, rate] = PLANETS[name];
+  const [a, e, I, L, peri, node] = el.map((v, i) => v + rate[i] * T);
+  const M = rev(L - peri) * RAD;
+  const w = (peri - node) * RAD, O = node * RAD, inc = I * RAD;
+  let E = M + e * Math.sin(M);
+  for (let k = 0; k < 6; k++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+  const xp = a * (Math.cos(E) - e), yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+  const cw = Math.cos(w), sw = Math.sin(w), cO = Math.cos(O), sO = Math.sin(O), ci = Math.cos(inc), si = Math.sin(inc);
+  return [
+    (cw * cO - sw * sO * ci) * xp + (-sw * cO - cw * sO * ci) * yp,
+    (cw * sO + sw * cO * ci) * xp + (-sw * sO + cw * cO * ci) * yp,
+    sw * si * xp + cw * si * yp,
+  ];
+}
+/** Ecliptic longitude and latitude of date (degrees) as an equatorial unit vector of date. */
+function eclToEq(lon, lat, eps) {
+  const l = lon * RAD, b = lat * RAD;
+  const x = Math.cos(b) * Math.cos(l), y = Math.cos(b) * Math.sin(l), z = Math.sin(b);
+  return [x, y * Math.cos(eps) - z * Math.sin(eps), y * Math.sin(eps) + z * Math.cos(eps)];
+}
+/** Everything's place at `ms`: equatorial unit vectors of date, the moon's parallax, sidereal time. */
+function ephemeris(ms) {
+  const d = ms / 86400000 + 2440587.5 - 2451545.0;
+  const T = d / 36525;
+  const eps = (23.439291 - 0.0130042 * T) * RAD;
+  const g = rev(357.528 + 0.9856003 * d) * RAD;
+  const sunLon = rev(280.46 + 0.9856474 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g));
+  const s = (a, b) => Math.sin(rev(a + b * T) * RAD), c = (a, b) => Math.cos(rev(a + b * T) * RAD);
+  const moonLon = 218.32 + 481267.881 * T + 6.29 * s(135.0, 477198.87) - 1.27 * s(259.3, -413335.36) + 0.66 * s(235.7, 890534.22)
+    + 0.21 * s(269.9, 954397.7) - 0.19 * s(357.5, 35999.05) - 0.11 * s(186.5, 966404.05);
+  const moonLat = 5.13 * s(93.3, 483202.03) + 0.28 * s(228.2, 960400.87) - 0.28 * s(318.3, 6003.18) - 0.17 * s(217.6, -407332.2);
+  const parallax = 0.9508 + 0.0518 * c(135.0, 477198.87) + 0.0095 * c(259.3, -413335.38) + 0.0078 * c(235.7, 890534.23) + 0.0028 * c(269.9, 954397.7);
+  const earth = helio('earth', T);
+  const planets = [];
+  for (const name of Object.keys(PLANETS)) {
+    if (name === 'earth') continue;
+    const p = helio(name, T);
+    const v = [p[0] - earth[0], p[1] - earth[1], p[2] - earth[2]];
+    const dist = Math.hypot(v[0], v[1], v[2]);
+    // J2000's ecliptic to the date's: the precession in longitude.
+    const lon = rev(Math.atan2(v[1], v[0]) / RAD + 1.396971 * T);
+    const lat = Math.asin(v[2] / dist) / RAD;
+    planets.push({ name, eq: eclToEq(lon, lat, eps), mag: PLANETS[name][2] + 5 * Math.log10(Math.hypot(p[0], p[1], p[2]) * dist), color: PLANETS[name][3] });
+  }
+  const gmst = rev(280.46061837 + 360.98564736629 * d + 0.000387933 * T * T);
+  return { T, eps, gmst, sun: eclToEq(sunLon, 0, eps), moon: eclToEq(rev(moonLon), moonLat, eps), parallax, planets };
+}
+/** The matrix from the horizontal frame (east, north, up) to equatorial of date, at the sidereal time. */
+function horizonToEq(gmst) {
+  const lst = rev(gmst + LON) * RAD, phi = LAT * RAD;
+  const col = (h) => {
+    // A horizontal direction's hour angle and declination, then its right ascension.
+    const alt = Math.asin(h[2]), az = Math.atan2(h[0], h[1]);
+    const dec = Math.asin(Math.sin(phi) * Math.sin(alt) + Math.cos(phi) * Math.cos(alt) * Math.cos(az));
+    const H = Math.atan2(-Math.cos(alt) * Math.sin(az), Math.sin(alt) * Math.cos(phi) - Math.cos(alt) * Math.cos(az) * Math.sin(phi));
+    const ra = lst - H;
+    return [Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)];
+  };
+  return [col([1, 0, 0]), col([0, 1, 0]), col([0, 0, 1])];
+}
+/** Equatorial of date to horizontal: the transpose of horizonToEq's columns. */
+const toHorizon = (m, q) => [
+  m[0][0] * q[0] + m[0][1] * q[1] + m[0][2] * q[2],
+  m[1][0] * q[0] + m[1][1] * q[1] + m[1][2] * q[2],
+  m[2][0] * q[0] + m[2][1] * q[1] + m[2][2] * q[2],
+];
+/** Altitude raised by the air's refraction (Saemundsson), degrees. */
+const refracted = (alt) => (alt < -1.5 ? alt : alt + 1.02 / Math.tan((alt + 10.3 / (alt + 5.11)) * RAD) / 60);
+const altAz = (h) => ({ alt: Math.asin(Math.max(-1, Math.min(1, h[2]))) / RAD, az: rev(Math.atan2(h[0], h[1]) / RAD) });
+const fromAltAz = (alt, az) => [Math.cos(alt * RAD) * Math.sin(az * RAD), Math.cos(alt * RAD) * Math.cos(az * RAD), Math.sin(alt * RAD)];
+
+// The bright stars (J2000): right ascension (hours), declination, magnitude, B-V colour.
+const STARS = [
+  [6.7525, -16.716, -1.46, 0.0], [6.3992, -52.696, -0.74, 0.15], [14.66, -60.834, -0.27, 0.71], [14.261, 19.182, -0.05, 1.23],
+  [18.6156, 38.784, 0.03, 0.0], [5.2782, 45.998, 0.08, 0.8], [5.2423, -8.202, 0.13, -0.03], [7.655, 5.225, 0.34, 0.42],
+  [1.6286, -57.237, 0.46, -0.16], [5.9195, 7.407, 0.5, 1.85], [14.0637, -60.373, 0.61, -0.23], [19.8464, 8.868, 0.76, 0.22],
+  [12.4433, -63.099, 0.76, -0.24], [4.5987, 16.509, 0.86, 1.54], [16.4901, -26.432, 0.96, 1.83], [13.4199, -11.161, 0.97, -0.23],
+  [7.7553, 28.026, 1.14, 1.0], [22.9608, -29.622, 1.16, 0.09], [20.6905, 45.28, 1.25, 0.09], [12.7954, -59.689, 1.25, -0.23],
+  [10.1395, 11.967, 1.4, -0.11], [6.9771, -28.972, 1.5, -0.21], [7.5767, 31.888, 1.58, 0.03], [17.5601, -37.104, 1.62, -0.22],
+  [12.5194, -57.113, 1.63, 1.59], [5.4189, 6.35, 1.64, -0.22], [5.4382, 28.608, 1.65, -0.13], [9.22, -69.717, 1.67, 0.07],
+  [5.6036, -1.202, 1.69, -0.18], [22.1372, -46.961, 1.73, -0.13], [5.6793, -1.943, 1.74, -0.21], [12.9005, 55.96, 1.76, -0.02],
+  [11.0621, 61.751, 1.79, 1.07], [3.4054, 49.861, 1.79, 0.48], [7.1399, -26.393, 1.83, 0.68], [17.6219, -42.998, 1.86, 0.4],
+  [18.4029, -34.385, 1.85, -0.03], [8.3752, -59.51, 1.86, 1.28], [13.7923, 49.313, 1.85, -0.19], [5.9921, 44.948, 1.9, 0.08],
+  [16.8111, -69.028, 1.91, 1.44], [6.6285, 16.399, 1.93, 0.0], [20.4275, -56.735, 1.94, -0.2], [8.7451, -54.709, 1.95, 0.04],
+  [6.3783, -17.956, 1.98, -0.23], [9.4598, -8.659, 1.99, 1.44], [2.5303, 89.264, 1.98, 0.6], [2.1196, 23.463, 2.0, 1.15],
+  [10.3329, 19.842, 2.01, 1.13], [0.7265, -17.987, 2.04, 1.02], [18.9211, -26.297, 2.05, -0.13], [14.1114, -36.37, 2.06, 1.01],
+  [1.1622, 35.621, 2.06, 1.58], [0.1398, 29.091, 2.06, -0.11], [17.5822, 12.56, 2.07, 0.15], [14.8451, 74.156, 2.08, 1.47],
+  [5.7959, -9.67, 2.09, -0.18], [11.8177, 14.572, 2.14, 0.09], [3.1361, 40.956, 2.12, -0.05], [22.7111, -46.885, 2.07, 1.6],
+  [12.6918, -48.96, 2.2, -0.01], [9.2848, -59.275, 2.21, 0.18], [9.1333, -43.433, 2.21, 1.66], [15.5781, 26.715, 2.23, -0.02],
+  [5.5334, -0.299, 2.23, -0.22], [20.3705, 40.257, 2.23, 0.67], [17.9434, 51.489, 2.23, 1.52], [0.6751, 56.537, 2.24, 1.17],
+  [8.0597, -40.003, 2.25, -0.27], [2.065, 42.33, 2.26, 1.37], [0.153, 59.15, 2.28, 0.34], [14.7498, 27.074, 2.37, 0.97],
+  [16.0056, -22.622, 2.29, -0.12], [16.8361, -34.293, 2.29, 1.15], [11.0307, 56.383, 2.37, -0.02], [0.4381, -42.306, 2.4, 1.09],
+  [17.7081, -39.03, 2.39, -0.22], [21.7364, 9.875, 2.39, 1.52], [23.0629, 28.083, 2.42, 1.67], [17.173, -15.725, 2.43, 0.06],
+  [11.8972, 53.695, 2.44, 0.04], [7.4016, -29.303, 2.45, -0.08], [9.3686, -55.011, 2.47, -0.18], [0.9451, 60.717, 2.47, -0.15],
+  [23.0794, 15.205, 2.49, -0.03], [20.7702, 33.97, 2.48, 1.03], [16.0906, -19.806, 2.56, -0.07], [15.2834, -9.383, 2.61, -0.11],
+  [15.7378, 6.426, 2.63, 1.17], [13.3987, 54.925, 2.23, 0.02], [12.2571, 57.033, 3.31, 0.08], [1.4302, 60.235, 2.68, 0.13],
+  [3.7914, 24.105, 2.87, -0.09], [19.512, 27.96, 3.05, 1.09], [14.848, -16.042, 2.75, 0.15], [1.9107, 20.808, 2.64, 0.13],
+  [0.2206, 15.184, 2.83, -0.23], [3.038, 4.09, 2.54, 1.64], [17.2441, 14.39, 3.1, 1.4], [16.5037, 21.49, 2.78, 0.94],
+  [13.0363, 10.959, 2.83, 0.93], [12.6943, -1.449, 2.74, 0.36], [12.2634, -17.542, 2.59, -0.11], [12.5731, -23.397, 2.65, 0.89],
+  [5.5455, -17.822, 2.58, 0.21], [5.4709, -20.759, 2.84, 0.81], [5.6609, -34.074, 2.65, -0.12], [4.9499, 33.166, 2.69, 1.53],
+  [6.3827, 22.514, 2.88, 1.64], [18.0968, -30.424, 2.98, 1.0], [18.3499, -29.828, 2.7, 1.38], [19.0435, -29.88, 2.6, 0.08],
+  [21.526, -5.571, 2.87, 0.83], [22.0964, -0.32, 2.95, 0.98], [21.784, -16.127, 2.85, 0.29], [21.3097, 62.586, 2.45, 0.22],
+  [17.5072, 52.301, 2.79, 0.98], [14.0731, 64.376, 3.65, -0.05], [12.9338, 38.318, 2.89, -0.12], [14.5347, 38.308, 3.04, 0.19],
+  [13.9114, 18.398, 2.68, 0.58], [11.2351, 20.524, 2.56, 0.12], [3.9022, 31.884, 2.85, 0.27], [3.9642, 40.01, 2.89, -0.18],
+  [17.5127, -37.296, 2.7, -0.22], [16.598, -28.216, 2.82, -0.25], [16.3531, -25.593, 2.89, 0.13], [15.9809, -26.114, 2.89, -0.19],
+  [12.1394, -50.722, 2.52, -0.12], [13.6648, -53.466, 2.3, -0.22], [14.5918, -42.158, 2.31, -0.19], [13.9257, -47.288, 2.55, -0.22],
+  [14.6988, -47.388, 2.3, -0.15], [22.3085, -60.26, 2.86, 1.39], [0.4291, -77.254, 2.8, 0.62], [1.9796, -61.57, 2.86, 0.28],
+  [12.2524, -58.749, 2.79, -0.23], [7.4525, 8.289, 2.89, -0.09], [5.9954, 37.213, 2.62, -0.08], [15.3455, 71.834, 3.0, 0.05],
+  [19.7496, 45.131, 2.87, -0.03], [1.9066, 63.67, 3.38, -0.15], [16.6194, -10.567, 2.56, 0.02], [17.7245, 4.567, 2.77, 1.16],
+];
+/** A star's colour from its B-V. */
+function starColour(bv) {
+  const stops = [[-0.3, [0.62, 0.72, 1.0]], [0.0, [0.86, 0.9, 1.0]], [0.6, [1.0, 0.97, 0.9]], [1.0, [1.0, 0.86, 0.66]], [1.5, [1.0, 0.74, 0.5]], [2.0, [1.0, 0.62, 0.38]]];
+  for (let i = 1; i < stops.length; i++) {
+    if (bv <= stops[i][0] || i === stops.length - 1) {
+      const [b0, c0] = stops[i - 1], [b1, c1] = stops[i];
+      const k = Math.max(0, Math.min(1, (bv - b0) / (b1 - b0)));
+      return c0.map((v, j) => v + (c1[j] - v) * k);
+    }
+  }
+  return [1, 1, 1];
+}
+/** J2000 right ascension and declination to an equatorial unit vector of date (precession in longitude). */
+function starOfDate(raH, dec, T, eps) {
+  const e0 = 23.4392911 * RAD, ra = raH * 15 * RAD, de = dec * RAD;
+  const x = Math.cos(de) * Math.cos(ra), y = Math.cos(de) * Math.sin(ra), z = Math.sin(de);
+  const ey = y * Math.cos(e0) + z * Math.sin(e0), ez = -y * Math.sin(e0) + z * Math.cos(e0);
+  const lon = Math.atan2(ey, x) / RAD + 1.396971 * T, lat = Math.asin(ez) / RAD;
+  return eclToEq(lon, lat, eps);
+}
+
+const SKY_FS = `
+in vec2 vUv;
+out vec4 o;
+uniform vec3 uF, uR, uU, uSun, uMoon;
+uniform vec2 uTan;
+uniform float uMoonLight, uTime;
+uniform vec2 uSunCos;
+uniform mat3 uToGal;
+${Kit.glsl.noise}
+float hills(float az) { return 0.012 + 0.03 * fbm2(vec2(az * 3.0, 1.7)) - 0.012 * noise2(vec2(az * 40.0, 3.1)); }
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  vec3 d = normalize(uF + p.x * uTan.x * uR + p.y * uTan.y * uU);
+  float se = uSun.z;
+  float day = smoothstep(-0.1, 0.25, se);
+  float h = 1.0 - max(d.z, 0.0);
+  vec3 dayCol = mix(vec3(0.16, 0.38, 0.8), vec3(0.66, 0.8, 0.95), pow(h, 4.0));
+  vec3 nightCol = mix(vec3(0.004, 0.006, 0.016), vec3(0.016, 0.024, 0.045), pow(h, 3.0));
+  nightCol += uMoonLight * vec3(0.03, 0.045, 0.08) * (0.4 + 0.6 * pow(h, 2.0));
+  vec3 col = mix(nightCol, dayCol, day);
+  float mu = dot(d, uSun);
+  // Twilight: a glow on the sun's side as it sets or rises.
+  float twx = (se + 0.04) / 0.13;
+  float tw = exp(-twx * twx);
+  col += tw * (vec3(1.0, 0.42, 0.14) * pow(max(mu, 0.0), 3.0) * pow(h, 6.0) + vec3(0.22, 0.12, 0.28) * pow(h, 2.0) * 0.5);
+  // The sun: its disc and the halo around it.
+  col += smoothstep(-0.12, 0.02, se) * (vec3(1.0, 0.85, 0.6) * pow(max(mu, 0.0), 40.0) * 0.35 + vec3(1.0, 0.95, 0.85) * smoothstep(uSunCos.x, uSunCos.y, mu) * 4.0);
+  // The Milky Way, by galactic latitude, where it is dark enough.
+  vec3 g = uToGal * d;
+  float band = exp(-(g.z * g.z) / 0.0256) * (0.55 + 0.45 * fbm3(g * 5.0)) * (0.5 + 0.5 * smoothstep(-1.0, 1.0, g.x));
+  float dark = 1.0 - smoothstep(-0.25, -0.08, se);
+  col += dark * band * vec3(0.05, 0.055, 0.07) * smoothstep(0.0, 0.2, d.z) * (1.0 - uMoonLight * 0.6);
+  // The land: hills along the horizon, lit by the sky.
+  float az = atan(d.x, d.y);
+  if (d.z < hills(az)) {
+    vec3 sky = mix(vec3(0.01, 0.012, 0.02), vec3(0.25, 0.3, 0.25), day);
+    col = sky * (0.25 + 0.1 * noise2(vec2(az * 200.0, d.z * 200.0))) + tw * vec3(0.06, 0.03, 0.02);
+  }
+  o = vec4(col, 1.0);
+}`;
+
+const POINT_VS = `
+in vec3 aDir;
+in vec4 aLook;
+uniform vec3 uF, uR, uU;
+uniform vec2 uTan;
+uniform mat3 uToHor;
+uniform float uSky, uMoon, uPx, uTime;
+out vec3 vCol;
+out float vAlpha;
+${Kit.glsl.noise}
+void main() {
+  vec3 h = normalize(uToHor * aDir);
+  // The air's refraction near the horizon.
+  float alt = asin(clamp(h.z, -1.0, 1.0));
+  float a = degrees(alt);
+  if (a > -1.5) alt += radians(1.02 / tan(radians(a + 10.3 / (a + 5.11))) / 60.0);
+  vec2 flat2 = normalize(h.xy + 1e-6);
+  h = vec3(flat2 * cos(alt), sin(alt));
+  float z = dot(h, uF);
+  vec2 s = vec2(dot(h, uR), dot(h, uU)) / max(z, 1e-4) / uTan;
+  float mag = aLook.w;
+  float flux = pow(10.0, -0.4 * (mag - 1.5));
+  // Seen where the sky is dark enough for it (the faintest magnitude seen falls as it brightens); dimmed and
+  // reddened low down.
+  float low = smoothstep(-0.01, 0.2, h.z);
+  float limit = 5.5 - 11.0 * pow(uSky, 0.8) - 1.5 * uMoon;
+  float seen = clamp((limit - mag) / 1.5, 0.0, 1.0) * min(1.0, flux * 1.4 + 0.15) * low;
+  float twinkle = 1.0 + 0.25 * (noise2(vec2(float(gl_VertexID) * 7.3, uTime * 6.0)) - 0.5) * (1.2 - h.z);
+  vAlpha = seen * twinkle;
+  vCol = aLook.rgb * mix(vec3(1.0, 0.7, 0.5), vec3(1.0), low);
+  gl_PointSize = clamp((3.4 - 0.5 * mag) * uPx, 1.5, 10.0);
+  gl_Position = (z > 0.0 && h.z > -0.02) ? vec4(s, 0.0, 1.0) : vec4(2.0, 2.0, 0.0, 1.0);
+}`;
+const POINT_FS = `
+in vec3 vCol;
+in float vAlpha;
+out vec4 o;
+void main() {
+  vec2 c = gl_PointCoord * 2.0 - 1.0;
+  float r = dot(c, c);
+  float a = exp(-r * 3.0) * vAlpha * 1.3;
+  o = vec4(vCol * a, a);
+}`;
+
+const MOON_VS = `
+uniform vec2 uAt, uSize;
+out vec2 vP;
+void main() {
+  vec2 c = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;
+  vP = c;
+  gl_Position = vec4(uAt + c * uSize, 0.0, 1.0);
+}`;
+const MOON_FS = `
+in vec2 vP;
+out vec4 o;
+uniform vec3 uRight, uUp, uToward, uSunDir;
+uniform float uSky, uLow;
+${Kit.glsl.noise}
+void main() {
+  float r2 = dot(vP, vP);
+  if (r2 > 1.0) discard;
+  vec3 n = vP.x * uRight + vP.y * uUp + sqrt(1.0 - r2) * uToward;
+  float lit = smoothstep(-0.03, 0.06, dot(n, uSunDir));
+  vec2 m = vP * 3.0;
+  float maria = smoothstep(0.45, 0.7, fbm2(m + 4.0)) * 0.35 + 0.08 * noise2(m * 6.0);
+  vec3 face = vec3(0.92, 0.91, 0.86) * (1.0 - maria);
+  vec3 col = face * (lit + 0.025) * mix(vec3(1.0, 0.72, 0.5), vec3(1.0), uLow);
+  float edge = smoothstep(1.0, 0.92, r2);
+  o = vec4(col * edge, edge * mix(1.0, 0.7, uSky));
+}`;
+
+Kit.start({
+  name: 'sky-through-the-screen',
+  fps: 10,
+  pixels: 640 * 360,
+  still: 'linear-gradient(#02030a, #0a1024 70%, #05060a 70%)',
+  setup(k) {
+    const gl = k.gl;
+    const sky = k.program(Kit.glsl.screen, SKY_FS);
+    const points = k.program(POINT_VS, POINT_FS);
+    const moon = k.program(MOON_VS, MOON_FS);
+    const PER = 7;
+    const stride = PER;
+    const data = new Float32Array((STARS.length + 7) * stride);
+    const starBuf = k.buffer(data, gl.DYNAMIC_DRAW);
+    const vao = k.mesh(points, [{ buffer: starBuf, layout: [['aDir', 3], ['aLook', 4]] }]);
+    let starsT = null;
+    // J2000 equatorial to galactic.
+    const toGal = new Float32Array([-0.0548755604, 0.4941094279, -0.8676661490, -0.8734370902, -0.4448296300, -0.1980763734, -0.4838350155, 0.7469822445, 0.4559837762]);
+    let last = null;
+    const fill = (e) => {
+      // The stars' places of date change slowly: made again a day at a time.
+      if (starsT === null || Math.abs(e.T - starsT) > 1 / 36525) {
+        starsT = e.T;
+        STARS.forEach(([ra, dec, mag, bv], i) => {
+          const q = starOfDate(ra, dec, e.T, e.eps);
+          data.set([...q, ...starColour(bv), mag], i * stride);
+        });
+      }
+      e.planets.forEach((p, i) => data.set([...p.eq, ...p.color, p.mag], (STARS.length + i) * stride));
+      gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    };
+    const az0 = FACING * RAD, alt0 = VIEW_ALT * RAD;
+    const F = [Math.sin(az0) * Math.cos(alt0), Math.cos(az0) * Math.cos(alt0), Math.sin(alt0)];
+    const R = [Math.cos(az0), -Math.sin(az0), 0];
+    const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
+    const project = (h) => {
+      const z = h[0] * F[0] + h[1] * F[1] + h[2] * F[2];
+      const ty = Math.tan(FOV * RAD / 2), tx = ty * k.width / k.height;
+      return z <= 0 ? null : [(h[0] * R[0] + h[1] * R[1] + h[2] * R[2]) / z / tx, (h[0] * U[0] + h[1] * U[1] + h[2] * U[2]) / z / ty];
+    };
+    k.info(() => last && {
+      lat: +LAT.toFixed(2), lon: +LON.toFixed(2), deg: FACING, guessed: { place: !Kit.query.has('lat') || !Kit.query.has('lon'), facing: !Kit.query.has('deg') },
+      time: new Date(last.ms).toISOString(),
+      sun: { alt: Math.round(last.sun.alt), az: Math.round(last.sun.az) },
+      moon: { alt: Math.round(last.moon.alt), az: Math.round(last.moon.az), lit: +last.lit.toFixed(2) },
+      planets: Object.fromEntries(last.planets.map((p) => [p.name, { alt: Math.round(p.alt), az: Math.round(p.az) }])),
+    });
+    return {
+      draw(t) {
+        const ms = now();
+        const e = ephemeris(ms);
+        const m = horizonToEq(e.gmst);
+        fill(e);
+        const sunH = toHorizon(m, e.sun);
+        const sun = altAz(sunH);
+        sun.alt = refracted(sun.alt);
+        const moonGeo = altAz(toHorizon(m, e.moon));
+        // Seen from the ground, not the earth's centre: lower by the parallax.
+        const moonAlt = refracted(moonGeo.alt - e.parallax * Math.cos(moonGeo.alt * RAD));
+        const moonH = fromAltAz(moonAlt, moonGeo.az);
+        const sunDir = fromAltAz(sun.alt, sun.az);
+        const cosE = e.sun[0] * e.moon[0] + e.sun[1] * e.moon[1] + e.sun[2] * e.moon[2];
+        const lit = (1 - cosE) / 2;
+        last = {
+          ms, sun, lit, moon: { alt: moonAlt, az: moonGeo.az },
+          planets: e.planets.map((p) => ({ name: p.name, ...altAz(toHorizon(m, p.eq)) })),
+        };
+        const skyLight = Math.max(0, Math.min(1, (sunDir[2] + 0.2) / 0.35));
+        const moonLight = Math.max(0, moonH[2]) > 0 ? lit * Math.min(1, moonH[2] * 4) : 0;
+        const ty = Math.tan(FOV * RAD / 2), tx = ty * k.width / k.height;
+        gl.viewport(0, 0, k.width, k.height);
+        gl.disable(gl.BLEND);
+        gl.useProgram(sky);
+        gl.uniform3fv(sky.u.uF, F); gl.uniform3fv(sky.u.uR, R); gl.uniform3fv(sky.u.uU, U);
+        gl.uniform2f(sky.u.uTan, tx, ty);
+        gl.uniform3fv(sky.u.uSun, sunDir);
+        gl.uniform1f(sky.u.uMoonLight, moonLight);
+        gl.uniform2f(sky.u.uSunCos, Math.cos(0.27 * BODIES * 1.15 * RAD), Math.cos(0.27 * BODIES * 0.85 * RAD));
+        gl.uniform1f(sky.u.uTime, t);
+        // Horizontal to galactic: horizontal to equatorial (of date, near enough J2000's), then galactic.
+        const h2e = new Float32Array([...m[0], ...m[1], ...m[2]]);
+        const g = new Float32Array(9);
+        for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) {
+          let s = 0;
+          for (let q = 0; q < 3; q++) s += toGal[q * 3 + r] * h2e[c * 3 + q];
+          g[c * 3 + r] = s;
+        }
+        gl.uniformMatrix3fv(sky.u.uToGal, false, g);
+        k.fullscreen();
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(points);
+        gl.uniform3fv(points.u.uF, F); gl.uniform3fv(points.u.uR, R); gl.uniform3fv(points.u.uU, U);
+        gl.uniform2f(points.u.uTan, tx, ty);
+        // Equatorial to horizontal: the transpose of m's columns, as a column-major matrix.
+        gl.uniformMatrix3fv(points.u.uToHor, true, h2e);
+        gl.uniform1f(points.u.uSky, skyLight);
+        gl.uniform1f(points.u.uMoon, moonLight);
+        gl.uniform1f(points.u.uPx, Math.max(0.6, k.height / 400));
+        gl.uniform1f(points.u.uTime, t);
+        gl.bindVertexArray(vao);
+        gl.drawArrays(gl.POINTS, 0, STARS.length + e.planets.length);
+        // The moon, at BODIES times its size, its phase lit from the sun's side.
+        const at = project(moonH);
+        if (at && moonH[2] > -0.02) {
+          gl.useProgram(moon);
+          const rad = 0.26 * BODIES * RAD;
+          gl.uniform2f(moon.u.uAt, at[0], at[1]);
+          gl.uniform2f(moon.u.uSize, Math.tan(rad) / tx, Math.tan(rad) / ty);
+          const M = moonH;
+          const dotRM = R[0] * M[0] + R[1] * M[1] + R[2] * M[2];
+          let Rx = [R[0] - dotRM * M[0], R[1] - dotRM * M[1], R[2] - dotRM * M[2]];
+          const l = Math.hypot(Rx[0], Rx[1], Rx[2]) || 1;
+          Rx = Rx.map((v) => v / l);
+          const Ux = [Rx[1] * M[2] - Rx[2] * M[1], Rx[2] * M[0] - Rx[0] * M[2], Rx[0] * M[1] - Rx[1] * M[0]];
+          gl.uniform3fv(moon.u.uRight, Rx);
+          gl.uniform3fv(moon.u.uUp, Ux);
+          gl.uniform3fv(moon.u.uToward, M.map((v) => -v));
+          gl.uniform3fv(moon.u.uSunDir, sunDir);
+          gl.uniform1f(moon.u.uSky, skyLight);
+          gl.uniform1f(moon.u.uLow, Math.min(1, Math.max(0, moonH[2] * 5)));
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          k.fullscreen();
+        }
+      },
+    };
+  },
+});
+</script>
+</body>
+</html>

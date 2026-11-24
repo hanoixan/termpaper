@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brick breaker</title>
+<meta name="description" content="A paddle-and-bricks game that plays itself, in original pixel art of its own: an autopilot paddle, bricks that take one to three hits, capsules that widen the paddle, split or slow the ball, and a new wall each round. Parameters: fps, scale.">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#0d0f24}</style>
+</head>
+<body>
+<script>
+// ---- Termpaper background kit: the same in every page of backgrounds/ (scripts/backgrounds/kit.js;
+// node scripts/backgrounds/sync-kit.mjs puts it in each). One WebGL2 context, drawn at a capped frame
+// rate and a capped number of pixels (scaled up to the window), paused while hidden, and a still
+// picture where WebGL2 is missing or lost. ----
+const Kit = (() => {
+  'use strict';
+  const query = new URLSearchParams(location.search);
+  /** Query parameter `name` as a number within lo..hi, or `fallback` when it is not given. */
+  const num = (name, fallback, lo = -Infinity, hi = Infinity) => {
+    const v = parseFloat(query.get(name) ?? '');
+    return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+  };
+  const html = document.documentElement;
+  /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
+  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null };
+  let more = () => null;
+  window.termpaperInfo = () => ({ ...state, extra: more() });
+
+  // Sound: Termpaper's spectrum (32 bands and a level, 0 to 1) while it gives one, else the page's own.
+  const BANDS = 32;
+  const sound = { bands: new Float32Array(BANDS), level: 0, live: false };
+  const heard = new Float32Array(BANDS);
+  let heardLevel = 0;
+  let heardAt = -1e9;
+  const listen = () => {
+    state.sound = 'self';
+    const s = window.termpaperSound;
+    if (!s || typeof s.listen !== 'function') return;
+    s.listen((f) => {
+      for (let i = 0; i < BANDS; i++) heard[i] = f.bands[i] || 0;
+      heardLevel = f.level || 0;
+      heardAt = performance.now();
+    });
+  };
+  const hear = (t) => {
+    sound.live = performance.now() - heardAt < 750;
+    state.sound = sound.live ? 'live' : 'self';
+    if (sound.live) {
+      sound.bands.set(heard);
+      sound.level = heardLevel;
+      return;
+    }
+    // By itself: a slow beat in the low bands, and a drift through the rest.
+    const beat = Math.pow(1 - ((t * 0.9) % 1), 3);
+    for (let i = 0; i < BANDS; i++) {
+      const x = i / BANDS;
+      const drift = 0.5 + 0.5 * Math.sin(t * (0.31 + x * 0.7) + i * 1.7) * Math.sin(t * 0.13 + i * 0.5);
+      sound.bands[i] = Math.max(0, Math.min(1, (0.45 - 0.25 * x) * drift + (x < 0.2 ? beat * (0.6 - x * 2) : 0)));
+    }
+    sound.level = 0.25 + 0.2 * beat + 0.1 * Math.sin(t * 0.21);
+  };
+
+  /** A seeded random number generator: () => 0..1. */
+  const rand = (seed) => {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  // Column-major 4x4 matrices.
+  const m4 = {
+    perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+    },
+    lookAt(eye, at, up) {
+      let zx = eye[0] - at[0], zy = eye[1] - at[1], zz = eye[2] - at[2];
+      let l = Math.hypot(zx, zy, zz) || 1;
+      zx /= l; zy /= l; zz /= l;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      l = Math.hypot(xx, xy, xz) || 1;
+      xx /= l; xy /= l; xz /= l;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]), -(yx * eye[0] + yy * eye[1] + yz * eye[2]), -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1,
+      ]);
+    },
+    multiply(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        let s = 0;
+        for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+        o[c * 4 + r] = s;
+      }
+      return o;
+    },
+  };
+
+  const glsl = {
+    /** A full-screen triangle with no attributes: vUv 0..1 over the screen. */
+    screen: 'out vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n',
+    /** Hashes, value noise, fbm and curl noise. */
+    noise: `
+float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float hash12(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec2 hash22(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 hash33(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float noise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
+    mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y),
+    u.z);
+}
+float fbm2(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * noise2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+float fbm3(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * noise3(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+vec3 noise3v(vec3 p) { return vec3(noise3(p), noise3(p + vec3(31.4, 7.1, 3.3)), noise3(p + vec3(-5.2, 17.8, -11.4))) * 2.0 - 1.0; }
+vec3 curl(vec3 p) {
+  const float e = 0.1;
+  vec3 x0 = noise3v(p - vec3(e, 0, 0)), x1 = noise3v(p + vec3(e, 0, 0));
+  vec3 y0 = noise3v(p - vec3(0, e, 0)), y1 = noise3v(p + vec3(0, e, 0));
+  vec3 z0 = noise3v(p - vec3(0, 0, e)), z1 = noise3v(p + vec3(0, 0, e));
+  return vec3((y1.z - y0.z) - (z1.y - z0.y), (z1.x - z0.x) - (x1.z - x0.z), (x1.y - x0.y) - (y1.x - y0.x)) / (2.0 * e);
+}
+`,
+  };
+
+  const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
+
+  /**
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), its pixel
+   * budget `o.pixels` (or `o.lines`, a fixed height in pixels; the `scale` parameter may lower either),
+   * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
+   * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
+   */
+  function start(o) {
+    state.page = o.name;
+    const cap = Math.max(1, o.fps || 30);
+    const fps = Math.min(cap, num('fps', cap, 1, cap));
+    state.fps = fps;
+    const scale = num('scale', 1, 0.1, 1);
+    const budget = (o.pixels || 640 * 360) * scale;
+    let gl = null;
+    let app = null;
+    let running = false;
+    let told = false;
+    let timer = 0;
+    let raf = 0;
+    let due = 0;
+    let last = 0;
+    const stop = () => {
+      running = false;
+      clearTimeout(timer);
+      if (raf) cancelAnimationFrame(raf);
+      timer = 0;
+      raf = 0;
+    };
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;display:block'
+      + (o.pixelated ? ';image-rendering:crisp-edges;image-rendering:pixelated' : '');
+    document.body.appendChild(canvas);
+    const still = (why, kind) => {
+      stop();
+      state.gl = kind;
+      state.error = why;
+      canvas.style.display = 'none';
+      html.style.background = o.still || '#000';
+      html.dataset.background = kind;
+      if (why) html.dataset.error = why;
+    };
+    if (o.sound) listen();
+    try {
+      gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
+    } catch (e) { gl = null; }
+    if (!gl) return still('no WebGL2', 'none');
+    const size = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(1, innerWidth * dpr);
+      const h = Math.max(1, innerHeight * dpr);
+      let cw, ch;
+      if (o.lines) {
+        ch = Math.max(1, Math.round(o.lines * Math.sqrt(scale)));
+        cw = Math.max(1, Math.round(ch * w / h));
+      } else {
+        const s = Math.min(1, Math.sqrt(budget / (w * h)), 2048 / Math.max(w, h));
+        cw = Math.max(1, Math.round(w * s));
+        ch = Math.max(1, Math.round(h * s));
+      }
+      if (cw === canvas.width && ch === canvas.height && state.width) return;
+      canvas.width = cw;
+      canvas.height = ch;
+      state.width = cw;
+      state.height = ch;
+      if (app && app.resize) app.resize(cw, ch);
+    };
+    size();
+
+    const vao = gl.createVertexArray();
+    const program = (vs, fs, varyings) => {
+      const shader = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, HEAD + src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+          throw new Error(`${type === gl.VERTEX_SHADER ? 'vertex' : 'fragment'} shader: ${gl.getShaderInfoLog(s)}`);
+        }
+        return s;
+      };
+      const p = gl.createProgram();
+      gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs || 'out vec4 o;\nvoid main() { o = vec4(0.0); }\n'));
+      if (varyings) gl.transformFeedbackVaryings(p, varyings, gl.INTERLEAVED_ATTRIBS);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`link: ${gl.getProgramInfoLog(p)}`);
+      const found = new Map();
+      p.u = new Proxy({}, {
+        get: (_, name) => {
+          if (!found.has(name)) found.set(name, gl.getUniformLocation(p, name));
+          return found.get(name);
+        },
+      });
+      return p;
+    };
+    const buffer = (data, usage) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return b;
+    };
+    /** A vertex array for `prog` from parts: { buffer, layout: [[name, floats]...], divisor }. */
+    const mesh = (prog, parts) => {
+      const v = gl.createVertexArray();
+      gl.bindVertexArray(v);
+      for (const part of parts) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
+        const stride = part.layout.reduce((s, [, n]) => s + n, 0) * 4;
+        let off = 0;
+        for (const [name, n] of part.layout) {
+          const loc = gl.getAttribLocation(prog, name);
+          if (loc >= 0) {
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, n, gl.FLOAT, false, stride, off);
+            gl.vertexAttribDivisor(loc, part.divisor || 0);
+          }
+          off += n * 4;
+        }
+      }
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return v;
+    };
+    /**
+     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
+     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
+     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
+     */
+    const particles = (layout, data) => {
+      const per = layout.reduce((s, [, n]) => s + n, 0);
+      const count = data.length / per;
+      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
+      const tf = gl.createTransformFeedback();
+      const updates = new Map();
+      let cur = 0;
+      return {
+        count,
+        step(prog, set) {
+          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
+          gl.useProgram(prog);
+          if (set) set(prog.u);
+          gl.enable(gl.RASTERIZER_DISCARD);
+          gl.bindVertexArray(updates.get(prog)[cur]);
+          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
+          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
+          gl.beginTransformFeedback(gl.POINTS);
+          gl.drawArrays(gl.POINTS, 0, count);
+          gl.endTransformFeedback();
+          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+          gl.bindVertexArray(null);
+          gl.disable(gl.RASTERIZER_DISCARD);
+          cur = 1 - cur;
+        },
+        drawer(prog, divisor = 0, extra = []) {
+          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
+          return () => gl.bindVertexArray(vaos[cur]);
+        },
+      };
+    };
+    const api = {
+      gl, canvas, sound, num, query, rand, m4, glsl, program, buffer, mesh, particles,
+      get width() { return canvas.width; },
+      get height() { return canvas.height; },
+      /** What `termpaperInfo` adds of the page's own (`extra`). */
+      info(f) { more = f; },
+      /** Draws the full-screen triangle (glsl.screen) with the program in use. */
+      fullscreen() {
+        gl.bindVertexArray(vao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      },
+    };
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      still('the WebGL context was lost', 'lost');
+    });
+    try {
+      app = o.setup(api);
+    } catch (e) {
+      return still(String((e && e.message) || e), 'failed');
+    }
+    state.gl = 'webgl2';
+    html.dataset.background = 'running';
+    addEventListener('resize', () => { if (state.gl === 'webgl2') size(); });
+
+    const interval = 1000 / fps;
+    const plan = () => {
+      timer = setTimeout(() => {
+        timer = 0;
+        raf = requestAnimationFrame(frame);
+      }, Math.max(0, due - performance.now() - 4));
+    };
+    const frame = (now) => {
+      raf = 0;
+      if (!running) return;
+      const t = now / 1000;
+      const dt = last ? Math.min(0.25, (now - last) / 1000) : 1 / fps;
+      last = now;
+      if (o.sound) hear(t);
+      try {
+        app.draw(t, dt);
+      } catch (e) {
+        return still(String((e && e.message) || e), 'failed');
+      }
+      state.drawn++;
+      due = Math.max(due + interval, now + interval * 0.5);
+      plan();
+    };
+    // Paused while the page is hidden, or Termpaper says its window is (hide and show).
+    const follow = () => {
+      if (told || document.visibilityState === 'hidden') {
+        stop();
+        state.paused = true;
+      } else if (!running && state.gl === 'webgl2') {
+        running = true;
+        state.paused = false;
+        last = 0;
+        due = performance.now();
+        plan();
+      }
+    };
+    document.addEventListener('visibilitychange', follow);
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !e.data) return;
+      const what = e.data.termpaperBackground;
+      if (what !== 'hide' && what !== 'show') return;
+      told = what === 'hide';
+      follow();
+    });
+    follow();
+  }
+
+  return { start, num, query, rand, m4, glsl };
+})();
+// ---- end of the kit ----
+
+const H = 180;
+const FIELD_W = 228;
+const COLS = 14, BRICK_W = 16, BRICK_H = 8, TOP = 26;
+const PADDLE_Y = 164;
+const STYLE = { flat: 0, brick: 1, ball: 2, paddle: 3, spark: 4, capsule: 5, wall: 6 };
+// The bricks' colours by the hits they still take, and the capsules'.
+const HIT_COLOURS = [[0.36, 0.84, 0.78], [0.98, 0.72, 0.3], [0.9, 0.36, 0.52]];
+const CAPSULES = { wide: [0.4, 0.62, 1.0], split: [0.62, 0.95, 0.45], slow: [0.96, 0.9, 0.42] };
+// Digits, 3 x 5 pixels each, row by row.
+const DIGITS = ['111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001', '111100111001111', '111100111101111', '111001010010010', '111101111101111', '111101111001111'];
+
+const RECT_VS = `
+in vec4 aRect;
+in vec4 aLook;
+uniform vec2 uSize;
+out vec2 vLocal;
+out vec2 vHalf;
+out vec3 vCol;
+flat out float vStyle;
+void main() {
+  vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+  vec2 p = aRect.xy + c * aRect.zw;
+  vLocal = c * aRect.zw;
+  vHalf = aRect.zw;
+  vCol = aLook.rgb;
+  vStyle = aLook.w;
+  gl_Position = vec4(p.x / uSize.x * 2.0 - 1.0, 1.0 - p.y / uSize.y * 2.0, 0.0, 1.0);
+}`;
+const RECT_FS = `
+in vec2 vLocal;
+in vec2 vHalf;
+in vec3 vCol;
+flat in float vStyle;
+out vec4 o;
+void main() {
+  vec2 px = floor(vLocal);
+  vec2 size = vHalf;
+  vec3 col = vCol;
+  int s = int(vStyle + 0.5);
+  if (s == 1) {
+    // A brick: lit top and left edges, shaded bottom and right, and a row of rivets.
+    if (px.y < 1.0 || px.x < 1.0) col = mix(col, vec3(1.0), 0.45);
+    else if (px.y >= size.y - 1.0 || px.x >= size.x - 1.0) col *= 0.45;
+    else if (px.y == 2.0 && mod(px.x, 4.0) == 2.0) col *= 0.75;
+  } else if (s == 2) {
+    vec2 d = vLocal - size * 0.5;
+    if (dot(d, d) > size.x * size.x * 0.24) discard;
+    if (px.x < 1.5 && px.y < 1.5) col = vec3(1.0);
+  } else if (s == 3) {
+    // The paddle: rounded ends, a bright band, dark caps.
+    if ((px.x < 1.0 || px.x >= size.x - 1.0) && (px.y < 1.0 || px.y >= size.y - 1.0)) discard;
+    if (px.x < 3.0 || px.x >= size.x - 3.0) col = vec3(0.55, 0.32, 0.68);
+    if (px.y < 1.0) col = mix(col, vec3(1.0), 0.5);
+    if (px.y >= size.y - 1.0) col *= 0.5;
+  } else if (s == 5) {
+    if ((px.x < 1.0 || px.x >= size.x - 1.0) && (px.y < 1.0 || px.y >= size.y - 1.0)) discard;
+    if (mod(px.x + px.y, 3.0) < 1.0) col *= 0.7;
+    if (px.y < 1.0) col = mix(col, vec3(1.0), 0.5);
+  } else if (s == 6) {
+    // The side walls: pipes.
+    float band = mod(px.x, 6.0);
+    col *= band < 1.0 ? 1.5 : band > 4.0 ? 0.6 : 1.0;
+    if (mod(px.y, 24.0) < 2.0) col *= 1.4;
+  }
+  o = vec4(col, 1.0);
+}`;
+const BACK_FS = `
+in vec2 vUv;
+out vec4 o;
+uniform vec2 uSize;
+uniform float uTime;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main() {
+  vec2 px = floor(vUv * uSize);
+  vec3 col = vec3(0.05, 0.06, 0.14);
+  // A slow diagonal check, and a few twinkling pixels.
+  if (mod(floor((px.x + px.y + floor(uTime * 4.0)) / 8.0), 2.0) < 1.0) col += vec3(0.012, 0.012, 0.03);
+  float h = hash(px);
+  if (h > 0.996) col += vec3(0.5, 0.5, 0.7) * (0.5 + 0.5 * sin(uTime * 2.0 + h * 90.0));
+  o = vec4(col, 1.0);
+}`;
+
+/** The game: its state, and a step of its logic. */
+function game(rand) {
+  const g = { round: 0, score: 0, lives: 3, bricks: [], balls: [], capsules: [], sparks: [], paddle: { x: FIELD_W / 2, w: 32, wideFor: 0 }, slowFor: 0, aimAt: 0, miss: 0, wait: 1 };
+  const newBall = () => ({ x: g.paddle.x, y: PADDLE_Y - 4, vx: (rand() - 0.5) * 60, vy: -110, stuck: 0.8 });
+  const wall = () => {
+    g.round++;
+    g.bricks = [];
+    const rows = 6 + Math.min(3, Math.floor(g.round / 2));
+    const kind = g.round % 4;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < COLS; c++) {
+      const m = Math.min(c, COLS - 1 - c);
+      const keep = kind === 0 ? true : kind === 1 ? (r + m) % 2 === 0 || r < 2 : kind === 2 ? m >= r - 2 : rand() < 0.75;
+      if (!keep) continue;
+      const hp = 1 + (r < 2 ? Math.min(2, Math.floor(g.round / 2)) : 0) + (rand() < 0.1 ? 1 : 0);
+      g.bricks.push({ x: 2 + c * BRICK_W, y: TOP + r * BRICK_H, hp: Math.min(3, hp) });
+    }
+    g.balls = [newBall()];
+    g.capsules = [];
+  };
+  wall();
+  /** Where a ball now falling meets the paddle's height, bounced off the side walls. */
+  const landing = (b) => {
+    if (b.vy <= 0) return FIELD_W / 2;
+    const t = (PADDLE_Y - 3 - b.y) / b.vy;
+    let x = b.x + b.vx * t;
+    const lo = 2, hi = FIELD_W - 2;
+    const span = hi - lo;
+    x = ((x - lo) % (2 * span) + 2 * span) % (2 * span);
+    return lo + (x > span ? 2 * span - x : x);
+  };
+  const spark = (x, y, col) => {
+    for (let i = 0; i < 6; i++) g.sparks.push({ x, y, vx: (rand() - 0.5) * 90, vy: -rand() * 70, life: 0.5 + rand() * 0.4, col });
+  };
+  g.step = (dt) => {
+    const slow = g.slowFor > 0 ? 0.65 : 1;
+    g.slowFor = Math.max(0, g.slowFor - dt);
+    g.paddle.wideFor = Math.max(0, g.paddle.wideFor - dt);
+    g.paddle.w += ((g.paddle.wideFor > 0 ? 48 : 32) - g.paddle.w) * Math.min(1, dt * 6);
+    // The autopilot: under the falling ball that lands first, a little off centre to send it toward
+    // the bricks that are left; now and then a moment's lapse.
+    const falling = g.balls.filter((b) => b.vy > 0 && b.stuck <= 0).sort((a, b) => (PADDLE_Y - a.y) / a.vy - (PADDLE_Y - b.y) / b.vy)[0];
+    let target = g.paddle.x;
+    if (falling) {
+      const land = landing(falling);
+      const left = g.bricks.reduce((s, br) => s + (br.x + BRICK_W / 2), 0) / Math.max(1, g.bricks.length);
+      g.aimAt = Math.max(-0.8, Math.min(0.8, (land - left) / 80));
+      target = land + g.aimAt * g.paddle.w * 0.35 + g.miss;
+    } else {
+      const cap = g.capsules[0];
+      if (cap) target = cap.x;
+    }
+    const most = 170 * dt;
+    g.paddle.x += Math.max(-most, Math.min(most, target - g.paddle.x));
+    g.paddle.x = Math.max(g.paddle.w / 2 + 2, Math.min(FIELD_W - g.paddle.w / 2 - 2, g.paddle.x));
+    for (const b of g.balls) {
+      if (b.stuck > 0) {
+        b.stuck -= dt;
+        b.x = g.paddle.x;
+        b.y = PADDLE_Y - 4;
+        if (b.stuck <= 0) g.miss = rand() < 0.02 ? (rand() < 0.5 ? -1 : 1) * (g.paddle.w * 0.5 + 6) : 0;
+        continue;
+      }
+      b.x += b.vx * dt * slow;
+      b.y += b.vy * dt * slow;
+      if (b.x < 4) { b.x = 4; b.vx = Math.abs(b.vx); }
+      if (b.x > FIELD_W - 4) { b.x = FIELD_W - 4; b.vx = -Math.abs(b.vx); }
+      if (b.y < 12) { b.y = 12; b.vy = Math.abs(b.vy); }
+      // The paddle: the farther from its middle, the steeper the bounce.
+      if (b.vy > 0 && b.y >= PADDLE_Y - 3 && b.y <= PADDLE_Y + 2 && Math.abs(b.x - g.paddle.x) <= g.paddle.w / 2 + 2) {
+        const off = (b.x - g.paddle.x) / (g.paddle.w / 2);
+        const speed = Math.min(190, Math.hypot(b.vx, b.vy) * 1.01);
+        const ang = off * 1.0;
+        b.vx = Math.sin(ang) * speed;
+        b.vy = -Math.cos(ang) * speed;
+        b.y = PADDLE_Y - 3;
+        g.miss = rand() < 0.025 ? (rand() < 0.5 ? -1 : 1) * (g.paddle.w * 0.5 + 6) : 0;
+      }
+      for (const br of g.bricks) {
+        if (br.hp <= 0) continue;
+        if (b.x + 2 < br.x || b.x - 2 > br.x + BRICK_W - 1 || b.y + 2 < br.y || b.y - 2 > br.y + BRICK_H - 1) continue;
+        const dx = Math.min(b.x + 2 - br.x, br.x + BRICK_W - 1 - (b.x - 2));
+        const dy = Math.min(b.y + 2 - br.y, br.y + BRICK_H - 1 - (b.y - 2));
+        if (dx < dy) b.vx = b.x < br.x + BRICK_W / 2 ? -Math.abs(b.vx) : Math.abs(b.vx);
+        else b.vy = b.y < br.y + BRICK_H / 2 ? -Math.abs(b.vy) : Math.abs(b.vy);
+        br.hp--;
+        g.score += 10;
+        spark(br.x + BRICK_W / 2, br.y + BRICK_H / 2, HIT_COLOURS[Math.max(0, br.hp)]);
+        if (br.hp === 0 && rand() < 0.12) {
+          const kinds = Object.keys(CAPSULES);
+          g.capsules.push({ x: br.x + BRICK_W / 2, y: br.y + BRICK_H / 2, kind: kinds[Math.floor(rand() * kinds.length)] });
+        }
+        break;
+      }
+    }
+    g.bricks = g.bricks.filter((br) => br.hp > 0);
+    g.balls = g.balls.filter((b) => b.y < H + 4);
+    for (const c of g.capsules) {
+      c.y += 40 * dt;
+      if (c.y >= PADDLE_Y - 3 && c.y <= PADDLE_Y + 4 && Math.abs(c.x - g.paddle.x) < g.paddle.w / 2 + 4) {
+        c.taken = true;
+        g.score += 50;
+        if (c.kind === 'wide') g.paddle.wideFor = 15;
+        if (c.kind === 'slow') g.slowFor = 10;
+        if (c.kind === 'split' && g.balls.length) {
+          const b = g.balls[0];
+          for (const a of [-0.5, 0.5]) g.balls.push({ x: b.x, y: b.y, vx: b.vx * Math.cos(a) - b.vy * Math.sin(a), vy: b.vx * Math.sin(a) + b.vy * Math.cos(a), stuck: 0 });
+        }
+      }
+    }
+    g.capsules = g.capsules.filter((c) => !c.taken && c.y < H);
+    for (const s of g.sparks) {
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.vy += 200 * dt;
+      s.life -= dt;
+    }
+    g.sparks = g.sparks.filter((s) => s.life > 0);
+    if (!g.balls.length) {
+      g.lives--;
+      if (g.lives < 0) {
+        g.lives = 3;
+        g.score = 0;
+        g.round = 0;
+        wall();
+      } else g.balls = [newBall()];
+    }
+    if (!g.bricks.length) wall();
+  };
+  return g;
+}
+
+Kit.start({
+  name: 'brick-breaker',
+  fps: 30,
+  lines: H,
+  pixelated: true,
+  still: '#0d0f24',
+  setup(k) {
+    const gl = k.gl;
+    const back = k.program(Kit.glsl.screen, BACK_FS);
+    const rect = k.program(RECT_VS, RECT_FS);
+    const MAX = 1200;
+    const rects = new Float32Array(MAX * 8);
+    const buf = k.buffer(rects, gl.DYNAMIC_DRAW);
+    const vao = k.mesh(rect, [{ buffer: buf, layout: [['aRect', 4], ['aLook', 4]], divisor: 1 }]);
+    const g = game(k.rand(Date.now() & 0xffff));
+    let carry = 0;
+    k.info(() => ({ round: g.round, score: g.score, lives: g.lives, bricks: g.bricks.length }));
+    return {
+      draw(t, dt) {
+        carry += Math.min(dt, 0.25);
+        while (carry > 1 / 120) {
+          g.step(1 / 120);
+          carry -= 1 / 120;
+        }
+        const W = k.width;
+        const x0 = Math.floor((W - FIELD_W) / 2);
+        let n = 0;
+        const put = (x, y, w, h, col, style) => {
+          if (n >= MAX) return;
+          rects.set([Math.round(x), Math.round(y), w, h, col[0], col[1], col[2], style], n * 8);
+          n++;
+        };
+        put(x0 - 8, 0, 8, H, [0.32, 0.36, 0.5], STYLE.wall);
+        put(x0 + FIELD_W, 0, 8, H, [0.32, 0.36, 0.5], STYLE.wall);
+        put(x0, 0, FIELD_W, 8, [0.32, 0.36, 0.5], STYLE.wall);
+        for (const br of g.bricks) put(x0 + br.x, br.y, BRICK_W - 1, BRICK_H - 1, HIT_COLOURS[br.hp - 1], STYLE.brick);
+        for (const c of g.capsules) put(x0 + c.x - 6, c.y - 3, 12, 6, CAPSULES[c.kind], STYLE.capsule);
+        put(x0 + g.paddle.x - g.paddle.w / 2, PADDLE_Y, Math.round(g.paddle.w), 5, [0.85, 0.8, 0.95], STYLE.paddle);
+        for (const b of g.balls) put(x0 + b.x - 2, b.y - 2, 4, 4, [0.95, 0.95, 0.85], STYLE.ball);
+        for (const s of g.sparks) put(x0 + s.x, s.y, 1, 1, s.col, STYLE.spark);
+        // The score, and a small paddle for each life left.
+        const text = String(g.score).padStart(5, '0');
+        [...text].forEach((ch, i) => {
+          const bits = DIGITS[+ch];
+          for (let p = 0; p < 15; p++) if (bits[p] === '1') put(x0 + 4 + i * 4 + (p % 3), 12 + Math.floor(p / 3), 1, 1, [0.9, 0.9, 1.0], STYLE.flat);
+        });
+        for (let i = 0; i < g.lives; i++) put(x0 + FIELD_W - 10 - i * 9, 13, 7, 3, [0.85, 0.8, 0.95], STYLE.flat);
+        gl.viewport(0, 0, W, k.height);
+        gl.useProgram(back);
+        gl.uniform2f(back.u.uSize, W, k.height);
+        gl.uniform1f(back.u.uTime, t);
+        k.fullscreen();
+        gl.useProgram(rect);
+        gl.uniform2f(rect.u.uSize, W, k.height);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, rects, 0, n * 8);
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
+        gl.bindVertexArray(vao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+        gl.bindVertexArray(null);
+      },
+    };
+  },
+});
+</script>
+</body>
+</html>

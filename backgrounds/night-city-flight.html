@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night city flight</title>
+<meta name="description" content="Gliding down an avenue between procedural towers at night; window lights and signs pulse with the sound's spectrum (by themselves without it). Parameters: speed (metres a second), fps, scale.">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#070816}</style>
+</head>
+<body>
+<script>
+// ---- Termpaper background kit: the same in every page of backgrounds/ (scripts/backgrounds/kit.js;
+// node scripts/backgrounds/sync-kit.mjs puts it in each). One WebGL2 context, drawn at a capped frame
+// rate and a capped number of pixels (scaled up to the window), paused while hidden, and a still
+// picture where WebGL2 is missing or lost. ----
+const Kit = (() => {
+  'use strict';
+  const query = new URLSearchParams(location.search);
+  /** Query parameter `name` as a number within lo..hi, or `fallback` when it is not given. */
+  const num = (name, fallback, lo = -Infinity, hi = Infinity) => {
+    const v = parseFloat(query.get(name) ?? '');
+    return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+  };
+  const html = document.documentElement;
+  /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
+  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null };
+  let more = () => null;
+  window.termpaperInfo = () => ({ ...state, extra: more() });
+
+  // Sound: Termpaper's spectrum (32 bands and a level, 0 to 1) while it gives one, else the page's own.
+  const BANDS = 32;
+  const sound = { bands: new Float32Array(BANDS), level: 0, live: false };
+  const heard = new Float32Array(BANDS);
+  let heardLevel = 0;
+  let heardAt = -1e9;
+  const listen = () => {
+    state.sound = 'self';
+    const s = window.termpaperSound;
+    if (!s || typeof s.listen !== 'function') return;
+    s.listen((f) => {
+      for (let i = 0; i < BANDS; i++) heard[i] = f.bands[i] || 0;
+      heardLevel = f.level || 0;
+      heardAt = performance.now();
+    });
+  };
+  const hear = (t) => {
+    sound.live = performance.now() - heardAt < 750;
+    state.sound = sound.live ? 'live' : 'self';
+    if (sound.live) {
+      sound.bands.set(heard);
+      sound.level = heardLevel;
+      return;
+    }
+    // By itself: a slow beat in the low bands, and a drift through the rest.
+    const beat = Math.pow(1 - ((t * 0.9) % 1), 3);
+    for (let i = 0; i < BANDS; i++) {
+      const x = i / BANDS;
+      const drift = 0.5 + 0.5 * Math.sin(t * (0.31 + x * 0.7) + i * 1.7) * Math.sin(t * 0.13 + i * 0.5);
+      sound.bands[i] = Math.max(0, Math.min(1, (0.45 - 0.25 * x) * drift + (x < 0.2 ? beat * (0.6 - x * 2) : 0)));
+    }
+    sound.level = 0.25 + 0.2 * beat + 0.1 * Math.sin(t * 0.21);
+  };
+
+  /** A seeded random number generator: () => 0..1. */
+  const rand = (seed) => {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  // Column-major 4x4 matrices.
+  const m4 = {
+    perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+    },
+    lookAt(eye, at, up) {
+      let zx = eye[0] - at[0], zy = eye[1] - at[1], zz = eye[2] - at[2];
+      let l = Math.hypot(zx, zy, zz) || 1;
+      zx /= l; zy /= l; zz /= l;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      l = Math.hypot(xx, xy, xz) || 1;
+      xx /= l; xy /= l; xz /= l;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]), -(yx * eye[0] + yy * eye[1] + yz * eye[2]), -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1,
+      ]);
+    },
+    multiply(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        let s = 0;
+        for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+        o[c * 4 + r] = s;
+      }
+      return o;
+    },
+  };
+
+  const glsl = {
+    /** A full-screen triangle with no attributes: vUv 0..1 over the screen. */
+    screen: 'out vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n',
+    /** Hashes, value noise, fbm and curl noise. */
+    noise: `
+float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float hash12(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec2 hash22(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 hash33(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float noise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
+    mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y),
+    u.z);
+}
+float fbm2(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * noise2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+float fbm3(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * noise3(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+vec3 noise3v(vec3 p) { return vec3(noise3(p), noise3(p + vec3(31.4, 7.1, 3.3)), noise3(p + vec3(-5.2, 17.8, -11.4))) * 2.0 - 1.0; }
+vec3 curl(vec3 p) {
+  const float e = 0.1;
+  vec3 x0 = noise3v(p - vec3(e, 0, 0)), x1 = noise3v(p + vec3(e, 0, 0));
+  vec3 y0 = noise3v(p - vec3(0, e, 0)), y1 = noise3v(p + vec3(0, e, 0));
+  vec3 z0 = noise3v(p - vec3(0, 0, e)), z1 = noise3v(p + vec3(0, 0, e));
+  return vec3((y1.z - y0.z) - (z1.y - z0.y), (z1.x - z0.x) - (x1.z - x0.z), (x1.y - x0.y) - (y1.x - y0.x)) / (2.0 * e);
+}
+`,
+  };
+
+  const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
+
+  /**
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), its pixel
+   * budget `o.pixels` (or `o.lines`, a fixed height in pixels; the `scale` parameter may lower either),
+   * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
+   * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
+   */
+  function start(o) {
+    state.page = o.name;
+    const cap = Math.max(1, o.fps || 30);
+    const fps = Math.min(cap, num('fps', cap, 1, cap));
+    state.fps = fps;
+    const scale = num('scale', 1, 0.1, 1);
+    const budget = (o.pixels || 640 * 360) * scale;
+    let gl = null;
+    let app = null;
+    let running = false;
+    let told = false;
+    let timer = 0;
+    let raf = 0;
+    let due = 0;
+    let last = 0;
+    const stop = () => {
+      running = false;
+      clearTimeout(timer);
+      if (raf) cancelAnimationFrame(raf);
+      timer = 0;
+      raf = 0;
+    };
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;display:block'
+      + (o.pixelated ? ';image-rendering:crisp-edges;image-rendering:pixelated' : '');
+    document.body.appendChild(canvas);
+    const still = (why, kind) => {
+      stop();
+      state.gl = kind;
+      state.error = why;
+      canvas.style.display = 'none';
+      html.style.background = o.still || '#000';
+      html.dataset.background = kind;
+      if (why) html.dataset.error = why;
+    };
+    if (o.sound) listen();
+    try {
+      gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
+    } catch (e) { gl = null; }
+    if (!gl) return still('no WebGL2', 'none');
+    const size = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(1, innerWidth * dpr);
+      const h = Math.max(1, innerHeight * dpr);
+      let cw, ch;
+      if (o.lines) {
+        ch = Math.max(1, Math.round(o.lines * Math.sqrt(scale)));
+        cw = Math.max(1, Math.round(ch * w / h));
+      } else {
+        const s = Math.min(1, Math.sqrt(budget / (w * h)), 2048 / Math.max(w, h));
+        cw = Math.max(1, Math.round(w * s));
+        ch = Math.max(1, Math.round(h * s));
+      }
+      if (cw === canvas.width && ch === canvas.height && state.width) return;
+      canvas.width = cw;
+      canvas.height = ch;
+      state.width = cw;
+      state.height = ch;
+      if (app && app.resize) app.resize(cw, ch);
+    };
+    size();
+
+    const vao = gl.createVertexArray();
+    const program = (vs, fs, varyings) => {
+      const shader = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, HEAD + src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+          throw new Error(`${type === gl.VERTEX_SHADER ? 'vertex' : 'fragment'} shader: ${gl.getShaderInfoLog(s)}`);
+        }
+        return s;
+      };
+      const p = gl.createProgram();
+      gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs || 'out vec4 o;\nvoid main() { o = vec4(0.0); }\n'));
+      if (varyings) gl.transformFeedbackVaryings(p, varyings, gl.INTERLEAVED_ATTRIBS);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`link: ${gl.getProgramInfoLog(p)}`);
+      const found = new Map();
+      p.u = new Proxy({}, {
+        get: (_, name) => {
+          if (!found.has(name)) found.set(name, gl.getUniformLocation(p, name));
+          return found.get(name);
+        },
+      });
+      return p;
+    };
+    const buffer = (data, usage) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return b;
+    };
+    /** A vertex array for `prog` from parts: { buffer, layout: [[name, floats]...], divisor }. */
+    const mesh = (prog, parts) => {
+      const v = gl.createVertexArray();
+      gl.bindVertexArray(v);
+      for (const part of parts) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
+        const stride = part.layout.reduce((s, [, n]) => s + n, 0) * 4;
+        let off = 0;
+        for (const [name, n] of part.layout) {
+          const loc = gl.getAttribLocation(prog, name);
+          if (loc >= 0) {
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, n, gl.FLOAT, false, stride, off);
+            gl.vertexAttribDivisor(loc, part.divisor || 0);
+          }
+          off += n * 4;
+        }
+      }
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return v;
+    };
+    /**
+     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
+     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
+     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
+     */
+    const particles = (layout, data) => {
+      const per = layout.reduce((s, [, n]) => s + n, 0);
+      const count = data.length / per;
+      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
+      const tf = gl.createTransformFeedback();
+      const updates = new Map();
+      let cur = 0;
+      return {
+        count,
+        step(prog, set) {
+          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
+          gl.useProgram(prog);
+          if (set) set(prog.u);
+          gl.enable(gl.RASTERIZER_DISCARD);
+          gl.bindVertexArray(updates.get(prog)[cur]);
+          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
+          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
+          gl.beginTransformFeedback(gl.POINTS);
+          gl.drawArrays(gl.POINTS, 0, count);
+          gl.endTransformFeedback();
+          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+          gl.bindVertexArray(null);
+          gl.disable(gl.RASTERIZER_DISCARD);
+          cur = 1 - cur;
+        },
+        drawer(prog, divisor = 0, extra = []) {
+          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
+          return () => gl.bindVertexArray(vaos[cur]);
+        },
+      };
+    };
+    const api = {
+      gl, canvas, sound, num, query, rand, m4, glsl, program, buffer, mesh, particles,
+      get width() { return canvas.width; },
+      get height() { return canvas.height; },
+      /** What `termpaperInfo` adds of the page's own (`extra`). */
+      info(f) { more = f; },
+      /** Draws the full-screen triangle (glsl.screen) with the program in use. */
+      fullscreen() {
+        gl.bindVertexArray(vao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      },
+    };
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      still('the WebGL context was lost', 'lost');
+    });
+    try {
+      app = o.setup(api);
+    } catch (e) {
+      return still(String((e && e.message) || e), 'failed');
+    }
+    state.gl = 'webgl2';
+    html.dataset.background = 'running';
+    addEventListener('resize', () => { if (state.gl === 'webgl2') size(); });
+
+    const interval = 1000 / fps;
+    const plan = () => {
+      timer = setTimeout(() => {
+        timer = 0;
+        raf = requestAnimationFrame(frame);
+      }, Math.max(0, due - performance.now() - 4));
+    };
+    const frame = (now) => {
+      raf = 0;
+      if (!running) return;
+      const t = now / 1000;
+      const dt = last ? Math.min(0.25, (now - last) / 1000) : 1 / fps;
+      last = now;
+      if (o.sound) hear(t);
+      try {
+        app.draw(t, dt);
+      } catch (e) {
+        return still(String((e && e.message) || e), 'failed');
+      }
+      state.drawn++;
+      due = Math.max(due + interval, now + interval * 0.5);
+      plan();
+    };
+    // Paused while the page is hidden, or Termpaper says its window is (hide and show).
+    const follow = () => {
+      if (told || document.visibilityState === 'hidden') {
+        stop();
+        state.paused = true;
+      } else if (!running && state.gl === 'webgl2') {
+        running = true;
+        state.paused = false;
+        last = 0;
+        due = performance.now();
+        plan();
+      }
+    };
+    document.addEventListener('visibilitychange', follow);
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !e.data) return;
+      const what = e.data.termpaperBackground;
+      if (what !== 'hide' && what !== 'show') return;
+      told = what === 'hide';
+      follow();
+    });
+    follow();
+  }
+
+  return { start, num, query, rand, m4, glsl };
+})();
+// ---- end of the kit ----
+
+const SPEED = Kit.num('speed', 22, 0, 200);
+const CELL = 26;
+const SIDE = 9;
+const COLS = SIDE * 2 + 1;
+const ROWS = 34;
+
+const COMMON = `
+${Kit.glsl.noise}
+const float CELL = ${CELL.toFixed(1)};
+uniform float uBands[32];
+float band(float k) { return uBands[int(clamp(k, 0.0, 31.0))]; }
+vec3 fogged(vec3 col, float dist, vec3 dir) {
+  vec3 fog = mix(vec3(0.16, 0.08, 0.16), vec3(0.03, 0.035, 0.08), smoothstep(-0.02, 0.25, dir.y));
+  return mix(fog, col, exp(-dist * 0.0042));
+}`;
+
+const GROUND_FS = `
+in vec2 vUv;
+out vec4 o;
+uniform vec3 uEye, uF, uR, uU;
+uniform vec2 uTan;
+uniform float uTime, uRow0, uZ0;
+${COMMON}
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  vec3 d = normalize(uF + p.x * uTan.x * uR + p.y * uTan.y * uU);
+  vec3 col;
+  if (d.y < -0.001) {
+    float dist = -uEye.y / d.y;
+    vec3 w = uEye + d * dist;
+    // The avenue: its lamps, the cars' lights, the lines; the cross streets.
+    float ax = abs(w.x);
+    col = vec3(0.012, 0.012, 0.02) + vec3(0.02, 0.012, 0.01) * step(18.0, ax);
+    float z = w.z;
+    vec2 pool = vec2(ax - 16.0, mod(z, 26.0) - 13.0);
+    col += vec3(1.0, 0.62, 0.28) * exp(-dot(pool, pool) * 0.02) * 0.3;
+    float lane = smoothstep(0.25, 0.0, abs(ax - 4.0)) * step(0.5, fract(z / 6.5)) * 0.06;
+    col += vec3(0.7) * lane;
+    float carsA = smoothstep(0.7, 0.0, abs(w.x - 8.0)) * smoothstep(0.9, 1.0, noise2(vec2(z * 0.08 + uTime * 1.2, 1.0)));
+    float carsB = smoothstep(0.7, 0.0, abs(w.x + 8.0)) * smoothstep(0.9, 1.0, noise2(vec2(z * 0.08 - uTime * 1.5, 7.0)));
+    col += vec3(1.0, 0.15, 0.1) * carsA * 1.5 + vec3(1.0, 0.95, 0.8) * carsB * 1.5;
+    col = fogged(col, dist, d);
+  } else {
+    float h = d.y;
+    col = mix(vec3(0.2, 0.09, 0.16), vec3(0.015, 0.02, 0.06), smoothstep(0.0, 0.35, h));
+    vec2 sp = vec2(atan(d.x, -d.z), h) * 180.0;
+    float star = step(0.9965, hash12(floor(sp))) * smoothstep(0.05, 0.3, h);
+    col += vec3(star) * 0.6;
+  }
+  o = vec4(col, 1.0);
+}`;
+
+const TOWER_VS = `
+in vec3 aPos;
+in vec3 aNrm;
+uniform mat4 uView, uProj;
+uniform float uRow0, uZ0;
+out vec3 vW, vN, vL;
+flat out vec4 vB;
+${COMMON}
+void main() {
+  int i = gl_InstanceID;
+  float ix = float(i % ${COLS}) - ${SIDE.toFixed(1)};
+  float row = float(i / ${COLS});
+  float iz = uRow0 + row;
+  vec2 cell = vec2(ix, iz);
+  float r = hash12(cell * 1.31 + 0.7);
+  float downtown = 0.5 + 0.5 * sin(iz * 0.07) * sin(iz * 0.023 + 1.0);
+  float h = 9.0 + 34.0 * hash12(cell + 9.1) + (30.0 + 190.0 * downtown) * pow(r, 3.0);
+  if (abs(ix) < 1.5) h = 0.0;
+  vec2 size = vec2(14.0, 14.0) + vec2(6.0) * hash22(cell + 3.3);
+  vec3 base = vec3(ix * CELL - size.x * 0.5, 0.0, uZ0 - row * CELL - size.y * 0.5);
+  vec3 w = base + aPos * vec3(size.x, h, size.y);
+  vW = w;
+  vN = aNrm;
+  vL = aPos * vec3(size.x, h, size.y);
+  vB = vec4(hash12(cell + 0.17), hash12(cell + 5.9), h, hash12(cell + 2.4));
+  gl_Position = uProj * uView * vec4(w, 1.0);
+}`;
+const TOWER_FS = `
+in vec3 vW, vN, vL;
+flat in vec4 vB;
+out vec4 o;
+uniform vec3 uEye;
+uniform float uTime;
+${COMMON}
+void main() {
+  vec3 d = vW - uEye;
+  float dist = length(d);
+  vec3 col = vec3(0.018, 0.02, 0.032) + vec3(0.08, 0.04, 0.06) * smoothstep(60.0, 0.0, vW.y) * 0.3;
+  if (vN.y < 0.5) {
+    // A wall: its windows, by floor and column, and a sign near the top of some.
+    float u = abs(vN.x) > 0.5 ? vL.z : vL.x;
+    float v = vL.y;
+    vec2 cell = vec2(floor(u / 2.4), floor(v / 3.2));
+    vec2 f = vec2(fract(u / 2.4), fract(v / 3.2));
+    float win = step(0.18, f.x) * step(f.x, 0.82) * step(0.25, f.y) * step(f.y, 0.85);
+    float seed = hash12(cell + vB.x * 97.0 + vN.x * 13.0 + vN.z * 7.0);
+    float lit = step(seed, 0.25 + 0.4 * vB.y) * step(3.0, v) * step(v, vB.z - 2.0);
+    vec3 warm = mix(vec3(1.0, 0.72, 0.42), vec3(0.62, 0.82, 1.0), step(0.75, hash12(cell.yy + vB.x * 31.0)));
+    float pulse = 0.55 + 1.2 * band(floor(vB.w * 24.0 + 2.0)) * step(0.55, seed + 0.3 * vB.y);
+    col += win * lit * warm * pulse * (0.55 + 0.45 * hash12(cell * 3.1));
+    col += win * (1.0 - lit) * vec3(0.03, 0.035, 0.05);
+    float top = vB.z;
+    float sign = step(0.62, vB.y) * step(top - 11.0, v) * step(v, top - 6.0) * step(2.0, u) * step(u, 12.0);
+    vec3 hue = 0.5 + 0.5 * cos(6.2831 * (vB.x + vec3(0.0, 0.33, 0.67)));
+    float flick = 0.4 + 1.6 * band(floor(vB.x * 28.0 + 1.0));
+    col += sign * hue * flick * (0.7 + 0.3 * step(0.5, fract(u * 0.5 + uTime * 0.6)));
+  } else {
+    col = vec3(0.02, 0.02, 0.03);
+    float beacon = step(120.0, vB.z) * smoothstep(1.2, 0.0, length(vL.xz - vec2(7.0))) * step(0.5, fract(uTime * 0.7 + vB.x));
+    col += vec3(1.0, 0.1, 0.05) * beacon * 3.0;
+  }
+  o = vec4(fogged(col, dist, normalize(d)), 1.0);
+}`;
+
+function cube() {
+  const faces = [
+    [[1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]], [[-1, 0, 0], [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]]],
+    [[0, 1, 0], [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]]],
+    [[0, 0, 1], [[1, 0, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]]], [[0, 0, -1], [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]]],
+  ];
+  const out = [];
+  for (const [n, q] of faces) for (const k of [0, 1, 2, 0, 2, 3]) out.push(...q[k], ...n);
+  return new Float32Array(out);
+}
+
+Kit.start({
+  name: 'night-city-flight',
+  fps: 30,
+  pixels: 640 * 360,
+  depth: true,
+  sound: true,
+  still: 'linear-gradient(#03040c, #101330 60%, #2a1226 72%, #050509 72%)',
+  setup(k) {
+    const gl = k.gl;
+    const ground = k.program(Kit.glsl.screen, GROUND_FS);
+    const tower = k.program(TOWER_VS, TOWER_FS);
+    const box = cube();
+    const vao = k.mesh(tower, [{ buffer: k.buffer(box), layout: [['aPos', 3], ['aNrm', 3]] }]);
+    let z = 0;
+    k.info(() => ({ metres: Math.round(-z) }));
+    const bands = new Float32Array(32);
+    return {
+      draw(t, dt) {
+        z -= SPEED * dt;
+        const s = k.sound;
+        for (let i = 0; i < 32; i++) bands[i] += (s.bands[i] - bands[i]) * Math.min(1, dt * 12);
+        const eye = [Math.sin(t * 0.11) * 9, 58 + Math.sin(t * 0.07) * 26, 0];
+        const look = [Math.sin((t + 1.5) * 0.11) * 6, 40 + Math.sin(t * 0.05) * 12, -160];
+        const roll = Math.cos(t * 0.11) * 0.05;
+        const up = [Math.sin(roll), Math.cos(roll), 0];
+        const aspect = k.width / k.height;
+        const fovy = 1.0;
+        const view = Kit.m4.lookAt(eye, look, up);
+        const proj = Kit.m4.perspective(fovy, aspect, 1, 1200);
+        // The towers' rows from just behind the camera on, ahead of it: placed from the camera (small
+        // numbers), hashed by their row.
+        const row0 = Math.floor(-z / CELL) - 1;
+        const z0 = -row0 * CELL - z;
+        gl.viewport(0, 0, k.width, k.height);
+        gl.disable(gl.DEPTH_TEST);
+        gl.useProgram(ground);
+        const F = [look[0] - eye[0], look[1] - eye[1], look[2] - eye[2]];
+        const fl = Math.hypot(...F);
+        const f = F.map((v) => v / fl);
+        let R = [f[1] * up[2] - f[2] * up[1], f[2] * up[0] - f[0] * up[2], f[0] * up[1] - f[1] * up[0]];
+        const rl = Math.hypot(...R);
+        R = R.map((v) => v / rl);
+        const U = [R[1] * f[2] - R[2] * f[1], R[2] * f[0] - R[0] * f[2], R[0] * f[1] - R[1] * f[0]];
+        gl.uniform3fv(ground.u.uEye, [eye[0], eye[1], z % 1e6]);
+        gl.uniform3fv(ground.u.uF, f); gl.uniform3fv(ground.u.uR, R); gl.uniform3fv(ground.u.uU, U);
+        gl.uniform2f(ground.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
+        gl.uniform1f(ground.u.uTime, t);
+        gl.uniform1fv(ground.u.uBands, bands);
+        k.fullscreen();
+        gl.enable(gl.DEPTH_TEST);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.useProgram(tower);
+        gl.uniformMatrix4fv(tower.u.uView, false, view);
+        gl.uniformMatrix4fv(tower.u.uProj, false, proj);
+        gl.uniform1f(tower.u.uRow0, row0);
+        gl.uniform1f(tower.u.uZ0, z0);
+        gl.uniform3fv(tower.u.uEye, eye);
+        gl.uniform1f(tower.u.uTime, t);
+        gl.uniform1fv(tower.u.uBands, bands);
+        gl.bindVertexArray(vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, box.length / 6, COLS * ROWS);
+        gl.bindVertexArray(null);
+      },
+    };
+  },
+});
+</script>
+</body>
+</html>
