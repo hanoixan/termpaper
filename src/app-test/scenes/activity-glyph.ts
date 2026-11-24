@@ -11,12 +11,14 @@
  * - The pane bar shows the time its pane last changed (h:mm am/pm), on by default, nothing with the
  *   setting off; no glyph of its own.
  * - A resize compares the cells as usual: never all 8 dots for text that did not move.
+ * - The glyph sits in the corner of a tab not selected, where its close button is; the selected tab shows its
+ *   close button there, and no glyph.
  * - Two panes side by side: the right pane's bottom left cell lights the tab's bottom right dot, beside
  *   the left pane's prompt in the top left (U+2881): every cell with still text has its dot.
  */
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, split, writeFile } from '../app';
+import { Checks, Ctx, newTab, split, writeFile } from '../app';
 import { defaultSetting, getSettings, updateSetting } from '../../settings';
 import { nth } from '../../bounds';
 import { chromeGlyphColours } from '../../chrome';
@@ -148,6 +150,29 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
     // The right pane's bottom left cell: in the right column of the tab's grid, its bottom row (dot 8);
     // the left pane's prompt (its top row, after the cls above) still lights its cell (dot 1).
     await shows('right', '\x1b[999;1H\x1b[31ma', 'red', 0x2881, right);
+  });
+
+  await c.step('the glyph shows in the corner of a tab not selected, the close button\'s place; the selected tab\'s corner has its close button', async () => {
+    const first = ctx.tm.activeTab!;
+    await newTab(ctx);
+    const second = ctx.tm.activeTab!;
+    try {
+      const seen = (el: Element | null | undefined) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0';
+      const corner = (id: string) => ctx.tm.tabElementOf(id)!.querySelector<HTMLElement>('.tab-corner')!;
+      const glyph = corner(first).querySelector('.tab-status-activity');
+      const close = corner(first).querySelector('.tab-close')!;
+      c.ok(seen(glyph), 'the tab not selected shows no glyph');
+      c.ok(!seen(close), 'the tab not selected shows its close button while the mouse is not on it');
+      const g = glyph!.getBoundingClientRect();
+      const x = close.getBoundingClientRect();
+      c.ok(Math.abs(g.left - x.left) < 0.6 && Math.abs(g.width - x.width) < 0.6, `the glyph ${JSON.stringify(g)} is not in the close button's place ${JSON.stringify(x)}`);
+      c.ok(!seen(corner(second).querySelector('.tab-status-activity')), 'the selected tab shows its glyph');
+      c.ok(seen(corner(second).querySelector('.tab-close')), 'the selected tab shows no close button');
+      c.ok(!ctx.tm.tabElementOf(first)!.querySelector('.tab-shell-row .tab-activity'), 'the glyph is still on the shell line');
+    } finally {
+      await ctx.tm.closeTab(second);
+      ctx.tm.switchTab(first);
+    }
   });
 
   return c.result();

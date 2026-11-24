@@ -67,9 +67,14 @@ export function designMetrics() {
   const lines = tabs.map((tab) => {
     const title = tab.querySelector<HTMLElement>('.tab-title')!;
     const row = tab.querySelector<HTMLElement>('.tab-shell-row')!;
-    const lead = row.firstElementChild as HTMLElement;
     const shell = row.querySelector<HTMLElement>('.tab-shell')!;
-    const activity = lead.querySelector<HTMLElement>('.tab-activity');
+    const corner = tab.querySelector<HTMLElement>('.tab-corner');
+    const glyph = corner?.querySelector<HTMLElement>('.tab-status-activity') ?? null;
+    const close = corner?.querySelector<HTMLElement>('.tab-close') ?? null;
+    const seen = (el: HTMLElement | null) => !!el && shown(el) && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0';
+    const selected = tab.classList.contains('active');
+    const hovered = tab.matches(':hover');
+    const activityOn = getSettings().showTabActivity;
     return {
       title: parseFloat(getComputedStyle(title).fontSize),
       shell: parseFloat(getComputedStyle(row).fontSize),
@@ -78,8 +83,13 @@ export function designMetrics() {
       // (and the title's centring move, text-centre.ts).
       above: !shown(title) || title.getBoundingClientRect().bottom - parseFloat(getComputedStyle(title).paddingBottom) - (parseFloat(title.style.top) || 0)
         <= row.getBoundingClientRect().top + parseFloat(getComputedStyle(row).paddingTop) + 1,
-      leadFirst: lead.classList.contains('tab-status-lead') && !!activity && (lead.textContent ?? '').endsWith(' ')
-        && (!shown(lead) || activity.getBoundingClientRect().left < shell.getBoundingClientRect().left),
+      // The glyph in the corner, the close button's place and size, the shell line without it: the selected
+      // tab shows its close button and no glyph; another its glyph (with Show tab activity) and no close button
+      // until hovered.
+      glyphCorner: !!corner && !!glyph && !!close && !row.querySelector('.tab-activity')
+        && [...row.children].every((c) => c === shell || c.classList.contains('tab-status-bell'))
+        && near(corner.getBoundingClientRect().width, close.getBoundingClientRect().width) && near(glyph.getBoundingClientRect().left, close.getBoundingClientRect().left)
+        && (selected ? seen(close) && !seen(glyph) : hovered ? seen(close) && !seen(glyph) : !seen(close) && seen(glyph) === activityOn),
       cuts: [title, shell].filter((l) => lineFit(l).cut).length,
       fitOk: lineFit(title).ok && lineFit(shell).ok,
       width: tab.getBoundingClientRect().width,
@@ -141,7 +151,7 @@ export function designMetrics() {
     ranges: { title: range('tabTitleSizePt'), shell: range('tabShellSizePt'), width: range('tabWidth') },
     titleAbove: lines.every((l) => l.above),
     activeTitleHidden: !!active && !shown(active.querySelector('.tab-title')) && others.every((t) => shown(t.querySelector('.tab-title'))),
-    glyphFirst: lines.every((l) => l.leadFirst),
+    glyphCorner: lines.every((l) => l.glyphCorner),
     cuts: lines.reduce((n, l) => n + l.cuts, 0),
     fitOk: lines.every((l) => l.fitOk),
     // The lines that do not fit, as laid out: what shows, its whole text, its width against its room.

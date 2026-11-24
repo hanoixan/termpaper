@@ -34,21 +34,22 @@ describe('a tab', () => {
     tabs = new TabManager(root, bar);
   });
 
-  it('shows its title over a line of its activity glyph, a space and its shell', async () => {
+  it('shows its title over a line of its shell and bell, its activity glyph in its corner with its close button', async () => {
     await tabs.createTab(null, 'PowerShell');
     const tab = document.querySelector<HTMLElement>('.titlebar-tab')!;
     const text = tab.querySelector('.tab-text')!;
     expect([...text.children].map((c) => c.className)).toEqual(['tab-title', 'tab-shell-row']);
     const row = text.querySelector('.tab-shell-row')!;
-    expect([...row.children].map((c) => c.className)).toEqual(['tab-status tab-status-lead', 'tab-shell', 'tab-status tab-status-bell']);
-    const lead = row.querySelector('.tab-status-lead')!;
-    expect(lead.firstElementChild!.className).toBe('tab-activity');
-    // The glyph, then a space, then the shell.
-    expect(lead.lastChild!.textContent).toBe(' ');
+    expect([...row.children].map((c) => c.className)).toEqual(['tab-shell', 'tab-status tab-status-bell']);
     expect(row.querySelector('.tab-shell')!.textContent).toBe('PowerShell');
+    expect(row.querySelector('.tab-activity')).toBeNull();
+    const corner = tab.lastElementChild!;
+    expect(corner.className).toBe('tab-corner');
+    expect([...corner.children].map((c) => c.className)).toEqual(['tab-status tab-status-activity', 'tab-close']);
+    expect(corner.querySelector('.tab-status-activity > .tab-activity')).not.toBeNull();
   });
 
-  it('hides its glyph and the space with Show tab activity off', async () => {
+  it('hides its glyph and its bell with Show tab activity off', async () => {
     await tabs.createTab(null, 'a');
     tabs.applyTabActivityVisibility(false);
     const statuses = [...document.querySelectorAll<HTMLElement>('.tab-status')];
@@ -228,5 +229,19 @@ describe('the selected tab\'s outline (titlebar.css)', () => {
     expect(rule).toMatch(/border-top-right-radius: var\(--tp-tab-radius\);/);
     expect(rule).toMatch(/pointer-events: none;/);
     expect(titlebar).toMatch(/\.titlebar-tab\.active \{ position: relative;/);
+  });
+});
+
+describe('a tab\'s corner (titlebar.css)', () => {
+  const titlebar = css('titlebar.css');
+  it('is the close button\'s place and size, holding the glyph or the close button', () => {
+    expect(titlebar).toMatch(/\.tab-corner \{[^}]*width: var\(--tp-tab-close-size, 16px\);[^}]*height: var\(--tp-tab-close-size, 16px\);/);
+    expect(titlebar).toMatch(/\.tab-corner > \.tab-status-activity \{[^}]*position: absolute;[^}]*inset: 0;/);
+    expect(titlebar).toMatch(/\.titlebar-tab \.tab-close \{[^}]*position: absolute;[^}]*inset: 0;/);
+  });
+  it('shows the selected tab\'s close button and no glyph, another\'s glyph and its close button only while hovered', () => {
+    expect(titlebar).toMatch(/\.titlebar-tab\.active \.tab-status-activity,\n\.titlebar-tab:hover \.tab-status-activity \{ visibility: hidden; \}/);
+    expect(titlebar).toMatch(/\.titlebar-tab:hover \.tab-close,\n\.titlebar-tab\.active \.tab-close \{ opacity: 1; visibility: visible; \}/);
+    expect(titlebar).toMatch(/\.titlebar-tab \.tab-close \{[^}]*opacity: 0;[^}]*visibility: hidden;/);
   });
 });

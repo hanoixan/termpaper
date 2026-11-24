@@ -61,8 +61,10 @@ interface TabElementActions {
 }
 
 /**
- * A tab's element in the tab bar: its title over a line of its activity glyph, a space, its shell and its
- * bell, then its close button. The title is hidden on the selected tab, whose pane bar shows it (titlebar.css).
+ * A tab's element in the tab bar: its title over a line of its shell and its bell, then its corner: the
+ * activity glyph, or in its place the close button (titlebar.css). The selected tab shows its close button and
+ * no glyph, and no title (its pane bar shows it); another tab shows its glyph, and its close button while the
+ * mouse is over it.
  */
 function createTabElement(tabId: string, shellName: string, actions: TabElementActions): {
   tabEl: HTMLElement;
@@ -99,22 +101,22 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
     bellEl.removeAttribute('aria-label');
   });
 
-  // The status, shown with Settings' Show tab activity: the glyph first on the line, a space after it
-  // (`tab-status-lead`), then the shell; the bell at the line's end.
-  const lead = document.createElement('span');
-  lead.className = 'tab-status tab-status-lead';
-  lead.append(activityEl, document.createTextNode(' '));
+  // The status, shown with Settings' Show tab activity: the glyph in the tab's corner, where the close
+  // button is (`tab-status-activity`); the bell at the shell line's end.
+  const glyphStatus = document.createElement('span');
+  glyphStatus.className = 'tab-status tab-status-activity';
+  glyphStatus.appendChild(activityEl);
   const bellStatus = document.createElement('span');
   bellStatus.className = 'tab-status tab-status-bell';
   bellStatus.appendChild(bellEl);
   if (!getSettings().showTabActivity) {
-    lead.style.display = 'none';
+    glyphStatus.style.display = 'none';
     bellStatus.style.display = 'none';
   }
 
   const shellRow = document.createElement('div');
   shellRow.className = 'tab-shell-row';
-  shellRow.append(lead, tabShellLabel, bellStatus);
+  shellRow.append(tabShellLabel, bellStatus);
 
   const tabLabel = document.createElement('span');
   tabLabel.textContent = shellName;
@@ -131,7 +133,11 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
     e.stopPropagation();
     actions.close();
   });
-  tabEl.appendChild(closeBtn);
+  // The corner: the glyph and the close button in one place, one showing at a time.
+  const corner = document.createElement('span');
+  corner.className = 'tab-corner';
+  corner.append(glyphStatus, closeBtn);
+  tabEl.appendChild(corner);
 
   tabEl.addEventListener('click', () => {
     actions.select();

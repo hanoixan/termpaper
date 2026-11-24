@@ -48,7 +48,7 @@ With **View tab on hover** on (Settings, on by default), the mouse on a tab show
 
 ### Closing Tabs
 
-Click the **X** button on a tab to close it. The close button appears on hover or when the tab is active. Closing the last tab closes the window.
+Click the **X** button on a tab to close it. The close button shows on the selected tab, and on another tab while the mouse is over it, in place of its activity glyph. Closing the last tab closes the window.
 
 ### Reordering Tabs
 
@@ -60,7 +60,7 @@ Drag a tab away from the tab bar to tear it off into a new window. If you drop i
 
 ### Tab Titles
 
-Each tab shows its title on top, and below it, smaller, its activity glyph, a space and its shell's name (the glyph and the bell with **Show tab activity**). The selected tab hides its title: its pane bar, in the tab's colour, shows it. It has a thin outline (0.5px, drawn as one screen pixel at any scale) in its text's colour round its top and sides, none along its bottom. Tabs have a rounded upper right corner, and sit 2 px from the title bar's top (the first 2 px from its left).
+Each tab shows its title on top, and below it, smaller, its shell's name and its bell. A tab you have not selected shows its activity glyph at its right, where its close button would be and as big; the selected tab shows its close button there and no glyph. While the mouse is over a tab you have not selected, its close button shows in the glyph's place, so any tab can be closed (a choice made for this change; say if the glyph should stay instead). With **Show tab activity** off there is no glyph or bell: a tab you have not selected shows nothing there until the mouse is over it. The selected tab hides its title: its pane bar, in the tab's colour, shows it. It has a thin outline (0.5px, drawn as one screen pixel at any scale) in its text's colour round its top and sides, none along its bottom. Tabs have a rounded upper right corner, and sit 2 px from the title bar's top (the first 2 px from its left).
 
 Tab titles are set automatically from the shell via OSC escape sequences (OSC 0, 1, 2). A title or shell name too long for its tab is cut in the middle to the tab's width: its start and its end show, with an ellipsis (…) between. The sizes are Settings': **Tab title size** (11 pt; 0 shows no titles), **Tab shell size** (8 pt, 8 pt at least) and **Tab width** (128 px, 16 to 128 px; tabs used to take their text's width, 80 to 180 px). The tabs are as tall as their two lines, and the tab strip and the title bar grow and shrink with them, the tabs still 2 px below the strip's top and running into the pane bar; on Windows in the system's frame and on the Mac the strip is never lower than the system's own buttons or title bar. The close button is never taller than the shell line.
 

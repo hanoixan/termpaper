@@ -74,7 +74,31 @@
 .titlebar-tab.viewed { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
 .titlebar-tab.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }
 
+/* A tab's corner (tab-manager.ts): its activity glyph and its close button in one place, the close button's
+   size (16 px, or the shell line's height where that is less: tab-look.ts closeButtonSize). The selected tab
+   shows its close button and no glyph; another its glyph, and its close button while the mouse is over it.
+   With Show tab activity off, no glyph: another tab's corner is empty until the mouse is over it. */
+.tab-corner {
+  position: relative;
+  flex: none;
+  width: var(--tp-tab-close-size, 16px);
+  height: var(--tp-tab-close-size, 16px);
+}
+.tab-corner > .tab-status-activity {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(var(--tp-tab-close-size, 16px) * 0.9);
+  line-height: 1;
+  pointer-events: none;
+}
+.titlebar-tab.active .tab-status-activity,
+.titlebar-tab:hover .tab-status-activity { visibility: hidden; }
 .titlebar-tab .tab-close {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -91,10 +115,11 @@
   cursor: pointer;
   padding: 0;
   opacity: 0;
+  visibility: hidden;
   transition: opacity 0.1s, background 0.1s, color 0.1s;
 }
 .titlebar-tab:hover .tab-close,
-.titlebar-tab.active .tab-close { opacity: 1; }
+.titlebar-tab.active .tab-close { opacity: 1; visibility: visible; }
 .tab-close:hover { background: var(--tp-close-red); color: var(--tp-text); }
 
 #titlebar-new-tab-wrapper {
