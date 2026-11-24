@@ -33,3 +33,9 @@
 }
 /* The item the keyboard is on (a menu opened by a key), as a hovered one. */
 .split-menu-item-focused { background: var(--tp-surface0); }
+/* A dropdown (the pane's Previous Commands): its marker, and its items under it, indented, each on one line. */
+.split-menu-dropdown::after { content: "\25B8"; float: right; margin-left: 12px; opacity: 0.7; }
+.split-menu-dropdown[aria-expanded="true"]::after { content: "\25BE"; }
+.split-menu-dropdown-items { max-height: 50vh; overflow-y: auto; }
+.split-menu-dropdown-items .split-menu-item { padding-left: 24px; max-width: 420px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.split-menu-command { font-family: var(--tp-font-mono); }

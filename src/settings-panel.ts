@@ -227,6 +227,8 @@ export class SettingsPanel {
     this.addHint(body, "On: Shift+right-click in a pane's text is the program's. On the pane bar it still opens the pane menu.");
     this.addCheckbox(body, 'programsSetClipboard', 'Programs may set the clipboard', false);
     this.addHint(body, 'On: a program may put text on the clipboard (OSC 52), as tmux and Neovim do. It may never read it.');
+    this.addCheckbox(body, 'rememberCommands', 'Remember previous commands', false);
+    this.addHint(body, "On: each pane keeps its last 16 commands, from its shell's prompt marks (OSC 133), in the pane menu. Off: none are kept.");
 
     this.addSeparator(body);
 
@@ -771,7 +773,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {

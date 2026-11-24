@@ -122,21 +122,26 @@ export interface OpenWindow {
 
 /**
  * A set window's layout as its last state brings it back: the set's (its tabs, sizes and place), with the
- * history and last commands of the window's own session (`own`), pane by pane. A set window keeps only
+ * history, last commands and previous commands of the window's own session (`own`), pane by pane. A set window keeps only
  * those of its own; its set's file has the rest (as of its last Update, or as it changes with Auto-update).
  */
 export function setWindowFromLastState(set: SetWindow, own: WindowLayout): WindowLayout {
   const lastCommands = new Map<string, string>();
+  const histories = new Map<string, string[]>();
   const collect = (node: WindowLayout['tabs'][number]['root']): void => {
     if (node.type === 'split') node.children.forEach(collect);
-    else if (node.lastCommand) lastCommands.set(node.id, node.lastCommand);
+    else {
+      if (node.lastCommand) lastCommands.set(node.id, node.lastCommand);
+      if (node.history?.length) histories.set(node.id, node.history);
+    }
   };
   own.tabs.forEach((t) => collect(t.root));
   const apply = (node: WindowLayout['tabs'][number]['root']): WindowLayout['tabs'][number]['root'] => {
     if (node.type === 'split') return { ...node, children: node.children.map(apply) };
     const last = lastCommands.get(node.id) ?? node.lastCommand;
-    const { lastCommand: _lastCommand, ...pane } = node;
-    return last ? { ...pane, lastCommand: last } : pane;
+    const history = histories.get(node.id) ?? node.history;
+    const { lastCommand: _lastCommand, history: _history, ...pane } = node;
+    return { ...pane, ...(last ? { lastCommand: last } : {}), ...(history?.length ? { history } : {}) };
   };
   return { ...set.layout, id: own.id, tabs: set.layout.tabs.map((t) => ({ ...t, root: apply(t.root) })) };
 }

@@ -23,6 +23,7 @@ import { focusSizes } from './focus-size';
 import type { PathStep } from './focus-size';
 import { restoredScrollback, SCROLLBACK_LINES } from './scrollback';
 import { LastCommand } from './last-command';
+import { CommandHistory } from './command-history';
 import { StartupInput } from './startup-input';
 import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
@@ -47,7 +48,7 @@ import type { PaneMeta } from './session';
 import { copyPrimary, copySelection, copyText, pasteClipboard } from './clipboard';
 import { ClipboardKeys, ctrlVPastesSetting, type ClipboardAction, type KeyPlatform } from './keys/clipboard-keys';
 import { wireOsc52 } from './osc52';
-import { wirePasteWarning } from './paste-warning';
+import { pasteChecked, wirePasteWarning } from './paste-warning';
 import { createPaneServices } from './pane-services';
 import { wireRectSelection, wireTitleHandlers, wireZoom, zoomPane } from './pane-wiring';
 import { FontKeys, offsetAfter } from './keys/font-keys';
@@ -143,6 +144,8 @@ export interface ViewLeaf extends PaneMeta {
   outputSinceSnapshot: boolean;
   /** The last command sent from the shell's prompt, saved with the pane (last-command.ts). */
   lastCommand: LastCommand;
+  /** The commands typed at its prompt, the newest first, saved with the pane (command-history.ts). */
+  commandHistory: CommandHistory;
   /** A placeholder's (its shell failed to start): the history it was restored with, saved as is. */
   keptScrollback?: string | null;
   /** A placeholder's: what failed to start, and why. */
@@ -184,6 +187,8 @@ export interface LeafOptions {
   scrollback?: string | null;
   /** The pane's last command, kept with it (last-command.ts). */
   lastCommand?: string | null;
+  /** The pane's previous commands, kept with it (command-history.ts). */
+  history?: readonly string[];
   /** When the pane last received bytes, saved with it (ms since the epoch); its start otherwise. */
   changedAt?: number;
   /** Type `lastCommand` at the shell's first prompt, without Enter (a restore). */
@@ -538,6 +543,8 @@ export class SplitViewTree {
     // Its shell's last-command reports carry the session's token (pty.rs HISTORY_TOKEN), asked once.
     const historyToken = invoke<string | null>('session_history_token', { sessionId }).catch(() => null);
     const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null, historyToken);
+    // The commands typed at its prompt, while Settings' Remember previous commands is on.
+    const commandHistory = new CommandHistory(terminal, opts.history ?? null, () => getSettings().rememberCommands);
 
     // The pane's initial command, then, for a restore, its last command without Enter, each at a prompt
     // (startup-input.ts): the last command after the initial one only at the next prompt the shell marks.
@@ -674,6 +681,7 @@ export class SplitViewTree {
       keys,
       outputSinceSnapshot: false,
       lastCommand,
+      commandHistory,
       ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
       header,
       miniSplit,
@@ -702,6 +710,7 @@ export class SplitViewTree {
       promptMarks,
       keyModes,
       lastCommand,
+      commandHistory,
       protocol,
       services.dprWatch,
       selectionCursor,
@@ -975,6 +984,8 @@ export class SplitViewTree {
       ? {
         type: 'pane', id: node.paneId, shell: node.shellPath, startCwd: node.startCwd, cwd: node.cwd, command: node.initialCommand,
         ...(node.lastCommand.command ? { lastCommand: node.lastCommand.command } : {}),
+        // Kept only while Remember previous commands is on: off, a pane's are forgotten at its next save.
+        ...(getSettings().rememberCommands && node.commandHistory.commands.length > 0 ? { history: [...node.commandHistory.commands] } : {}),
         ...(node.header?.changedAt !== undefined ? { changedAt: node.header.changedAt } : {}),
       }
       : { type: 'split', direction: node.direction, sizes: normalizeSizes(node.sizes, node.children.length), children: node.children.map(capture) };
@@ -994,7 +1005,7 @@ export class SplitViewTree {
         const leaf = this.createLeaf(session.sessionId, parentEl, node.shell, {
           paneId: node.id, startCwd: node.startCwd, command: node.command, runCommand: runCommands,
           cwd: node.cwd, scrollback: scrollback[node.id] ?? null, failed: session.failed,
-          lastCommand: node.lastCommand ?? null, typeLastCommand: runCommands,
+          lastCommand: node.lastCommand ?? null, typeLastCommand: runCommands, history: node.history ?? [],
           ...(node.changedAt !== undefined ? { changedAt: node.changedAt } : {}),
           ...(carried?.(node.id) ?? {}),
         });
@@ -1048,7 +1059,7 @@ export class SplitViewTree {
       this.replaceLeaf(placeholder, this.createLeaf(sessionId, placeholder.container.parentElement!, null, {
         paneId: placeholder.paneId, startCwd: placeholder.startCwd, cwd: placeholder.cwd, scrollback: history,
         // The command the restore could not type: typed at the default shell's prompt.
-        lastCommand: placeholder.lastCommand.command, typeLastCommand: true,
+        lastCommand: placeholder.lastCommand.command, typeLastCommand: true, history: placeholder.commandHistory.commands,
       }));
     } finally {
       this._startingDefault.delete(placeholder);
@@ -1087,7 +1098,7 @@ export class SplitViewTree {
       const made = this.createLeaf(sessionId, leaf.container.parentElement!, shellPath, {
         // Shown until the shell reports its folder: the pane's, not the one asked for (it may not exist).
         paneId: leaf.paneId, startCwd: leaf.startCwd, command: leaf.initialCommand, runCommand: true, cwd: leaf.cwd, scrollback: history,
-        lastCommand: leaf.lastCommand.command,
+        lastCommand: leaf.lastCommand.command, history: leaf.commandHistory.commands,
       });
       // Its history (none, or the old one marked restored) is saved anew.
       made.outputSinceSnapshot = true;
@@ -1460,6 +1471,13 @@ export class SplitViewTree {
   }
 
   /** The clipboard pasted into `leaf`, where its keys type (paste-warning.ts asks first before more than one line). */
+  /** A previous command typed at `leaf`'s prompt as a paste (bracketed where its program asked): never run. */
+  private typeCommand(leaf: ViewLeaf, command: string): void {
+    const terminal = this.typingTerminal(leaf);
+    terminal.focus();
+    pasteChecked(terminal, command).catch(warnWith('split', 'Could not type a previous command:'));
+  }
+
   private pasteInto(leaf: ViewLeaf): void {
     pasteClipboard(this.typingTerminal(leaf), (text) => leaf.input.notice(text)).catch(warnWith('clipboard', 'Could not paste:'));
   }
@@ -1498,6 +1516,11 @@ export class SplitViewTree {
       menu.item('Select All', () => {
         leaf.terminal.selectAll();
       });
+
+      // Its previous commands (Settings' Remember previous commands): one chosen is pasted at the prompt, never run.
+      if (getSettings().rememberCommands) {
+        menu.dropdown('Previous Commands', leaf.commandHistory.commands.map((command) => [command, () => this.typeCommand(leaf, command)]), 'None yet');
+      }
 
       menu.divider();
 

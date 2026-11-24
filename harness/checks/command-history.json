@@ -1,0 +1,117 @@
+{
+  "name": "command-history",
+  "title": "Previous commands in the pane menu",
+  "description": "Hand check of Remember previous commands: off by default; on, each pane keeps the last 16 unique commands typed at its shell's prompt, as the shell marks them (OSC 133 B to C), in the pane menu's Previous Commands dropdown; one chosen is typed at the prompt as a paste, never run; they are saved with the pane and back after a restart; off again, the menu has none. The shell is given prompt marks by the check itself (PowerShell's prompt and Enter key, bash's PS1 and PS0, zsh's PS1 and preexec), as a shell integration does.",
+  "steps": [
+    {
+      "id": "off-by-default",
+      "title": "Off by default: no Previous Commands",
+      "text": "From the launch window, a tab in the Default shell. The setting is off, and the pane menu (Shift+right click) has no Previous Commands.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "settings.get", "expect": "\"rememberCommands\":false" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } }
+      ],
+      "verify": "The menu shows no Previous Commands."
+    },
+    {
+      "id": "kept-from-marks",
+      "title": "Commands kept from the prompt marks, newest first, each once",
+      "text": "The setting on; the pane's shell given prompt marks (OSC 133 A, B and C) with a prompt of tp>; three commands run, the first twice. The menu's Previous Commands dropdown lists the two, the newest first; the line that set the marks up, typed before there were any, is not one.",
+      "kind": "auto",
+      "required": "the history is the feature: it must be kept on every platform",
+      "run": [
+        { "method": "settings.set", "params": { "key": "rememberCommands", "value": true }, "expect": "true" },
+        { "method": "pane.run", "params": { "command": "function prompt { \"$([char]27)]133;A$([char]7)tp> $([char]27)]133;B$([char]7)\" }; Set-PSReadLineKeyHandler -Key Enter -ScriptBlock { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine(); [Console]::Write(\"$([char]27)]133;C$([char]7)\") }" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "exec bash --norc --noprofile" }, "platforms": ["linux"] },
+        { "method": "harness.wait", "params": { "ms": 1500 }, "platforms": ["linux"] },
+        { "method": "pane.run", "params": { "command": "PS1='\\[\\e]133;A\\a\\]tp> \\[\\e]133;B\\a\\]'; PS0='\\e]133;C\\a'" }, "platforms": ["linux"] },
+        { "method": "pane.run", "params": { "command": "exec zsh -f" }, "platforms": ["macos"] },
+        { "method": "harness.wait", "params": { "ms": 1500 }, "platforms": ["macos"] },
+        { "method": "pane.run", "params": { "command": "PS1=$'%{\\e]133;A\\a%}tp> %{\\e]133;B\\a%}'; preexec() { print -n '\\e]133;C\\a' }" }, "platforms": ["macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^tp> ", "timeoutMs": 10000 } },
+        { "method": "pane.run", "params": { "command": "echo hist-{{run}}-one" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^hist-{{run}}-one", "timeoutMs": 10000 } },
+        { "method": "pane.run", "params": { "command": "echo hist-{{run}}-two" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^hist-{{run}}-two", "timeoutMs": 10000 } },
+        { "method": "pane.run", "params": { "command": "echo hist-{{run}}-one" } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"Previous Commands\",\"echo hist-{{run}}-one\",\"echo hist-{{run}}-two\",\"New H Split\"" },
+        { "method": "ui.click", "params": { "selector": ".split-menu-dropdown" } },
+        { "method": "ui.query", "params": { "selector": ".split-menu-dropdown-items .split-menu-command" }, "expect": "^\\[\\{[^{}]*\"shown\":true[^{}]*\\},\\{[^{}]*\"shown\":true[^{}]*\\}\\]$" },
+        { "method": "harness.shot" },
+        { "method": "ui.key", "params": { "key": "Escape" } }
+      ],
+      "verify": "The capture shows the menu with Previous Commands open: the two commands under it, the newest first.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "typed-not-run",
+      "title": "One chosen is typed at the prompt, never run",
+      "text": "A command chosen with the mouse, then one with the keyboard (the menu key, Down to Previous Commands, Enter to open it, Down, Enter): each is at the prompt, as a paste, and nothing runs it; Ctrl+C clears the line after each.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.menuItem", "params": { "label": "echo hist-{{run}}-two" }, "expect": "\"menu\":false" },
+        { "method": "pane.waitFor", "params": { "pattern": "tp> echo hist-{{run}}-two\\s*$", "flags": "", "timeoutMs": 5000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.waitFor", "params": { "pattern": "tp> echo hist-{{run}}-two\\s*$", "flags": "", "timeoutMs": 1000 } },
+        { "method": "pane.send", "params": { "text": "\u0003" } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.key", "params": { "key": "ContextMenu", "code": "ContextMenu", "keyCode": 93 } },
+        { "method": "ui.waitFor", "params": { "selector": ".split-context-menu[style*=\"display: block\"]" } },
+        { "method": "ui.key", "params": { "key": "ArrowDown" } },
+        { "method": "ui.key", "params": { "key": "ArrowDown" } },
+        { "method": "ui.key", "params": { "key": "ArrowDown" } },
+        { "method": "ui.query", "params": { "selector": ".split-menu-item-focused" }, "expect": "Previous Commands" },
+        { "method": "ui.key", "params": { "key": "Enter" } },
+        { "method": "ui.key", "params": { "key": "ArrowDown" } },
+        { "method": "ui.query", "params": { "selector": ".split-menu-item-focused" }, "expect": "echo hist-{{run}}-one" },
+        { "method": "ui.key", "params": { "key": "Enter" } },
+        { "method": "pane.waitFor", "params": { "pattern": "tp> echo hist-{{run}}-one\\s*$", "flags": "", "timeoutMs": 5000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.waitFor", "params": { "pattern": "tp> echo hist-{{run}}-one\\s*$", "flags": "", "timeoutMs": 1000 } },
+        { "method": "pane.send", "params": { "text": "\u0003" } },
+        { "method": "harness.wait", "params": { "ms": 3000 } }
+      ],
+      "verify": "Each command waited at the prompt, not run.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "kept-with-the-pane",
+      "title": "Kept with the pane across a restart; off again, none shown",
+      "text": "Termpaper started again, Restore Last State: the pane's menu has the same two commands (its shell now has no marks). Then the setting off: the menu has no Previous Commands.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-last" } },
+        { "method": "pane.waitFor", "params": { "pattern": "restored", "timeoutMs": 20000 } },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"Previous Commands\",\"echo hist-{{run}}-one\",\"echo hist-{{run}}-two\",\"New H Split\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "settings.set", "params": { "key": "rememberCommands", "value": false }, "expect": "false" },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } }
+      ],
+      "verify": "The history came back with the pane; with the setting off the menu has none."
+    },
+    {
+      "id": "the-look",
+      "title": "The dropdown's look",
+      "text": "In the capture of the second step (or Settings > Remember previous commands on, then Shift+right click in a pane whose shell marks its prompts): Previous Commands with its arrow, its commands indented under it in the terminal's font, a long one cut with an ellipsis, the menu inside the window.",
+      "kind": "manual",
+      "answer": { "type": "choice", "options": ["Looks right", "Something is off (say what in the note)"] }
+    },
+    {
+      "id": "own-shell",
+      "title": "With your own shell's integration",
+      "text": "With a shell that marks its prompts by itself (fish 4, a Starship or oh-my-posh prompt, VS Code's or Windows Terminal's shell integration), Remember previous commands on: run a few commands, then open Previous Commands in the pane menu and choose one. It is typed at the prompt, not run; a program's own input (a REPL's lines, a password) is never listed.",
+      "kind": "manual",
+      "answer": { "type": "text", "prompt": "Which shell and integration, and did its commands show and type?" }
+    }
+  ]
+}

@@ -115,6 +115,7 @@ Shift+right-click anywhere in a terminal pane to open the pane menu at the point
 | **Copy** | Copy the current selection (rectangle or linear) to clipboard |
 | **Paste** | Paste from clipboard into the terminal |
 | **Select All** | Select all terminal content |
+| **Previous Commands** | With Settings' **Remember previous commands** on: a dropdown of this pane's last commands (see [Previous Commands](#previous-commands)) |
 | *(separator)* | |
 | **New H Split** | Split pane horizontally (top/bottom) |
 | **New V Split** | Split pane vertically (left/right) |
@@ -127,6 +128,12 @@ Shift+right-click anywhere in a terminal pane to open the pane menu at the point
 | **Save Window as Preset…** | Save this window's tabs and panes under a name (see [Presets](#presets)) |
 
 The menu closes when you click an item, click elsewhere, press Escape, or right-click again.
+
+### Previous Commands
+
+With Settings' **Remember previous commands** on (it is off by default), each pane keeps the last 16 different commands typed at its shell's prompt, the newest first; a command typed again moves to the top. The pane menu's **Previous Commands** opens a dropdown of them under it (click it, or Enter with the keyboard in the menu; Down moves into it). Choosing one types it at the prompt as a paste, never with Enter: press Enter to run it, or edit it first.
+
+A command is what the shell marks as one: the text from the end of its prompt to where the command starts to run, as the shell's prompt marks (OSC 133's B and C) tell it. Shells that mark their prompts (fish 4; a shell with an integration that does, such as Starship, oh-my-posh, or VS Code's or Windows Terminal's) have them; a shell without the marks has none. Nothing a program reads (a REPL's line, a password) is ever one, nor a command over more than one line. They are saved with the pane, in its session file and its window set, and come back with it (a restart, a window set, after an update, a torn-off pane); a preset or a template keeps none. Turned off, nothing more is kept, the dropdown goes, and each pane's are forgotten at its next save.
 
 ---
 
@@ -233,6 +240,7 @@ Click the **gear** at the right of the title bar, left of the window buttons, to
 | Mini split rows | Slider | Off, 2 -- 20 | 6 |
 | Hide scroll bar | Checkbox | On / Off | The system's |
 | Scroll bar width | Slider | 2px -- 16px | 12px |
+| Remember previous commands | Checkbox | On / Off | Off |
 | Frozen Content Capture | Dropdown | Page render / Screen capture | Page render |
 
 - **Mute at window start**: each new window starts with its sound muted; use **Mute Window Audio** in the pane menu to unmute it.
