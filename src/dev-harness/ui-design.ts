@@ -486,11 +486,59 @@ export function stripView() {
   const moreLeft = strip.classList.contains('tp-more-left');
   const moreRight = strip.classList.contains('tp-more-right');
   const mask = getComputedStyle(strip).getPropertyValue('mask-image') || getComputedStyle(strip).getPropertyValue('-webkit-mask-image');
+  // Clear of the fade on a side with more tabs beyond it (tab-manager.ts STRIP_FADE_PX).
+  const all = [...strip.querySelectorAll('.titlebar-tab')];
+  const i = active ? all.indexOf(active) : -1;
+  const fade = 24;
   return {
+    activeClear: !!a && (i === 0 || a.left >= s.left + fade - 0.5) && (i === all.length - 1 || a.right <= s.right - fade + 0.5),
     activeVisible: !!a && a.left >= s.left - 0.5 && a.right <= s.right + 0.5,
     edgesOk: moreLeft === left && moreRight === right && ((left || right) === /linear-gradient/.test(mask)),
     moreLeft,
     moreRight,
     scrolls: strip.scrollWidth > strip.clientWidth + 1,
+  };
+}
+
+/**
+ * `tab.drag`: tab `from` dragged along the strip as the page hears a mouse do it (a press on it, moves, and a
+ * release), to the strip's right end and held there while it scrolls, then let go: whether the strip scrolled
+ * to its end under the dragged tab (`scrolled`), where the tab went (`to`, `last`), and whether the strip shows
+ * the moved tab whole after the drop (`movedVisible`), the selected tab staying selected (`selectedKept`).
+ */
+export async function tabDrag(params: Record<string, unknown>) {
+  const strip = document.getElementById('titlebar-tabs')!;
+  const tabs = () => [...strip.querySelectorAll<HTMLElement>('.titlebar-tab')];
+  const from = typeof params.from === 'number' ? params.from : 0;
+  const tab = tabs()[from];
+  if (!tab) throw new Error(`no tab ${from}`);
+  const id = tab.dataset.tabId;
+  const selected = strip.querySelector<HTMLElement>('.titlebar-tab.active')?.dataset.tabId;
+  const s = strip.getBoundingClientRect();
+  const y = s.top + s.height / 2;
+  const t = tab.getBoundingClientRect();
+  const x0 = Math.max(s.left + 4, Math.min(t.left + 20, s.right - 4));
+  const ev = (type: string, x: number, buttons: number) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons });
+  tab.dispatchEvent(ev('mousedown', x0, 1));
+  const edge = s.right - 3;
+  for (const x of [x0 + 20, (x0 + edge) / 2, edge]) {
+    document.dispatchEvent(ev('mousemove', x, 1));
+    await pause(30);
+  }
+  const t0 = performance.now();
+  while (strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1 && performance.now() - t0 < 5000) await pause(20);
+  const scrolled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
+  document.dispatchEvent(ev('mouseup', edge, 0));
+  await pause(100);
+  const order = tabs();
+  const moved = order.find((e) => e.dataset.tabId === id);
+  const m = moved?.getBoundingClientRect();
+  const s2 = strip.getBoundingClientRect();
+  return {
+    last: !!moved && order.indexOf(moved) === order.length - 1,
+    movedVisible: !!m && m.left >= s2.left - 0.5 && m.right <= s2.right + 0.5,
+    scrolled,
+    selectedKept: strip.querySelector<HTMLElement>('.titlebar-tab.active')?.dataset.tabId === selected,
+    to: moved ? order.indexOf(moved) : -1,
   };
 }

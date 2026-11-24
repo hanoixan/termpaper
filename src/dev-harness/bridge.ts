@@ -52,7 +52,7 @@ import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 import { slidIn } from '../pane-config';
-import { designMetrics, fieldMenu, paneCursor, paneSettingsClose, settingsSearch, stripView, tabHover } from './ui-design';
+import { designMetrics, fieldMenu, paneCursor, paneSettingsClose, settingsSearch, stripView, tabDrag, tabHover } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
@@ -1276,6 +1276,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return fieldMenu(root, params);
     case 'pane.settingsClose':
       return paneSettingsClose(params);
+    case 'tab.drag':
+      return tabDrag(params);
     case 'tab.keySelect': {
       // Tabs chosen from the keyboard, as tab focus mode does it (Alt+Left and Alt+Right): `steps` to the
       // right, or to the left where negative. The strip as it shows then (ui-design.ts stripView).

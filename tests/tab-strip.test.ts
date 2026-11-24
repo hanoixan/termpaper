@@ -10,7 +10,8 @@ vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(async () => {}), listen: v
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'w1', close: vi.fn() }) }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
 
-import { TabManager } from '../src/tab-manager';
+import { STRIP_FADE_PX, TabManager } from '../src/tab-manager';
+import { EDGE_SCROLL_MAX, edgeScrollStep } from '../src/tab-drag';
 import { SCROLL_SETTLE_MS, TabHover } from '../src/tab-hover';
 import { fitLine, graphemes, middleEllipsis } from '../src/tab-fit';
 import { installFakeTree, setUpPage } from './fixtures/tab-harness';
@@ -21,7 +22,13 @@ const VIEW = 400;
 /** The strip laid out as the engine would: tabs WIDTH px each from x = 0, VIEW px of it in view. */
 function layOut(strip: HTMLElement): void {
   let scroll = 0;
-  Object.defineProperty(strip, 'scrollLeft', { configurable: true, get: () => scroll, set: (v: number) => { scroll = v; strip.dispatchEvent(new Event('scroll')); } });
+  Object.defineProperty(strip, 'scrollLeft', { configurable: true, get: () => scroll, set: (v: number) => {
+    // Clamped, as the engine's.
+    const next = Math.max(0, Math.min(v, strip.querySelectorAll('.titlebar-tab').length * WIDTH - VIEW));
+    if (next === scroll) return;
+    scroll = next;
+    strip.dispatchEvent(new Event('scroll'));
+  } });
   Object.defineProperty(strip, 'clientWidth', { configurable: true, get: () => VIEW });
   Object.defineProperty(strip, 'scrollWidth', { configurable: true, get: () => strip.querySelectorAll('.titlebar-tab').length * WIDTH });
   strip.getBoundingClientRect = () => ({ left: 0, right: VIEW, top: 0, bottom: 36, width: VIEW, height: 36, x: 0, y: 0, toJSON: () => ({}) });
@@ -128,5 +135,98 @@ describe('a tab\'s line', () => {
     expect(reads).toBe(first);
     fitLine(line, 'abcdefghijklm');
     expect(reads).toBeGreaterThan(first);
+  });
+});
+
+describe('a tab brought into view', () => {
+  it('is kept clear of the fade on a side with more tabs beyond it', async () => {
+    installFakeTree();
+    const page = setUpPage();
+    layOut(page.bar);
+    const tabs = new TabManager(page.root, page.bar);
+    for (let i = 0; i < 12; i++) await tabs.createTab(null, `t${i}`);
+    for (const i of [0, 6, 2, 11, 5]) {
+      tabs.switchTab(tabs.tabIds()[i]!);
+      const r = tabs.tabElementOf(tabs.tabIds()[i]!)!.getBoundingClientRect();
+      expect(r.left).toBeGreaterThanOrEqual(i === 0 ? 0 : STRIP_FADE_PX);
+      expect(r.right).toBeLessThanOrEqual(VIEW - (i === 11 ? 0 : STRIP_FADE_PX));
+    }
+  });
+});
+
+describe('a tab dragged along the strip', () => {
+  it('scrolls the strip at an edge, faster nearer it, none away from it', () => {
+    expect(edgeScrollStep(200, 0, 400)).toBe(0);
+    expect(edgeScrollStep(399, 0, 400)).toBeGreaterThan(edgeScrollStep(370, 0, 400));
+    expect(edgeScrollStep(370, 0, 400)).toBeGreaterThan(0);
+    expect(edgeScrollStep(420, 0, 400)).toBe(EDGE_SCROLL_MAX);
+    expect(edgeScrollStep(5, 0, 400)).toBeLessThan(0);
+    expect(edgeScrollStep(-10, 0, 400)).toBe(-EDGE_SCROLL_MAX);
+  });
+
+  it('reaches a place scrolled out of view, and the drop shows the moved tab, not the selected one', async () => {
+    vi.useFakeTimers();
+    try {
+      installFakeTree();
+      const page = setUpPage();
+      layOut(page.bar);
+      const tabs = new TabManager(page.root, page.bar);
+      for (let i = 0; i < 12; i++) await tabs.createTab(null, `t${i}`);
+      const selected = tabs.tabIds()[3]!;
+      tabs.switchTab(selected);
+      const first = tabs.tabIds()[0]!;
+      const firstEl = tabs.tabElementOf(first)!;
+      const at = (x: number) => ({ bubbles: true, clientX: x, clientY: 18, screenX: x, screenY: 18, button: 0, buttons: 1 });
+      const start = page.bar.scrollLeft;
+      firstEl.dispatchEvent(new MouseEvent('mousedown', at(60)));
+      document.dispatchEvent(new MouseEvent('mousemove', at(200)));
+      vi.advanceTimersByTime(200);
+      // Away from the edges: no scroll.
+      expect(page.bar.scrollLeft).toBe(start);
+      // Held at the strip's right edge: it scrolls, frame by frame, to its end.
+      document.dispatchEvent(new MouseEvent('mousemove', at(VIEW - 2)));
+      vi.advanceTimersByTime(2000);
+      expect(page.bar.scrollLeft).toBe(12 * WIDTH - VIEW);
+      document.dispatchEvent(new MouseEvent('mouseup', { ...at(VIEW - 2), buttons: 0 }));
+      // Dropped past the last tab: moved to the end, and that is what the strip shows.
+      const order = [...page.bar.querySelectorAll<HTMLElement>('.titlebar-tab')].map((e) => e.dataset.tabId);
+      expect(order[order.length - 1]).toBe(first);
+      expect(inView(tabs, first, page.bar)).toBe(true);
+      expect(tabs.activeTab).toBe(selected);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('a tab half out of view, clicked', () => {
+  it('scrolls whole into view without showing the neighbour that slid under the mouse', () => {
+    vi.useFakeTimers();
+    try {
+      const bar = document.createElement('div');
+      const neighbour = document.createElement('div');
+      neighbour.className = 'titlebar-tab';
+      neighbour.dataset.tabId = 'neighbour';
+      bar.appendChild(neighbour);
+      const view = vi.fn();
+      let own = false;
+      new TabHover(bar, { enabled: () => true, tabAt: () => 'neighbour', view, scrolled: vi.fn(), ownScroll: () => own }, () => performance.now());
+      bar.dispatchEvent(new MouseEvent('mousemove', { clientX: 390, clientY: 18 }));
+      view.mockClear();
+      // The click's tab scrolled whole into view by the app: the engine then sends a move where the mouse
+      // still is, over the neighbour now.
+      own = true;
+      bar.dispatchEvent(new Event('scroll'));
+      own = false;
+      neighbour.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 390, clientY: 18 }));
+      vi.advanceTimersByTime(SCROLL_SETTLE_MS * 3);
+      neighbour.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 390, clientY: 18 }));
+      expect(view).not.toHaveBeenCalled();
+      // The mouse moves: the tab under it shows, as ever.
+      neighbour.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 392, clientY: 18 }));
+      expect(view).toHaveBeenLastCalledWith('neighbour');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

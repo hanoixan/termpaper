@@ -190,7 +190,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 60] = [
+    const PAGE_METHODS: [&str; 61] = [
         "background.state",
         "background.points",
         "background.screen",
@@ -251,6 +251,7 @@ mod live {
         "ui.fieldMenu",
         "pane.settingsClose",
         "tab.keySelect",
+        "tab.drag",
     ];
 
     /// How long a page has to answer, beyond the wait a request asks for (timeoutMs).

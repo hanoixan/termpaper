@@ -32,6 +32,12 @@ function tabOf(target: EventTarget | null): string | null {
 export class TabHover {
   private pointer: { x: number; y: number } | null = null;
   private scrolledAt = -Infinity;
+  /**
+   * Where the mouse was when the app scrolled the strip itself (a tab brought into view): a move that has not
+   * left it (the engine's own, after the scroll) shows nothing, so a click on a tab half out of view never
+   * shows the neighbour that slid under the mouse.
+   */
+  private stillAt: { x: number; y: number } | null = null;
   private settle: ReturnType<typeof setTimeout> | null = null;
   private readonly abort = new AbortController();
 
@@ -39,6 +45,8 @@ export class TabHover {
     const { signal } = this.abort;
     strip.addEventListener('mousemove', (e) => {
       this.pointer = { x: e.clientX, y: e.clientY };
+      if (this.stillAt && this.stillAt.x === e.clientX && this.stillAt.y === e.clientY) return;
+      this.stillAt = null;
       if (e.buttons !== 0) return;
       // Just scrolled: the engine's own moves after a scroll wait for the strip to settle too.
       if (this.now() - this.scrolledAt < SCROLL_SETTLE_MS) return;
@@ -50,8 +58,14 @@ export class TabHover {
       this.host.view(null);
     }, { signal });
     strip.addEventListener('scroll', () => {
-      // A tab brought into view by the app (`ownScroll`) is no browse through the strip.
-      if (this.host.ownScroll?.()) return;
+      // A tab brought into view by the app (`ownScroll`), or the strip scrolled under a dragged tab, is no
+      // browse through the strip: nothing is shown for it, and the mouse must move before anything is.
+      if (this.host.ownScroll?.()) {
+        this.scrolledAt = this.now();
+        this.stillAt = this.pointer ? { ...this.pointer } : null;
+        this.clearSettle();
+        return;
+      }
       this.scrolledAt = this.now();
       this.host.scrolled();
       this.clearSettle();

@@ -45,6 +45,12 @@ const DROP_ANSWER_MS = 300;
  */
 export const VIEW_WEBGL_DWELL_MS = 150;
 /**
+ * The strip's fade at an edge where tabs are out of view (titlebar.css `--tp-strip-fade`): a revealed tab is
+ * kept clear of it.
+ * @internal Exported for its tests.
+ */
+export const STRIP_FADE_PX = 24;
+/**
  * The longest a viewed tab is kept unseen while its panes draw (`revealWhenDrawn`); two frames are usual.
  * @internal Exported for its tests.
  */
@@ -260,7 +266,8 @@ export class TabManager {
       },
       view: (tabId) => this.viewTab(tabId),
       scrolled: () => this.armViewDwell(),
-      ownScroll: () => this.ownScrollTo !== null && Math.abs(tabBar.scrollLeft - this.ownScrollTo) < 1 && performance.now() < this.ownScrollUntil,
+      ownScroll: () => this.dragController.isDragging
+        || (this.ownScrollTo !== null && Math.abs(tabBar.scrollLeft - this.ownScrollTo) < 1 && performance.now() < this.ownScrollUntil),
     });
     // The strip's edges show where tabs are scrolled out of view (titlebar.css).
     tabBar.addEventListener('scroll', () => this.showStripEdges(), { passive: true });
@@ -616,8 +623,9 @@ export class TabManager {
     } else {
       this.tabBar.appendChild(tabEl);
     }
-    // Moved: the selected tab where it can be seen.
-    if (this.activeTabId) this.revealTab(this.activeTabId);
+    // Moved: where it was put can be seen, the moved tab whole.
+    const moved = (tabEl as HTMLElement).dataset.tabId;
+    if (moved) this.revealTab(moved);
   }
 
   /**
@@ -633,9 +641,14 @@ export class TabManager {
     const s = strip.getBoundingClientRect();
     const t = el.getBoundingClientRect();
     const pad = parseFloat(getComputedStyle(strip).paddingLeft) || 0;
+    // Clear of the fade on a side with more tabs beyond it (titlebar.css): its close button and glyph never
+    // faded.
+    const all = [...strip.querySelectorAll('.titlebar-tab')];
+    const before = all.indexOf(el) > 0 ? STRIP_FADE_PX : pad;
+    const after = all.indexOf(el) < all.length - 1 ? STRIP_FADE_PX : 0;
     let to = strip.scrollLeft;
-    if (t.left < s.left + pad) to -= s.left + pad - t.left;
-    else if (t.right > s.right) to += t.right - s.right;
+    if (t.left < s.left + before) to -= s.left + before - t.left;
+    else if (t.right > s.right - after) to += t.right - (s.right - after);
     to = Math.max(0, Math.min(to, strip.scrollWidth - strip.clientWidth));
     if (Math.abs(to - strip.scrollLeft) >= 0.5) {
       this.ownScrollTo = to;
