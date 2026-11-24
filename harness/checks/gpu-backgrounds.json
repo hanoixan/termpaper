@@ -421,7 +421,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "sky-through-the-screen.html"
+            "path": "sky-through-the-screen.html?gputime=1"
           }
         },
         {
@@ -489,7 +489,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "murmuration.html"
+            "path": "murmuration.html?gputime=1"
           }
         },
         {
@@ -557,7 +557,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "night-city-flight.html"
+            "path": "night-city-flight.html?gputime=1"
           }
         },
         {
@@ -625,7 +625,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "fractal-flight.html"
+            "path": "fractal-flight.html?gputime=1"
           }
         },
         {
@@ -693,7 +693,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "gyroid.html"
+            "path": "gyroid.html?gputime=1"
           }
         },
         {
@@ -761,7 +761,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "growing-garden.html"
+            "path": "growing-garden.html?gputime=1"
           }
         },
         {
@@ -829,7 +829,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "kelp-reef.html"
+            "path": "kelp-reef.html?gputime=1"
           }
         },
         {
@@ -897,7 +897,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "firefly-meadow.html"
+            "path": "firefly-meadow.html?gputime=1"
           }
         },
         {
@@ -965,7 +965,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "aurora-field.html"
+            "path": "aurora-field.html?gputime=1"
           }
         },
         {
@@ -1033,7 +1033,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "fractal-forest.html"
+            "path": "fractal-forest.html?gputime=1"
           }
         },
         {
@@ -1101,7 +1101,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "swarm-surface.html"
+            "path": "swarm-surface.html?gputime=1"
           }
         },
         {
@@ -1169,7 +1169,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "phosphor-tunnel.html"
+            "path": "phosphor-tunnel.html?gputime=1"
           }
         },
         {
@@ -1237,7 +1237,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "oscilloscope.html"
+            "path": "oscilloscope.html?gputime=1"
           }
         },
         {
@@ -1305,7 +1305,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "brick-breaker.html"
+            "path": "brick-breaker.html?gputime=1"
           }
         },
         {
@@ -1373,7 +1373,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "vector-shooter.html"
+            "path": "vector-shooter.html?gputime=1"
           }
         },
         {
@@ -1441,7 +1441,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "storm-behind-the-trees.html"
+            "path": "storm-behind-the-trees.html?gputime=1"
           }
         },
         {
@@ -1509,7 +1509,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "paper-flight.html"
+            "path": "paper-flight.html?gputime=1"
           }
         },
         {

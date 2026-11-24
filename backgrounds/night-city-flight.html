@@ -23,7 +23,7 @@ const Kit = (() => {
   };
   const html = document.documentElement;
   /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
-  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null };
+  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
 
@@ -325,6 +325,25 @@ vec3 curl(vec3 p) {
     }
     state.gl = 'webgl2';
     html.dataset.background = 'running';
+    // With the gputime parameter, each frame's GPU time where the engine can tell it (a timer query).
+    const gpuTimer = num('gputime', 0) ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
+    const timing = [];
+    const timed = (draw) => {
+      if (!gpuTimer) return draw();
+      const q = gl.createQuery();
+      gl.beginQuery(gpuTimer.TIME_ELAPSED_EXT, q);
+      try { draw(); } finally { gl.endQuery(gpuTimer.TIME_ELAPSED_EXT); }
+      timing.push(q);
+      while (timing.length && gl.getQueryParameter(timing[0], gl.QUERY_RESULT_AVAILABLE)) {
+        const done = timing.shift();
+        if (!gl.getParameter(gpuTimer.GPU_DISJOINT_EXT)) {
+          const ms = gl.getQueryParameter(done, gl.QUERY_RESULT) / 1e6;
+          state.gpuMs = state.gpuMs === null ? ms : Math.round((state.gpuMs * 0.9 + ms * 0.1) * 1000) / 1000;
+        }
+        gl.deleteQuery(done);
+      }
+      if (timing.length > 8) gl.deleteQuery(timing.shift());
+    };
     addEventListener('resize', () => { if (state.gl === 'webgl2') size(); });
 
     const interval = 1000 / fps;
@@ -342,7 +361,7 @@ vec3 curl(vec3 p) {
       last = now;
       if (o.sound) hear(t);
       try {
-        app.draw(t, dt);
+        timed(() => app.draw(t, dt));
       } catch (e) {
         return still(String((e && e.message) || e), 'failed');
       }
