@@ -11,6 +11,9 @@
     U+2800-28FF, U+2900-297F, U+2B00-2BFF;
 }
 html, body { height: 100%; background: transparent; overflow: hidden; }
+/* Never scrolled, by a focus either (a field brought into view): the window's page stays where it is, its tab
+   strip with it. Engines without clip keep hidden; context-menu.ts puts back a scroll that comes anyway. */
+html, body { overflow: clip; }
 /* The window's corners, where the page rounds them (src/chrome.ts: the Linux desktop's radius, none while
    maximized). A clip, so what is fixed over the page (the Settings panel, a dialog's overlay) is clipped too. */
 html.tp-rounded body { clip-path: inset(0 round var(--tp-window-radius)); }

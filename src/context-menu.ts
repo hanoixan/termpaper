@@ -186,6 +186,17 @@ export function suppressBrowserMenus(doc: Document): () => void {
   };
   const onDrop = (e: DragEvent) => e.preventDefault();
   const onClick = () => hideFieldMenu();
+  // The page itself never scrolls (base.css): a scroll that comes anyway (a focus bringing a field into view,
+  // in an engine without overflow: clip) is put back, so the window never shifts, its tab strip with it.
+  const onPageScroll = (e: Event) => {
+    if (e.target !== doc && e.target !== doc.documentElement && e.target !== doc.body) return;
+    for (const el of [doc.scrollingElement, doc.documentElement, doc.body]) {
+      if (el && (el.scrollTop !== 0 || el.scrollLeft !== 0)) {
+        el.scrollTop = 0;
+        el.scrollLeft = 0;
+      }
+    }
+  };
   // A text field takes the keyboard: no spellcheck squiggles, autocorrect or autofill of the engine.
   const onFocusIn = (e: FocusEvent) => {
     const t = e.target;
@@ -217,7 +228,9 @@ export function suppressBrowserMenus(doc: Document): () => void {
   doc.addEventListener('drop', onDrop);
   doc.addEventListener('click', onClick);
   doc.addEventListener('keydown', onKey);
+  doc.addEventListener('scroll', onPageScroll, true);
   return () => {
+    doc.removeEventListener('scroll', onPageScroll, true);
     doc.removeEventListener('contextmenu', onMenu);
     doc.removeEventListener('mousedown', onButton);
     doc.removeEventListener('mouseup', onButton);

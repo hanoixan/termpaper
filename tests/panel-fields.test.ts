@@ -11,6 +11,9 @@ import { useClipboardForChecks } from '../src/clipboard';
 import { SettingsPanel } from '../src/settings-panel';
 import { parseSettings } from '../src/settings';
 import { openPaneConfig } from '../src/pane-config';
+import { promptPresetName } from '../src/preset-ui';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 
 let stop: () => void;
 const copies: string[] = [];
@@ -108,5 +111,34 @@ describe('Pane Settings', () => {
     Object.defineProperty(leaf.container, 'scrollLeft', { configurable: true, writable: true, value: 120 });
     leaf.container.dispatchEvent(new Event('scroll'));
     expect(leaf.container.scrollLeft).toBe(0);
+  });
+});
+
+describe('the preset name box', () => {
+  it('stays open at its field\'s menu, whose Paste puts the text in it, and at an Esc that closes the menu', async () => {
+    const asked = promptPresetName(10, 10, async () => false);
+    const field = document.querySelector<HTMLInputElement>('.preset-name-box input')!;
+    useMenu(field, 'Paste');
+    await vi.waitFor(() => expect(field.value).toBe('pasted'));
+    expect(field.isConnected).toBe(true);
+    field.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(menuShown()).toBe(false);
+    expect(field.isConnected).toBe(true);
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await expect(asked).resolves.toBeNull();
+  });
+});
+
+describe('the page', () => {
+  it('is clipped, never scrolled, and a scroll that comes anyway is put back', () => {
+    const base = readFileSync(resolve(__dirname, '../src/styles/base.css'), 'utf8');
+    expect(base).toMatch(/html, body \{ overflow: clip; \}/);
+    const html = document.documentElement;
+    let top = 40;
+    Object.defineProperty(html, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = v; } });
+    document.dispatchEvent(new Event('scroll'));
+    expect(top).toBe(0);
+    delete (html as unknown as { scrollTop?: number }).scrollTop;
   });
 });
