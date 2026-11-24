@@ -142,6 +142,10 @@ export function designMetrics() {
     glyphFirst: lines.every((l) => l.leadFirst),
     cuts: lines.reduce((n, l) => n + l.cuts, 0),
     fitOk: lines.every((l) => l.fitOk),
+    // The lines that do not fit, as laid out: what shows, its whole text, its width against its room.
+    unfit: tabs.flatMap((tab, i) => [tab.querySelector<HTMLElement>('.tab-title')!, tab.querySelector<HTMLElement>('.tab-shell')!]
+      .filter((l) => !lineFit(l).ok)
+      .map((l) => ({ tab: i, line: l.className, text: l.textContent, full: fullText(l), scroll: l.scrollWidth, client: l.clientWidth }))).slice(0, 4),
     paneBar: header ? getComputedStyle(header).backgroundColor : null,
     activeTab: active ? getComputedStyle(active).backgroundColor : null,
     paneBarOk: !!header && !!active && getComputedStyle(header).backgroundColor === getComputedStyle(active).backgroundColor,
