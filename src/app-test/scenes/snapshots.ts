@@ -375,7 +375,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await shot('tab-bell');
     bell.dispatchEvent(new Event('animationend'));
 
-    // Hovers: a divider, a tab (its tooltip), the active tab's close button, the window's close button.
+    // Hovers: a divider, a tab (its tooltip, and its panes shown on hover), the active tab's close button, the window's close button.
     await hover(document.querySelector('.split-divider.vertical')!);
     await shot('divider-hover');
     // A pane's edge handle, beside the divider, once the mouse has stayed near the edge (edge-split.ts).

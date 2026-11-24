@@ -119,8 +119,23 @@ function fieldClipboardKey(e: KeyboardEvent, field: HTMLElement, platform = keyP
 
 let fieldMenu: HTMLElement | null = null;
 
-function hideFieldMenu(): void {
+/** Hide a text field's menu. */
+export function hideFieldMenu(): void {
   if (fieldMenu) fieldMenu.style.display = 'none';
+}
+
+/** Whether a text field's menu shows now. */
+export function fieldMenuShown(): boolean {
+  return !!fieldMenu && fieldMenu.isConnected && fieldMenu.style.display === 'block';
+}
+
+/**
+ * Whether `target` is in a text field's menu. The menu is the field's, wherever it is drawn (the page's body):
+ * a panel that closes at a press outside it (Settings, Pane Settings) takes a press on its fields' menu as its
+ * own, so the menu's command finds the field, its text and its selection as they were.
+ */
+export function inFieldMenu(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest('.termpaper-field-menu');
 }
 
 /** Termpaper's menu for a text field, at (x, y). */
@@ -171,6 +186,17 @@ export function suppressBrowserMenus(doc: Document): () => void {
   };
   const onDrop = (e: DragEvent) => e.preventDefault();
   const onClick = () => hideFieldMenu();
+  // The page itself never scrolls (base.css): a scroll that comes anyway (a focus bringing a field into view,
+  // in an engine without overflow: clip) is put back, so the window never shifts, its tab strip with it.
+  const onPageScroll = (e: Event) => {
+    if (e.target !== doc && e.target !== doc.documentElement && e.target !== doc.body) return;
+    for (const el of [doc.scrollingElement, doc.documentElement, doc.body]) {
+      if (el && (el.scrollTop !== 0 || el.scrollLeft !== 0)) {
+        el.scrollTop = 0;
+        el.scrollLeft = 0;
+      }
+    }
+  };
   // A text field takes the keyboard: no spellcheck squiggles, autocorrect or autofill of the engine.
   const onFocusIn = (e: FocusEvent) => {
     const t = e.target;
@@ -202,7 +228,9 @@ export function suppressBrowserMenus(doc: Document): () => void {
   doc.addEventListener('drop', onDrop);
   doc.addEventListener('click', onClick);
   doc.addEventListener('keydown', onKey);
+  doc.addEventListener('scroll', onPageScroll, true);
   return () => {
+    doc.removeEventListener('scroll', onPageScroll, true);
     doc.removeEventListener('contextmenu', onMenu);
     doc.removeEventListener('mousedown', onButton);
     doc.removeEventListener('mouseup', onButton);

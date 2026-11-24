@@ -93,14 +93,18 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
       await until(() => barColour() === expected || null, `the title bar in the ${focused ? 'active' : 'inactive'} colour ${expected} (it is ${barColour()})`, 3000, 20);
     });
 
-    await c.step('a platform change recolours the row at once, and the pane bars keep theirs', async () => {
-      const header = document.querySelector<HTMLElement>('.pane-header');
-      const headerWas = header ? getComputedStyle(header).backgroundColor : null;
+    await c.step('a platform change recolours the row at once, and the focused pane\'s bar in the active tab\'s colour', async () => {
+      const header = document.querySelector<HTMLElement>('.split-view-leaf-focused > .pane-header');
+      const tab = () => getComputedStyle(document.querySelector('.titlebar-tab.active')!).backgroundColor;
       setActive(true);
       await send({ active: '#f3f3f3', inactive: '#f3f3f3' });
       await until(() => barColour() === '#f3f3f3' || null, 'the title bar in the platform\'s new colour', 3000, 20);
       c.ok(tabReads() >= MIN_TEXT_CONTRAST, 'the active tab\'s text does not read on a light row');
-      if (header) c.ok(getComputedStyle(header).backgroundColor === headerWas, 'the pane bar took the chrome colour');
+      if (header) {
+        c.ok(getComputedStyle(header).backgroundColor === tab(), `the focused pane's bar is ${getComputedStyle(header).backgroundColor}, not the active tab's ${tab()}`);
+        const reads = contrast(parseHex(hexOf(getComputedStyle(header).color))!, parseHex(hexOf(getComputedStyle(header).backgroundColor))!);
+        c.ok(reads >= MIN_TEXT_CONTRAST, `the focused pane bar's text has ${reads.toFixed(2)}:1 on it`);
+      }
     });
 
     await c.step('an inactive window takes the platform\'s inactive colour, an active one the active', async () => {

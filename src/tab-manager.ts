@@ -26,6 +26,8 @@ import { chromeGlyphColours } from './chrome';
 import { log, errorKind, warnWith } from './log';
 import { BELL_ICON } from './icons';
 import { windowSize } from './window-options';
+import { TabHover } from './tab-hover';
+import { fitLine, TabFits } from './tab-fit';
 
 export { setNewDropdownMode } from './tab-focus-mode';
 export type { NewButtonMode } from './tab-focus-mode';
@@ -37,6 +39,22 @@ const isLive = (leaf: ViewLeaf) => !leaf.failed && exitCode(leaf.sessionId) === 
 const PARSE_WAIT_MS = 500;
 /** How long a dropped tab waits for a window under the drop to claim it. */
 const DROP_ANSWER_MS = 300;
+/**
+ * How long a tab is viewed on hover before its panes may take WebGL contexts, from those free (`viewTab`).
+ * @internal Exported for its tests.
+ */
+export const VIEW_WEBGL_DWELL_MS = 150;
+/**
+ * The strip's fade at an edge where tabs are out of view (titlebar.css `--tp-strip-fade`): a revealed tab is
+ * kept clear of it.
+ * @internal Exported for its tests.
+ */
+export const STRIP_FADE_PX = 24;
+/**
+ * The longest a viewed tab is kept unseen while its panes draw (`revealWhenDrawn`); two frames are usual.
+ * @internal Exported for its tests.
+ */
+export const VIEW_REVEAL_MAX_MS = 100;
 /** How long the mouse rests on a tab before its tooltip shows. */
 const TOOLTIP_DELAY_MS = 400;
 
@@ -48,7 +66,12 @@ interface TabElementActions {
   unhover(): void;
 }
 
-/** A tab's element in the tab bar: its shell, status (bell, activity), title and close button. */
+/**
+ * A tab's element in the tab bar: its title over a line of its shell and its bell, then its corner: the
+ * activity glyph, or in its place the close button (titlebar.css). The selected tab shows its close button and
+ * no glyph, and no title (its pane bar shows it); another tab shows its glyph, and its close button while the
+ * mouse is over it.
+ */
 function createTabElement(tabId: string, shellName: string, actions: TabElementActions): {
   tabEl: HTMLElement;
   tabLabel: HTMLSpanElement;
@@ -84,23 +107,29 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
     bellEl.removeAttribute('aria-label');
   });
 
-  const statusContainer = document.createElement('span');
-  statusContainer.className = 'tab-status';
-  statusContainer.appendChild(bellEl);
-  statusContainer.appendChild(activityEl);
-  if (!getSettings().showTabActivity) statusContainer.style.display = 'none';
+  // The status, shown with Settings' Show tab activity: the glyph in the tab's corner, where the close
+  // button is (`tab-status-activity`); the bell at the shell line's end.
+  const glyphStatus = document.createElement('span');
+  glyphStatus.className = 'tab-status tab-status-activity';
+  glyphStatus.appendChild(activityEl);
+  const bellStatus = document.createElement('span');
+  bellStatus.className = 'tab-status tab-status-bell';
+  bellStatus.appendChild(bellEl);
+  if (!getSettings().showTabActivity) {
+    glyphStatus.style.display = 'none';
+    bellStatus.style.display = 'none';
+  }
 
   const shellRow = document.createElement('div');
   shellRow.className = 'tab-shell-row';
-  shellRow.appendChild(tabShellLabel);
-  shellRow.appendChild(statusContainer);
+  shellRow.append(tabShellLabel, bellStatus);
 
   const tabLabel = document.createElement('span');
   tabLabel.textContent = shellName;
   tabLabel.className = 'tab-title';
 
-  tabTextWrap.appendChild(shellRow);
   tabTextWrap.appendChild(tabLabel);
+  tabTextWrap.appendChild(shellRow);
   tabEl.appendChild(tabTextWrap);
 
   const closeBtn = document.createElement('button');
@@ -110,7 +139,11 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
     e.stopPropagation();
     actions.close();
   });
-  tabEl.appendChild(closeBtn);
+  // The corner: the glyph and the close button in one place, one showing at a time.
+  const corner = document.createElement('span');
+  corner.className = 'tab-corner';
+  corner.append(glyphStatus, closeBtn);
+  tabEl.appendChild(corner);
 
   tabEl.addEventListener('click', () => {
     actions.select();
@@ -166,6 +199,18 @@ export class TabManager {
   private tooltipEl: HTMLElement | null = null;
   private tooltipTimer: ReturnType<typeof setTimeout> | null = null;
   private tooltipTabId: string | null = null;
+  /** The tab whose view shows in place of the selected tab's while the mouse is on it (tab-hover.ts), or null. */
+  private viewedTabId: string | null = null;
+  private hover: TabHover;
+  /** The strip's scroll the app set last (`revealTab`), and until when its scroll event is the app's. */
+  private ownScrollTo: number | null = null;
+  private ownScrollUntil = 0;
+  /** A viewed tab's view waiting to be shown until its panes have drawn (`revealWhenDrawn`). */
+  private revealing: { frame: number; cap: ReturnType<typeof setTimeout>; subs: ({ dispose(): void } | undefined)[] } | null = null;
+  /** The wait before a viewed tab's panes may take WebGL contexts (`viewTab`). */
+  private viewDwell: ReturnType<typeof setTimeout> | null = null;
+  /** Each tab's title and shell, cut in the middle where too long (tab-fit.ts). */
+  private fits = new TabFits();
   /** Sessions being released, waiting for the mark that their output before the hold has all arrived. */
   private heldWaits = new Map<string, () => void>();
   /** How long a tear-off waits for that mark before going on without it. */
@@ -212,6 +257,26 @@ export class TabManager {
         emit('tab-drag-end', { sourceLabel }).catch(warnWith('tab', 'Could not tell the windows a drag ended:'));
       },
     });
+
+    this.hover = new TabHover(tabBar, {
+      enabled: () => getSettings().viewTabOnHover,
+      tabAt: (x, y) => {
+        const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('.titlebar-tab');
+        return el && tabBar.contains(el) ? el.dataset.tabId ?? null : null;
+      },
+      view: (tabId) => this.viewTab(tabId),
+      scrolled: () => this.armViewDwell(),
+      ownScroll: () => this.dragController.isDragging
+        || (this.ownScrollTo !== null && Math.abs(tabBar.scrollLeft - this.ownScrollTo) < 1 && performance.now() < this.ownScrollUntil),
+    });
+    // The strip's edges show where tabs are scrolled out of view (titlebar.css).
+    tabBar.addEventListener('scroll', () => this.showStripEdges(), { passive: true });
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.showStripEdges()).observe(tabBar);
+    // A key goes to the selected tab's pane: its view comes back for it, so what is typed is seen. Not a
+    // modifier alone: Shift is held to scroll the strip.
+    document.addEventListener('keydown', (e) => {
+      if (this.viewedTabId !== null && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) this.viewTab(null);
+    }, true);
   }
 
   /** Open a tab running `shellPath` (the default shell if null), or, with `spawn`, a `termpaper -w` request. */
@@ -515,6 +580,7 @@ export class TabManager {
     // Its text's capitals centred in their lines, whatever the font's ascent and descent (text-centre.ts).
     centreCaps(tabLabel);
     centreCaps(tabShellLabel);
+    this.fits.watch(tabEl, [tabLabel, tabShellLabel]);
     this.dragController.attachTab(tabEl);
 
     const tab: TabSession = {
@@ -557,6 +623,46 @@ export class TabManager {
     } else {
       this.tabBar.appendChild(tabEl);
     }
+    // Moved: where it was put can be seen, the moved tab whole.
+    const moved = (tabEl as HTMLElement).dataset.tabId;
+    if (moved) this.revealTab(moved);
+  }
+
+  /**
+   * Scroll the strip, and nothing else, so tab `tabId` shows whole: tabs keep Settings' width, so a dozen
+   * overflow the strip, and the selected tab is always in view (switched to by a click, a key or the menu,
+   * made, moved, restored or brought back from another window). Its scroll is the app's, no browse through
+   * the strip for View tab on hover (`ownScroll`).
+   */
+  revealTab(tabId: string): void {
+    const el = this.tabs.get(tabId)?.tabElement;
+    const strip = this.tabBar;
+    if (!el || !el.isConnected) return;
+    const s = strip.getBoundingClientRect();
+    const t = el.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(strip).paddingLeft) || 0;
+    // Clear of the fade on a side with more tabs beyond it (titlebar.css): its close button and glyph never
+    // faded.
+    const all = [...strip.querySelectorAll('.titlebar-tab')];
+    const before = all.indexOf(el) > 0 ? STRIP_FADE_PX : pad;
+    const after = all.indexOf(el) < all.length - 1 ? STRIP_FADE_PX : 0;
+    let to = strip.scrollLeft;
+    if (t.left < s.left + before) to -= s.left + before - t.left;
+    else if (t.right > s.right - after) to += t.right - (s.right - after);
+    to = Math.max(0, Math.min(to, strip.scrollWidth - strip.clientWidth));
+    if (Math.abs(to - strip.scrollLeft) >= 0.5) {
+      this.ownScrollTo = to;
+      this.ownScrollUntil = performance.now() + 200;
+      strip.scrollLeft = to;
+    }
+    this.showStripEdges();
+  }
+
+  /** Whether the strip has tabs out of view at its left and its right: `tp-more-left`, `tp-more-right`. */
+  private showStripEdges(): void {
+    const strip = this.tabBar;
+    strip.classList.toggle('tp-more-left', strip.scrollLeft > 0.5);
+    strip.classList.toggle('tp-more-right', strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 0.5);
   }
 
   showExternalDropPlaceholder(localX: number): void {
@@ -616,9 +722,12 @@ export class TabManager {
     }
     tab.viewTree.detach();
 
+    if (this.viewedTabId === tabId) this.viewedTabId = null;
+    this.fits.unwatch(tab.tabElement);
     tab.container.remove();
     tab.tabElement.remove();
     this.tabs.delete(tabId);
+    this.showStripEdges();
 
     if (this.activeTabId === tabId) {
       const last = Array.from(this.tabs.keys()).pop();
@@ -799,24 +908,6 @@ export class TabManager {
     this.focusMode.exit();
   }
 
-  private truncateTabTitle(title: string): string {
-    const MAX = 20;
-    title = title.trim();
-    if (title.length <= MAX) return title;
-
-    const nonAlnum = title.search(/[^a-zA-Z0-9]/);
-    const spaceIdx = title.indexOf(' ');
-    const breakpoints = [nonAlnum, spaceIdx].filter(i => i > 0);
-    const breakAt = breakpoints.length > 0 ? Math.min(...breakpoints) : title.length;
-    const prefix = title.slice(0, Math.min(breakAt, 5));
-    const remainder = title.slice(breakAt);
-    const tailLen = MAX - prefix.length - 1; // 1 for ellipsis
-    const tail = remainder.length > 0
-      ? remainder.slice(-tailLen)
-      : title.slice(-tailLen);
-    return prefix + '\u2026' + tail;
-  }
-
   private scheduleTabTooltip(tabId: string, tabEl: HTMLElement): void {
     this.hideTabTooltip();
     this.tooltipTabId = tabId;
@@ -882,15 +973,134 @@ export class TabManager {
     if (!leaf) return;
 
     const raw = tabLabel({ shell: tab.shellName, cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
-    setText(tab.tabLabel, this.truncateTabTitle(raw));
-    setText(tab.tabShellLabel, tab.shellName);
+    // A title too long for its line is cut in the middle, to the line's width (tab-fit.ts); the shell's
+    // line, which a title does not change, is fitted as the tab's size or font changes.
+    fitLine(tab.tabLabel, raw.trim());
+  }
+
+  /**
+   * Show tab `tabId`'s view over the selected tab's, while the mouse is on its tab (Settings' View tab on
+   * hover, tab-hover.ts); null, or the selected tab, shows the selected tab's again. Nothing else changes:
+   * the selected tab stays selected, its pane keeps the keyboard, and its view stays under the one shown
+   * (laid over it, the same size: neither is resized), so what it has keeps going as it was.
+   */
+  viewTab(tabId: string | null): void {
+    const next = tabId !== null && tabId !== this.activeTabId && this.tabs.has(tabId) ? tabId : null;
+    if (next === this.viewedTabId) return;
+    const was = this.viewedTabId !== null ? this.tabs.get(this.viewedTabId) : undefined;
+    this.viewedTabId = next;
+    this.endReveal();
+    if (was) {
+      was.tabElement.classList.remove('viewed');
+      was.container.classList.remove('tab-content-viewed');
+      was.container.style.display = 'none';
+      was.container.style.visibility = '';
+      for (const leaf of was.viewTree.getAllLeaves()) {
+        if (!leaf.miniSplit.holding) leaf.renderer.release();
+        leaf.miniSplit.release();
+      }
+    }
+    if (this.viewDwell !== null) clearTimeout(this.viewDwell);
+    this.viewDwell = null;
+    const tab = next !== null ? this.tabs.get(next) : undefined;
+    if (tab) {
+      tab.tabElement.classList.add('viewed');
+      tab.container.classList.add('tab-content-viewed');
+      // Laid out, but not seen until its panes have drawn with their cells measured (`revealWhenDrawn`):
+      // the first frame of a pane shown again was drawn with its cell metrics from before, its letters
+      // spaced out, then redrawn.
+      tab.container.style.visibility = 'hidden';
+      tab.container.style.display = 'flex';
+      this.revealWhenDrawn(tab);
+      // Drawn at once by xterm's DOM renderer (its panes' WebGL released while hidden); WebGL only once the
+      // mouse has stayed VIEW_WEBGL_DWELL_MS, and only from contexts free: a glance along the strip makes no
+      // context, and the selected tab's panes never lose theirs to a tab only viewed. Mini splits stay on DOM.
+      this.armViewDwell();
+    }
+    // Pages of the tab no longer shown left the screen, those of the one shown reached it (RFC 3.8).
+    for (const t of [was, tab]) for (const leaf of t?.viewTree.getAllLeaves() ?? []) leaf.protocol.pages.refresh();
+  }
+
+  /**
+   * Show the viewed tab's view once each of its panes has drawn since it was laid out, and two frames have
+   * passed (its cells measured and its rows drawn with them), or VIEW_REVEAL_MAX_MS at most.
+   */
+  private revealWhenDrawn(tab: TabSession): void {
+    const waiting = new Set(tab.viewTree.getAllLeaves().map((l) => l.terminal));
+    let frames = 0;
+    const subs = [...waiting].map((t) => t.onRender?.(() => {
+      waiting.delete(t);
+      check();
+    }));
+    // Drawn now it is laid out (xterm draws a terminal shown again only where it was asked to while hidden).
+    for (const t of waiting) t.refresh?.(0, t.rows - 1);
+    const done = () => {
+      if (this.revealing !== reveal) return;
+      this.endReveal();
+      if (this.viewedTabId === tab.id) tab.container.style.visibility = '';
+    };
+    const check = () => { if (frames >= 2 && waiting.size === 0) done(); };
+    const frame = () => {
+      frames++;
+      check();
+      if (frames < 2 && this.revealing === reveal) reveal.frame = requestAnimationFrame(frame);
+    };
+    const reveal = {
+      frame: requestAnimationFrame(frame),
+      cap: setTimeout(done, VIEW_REVEAL_MAX_MS),
+      subs,
+    };
+    this.revealing = reveal;
+  }
+
+  /** A reveal under way (`revealWhenDrawn`) stopped. */
+  private endReveal(): void {
+    const r = this.revealing;
+    if (!r) return;
+    this.revealing = null;
+    cancelAnimationFrame(r.frame);
+    clearTimeout(r.cap);
+    for (const s of r.subs) s?.dispose();
+  }
+
+  /**
+   * The viewed tab's panes take WebGL contexts once VIEW_WEBGL_DWELL_MS pass from now (`viewTab`): armed
+   * again at each scroll of the strip, as the mouse is passing tabs then, not resting on one.
+   */
+  private armViewDwell(): void {
+    if (this.viewDwell !== null) clearTimeout(this.viewDwell);
+    this.viewDwell = null;
+    const tab = this.viewedTabId !== null ? this.tabs.get(this.viewedTabId) : undefined;
+    if (!tab) return;
+    this.viewDwell = setTimeout(() => {
+      this.viewDwell = null;
+      if (this.viewedTabId !== tab.id) return;
+      for (const leaf of tab.viewTree.getAllLeaves()) leaf.renderer.restoreForHover();
+    }, VIEW_WEBGL_DWELL_MS);
+  }
+
+  /** The tab whose view shows over the selected tab's (`viewTab`), or null. */
+  get viewedTab(): string | null {
+    return this.viewedTabId;
   }
 
   switchTab(tabId: string): void {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
 
+    // A tab viewed on hover is selected, or another is: the view is the selected tab's alone again.
+    if (this.viewedTabId !== null) {
+      const viewed = this.tabs.get(this.viewedTabId);
+      viewed?.tabElement.classList.remove('viewed');
+      viewed?.container.classList.remove('tab-content-viewed');
+      this.viewedTabId = null;
+    }
+    if (this.viewDwell !== null) clearTimeout(this.viewDwell);
+    this.viewDwell = null;
+    this.endReveal();
+
     for (const [, t] of this.tabs) {
+      t.container.style.visibility = '';
       t.container.style.display = 'none';
       t.tabElement.classList.remove('active');
       // A hidden tab's panes give their WebGL contexts back (the webview keeps about 16), and their mini
@@ -906,9 +1116,15 @@ export class TabManager {
     tab.container.style.display = 'flex';
     tab.tabElement.classList.add('active');
     this.activeTabId = tabId;
-    // Shown again: new contexts, their canvas textures uploaded again.
+    // The selected tab's title is hidden, the others' shown: each fitted to its room now.
+    for (const [, t] of this.tabs) this.fits.refresh(t.tabElement);
+    // In view, whole.
+    this.revealTab(tabId);
+    // Shown again: new contexts, their canvas textures uploaded again. One taken while the tab was viewed
+    // on hover is kept, the pane now as recently used as any shown (`touch`).
     for (const leaf of tab.viewTree.getAllLeaves()) {
       leaf.renderer.restore();
+      leaf.renderer.touch();
       leaf.miniSplit.restore();
     }
     // Pages of a tab hidden now left the screen now, and those of the tab shown reached it (RFC 3.8).
@@ -937,12 +1153,15 @@ export class TabManager {
     // Dispose the entire view tree (closes all PTY sessions)
     tab.tabGlyph.dispose();
     tab.viewTree.dispose();
+    if (this.viewedTabId === tabId) this.viewedTabId = null;
+    this.fits.unwatch(tab.tabElement);
 
     // Remove DOM
     tab.container.remove();
     tab.tabElement.remove();
 
     this.tabs.delete(tabId);
+    this.showStripEdges();
 
     if (this.activeTabId === tabId) {
       const last = Array.from(this.tabs.keys()).pop();
@@ -976,9 +1195,29 @@ export class TabManager {
   applyTabActivityVisibility(show: boolean): void {
     const display = show ? '' : 'none';
     for (const [, tab] of this.tabs) {
-      const status = tab.tabElement.querySelector('.tab-status') as HTMLElement | null;
-      if (status) status.style.display = display;
+      for (const status of tab.tabElement.querySelectorAll<HTMLElement>('.tab-status')) status.style.display = display;
+      this.fits.refresh(tab.tabElement);
     }
+  }
+
+  /**
+   * Settings' tab sizes changed (tab-look.ts): each tab's lines centred and fitted again in their new font
+   * and width.
+   */
+  applyTabLook(): void {
+    for (const [, tab] of this.tabs) {
+      centreCaps(tab.tabLabel);
+      centreCaps(tab.tabShellLabel);
+    }
+    this.fits.refreshAll();
+    // A new width: the selected tab in view again, and the strip's edges as they are.
+    if (this.activeTabId) this.revealTab(this.activeTabId);
+    else this.showStripEdges();
+  }
+
+  /** Settings' View tab on hover turned off: the selected tab's view again. */
+  applyViewTabOnHover(on: boolean): void {
+    if (!on) this.viewTab(null);
   }
 
   /** A tab's glyph (activity-glyph.ts), in the chrome's colours. */

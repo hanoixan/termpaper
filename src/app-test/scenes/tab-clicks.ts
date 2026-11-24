@@ -3,6 +3,10 @@
  * one with several: the window stays, as do its tabs and its page (no
  * reload), and no browser menu opens (it would activate the window, and offers
  * Reload). The check after the scene fails it if the app tried to take the focus.
+ *
+ * Then, in the window of three tabs, View tab on hover with the mouse (CDP's, no focus taken): moved onto
+ * another tab, that tab's view shows over the selected one's at once, the selected tab still selected;
+ * moved off the strip, the selected tab's view again.
  */
 import type { SceneResult } from '../../harness/runner';
 import { evalIn } from '../../harness/input';
@@ -41,5 +45,34 @@ export async function tabClicks(ctx: Ctx): Promise<SceneResult> {
   await newTab(ctx);
   await newTab(ctx);
   await clickTabs(c, new Win('main'), 'a window of three tabs');
+  await hoverTabs(c, new Win('main'));
   return c.result();
+}
+
+/** What the window shows: the selected tab, the tab viewed on hover, and how many tabs' views show. */
+const VIEW = `(() => {
+  const index = (el) => el ? [...document.querySelectorAll('.titlebar-tab')].indexOf(el) : -1;
+  return {
+    active: index(document.querySelector('.titlebar-tab.active')),
+    viewed: index(document.querySelector('.titlebar-tab.viewed')),
+    shown: [...document.querySelectorAll('.tab-content')].filter((e) => e.style.display !== 'none').length,
+    over: !!document.querySelector('.tab-content.tab-content-viewed'),
+  };
+})()`;
+
+async function hoverTabs(c: Checks, w: Win): Promise<void> {
+  type View = { active: number; viewed: number; shown: number; over: boolean };
+  const before = await evalIn<View>(w.label, VIEW);
+  const other = before.active === 0 ? 1 : 0;
+  await w.input.moveTo(await w.input.point(`.titlebar-tab:nth-child(${other + 1}) .tab-shell`), false);
+  // At once: the next frame has it.
+  await sleep(50);
+  const hovered = await evalIn<View>(w.label, VIEW);
+  c.ok(hovered.viewed === other && hovered.over && hovered.shown === 2, `hovering tab ${other} shows ${JSON.stringify(hovered)}`);
+  c.ok(hovered.active === before.active, `hovering a tab selected it (${JSON.stringify(hovered)})`);
+  await w.input.moveTo(await w.input.point('#titlebar-spacer'), false);
+  await sleep(50);
+  const after = await evalIn<View>(w.label, VIEW);
+  c.ok(after.viewed === -1 && !after.over && after.shown === 1 && after.active === before.active, `off the strip the window shows ${JSON.stringify(after)}`);
+  c.note(`View tab on hover: tab ${other} shown while hovered, tab ${before.active} again after`);
 }

@@ -17,6 +17,8 @@ import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFont
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
 import { applyPaneHeaderSettings } from './pane-header';
+import { applyCursor } from './cursor-style';
+import { applyTabLook } from './tab-look';
 import {
   WindowSession, deletePreset, deleteTemplate, listPresets, listTemplates, openPresetWindow, openTemplateTab,
   openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, setKwinPlaces, templateExists,
@@ -40,7 +42,7 @@ import type { PlatformScrollBar } from './scroll-bar';
 import { watchWheelGestures } from './wheel-gesture';
 import { setLateFrames } from './late-frames';
 import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
-import { onTopBandPress, pageFrame, setFrame, systemFrame } from './frame';
+import { onTopBandPress, pageFrame, setFrame, setTabStripHeight, systemFrame } from './frame';
 
 /** How long after a window resize whether it is minimised is asked (once the resizes have settled). */
 const MINIMIZED_ASK_MS = 100;
@@ -258,6 +260,8 @@ async function main() {
   applyMica(getSettings().windowMica);
   /** Settings' Hide menu bar when maximized, to full screen mode (below, once the bar is found). */
   let onFullScreenSetting: (on: boolean) => void = () => {};
+  /** Whether the strip's height has been told to the frame (window_set_strip_height) in this window. */
+  let stripSent = false;
   setOnSettingsChanged((settings) => {
     applyMica(settings.windowMica);
     onFullScreenSetting(settings.hideBarWhenMaximized);
@@ -278,12 +282,24 @@ async function main() {
       const { size } = paneFontSize(settings.fontSize, leaf.fontOffset);
       if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
       applyPaneHeaderSettings(leaf.header, settings);
+      applyCursor(terminal, settings);
+      if (leaf.miniSplit.terminal) applyCursor(leaf.miniSplit.terminal, settings);
       leaf.miniSplit.update();
       leaf.fit();
       leaf.protocol.resized();
       leaf.protocol.setAlwaysAllow(settings.alwaysAllowContent);
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);
+    // The tabs' sizes (tab-look.ts): the strip as tall as they want, the frame allowing; Windows' system
+    // frame extends DWM's frame under it.
+    const strip = applyTabLook(settings);
+    // Told at the start too, not only at a change: the frame never keeps another window's.
+    if (setTabStripHeight(strip) || !stripSent) {
+      stripSent = true;
+      invoke('window_set_strip_height', { height: strip }).catch(warnWith('window', 'window_set_strip_height failed:'));
+    }
+    tabManager.applyTabLook();
+    tabManager.applyViewTabOnHover(settings.viewTabOnHover);
     tabManager.recolourActivity();
     tabManager.applyFocusSizes();
     settingsPanel.loadValues(settings);

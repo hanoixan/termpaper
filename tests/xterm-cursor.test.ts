@@ -1,0 +1,96 @@
+/**
+ * The vendored xterm's cursor patches (vendor/xterm/PATCHES.md): the blink interval (28) and the faint bar
+ * cursor (29).
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Terminal, type ITerminalOptions } from '@xterm/xterm';
+import { CursorBlinkStateManager } from 'browser/renderer/shared/CursorBlinkStateManager';
+import { FAINT_CURSOR_OPACITY } from 'browser/renderer/shared/Constants';
+
+/** The faint bar: the vendored xterm's (patch 29), not in the npm typings the type check reads. */
+const FAINT_BAR = 'faintBar' as ITerminalOptions['cursorInactiveStyle'];
+
+/** The browser service the blink needs: focused, its window this one. */
+const browser = (focused = true) => ({ isFocused: focused, window }) as unknown as ConstructorParameters<typeof CursorBlinkStateManager>[1];
+
+afterEach(() => {
+  vi.useRealTimers();
+  document.body.replaceChildren();
+});
+
+/** A terminal opened in the page (jsdom has no matchMedia, which xterm's pixel ratio monitor asks). */
+function opened(options: ConstructorParameters<typeof Terminal>[0]): { term: Terminal; host: HTMLElement } {
+  if (!window.matchMedia) {
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false, addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {} }) });
+  }
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const term = new Terminal(options);
+  term.open(host);
+  return { term, host };
+}
+
+describe('patch 28, the blink interval', () => {
+  it('is an option, 600 ms by default, a whole number of ms at least 1', () => {
+    expect(new Terminal().options.cursorBlinkInterval).toBe(600);
+    expect(new Terminal({ cursorBlinkInterval: 500 }).options.cursorBlinkInterval).toBe(500);
+    expect(new Terminal({ cursorBlinkInterval: 0 }).options.cursorBlinkInterval).toBe(1);
+    expect(new Terminal({ cursorBlinkInterval: 250.7 }).options.cursorBlinkInterval).toBe(250);
+  });
+
+  it('hides and shows the cursor every interval', () => {
+    vi.useFakeTimers();
+    const blink = new CursorBlinkStateManager(() => {}, browser(), 500);
+    let now = 0;
+    const at = (ms: number) => {
+      vi.advanceTimersByTime(ms - now);
+      now = ms;
+      return blink.isCursorVisible;
+    };
+    expect([at(499), at(501), at(999), at(1001), at(1499), at(1501)]).toEqual([true, false, false, true, true, false]);
+    blink.dispose();
+  });
+
+  it('keeps upstream\'s 600 ms without one', () => {
+    vi.useFakeTimers();
+    const blink = new CursorBlinkStateManager(() => {}, browser());
+    vi.advanceTimersByTime(590);
+    expect(blink.isCursorVisible).toBe(true);
+    vi.advanceTimersByTime(30);
+    expect(blink.isCursorVisible).toBe(false);
+    blink.dispose();
+  });
+
+  it('sets the DOM renderer\'s blink period to twice it', () => {
+    const { term } = opened({ cursorBlink: true, cursorBlinkInterval: 500 });
+    const css = [...document.querySelectorAll('style')].map((s) => s.textContent).join('\n');
+    expect(css).toMatch(/animation: blink_bar_\S+ 1000ms step-end infinite;/);
+    term.dispose();
+  });
+});
+
+describe('patch 29, the faint bar cursor', () => {
+  it('is an inactive style', () => {
+    expect(new Terminal({ cursorInactiveStyle: FAINT_BAR }).options.cursorInactiveStyle).toBe('faintBar');
+    expect(FAINT_CURSOR_OPACITY).toBeGreaterThan(0);
+    expect(FAINT_CURSOR_OPACITY).toBeLessThan(0.5);
+  });
+
+  it('is drawn by the DOM renderer as the bar, in the cursor\'s colour at a low opacity', async () => {
+    const { term } = opened({ cursorInactiveStyle: FAINT_BAR, theme: { cursor: '#ffffff' } });
+    await new Promise<void>((done) => term.write('ab', done));
+    // The row as the DOM renderer makes it (jsdom lays out nothing, so it draws none itself), not focused.
+    type Renderer = { _rowFactory: { createRow(...args: unknown[]): HTMLElement[] }; _widthCache: unknown };
+    const core = (term as unknown as { _core: { _renderService: { _renderer: { value: Renderer } }; buffer: { lines: { get(i: number): unknown } } } })._core;
+    const renderer = core._renderService._renderer.value;
+    // As after a first focus or key (xterm draws no cursor before).
+    (term as unknown as { _core: { coreService: { isCursorInitialized: boolean } } })._core.coreService.isCursorInitialized = true;
+    const spans = renderer._rowFactory.createRow(core.buffer.lines.get(0), 0, true, 'block', 'faintBar', 2, false, 9, renderer._widthCache, -1, -1);
+    const cursor = spans.find((span) => span.classList.contains('xterm-cursor'));
+    expect(cursor?.classList.contains('xterm-cursor-faint-bar')).toBe(true);
+    const css = [...document.querySelectorAll('style')].map((st) => st.textContent).join('\n');
+    const alpha = Math.round(FAINT_CURSOR_OPACITY * 255).toString(16).padStart(2, '0');
+    expect(css).toContain(`xterm-cursor-faint-bar { box-shadow: 1px 0 0 #ffffff${alpha} inset;`);
+    term.dispose();
+  });
+});

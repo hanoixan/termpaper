@@ -1,0 +1,1058 @@
+{
+  "name": "ui-design",
+  "title": "The UI design changes: buttons, tabs, panes, Settings' search, cursors",
+  "description": "NEXT.md's UI Design Changes, measured where they can be (gaps, fonts, sizes and the strip's height, the corner radius, colours, the ellipses, the view on hover with its timings, Pane Settings' slides, the search's finds and dividers, the field menus, the cursors' styles, blink and defaults from the start) through the page's own events, with no window focused (run with -AutoOnly), and looked at by hand for the rest.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "A window at its shell's prompt, its cursor the default's from the start",
+      "text": "In a fresh profile, Settings untouched (settings.json has no cursor setting yet): the default shell starts from the launch window, and its pane's cursor is the default's at once, a vertical line blinking 500 ms on and 500 ms off with the focus, a faint one without it. Its shell then sets a long title, and the window is made 900 by 600 px, so a dozen tabs overflow its strip.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"faintBar\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":1,\"style\":\"faintBar\"\\}"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$host.ui.RawUI.WindowTitle = 'ui-design a very long title for the middle ellipsis, its start and its end kept'"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "printf '\\033]0;ui-design a very long title for the middle ellipsis, its start and its end kept\\007'"
+          },
+          "platforms": [
+            "linux",
+            "macos"
+          ]
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "main",
+            "x": 160,
+            "y": 120,
+            "width": 900,
+            "height": 600
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "A prompt in the window's one pane.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "buttons",
+      "title": "The window sets and settings buttons one window button's width from the window buttons",
+      "text": "The harness reads the title bar: the gap from the gear to the window buttons is one button's width, the gear's own 28 px, beside Termpaper's window buttons and DWM's alike (at most 4 px on macOS and Linux in the system's frame), and the window sets button sits right beside the gear.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "titlebar.metrics",
+          "expect": "\"buttonsOk\":true.*\"gearGapOk\":true"
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"buttonsTogether\":true"
+        }
+      ],
+      "verify": "The window sets button and the gear together, one button's width left of the window buttons.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "tabs",
+      "title": "Twelve tabs: their gap, corner, width, fonts and lines, the ellipses, the height, the selected tab and its pane bar",
+      "text": "Eleven more tabs, so the strip overflows. The harness reads every tab: 2 px from the title bar's top (the first 2 px from the strip's left), flush with its bottom; its upper right corner rounded 6 px, the others square; 128 px wide (Settings' Tab width); its title in Tab title size (11 pt), over a line of its shell (and its bell) in Tab shell size (8 pt); its activity glyph in its corner, the close button's place and size: shown on the other tabs (no close button there until hovered), and on the selected tab the close button and no glyph; a title or shell too long for its line cut in the middle, its start and its end kept, an ellipsis between, fitting its line, and the others whole (the first tab's long title among the cut); every tab exactly its width, the strip scrolling where they do not fit, faded at an edge where tabs are out of view, the selected tab whole in view and clear of the fades (a new one, and one chosen from the keyboard); the first tab dragged past the strip's visible end scrolling the strip to its end and dropped last, shown whole; the tab as tall as its two lines and its padding (34 px), the strip 2 px more (or the system's buttons' height where that is more); the close button within the shell line's height; the selected tab's title hidden, the others' shown; every tab outlined 1 px round its top and sides, along its corner, open at its bottom: the selected tab in its title's colour, the others in the selected tab's background; the focused pane's bar in the selected tab's colour. And Settings' ranges: title 0 to 24 pt, shell 0 to 24 pt, width 16 to 256 px; Pane bar height from 10 px, with Show Time Last Modified just after it, off.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 4000
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"activeTitleHidden\":true.*\"buttonsTogether\":true,\"closeOk\":true,\"cuts\":[1-9][0-9]*,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"othersOutlineOk\":true,\"outline\":.*\"outlineOk\":true.*\"paneBarMin\":\"10\",\"paneBarOk\":true.*\"radiusOk\":true,\"ranges\":\\{\"shell\":\\[0,24\\],\"title\":\\[0,24\\],\"width\":\\[16,256\\]\\}.*\"tabGapOk\":true.*\"timeAfterHeight\":true,\"timeBoxOff\":true,\"titleAbove\":true.*\"widthOk\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"strip\":\\{\"activeClear\":true,\"activeVisible\":true,\"edgesOk\":true,\"moreLeft\":true,\"moreRight\":false,\"scrolls\":true\\}"
+        },
+        {
+          "method": "tab.keySelect",
+          "params": {
+            "steps": -11
+          },
+          "expect": "\"active\":0,\"activeClear\":true,\"activeVisible\":true,\"edgesOk\":true,\"moreLeft\":false,\"moreRight\":true,\"scrolls\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "tab.keySelect",
+          "params": {
+            "steps": 6
+          },
+          "expect": "\"active\":6,\"activeClear\":true,\"activeVisible\":true,\"edgesOk\":true"
+        },
+        {
+          "method": "tab.drag",
+          "params": {
+            "from": 0
+          },
+          "expect": "\"last\":true,\"movedVisible\":true,\"scrolled\":true,\"selectedKept\":true,\"to\":11"
+        },
+        {
+          "method": "harness.shot"
+        }
+      ],
+      "verify": "The capture shows twelve tabs, the last selected, its title hidden; the long lines cut in the middle with an ellipsis.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "tab-sizes",
+      "title": "The tabs' sizes from Settings: no title or no shell line at 0, 8 px at the least, taller, narrower and wider, the strip following",
+      "text": "Tab title size 0: no tab shows a title, and the tabs and the strip are as tall as the shell line alone wants (the system's buttons' height at least, on Windows and the Mac). Shell size 0 too: no line at all, the tabs 8 px tall, the close button 5 px. Title 11 pt and shell 0: the title alone, the close button 16 px. Title 16 pt and shell 12 pt: taller tabs and strip, the close button within the shell line. Tab width 64 px: every tab 64 px, its lines cut to it; 256 px: every tab 256 px. Then the defaults again: a 36 px strip.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabTitleSizePt",
+            "value": 0
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabShellSizePt",
+            "value": 8
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabWidth",
+            "value": 128
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"heightOk\":true.*\"titleHidden\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabTitleSizePt",
+            "value": 0
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabShellSizePt",
+            "value": 0
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabWidth",
+            "value": 128
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"closeOk\":true.*\"heightOk\":true.*\"shellHidden\":true.*\"tabHeightWanted\":8.*\"titleHidden\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabTitleSizePt",
+            "value": 11
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabShellSizePt",
+            "value": 0
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabWidth",
+            "value": 128
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"closeOk\":true.*\"heightOk\":true.*\"shellHidden\":true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabTitleSizePt",
+            "value": 16
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabShellSizePt",
+            "value": 12
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabWidth",
+            "value": 128
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"closeOk\":true,\"cuts\":\\d+,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"widthOk\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabTitleSizePt",
+            "value": 11
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabShellSizePt",
+            "value": 8
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabWidth",
+            "value": 64
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"closeOk\":true,\"cuts\":\\d+,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"widthOk\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabTitleSizePt",
+            "value": 11
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabShellSizePt",
+            "value": 8
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabWidth",
+            "value": 256
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"closeOk\":true,\"cuts\":\\d+,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"widthOk\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabTitleSizePt",
+            "value": 11
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabShellSizePt",
+            "value": 8
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabWidth",
+            "value": 128
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"closeOk\":true,\"cuts\":\\d+,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"widthOk\":true"
+        }
+      ],
+      "verify": "The captures: no titles and a lower strip; no lines and an 8 px tab; larger text and a taller strip; narrow tabs, their lines cut in the middle; wide tabs.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "hover",
+      "title": "View tab on hover: at once, back off the strip, and after a scroll once still for 80 ms",
+      "text": "A mouse move onto the first tab (the page's own event) shows its view at once, laid over the selected tab's at its size, the selected tab still selected; the view is kept unseen until its panes have drawn (two frames, 100 ms at most; 150 ms allowed), and as it shows its panes draw with the selected tab's cell width (their first frame drew with old metrics, letters spaced out); off the strip, the selected tab's view again. Then, the mouse still over the strip, the strip is scrolled in ten steps 16 ms apart, as Shift+wheel scrolls it: the view does not change sooner than 80 ms after a scroll (a step later than that, on a loaded machine, rightly lets it change), and changes to the tab now under the mouse once the strip has been still for 80 ms, no later than an 80 ms timer of the page's own run alongside, plus 60 ms and the time the view's change itself takes (timed on the move onto a tab).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "tab.hover",
+          "params": {
+            "tab": 0
+          },
+          "expect": "\"back\":true,\"cells\":.*\"cellsOk\":true,\"covers\":true,\"duringScroll\":0,\"held\":true,\"holdMs\":\\d+,\"holdOk\":true,\"immediate\":true,\"scrolls\":true,\"settleMs\":\\d+,\"settleOk\":true"
+        }
+      ],
+      "verify": "The view on hover came at once and went back; after the scroll it changed only once the strip was still for 80 ms."
+    },
+    {
+      "id": "close-tabs",
+      "title": "Back to one tab",
+      "text": "The eleven tabs opened close.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "tab.close",
+          "expect": "\"tabs\":1"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ]
+    },
+    {
+      "id": "pane-settings",
+      "title": "The gear's Pane Settings slide in on the pane, and slide out as Settings does",
+      "text": "The pane's gear pressed: Pane Settings slide in along the pane's right side, from under its bar to its bottom, 280 px wide (the pane's width where narrower), and no menu shows. It lies over the pane: the pane's text never moves, the pane never scrolls, and its size in cells stays, through the slide. Closed by Escape, by its × and by a press on the pane, each time it slides out to the right in the Settings panel's time and easing (0.2 s, ease), and goes.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.gear",
+          "expect": "\"menu\":false,\"moved\":false,\"pane\":\\{[^{}]*\\},\"slidIn\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "pane.settingsClose",
+          "params": {
+            "how": "escape"
+          },
+          "expect": "\"gone\":true,\"ms\":(1[5-9]\\d|[23]\\d\\d),\"same\":true,\"slid\":true"
+        },
+        {
+          "method": "pane.gear",
+          "expect": "\"slidIn\":true"
+        },
+        {
+          "method": "pane.settingsClose",
+          "params": {
+            "how": "close"
+          },
+          "expect": "\"gone\":true,\"ms\":(1[5-9]\\d|[23]\\d\\d),\"same\":true,\"slid\":true"
+        },
+        {
+          "method": "pane.gear",
+          "expect": "\"slidIn\":true"
+        },
+        {
+          "method": "pane.settingsClose",
+          "params": {
+            "how": "outside"
+          },
+          "expect": "\"gone\":true,\"ms\":(1[5-9]\\d|[23]\\d\\d),\"same\":true,\"slid\":true"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config",
+            "gone": true
+          }
+        }
+      ],
+      "verify": "The capture shows Pane Settings along the pane's right side, under its bar, with the Settings panel's header.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "search",
+      "title": "Settings' search: words, synonyms and stems, and the dividers",
+      "text": "Phrases typed into Settings' search (the page's own input event): colour finds the colors, in two sections with one divider between; panel finds Pane bar height, picture Background image, foreground Default text color, bar Mini split rows, caret the Focused Cursor, blinking (a stem) the same; xyzzy finds nothing and says so. Every divider shown lies between two shown settings.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "colour"
+          },
+          "expect": "\"dividers\":1,\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Window chrome color\".*\"Background color\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "panel"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Pane bar height\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "picture"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Background image\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "foreground"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Default text color\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "bar"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Mini split rows\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "caret"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Focused Cursor\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "blinking"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Focused Cursor\""
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "xyzzy",
+            "clear": true
+          },
+          "expect": "\"dividers\":0,\"dividersOk\":true,\"empty\":true,\"found\":\\[\\]"
+        }
+      ]
+    },
+    {
+      "id": "field-menu",
+      "title": "A field's own menu keeps Settings and Pane Settings open, and its commands work",
+      "text": "With a clipboard of the check's own: in Settings' search, the field's menu (a right click, the page's own events) and its Copy copies the field's text and leaves Settings open; Cut empties the field, Paste puts the text back; Esc with the menu open closes the menu alone. The same in Pane Settings' Starting folder: Copy copies and Pane Settings stay open.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "fieldmenu-clipboard-{{run}}"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel-open"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "text": "fieldmenu-{{run}}",
+            "item": "Copy"
+          },
+          "expect": "\"fieldThere\":true,\"menuGone\":true,\"paneSettingsOpen\":null,\"settingsOpen\":true,\"shown\":true,\"value\":\"fieldmenu-{{run}}\""
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[\"fieldmenu-{{run}}\"\\]"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "item": "Cut"
+          },
+          "expect": "\"settingsOpen\":true,\"shown\":true,\"value\":\"\""
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "item": "Paste"
+          },
+          "expect": "\"settingsOpen\":true,\"shown\":true,\"value\":\"fieldmenu-{{run}}\""
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "escape": true
+          },
+          "expect": "\"menuGone\":true,\"paneSettingsOpen\":null,\"settingsOpen\":true,\"shown\":true"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel-open",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.gear",
+          "expect": "\"slidIn\":true"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".pane-config input",
+            "text": "fieldmenu-folder-{{run}}",
+            "item": "Copy"
+          },
+          "expect": "\"fieldThere\":true,\"menuGone\":true,\"paneSettingsOpen\":true,\"settingsOpen\":null,\"shown\":true"
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[.*\"fieldmenu-folder-{{run}}\"\\]"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".pane-config input",
+            "escape": true
+          },
+          "expect": "\"paneSettingsOpen\":true"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".pane-config input",
+            "text": "",
+            "item": "Select All"
+          },
+          "expect": "\"paneSettingsOpen\":true"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config",
+            "gone": true
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "off": true
+          }
+        }
+      ],
+      "verify": "Copy, Cut and Paste worked in both fields, and neither panel closed."
+    },
+    {
+      "id": "cursors",
+      "title": "The cursors: each style as the renderer draws it, and the blink's timing",
+      "text": "The pane's cursor read from its WebGL renderer, as drawn without the focus (no window has it) and with it (its renderer told it has). By default: a bar blinking 500 ms on and 500 ms off (the timer read every 4 ms for 2.3 s), and a faint bar without the focus. Then Block and Block outline (four rectangles, not blinking), Vertical Line and Invisible (none drawn), and Faint Vertical Line (one rectangle, the cursor's colour at 35 %). Then the defaults again.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"faintBar\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":1,\"style\":\"faintBar\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "block"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "outline"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 1300
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":0,\"style\":\"block\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":false,\"inactive\":\"outline\",\"interval\":500,\"style\":\"block\"\\},\"unfocused\":\\{\"rects\":4,\"style\":\"outline\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "bar"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "none"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 1300
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":false,\"inactive\":\"none\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":0,\"style\":\"none\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "faintBar"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "expect": "\"faintAlpha\":0.35,\"faintOk\":true,.*\"unfocused\":\\{\"rects\":1,\"style\":\"faintBar\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "blinkingBar"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "faintBar"
+          }
+        }
+      ],
+      "verify": "Each style as described; the blink 500 ms each way."
+    },
+    {
+      "id": "cursor-at-start",
+      "title": "A saved cursor applies from the start: a restored pane, and a new one",
+      "text": "Unfocused Cursor set to Block outline and saved; Termpaper quits and starts again with the same profile. The window restored from the launch window (Enter, its last state): its pane draws the outline from the start, Settings untouched. Then a new tab: the same. Then the default again.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "outline"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "harness.restart"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".launch-last",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "key": "Enter"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".launch-overlay",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 3000
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"outline\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":4,\"style\":\"outline\"\\}"
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 3000
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"outline\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":4,\"style\":\"outline\"\\}"
+        },
+        {
+          "method": "tab.close"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "faintBar"
+          }
+        }
+      ],
+      "verify": "The restored pane and the new tab's both drew the Block outline without the focus from the start."
+    },
+    {
+      "id": "tabs-look",
+      "title": "The tabs' look",
+      "kind": "manual",
+      "text": "Open three tabs; in one, set a long title (PowerShell: $host.ui.RawUI.WindowTitle = 'a very long title for the ellipsis check'; bash or zsh: printf '\\e]0;a very long title for the ellipsis check\\a'). Look at the strip: each tab's upper right corner rounded, the others square, a 2 px line of the title bar above the tabs; the title on top, larger, and below it, smaller, the shell; the activity glyph at the right of each tab you have not selected, where its close button would be, as big (move the mouse over such a tab: its close button shows there instead, so a click where the glyph was closes it; 12.8 px at the default sizes); the selected tab shows its close button and no glyph; with Show tab activity off, the other tabs show neither until hovered; the selected tab shows no title, it has a 1 px outline in its title's colour round its top and sides (along the corner, open at its bottom), and every other tab the same outline in the selected tab's background colour, and its colour runs on into its pane bar below (at 100 %, 150 % and 200 % scale where you can); the long title shows its start and its end with an ellipsis between, cut to the tab's width. Open tabs until they do not fit: each keeps its width, the tab bar fades out at an edge where tabs are out of view and scrolls with Shift+wheel, and the selected tab is always brought into view whole (click one half out of view, choose one with the keyboard: Alt+Up from a pane, then Alt+Left/Right; open a new one; drag one along: held near an edge, the strip scrolls under it, faster nearer the edge, and after the drop the moved tab shows whole). Clicking a tab half out of view brings it into view without showing the tab that slides under the mouse. In Settings, under View tab on hover: Tab title size (0 hides the titles), Tab shell size (0 hides the shell line; both at 0 leave 8 px tabs) and Tab width (16 to 256 px) change the tabs at once, and the strip grows and shrinks with the sizes, the tabs still 2 px below its top and running into the pane bar; the close button never taller than the shell line.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "hover-feel",
+      "title": "View tab on hover with the real mouse",
+      "kind": "manual",
+      "text": "With several tabs, move the mouse over each: its panes show at once, with no flicker of spaced-out letters as they appear, and the selected tab stays selected (its pane keeps the keyboard). Move off the strip: the selected tab's panes again. Open tabs until the strip overflows, hold the mouse still over it and turn the wheel with Shift: the view does not flash through the tabs passing under the mouse, and shows the one under it once you stop. Turn View tab on hover off in Settings (under Show tab activity): hovering changes nothing.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      }
+    },
+    {
+      "id": "pane-settings-look",
+      "title": "Pane Settings' slide-in and slide-out",
+      "kind": "manual",
+      "text": "Press a pane's gear: Pane Settings slide in from the pane's right, under its bar, as Settings slides in from the window's right, with the same header (its title, and a × that closes them). In a narrow pane they take the pane's width. The pane's text does not move as they open or close: they lie over it. Press the gear again, Escape, the ×, or click outside: each time they slide back out to the right at the same speed as Settings does, not vanishing at once.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "search-feel",
+      "title": "Settings' search by hand",
+      "kind": "manual",
+      "text": "Open Settings and type in the search right of its title: colour, panel, picture, transparency, caret. Each shows only what it finds, a line between what lies in different sections, Color override opened where it finds something in it. Escape clears the field (the panel stays); Escape again closes it. The field shows no engine clear button, suggestions or spelling marks, and a right click in it shows Termpaper's own Cut, Copy, Paste, Select All: select some text, Copy, then paste it in a pane: it is the text, and Settings stayed open. The same in Pane Settings' Starting folder.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      }
+    },
+    {
+      "id": "cursor-look",
+      "title": "The cursors by hand",
+      "kind": "manual",
+      "text": "Click into Termpaper's pane first, so its window is the active one (with the harness's window active, every pane shows the Unfocused Cursor). Without touching Settings: the pane with the keyboard shows a Blinking Vertical Line (half a second on, half off), and after a split the other pane a Faint Vertical Line. Then in Settings, between Mini split rows and Hide scroll bar, try each Focused Cursor (Block, Vertical Line, Blinking Vertical Line) and each Unfocused Cursor (Invisible, Block outline, Faint Vertical Line, Vertical Line), closing Settings to look (while it is open it has the keyboard). Click into the other pane: the styles go with the focus.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      }
+    }
+  ]
+}

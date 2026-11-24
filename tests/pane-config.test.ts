@@ -66,7 +66,7 @@ describe('Pane settings', () => {
     button(warning, 'Switch').click();
     await vi.waitFor(() => expect(restart).toHaveBeenCalledWith('pwsh.exe', false));
     // Done: the panel goes, and the new shell's pane takes the keyboard (not the old terminal).
-    expect(document.querySelector('.pane-config')).toBeNull();
+    expect(document.querySelector('.pane-config:not(.pane-config-closing)')).toBeNull();
     expect(leaf.terminal.focus).not.toHaveBeenCalled();
   });
 

@@ -6,6 +6,11 @@ import type { ITextureProvider } from './provider';
 import type { CellHit, DrawPen } from './types';
 
 declare module '@xterm/xterm' {
+  interface ITerminalOptions {
+    /** How long a blinking cursor is shown, then hidden, in ms (patch 28). */
+    cursorBlinkInterval?: number;
+  }
+
   interface Terminal {
     readonly drawPen: DrawPen | null;
     setDrawPen(pen: DrawPen | null): void;

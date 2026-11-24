@@ -4,6 +4,7 @@
  */
 
 import { throwIfFalsy } from 'browser/renderer/shared/RendererUtils';
+import { FAINT_CURSOR_OPACITY } from 'browser/renderer/shared/Constants';
 import { IRenderDimensions } from 'browser/renderer/shared/Types';
 import { IThemeService } from 'browser/services/Services';
 import { ReadonlyColorSet } from 'browser/Types';
@@ -83,6 +84,8 @@ export class RectangleRenderer extends Disposable {
   // Termpaper canvas mode (RFC 9)
   private _transparentDefault = false;
   private _cursorFloat!: Float32Array;
+  /** Termpaper: the faint bar cursor's colour, the cursor's at FAINT_CURSOR_OPACITY (patch 29). */
+  private _cursorFaintFloat!: Float32Array;
 
   private _vertices: Vertices = new Vertices();
   private _verticesCursor: Vertices = new Vertices();
@@ -152,8 +155,18 @@ export class RectangleRenderer extends Disposable {
     this._renderVertices(this._vertices);
   }
 
+  /**
+   * Termpaper (patch 29): blended as the overlay is, so the faint bar cursor's alpha is its own, also over
+   * a transparent background; an opaque cursor draws as it did. The context's standing blend state,
+   * blending on with `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` (set once by GlyphRenderer's constructor, which every
+   * other pass puts back), is put back as that, with no state read each frame.
+   */
   public renderCursor(): void {
+    const gl = this._gl;
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this._renderVertices(this._verticesCursor);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   }
 
   /**
@@ -235,6 +248,7 @@ export class RectangleRenderer extends Disposable {
     // Termpaper canvas mode (RFC 9)
     if (this._transparentDefault) this._bgFloat = new Float32Array([0, 0, 0, 0]);
     this._cursorFloat = this._colorToFloat32Array(colors.cursor);
+    this._cursorFaintFloat = new Float32Array([this._cursorFloat[0], this._cursorFloat[1], this._cursorFloat[2], this._cursorFloat[3] * FAINT_CURSOR_OPACITY]);
   }
 
   private _updateViewportRectangle(): void {
@@ -310,7 +324,9 @@ export class RectangleRenderer extends Disposable {
     let offset: number;
     let rectangleCount = 0;
 
-    if (cursor.style === 'bar' || cursor.style === 'outline') {
+    // Termpaper: the faint bar is the bar in the faint colour (patch 29).
+    const faint = cursor.style === 'faintBar';
+    if (cursor.style === 'bar' || faint || cursor.style === 'outline') {
       // Left edge
       offset = rectangleCount++ * INDICES_PER_RECTANGLE;
       this._addRectangleFloat(
@@ -318,9 +334,9 @@ export class RectangleRenderer extends Disposable {
         offset,
         cursor.x * this._dimensions.device.cell.width,
         cursor.y * this._dimensions.device.cell.height,
-        cursor.style === 'bar' ? cursor.dpr * cursor.cursorWidth : cursor.dpr,
+        cursor.style === 'bar' || faint ? cursor.dpr * cursor.cursorWidth : cursor.dpr,
         this._dimensions.device.cell.height,
-        this._cursorFloat
+        faint ? this._cursorFaintFloat : this._cursorFloat
       );
     }
     if (cursor.style === 'underline' || cursor.style === 'outline') {

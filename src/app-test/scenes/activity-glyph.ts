@@ -11,13 +11,15 @@
  * - The pane bar shows the time its pane last changed (h:mm am/pm), on by default, nothing with the
  *   setting off; no glyph of its own.
  * - A resize compares the cells as usual: never all 8 dots for text that did not move.
+ * - The glyph sits in the corner of a tab not selected, where its close button is; the selected tab shows its
+ *   close button there, and no glyph.
  * - Two panes side by side: the right pane's bottom left cell lights the tab's bottom right dot, beside
  *   the left pane's prompt in the top left (U+2881): every cell with still text has its dot.
  */
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, split, writeFile } from '../app';
-import { getSettings, updateSetting } from '../../settings';
+import { Checks, Ctx, newTab, split, writeFile } from '../app';
+import { defaultSetting, getSettings, updateSetting } from '../../settings';
 import { nth } from '../../bounds';
 import { chromeGlyphColours } from '../../chrome';
 import { glyphsSettled } from '../../activity-glyph';
@@ -104,20 +106,23 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
     c.ok(seen.size >= 3, `the glyph took ${seen.size} patterns over 2 s of output`);
   });
 
-  await c.step('the pane bar shows when its pane last changed (on by default), and nothing with the setting off', async () => {
+  await c.step('the pane bar shows when its pane last changed with Show Time Last Modified (off by default), and nothing with it off', async () => {
     const time = leaf.header.time;
-    c.ok(getSettings().paneShowsChangeTime === true, 'Pane shows change time is not on by default');
-    const box = [...document.querySelectorAll<HTMLInputElement>('.settings-panel input[type="checkbox"]')]
-      .find((i) => i.parentElement?.textContent?.includes('Pane shows change time'));
-    c.ok(!!box?.checked, 'Settings\' Pane shows change time box is not ticked');
-    c.ok(/^\d{1,2}:\d{2}(am|pm)$/.test(time.textContent ?? ''), `the bar's time reads "${time.textContent}"`);
-    c.ok(!time.hidden && time.getClientRects().length > 0, 'the bar\'s time is not shown');
-    c.ok(!leaf.header.el.querySelector('.pane-header-activity'), 'the bar still has a glyph');
-    updateSetting('paneShowsChangeTime', false);
+    const was = getSettings().paneShowsTimeModified;
+    c.ok(defaultSetting('paneShowsTimeModified') === false, 'Show Time Last Modified is not off by default');
+    const box = () => [...document.querySelectorAll<HTMLInputElement>('.settings-panel input[type="checkbox"]')]
+      .find((i) => i.parentElement?.textContent?.includes('Show Time Last Modified'));
+    c.ok(!!box(), 'Settings has no Show Time Last Modified box');
+    updateSetting('paneShowsTimeModified', true);
     try {
+      c.ok(!!box()?.checked, 'Settings\' Show Time Last Modified box is not ticked with it on');
+      c.ok(/^\d{1,2}:\d{2}(am|pm)$/.test(time.textContent ?? ''), `the bar's time reads "${time.textContent}"`);
+      c.ok(!time.hidden && time.getClientRects().length > 0, 'the bar\'s time is not shown');
+      c.ok(!leaf.header.el.querySelector('.pane-header-activity'), 'the bar still has a glyph');
+      updateSetting('paneShowsTimeModified', false);
       c.ok(time.hidden, 'the bar\'s time is shown with the setting off');
     } finally {
-      updateSetting('paneShowsChangeTime', true);
+      updateSetting('paneShowsTimeModified', was);
     }
   });
 
@@ -145,6 +150,29 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
     // The right pane's bottom left cell: in the right column of the tab's grid, its bottom row (dot 8);
     // the left pane's prompt (its top row, after the cls above) still lights its cell (dot 1).
     await shows('right', '\x1b[999;1H\x1b[31ma', 'red', 0x2881, right);
+  });
+
+  await c.step('the glyph shows in the corner of a tab not selected, the close button\'s place; the selected tab\'s corner has its close button', async () => {
+    const first = ctx.tm.activeTab!;
+    await newTab(ctx);
+    const second = ctx.tm.activeTab!;
+    try {
+      const seen = (el: Element | null | undefined) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0';
+      const corner = (id: string) => ctx.tm.tabElementOf(id)!.querySelector<HTMLElement>('.tab-corner')!;
+      const glyph = corner(first).querySelector('.tab-status-activity');
+      const close = corner(first).querySelector('.tab-close')!;
+      c.ok(seen(glyph), 'the tab not selected shows no glyph');
+      c.ok(!seen(close), 'the tab not selected shows its close button while the mouse is not on it');
+      const g = glyph!.getBoundingClientRect();
+      const x = close.getBoundingClientRect();
+      c.ok(Math.abs(g.left - x.left) < 0.6 && Math.abs(g.width - x.width) < 0.6, `the glyph ${JSON.stringify(g)} is not in the close button's place ${JSON.stringify(x)}`);
+      c.ok(!seen(corner(second).querySelector('.tab-status-activity')), 'the selected tab shows its glyph');
+      c.ok(seen(corner(second).querySelector('.tab-close')), 'the selected tab shows no close button');
+      c.ok(!ctx.tm.tabElementOf(first)!.querySelector('.tab-shell-row .tab-activity'), 'the glyph is still on the shell line');
+    } finally {
+      await ctx.tm.closeTab(second);
+      ctx.tm.switchTab(first);
+    }
   });
 
   return c.result();

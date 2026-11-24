@@ -17,6 +17,29 @@ export function tearOffWindowOrigin(
   return { x: screenX - anchor.x, y: screenY - anchor.y };
 }
 
+/** How near the strip's edge a dragged tab's pointer scrolls the strip. */
+const EDGE_SCROLL_PX = 40;
+/**
+ * The fastest a dragged tab scrolls the strip, in px a frame.
+ * @internal Exported for its tests.
+ */
+export const EDGE_SCROLL_MAX = 14;
+
+/**
+ * How far to scroll the strip in a frame for a pointer at `x` over a strip from `left` to `right`: none away
+ * from its edges, more the nearer the edge within EDGE_SCROLL_PX (the most at it and past it); negative at the
+ * left edge.
+ * @internal Exported for its tests.
+ */
+export function edgeScrollStep(x: number, left: number, right: number): number {
+  const fromLeft = x - left;
+  const fromRight = right - x;
+  const speed = (d: number) => Math.ceil(EDGE_SCROLL_MAX * (1 - Math.max(0, d) / EDGE_SCROLL_PX));
+  if (fromLeft < EDGE_SCROLL_PX && fromLeft <= fromRight) return -speed(fromLeft);
+  if (fromRight < EDGE_SCROLL_PX) return speed(fromRight);
+  return 0;
+}
+
 interface TabDragCallbacks {
   onReorder(fromIndex: number, toIndex: number): void;
   onTearOff(tabId: string, screenX: number, screenY: number, anchor: TearOffAnchor): void;
@@ -41,6 +64,11 @@ export class TabDragController {
   private onMouseMove: ((e: MouseEvent) => void) | null = null;
   private onMouseUp: ((e: MouseEvent) => void) | null = null;
   private lastDragMoveTime = 0;
+  /** The edge scroll's frame, and the pointer's x it scrolls for (`edgeScroll`). */
+  private edgeFrame: number | null = null;
+  /** The drag's Esc and blur listeners (`cancel`). */
+  private abandon: AbortController | null = null;
+  private edgeX = 0;
 
   constructor(tabBar: HTMLElement, callbacks: TabDragCallbacks) {
     this.tabBar = tabBar;
@@ -72,6 +100,16 @@ export class TabDragController {
       this.onMouseUp = (ev: MouseEvent) => this.handleMouseUp(ev);
       document.addEventListener('mousemove', this.onMouseMove);
       document.addEventListener('mouseup', this.onMouseUp);
+      // Esc, the window losing the focus, or a release the page never heard ends the drag where it began.
+      this.abandon = new AbortController();
+      const { signal } = this.abandon;
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Escape' || !this.dragTab) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.cancel();
+      }, { capture: true, signal });
+      window.addEventListener('blur', () => this.cancel(), { signal });
     });
   }
 
@@ -96,6 +134,11 @@ export class TabDragController {
   }
 
   private handleMouseMove(e: MouseEvent): void {
+    // No button held: it was let go where the page could not hear it (outside the window).
+    if (e.buttons === 0) {
+      this.cancel();
+      return;
+    }
     const dx = e.clientX - this.startX;
     const dy = e.clientY - this.startY;
 
@@ -117,7 +160,9 @@ export class TabDragController {
       this.ghost!.classList.remove('tearing');
       this.ensurePlaceholder();
       this.positionPlaceholder(e.clientX);
+      this.edgeScroll(e.clientX);
     } else {
+      this.stopEdgeScroll();
       // Tear-off mode
       this.ghost!.classList.add('tearing');
       this.removePlaceholder();
@@ -134,11 +179,30 @@ export class TabDragController {
     }
   }
 
-  private handleMouseUp(e: MouseEvent): void {
-    document.removeEventListener('mousemove', this.onMouseMove!);
-    document.removeEventListener('mouseup', this.onMouseUp!);
+  /**
+   * End the drag with nothing done: the tab where it was (only the placeholder moved), the ghost and the
+   * placeholder gone, the strip's edge scroll stopped.
+   */
+  cancel(): void {
+    if (!this.dragTab) return;
+    this.stopListening();
+    const was = this.dragging;
+    this.cleanup();
+    this.dragTab = null;
+    if (was) this.callbacks.onDragEnd?.();
+  }
+
+  private stopListening(): void {
+    if (this.onMouseMove) document.removeEventListener('mousemove', this.onMouseMove);
+    if (this.onMouseUp) document.removeEventListener('mouseup', this.onMouseUp);
     this.onMouseMove = null;
     this.onMouseUp = null;
+    this.abandon?.abort();
+    this.abandon = null;
+  }
+
+  private handleMouseUp(e: MouseEvent): void {
+    this.stopListening();
 
     if (!this.dragging) {
       this.dragTab = null;
@@ -238,7 +302,41 @@ export class TabDragController {
     return index;
   }
 
+  /** Whether a tab is being dragged (the strip it scrolls is no browse for View tab on hover). */
+  get isDragging(): boolean {
+    return this.dragging;
+  }
+
+  /**
+   * A dragged tab's pointer near the strip's edge scrolls the strip that way, faster the nearer the edge
+   * (`edgeScrollStep`), a step a frame while it stays there, the placeholder following: so a tab can be dragged
+   * to a place scrolled out of view.
+   */
+  private edgeScroll(clientX: number): void {
+    this.edgeX = clientX;
+    if (this.edgeFrame !== null) return;
+    const step = () => {
+      this.edgeFrame = null;
+      if (!this.dragging || !this.placeholder) return;
+      const r = this.tabBar.getBoundingClientRect();
+      const by = edgeScrollStep(this.edgeX, r.left, r.right);
+      if (by === 0) return;
+      const before = this.tabBar.scrollLeft;
+      this.tabBar.scrollLeft = before + by;
+      if (this.tabBar.scrollLeft === before) return;
+      this.positionPlaceholder(this.edgeX);
+      this.edgeFrame = requestAnimationFrame(step);
+    };
+    this.edgeFrame = requestAnimationFrame(step);
+  }
+
+  private stopEdgeScroll(): void {
+    if (this.edgeFrame !== null) cancelAnimationFrame(this.edgeFrame);
+    this.edgeFrame = null;
+  }
+
   private cleanup(): void {
+    this.stopEdgeScroll();
     if (this.ghost) {
       this.ghost.remove();
       this.ghost = null;

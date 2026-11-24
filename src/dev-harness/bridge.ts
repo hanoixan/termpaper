@@ -22,7 +22,7 @@
  * link in a pane's text pressed as the user would (pane.link: pane-link.ts), a pane's text selected or not
  * (pane.select), a text field's (ui.select), the mouse onto an element or off it (ui.hover), and a clipboard of the check's own in place of the system's, what was
  * copied to it read back (app.checkClipboard), with the Mac's Edit menu's Select All as the app hears it
- * (app.editSelectAll).
+ * (app.editSelectAll), and the UI design's facts (ui-design.ts: ui.design, tab.hover, settings.search, pane.cursor).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -51,6 +51,8 @@ import { paneCells, paneRecord } from './pane-record';
 import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
+import { slidIn } from '../pane-config';
+import { designMetrics, fieldMenu, paneCursor, paneSettingsClose, settingsSearch, stripView, tabDrag, tabHover } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
@@ -69,7 +71,7 @@ const PLATFORM_DEFAULT_SETTINGS: readonly string[] = ['hideScrollbar', 'scrollba
 const WAIT_MS = 10_000;
 
 /** What the bridge uses of the tab manager. */
-export type Tabs = Pick<TabManager, 'tabIds' | 'activeTab' | 'treeOf' | 'createTab' | 'closeTab' | 'switchTab' | 'createWindow'>;
+export type Tabs = Pick<TabManager, 'tabIds' | 'activeTab' | 'treeOf' | 'createTab' | 'closeTab' | 'switchTab' | 'createWindow' | 'enterTabFocusMode' | 'exitTabFocusMode'>;
 
 /** What the bridge reaches outside the tab manager: replaced in its tests. */
 export interface Outside {
@@ -427,18 +429,11 @@ function boxOf(el: Element) {
   return { left: round(b.left), top: round(b.top), right: round(b.right), bottom: round(b.bottom), width: round(b.width), height: round(b.height) };
 }
 
-/** Whether `shown` is centred in `pane` (within a pixel), or kept inside the window where it would not fit. */
-function centredIn(shown: ReturnType<typeof boxOf>, pane: ReturnType<typeof boxOf>): boolean {
-  const inside = shown.left >= 0 && shown.top >= 0 && shown.right <= window.innerWidth && shown.bottom <= window.innerHeight;
-  return inside
-    && (Math.abs(shown.left + shown.width / 2 - (pane.left + pane.width / 2)) <= 1 || shown.left <= 4.5 || shown.right >= window.innerWidth - 4.5)
-    && (Math.abs(shown.top + shown.height / 2 - (pane.top + pane.height / 2)) <= 1 || shown.top <= 4.5 || shown.bottom >= window.innerHeight - 4.5);
-}
-
 /**
  * Pane `leaf`'s gear pressed (a click on it, as the page hears one): the gear's box against the pane bar's and
  * the change time's (`inBar`: in the bar, after the time, at its right end), and the Pane Settings it opens
- * (`config`), whether they are centred in the pane, and whether the pane menu showed (it must not).
+ * (`config`), whether they slid in along the pane's right side under its bar (`slidIn`, once they have: 0.2 s),
+ * and whether the pane menu showed (it must not).
  */
 async function paneGear(leaf: ViewLeaf) {
   const gear = leaf.header.gear;
@@ -447,19 +442,37 @@ async function paneGear(leaf: ViewLeaf) {
   const time = leaf.header.time.hidden ? null : boxOf(leaf.header.time);
   gear.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
   gear.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+  // Where the pane's text is drawn, and its size in cells: an overlay moves neither (`moved`).
+  const screenEl = leaf.container.querySelector<HTMLElement>('.xterm-screen');
+  const at0 = screenEl?.getBoundingClientRect().left ?? 0;
+  const size0 = `${leaf.terminal.cols}x${leaf.terminal.rows}`;
+  let moved = false;
+  const watchMove = () => {
+    moved ||= Math.abs((screenEl?.getBoundingClientRect().left ?? 0) - at0) > 0.5 || leaf.container.scrollLeft !== 0 || leaf.container.scrollTop !== 0
+      || `${leaf.terminal.cols}x${leaf.terminal.rows}` !== size0;
+  };
   gear.click();
+  watchMove();
   const panel = await until(() => leaf.container.querySelector<HTMLElement>('.pane-config'), 'the pane settings', 3000, 20).catch(() => null);
+  const placed = () => { watchMove(); return !!panel && slidIn(panel.getBoundingClientRect(), leaf.container.getBoundingClientRect(), leaf.header.el.getBoundingClientRect().bottom); };
+  if (panel) await until(() => placed() || null, 'the pane settings to slide in', 2000, 5).catch(() => null);
+  // And on past the slide, through its transition's end.
+  for (let i = 0; i < 20; i++) {
+    await pause(10);
+    watchMove();
+  }
   const pane = boxOf(leaf.container);
   const config = panel ? boxOf(panel) : null;
   return {
     bar,
-    centred: !!config && centredIn(config, pane),
     config,
     gear: g,
     icon: !!gear.querySelector('svg'),
     inBar: g.top >= bar.top - 0.5 && g.bottom <= bar.bottom + 0.5 && bar.right - g.right <= 4 && (!time || g.left >= time.right),
     menu: !!paneMenu(),
+    moved,
     pane,
+    slidIn: placed(),
   };
 }
 
@@ -830,8 +843,9 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
  * The title bar's buttons: the gear's gap to the strip's right end (the room the frame keeps there aside),
  * and Termpaper's window buttons' icon centres, from the window's right (`closeIcon`) and from each other
  * (`maxToClose`, `minToMax`), as Termpaper's frame lays them (a copy measured off screen where the system's
- * frame hides them). `gearGapOk`: the gap is a Windows window button's width (46 px) with Termpaper's
- * buttons or DWM's, else 4 px at most (macOS and Linux in the system's frame). `buttonsOk`: each button
+ * frame hides them). `gearGapOk`: the gap, measured from the gear's right to the window buttons' left, is one
+ * button's width (the gear's own, 28 px), beside Termpaper's window buttons or DWM's alike, else 4 px at most
+ * (macOS and Linux in the system's frame). `buttonsOk`: each button
  * 28 px wide, their edges touching, the close icon 23 px from the right as 46 px buttons had it, and the
  * close button's right 9 px from the window's (the user's, hand check 6).
  */
@@ -840,7 +854,8 @@ function titlebarMetrics() {
   const gear = document.getElementById('titlebar-settings')!.getBoundingClientRect();
   const bar = document.getElementById('titlebar')!.getBoundingClientRect();
   const controls = document.getElementById('titlebar-controls')!;
-  const buttonWidth = parseFloat(getComputedStyle(document.getElementById('titlebar')!).getPropertyValue('--tp-window-button-width'));
+  // One button's width, as the gear is drawn (28 px), whatever the CSS calls it.
+  const buttonWidth = Math.round(gear.width * 10) / 10;
   const shown = controls.getClientRects().length > 0 ? controls.getBoundingClientRect().width : 0;
   const gearGap = Math.round((bar.right - (f.mode === 'system' ? f.right : 0) - shown - gear.right) * 10) / 10;
   const kept = f.mode === 'termpaper' || f.platform === 'windows';
@@ -1260,6 +1275,33 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return miniSplitDrag(leafOf(tabs, params), out);
     case 'titlebar.metrics':
       return titlebarMetrics();
+    case 'ui.design':
+      // The UI design's measurable facts (ui-design.ts): buttons, tabs, pane bar, Settings' pane bar rows.
+      return designMetrics();
+    case 'tab.hover':
+      return tabHover(params, (i) => (tabs.treeOf(tabs.tabIds()[i] ?? '')?.getAllLeaves() ?? []).map((l) => l.terminal));
+    case 'ui.fieldMenu':
+      return fieldMenu(root, params);
+    case 'pane.settingsClose':
+      return paneSettingsClose(params);
+    case 'tab.drag':
+      return tabDrag(params);
+    case 'tab.keySelect': {
+      // Tabs chosen from the keyboard, as tab focus mode does it (Alt+Left and Alt+Right): `steps` to the
+      // right, or to the left where negative. The strip as it shows then (ui-design.ts stripView).
+      const steps = typeof params.steps === 'number' ? params.steps : -1;
+      tabs.enterTabFocusMode();
+      for (let i = 0; i < Math.abs(steps); i++) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: steps < 0 ? 'ArrowLeft' : 'ArrowRight', altKey: true, bubbles: true, cancelable: true }));
+      }
+      tabs.exitTabFocusMode();
+      await pause(100);
+      return { active: tabs.tabIds().indexOf(tabs.activeTab ?? ''), ...stripView() };
+    }
+    case 'settings.search':
+      return settingsSearch(params);
+    case 'pane.cursor':
+      return paneCursor(leafOf(tabs, params).terminal, params);
     case 'ui.textOffset':
       return textOffsetOf(root, params);
     case 'pane.headerText':

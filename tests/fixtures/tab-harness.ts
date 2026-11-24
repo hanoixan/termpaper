@@ -56,7 +56,7 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
     commandHistory: { commands: opts.history ?? [], dispose: () => {} },
     backdrop: { background: opts.background ?? null, apply: () => {}, dispose: () => {} },
     disposables: [],
-    renderer: { release: vi.fn(), restore: vi.fn(), setTransparentBackground: vi.fn(), setTextureProvider: vi.fn(), dispose: vi.fn() },
+    renderer: { release: vi.fn(), restore: vi.fn(), restoreForHover: vi.fn(), touch: vi.fn(), setTransparentBackground: vi.fn(), setTextureProvider: vi.fn(), dispose: vi.fn() },
     written,
     opts,
     restored: [] as SavedContent[][],
