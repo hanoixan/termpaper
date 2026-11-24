@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const invoke = vi.hoisted(() => vi.fn(async () => null));
+const invoke = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => null));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 import { editMenuSelectAll, isBrowserKey, suppressBrowserMenus } from '../src/context-menu';
 import { useClipboardForChecks } from '../src/clipboard';
