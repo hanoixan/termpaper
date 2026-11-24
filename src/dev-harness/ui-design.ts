@@ -47,7 +47,9 @@ function lineFit(line: HTMLElement): { cut: boolean; ok: boolean } {
   const at = text.indexOf('…');
   const head = text.slice(0, at);
   const tail = text.slice(at + 1);
-  return { cut: true, ok: fits && at >= 0 && whole.startsWith(head) && whole.endsWith(tail) && head.length + tail.length < whole.length };
+  // The ellipsis alone in a line too narrow even for it (a narrow tab, a large font) is all there is to show.
+  const least = head.length + tail.length === 0;
+  return { cut: true, ok: (fits || least) && at >= 0 && whole.startsWith(head) && whole.endsWith(tail) && head.length + tail.length < whole.length };
 }
 
 export function designMetrics() {
