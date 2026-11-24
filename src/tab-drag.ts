@@ -66,6 +66,8 @@ export class TabDragController {
   private lastDragMoveTime = 0;
   /** The edge scroll's frame, and the pointer's x it scrolls for (`edgeScroll`). */
   private edgeFrame: number | null = null;
+  /** The drag's Esc and blur listeners (`cancel`). */
+  private abandon: AbortController | null = null;
   private edgeX = 0;
 
   constructor(tabBar: HTMLElement, callbacks: TabDragCallbacks) {
@@ -98,6 +100,16 @@ export class TabDragController {
       this.onMouseUp = (ev: MouseEvent) => this.handleMouseUp(ev);
       document.addEventListener('mousemove', this.onMouseMove);
       document.addEventListener('mouseup', this.onMouseUp);
+      // Esc, the window losing the focus, or a release the page never heard ends the drag where it began.
+      this.abandon = new AbortController();
+      const { signal } = this.abandon;
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Escape' || !this.dragTab) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.cancel();
+      }, { capture: true, signal });
+      window.addEventListener('blur', () => this.cancel(), { signal });
     });
   }
 
@@ -122,6 +134,11 @@ export class TabDragController {
   }
 
   private handleMouseMove(e: MouseEvent): void {
+    // No button held: it was let go where the page could not hear it (outside the window).
+    if (e.buttons === 0) {
+      this.cancel();
+      return;
+    }
     const dx = e.clientX - this.startX;
     const dy = e.clientY - this.startY;
 
@@ -162,11 +179,30 @@ export class TabDragController {
     }
   }
 
-  private handleMouseUp(e: MouseEvent): void {
-    document.removeEventListener('mousemove', this.onMouseMove!);
-    document.removeEventListener('mouseup', this.onMouseUp!);
+  /**
+   * End the drag with nothing done: the tab where it was (only the placeholder moved), the ghost and the
+   * placeholder gone, the strip's edge scroll stopped.
+   */
+  cancel(): void {
+    if (!this.dragTab) return;
+    this.stopListening();
+    const was = this.dragging;
+    this.cleanup();
+    this.dragTab = null;
+    if (was) this.callbacks.onDragEnd?.();
+  }
+
+  private stopListening(): void {
+    if (this.onMouseMove) document.removeEventListener('mousemove', this.onMouseMove);
+    if (this.onMouseUp) document.removeEventListener('mouseup', this.onMouseUp);
     this.onMouseMove = null;
     this.onMouseUp = null;
+    this.abandon?.abort();
+    this.abandon = null;
+  }
+
+  private handleMouseUp(e: MouseEvent): void {
+    this.stopListening();
 
     if (!this.dragging) {
       this.dragTab = null;

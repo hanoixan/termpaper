@@ -48,8 +48,12 @@ export class TabHover {
       if (this.stillAt && this.stillAt.x === e.clientX && this.stillAt.y === e.clientY) return;
       this.stillAt = null;
       if (e.buttons !== 0) return;
-      // Just scrolled: the engine's own moves after a scroll wait for the strip to settle too.
-      if (this.now() - this.scrolledAt < SCROLL_SETTLE_MS) return;
+      // Just scrolled: a move waits for the strip and the mouse to settle, SCROLL_SETTLE_MS from it, then
+      // shows the tab under the mouse (a move that stops on a tab shows it once still).
+      if (this.now() - this.scrolledAt < SCROLL_SETTLE_MS) {
+        this.armSettle();
+        return;
+      }
       this.show(tabOf(e.target));
     }, { signal });
     strip.addEventListener('mouseleave', () => {
@@ -68,13 +72,18 @@ export class TabHover {
       }
       this.scrolledAt = this.now();
       this.host.scrolled();
-      this.clearSettle();
-      this.settle = setTimeout(() => {
-        this.settle = null;
-        const at = this.pointer;
-        if (at) this.show(this.host.tabAt(at.x, at.y));
-      }, SCROLL_SETTLE_MS);
+      this.armSettle();
     }, { signal, passive: true });
+  }
+
+  /** The tab under the mouse shown SCROLL_SETTLE_MS from now, unless the strip scrolls or the mouse moves again. */
+  private armSettle(): void {
+    this.clearSettle();
+    this.settle = setTimeout(() => {
+      this.settle = null;
+      const at = this.pointer;
+      if (at) this.show(this.host.tabAt(at.x, at.y));
+    }, SCROLL_SETTLE_MS);
   }
 
   private show(tabId: string | null): void {

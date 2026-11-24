@@ -230,3 +230,44 @@ describe('a tab half out of view, clicked', () => {
     }
   });
 });
+
+describe('after the app\'s own scroll, a move that stops on a tab', () => {
+  it('shows it once the mouse has been still for 80 ms; a still mouse shows nothing', () => {
+    vi.useFakeTimers();
+    try {
+      const bar = document.createElement('div');
+      const neighbour = document.createElement('div');
+      neighbour.className = 'titlebar-tab';
+      neighbour.dataset.tabId = 'neighbour';
+      bar.appendChild(neighbour);
+      const view = vi.fn();
+      let own = false;
+      let now = 0;
+      new TabHover(bar, { enabled: () => true, tabAt: () => 'neighbour', view, scrolled: vi.fn(), ownScroll: () => own }, () => now);
+      bar.dispatchEvent(new MouseEvent('mousemove', { clientX: 390, clientY: 18 }));
+      view.mockClear();
+      own = true;
+      bar.dispatchEvent(new Event('scroll'));
+      own = false;
+      // A real move within the 80 ms, then the mouse still on the neighbour.
+      now = 20;
+      vi.advanceTimersByTime(20);
+      neighbour.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 395, clientY: 18 }));
+      vi.advanceTimersByTime(SCROLL_SETTLE_MS - 1);
+      expect(view).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(view).toHaveBeenCalledWith('neighbour');
+      // A still mouse after the app's own scroll: nothing, however long.
+      view.mockClear();
+      now = 1000;
+      own = true;
+      bar.dispatchEvent(new Event('scroll'));
+      own = false;
+      neighbour.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 395, clientY: 18 }));
+      vi.advanceTimersByTime(SCROLL_SETTLE_MS * 4);
+      expect(view).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
