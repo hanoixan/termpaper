@@ -443,8 +443,9 @@ export class MiniSplit {
       fontSize: this.main.options.fontSize,
       theme: this.main.options.theme,
       allowTransparency: true,
-      // As the pane's (terminal.ts): a right click selects nothing.
+      // As the pane's (terminal.ts): a right click selects nothing, and Option+drag selects on the Mac.
       rightClickSelectsWord: false,
+      macOptionClickForcesSelection: true,
       cols: this.main.cols,
       rows: this.main.rows,
       scrollback: 0,

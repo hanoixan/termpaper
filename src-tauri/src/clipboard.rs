@@ -267,8 +267,224 @@ pub fn clipboard_write_text(window: tauri::WebviewWindow, text: String) -> Resul
     write_text(&text, owner)
 }
 
+/// A copy or paste key of Windows' and Linux's (src/keys/clipboard-keys.ts): copy is Ctrl+Shift+C or
+/// Ctrl+Insert, paste Ctrl+Shift+V or Shift+Insert.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClipboardKey {
+    Copy,
+    Paste,
+}
+
+/// Which copy or paste key a press is, from its key (a letter, lower-case, or "insert") and its modifiers.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn key_of(key: &str, ctrl: bool, shift: bool, alt: bool) -> Option<ClipboardKey> {
+    if alt {
+        return None;
+    }
+    match key {
+        "c" if ctrl && shift => Some(ClipboardKey::Copy),
+        "v" if ctrl && shift => Some(ClipboardKey::Paste),
+        "insert" if ctrl && !shift => Some(ClipboardKey::Copy),
+        "insert" if shift && !ctrl => Some(ClipboardKey::Paste),
+        _ => None,
+    }
+}
+
+/// How long after the user's press a page's request still counts as that press's (the request's trip from
+/// the page's frame to here takes milliseconds).
+const PRESS_FRESH: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// The last copy or paste key the user pressed in each window (by its label), and when: noted from the
+/// engine's own key events for that window's view, which only the keyboard makes (never a page's script),
+/// and taken by the one request it answers.
+static PRESSES: std::sync::Mutex<
+    Option<std::collections::HashMap<String, (ClipboardKey, std::time::Instant)>>,
+> = std::sync::Mutex::new(None);
+
+/// Notes the user's press of `key` in window `label`.
+#[cfg_attr(not(any(windows, target_os = "linux", test)), allow(dead_code))]
+fn note_press(label: &str, key: ClipboardKey) {
+    if let Ok(mut presses) = PRESSES.lock() {
+        presses
+            .get_or_insert_with(Default::default)
+            .insert(label.to_string(), (key, std::time::Instant::now()));
+    }
+}
+
+/// Whether window `label` has a fresh press of `key` noted, taking it: one press answers one request.
+fn take_press(label: &str, key: ClipboardKey) -> bool {
+    let Ok(mut presses) = PRESSES.lock() else {
+        return false;
+    };
+    let Some(presses) = presses.as_mut() else {
+        return false;
+    };
+    match presses.get(label) {
+        Some(&(pressed, at)) if pressed == key && at.elapsed() <= PRESS_FRESH => {
+            presses.remove(label);
+            true
+        }
+        Some(_) => {
+            // Another key's, or stale: no request may use it later either.
+            presses.remove(label);
+            false
+        }
+        None => false,
+    }
+}
+
+/// Linux: notes the user's own copy and paste key presses in window `label`'s view (GTK's key events, which
+/// only the keyboard makes, and only for the focused view), ahead of WebKit's own handling (engine.rs). A key
+/// held down notes its first press alone, not its repeats (GTK marks none: a press of the key still held is one).
+#[cfg(target_os = "linux")]
+pub fn watch_keys(webview: &webkit2gtk::WebView, label: String) {
+    use gtk::prelude::WidgetExt;
+    let held = std::rc::Rc::new(std::cell::Cell::new(None::<u16>));
+    let released = held.clone();
+    webview.connect_key_release_event(move |_, event| {
+        if released.get() == Some(event.hardware_keycode()) {
+            released.set(None);
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    webview.connect_key_press_event(move |_, event| {
+        let code = event.hardware_keycode();
+        if held.replace(Some(code)) == Some(code) {
+            return gtk::glib::Propagation::Proceed;
+        }
+        let state = event.state();
+        let name = event
+            .keyval()
+            .to_lower()
+            .name()
+            .map(|n| n.to_lowercase())
+            .unwrap_or_default();
+        if let Some(key) = key_of(
+            &name,
+            state.contains(gtk::gdk::ModifierType::CONTROL_MASK),
+            state.contains(gtk::gdk::ModifierType::SHIFT_MASK),
+            state.contains(gtk::gdk::ModifierType::MOD1_MASK),
+        ) {
+            note_press(&label, key);
+        }
+        gtk::glib::Propagation::Proceed
+    });
+}
+
+/// Windows: notes the user's own copy and paste key presses in window `label`'s web view, from WebView2's
+/// AcceleratorKeyPressed: raised only for that view while it has the keyboard, for the keyboard's own keys
+/// with Ctrl or Alt (never for a page's script), the page still getting the key (not handled here). A key held
+/// down notes its first press alone, not its auto-repeats.
+#[cfg(windows)]
+pub fn watch_keys(platform: &tauri::webview::PlatformWebview, label: String) {
+    use webview2_com::AcceleratorKeyPressedEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_PHYSICAL_KEY_STATUS,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+    let warn_label = label.clone();
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+        unsafe { args.KeyEventKind(&mut kind)? };
+        if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+            return Ok(());
+        }
+        // A key held down notes its first press alone, not its repeats.
+        let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+        unsafe { args.PhysicalKeyStatus(&mut status)? };
+        if status.WasKeyDown.as_bool() {
+            return Ok(());
+        }
+        let mut vk = 0u32;
+        unsafe { args.VirtualKey(&mut vk)? };
+        let name = match vk {
+            0x43 => "c",
+            0x56 => "v",
+            0x2D => "insert",
+            _ => return Ok(()),
+        };
+        // The modifiers as the key's own message had them (this thread's keyboard state).
+        let down = |vk: u16| unsafe { GetKeyState(i32::from(vk)) } < 0;
+        if let Some(key) = key_of(name, down(VK_CONTROL.0), down(VK_SHIFT.0), down(VK_MENU.0)) {
+            note_press(&label, key);
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    if let Err(e) = unsafe {
+        platform
+            .controller()
+            .add_AcceleratorKeyPressed(&handler, &mut token)
+    } {
+        crate::applog::error(&format!(
+            "window {warn_label}: a page's copy and paste keys cannot be told from a script's: {e}"
+        ));
+    }
+}
+
+/// Whether the user has just pressed `key` in `window` (src/page-clipboard.ts: a program's page asks
+/// Termpaper to copy or paste for it, and gets that only for the user's own key press in its own window,
+/// never at will): `window` has the keyboard, and the engine noted a press of `key` in its view within
+/// PRESS_FRESH, which this takes, so one press answers one request. macOS: never (Cmd's keys are the Edit
+/// menu's, which reach a page's field natively).
+#[tauri::command]
+pub fn clipboard_key_pressed(window: tauri::WebviewWindow, key: ClipboardKey) -> bool {
+    if cfg!(target_os = "macos") || !window.is_focused().unwrap_or(false) {
+        // Taken all the same: a press noted before the window lost the keyboard answers nothing later.
+        take_press(window.label(), key);
+        return false;
+    }
+    take_press(window.label(), key)
+}
+
+/// The terminal's own copy or paste key was used in `window` (a pane's, keys/clipboard-keys.ts): its press is
+/// the pane's, and no page's request may take it.
+#[tauri::command]
+pub fn clipboard_key_taken(window: tauri::WebviewWindow) {
+    if let Ok(mut presses) = PRESSES.lock() {
+        if let Some(presses) = presses.as_mut() {
+            presses.remove(window.label());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{key_of, ClipboardKey};
+
+    /// A press answers one request, of its own key, in its own window, while fresh.
+    #[test]
+    fn a_press_answers_one_request_of_its_window() {
+        super::note_press("a", ClipboardKey::Paste);
+        assert!(!super::take_press("b", ClipboardKey::Paste));
+        assert!(super::take_press("a", ClipboardKey::Paste));
+        assert!(!super::take_press("a", ClipboardKey::Paste));
+        super::note_press("a", ClipboardKey::Copy);
+        assert!(!super::take_press("a", ClipboardKey::Paste));
+        assert!(!super::take_press("a", ClipboardKey::Copy));
+    }
+
+    #[test]
+    fn the_copy_and_paste_keys() {
+        assert_eq!(key_of("c", true, true, false), Some(ClipboardKey::Copy));
+        assert_eq!(key_of("v", true, true, false), Some(ClipboardKey::Paste));
+        assert_eq!(
+            key_of("insert", true, false, false),
+            Some(ClipboardKey::Copy)
+        );
+        assert_eq!(
+            key_of("insert", false, true, false),
+            Some(ClipboardKey::Paste)
+        );
+        assert_eq!(key_of("v", true, false, false), None);
+        assert_eq!(key_of("v", true, true, true), None);
+        assert_eq!(key_of("insert", true, true, false), None);
+        assert_eq!(key_of("x", true, true, false), None);
+    }
+
     /// The system's clipboard, written and read back: the user's own clipboard, so only when asked
     /// (`TERMPAPER_TEST_CLIPBOARD=1`); its text is put back after.
     #[test]

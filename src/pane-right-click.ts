@@ -3,7 +3,9 @@
  * - A plain right click is the terminal's: xterm reports it to a program that reads the mouse (a page that
  *   takes buttons gets it over its cells), and otherwise it does nothing.
  * - Shift+right click opens the pane menu at the pointer, whether or not the program reads the mouse, and
- *   neither the program nor a page gets anything of it.
+ *   neither the program nor a page gets anything of it. With Settings' "Shift+right-click goes to the program"
+ *   (`shiftToProgram`), a Shift+right click on the pane's text is the program's instead, as a plain one is (a
+ *   program that reads the mouse gets it with Shift); on the pane's bar it still opens the menu.
  * - On macOS Ctrl+click is the right button, as the system has it, everywhere: a plain Ctrl+click is a right
  *   press, its moves a right drag and its release a right release, for the program and the pages alike (not
  *   a left one with Ctrl); Ctrl+Shift+click opens the menu.
@@ -26,6 +28,8 @@ interface RightClickHost {
   openMenu(at: { x: number; y: number } | null): void;
   /** Whether Ctrl+click is the right button (macOS). */
   mac(): boolean;
+  /** Whether a Shift+right click on the pane's text is the program's (Settings), not the menu's. */
+  shiftToProgram?(): boolean;
   /** Ends the listening (the pane is gone). */
   signal: AbortSignal;
 }
@@ -52,6 +56,11 @@ function ownControl(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (target.classList.contains('xterm-helper-textarea')) return false;
   return !!target.closest('input, textarea, select, button, [contenteditable="true"], .pane-config');
+}
+
+/** The pane's bar (its title, time and gear), where a Shift+right click always opens the menu. */
+function onBar(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest('.pane-header');
 }
 
 /**
@@ -88,6 +97,8 @@ export function wirePaneRightClick(container: HTMLElement, host: RightClickHost)
   let press: Press | null = null;
   let menuKeyAt = -Infinity;
   const { signal } = host;
+  /** Whether a right click with Shift held, at `target`, opens the menu. */
+  const shiftOpensMenu = (target: EventTarget | null) => !host.shiftToProgram?.() || onBar(target);
 
   const clear = () => {
     press?.until.abort();
@@ -147,7 +158,7 @@ export function wirePaneRightClick(container: HTMLElement, host: RightClickHost)
     // A press is decided once: at its pointerdown, or at its mousedown where none came first.
     if (!(press && !press.released && press.button === e.button && e.type === 'mousedown')) {
       clear();
-      press = { kind: e.shiftKey ? 'menu' : 'program', button: e.button, translated, until: new AbortController(), released: false };
+      press = { kind: e.shiftKey && shiftOpensMenu(e.target) ? 'menu' : 'program', button: e.button, translated, until: new AbortController(), released: false };
       watch(press);
     }
     if (press.kind === 'menu') {
@@ -184,7 +195,7 @@ export function wirePaneRightClick(container: HTMLElement, host: RightClickHost)
     if (p?.released) clear();
     if (p) {
       if (p.kind === 'menu') host.openMenu({ x: e.clientX, y: e.clientY });
-    } else if (e.shiftKey) {
+    } else if (e.shiftKey && shiftOpensMenu(e.target)) {
       // No press heard (one made by a script): its Shift decides.
       host.openMenu({ x: e.clientX, y: e.clientY });
     }

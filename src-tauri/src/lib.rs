@@ -58,6 +58,8 @@ mod crash;
 mod desktop_entry;
 mod dev_harness;
 mod echo_strip;
+#[cfg(target_os = "macos")]
+mod edit_menu;
 pub mod engine;
 pub mod file_dialog;
 mod flatpak;
@@ -1507,6 +1509,8 @@ fn app_commands() -> (
         clipboard::clipboard_read_text,
         clipboard::clipboard_write_text,
         clipboard::native_paste,
+        clipboard::clipboard_key_pressed,
+        clipboard::clipboard_key_taken,
         window_is_maximized,
         window_set_maximized,
         window_corners_square,
@@ -1864,6 +1868,11 @@ pub fn run() {
     // WebKitGTK's do.
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(crash::terminated);
+    // macOS: the menu bar, its Edit menu's Select All the app's (edit_menu.rs).
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(edit_menu::menu)
+        .on_menu_event(edit_menu::chosen);
     let app = builder
         .channel_interceptor(channel_post::intercept)
         // No engine prompt: every permission a document asks for is refused (engine.rs).

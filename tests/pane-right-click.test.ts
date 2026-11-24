@@ -256,3 +256,54 @@ describe('rectangle selection\'s release', () => {
     container.remove();
   });
 });
+
+describe('Shift+right click given to the program (Settings: "Shift+right-click goes to the program")', () => {
+  let bar: HTMLElement;
+  let toProgram: boolean;
+  let ac2: AbortController;
+  beforeEach(() => {
+    // A second wiring on a pane of its own, with the setting.
+    ac.abort();
+    ac2 = new AbortController();
+    toProgram = true;
+    bar = document.createElement('div');
+    bar.className = 'pane-header';
+    pane.prepend(bar);
+    wirePaneRightClick(pane, { openMenu: (at) => opened.push(at), mac: () => mac, shiftToProgram: () => toProgram, signal: ac2.signal });
+  });
+  afterEach(() => ac2.abort());
+
+  it("on the pane's text: its press and release reach the terminal with Shift, and no menu opens", () => {
+    const shifted: boolean[] = [];
+    screen.addEventListener('mousedown', (e) => shifted.push(e.shiftKey));
+    const menu = click({ button: 2, shiftKey: true });
+    expect(heard).toEqual(['pointerdown 2', 'mousedown 2', 'mouseup 2', 'auxclick 2']);
+    expect(shifted).toEqual([true]);
+    expect(opened).toEqual([]);
+    expect(menu.defaultPrevented).toBe(true); // nor the engine's
+  });
+
+  it("on the pane's bar: the menu still opens", () => {
+    fire(bar, 'pointerdown', { button: 2, shiftKey: true });
+    fire(bar, 'mousedown', { button: 2, shiftKey: true });
+    fire(bar, 'mouseup', { button: 2, shiftKey: true });
+    fire(bar, 'contextmenu', { button: 2, shiftKey: true });
+    expect(opened).toEqual([{ x: 30, y: 40 }]);
+  });
+
+  it('macOS: Ctrl+Shift+click on the text is the program\'s right click, with Shift', () => {
+    mac = true;
+    const got: string[] = [];
+    screen.addEventListener('mousedown', (e) => got.push(`${e.button}${e.shiftKey ? ' shift' : ''}${e.ctrlKey ? ' ctrl' : ''}`));
+    click({ button: 0, ctrlKey: true, shiftKey: true });
+    expect(got).toContain('2 shift');
+    expect(opened).toEqual([]);
+  });
+
+  it('off again: a Shift+right click on the text opens the menu', () => {
+    toProgram = false;
+    click({ button: 2, shiftKey: true });
+    expect(heard).toEqual([]);
+    expect(opened).toEqual([{ x: 30, y: 40 }]);
+  });
+});

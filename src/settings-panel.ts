@@ -8,11 +8,12 @@ import { platformChrome } from './chrome';
 import { log, warnWith } from './log';
 import { listShells, shellsByName } from './shell-picker';
 import type { Updates } from './updates';
+import { ctrlVPastesByDefault, keyPlatform } from './keys/clipboard-keys';
 
 /** The settings whose value is of type `T`. */
 type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
 /** The settings whose default is the platform's: absent from settings.json until set here. */
-type PlatformKey = 'hideScrollbar' | 'scrollbarWidth' | 'windowChromeColor';
+type PlatformKey = 'hideScrollbar' | 'scrollbarWidth' | 'windowChromeColor' | 'ctrlVPastes';
 
 /** A setting changed in the panel: its key, and its new value. */
 type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
@@ -211,6 +212,21 @@ export class SettingsPanel {
     // The panes' scroll bar (scroll-bar.ts): each setting is the platform's until set here.
     this.addSystemCheckbox(body, 'hideScrollbar', 'Hide scroll bar');
     this.addSlider(body, 'scrollbarWidth', 'Scroll bar width', MIN_WIDTH_PX, MAX_WIDTH_PX, 1, px);
+
+    this.addSeparator(body);
+
+    // Copy and paste: Ctrl+V (not the Mac's, which is always the program's: Cmd+V pastes there), the question
+    // before a multi-line paste (paste-warning.ts), and whose a Shift+right click is (pane-right-click.ts).
+    if (keyPlatform() !== 'mac') {
+      this.addSystemCheckbox(body, 'ctrlVPastes', 'Ctrl+V pastes');
+      this.addHint(body, 'Off: Ctrl+V goes to the program. Ctrl+Shift+V and Shift+Insert always paste. System: on for Windows, off for Linux.');
+    }
+    this.addCheckbox(body, 'warnMultiLinePaste', 'Warn before a multi-line paste', false);
+    this.addHint(body, 'Asks first when the program has not asked for bracketed paste, so each line would run as it is pasted.');
+    this.addCheckbox(body, 'shiftRightClickToProgram', 'Shift+right-click goes to the program', false);
+    this.addHint(body, "On: Shift+right-click in a pane's text is the program's. On the pane bar it still opens the pane menu.");
+    this.addCheckbox(body, 'programsSetClipboard', 'Programs may set the clipboard', false);
+    this.addHint(body, 'On: a program may put text on the clipboard (OSC 52), as tmux and Neovim do. It may never read it.');
 
     this.addSeparator(body);
 
@@ -566,12 +582,14 @@ export class SettingsPanel {
    * A checkbox for a setting whose default is the platform's (`hideScrollbar`): while it is not set it
    * shows the platform's value and says so; once set, a button gives it the platform's back (unset).
    */
-  private addSystemCheckbox(parent: HTMLElement, key: 'hideScrollbar', label: string): void {
+  private addSystemCheckbox(parent: HTMLElement, key: 'hideScrollbar' | 'ctrlVPastes', label: string): void {
     const row = document.createElement('div');
     row.className = 'settings-row';
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.className = 'settings-checkbox';
+    // Named by its setting, as the dev harness finds it.
+    input.dataset.setting = key;
     this.controls[key] = input;
     const lbl = document.createElement('span');
     lbl.textContent = label;
@@ -753,7 +771,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {
@@ -775,6 +793,15 @@ export class SettingsPanel {
     if (hideSystem) {
       hideSystem.textContent = settings.hideScrollbar === undefined ? 'System' : `System: ${system.hide ? 'On' : 'Off'}`;
       hideSystem.disabled = settings.hideScrollbar === undefined;
+    }
+    // Ctrl+V pastes: the platform's while unset, said so; a button to go back to it once set.
+    const ctrlV = this.controls.ctrlVPastes;
+    const pastesByDefault = ctrlVPastesByDefault(keyPlatform());
+    if (ctrlV) ctrlV.checked = settings.ctrlVPastes ?? pastesByDefault;
+    const ctrlVSystem = this.systemButtons.ctrlVPastes;
+    if (ctrlVSystem) {
+      ctrlVSystem.textContent = settings.ctrlVPastes === undefined ? 'System' : `System: ${pastesByDefault ? 'On' : 'Off'}`;
+      ctrlVSystem.disabled = settings.ctrlVPastes === undefined;
     }
     const width = this.labels.scrollbarWidth;
     if (width && settings.scrollbarWidth === undefined && !(this.controls.scrollbarWidth && isDragging(this.controls.scrollbarWidth))) {

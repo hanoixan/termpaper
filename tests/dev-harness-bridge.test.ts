@@ -197,7 +197,7 @@ describe('the dev harness bridge: input to pages (RFC 7.4)', () => {
     document.body.appendChild(container);
     const p = {
       paneId: 'p', sessionId: 's', container,
-      terminal: { buffer: { active: { viewportY: 3, baseY: 7 } }, options: { fontSize: 16 } },
+      terminal: { buffer: { active: { viewportY: 3, baseY: 7 } }, options: { fontSize: 16 }, modes: { bracketedPasteMode: true }, hasSelection: () => false },
       fontOffset: 2,
       canvas: { router: null, handler: { host: { liveRecords: () => [] } } },
       keyModes: { win32: true, kitty: 0, modifyOtherKeys: 0 },
@@ -236,7 +236,7 @@ describe('the dev harness bridge: input to pages (RFC 7.4)', () => {
     await expect(answer(tabs, 'main', 'pane.pointer', { page: 'canvas', action: 'click' })).rejects.toThrow('no canvas page 0');
     expect(await answer(tabs, 'main', 'pane.input', {})).toEqual({
       viewportY: 3, baseY: 7, scrolledBack: true, keyboard: 'elsewhere', contents: [{ keyPage: true, shield: true, live: true }], canvasKeyPage: false,
-      keyModes: { win32: true, kitty: 0, modifyOtherKeys: 0 }, fontSize: 16, fontOffset: 2,
+      keyModes: { win32: true, kitty: 0, modifyOtherKeys: 0 }, fontSize: 16, fontOffset: 2, bracketedPaste: true, selection: false, pasteWarning: false,
     });
     container.remove();
   });

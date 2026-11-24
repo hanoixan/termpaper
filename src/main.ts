@@ -26,7 +26,8 @@ import { WindowSetManager } from './window-set-manager';
 import { createWindowSet, deleteWindowSet, listWindowSets, openWindows, setAutoUpdate, setFileNames } from './window-sets';
 import { dropOldCarries } from './old-carries';
 import { configureWindows, destroyWindow } from './window-options';
-import { suppressBrowserMenus } from './context-menu';
+import { editMenuSelectAll, suppressBrowserMenus } from './context-menu';
+import { wirePageClipboard } from './page-clipboard';
 import { log, warnWith } from './log';
 import { startFrameTrace } from './frame-trace';
 import { miniSplitOff, setMiniSplitOff } from './mini-split';
@@ -68,6 +69,8 @@ async function main() {
 
   // No browser menu (Reload, Inspect) or autoscroll in the app's own document.
   suppressBrowserMenus(document);
+  // A program's page with the keyboard asks for its copy and paste keys (page-clipboard.ts).
+  wirePageClipboard(window, new AbortController().signal);
 
   // First: after a reload, the sessions of the page before this one end (they have no pane now).
   await invoke('window_ready').catch((e) => log.warn('startup', 'window_ready failed:', e));
@@ -150,6 +153,11 @@ async function main() {
   // The symbol font before the first pane draws (terminal.ts).
   await loadSymbolFont();
   const tabManager = new TabManager(root, tabBar);
+  // macOS: the Edit menu's Select All (src-tauri/src/edit_menu.rs) selects all of the text field with the
+  // keyboard, or of the pane that has it.
+  getCurrentWebviewWindow().listen('edit-select-all', () => {
+    editMenuSelectAll(document, tabManager.activeTab ? tabManager.treeOf(tabManager.activeTab)?.focusedLeaf ?? null : null);
+  }).catch(warnWith('window', 'Could not hear the Edit menu:'));
   // A development build's side of the dev harness (dev-harness/bridge.ts), before anything waits on the user
   // (the launch window): a release build defines __DEV_HARNESS__ false, so its bundle has none of it.
   if (__DEV_HARNESS__ && !launch.selfTest) {

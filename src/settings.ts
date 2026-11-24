@@ -98,6 +98,21 @@ export interface Settings {
   detailedLog: boolean;
   /** The first window asks GitHub's releases for a later Termpaper a while after the start (updates.ts). */
   checkForUpdates: boolean;
+  /**
+   * Windows and Linux: Ctrl+V pastes in a pane (keys/clipboard-keys.ts); off, it is the program's (^V). Absent
+   * (the default), the platform's: it pastes on Windows, and is the program's on Linux. The Mac's Ctrl+V is
+   * always the program's (Cmd+V pastes).
+   */
+  ctrlVPastes?: boolean;
+  /** A question before a paste of more than one line into a program that has not asked for bracketed paste (paste-warning.ts). */
+  warnMultiLinePaste: boolean;
+  /**
+   * Shift+right click on a pane's text is the program's, as a right click with Shift (pane-right-click.ts), not
+   * the pane menu's; on the pane's bar it still opens the menu.
+   */
+  shiftRightClickToProgram: boolean;
+  /** A program may set the clipboard with OSC 52 (osc52.ts), as NEXT.md asks: on by default; off, such a set is refused. Reading it never is allowed. */
+  programsSetClipboard: boolean;
 }
 
 /** What Settings' Background type is: an image or a webpage. */
@@ -140,6 +155,9 @@ const DEFAULTS: Readonly<Settings> = {
   windowMica: false,
   detailedLog: false,
   checkForUpdates: true,
+  warnMultiLinePaste: true,
+  shiftRightClickToProgram: false,
+  programsSetClipboard: true,
   frozenContentCapture: 'page',
 };
 
@@ -180,8 +198,9 @@ export function parseSettings(raw: string): Settings {
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
   if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
-  const { hideScrollbar, scrollbarWidth, windowChromeColor } = parsed as Record<string, unknown>;
+  const { hideScrollbar, scrollbarWidth, windowChromeColor, ctrlVPastes } = parsed as Record<string, unknown>;
   if (typeof hideScrollbar === 'boolean') merged.hideScrollbar = hideScrollbar;
+  if (typeof ctrlVPastes === 'boolean') merged.ctrlVPastes = ctrlVPastes;
   if (typeof scrollbarWidth === 'number' && Number.isFinite(scrollbarWidth)) merged.scrollbarWidth = scrollbarWidth;
   if (typeof windowChromeColor === 'string' && parseHex(windowChromeColor)) merged.windowChromeColor = windowChromeColor.toLowerCase();
   return merged;

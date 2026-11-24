@@ -11,7 +11,10 @@ import { ICoreService, IOptionsService } from 'common/services/Services';
  * @param text The pasted text that needs processing before inserting into the terminal
  */
 export function prepareTextForTerminal(text: string): string {
-  return text.replace(/\r?\n/g, '\r');
+  // Termpaper: no control character but tab, CR and LF is pasted (C0, DEL and C1, ESC among them), so a
+  // paste cannot end bracketed paste early (an ESC [201~ inside it) or send its own escape sequences, as
+  // kitty, iTerm2 and Windows Terminal keep it from doing.
+  return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '').replace(/\r?\n/g, '\r');
 }
 
 /**

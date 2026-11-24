@@ -1,18 +1,23 @@
 /**
  * The system clipboard's text, read and written through Termpaper itself (src-tauri/src/clipboard.rs),
  * never through the engine's clipboard API: its read asks for a permission in the engine's own prompt
- * (reference/designs/no-browser-surface.md). One rule for copying from a pane: Ctrl+C, the selection
- * cursor and the pane menu's Copy; and for pasting into one: the pane menu's Paste.
+ * (reference/designs/no-browser-surface.md). One rule for copying from a pane: the copy keys
+ * (keys/clipboard-keys.ts), the selection cursor, the pane menu's Copy and a program's OSC 52 (osc52.ts); and
+ * for pasting into one: the paste keys and the pane menu's Paste, each asking first before a multi-line paste
+ * (paste-warning.ts).
  */
 import type { Terminal } from '@xterm/xterm';
 import { invoke } from './invoke';
 import { warnWith } from './log';
+import { pasteChecked } from './paste-warning';
 
 /** A clipboard's text: the system's, or a check's own (`useClipboardForChecks`). */
 interface ClipboardText {
   /** Its text; null when it holds none. */
   read(): Promise<string | null>;
   write(text: string): Promise<void>;
+  /** Linux's primary selection set (OSC 52's `p`); absent, nothing (a check's clipboard without one). */
+  writePrimary?(text: string): Promise<void>;
 }
 
 /** A Mac (as keys/pane-keys.ts's ON_MAC; not imported, to keep this module free of xterm's). */
@@ -21,6 +26,7 @@ const ON_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform
 const system: ClipboardText = {
   read: () => invoke<string | null>('clipboard_read_text'),
   write: (text) => invoke<void>('clipboard_write_text', { text }),
+  writePrimary: (text) => invoke<void>('primary_selection_write', { text }),
 };
 
 let current: ClipboardText = system;
@@ -78,16 +84,22 @@ export function copyText(text: string, what = 'copy'): void {
   current.write(text).catch(warnWith('clipboard', `Could not ${what}:`));
 }
 
+/** Makes `text` Linux's primary selection (nothing elsewhere: the command does nothing there). A failure is logged. */
+export function copyPrimary(text: string, what = 'copy'): void {
+  current.writePrimary?.(text).catch(warnWith('clipboard', `Could not ${what} to the primary selection:`));
+}
+
 /**
  * The clipboard's text pasted into a pane, as typed (xterm's paste: bracketed when the program asks, then
- * the pane's input with its flow control, progress and key order). An empty clipboard pastes nothing. A
- * failure to read it (another program holds the clipboard, its text is too big) is logged, and `notice`
- * tells the pane, which shows it in its strip.
+ * the pane's input with its flow control, progress and key order), asking first when it is more than one line
+ * and the program has not asked for bracketed paste (paste-warning.ts: on the Mac, at the native paste's paste
+ * event). An empty clipboard pastes nothing. A failure to read it (another program holds the clipboard, its
+ * text is too big) is logged, and `notice` tells the pane, which shows it in its strip.
  */
-export function pasteClipboard(terminal: Pick<Terminal, 'paste'> & { textarea?: HTMLElement }, notice: (text: string) => void = () => {}): Promise<void> {
+export function pasteClipboard(terminal: Pick<Terminal, 'paste'> & { textarea?: HTMLElement; modes: Pick<Terminal['modes'], 'bracketedPasteMode'> }, notice: (text: string) => void = () => {}): Promise<void> {
   if (pasteNatively(terminal.textarea, notice)) return Promise.resolve();
-  return readClipboard().then((text) => {
-    if (text) terminal.paste(text);
+  return readClipboard().then(async (text) => {
+    if (text) await pasteChecked(terminal, text);
   }, (e: unknown) => {
     warnWith('clipboard', 'Could not paste:')(e);
     notice(`Not pasted: ${e instanceof Error ? e.message : String(e)}`);

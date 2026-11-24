@@ -1,0 +1,2466 @@
+{
+  "name": "copy-paste",
+  "title": "Copy and paste: the keys on each platform, a key page first, bracketed paste, the multi-line question, OSC 52",
+  "description": "The copy and paste keys (src/keys/clipboard-keys.ts): Ctrl+Shift+C and V, Ctrl+Insert and Shift+Insert, Ctrl+C with a selection, Ctrl+V on Windows (a setting), Cmd+C, Cmd+V and Cmd+A on the Mac, where Ctrl+C and Ctrl+V are always the program's. They are offered to the pane's key page first (RFC 7.4) and act only when it leaves them; taken ahead of the keyboard modes, the program reads none of them under win32-input-mode (Windows) or kitty flags 11 (elsewhere). Bracketed paste wraps a paste; without it a multi-line paste asks first (src/paste-warning.ts, a setting). A program sets the clipboard with OSC 52 and cannot read it (src/osc52.ts). Settings' Shift+right-click goes to the program, and Shift+drag past mouse reporting. A text field takes the same keys. The automatic steps act through the page's own events, with no window focused (run with -AutoOnly), and use a clipboard of the check's own (app.checkClipboard) but for the system step, which the harness allows only under --auto-only (systemClipboard) and which puts the clipboard's text back. The manual steps use the real keyboard and mouse.",
+  "systemClipboard": true,
+  "steps": [
+    {
+      "id": "start",
+      "title": "A shell, content allowed, the clipboard the check's own",
+      "text": "Content is allowed without asking (the probe shows a page); the settings this check changes start at their defaults; the default shell starts; the clipboard is the check's own (app.checkClipboard), which the system's is not, so the keys and OSC 52 are checked where the system's clipboard cannot be read unfocused (Wayland, a Mac that asks).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "alwaysAllowContent",
+            "value": true
+          },
+          "expect": "true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "warnMultiLinePaste",
+            "value": true
+          },
+          "expect": "true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "shiftRightClickToProgram",
+            "value": false
+          },
+          "expect": "false"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "py"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "require": true
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "python3"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ],
+          "require": true
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "unused-{{run}}"
+          }
+        }
+      ],
+      "verify": "A prompt in the window's one pane."
+    },
+    {
+      "id": "claimed",
+      "title": "A key page that claims the copy and paste keys keeps them",
+      "text": "harness/checks/assets/clipboard_probe.py shows a first-focus page with a key handler and prints what the program reads; on Windows ConPTY has asked for win32-input-mode, elsewhere the probe asks for kitty flags 11 (every key and its release as an escape code). With k the page claims every key with Ctrl or Cmd, and Insert. With the pane's text selected, each copy and paste key of the platform is offered to the page first, which keeps it: the page hears each (Windows and Linux: Ctrl+Shift+C and V, Ctrl+Insert, Shift+Insert, Ctrl+C with a selection, and on Windows Ctrl+V; the Mac: Cmd+C, Cmd+V, Cmd+A), nothing is copied (the clipboard's copies are none), the selection stays, and the program reads none of them: after u (claiming off), the first thing it reads is z.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\clipboard_probe.py\" --tag C1"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/clipboard_probe.py\" --tag C1 --flags 11"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/clipboard_probe.py\" --tag C1 --flags 11"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 clipboard-probe ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,\"win32\":true\\}",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":11,\"modifyOtherKeys\":0,\"win32\":false\\}",
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"contents\":\\[\\{\"keyPage\":true,\"live\":true,\"shield\":true\\}\\]"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "k",
+            "code": "KeyK",
+            "keyCode": 75
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard claim true",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "all": true
+          },
+          "expect": "\"selected\":[1-9]"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "C",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard kept ctrl\\+shift\\+C$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "V",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard kept ctrl\\+shift\\+V$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Insert",
+            "code": "Insert",
+            "keyCode": 45,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard kept ctrl\\+Insert$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Insert",
+            "code": "Insert",
+            "keyCode": 45,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard kept shift\\+Insert$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard kept ctrl\\+c$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard kept ctrl\\+v$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard kept meta\\+c$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard kept meta\\+v$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "a",
+            "code": "KeyA",
+            "keyCode": 65,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard kept meta\\+a$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[\\]"
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"selection\":true"
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "clear": true
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "u",
+            "code": "KeyU",
+            "keyCode": 85
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 heard claim false",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "z",
+            "code": "KeyZ",
+            "keyCode": 90
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 read z$",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.text",
+          "expect": "(?m)^C1 clipboard-probe ready[^\\n]*\\n(?:C1 (?:heard|claim) [^\\n]*\\n)*C1 read z$"
+        }
+      ],
+      "verify": "The probe's page above its lines; heard kept lines for each key.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "paste",
+      "title": "The paste keys paste, and the program reads the text, not the key",
+      "text": "Claiming off. The check's clipboard holds known text; each paste key pastes it, and the program reads the text alone (no key of it): Ctrl+Shift+V and Shift+Insert on Windows and Linux, Cmd+V on the Mac, Ctrl+V on Windows by default. On Linux and the Mac Ctrl+V is the program's (kitty's CSI 118;5u, its press and release). The setting turned the other way: on Windows Ctrl+V is the program's (^V, from its win32-input-mode records), on Linux it pastes.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "cp1-{{run}}"
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "V",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 read cp1-{{run}}$",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "cp2-{{run}}"
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Insert",
+            "code": "Insert",
+            "keyCode": 45,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 read cp2-{{run}}$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "cp3-{{run}}"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 read cp3-{{run}}$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 read \\\\e\\[118;5u\\\\e\\[118;5:3u$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "ctrlVPastes",
+            "value": false
+          },
+          "expect": "false",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 read \\\\x16$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "ctrlVPastes",
+            "value": true
+          },
+          "expect": "true",
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "cp4-{{run}}"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 read cp4-{{run}}$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "ctrlVPastes",
+            "value": null
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[\\]"
+        }
+      ]
+    },
+    {
+      "id": "copy",
+      "title": "The copy keys copy the selection, through Termpaper",
+      "text": "With the pane's text selected, Ctrl+Shift+C (Cmd+C on the Mac) copies it to the clipboard and clears it; on Windows and Linux Ctrl+Insert, and Ctrl+C with a selection, copy too, and the program, still running, reads the next key (y). On the Mac Cmd+A selects all, and the Edit menu's Select All, as the app hears it from the menu (src-tauri/src/edit_menu.rs), selects all of the pane that has the keyboard.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.select",
+          "params": {
+            "all": true
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "C",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[\".*C1 clipboard-probe ready"
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"selection\":false"
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "all": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Insert",
+            "code": "Insert",
+            "keyCode": 45,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "all": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[\".*C1 clipboard-probe ready.*\",\".*C1 clipboard-probe ready.*\",\".*C1 clipboard-probe ready",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "y",
+            "code": "KeyY",
+            "keyCode": 89
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 read y$",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "a",
+            "code": "KeyA",
+            "keyCode": 65,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"selection\":true",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "clear": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "app.editSelectAll",
+          "expect": "\"selection\":true",
+          "platforms": [
+            "macos"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ctrl-c",
+      "title": "Ctrl+C with nothing selected is the program's; on the Mac, selection or not",
+      "text": "On Windows and Linux Ctrl+C with nothing selected reaches the program (its win32-input-mode record, or kitty's CSI 99;5u), which ends. On the Mac Ctrl+C reaches it with the pane's text selected too: there is no copy-if-selected rule there.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.select",
+          "params": {
+            "all": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 read \\\\e\\[99;5u",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 clipboard-probe done",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "clear": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C1 clipboard-probe done",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bracketed",
+      "title": "Bracketed paste wraps a paste, and a multi-line one asks nothing",
+      "text": "The probe asks for bracketed paste (DECSET 2004). Two lines pasted reach it wrapped in ESC [200~ and ESC [201~, their line break as CR (which the tty, in the client's raw mode, may hand on as LF), and no question shows.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\clipboard_probe.py\" --tag C2 --bracketed"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/clipboard_probe.py\" --tag C2 --flags 11 --bracketed"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/clipboard_probe.py\" --tag C2 --flags 11 --bracketed"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C2 clipboard-probe ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,\"win32\":true\\}",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":11,\"modifyOtherKeys\":0,\"win32\":false\\}",
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"bracketedPaste\":true"
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "b-one-{{run}}\nb-two"
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "V",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"pasteWarning\":false"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C2 read \\\\e\\[200~b-one-{{run}}\\\\x0[ad]b-two\\\\e\\[201~$",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "clear": true
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C2 clipboard-probe done",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ]
+    },
+    {
+      "id": "warning",
+      "title": "A multi-line paste without bracketed paste asks first",
+      "text": "The probe without bracketed paste. Two lines pasted: Termpaper's question shows (Paste Multiple Lines, 2 lines), and nothing is pasted while it does. Cancel: nothing reaches the program (the next thing it reads is z). Paste: both lines reach it, as typed. With Settings' Warn before a multi-line paste off, the lines go without a question.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\clipboard_probe.py\" --tag C3"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/clipboard_probe.py\" --tag C3 --flags 11"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/clipboard_probe.py\" --tag C3 --flags 11"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C3 clipboard-probe ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,\"win32\":true\\}",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":11,\"modifyOtherKeys\":0,\"win32\":false\\}",
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"bracketedPaste\":false"
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "w-one-{{run}}\nw-two"
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "V",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".paste-warning",
+            "text": "The text has 2 lines"
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"pasteWarning\":true"
+        },
+        {
+          "method": "harness.shot",
+          "params": {}
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".paste-warning-cancel"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".paste-warning",
+            "gone": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "z",
+            "code": "KeyZ",
+            "keyCode": 90
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C3 read z$",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.text",
+          "expect": "(?m)^C3 clipboard-probe ready[^\\n]*\\nC3 read z$"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "V",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".paste-warning"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".paste-warning-paste"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C3 read w-one-{{run}}\\\\x0[ad]w-two$",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "warnMultiLinePaste",
+            "value": false
+          },
+          "expect": "false"
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "x-one-{{run}}\nx-two"
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "V",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"pasteWarning\":false"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C3 read x-one-{{run}}\\\\x0[ad]x-two$",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "warnMultiLinePaste",
+            "value": true
+          },
+          "expect": "true"
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "clear": true
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C3 clipboard-probe done",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "The question over the window, in the window set manager's look: its title, the line count, the two lines, Paste and Cancel.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "osc52",
+      "title": "OSC 52 sets the clipboard; a read is refused",
+      "text": "With Settings' Programs may set the clipboard turned off (it is on by default), an OSC 52 sets nothing. On: harness/checks/assets/osc52_probe.py sets the clipboard with OSC 52 (base64), then asks to read it back: the clipboard has its text, and the program gets no reply. A set past the 1 MiB limit (1.1 MiB) sets nothing. A set of the primary selection (p) goes there on Linux, and to the clipboard where there is none. The log says what was refused.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "before-{{run}}"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "programsSetClipboard",
+            "value": false
+          },
+          "expect": "false"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\osc52_probe.py\" --tag O0 --text refused-{{run}}"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/osc52_probe.py\" --tag O0 --text refused-{{run}}"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/osc52_probe.py\" --tag O0 --text refused-{{run}}"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O0 osc52-probe done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "^\\{\"copies\":\\[\\],"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "programsSetClipboard",
+            "value": true
+          },
+          "expect": "true"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\osc52_probe.py\" --tag O1 --text osc52-{{run}}"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/osc52_probe.py\" --tag O1 --text osc52-{{run}}"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/osc52_probe.py\" --tag O1 --text osc52-{{run}}"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O1 osc52-probe done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.text",
+          "expect": "(?m)^O1 reply none$"
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "^\\{\"copies\":\\[\"osc52-{{run}}\"\\],\"holds\":\"osc52-{{run}}\",\"primary\":\\[\\]\\}$"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\osc52_probe.py\" --tag O2 --text 0123456789abcdef --repeat 70000"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/osc52_probe.py\" --tag O2 --text 0123456789abcdef --repeat 70000"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/osc52_probe.py\" --tag O2 --text 0123456789abcdef --repeat 70000"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O2 osc52-probe done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "^\\{\"copies\":\\[\"osc52-{{run}}\"\\],"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\osc52_probe.py\" --tag O3 --target p --text primary-{{run}}"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/osc52_probe.py\" --tag O3 --target p --text primary-{{run}}"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/osc52_probe.py\" --tag O3 --target p --text primary-{{run}}"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O3 osc52-probe done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "^\\{\"copies\":\\[\"osc52-{{run}}\"\\],\"holds\":\"osc52-{{run}}\",\"primary\":\\[\"primary-{{run}}\"\\]",
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "^\\{\"copies\":\\[\"osc52-{{run}}\",\"primary-{{run}}\"\\],\"holds\":\"primary-{{run}}\",\"primary\":\\[\\]",
+          "platforms": [
+            "windows",
+            "macos"
+          ]
+        },
+        {
+          "method": "log.read",
+          "expect": "OSC 52"
+        }
+      ]
+    },
+    {
+      "id": "system",
+      "title": "The system clipboard: OSC 52 and the keys reach it through Termpaper",
+      "text": "With the system's clipboard (the harness, a program apart from Termpaper, sets and reads it): an OSC 52 set reaches it; the paste key pastes another program's copy into the shell, which runs it; the copy key copies the pane's text for another program. No permission is asked. Not on Wayland, nor where the Mac would ask (as paste.json). The clipboard's text from before is put back.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
+          "method": "app.clipboardAccess",
+          "expect": "\"access\":\"(alwaysAllow|none|x11)\"",
+          "require": true
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "off": true
+          }
+        },
+        {
+          "method": "harness.clipboardSet",
+          "params": {
+            "text": "sentinel-{{run}}"
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\osc52_probe.py\" --tag O4 --text osc52sys-{{run}}"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/osc52_probe.py\" --tag O4 --text osc52sys-{{run}}"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/osc52_probe.py\" --tag O4 --text osc52sys-{{run}}"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O4 osc52-probe done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.clipboardGet",
+          "expect": "^osc52sys-{{run}}$"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "harness.clipboardSet",
+          "params": {
+            "text": "echo keypaste-{{run}}"
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "V",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "echo keypaste-{{run}}",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\r"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^keypaste-{{run}}\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "all": true
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "C",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "harness.clipboardGet",
+          "expect": "keypaste-{{run}}"
+        },
+        {
+          "method": "harness.clipboardRestore"
+        },
+        {
+          "method": "app.permissions",
+          "expect": "^\\{\"refused\":\\[\\]\\}$"
+        }
+      ]
+    },
+    {
+      "id": "clipboard-back",
+      "title": "The clipboard's text from before the run is put back",
+      "text": "However the system clipboard step went (the harness's finish does it again if a step left it out).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
+          "method": "harness.clipboardRestore"
+        }
+      ]
+    },
+    {
+      "id": "mouse",
+      "title": "Shift+right-click to the program (the setting), and Shift+drag past mouse reporting",
+      "text": "harness/checks/assets/mouse_reader.py reads the mouse. With Settings' Shift+right-click goes to the program on, a Shift+right click on the pane's text reaches it (a press and a release, with Shift) and opens no menu; on the pane's bar it still opens the pane menu. Off again, a Shift+right click opens the menu and the program gets nothing. A Shift+drag over its text selects it, and the program gets no report of it (Option+drag too on the Mac); a plain drag is the program's (its press and release reported), and selects nothing.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "unused-{{run}}"
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\mouse_reader.py\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/mouse_reader.py\""
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/mouse_reader.py\""
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse-reader ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "shiftRightClickToProgram",
+            "value": true
+          },
+          "expect": "true"
+        },
+        {
+          "method": "pane.rightClick",
+          "params": {
+            "shift": true
+          },
+          "expect": "\"items\":\\[\\],\"menu\":false,\"prevented\":true,\"reports\":\\[\"press\",\"release\"\\]"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse release 2 at \\d+,\\d+ shift",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.rightClick",
+          "params": {
+            "shift": true,
+            "on": "bar"
+          },
+          "expect": "\"atPointer\":true,\"items\":\\[\"Copy\",\"Paste\"[^\\]]*\\],\"menu\":true,\"prevented\":true,\"reports\":\\[\\]"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu[style*=\"display: block\"]",
+            "gone": true
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "shiftRightClickToProgram",
+            "value": false
+          },
+          "expect": "false"
+        },
+        {
+          "method": "pane.rightClick",
+          "params": {
+            "shift": true
+          },
+          "expect": "\"items\":\\[\"Copy\",\"Paste\"[^\\]]*\\],\"menu\":true,\"prevented\":true,\"reports\":\\[\\]"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu[style*=\"display: block\"]",
+            "gone": true
+          }
+        },
+        {
+          "method": "pane.drag",
+          "params": {
+            "text": "mouse-reader ready",
+            "cells": 6,
+            "shift": true
+          },
+          "expect": "^\\{\"reports\":0,\"selected\":\"[^\"]*\\S"
+        },
+        {
+          "method": "pane.drag",
+          "params": {
+            "text": "mouse-reader ready",
+            "cells": 6,
+            "alt": true
+          },
+          "expect": "^\\{\"reports\":0,\"selected\":\"[^\"]*\\S",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.drag",
+          "params": {
+            "text": "mouse-reader ready",
+            "cells": 6
+          },
+          "expect": "^\\{\"reports\":[1-9][0-9]*,\"selected\":\"\"\\}$"
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "clear": true
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "q"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse-reader done: right presses 1, right releases 1",
+            "timeoutMs": 10000
+          }
+        }
+      ]
+    },
+    {
+      "id": "fields",
+      "title": "Windows and Linux: a text field takes the pane's copy and paste keys",
+      "text": "In Pane Settings' Initial command field, with its text selected: Ctrl+Shift+C and Ctrl+Insert copy it, Ctrl+Shift+V and Shift+Insert paste over it, through Termpaper's clipboard (the engine would open devtools at Ctrl+Shift+C, or do nothing). The field is emptied again. On the Mac a field's Cmd keys are the Edit menu's, the by-hand step's.",
+      "kind": "auto",
+      "platforms": [
+        "windows",
+        "linux",
+        "wsl"
+      ],
+      "run": [
+        {
+          "method": "pane.gear",
+          "expect": "\"centred\":true"
+        },
+        {
+          "method": "ui.type",
+          "params": {
+            "selector": ".pane-config input[placeholder=\"None\"]",
+            "text": "field-{{run}}"
+          }
+        },
+        {
+          "method": "ui.select",
+          "params": {
+            "selector": ".pane-config input[placeholder=\"None\"]"
+          },
+          "expect": "\"selected\":[1-9]"
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "unused-{{run}}"
+          }
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config input[placeholder=\"None\"]",
+            "key": "C",
+            "ctrl": true,
+            "shift": true
+          },
+          "expect": "\"prevented\":true"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config input[placeholder=\"None\"]",
+            "key": "Insert",
+            "ctrl": true
+          },
+          "expect": "\"prevented\":true"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[\"field-{{run}}\",\"field-{{run}}\"\\]"
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "pasted-{{run}}"
+          }
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config input[placeholder=\"None\"]",
+            "key": "V",
+            "ctrl": true,
+            "shift": true
+          },
+          "expect": "\"prevented\":true"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".pane-config input[placeholder=\"None\"]"
+          },
+          "expect": "\"value\":\"pasted-{{run}}\""
+        },
+        {
+          "method": "ui.select",
+          "params": {
+            "selector": ".pane-config input[placeholder=\"None\"]"
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "again-{{run}}"
+          }
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config input[placeholder=\"None\"]",
+            "key": "Insert",
+            "shift": true
+          },
+          "expect": "\"prevented\":true"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".pane-config input[placeholder=\"None\"]"
+          },
+          "expect": "\"value\":\"again-{{run}}\""
+        },
+        {
+          "method": "ui.type",
+          "params": {
+            "selector": ".pane-config input[placeholder=\"None\"]",
+            "text": ""
+          }
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config",
+            "gone": true
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "off": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "page",
+      "title": "A program's page with the keyboard shares the terminal's copy and paste keys",
+      "text": "harness/checks/assets/page_field_probe.py shows a modal page with a text field; a click gives it the keyboard. Windows and Linux: in its field Ctrl+Shift+C copies the selected text (field-text), and Ctrl+Shift+V pastes it over other text selected there (x), through Termpaper (the page asks; Termpaper copies or pastes for the frame that has the keyboard, for the user's own key press: the check stands in for that press, pagesPressKeys). The Mac: the Edit menu's Select All, as the app hears it, selects all of the page's field (selected 9), not the terminal.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "unused-{{run}}",
+            "pagesPressKeys": true
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\page_field_probe.py\" --tag P1"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/page_field_probe.py\" --tag P1"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/page_field_probe.py\" --tag P1"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^P1 page-field-probe ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.pointer",
+          "params": {
+            "page": "content",
+            "index": 0,
+            "action": "click"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyboard\":\"content [0-9]+\""
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "f",
+            "code": "KeyF",
+            "keyCode": 70
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^P1 heard field field-text$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "read": true
+          },
+          "expect": "\"copies\":\\[\"field-text\"\\]",
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "s",
+            "code": "KeyS",
+            "keyCode": 83
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^P1 heard field ready",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "app.editSelectAll",
+          "expect": "\"selection\":false",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^P1 heard selected 9$",
+            "timeoutMs": 10000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"selection\":false",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "c",
+            "code": "KeyC",
+            "keyCode": 67,
+            "ctrl": true
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^P1 page-field-probe done",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "off": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "check-clipboard-off",
+      "title": "The system's clipboard again",
+      "text": "The check's own clipboard is put away.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "off": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "real-keys",
+      "title": "Windows and Linux: the real copy and paste keys",
+      "text": "Click the pane. Type echo one two, Enter. Drag over 'one two' with the mouse to select it, press Ctrl+Shift+C, then Ctrl+Shift+V: the text is typed at the prompt. Select it again, press Ctrl+C: it is copied (nothing is interrupted), and the selection goes; Ctrl+C again with nothing selected interrupts (^C). Shift+Insert pastes, and Ctrl+Insert copies a selection. Ctrl+V pastes on Windows and types ^V on Linux (PowerShell's line editor may paste on its own at ^V; cmd or bash shows the difference). Paste into another program: what Termpaper copied is there. In Pane Settings' Initial command field (the pane's gear) the same keys copy and paste. Run python \"{{checks}}/assets/page_field_probe.py\" (py on Windows), click its field and type some text: select it, Ctrl+Shift+C copies it, Ctrl+Shift+V and Shift+Insert paste into the field (paste somewhere else to see what was copied); Ctrl+C ends the probe.",
+      "kind": "manual",
+      "platforms": [
+        "windows",
+        "linux",
+        "wsl"
+      ]
+    },
+    {
+      "id": "real-keys-mac",
+      "title": "macOS: Cmd keys and the Edit menu",
+      "text": "Click the pane. Type echo one two, Return. Select 'one two' with the mouse, press Cmd+C, then Cmd+V: the text is typed at the prompt. Cmd+A selects the whole pane. Ctrl+C with text selected interrupts (^C), copying nothing. From the menu bar, Edit > Copy, Edit > Paste and Edit > Select All do the same in the pane, and in Pane Settings' Initial command field (the pane's gear) Cmd+C, Cmd+V, Cmd+A and the menu work on the field. Run python3 \"{{checks}}/assets/page_field_probe.py\", click its field and type: Cmd+A and Edit > Select All select the field's text (not the terminal's), Cmd+C and Cmd+V copy and paste there. No \"Allow Paste\" alert shows.",
+      "kind": "manual",
+      "platforms": [
+        "macos"
+      ]
+    },
+    {
+      "id": "multi-line",
+      "title": "A multi-line paste with the real keys",
+      "text": "Copy two lines from another program (two lines of a text editor). In a shell that has not asked for bracketed paste (cmd, or bash with bind 'set enable-bracketed-paste off'), press the paste key (Ctrl+Shift+V, Cmd+V on the Mac): Paste Multiple Lines asks first, Cancel has the keyboard, Enter cancels, and nothing is typed. Again, and Paste: both lines are typed. On the Mac, Edit > Paste from the menu bar asks the same. In zsh or bash with bracketed paste on, no question shows and the lines wait at the prompt.",
+      "kind": "manual"
+    },
+    {
+      "id": "mouse-selection",
+      "title": "Shift+drag over a program that reads the mouse, and Shift+right-click",
+      "text": "Run a program that reads the mouse (htop, vim with :set mouse=a, or python \"{{checks}}/assets/mouse_reader.py\"). Shift+drag over its text: it is selected, and copies with the copy key (Option+drag does the same on the Mac). In Settings tick Shift+right-click goes to the program: a Shift+right click on the program's text is the program's (mouse_reader prints a press with shift), and on the pane's bar it opens the pane menu. Untick it again: Shift+right click opens the pane menu.",
+      "kind": "manual"
+    },
+    {
+      "id": "primary",
+      "title": "Linux: the primary selection",
+      "text": "Select text in the pane: middle-click in another program (a text editor) pastes it. Select text in another program, then middle-click in the pane: it is typed at the prompt. While a program reads the mouse (python3 \"{{checks}}/assets/mouse_reader.py\"), a middle click is its own, and Shift+middle-click pastes.",
+      "kind": "manual",
+      "platforms": [
+        "linux",
+        "wsl"
+      ]
+    }
+  ]
+}
