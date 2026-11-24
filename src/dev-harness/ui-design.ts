@@ -137,9 +137,10 @@ export function designMetrics() {
   return {
     tabs: tabs.length,
     tabTop: r1(firstBox.top - bar.top),
-    tabLeft: r1(firstBox.left - stripBox.left - parseFloat(stripStyle.borderLeftWidth || '0')),
+    // Where the first tab lies in the strip's content (the strip may be scrolled: tabs keep their width).
+    tabLeft: r1(firstBox.left + strip.scrollLeft - stripBox.left - parseFloat(stripStyle.borderLeftWidth || '0')),
     tabBottom: r1(bar.bottom - firstBox.bottom),
-    tabGapOk: tabs.every((t) => near(t.getBoundingClientRect().top - bar.top, 2)) && near(firstBox.left - stripBox.left, 2) && near(bar.bottom - firstBox.bottom, 0),
+    tabGapOk: tabs.every((t) => near(t.getBoundingClientRect().top - bar.top, 2)) && near(firstBox.left + strip.scrollLeft - stripBox.left, 2) && near(bar.bottom - firstBox.bottom, 0),
     outline,
     outlineOk,
     othersOutlineOk,
