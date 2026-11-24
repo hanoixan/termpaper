@@ -555,6 +555,8 @@ mod live {
                 // The links the app was asked to open, taken instead of opened (links.rs).
                 "app.links" => Ok(links(&params)),
                 "log.read" => log_read(&params),
+                // With `update`, as for an update: every window saved to come back, then closed (updates.rs).
+                "app.quit" if params["update"] == json!(true) => quit_for_update(app),
                 "app.quit" => quit(app),
                 m if PAGE_METHODS.contains(&m) => ask_page(app, m, params),
                 other => Err(RpcError::method_not_found(other)),
@@ -1101,6 +1103,18 @@ mod live {
             }
             std::thread::sleep(Duration::from_secs(5));
             app.exit(0);
+        });
+        Ok(Value::Null)
+    }
+
+    /// Quits as an update's restart does (updates.rs `save_and_quit`): the harness starts it again.
+    fn quit_for_update(app: &tauri::AppHandle) -> Result<Value, RpcError> {
+        QUIT_ASKED.store(true, Ordering::SeqCst);
+        crate::applog::info("dev harness: asked to quit for an update");
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            crate::updates::save_and_quit(&app);
         });
         Ok(Value::Null)
     }

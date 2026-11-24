@@ -305,6 +305,10 @@ Each pane comes back in its starting folder (Pane Settings) if it has one, else 
 
 No saved window is deleted before you choose something in the launch window. The last state is the last run's windows: closing a window keeps it (closing its last tab discards it); the windows open when Termpaper quit come back, or, after a crash, the ones still open. Windows the last run closed while it ran on are discarded at the next start, and so are the windows of earlier runs: a start that opens a new window or a set instead of the last state makes those windows the last state for the next one.
 
+### After an Update
+
+An update that closes Termpaper brings every window back at once, with no launch window: Settings > Updates' **Install and restart** (every platform), the Windows installers run over a running Termpaper (the per-user installer and the MSI), and **Restart** after a `.deb` or `.rpm` upgrade or a newer app dragged into Applications. Before it closes, each window saves itself as it is: its position and size, tabs, splits and split sizes, tab titles, each pane's shell, folder and settings, its history and its last command. A window in a set comes back as it was, still in its set, even with the set's **Auto-update** off (the set's file stays as it was saved), and so does a free window, a `termpaper -w` window included. Only the start right after the update does this: the next one shows the launch window as usual.
+
 ### Window Sets
 
 A window set is a group of windows saved together under a name, loaded together later. The **window sets** button (three windows, left of the gear) opens the window set manager: your sets in a list that scrolls, the one this window is in selected. **New**, **Update** and **Auto-update** are above it.

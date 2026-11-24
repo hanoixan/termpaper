@@ -677,7 +677,7 @@ async function main() {
       await tabManager.createTab(shellParam, params.get('shellName') || shellParam);
       opened = true;
     } else if (restoreId) {
-      opened = await session.restoreOwn(restoreId);
+      opened = await session.restoreOwn(restoreId, params.get('as') === 'was');
     } else if (setName && setMember) {
       opened = await session.restoreSetWindow(setName, setMember);
     } else if (presetName) {
@@ -691,10 +691,10 @@ async function main() {
       // the app suite it opens with a tab (its scenes open the launch window themselves). With no launch
       // window, the saved files that are not the last state go now (they would after its choice).
       const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
-      // After an install over Termpaper (src-tauri/src/updates.rs): its windows back at once.
-      const updated = !launchArgs.shell && !appSuite && await invoke<boolean>('update_restore').catch(() => false);
+      // After an install over Termpaper (src-tauri/src/updates.rs): its windows back at once, as they were.
+      const updated = !launchArgs.shell && !appSuite ? await invoke<string[] | null>('update_restore').catch(() => null) : null;
       if (updated) {
-        opened = await restoreAfterUpdate(session);
+        opened = await restoreAfterUpdate(session, updated);
       } else if (!launchArgs.shell && getSettings().showLaunchWindow && !appSuite) {
         opened = await showLaunchWindow();
       } else {
