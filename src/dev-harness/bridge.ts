@@ -52,7 +52,7 @@ import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 import { slidIn } from '../pane-config';
-import { designMetrics, fieldMenu, paneCursor, paneSettingsClose, settingsSearch, tabHover } from './ui-design';
+import { designMetrics, fieldMenu, paneCursor, paneSettingsClose, settingsSearch, stripView, tabHover } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
@@ -71,7 +71,7 @@ const PLATFORM_DEFAULT_SETTINGS: readonly string[] = ['hideScrollbar', 'scrollba
 const WAIT_MS = 10_000;
 
 /** What the bridge uses of the tab manager. */
-export type Tabs = Pick<TabManager, 'tabIds' | 'activeTab' | 'treeOf' | 'createTab' | 'closeTab' | 'switchTab' | 'createWindow'>;
+export type Tabs = Pick<TabManager, 'tabIds' | 'activeTab' | 'treeOf' | 'createTab' | 'closeTab' | 'switchTab' | 'createWindow' | 'enterTabFocusMode' | 'exitTabFocusMode'>;
 
 /** What the bridge reaches outside the tab manager: replaced in its tests. */
 export interface Outside {
@@ -1276,6 +1276,18 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return fieldMenu(root, params);
     case 'pane.settingsClose':
       return paneSettingsClose(params);
+    case 'tab.keySelect': {
+      // Tabs chosen from the keyboard, as tab focus mode does it (Alt+Left and Alt+Right): `steps` to the
+      // right, or to the left where negative. The strip as it shows then (ui-design.ts stripView).
+      const steps = typeof params.steps === 'number' ? params.steps : -1;
+      tabs.enterTabFocusMode();
+      for (let i = 0; i < Math.abs(steps); i++) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: steps < 0 ? 'ArrowLeft' : 'ArrowRight', altKey: true, bubbles: true, cancelable: true }));
+      }
+      tabs.exitTabFocusMode();
+      await pause(100);
+      return { active: tabs.tabIds().indexOf(tabs.activeTab ?? ''), ...stripView() };
+    }
     case 'settings.search':
       return settingsSearch(params);
     case 'pane.cursor':

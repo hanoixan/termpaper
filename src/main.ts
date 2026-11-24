@@ -251,6 +251,8 @@ async function main() {
     invoke('window_set_mica', { on }).catch(warnWith('window', 'window_set_mica failed:'));
   };
   applyMica(getSettings().windowMica);
+  /** Whether the strip's height has been told to the frame (window_set_strip_height) in this window. */
+  let stripSent = false;
   setOnSettingsChanged((settings) => {
     applyMica(settings.windowMica);
     const theme = computeTerminalTheme();
@@ -286,7 +288,11 @@ async function main() {
     // The tabs' sizes (tab-look.ts): the strip as tall as they want, the frame allowing; Windows' system
     // frame extends DWM's frame under it.
     const strip = applyTabLook(settings);
-    if (setTabStripHeight(strip)) invoke('window_set_strip_height', { height: strip }).catch(warnWith('window', 'window_set_strip_height failed:'));
+    // Told at the start too, not only at a change: the frame never keeps another window's.
+    if (setTabStripHeight(strip) || !stripSent) {
+      stripSent = true;
+      invoke('window_set_strip_height', { height: strip }).catch(warnWith('window', 'window_set_strip_height failed:'));
+    }
     tabManager.applyTabLook();
     tabManager.applyViewTabOnHover(settings.viewTabOnHover);
     tabManager.recolourActivity();

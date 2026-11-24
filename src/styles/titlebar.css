@@ -29,6 +29,21 @@
   overflow-y: hidden;
 }
 #titlebar-tabs::-webkit-scrollbar { display: none; }
+#titlebar-tabs { scrollbar-width: none; }
+/* Tabs scrolled out of view (tab-manager.ts showStripEdges): the strip fades out at that edge, Termpaper's
+   own sign that it scrolls (Shift+wheel), no scroll bar of the engine's. */
+#titlebar-tabs.tp-more-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--tp-strip-fade, 24px));
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--tp-strip-fade, 24px));
+}
+#titlebar-tabs.tp-more-right {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 var(--tp-strip-fade, 24px));
+  mask-image: linear-gradient(to left, transparent 0, #000 var(--tp-strip-fade, 24px));
+}
+#titlebar-tabs.tp-more-left.tp-more-right {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--tp-strip-fade, 24px), #000 calc(100% - var(--tp-strip-fade, 24px)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--tp-strip-fade, 24px), #000 calc(100% - var(--tp-strip-fade, 24px)), transparent 100%);
+}
 
 .titlebar-tab {
   display: flex;

@@ -152,6 +152,7 @@ export function designMetrics() {
     titleAbove: lines.every((l) => l.above),
     activeTitleHidden: !!active && !shown(active.querySelector('.tab-title')) && others.every((t) => shown(t.querySelector('.tab-title'))),
     glyphCorner: lines.every((l) => l.glyphCorner),
+    strip: stripView(),
     cuts: lines.reduce((n, l) => n + l.cuts, 0),
     fitOk: lines.every((l) => l.fitOk),
     // The lines that do not fit, as laid out: what shows, its whole text, its width against its room.
@@ -194,7 +195,12 @@ export async function tabHover(params: Record<string, unknown>, terminalsOf: (ta
   const index = typeof params.tab === 'number' ? params.tab : before.active === 0 ? 1 : 0;
   const target = tabs[index];
   if (!target) throw new Error(`no tab ${index}`);
-  strip.scrollLeft = 0;
+  // The strip at its start (the selected tab may have scrolled it): a scroll the hover takes for a browse,
+  // so the move onto the tab waits until that has settled.
+  if (strip.scrollLeft !== 0) {
+    strip.scrollLeft = 0;
+    await pause(SCROLL_SETTLE_MS + 60);
+  }
   await frame();
   const box = target.getBoundingClientRect();
   // The view's change itself, timed (its panes laid out and drawn): the scroll's settle is held to it too.
@@ -462,5 +468,29 @@ export async function paneSettingsClose(params: Record<string, unknown>) {
     ms: Math.round(ms),
     same: own.transitionDuration === settings.transitionDuration && own.transitionTimingFunction === settings.transitionTimingFunction,
     slid: maxLeft > left0 + 20,
+  };
+}
+
+/**
+ * The strip as it scrolls: whether its tabs overflow it (`scrolls`), the selected tab whole within it
+ * (`activeVisible`), and the edges marked where tabs are out of view (`moreLeft`, `moreRight`, as the scroll
+ * has them: `edgesOk`).
+ */
+export function stripView() {
+  const strip = document.getElementById('titlebar-tabs')!;
+  const s = strip.getBoundingClientRect();
+  const active = strip.querySelector<HTMLElement>('.titlebar-tab.active');
+  const a = active?.getBoundingClientRect();
+  const left = strip.scrollLeft > 0.5;
+  const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 0.5;
+  const moreLeft = strip.classList.contains('tp-more-left');
+  const moreRight = strip.classList.contains('tp-more-right');
+  const mask = getComputedStyle(strip).getPropertyValue('mask-image') || getComputedStyle(strip).getPropertyValue('-webkit-mask-image');
+  return {
+    activeVisible: !!a && a.left >= s.left - 0.5 && a.right <= s.right + 0.5,
+    edgesOk: moreLeft === left && moreRight === right && ((left || right) === /linear-gradient/.test(mask)),
+    moreLeft,
+    moreRight,
+    scrolls: strip.scrollWidth > strip.clientWidth + 1,
   };
 }

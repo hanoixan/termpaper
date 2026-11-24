@@ -86,11 +86,16 @@ describe('the tabs\' look (titlebar.css)', () => {
     expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*width: var\(--tp-tab-width, 128px\)/);
     expect(titlebar).toMatch(/\.tab-close \{[^}]*width: var\(--tp-tab-close-size, 16px\);[^}]*height: var\(--tp-tab-close-size, 16px\)/);
   });
+  it('fades the strip out at an edge where tabs are scrolled out of view, with no scroll bar', () => {
+    expect(titlebar).toMatch(/#titlebar-tabs\.tp-more-left \{[^}]*mask-image: linear-gradient\(to right, transparent 0/);
+    expect(titlebar).toMatch(/#titlebar-tabs\.tp-more-right \{[^}]*mask-image: linear-gradient\(to left, transparent 0/);
+    expect(titlebar).toMatch(/#titlebar-tabs \{ scrollbar-width: none; \}/);
+  });
   it('hides the selected tab\'s title, and every title at size 0', () => {
     expect(titlebar).toMatch(/\.titlebar-tab\.active \.tab-title, html\.tp-tab-no-title \.tab-title \{ display: none; \}/);
   });
-  it('has no fade: a line too long is cut in the middle (tab-fit.ts)', () => {
-    expect(titlebar).not.toMatch(/mask-image/);
+  it('has no fade on a line: a line too long is cut in the middle (tab-fit.ts)', () => {
+    expect(titlebar).not.toMatch(/\.tab-(title|shell)[^{]*\{[^}]*mask-image/);
     expect(titlebar).not.toMatch(/\.tab-(title|shell) \{[^}]*text-overflow: ellipsis/);
   });
   it('colours the focused pane\'s bar as the selected tab', () => {

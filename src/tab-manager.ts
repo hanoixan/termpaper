@@ -196,6 +196,9 @@ export class TabManager {
   /** The tab whose view shows in place of the selected tab's while the mouse is on it (tab-hover.ts), or null. */
   private viewedTabId: string | null = null;
   private hover: TabHover;
+  /** The strip's scroll the app set last (`revealTab`), and until when its scroll event is the app's. */
+  private ownScrollTo: number | null = null;
+  private ownScrollUntil = 0;
   /** A viewed tab's view waiting to be shown until its panes have drawn (`revealWhenDrawn`). */
   private revealing: { frame: number; cap: ReturnType<typeof setTimeout>; subs: ({ dispose(): void } | undefined)[] } | null = null;
   /** The wait before a viewed tab's panes may take WebGL contexts (`viewTab`). */
@@ -257,7 +260,11 @@ export class TabManager {
       },
       view: (tabId) => this.viewTab(tabId),
       scrolled: () => this.armViewDwell(),
+      ownScroll: () => this.ownScrollTo !== null && Math.abs(tabBar.scrollLeft - this.ownScrollTo) < 1 && performance.now() < this.ownScrollUntil,
     });
+    // The strip's edges show where tabs are scrolled out of view (titlebar.css).
+    tabBar.addEventListener('scroll', () => this.showStripEdges(), { passive: true });
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.showStripEdges()).observe(tabBar);
     // A key goes to the selected tab's pane: its view comes back for it, so what is typed is seen. Not a
     // modifier alone: Shift is held to scroll the strip.
     document.addEventListener('keydown', (e) => {
@@ -609,6 +616,40 @@ export class TabManager {
     } else {
       this.tabBar.appendChild(tabEl);
     }
+    // Moved: the selected tab where it can be seen.
+    if (this.activeTabId) this.revealTab(this.activeTabId);
+  }
+
+  /**
+   * Scroll the strip, and nothing else, so tab `tabId` shows whole: tabs keep Settings' width, so a dozen
+   * overflow the strip, and the selected tab is always in view (switched to by a click, a key or the menu,
+   * made, moved, restored or brought back from another window). Its scroll is the app's, no browse through
+   * the strip for View tab on hover (`ownScroll`).
+   */
+  revealTab(tabId: string): void {
+    const el = this.tabs.get(tabId)?.tabElement;
+    const strip = this.tabBar;
+    if (!el || !el.isConnected) return;
+    const s = strip.getBoundingClientRect();
+    const t = el.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(strip).paddingLeft) || 0;
+    let to = strip.scrollLeft;
+    if (t.left < s.left + pad) to -= s.left + pad - t.left;
+    else if (t.right > s.right) to += t.right - s.right;
+    to = Math.max(0, Math.min(to, strip.scrollWidth - strip.clientWidth));
+    if (Math.abs(to - strip.scrollLeft) >= 0.5) {
+      this.ownScrollTo = to;
+      this.ownScrollUntil = performance.now() + 200;
+      strip.scrollLeft = to;
+    }
+    this.showStripEdges();
+  }
+
+  /** Whether the strip has tabs out of view at its left and its right: `tp-more-left`, `tp-more-right`. */
+  private showStripEdges(): void {
+    const strip = this.tabBar;
+    strip.classList.toggle('tp-more-left', strip.scrollLeft > 0.5);
+    strip.classList.toggle('tp-more-right', strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 0.5);
   }
 
   showExternalDropPlaceholder(localX: number): void {
@@ -673,6 +714,7 @@ export class TabManager {
     tab.container.remove();
     tab.tabElement.remove();
     this.tabs.delete(tabId);
+    this.showStripEdges();
 
     if (this.activeTabId === tabId) {
       const last = Array.from(this.tabs.keys()).pop();
@@ -918,9 +960,9 @@ export class TabManager {
     if (!leaf) return;
 
     const raw = tabLabel({ shell: tab.shellName, cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
-    // A title or shell too long for its line is cut in the middle, to the line's width (tab-fit.ts).
+    // A title too long for its line is cut in the middle, to the line's width (tab-fit.ts); the shell's
+    // line, which a title does not change, is fitted as the tab's size or font changes.
     fitLine(tab.tabLabel, raw.trim());
-    fitLine(tab.tabShellLabel, tab.shellName);
   }
 
   /**
@@ -1063,6 +1105,8 @@ export class TabManager {
     this.activeTabId = tabId;
     // The selected tab's title is hidden, the others' shown: each fitted to its room now.
     for (const [, t] of this.tabs) this.fits.refresh(t.tabElement);
+    // In view, whole.
+    this.revealTab(tabId);
     // Shown again: new contexts, their canvas textures uploaded again. One taken while the tab was viewed
     // on hover is kept, the pane now as recently used as any shown (`touch`).
     for (const leaf of tab.viewTree.getAllLeaves()) {
@@ -1104,6 +1148,7 @@ export class TabManager {
     tab.tabElement.remove();
 
     this.tabs.delete(tabId);
+    this.showStripEdges();
 
     if (this.activeTabId === tabId) {
       const last = Array.from(this.tabs.keys()).pop();
@@ -1152,6 +1197,9 @@ export class TabManager {
       centreCaps(tab.tabShellLabel);
     }
     this.fits.refreshAll();
+    // A new width: the selected tab in view again, and the strip's edges as they are.
+    if (this.activeTabId) this.revealTab(this.activeTabId);
+    else this.showStripEdges();
   }
 
   /** Settings' View tab on hover turned off: the selected tab's view again. */

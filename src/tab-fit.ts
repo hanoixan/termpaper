@@ -16,7 +16,7 @@ const ELLIPSIS = '…';
  * @internal Exported for its tests.
  */
 export function middleEllipsis(text: string, room: number, width: (s: string) => number): string {
-  const chars = [...text];
+  const chars = graphemes(text);
   if (width(text) <= room) return text;
   const cut = (k: number) => chars.slice(0, Math.ceil(k / 2)).join('') + ELLIPSIS + chars.slice(chars.length - Math.floor(k / 2)).join('');
   let lo = 0;
@@ -28,6 +28,23 @@ export function middleEllipsis(text: string, room: number, width: (s: string) =>
   }
   return cut(lo);
 }
+
+/** Text's user-perceived characters: an emoji's ZWJ sequence, a flag or a letter with its marks is one. */
+type Segmenter = { segment(text: string): Iterable<{ segment: string }> };
+type SegmenterClass = new (locale: string | undefined, options: { granularity: 'grapheme' }) => Segmenter;
+const SegmenterCtor = typeof Intl !== 'undefined' ? (Intl as unknown as { Segmenter?: SegmenterClass }).Segmenter : undefined;
+const segmenter = SegmenterCtor ? new SegmenterCtor(undefined, { granularity: 'grapheme' }) : null;
+
+/**
+ * `text` cut into graphemes, which the ellipsis never splits; code points where the engine has no segmenter.
+ * @internal Exported for its tests.
+ */
+export function graphemes(text: string): string[] {
+  return segmenter ? [...segmenter.segment(text)].map((s) => s.segment) : [...text];
+}
+
+/** What each line was last fitted for: its text, its room and its font. The same again fits nothing. */
+const fitted = new WeakMap<HTMLElement, string>();
 
 /** The line's whole text. */
 export function fullText(el: HTMLElement): string {
@@ -45,10 +62,19 @@ function fits(el: HTMLElement): boolean {
  * (hidden: the selected tab's title), whole until it is.
  */
 export function fitLine(el: HTMLElement, text: string = fullText(el)): void {
+  const room = el.clientWidth;
+  const style = getComputedStyle(el);
+  const key = `${room}|${style.fontSize} ${style.fontFamily} ${style.fontWeight}|${text}`;
+  if (fitted.get(el) === key && el.dataset.full === text) return;
+  fitted.set(el, key);
   el.dataset.full = text;
   // Set in place (set-text.ts: WebKit keeps every Text node a textContent replaces).
   setText(el, text);
-  if (el.clientWidth <= 0 || fits(el)) return;
+  if (room <= 0) {
+    fitted.delete(el);
+    return;
+  }
+  if (fits(el)) return;
   const shown = middleEllipsis(text, 0, (s) => {
     setText(el, s);
     return fits(el) ? 0 : 1;

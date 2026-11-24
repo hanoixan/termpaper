@@ -19,6 +19,8 @@ interface TabHoverHost {
   view(tabId: string | null): void;
   /** The strip scrolled: the user is passing tabs, not looking at one. */
   scrolled(): void;
+  /** Whether the strip's scroll now is the app's own (a tab brought into view), not the user's. */
+  ownScroll?(): boolean;
 }
 
 /** The tab an event's target is in, by its `data-tab-id`. */
@@ -48,6 +50,8 @@ export class TabHover {
       this.host.view(null);
     }, { signal });
     strip.addEventListener('scroll', () => {
+      // A tab brought into view by the app (`ownScroll`) is no browse through the strip.
+      if (this.host.ownScroll?.()) return;
       this.scrolledAt = this.now();
       this.host.scrolled();
       this.clearSettle();

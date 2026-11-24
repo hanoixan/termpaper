@@ -817,6 +817,15 @@ mod windows {
         unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
     }
 
+    /// The window `hwnd` is gone: its wanted strip goes with it.
+    fn forget_strip_height(hwnd: isize) {
+        if let Ok(mut w) = WANTED.lock() {
+            if let Some(m) = w.as_mut() {
+                m.remove(&hwnd);
+            }
+        }
+    }
+
     /// The page's tabs want a strip `height` CSS px high: DWM's frame is extended under all of it.
     pub fn set_strip_height(window: &tauri::WebviewWindow, height: f64) {
         let Ok(hwnd) = window.hwnd() else {
@@ -1069,6 +1078,8 @@ mod windows {
             }
             WM_NCDESTROY => {
                 RemoveWindowSubclass(hwnd, subclass, SUBCLASS_ID);
+                // Its strip's height goes with it: a window given its handle later starts from none.
+                forget_strip_height(hwnd);
                 if data != 0 {
                     drop(Box::from_raw(data as *mut State));
                 }
