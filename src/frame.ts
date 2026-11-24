@@ -42,6 +42,31 @@ const STRIP_HEIGHT = 36;
 const TERMPAPER: FrameMetrics = { mode: 'termpaper', platform: '', stripHeight: STRIP_HEIGHT, left: 0, right: 0, top: 0 };
 
 let current: FrameMetrics = { ...TERMPAPER };
+/** The strip's height the tabs want (tab-look.ts, from Settings' tab font sizes). */
+let wanted = STRIP_HEIGHT;
+/** The page's root, as the frame was last shown on it. */
+let shownOn: HTMLElement | null = null;
+
+/**
+ * The strip's height now: the tabs' (`setTabStripHeight`), in Termpaper's frame and Linux's system one (the
+ * window manager's title bar is above the strip); never less than the system's caption buttons or title bar
+ * where they are on the strip (Windows, macOS).
+ */
+export function stripHeightNow(): number {
+  const floor = current.mode === 'system' && (current.platform === 'windows' || current.platform === 'macos') ? current.stripHeight : 0;
+  return Math.max(wanted, floor);
+}
+
+/**
+ * The tabs want a strip `px` high (Settings' tab font sizes, tab-look.ts): the strip and the title bar take it,
+ * as the frame allows (`stripHeightNow`). True if that changed.
+ */
+export function setTabStripHeight(px: number, root: HTMLElement = shownOn ?? document.documentElement): boolean {
+  if (!Number.isFinite(px) || px <= 0 || px === wanted) return false;
+  wanted = px;
+  showFrame(root);
+  return true;
+}
 
 /** A length frame.rs gives, or `fallback` where it is not one. */
 function length(value: unknown, fallback: number): number {
@@ -108,7 +133,8 @@ function showFrame(root: HTMLElement): void {
   const system = systemFrame();
   root.classList.toggle('tp-frame-system', system);
   for (const p of ['windows', 'macos', 'linux']) root.classList.toggle(`tp-frame-${p}`, system && current.platform === p);
-  root.style.setProperty('--tp-strip-height', `${current.stripHeight}px`);
+  shownOn = root;
+  root.style.setProperty('--tp-strip-height', `${stripHeightNow()}px`);
   root.style.setProperty('--tp-frame-left', `${current.left}px`);
   root.style.setProperty('--tp-frame-right', `${current.right}px`);
   root.style.setProperty('--tp-frame-top', `${current.top}px`);

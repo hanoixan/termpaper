@@ -15,10 +15,11 @@
 //! event, `listen`). The app then (`quit_for_update`) writes how it was started (installer.rs `Record`,
 //! for the installer's `relaunch`) and its data folder's `MARKER`, has each window save (a window of a set
 //! whose Auto-update is on writes itself to its set; a set with it off stays as saved; every window then
-//! saves in full and closes), and exits. The next start of the same program (`program`), within
-//! `MARKER_FRESH`, finds the marker (`update_restore`) and restores the last state at once, as Restore
-//! Last State would, with no launch window; another program sharing the data folder (a dev build) leaves
-//! it be. At its start the app also removes the records an earlier run of its program left
+//! saves in full, as it is, and closes), writes into the marker the windows that saved (their session ids:
+//! `marker_text`), and exits. The next start of the same program (`program`), within `MARKER_FRESH`, finds
+//! the marker (`update_restore`) and brings back those windows at once, each as it was (a set's window
+//! too, still in its set, not as its set was saved), with its panes' history, and no launch window;
+//! another program sharing the data folder (a dev build) leaves it be. At its start the app also removes the records an earlier run of its program left
 //! (`remove_stale_records`). The updater's install there is the NSIS installer, run passive with /UPDATE:
 //! before it runs, the app saves as above but keeps its windows (`update_install`); the installer starts it
 //! again (/R) with the same arguments, and the marker brings its windows back. An install that fails takes
@@ -32,7 +33,7 @@
 //! one (spawn::instance), as it starts only once this one is gone.
 
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -63,13 +64,40 @@ const DELETED: &str = " (deleted)";
 /// A quit for an update has begun: a second ask is not heard.
 static UPDATING: AtomicBool = AtomicBool::new(false);
 
-/// The windows that have saved since the ask (`update_saved`).
-static SAVED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// The windows that have saved since the ask (`update_saved`), by label: each one's session id, none for a
+/// window with nothing to bring back (the launch window, a window with no tab).
+static SAVED: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 static SAVED_CHANGED: Condvar = Condvar::new();
 
-/// The marker's text, written at `now` (ms since 1970) by program `exe`.
-pub fn marker_text(now: u64, exe: &Path) -> String {
-    serde_json::json!({ "at": now, "exe": exe }).to_string()
+/// The marker's text, written at `now` (ms since 1970) by program `exe`, with the session ids of the
+/// windows that saved for the update (none yet while they save).
+pub fn marker_text(now: u64, exe: &Path, windows: &[String]) -> String {
+    serde_json::json!({ "at": now, "exe": exe, "windows": windows }).to_string()
+}
+
+/// The most windows a marker brings back.
+const MARKER_WINDOWS: usize = 256;
+
+/// Whether `id` is a window's session id as the frontend makes them (a UUID: its session file's name).
+fn is_window_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// The windows a marker's `text` brings back, in order: its session ids that are ones, each once. None
+/// for a marker written before the windows had said they saved (a run stopped meanwhile): the last
+/// state comes back instead.
+pub fn marker_windows(text: &str) -> Vec<String> {
+    let Ok(mark) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = Vec::new();
+    let listed = mark["windows"].as_array().into_iter().flatten();
+    for id in listed.filter_map(|v| v.as_str()) {
+        if is_window_id(id) && !ids.iter().any(|i| i == id) && ids.len() < MARKER_WINDOWS {
+            ids.push(id.to_string());
+        }
+    }
+    ids
 }
 
 /// Whether two programs are the same one: on Windows as installer.rs compares paths (case, separators,
@@ -305,10 +333,11 @@ fn data_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     crate::config::data_dir(app).ok()
 }
 
-/// Has every window save (`close`: and close), waiting up to SAVE_WAIT for them to say so.
+/// Has every window save (`close`: and close), waiting up to SAVE_WAIT for them to say so, then writes
+/// the windows that saved into the marker, for the next start (`marker_windows`).
 fn save_all(app: &tauri::AppHandle, close: bool) {
     let labels: HashSet<String> = app.webview_windows().into_keys().collect();
-    *crate::session::lock(&SAVED) = Some(HashSet::new());
+    *crate::session::lock(&SAVED) = Some(HashMap::new());
     if let Err(e) = app.emit(EVENT, serde_json::json!({ "close": close })) {
         crate::applog::warn(&format!(
             "update: the windows could not be asked to save: {e}"
@@ -320,12 +349,19 @@ fn save_all(app: &tauri::AppHandle, close: bool) {
     loop {
         let done = saved
             .as_ref()
-            .is_some_and(|s| labels.iter().all(|l| s.contains(l)));
+            .is_some_and(|s| labels.iter().all(|l| s.contains_key(l)));
         let left = deadline.saturating_duration_since(Instant::now());
         if done || left.is_zero() {
             if !done {
                 crate::applog::warn("update: not every window said it saved in time");
             }
+            let ids = saved_ids(saved.as_ref());
+            drop(saved);
+            crate::applog::info(&format!(
+                "update: {} windows saved to come back",
+                ids.len()
+            ));
+            write_marker_with(app, &ids);
             return;
         }
         saved = SAVED_CHANGED
@@ -333,6 +369,18 @@ fn save_all(app: &tauri::AppHandle, close: bool) {
             .unwrap_or_else(crate::applog::recovered)
             .0;
     }
+}
+
+/// The session ids of the windows that saved, by their labels: the main window's first (the next start
+/// builds it in its own first window), then by label.
+pub fn saved_ids(saved: Option<&HashMap<String, Option<String>>>) -> Vec<String> {
+    let mut ids: Vec<(&String, &String)> = saved
+        .into_iter()
+        .flatten()
+        .filter_map(|(label, id)| Some((label, id.as_ref()?)))
+        .collect();
+    ids.sort_by_key(|(label, _)| (label.as_str() != "main", label.as_str()));
+    ids.into_iter().map(|(_, id)| id.clone()).collect()
 }
 
 /// Waits up to CLOSE_WAIT for every window to have closed.
@@ -343,13 +391,18 @@ fn wait_closed(app: &tauri::AppHandle) {
     }
 }
 
-/// The marker, for the next start.
+/// The marker, for the next start: written before the windows save (a run stopped meanwhile brings back
+/// its last state), and again with the windows that saved (`save_all`).
 fn write_marker(app: &tauri::AppHandle) {
+    write_marker_with(app, &[]);
+}
+
+fn write_marker_with(app: &tauri::AppHandle, windows: &[String]) {
     let Some(dir) = data_dir(app) else { return };
     let _ = std::fs::create_dir_all(&dir);
     if let Err(e) = crate::config::write_atomic(
         &dir.join(MARKER),
-        &marker_text(crate::installer::now_ms(), &program()),
+        &marker_text(crate::installer::now_ms(), &program(), windows),
     ) {
         crate::applog::warn(&format!(
             "update: the restore mark could not be written: {e}"
@@ -399,6 +452,14 @@ pub fn quit_for_update(app: &tauri::AppHandle) {
     }
     crate::applog::info("update: an installer asked Termpaper to save and quit");
     write_record(app);
+    save_and_quit(app);
+}
+
+/// Has every window save for the update and close, and exits, as an installer's ask does but leaving no
+/// record: whoever asked starts Termpaper again (the dev harness's `app.quit` with `update`).
+#[cfg_attr(not(any(windows, feature = "dev-harness")), allow(dead_code))]
+pub fn save_and_quit(app: &tauri::AppHandle) {
+    UPDATING.store(true, Ordering::SeqCst);
     write_marker(app);
     save_all(app, true);
     wait_closed(app);
@@ -617,24 +678,22 @@ fn remove_stale_records() {
     }
 }
 
-/// A window has saved for the update.
+/// A window has saved for the update: `window_id`, its session, to come back (none: nothing to).
 #[tauri::command]
-pub fn update_saved(window: tauri::WebviewWindow) {
+pub fn update_saved(window: tauri::WebviewWindow, window_id: Option<String>) {
     if let Some(saved) = crate::session::lock(&SAVED).as_mut() {
-        saved.insert(window.label().to_string());
+        let id = window_id.filter(|id| is_window_id(id));
+        saved.insert(window.label().to_string(), id);
     }
     SAVED_CHANGED.notify_all();
 }
 
-/// Whether this start follows an update, its windows to come back at once: the marker, taken (once).
+/// Whether this start follows an update, its windows to come back at once: the marker, taken (once), and
+/// the windows it brings back (`marker_windows`; none: the last state). None for an ordinary start.
 #[tauri::command]
-pub fn update_restore(app: tauri::AppHandle) -> bool {
-    let Some(path) = data_dir(&app).map(|d| d.join(MARKER)) else {
-        return false;
-    };
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return false;
-    };
+pub fn update_restore(app: tauri::AppHandle) -> Option<Vec<String>> {
+    let path = data_dir(&app).map(|d| d.join(MARKER))?;
+    let text = std::fs::read_to_string(&path).ok()?;
     let exe = program();
     if !marker_fresh(&text, crate::installer::now_ms(), &exe)
         && serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|m| {
@@ -644,15 +703,17 @@ pub fn update_restore(app: tauri::AppHandle) -> bool {
         })
     {
         // Another program's (an installed copy's, seen by a dev build): left for it.
-        return false;
+        return None;
     }
     let _ = std::fs::remove_file(&path);
     let fresh = marker_fresh(&text, crate::installer::now_ms(), &exe);
+    let windows = marker_windows(&text);
     crate::applog::info(&format!(
-        "update: restore mark found ({})",
-        if fresh { "taken" } else { "too old" }
+        "update: restore mark found ({}, {} windows)",
+        if fresh { "taken" } else { "too old" },
+        windows.len()
     ));
-    fresh
+    fresh.then_some(windows)
 }
 
 /// What Settings' Updates shows of this copy.
@@ -812,30 +873,59 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_mark_names_the_windows_that_saved() {
+        let exe = &installed_exe();
+        let ids = ["0f1e-aa".to_string(), "b2".to_string()];
+        assert_eq!(marker_windows(&marker_text(1, exe, &ids)), ids);
+        // Written before they saved (a run stopped meanwhile), or not a mark: none, the last state.
+        assert!(marker_windows(&marker_text(1, exe, &[])).is_empty());
+        assert!(marker_windows("{\"at\":1}").is_empty());
+        assert!(marker_windows("not json").is_empty());
+        // Only what could be a session file's name, each once.
+        let odd = r#"{"windows":["a1","../x","a1","",7,"b c","c-3"]}"#;
+        assert_eq!(marker_windows(odd), ["a1", "c-3"]);
+    }
+
+    #[test]
+    fn the_main_window_comes_back_first() {
+        let saved: HashMap<String, Option<String>> = [
+            ("termpaper-9", Some("w9")),
+            ("main", Some("w0")),
+            ("termpaper-2", Some("w2")),
+            ("termpaper-5", None),
+        ]
+        .into_iter()
+        .map(|(l, id)| (l.to_string(), id.map(str::to_string)))
+        .collect();
+        assert_eq!(saved_ids(Some(&saved)), ["w0", "w2", "w9"]);
+        assert!(saved_ids(None).is_empty());
+    }
+
+    #[test]
     fn a_restore_mark_is_taken_only_while_fresh() {
         let now = 10_000_000_000;
         let exe = &installed_exe();
-        assert!(marker_fresh(&marker_text(now, exe), now, exe));
+        assert!(marker_fresh(&marker_text(now, exe, &[]), now, exe));
         assert!(marker_fresh(
-            &marker_text(now - 9 * 60 * 1000, exe),
+            &marker_text(now - 9 * 60 * 1000, exe, &[]),
             now,
             exe
         ));
         assert!(!marker_fresh(
-            &marker_text(now - 11 * 60 * 1000, exe),
+            &marker_text(now - 11 * 60 * 1000, exe, &[]),
             now,
             exe
         ));
         // Written later than now (a clock moved back a lot), or not a mark.
         assert!(!marker_fresh(
-            &marker_text(now + 2 * 60 * 1000, exe),
+            &marker_text(now + 2 * 60 * 1000, exe, &[]),
             now,
             exe
         ));
         assert!(!marker_fresh("{}", now, exe));
         assert!(!marker_fresh("not json", now, exe));
         // Another program's (a dev build sharing the data folder), or one that names none.
-        assert!(!marker_fresh(&marker_text(now, exe), now, &dev_exe()));
+        assert!(!marker_fresh(&marker_text(now, exe, &[]), now, &dev_exe()));
         assert!(!marker_fresh(&format!("{{\"at\":{now}}}"), now, exe));
     }
 

@@ -1,26 +1,29 @@
 /* Dialogs: Pane settings, the launch window, the window set manager, the preset name box, and saved entries in the shell list. */
 
-/* Pane settings */
+/* Pane settings (pane-config.ts): slide in from the pane's right under its bar, as the Settings panel does
+   from the window's (settings.css, whose header, title and × they share). */
 .pane-config {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: min(340px, calc(100% - 16px));
-  max-height: calc(100% - 16px);
-  overflow-y: auto;
+  top: var(--tp-pane-config-top, 0px);
+  right: 0;
+  bottom: 0;
+  width: min(280px, 100%);
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
-  padding: 8px 14px 12px;
-  background: var(--tp-base);
-  border: 1px solid var(--tp-surface1);
-  border-radius: 6px;
-  box-shadow: 0 4px 16px var(--tp-shadow-deep);
+  background: var(--tp-mantle);
+  border-left: 1px solid var(--tp-surface0);
   z-index: 60;
   color: var(--tp-text);
   font-family: var(--tp-font-ui);
   font-size: 12px;
+  transform: translateX(100%);
+  transition: transform 0.2s ease;
 }
-.pane-config-title { color: var(--tp-overlay0); font-size: 11px; padding-bottom: 6px; }
+.pane-config.pane-config-open { transform: none; }
+/* Sliding out (pane-config.ts closePaneConfig), as the Settings panel does: nothing in it takes a press. */
+.pane-config.pane-config-closing { pointer-events: none; }
+.pane-config-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; }
 .pane-config-row { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; color: var(--tp-subtext0); }
 .pane-config-row input {
   background-color: var(--tp-surface0);
@@ -76,22 +79,29 @@
 }
 .pane-config-button:hover { background: var(--tp-surface1); }
 .pane-config-note { color: var(--tp-overlay0); font-size: 11px; padding: 6px 0 8px; }
-.pane-config-done {
-  float: right;
-  background: var(--tp-surface0);
+/* Pane settings' Background: a heading over its fields, each "Use the window's" until set. */
+.pane-config-section { color: var(--tp-overlay0); font-size: 11px; padding: 8px 0 2px; border-top: 1px solid var(--tp-surface0); }
+.pane-config-row[hidden] { display: none; }
+.pane-config-select {
+  background-color: var(--tp-surface0);
   border: 1px solid var(--tp-surface1);
   border-radius: 4px;
   color: var(--tp-text);
-  padding: 3px 14px;
-  cursor: pointer;
+  padding: 3px 6px;
+  font: inherit;
 }
-.pane-config-done:hover { background: var(--tp-surface1); }
+.pane-config-file { display: flex; align-items: center; gap: 6px; }
+.pane-config-filename { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--tp-overlay0); }
+.pane-config-filename.pane-config-own { color: var(--tp-text); }
+.pane-config-file .pane-config-button { padding: 1px 8px; }
+.pane-config-slider { display: flex; flex-direction: column; gap: 2px; }
+.pane-config-slider span { color: var(--tp-overlay0); }
 
 /* The launch window (launch-popup.ts) and the window set manager (window-set-manager.ts): a dialog over
    the window below its title bar, in the old start-up dialog's look. */
 .launch-overlay, .wsm-overlay {
   position: fixed;
-  inset: 36px 0 0 0;
+  inset: var(--tp-strip-height, 36px) 0 0 0;
   display: flex;
   align-items: center;
   justify-content: center;

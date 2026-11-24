@@ -1,9 +1,11 @@
 /* The title bar: tabs, the + and [+] buttons and their shell list, the shell picker, tooltips, window buttons, tab drags. */
 
-/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A window button's width as
-   Windows has it, which the settings button's gap matches. */
+/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A button's width: Termpaper's
+   own (.titlebar-btn, the window sets and settings buttons'). The gap between the window sets and settings
+   buttons and the window buttons is one of them, beside Termpaper's window buttons and DWM's alike (DWM's
+   are 46 px: a gap of one of those, the frame's default on Windows, left the groups as far apart as before). */
 #titlebar {
-  --tp-window-button-width: 46px;
+  --tp-window-button-width: 28px;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -13,21 +15,45 @@
   -webkit-user-select: none;
 }
 
+/* The tabs: 2 px of the bar above them and left of the first, flush with the bar's bottom,
+   where the selected tab meets its pane bar in the same colour. */
 #titlebar-tabs {
+  --tp-tab-gap: 2px;
+  --tp-tab-radius: 6px;
   display: flex;
   align-items: stretch;
   height: 100%;
+  box-sizing: border-box;
+  padding: var(--tp-tab-gap) 0 0 var(--tp-tab-gap);
   overflow-x: auto;
   overflow-y: hidden;
 }
 #titlebar-tabs::-webkit-scrollbar { display: none; }
+#titlebar-tabs { scrollbar-width: none; }
+/* Tabs scrolled out of view (tab-manager.ts showStripEdges): the strip fades out at that edge, Termpaper's
+   own sign that it scrolls (Shift+wheel), no scroll bar of the engine's. */
+#titlebar-tabs.tp-more-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--tp-strip-fade, 24px));
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--tp-strip-fade, 24px));
+}
+#titlebar-tabs.tp-more-right {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 var(--tp-strip-fade, 24px));
+  mask-image: linear-gradient(to left, transparent 0, #000 var(--tp-strip-fade, 24px));
+}
+#titlebar-tabs.tp-more-left.tp-more-right {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--tp-strip-fade, 24px), #000 calc(100% - var(--tp-strip-fade, 24px)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--tp-strip-fade, 24px), #000 calc(100% - var(--tp-strip-fade, 24px)), transparent 100%);
+}
 
 .titlebar-tab {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 12px;
-  height: 100%;
+  /* Its lines' room (tab-look.ts: the tab is as tall as its lines and this, above and below), and at its
+     sides 12 px, less in a narrow tab. */
+  padding: var(--tp-tab-pad-y, 1.5px) clamp(1px, calc(var(--tp-tab-width, 128px) * 0.09375), 12px);
+  box-sizing: border-box;
+  border-top-right-radius: var(--tp-tab-radius);
   background: var(--tp-chrome-tab);
   color: var(--tp-chrome-text-dim);
   font-family: var(--tp-font-ui);
@@ -36,34 +62,81 @@
   border: none;
   outline: none;
   white-space: nowrap;
-  min-width: 80px;
-  max-width: 180px;
+  /* Settings' Tab width (tab-look.ts), whatever its text. */
+  flex: none;
+  width: var(--tp-tab-width, 128px);
+  min-width: 0;
+  overflow: hidden;
   border-right: 1px solid var(--tp-chrome-bar);
   transition: background 0.1s, color 0.1s;
 }
 .titlebar-tab:hover { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
 .titlebar-tab.active { background: var(--tp-chrome-tab-active); color: var(--tp-chrome-text); }
+/* Each tab's outline: 1 px round its top and sides, following its corner, open along its bottom, where the
+   selected tab runs on into its pane bar. The selected tab's in its title's colour (its text's), every other
+   tab's in the selected tab's background. A border of a box of its own over the tab, inside its overflow's
+   clip (the tab's right border is the separator). */
+.titlebar-tab { position: relative; }
+.titlebar-tab::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--tp-chrome-tab-active);
+  border-bottom: none;
+  border-top-right-radius: var(--tp-tab-radius);
+  pointer-events: none;
+}
+.titlebar-tab.active::before { border-color: currentColor; }
+/* A tab whose view shows while the mouse is on it (Settings' View tab on hover, tab-hover.ts). */
+.titlebar-tab.viewed { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
 .titlebar-tab.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }
 
-.titlebar-tab .tab-close {
+/* A tab's corner (tab-manager.ts): its activity glyph and its close button in one place, the close button's
+   size (16 px, or the shell line's height where that is less: tab-look.ts closeButtonSize). The selected tab
+   shows its close button and no glyph; another its glyph, and its close button while the mouse is over it.
+   With Show tab activity off, no glyph: another tab's corner is empty until the mouse is over it. */
+.tab-corner {
+  position: relative;
+  flex: none;
+  width: var(--tp-tab-close-size, 16px);
+  height: var(--tp-tab-close-size, 16px);
+}
+.tab-corner > .tab-status-activity {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  font-size: calc(var(--tp-tab-close-size, 16px) * 0.9);
+  line-height: 1;
+  pointer-events: none;
+}
+.titlebar-tab.active .tab-status-activity,
+.titlebar-tab:hover .tab-status-activity { visibility: hidden; }
+.titlebar-tab .tab-close {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 16 px, or the shell line's height where that is less (tab-look.ts closeButtonSize). */
+  flex: none;
+  width: var(--tp-tab-close-size, 16px);
+  height: var(--tp-tab-close-size, 16px);
   border-radius: 3px;
   border: none;
   background: transparent;
   color: var(--tp-chrome-text-dim);
-  font-size: 14px;
+  font-size: calc(var(--tp-tab-close-size, 16px) * 0.875);
   line-height: 1;
   cursor: pointer;
   padding: 0;
   opacity: 0;
+  visibility: hidden;
   transition: opacity 0.1s, background 0.1s, color 0.1s;
 }
 .titlebar-tab:hover .tab-close,
-.titlebar-tab.active .tab-close { opacity: 1; }
+.titlebar-tab.active .tab-close { opacity: 1; visibility: visible; }
 .tab-close:hover { background: var(--tp-close-red); color: var(--tp-text); }
 
 #titlebar-new-tab-wrapper {
@@ -224,6 +297,28 @@ html.tp-frame-system #titlebar-edge { display: none; }
 #termpaper-root { height: calc(100vh - var(--tp-strip-height, 36px)); position: relative; }
 
 /*
+ * Full screen mode (src/full-screen.ts): while the bar hides, the panes have its room and the bar lies above
+ * the window's top, out of sight; the mouse at the top edge (#titlebar-reveal, a strip over the panes' top)
+ * slides it in over the panes, whose size stays. In Windows' system frame DWM's buttons are off meanwhile
+ * (frame.rs): the bar has Termpaper's own, and no room kept for DWM's.
+ */
+#titlebar-reveal { display: none; }
+html.tp-bar-hidden #titlebar-reveal { display: block; position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 260; }
+html.tp-bar-hidden #termpaper-root { height: 100vh; }
+html.tp-bar-hidden #titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 250;
+  transform: translateY(-100%);
+  transition: transform 150ms ease-out;
+}
+html.tp-bar-hidden.tp-bar-shown #titlebar { transform: none; box-shadow: 0 2px 8px var(--tp-shadow-light); }
+html.tp-bar-hidden.tp-frame-windows #titlebar-controls { display: flex; }
+html.tp-bar-hidden.tp-frame-windows #titlebar { padding-right: 0; }
+
+/*
  * The system's frame (src/frame.ts): the system's window buttons, not these, and the strip in the room the
  * frame leaves it (macOS's traffic lights on its left, DWM's caption buttons on its right).
  */
@@ -263,13 +358,17 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
 .titlebar-tab.dragging { visibility: hidden; }
 
 /*
- * A tab's text: its shell over its title, the shell's row with the status (tab-manager.ts). Each box hides
- * its overflow (the ellipsis) and clips at its padding box: padding above and below, taken back by a
- * negative margin, gives a font's ink room past its line (accents and descenders, and capitals on WSL's
- * fallback font, were cut) and leaves the lines where they were.
+ * A tab's text (tab-manager.ts): its title, in Settings' Tab title size (none at 0), over a line of its
+ * activity glyph, a space, its shell and its bell, in Tab shell size (tab-look.ts). The selected tab's title
+ * is hidden: its pane bar shows it. Each box hides its overflow and clips at its padding box: padding above
+ * and below, taken back by a negative margin, gives a font's ink room past its line (accents and descenders,
+ * and capitals on WSL's fallback font, were cut) and leaves the lines where they were. A title or shell too
+ * long for its line is cut in the middle to the line's width, an ellipsis between its start and its end
+ * (tab-fit.ts).
  */
 .tab-text {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   padding-block: 0.5em;
   margin-block: -0.5em;
@@ -278,20 +377,25 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
   justify-content: center;
   line-height: 1.2;
 }
-.tab-shell-row { display: flex; overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
+.tab-title { font-size: var(--tp-tab-title-size, 11pt); overflow: hidden; text-overflow: clip; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
+.titlebar-tab.active .tab-title, html.tp-tab-no-title .tab-title { display: none; }
+html.tp-tab-no-shell .tab-shell-row { display: none; }
+.tab-shell-row { display: flex; align-items: baseline; font-size: var(--tp-tab-shell-size, 8pt); overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
 .tab-shell {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   white-space: nowrap;
-  font-size: 0.9em;
   opacity: 0.5;
   padding-block: 0.5em;
   margin-block: -0.5em;
 }
-.tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
 /* A tab's panes (shown while it is the active tab) */
 .tab-content { width: 100%; height: 100%; }
+/* A tab's panes shown over the active tab's while the mouse is on its tab (Settings' View tab on hover):
+   laid over them at their size, so neither tab's panes are resized. */
+.tab-content.tab-content-viewed { position: absolute; inset: 0; z-index: 1; }
 
 /* An update is available (updates.ts): a dot on the gear. */
 #titlebar-settings.tp-has-update { position: relative; }

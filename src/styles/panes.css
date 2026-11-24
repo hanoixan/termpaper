@@ -27,6 +27,9 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  /* Never scrolled, by script or focus either: what lies over the pane (Pane Settings sliding in from past
+     its right edge) moves nothing in it. Engines without clip keep hidden. */
+  overflow: clip;
   display: flex;
   flex-direction: column;
 }
@@ -271,6 +274,9 @@
 /* A background image is drawn by the pane and the mini split's strip, whole (settings.ts applyPaneBackgrounds):
    the terminals' viewports, which xterm gives the theme's colour, let it through. */
 html.tp-background-image .xterm-viewport { background-color: transparent !important; }
+/* A pane with a background of its own (pane-backdrop.ts): its image or its page behind its text. */
+.split-view-leaf.tp-pane-image .xterm-viewport, .split-view-leaf.tp-pane-page .xterm-viewport { background-color: transparent !important; }
+.split-view-leaf.tp-pane-page .xterm.tp-under-mini-split { clip-path: inset(0 0 var(--tp-mini-split-clip, 0px) 0); }
 /* The background webpage (background-page.ts) shows through the panes as the image does, and through a
    mini split's clear strip: the pane's own text stops where the strip begins (mini-split.ts). */
 html.tp-background-page .xterm-viewport { background-color: transparent !important; }

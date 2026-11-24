@@ -1,25 +1,63 @@
 /**
- * Per-pane settings, opened from the pane's right-click menu: the shell, the
- * folder to start in and a command to run at start. A shell chosen here
+ * Per-pane settings, opened from the pane's gear or its menu: the shell, the
+ * folder to start in and a command to run at start. They slide in from the
+ * pane's right, under its bar, as Settings does from the window's, with its
+ * header (the title, and × to close them). A shell chosen here
  * replaces the running one at once, after a warning that the pane's programs
  * end and its history is cleared (the pane's own shell chosen: restarted, its
  * history kept). Folder and command apply when the pane next starts (a
  * restore, a preset, or a shell chosen here).
+ *
+ * Its Background section is Settings' background for this pane alone (pane-backdrop.ts): the type, the
+ * image or the page's address, the page's network access, the opacity and screen space, each "Use the
+ * window's" until set here, and applied at once.
  */
 
 import { listShells, pickerEntries, pickShell } from './shell-picker';
 import type { ShellInfo } from './shell-picker';
 import type { PaneMeta } from './session';
 import { warnWith } from './log';
+import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
+import { invoke } from './invoke';
+import { getSettings } from './settings';
+import { wireSlider } from './slider';
+import type { PaneBackground } from './layout';
 
 let open: HTMLElement | null = null;
 /** The open panel's close, as Escape closes it (the pane's terminal takes the keyboard back). */
 let closeOpen: (() => void) | null = null;
 
+/**
+ * How long Pane Settings take to slide in and out: the Settings panel's (settings.css, dialogs.css: 0.2 s,
+ * ease).
+ * @internal Exported for its tests.
+ */
+export const PANEL_SLIDE_MS = 200;
+
+/** Panels sliding out: gone once their slide ends (or a little after, should no transition end come). */
+const closing = new Set<HTMLElement>();
+
+/**
+ * Close the panel shown: it slides out to the pane's right, as the Settings panel does to the window's, and
+ * goes; one still sliding out goes at once when another opens.
+ */
 function closePaneConfig(): void {
-  open?.remove();
+  for (const panel of closing) panel.remove();
+  closing.clear();
+  const panel = open;
   open = null;
   closeOpen = null;
+  if (!panel) return;
+  closing.add(panel);
+  panel.classList.remove('pane-config-open');
+  panel.classList.add('pane-config-closing');
+  const gone = () => {
+    clearTimeout(late);
+    closing.delete(panel);
+    panel.remove();
+  };
+  const late = setTimeout(gone, PANEL_SLIDE_MS + 100);
+  panel.addEventListener('transitionend', (e) => { if (e.target === panel) gone(); });
 }
 
 /** Closes the pane settings shown in `container`, as Escape does; whether they were shown there (the pane's gear toggles them). */
@@ -39,6 +77,131 @@ interface PaneConfigActions {
    * the new pane, or null if it did not start (the pane keeps its shell).
    */
   restart(shellPath: string | null, keepHistory: boolean): Promise<unknown>;
+  /** The pane's own background (pane-backdrop.ts), or null: the window's. */
+  background(): PaneBackground | null;
+  /** The pane's own background from now on (null: the window's), applied at once. */
+  setBackground(own: PaneBackground | null): void;
+}
+
+/** What each background field says while it is the window's. */
+const WINDOWS = 'Use the window\'s';
+
+/** A file's name, from its full path. */
+const fileName = (path: string) => path.replace(/\\/g, '/').split('/').pop() || path;
+
+/**
+ * Pane settings' Background, in `panel`: each field the pane's own once set, the window's ("Use the
+ * window's") until then; a change applies at once (`actions.setBackground`).
+ */
+function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
+  const own: PaneBackground = { ...(actions.background() ?? {}) };
+  const heading = document.createElement('div');
+  heading.className = 'pane-config-section';
+  heading.textContent = 'Background';
+  panel.appendChild(heading);
+
+  const rows: Record<'type' | 'image' | 'page' | 'network' | 'opacity' | 'screen', HTMLElement> = {} as never;
+  const row = (key: keyof typeof rows, label: string, control: HTMLElement) => {
+    const el = document.createElement('label');
+    el.className = 'pane-config-row';
+    el.dataset.background = key;
+    const text = document.createElement('span');
+    text.textContent = label;
+    el.append(text, control);
+    panel.appendChild(el);
+    rows[key] = el;
+  };
+  const set = <K extends keyof PaneBackground>(key: K, value: PaneBackground[K] | undefined) => {
+    if (value === undefined) delete own[key];
+    else own[key] = value;
+    actions.setBackground(Object.keys(own).length > 0 ? { ...own } : null);
+    refresh();
+  };
+  /** A list of the window's choice and the pane's own ones. */
+  const choice = (key: 'type' | 'pageNetwork' | 'screenSpace', options: [string, string][], toValue: (v: string) => PaneBackground[typeof key]) => {
+    const select = document.createElement('select');
+    select.className = 'pane-config-select';
+    const all: [string, string][] = [['', WINDOWS], ...options];
+    for (const [value, label] of all) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      select.appendChild(option);
+    }
+    const now = own[key];
+    select.value = now === undefined ? '' : typeof now === 'boolean' ? (now ? 'on' : 'off') : now;
+    select.addEventListener('change', () => set(key, select.value ? toValue(select.value) : undefined));
+    return select;
+  };
+  const onOff = (v: string) => v === 'on';
+
+  row('type', 'Background type', choice('type', [['image', 'Image'], ['webpage', 'Webpage'], ['none', 'None (the color alone)']], (v) => v as PaneBackground['type']));
+
+  // The image: its file's name, ... to pick one, x for the window's again.
+  const imageRow = document.createElement('div');
+  imageRow.className = 'pane-config-file';
+  const imageName = document.createElement('span');
+  imageName.className = 'pane-config-filename';
+  const pick = document.createElement('button');
+  pick.type = 'button';
+  pick.className = 'pane-config-button pane-config-pick';
+  pick.textContent = '...';
+  pick.addEventListener('click', () => {
+    invoke<string | null>('pick_image_file').then((path) => { if (path) set('imagePath', path); }).catch(warnWith('pane', 'Could not pick an image:'));
+  });
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'pane-config-button pane-config-clear';
+  clear.textContent = '\u00d7';
+  clear.addEventListener('click', () => set('imagePath', undefined));
+  imageRow.append(imageName, pick, clear);
+  row('image', 'Background image', imageRow);
+
+  // The page's address, taken as it is committed (Enter, or leaving the field): each change loads it again.
+  const page = document.createElement('input');
+  page.type = 'text';
+  page.spellcheck = false;
+  page.placeholder = WINDOWS;
+  page.value = own.pageUrl ?? '';
+  page.addEventListener('change', () => set('pageUrl', page.value.trim() || undefined));
+  row('page', 'Background webpage', page);
+
+  row('network', 'Background has network access', choice('pageNetwork', [['on', 'On'], ['off', 'Off']], onOff));
+
+  // The opacity: Termpaper's slider; a double click gives the window's back.
+  const opacityLabel = document.createElement('span');
+  const opacity = document.createElement('input');
+  opacity.type = 'range';
+  opacity.min = '0';
+  opacity.max = '100';
+  opacity.step = '1';
+  opacity.className = 'settings-slider pane-config-opacity';
+  opacity.addEventListener('input', () => set('opacity', Number(opacity.value)));
+  wireSlider(opacity, () => set('opacity', undefined));
+  const opacityBox = document.createElement('div');
+  opacityBox.className = 'pane-config-slider';
+  opacityBox.append(opacityLabel, opacity);
+  row('opacity', 'Background opacity', opacityBox);
+
+  row('screen', 'Screen space', choice('screenSpace', [['on', 'On'], ['off', 'Off']], onOff));
+
+  /** What each field shows, and which show for the type the pane has. */
+  function refresh(): void {
+    const window = getSettings();
+    imageName.textContent = own.imagePath ? fileName(own.imagePath) : `${WINDOWS}${window.backgroundImagePath ? ` (${fileName(window.backgroundImagePath)})` : ''}`;
+    imageName.classList.toggle('pane-config-own', !!own.imagePath);
+    clear.disabled = !own.imagePath;
+    const value = own.opacity ?? window.backgroundImageOpacity;
+    if (document.activeElement !== opacity) opacity.value = String(value);
+    opacityLabel.textContent = own.opacity === undefined ? `${WINDOWS} (${value}%)` : `${value}%`;
+    const type = own.type ?? window.backgroundType;
+    rows.image.hidden = type !== 'image';
+    rows.page.hidden = type !== 'webpage';
+    rows.network.hidden = type !== 'webpage';
+    rows.opacity.hidden = type === 'none';
+    rows.screen.hidden = type === 'none';
+  }
+  refresh();
 }
 
 /**
@@ -99,7 +262,7 @@ function askToReplace(panel: HTMLElement, title: string, text: string, confirm: 
     });
     panel.appendChild(box);
     // Cancel has the keyboard: Enter at once leaves the pane as it is.
-    no.focus();
+    no.focus({ preventScroll: true });
   });
 }
 
@@ -107,12 +270,27 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   closePaneConfig();
   const panel = document.createElement('div');
   panel.className = 'pane-config';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'Pane settings');
   open = panel;
 
-  const title = document.createElement('div');
-  title.className = 'pane-config-title';
+  // Its header, as the Settings panel's: the title, and × to close it.
+  const header = document.createElement('div');
+  header.className = 'settings-header pane-config-header';
+  const title = document.createElement('span');
+  title.className = 'settings-title pane-config-title';
   title.textContent = 'Pane settings';
-  panel.appendChild(title);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'pane-config-close';
+  close.textContent = '×';
+  close.title = 'Close';
+  close.setAttribute('aria-label', 'Close');
+  close.addEventListener('click', () => finish());
+  header.append(title, close);
+  const body = document.createElement('div');
+  body.className = 'pane-config-body';
+  panel.append(header, body);
 
   const row = (label: string, control: HTMLElement) => {
     const el = document.createElement('label');
@@ -120,7 +298,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     const text = document.createElement('span');
     text.textContent = label;
     el.append(text, control);
-    panel.appendChild(el);
+    body.appendChild(el);
   };
 
   // The shell: Termpaper's own list (any shell may be chosen, the pane's own included, to restart it).
@@ -153,20 +331,16 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   const note = document.createElement('div');
   note.className = 'pane-config-note';
   note.textContent = 'Starting folder and initial command apply the next time this pane starts.';
-  panel.appendChild(note);
+  body.appendChild(note);
 
-  const done = document.createElement('button');
-  done.className = 'pane-config-done';
-  done.textContent = 'Done';
-  done.addEventListener('click', () => finish());
-  panel.appendChild(done);
+  addBackground(body, actions);
 
   /** The shell list, then the warning; on yes, the chosen shell replaces the pane's. */
   async function chooseShell(): Promise<void> {
     const was = current();
     const choice = await pickShell(panel, shells, leaf.shellPath, 'Shell');
     if (!choice || open !== panel) {
-      shell.focus();
+      shell.focus({ preventScroll: true });
       return;
     }
     const same = was !== undefined && choice.path === was.path;
@@ -175,7 +349,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
       : await askToReplace(panel, `Switch to ${choice.name}?`, 'Running programs in this pane end, and its history is cleared.', 'Switch',
         carriedWarning(leaf.startCwd, leaf.initialCommand));
     if (!go || open !== panel) {
-      shell.focus();
+      shell.focus({ preventScroll: true });
       return;
     }
     finish(false);
@@ -188,11 +362,18 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     // Commit a field still being edited.
     (document.activeElement as HTMLElement | null)?.blur?.();
     document.removeEventListener('mousedown', onOutside, true);
+    leaf.container.removeEventListener('scroll', keepUnscrolled);
     closePaneConfig();
     if (refocus) requestAnimationFrame(() => leaf.terminal.focus());
   }
+  /** The pane never scrolls under the panel, whatever brings it into view: it lies over the pane, moving nothing. */
+  function keepUnscrolled(): void {
+    if (leaf.container.scrollLeft !== 0) leaf.container.scrollLeft = 0;
+    if (leaf.container.scrollTop !== 0) leaf.container.scrollTop = 0;
+  }
   function onOutside(e: MouseEvent): void {
-    if (panel.contains(e.target as Node)) return;
+    // Its fields' menu (context-menu.ts) is its own, though drawn on the page's body.
+    if (panel.contains(e.target as Node) || inFieldMenu(e.target)) return;
     // The pane's own gear: its click closes the panel (closePaneConfigIn), rather than closing and opening it.
     if (e.target instanceof Element && e.target.closest('.pane-header-gear') && leaf.container.contains(e.target)) return;
     finish();
@@ -200,6 +381,12 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
 
   panel.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    // Esc with a field's menu open closes the menu alone.
+    if (e.key === 'Escape' && fieldMenuShown()) {
+      e.preventDefault();
+      hideFieldMenu();
+      return;
+    }
     if (e.key === 'Escape' || (e.key === 'Enter' && e.target instanceof HTMLInputElement)) {
       e.preventDefault();
       finish();
@@ -207,8 +394,39 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   });
   panel.addEventListener('keyup', (e) => e.stopPropagation());
 
+  // Under the pane's bar, along the pane's right side, from which it slides in (`pane-config-open`).
+  const bar = leaf.container.querySelector<HTMLElement>(':scope > .pane-header');
+  panel.style.setProperty('--tp-pane-config-top', `${bar?.offsetHeight ?? 0}px`);
   leaf.container.appendChild(panel);
+  leaf.container.addEventListener('scroll', keepUnscrolled);
+  void panel.offsetWidth;
+  panel.classList.add('pane-config-open');
   closeOpen = () => finish();
   document.addEventListener('mousedown', onOutside, true);
-  shell.focus();
+  // Without a scroll: the panel starts off the pane's right edge, and a focus that scrolled it into view
+  // would scroll the pane's (hidden) overflow, its contents pushed left until the slide ended.
+  shell.focus({ preventScroll: true });
+}
+
+/** A box as getBoundingClientRect gives it. */
+interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+}
+
+/** The slide-in's width (dialogs.css), or the pane's where it is narrower. */
+const PANEL_PX = 280;
+
+/**
+ * Whether Pane Settings (`panel`'s box) lie as they slide in to in `pane`: along its right side, from the
+ * bottom of its bar (`barBottom`) to the pane's bottom, PANEL_PX wide or the pane's width, within a pixel.
+ * @internal Exported for the scenes and the dev harness.
+ */
+export function slidIn(panel: Box, pane: Box, barBottom: number): boolean {
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  return near(panel.right, pane.right) && near(panel.top, barBottom) && near(panel.bottom, pane.bottom)
+    && near(panel.width, Math.min(PANEL_PX, pane.width));
 }

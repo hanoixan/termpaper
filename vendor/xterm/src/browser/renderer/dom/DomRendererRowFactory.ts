@@ -29,6 +29,8 @@ export const enum RowCss {
   CURSOR_STYLE_BLOCK_CLASS = 'xterm-cursor-block',
   CURSOR_STYLE_OUTLINE_CLASS = 'xterm-cursor-outline',
   CURSOR_STYLE_BAR_CLASS = 'xterm-cursor-bar',
+  // Termpaper (patch 29)
+  CURSOR_STYLE_FAINT_BAR_CLASS = 'xterm-cursor-faint-bar',
   CURSOR_STYLE_UNDERLINE_CLASS = 'xterm-cursor-underline'
 }
 
@@ -242,6 +244,10 @@ export class DomRendererRowFactory {
                 break;
               case 'bar':
                 classes.push(RowCss.CURSOR_STYLE_BAR_CLASS);
+                break;
+              // Termpaper (patch 29)
+              case 'faintBar':
+                classes.push(RowCss.CURSOR_STYLE_FAINT_BAR_CLASS);
                 break;
               case 'underline':
                 classes.push(RowCss.CURSOR_STYLE_UNDERLINE_CLASS);

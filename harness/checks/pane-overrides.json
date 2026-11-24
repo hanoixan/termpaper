@@ -1,0 +1,130 @@
+{
+  "name": "pane-overrides",
+  "title": "A pane's own background",
+  "description": "Hand check of Pane Settings' Background: a pane's own background over the window's, field by field (type, image or webpage, network, opacity, screen space), each \"Use the window's\" until set; a pane's own webpage drawn behind that pane alone, an image of its own on another; kept with the pane through Restore Last State, a restart for an update and a window set; given back to the window's. The webpage is the background-page check's (harness/checks/assets/background_page.html), with network access off.",
+  "steps": [
+    {
+      "id": "own-page",
+      "title": "A pane with a webpage of its own",
+      "text": "From the launch window, a tab in the Default shell, split in two. The second pane's gear opens Pane Settings, whose Background is the window's in every field; its type set to Webpage, the check's page as its address, network access off. That page is drawn behind the second pane alone: the window has no background page, and the first pane none of its own.",
+      "kind": "auto",
+      "required": "a pane's own background is the feature: it must draw on every platform",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.split", "params": { "direction": "vertical" }, "expect": "\"panes\":2" },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.gear", "params": { "pane": 1 }, "expect": "\"slidIn\":true" },
+        { "method": "ui.query", "params": { "selector": ".pane-config [data-background] select" }, "expect": "^\\[(\\{[^{}]*\"value\":\"\"[^{}]*\\},?){3}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".pane-config [data-background=\"image\"] .pane-config-filename" }, "expect": "Use the window's" },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"type\"] select", "value": "webpage" } },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"network\"] select", "value": "off" } },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"page\"] input", "value": "file:///{{checks}}/assets/background_page.html?tag=pane-own" }, "platforms": ["windows"] },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"page\"] input", "value": "file://{{checks}}/assets/background_page.html?tag=pane-own" }, "platforms": ["linux", "macos"] },
+        { "method": "harness.shot" },
+        { "method": "ui.click", "params": { "selector": ".pane-config-close" } },
+        { "method": "background.render", "params": { "pane": 1 }, "expect": "\"matched\":true" },
+        { "method": "ui.query", "params": { "selector": "#tp-background-page" }, "expect": "^\\[\\]$" },
+        { "method": "ui.query", "params": { "selector": ".tp-pane-background-page" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".split-view-leaf[data-own-background]" }, "expect": "^\\[\\{[^{}]*\\}\\]$" }
+      ],
+      "verify": "The capture shows the second pane red (the page) behind its prompt, the first pane the background colour.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "own-image",
+      "title": "Another pane with an image of its own, and the window's fields followed",
+      "text": "The first pane's image picked with its Background image's ... (the check's image, answered for the file dialog), its opacity set to 40%. The second pane's opacity, still the window's, follows Settings' Background opacity as it changes (55%, then 100% again).",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.gear", "params": { "pane": 0 } },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"type\"] select", "value": "image" } },
+        { "method": "dialog.answer", "params": { "path": "{{checks}}/assets/background-check.png" } },
+        { "method": "ui.click", "params": { "selector": ".pane-config [data-background=\"image\"] .pane-config-pick" } },
+        { "method": "ui.waitFor", "params": { "selector": ".pane-config [data-background=\"image\"] .pane-config-own", "timeoutMs": 5000 }, "expect": "background-check.png" },
+        { "method": "ui.set", "params": { "selector": ".pane-config .pane-config-opacity", "value": 40 } },
+        { "method": "ui.query", "params": { "selector": ".pane-config [data-background=\"opacity\"] .pane-config-slider span" }, "expect": "\"text\":\"40%\"" },
+        { "method": "ui.click", "params": { "selector": ".pane-config-close" } },
+        { "method": "ui.waitFor", "params": { "selector": ".split-view-leaf.tp-pane-image", "timeoutMs": 5000 } },
+        { "method": "ui.query", "params": { "selector": ".split-view-leaf[data-own-background]" }, "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
+        { "method": "settings.set", "params": { "key": "backgroundImageOpacity", "value": 55 }, "expect": "55" },
+        { "method": "pane.gear", "params": { "pane": 1 } },
+        { "method": "ui.query", "params": { "selector": ".pane-config [data-background=\"opacity\"] .pane-config-slider span" }, "expect": "Use the window's \\(55%\\)" },
+        { "method": "ui.click", "params": { "selector": ".pane-config-close" } },
+        { "method": "harness.shot" },
+        { "method": "settings.set", "params": { "key": "backgroundImageOpacity", "value": 100 }, "expect": "100" }
+      ],
+      "verify": "The first pane shows the check's image under its text, dimmed by the colour, the second still the red page.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "kept",
+      "title": "Kept with the pane: Restore Last State, after an update, a window set",
+      "text": "Termpaper started again, Restore Last State: both panes have their own backgrounds back. The window made a window set; closed as for an update and started again: back at once. Then started again and the set loaded from the launch window: back again.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.wait", "params": { "ms": 2500 } },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-last" } },
+        { "method": "pane.waitFor", "params": { "pane": 1, "pattern": "restored", "timeoutMs": 20000 } },
+        { "method": "background.render", "params": { "pane": 1 }, "expect": "\"matched\":true" },
+        { "method": "ui.waitFor", "params": { "selector": ".split-view-leaf.tp-pane-image", "timeoutMs": 5000 } },
+        { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
+        { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
+        { "method": "ui.waitFor", "params": { "selector": ".wsm-name-input" } },
+        { "method": "ui.type", "params": { "selector": ".wsm-name-input", "text": "Own Backgrounds" } },
+        { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Create" } },
+        { "method": "ui.waitFor", "params": { "selector": ".wsm-row[data-set=\"Own Backgrounds\"]" } },
+        { "method": "ui.click", "params": { "selector": ".wsm-close" } },
+        { "method": "harness.wait", "params": { "ms": 2500 } },
+        { "method": "harness.restart", "params": { "update": true } },
+        { "method": "pane.waitFor", "params": { "pane": 1, "pattern": "restored", "timeoutMs": 20000 } },
+        { "method": "background.render", "params": { "pane": 1 }, "expect": "\"matched\":true" },
+        { "method": "ui.waitFor", "params": { "selector": ".split-view-leaf.tp-pane-image", "timeoutMs": 5000 } },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-set", "text": "Own Backgrounds", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-set", "text": "Own Backgrounds" } },
+        { "method": "pane.waitFor", "params": { "pane": 1, "pattern": "restored", "timeoutMs": 20000 } },
+        { "method": "background.render", "params": { "pane": 1 }, "expect": "\"matched\":true" },
+        { "method": "ui.waitFor", "params": { "selector": ".split-view-leaf.tp-pane-image", "timeoutMs": 5000 } }
+      ],
+      "verify": "Each time, both panes' own backgrounds came back.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "given-back",
+      "title": "Given back to the window's",
+      "text": "The second pane's Background type and address set to Use the window's, its network access too: its page goes, and it is the window's again; the first keeps its own.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.gear", "params": { "pane": 1 } },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"type\"] select", "value": "" } },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"network\"] select", "value": "" } },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"page\"] input", "value": "" } },
+        { "method": "ui.click", "params": { "selector": ".pane-config-close" } },
+        { "method": "ui.waitFor", "params": { "selector": ".tp-pane-background-page", "gone": true, "timeoutMs": 5000 } },
+        { "method": "ui.query", "params": { "selector": ".split-view-leaf[data-own-background]" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".split-view-leaf.tp-pane-image" }, "expect": "^\\[\\{[^{}]*\\}\\]$" }
+      ],
+      "verify": "The second pane has the background colour again; the first its image.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "the-look",
+      "title": "Pane Settings' Background, and the panes' backgrounds",
+      "text": "In the captures (or open a pane's gear): the Background section under the pane's own settings, each field saying Use the window's until set, the rows for the chosen type alone; the second pane's page behind its text only, the first pane's image covering that pane, the colour over it as its opacity says, the mini split (scroll a pane back) showing the same background as its pane.",
+      "kind": "manual",
+      "answer": { "type": "choice", "options": ["Looks right", "Something is off (say what in the note)"] }
+    },
+    {
+      "id": "torn-off",
+      "title": "A torn-off pane keeps its own background",
+      "text": "Give a pane of a tab a background of its own (its gear, Background), then drag the tab out of the window by its title to tear it off. In its new window the pane has the same background, and its old window has none of it left. Then Screen space On for a pane with an image of its own: moving its window, the picture stays put on the desktop.",
+      "kind": "manual",
+      "answer": { "type": "choice", "options": ["Kept, and screen space holds", "Something is off (say what in the note)"] }
+    }
+  ]
+}

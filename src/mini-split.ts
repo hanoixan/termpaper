@@ -293,7 +293,7 @@ export class MiniSplit {
       own.theme = main.theme;
       this.term.setColorTransform(terminalColorTransform());
       // The pane's colour as shown (Color override applied), or clear over the background webpage.
-      if (this.box) this.box.style.backgroundColor = paneColour();
+      if (this.box) this.box.style.backgroundColor = paneColour(this.box);
     }
     const setting = off ? 0 : getSettings().miniSplitRows;
     let rows = miniSplitRowsFor(setting, this.main.rows);
@@ -404,7 +404,7 @@ export class MiniSplit {
 
     const box = document.createElement('div');
     box.className = 'mini-split';
-    box.style.backgroundColor = paneColour();
+    box.style.backgroundColor = paneColour(this.host);
     const inner = document.createElement('div');
     inner.className = 'mini-split-inner';
     box.appendChild(inner);
@@ -445,6 +445,11 @@ export class MiniSplit {
       allowTransparency: true,
       // As the pane's (terminal.ts): a right click selects nothing, and Option+drag selects on the Mac.
       rightClickSelectsWord: false,
+      // The pane's cursor (Settings' Focused Cursor and Unfocused Cursor): the strip has the keyboard.
+      cursorStyle: this.main.options.cursorStyle,
+      cursorBlink: this.main.options.cursorBlink,
+      cursorBlinkInterval: this.main.options.cursorBlinkInterval,
+      cursorInactiveStyle: this.main.options.cursorInactiveStyle,
       macOptionClickForcesSelection: true,
       cols: this.main.cols,
       rows: this.main.rows,

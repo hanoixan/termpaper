@@ -6,8 +6,8 @@
  * only while it shows. A plain right click in a pane never opens it: that is
  * the terminal's (its program's, when it reads the mouse). Opened from the
  * keyboard, it takes the keys while it shows: Up, Down, Home and End move
- * along its items, Enter or Space chooses one, Escape closes it, and no other
- * key reaches the program. The focus stays where it was (the terminal), so a
+ * along its items, Enter or Space chooses one (a dropdown's opens or closes
+ * it), Escape closes it, and no other key reaches the program. The focus stays where it was (the terminal), so a
  * program that asked for focus reports hears no change.
  */
 
@@ -42,9 +42,10 @@ export function hidePaneMenu(): void {
   takesKeys = false;
 }
 
-/** The items the keyboard moves along: the ones that can be chosen. */
+/** The items the keyboard moves along: the ones that can be chosen, a closed dropdown's left out. */
 function choosable(menu: HTMLElement): HTMLElement[] {
-  return [...menu.querySelectorAll<HTMLElement>('.split-menu-item')].filter((i) => i.getAttribute('aria-disabled') !== 'true');
+  return [...menu.querySelectorAll<HTMLElement>('.split-menu-item')]
+    .filter((i) => i.getAttribute('aria-disabled') !== 'true' && !i.closest('[hidden]'));
 }
 
 /** A key while the menu takes the keys. */
@@ -97,6 +98,11 @@ interface PaneMenu {
   readonly element: HTMLElement;
   /** An item: chosen, the menu hides and `action` runs. */
   item(label: string, action: () => void): void;
+  /**
+   * A dropdown: an item that shows `items` under it, or hides them, the menu staying open (`none`, greyed,
+   * when there are none); one of them chosen, the menu hides and its action runs.
+   */
+  dropdown(label: string, items: [string, () => void][], none: string): void;
   divider(): void;
 }
 
@@ -118,6 +124,14 @@ export function placeMenu(place: MenuPlace, size: Size, view: Size): { x: number
   return { x: Math.round(within(x, size.width, view.width)), y: Math.round(within(y, size.height, view.height)) };
 }
 
+/** The menu moved back inside the window after it grew (a dropdown opened), its top left kept where it fits. */
+function keepInside(menu: HTMLElement): void {
+  const r = menu.getBoundingClientRect();
+  const at = placeMenu({ at: { x: r.left, y: r.top } }, { width: r.width, height: r.height }, { width: window.innerWidth, height: window.innerHeight });
+  menu.style.left = `${at.x}px`;
+  menu.style.top = `${at.y}px`;
+}
+
 /**
  * Shows the menu, with the items `fill` adds, at `place`, kept inside the window; taking the keys, on its
  * first item, when `keyboard` (opened by a key). Its top left.
@@ -126,19 +140,46 @@ export function showPaneMenu(place: MenuPlace, fill: (menu: PaneMenu) => void, k
   hidePaneMenu();
   const menu = menuElement();
   menu.innerHTML = '';
+  const item = (label: string, action: () => void, parent: HTMLElement = menu): HTMLElement => {
+    const el = document.createElement('div');
+    el.className = 'split-menu-item';
+    el.setAttribute('role', 'menuitem');
+    el.textContent = label;
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hidePaneMenu();
+      action();
+    });
+    parent.appendChild(el);
+    return el;
+  };
   fill({
     element: menu,
-    item: (label, action) => {
-      const item = document.createElement('div');
-      item.className = 'split-menu-item';
-      item.setAttribute('role', 'menuitem');
-      item.textContent = label;
-      item.addEventListener('click', (e) => {
+    item: (label, action) => { item(label, action); },
+    dropdown: (label, items, none) => {
+      const head = document.createElement('div');
+      head.className = 'split-menu-item split-menu-dropdown';
+      head.setAttribute('role', 'menuitem');
+      head.setAttribute('aria-haspopup', 'true');
+      head.setAttribute('aria-expanded', 'false');
+      head.textContent = label;
+      const list = document.createElement('div');
+      list.className = 'split-menu-dropdown-items';
+      list.setAttribute('role', 'group');
+      list.hidden = true;
+      for (const [text, action] of items) item(text, action, list).classList.add('split-menu-command');
+      if (items.length === 0) {
+        const empty = item(none, () => {}, list);
+        empty.setAttribute('aria-disabled', 'true');
+      }
+      head.addEventListener('click', (e) => {
+        // The menu stays open: its dropdown opens or closes, and the menu is kept inside the window.
         e.stopPropagation();
-        hidePaneMenu();
-        action();
+        list.hidden = !list.hidden;
+        head.setAttribute('aria-expanded', String(!list.hidden));
+        keepInside(menu);
       });
-      menu.appendChild(item);
+      menu.append(head, list);
     },
     divider: () => {
       const hr = document.createElement('div');

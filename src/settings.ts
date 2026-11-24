@@ -5,6 +5,11 @@ import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
 import { describeError, log, warnWith } from './log';
 import { applyChrome, parseHex } from './chrome';
 import { imagePad, onScreenGeometry, paddedPlacement, screenGeometry, setScreenSpaceWanted } from './screen-space';
+import {
+  clampTabSize, TAB_SHELL_DEFAULT_PT, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_DEFAULT_PX,
+  TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX,
+} from './tab-look';
+import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, type UnfocusedCursor } from './cursor-style';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -56,6 +61,14 @@ export interface Settings {
   overrideBrightnessLevel: number;
   overrideContrast: number;
   showTabActivity: boolean;
+  /** Hovering a tab shows its view until the mouse leaves it (tab-hover.ts). */
+  viewTabOnHover: boolean;
+  /** The tabs' title size in pt; 0 shows no title (tab-look.ts). */
+  tabTitleSizePt: number;
+  /** The tabs' shell line's size in pt; 0 shows no shell line. */
+  tabShellSizePt: number;
+  /** A tab's width in px, TAB_WIDTH_MIN_PX to TAB_WIDTH_MAX_PX. */
+  tabWidth: number;
   spawnBehavior: string;
   terminalPadding: number;
   fontFamily: string;
@@ -71,8 +84,11 @@ export interface Settings {
   focusMinHeight: number;
   /** Rows in the live strip shown while a pane is scrolled back; 0 is off. */
   miniSplitRows: number;
-  /** The pane bar shows when the pane last changed (pane-header.ts). */
-  paneShowsChangeTime: boolean;
+  /** The cursor in the pane with the keyboard, and in the others (cursor-style.ts). */
+  focusedCursor: FocusedCursor;
+  unfocusedCursor: UnfocusedCursor;
+  /** Settings' Show Time Last Modified: the pane bar shows when its pane last changed (pane-header.ts). Off by default. */
+  paneShowsTimeModified: boolean;
   /** Show content from programs without asking (RFC 6.7). Off by default: each pane's consent bar asks first (RFC 11). */
   alwaysAllowContent: boolean;
   /** How ended line feed content is frozen to a still: page render (default) or screen capture (spec 2.6). */
@@ -96,6 +112,8 @@ export interface Settings {
   windowFrame: WindowFrame;
   /** Windows, in the system's frame: Mica under the tab strip, else the frame's colour. */
   windowMica: boolean;
+  /** Full screen mode (full-screen.ts): a maximized window hides its bar until the mouse is at its top edge. */
+  hideBarWhenMaximized: boolean;
   /**
    * Detailed log (for bug reports): termpaper.log gets info lines too, not only warnings and errors
    * (src-tauri/src/applog.rs). The app follows settings.json, so it applies at once.
@@ -116,6 +134,8 @@ export interface Settings {
    * the pane menu's; on the pane's bar it still opens the menu.
    */
   shiftRightClickToProgram: boolean;
+  /** Each pane keeps the commands typed at its prompt, as its shell marks them, in its menu (command-history.ts). */
+  rememberCommands: boolean;
   /** A program may set the clipboard with OSC 52 (osc52.ts), as NEXT.md asks: on by default; off, such a set is refused. Reading it never is allowed. */
   programsSetClipboard: boolean;
 }
@@ -125,6 +145,9 @@ export type BackgroundType = 'image' | 'webpage';
 
 /** The windows' frame: Termpaper's (today's look) or the system's. */
 export type WindowFrame = 'termpaper' | 'system';
+
+/** The least Pane bar height (Settings' slider, and a saved one: `parseSettings`). */
+export const PANE_BAR_MIN_PX = 10;
 
 const DEFAULTS: Readonly<Settings> = {
   windowAudioStartsMuted: true,
@@ -145,6 +168,10 @@ const DEFAULTS: Readonly<Settings> = {
   overrideBrightnessLevel: 50,
   overrideContrast: 0,
   showTabActivity: true,
+  viewTabOnHover: true,
+  tabTitleSizePt: TAB_TITLE_DEFAULT_PT,
+  tabShellSizePt: TAB_SHELL_DEFAULT_PT,
+  tabWidth: TAB_WIDTH_DEFAULT_PX,
   spawnBehavior: 'newWindow',
   terminalPadding: 8,
   fontFamily: 'Cascadia Code',
@@ -155,15 +182,19 @@ const DEFAULTS: Readonly<Settings> = {
   focusMinWidth: 0,
   focusMinHeight: 0,
   miniSplitRows: 6,
-  paneShowsChangeTime: true,
+  focusedCursor: 'blinkingBar',
+  unfocusedCursor: 'faintBar',
+  paneShowsTimeModified: false,
   alwaysAllowContent: false,
   windowFrame: 'system',
   windowMica: false,
+  hideBarWhenMaximized: false,
   detailedLog: false,
   checkForUpdates: true,
   warnMultiLinePaste: true,
   shiftRightClickToProgram: false,
   programsSetClipboard: true,
+  rememberCommands: false,
   frozenContentCapture: 'page',
 };
 
@@ -201,6 +232,14 @@ export function parseSettings(raw: string): Settings {
   if (!('showLaunchWindow' in parsed) && (parsed as Record<string, unknown>).restoreSession === false) merged.showLaunchWindow = false;
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   if (merged.backgroundType !== 'webpage') merged.backgroundType = 'image';
+  // The tabs' sizes, within Settings' ranges (tab-look.ts).
+  merged.tabTitleSizePt = clampTabSize(merged.tabTitleSizePt, 0, TAB_TITLE_MAX_PT, TAB_TITLE_DEFAULT_PT);
+  merged.tabShellSizePt = clampTabSize(merged.tabShellSizePt, TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, TAB_SHELL_DEFAULT_PT);
+  merged.tabWidth = clampTabSize(merged.tabWidth, TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, TAB_WIDTH_DEFAULT_PX);
+  // Settings' least pane bar height: one saved lower when it went to 1 px (a bare line) is taken as it.
+  if (merged.paneHeaderHeight < PANE_BAR_MIN_PX) merged.paneHeaderHeight = PANE_BAR_MIN_PX;
+  merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
+  merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
   if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
@@ -374,8 +413,26 @@ function applyBackgroundColor(): void {
   // for every pane and the space between them; the panes themselves are clear.
   if (root) root.style.backgroundColor = pageShown ? pageOverlay() : bg;
   for (const leaf of document.querySelectorAll<HTMLElement>('.split-view-leaf')) {
+    if (ownBackgrounds?.style(leaf)) continue;
     leaf.style.backgroundColor = paneColour();
   }
+}
+
+/**
+ * The panes with a background of their own (pane-backdrop.ts): `style` styles a layer of such a pane (its
+ * own, or its mini split's) and says so, false for a layer of the window's; `colour` is such a layer's
+ * colour, null for the window's.
+ */
+let ownBackgrounds: { style(layer: HTMLElement): boolean; colour(layer: Element): string | null } | null = null;
+
+export function setOwnBackgrounds(own: typeof ownBackgrounds): void {
+  ownBackgrounds = own;
+}
+
+/** The background colour over a background, as much as `opacity` (0 to 100) leaves of it: an image's or a page's overlay. */
+export function overlayColour(opacity: number): string {
+  const [r, g, b] = hexToRgb(shownBackgroundColor());
+  return `rgba(${r},${g},${b},${1 - opacity / 100})`;
 }
 
 /** Whether Settings offers Window opacity here (window_platform): where it does not, the window is opaque. */
@@ -577,8 +634,13 @@ export function setBackgroundPageShown(on: boolean): void {
   applyPaneBackgrounds();
 }
 
-/** A pane's own colour: the background colour, or clear over the background webpage (its root has the overlay). */
-export function paneColour(): string {
+/**
+ * A pane's own colour: the background colour, or clear over the background webpage (its root has the
+ * overlay); a layer of a pane with a background of its own (`layer`), that pane's.
+ */
+export function paneColour(layer?: Element | null): string {
+  const own = layer ? ownBackgrounds?.colour(layer) : null;
+  if (own) return own;
   return pageShown ? 'transparent' : shownBackgroundColor();
 }
 
@@ -642,6 +704,7 @@ export function applyPaneBackgrounds(root: ParentNode = document): void {
   const layers = [...root.querySelectorAll<HTMLElement>(IMAGE_LAYERS)];
   if (root instanceof HTMLElement && root.matches(IMAGE_LAYERS)) layers.unshift(root);
   for (const layer of layers) {
+    if (ownBackgrounds?.style(layer)) continue;
     layer.style.backgroundColor = paneColour();
     if (image) {
       // Layer: semi-transparent backgroundColor on top of image controls effective opacity
@@ -677,7 +740,8 @@ let layersInScreen = false;
  * properties (`SCREEN_SIZE`, `SCREEN_POSITION`): true while they hold, false for the window's own.
  */
 function placeScreenImage(): boolean {
-  const g = screenGeometry();
+  // Only as Settings asks: a pane's own may want screen space while the window's does not.
+  const g = current.backgroundScreenSpace ? screenGeometry() : null;
   const root = document.documentElement;
   // Decoded only once screen space asks for it: placed when it is.
   if (g && !imageSize) measureImage(cachedImageDataUrl);

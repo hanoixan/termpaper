@@ -173,7 +173,11 @@ async fn pick_image_file(
     window: tauri::WebviewWindow,
 ) -> Result<Option<String>, String> {
     let default_dir = config::data_dir(&app_handle).ok();
-    let picked = file_dialog::pick_file(window, default_dir, &file_dialog::IMAGES).await;
+    // The dev harness's answer instead of the dialog (dev_harness.rs; none in any other build).
+    let picked = match dev_harness::take_dialog_answer() {
+        Some(file) => Some(file),
+        None => file_dialog::pick_file(window, default_dir, &file_dialog::IMAGES).await,
+    };
     Ok(picked.map(|p| p.to_string_lossy().to_string()))
 }
 
@@ -530,10 +534,24 @@ fn window_resize_from_top(window: tauri::WebviewWindow, corner: bool) {
     frame::resize_from_top(&window, corner);
 }
 
+/// Full screen mode (src/full-screen.ts): the window's bar hides or is back (`frame::set_bar_hidden`). Sync:
+/// on the main thread, where Win32 is.
+#[tauri::command]
+fn window_bar_hidden(window: tauri::WebviewWindow, hidden: bool) {
+    frame::set_bar_hidden(&window, hidden);
+}
+
 /// Windows, in the system's frame: Mica under the strip, or the frame's colour (Settings > Mica backdrop).
 #[tauri::command]
 fn window_set_mica(window: tauri::WebviewWindow, on: bool) {
     frame::set_mica(&window, on);
+}
+
+/// The strip's height the page's tabs want, in CSS px (Settings' tab font sizes): the system's frame on
+/// Windows is extended under all of it.
+#[tauri::command]
+fn window_set_strip_height(window: tauri::WebviewWindow, height: f64) {
+    frame::set_strip_height(&window, height);
 }
 
 /// Whether `name` is set to 1 in the app's environment.
@@ -1518,7 +1536,9 @@ fn app_commands() -> (
         window_set_maximized,
         window_corners_square,
         window_frame,
+        window_bar_hidden,
         window_set_mica,
+        window_set_strip_height,
         window_resize_from_top,
         window_set_inner_size,
         create_session,

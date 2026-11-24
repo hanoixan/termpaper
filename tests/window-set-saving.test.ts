@@ -4,11 +4,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
 /** What window_set_put_window answers: false once the set is gone. */
 let setThere = true;
+/** What read_config reads, by path. */
+const files = new Map<string, string>();
 const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
   if (cmd === 'window_is_maximized') return false;
   calls.push({ cmd, args });
   if (cmd === 'run_id') return 7;
   if (cmd === 'window_set_put_window') return setThere;
+  if (cmd === 'read_config') return files.get(args.path as string) ?? null;
+  if (cmd === 'list_config') return [...files.keys()].filter((k) => k.startsWith('session/')).map((k) => k.slice('session/'.length, -'.json'.length));
   return undefined;
 });
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
@@ -135,7 +139,29 @@ describe('saving a window of a window set, and a free one', () => {
     listeners.get('update-quit')!({ payload: { close: false } });
     await vi.advanceTimersByTimeAsync(0);
     expect(puts()).toEqual([{ name: 'dev', window: expect.objectContaining({ member: 'm1', layout: expect.objectContaining({ tabs: [expect.objectContaining({ title: 'changed' })] }), scrollback: { p1: 'history' } }), left: null }]);
-    expect(calls.some((c) => c.cmd === 'update_saved')).toBe(true);
+    expect(calls.find((c) => c.cmd === 'update_saved')?.args).toEqual({ windowId: 'w-id' });
+  });
+
+  it('before an install over it, a window saved for no next start (termpaper -w) saves and says its id', async () => {
+    const quiet = new WindowSession(window() as unknown as TabManager, 'q-id');
+    quiet.start({ persist: false });
+    const written = () => calls.filter((c) => c.cmd === 'write_config' && c.args.path === 'session/q-id.json');
+    await tick();
+    expect(written()).toEqual([]);
+    calls.length = 0;
+    listeners.get('update-quit')!({ payload: { close: false } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(written()).toHaveLength(1);
+    expect(calls.some((c) => c.cmd === 'write_config' && c.args.path === 'session/q-id.scrollback.json')).toBe(true);
+    expect(calls.find((c) => c.cmd === 'update_saved')?.args).toEqual({ windowId: 'q-id' });
+  });
+
+  it('before an install over it, a window with no tab (the launch window up) says it has none to bring back', async () => {
+    t.tabCount = 0;
+    calls.length = 0;
+    listeners.get('update-quit')!({ payload: { close: false } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.find((c) => c.cmd === 'update_saved')?.args).toEqual({ windowId: null });
   });
 
   it('before an install over it, a set with Auto-update off stays as saved; the window still saves its own', async () => {
@@ -149,6 +175,23 @@ describe('saving a window of a window set, and a free one', () => {
     expect(puts()).toEqual([]);
     expect(sessionFiles()[sessionFiles().length - 1]).toMatchObject({ set: { name: 'dev', member: 'm1' }, tabs: [{ title: 'changed' }] });
     expect(calls.some((c) => c.cmd === 'update_saved')).toBe(true);
+  });
+
+  it('after an install, each window comes back as it was: a set window still in its set, not as the set was saved', async () => {
+    const pane = (id: string) => ({ type: 'pane', id, shell: null, startCwd: null, cwd: null, command: null });
+    const layout = (id: string, title: string, extra: object = {}) => ({ version: 1, id, bounds: null, activeTab: 0, tabs: [{ shellName: 'cmd', title, focusedPane: null, root: pane('p1') }], ...extra });
+    files.clear();
+    files.set('session/a.json', JSON.stringify(layout('a', 'as it was', { set: { name: 'dev', member: 'm1' }, savedAt: 5 })));
+    files.set('session/b.json', JSON.stringify(layout('b', 'free', { savedAt: 9 })));
+    files.set('window-sets/dev.json', JSON.stringify({ version: 1, name: 'dev', autoUpdate: false, windows: [{ member: 'm1', layout: layout('m1', 'as the set has it'), scrollback: {} }] }));
+    const back = await WindowSession.asTheyWere(['a', 'gone', 'b']);
+    expect(back.map((w) => [w.layout.id, w.layout.tabs[0]!.title, w.set, w.activeAt])).toEqual([
+      ['a', 'as it was', { name: 'dev', member: 'm1' }, 5],
+      ['b', 'free', null, 9],
+    ]);
+    // Restore Last State's own: as the set has it.
+    const last = await WindowSession.lastState();
+    expect(last.windows.find((w) => w.layout.id === 'a')?.layout.tabs[0]!.title).toBe('as the set has it');
   });
 
   it("another set's update or change is not this window's", async () => {

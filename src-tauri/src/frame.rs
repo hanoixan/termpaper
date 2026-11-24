@@ -285,6 +285,28 @@ pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
     let _ = (window, on);
 }
 
+/// Full screen mode (src/full-screen.ts): the window's bar hides (`hidden`) or is back. In Windows' system
+/// frame DWM's caption buttons and its frame under the strip are taken off meanwhile, and the page told the
+/// room the frame now leaves (`windows::set_bar_hidden`); elsewhere the page alone hides the bar.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn set_bar_hidden(window: &tauri::WebviewWindow, hidden: bool) {
+    #[cfg(windows)]
+    if system() {
+        windows::set_bar_hidden(window, hidden);
+    }
+}
+
+/// The page's tabs want a strip `height` CSS px high (Settings' tab font sizes). Windows, the system's frame:
+/// DWM's frame is extended under all of it (`windows::set_strip_height`); nothing elsewhere, where the page
+/// draws its strip itself.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn set_strip_height(window: &tauri::WebviewWindow, height: f64) {
+    #[cfg(windows)]
+    if system() && height.is_finite() && height > 0.0 {
+        windows::set_strip_height(window, height);
+    }
+}
+
 /// Windows, the system's frame: the system's resize from the window's top (`windows::resize_from_top`);
 /// nothing elsewhere.
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -587,6 +609,45 @@ mod windows {
     static MICA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// The subclass's id: one per window.
     const SUBCLASS_ID: usize = 0x7470_6672;
+    /// The windows whose bar hides (full screen mode, `set_bar_hidden`): no DWM frame under the strip, and
+    /// none of DWM's caption buttons, drawn or hit.
+    static BARE: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+
+    fn bare(hwnd: isize) -> bool {
+        BARE.lock().unwrap_or_else(|e| e.into_inner()).contains(&hwnd)
+    }
+
+    /// The window's bar hides (`hidden`) or is back: DWM's frame and buttons follow, and its page is told
+    /// the room the frame leaves its strip now. On the main thread (a sync command).
+    pub fn set_bar_hidden(window: &tauri::WebviewWindow, hidden: bool) {
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
+        let hwnd = hwnd.0 as isize;
+        {
+            let mut windows = BARE.lock().unwrap_or_else(|e| e.into_inner());
+            windows.retain(|w| *w != hwnd);
+            if hidden {
+                windows.push(hwnd);
+            }
+        }
+        extend_frame(hwnd);
+        cut_webview(hwnd, None);
+        // DWM's buttons drawn again, or not.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        use tauri::Emitter;
+        let _ = window.emit_to(window.label(), super::EVENT, ());
+    }
 
     /// The strip's height in physical px, which the frame is extended by: twice the middle of DWM's
     /// buttons, so the tabs from the window's top have their middle at the buttons' middle (hand check 3);
@@ -739,7 +800,8 @@ mod windows {
         }
         let c = client(hwnd);
         let band = top_band(hwnd);
-        let b = buttons(hwnd).unwrap_or_default();
+        // While the bar hides, DWM's buttons are not there to leave room for.
+        let b = if bare(hwnd) { Rect::default() } else { buttons(hwnd).unwrap_or_default() };
         let key = [c.right, c.bottom, band, b.left, b.top, b.right, b.bottom].map(|v| v as isize);
         let key = [host, key[0], key[1], key[2], key[3], key[4], key[5], key[6]];
         if let Some(state) = state {
@@ -784,15 +846,52 @@ mod windows {
         }
     }
 
-    /// DWM's frame under the strip, in physical px for the window's DPI.
+    /// The strips the pages' tabs want, in CSS px, by window (`set_strip_height`): Settings' tab font sizes.
+    static WANTED: std::sync::Mutex<Option<std::collections::HashMap<isize, f64>>> =
+        std::sync::Mutex::new(None);
+
+    /// DWM's frame under the strip, in physical px for the window's DPI: the caption buttons' strip, or the
+    /// one the page's tabs want where that is taller (so Mica, or the frame's colour, is under all of it);
+    /// none while the bar hides (full screen mode, `set_bar_hidden`): the wanted strip again once it is back.
     fn extend_frame(hwnd: isize) {
+        let scale = f64::from(dpi(hwnd)) / 96.0;
+        let wanted = WANTED
+            .lock()
+            .ok()
+            .and_then(|w| w.as_ref().and_then(|m| m.get(&hwnd).copied()))
+            .unwrap_or(0.0);
         let margins = Margins {
             left: 0,
             right: 0,
-            top: strip(hwnd),
+            top: if bare(hwnd) {
+                0
+            } else {
+                strip(hwnd).max((wanted * scale).round() as i32)
+            },
             bottom: 0,
         };
         unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
+    }
+
+    /// The window `hwnd` is gone: its wanted strip goes with it.
+    fn forget_strip_height(hwnd: isize) {
+        if let Ok(mut w) = WANTED.lock() {
+            if let Some(m) = w.as_mut() {
+                m.remove(&hwnd);
+            }
+        }
+    }
+
+    /// The page's tabs want a strip `height` CSS px high: DWM's frame is extended under all of it.
+    pub fn set_strip_height(window: &tauri::WebviewWindow, height: f64) {
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
+        let hwnd = hwnd.0 as isize;
+        if let Ok(mut w) = WANTED.lock() {
+            w.get_or_insert_with(Default::default).insert(hwnd, height);
+        }
+        extend_frame(hwnd);
     }
 
     /// The top resize band's answer at `lparam` (a screen point), with its corners, over DWM's buttons too,
@@ -952,9 +1051,10 @@ mod windows {
                 return hit;
             }
         }
-        // DWM's caption buttons next: their hover, press and hit tests (HTMAXBUTTON's Snap Layouts).
+        // DWM's caption buttons next: their hover, press and hit tests (HTMAXBUTTON's Snap Layouts); none
+        // while the bar hides, whose own buttons are the page's.
         let mut dwm = 0isize;
-        if DwmDefWindowProc(hwnd, msg, wparam, lparam, &mut dwm) != 0 {
+        if !bare(hwnd) && DwmDefWindowProc(hwnd, msg, wparam, lparam, &mut dwm) != 0 {
             return dwm;
         }
         // Never DefWindowProc's caption buttons: for a hover, press, double click or release on one that
@@ -1034,7 +1134,10 @@ mod windows {
                 result
             }
             WM_NCDESTROY => {
+                BARE.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| *w != hwnd);
                 RemoveWindowSubclass(hwnd, subclass, SUBCLASS_ID);
+                // Its strip's height goes with it: a window given its handle later starts from none.
+                forget_strip_height(hwnd);
                 if data != 0 {
                     drop(Box::from_raw(data as *mut State));
                 }
@@ -1107,7 +1210,9 @@ mod windows {
         // The region follows the window; asked after a resize, it is right for this size too.
         cut_webview(hwnd, None);
         let scale = f64::from(dpi(hwnd)) / 96.0;
-        let right = buttons(hwnd).map_or(0, |b| client(hwnd).right - b.left);
+        let right = buttons(hwnd)
+            .filter(|_| !bare(hwnd))
+            .map_or(0, |b| client(hwnd).right - b.left);
         // The top band still resizes over the tabs' top (band_hit).
         Metrics::system(
             f64::from(strip(hwnd)) / scale,

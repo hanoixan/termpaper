@@ -5,7 +5,7 @@ import { resolve } from 'path';
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-import { BACKGROUND_BOX_ID, BACKGROUND_FRAME_ID, BACKGROUND_SANDBOX, BackgroundPage, wantedPage } from '../src/background-page';
+import { BACKGROUND_BOX_ID, BACKGROUND_FRAME_ID, BACKGROUND_SANDBOX, BackgroundPage, hearSound, wantedPage } from '../src/background-page';
 import { applyPaneBackgrounds, getSettings, parseSettings, setBackgroundPageShown, transparentPanes, type Settings } from '../src/settings';
 import { SettingsPanel } from '../src/settings-panel';
 import { log } from '../src/log';
@@ -233,6 +233,33 @@ describe('the background page\'s frame', () => {
     said(f, 'sound-wanted');
     bg.apply(page({ backgroundType: 'image', backgroundSound: true }));
     expect(asked()).toEqual([true, false, true, false, true, false]);
+  });
+
+  it('wants sound for the window while a pane\'s own page listens too, until both stop', async () => {
+    const asked = () => invoke.mock.calls.filter(([c]) => c === 'background_sound').map(([, a]) => (a as { on: boolean }).on);
+    const said = (f: HTMLIFrameElement, what: string) => window.dispatchEvent(new MessageEvent('message', { data: { termpaperBackground: what }, source: f.contentWindow }));
+    const paneArea = document.createElement('div');
+    document.body.appendChild(paneArea);
+    const paneBg = new BackgroundPage(paneArea, focused, reported, document, { pane: 'p1', onShown: () => {} });
+    const allowed = page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html', backgroundSound: true });
+    bg.apply(allowed);
+    paneBg.apply(allowed);
+    await flush();
+    const frames = [...document.querySelectorAll<HTMLIFrameElement>('iframe')];
+    expect(frames).toHaveLength(2);
+    // The pane's page listens: the window wants sound, once.
+    said(frames[1]!, 'sound-wanted');
+    said(frames[0]!, 'sound-wanted');
+    expect(asked()).toEqual([true]);
+    // Each page that listens is handed the frame.
+    const posted = frames.map((f) => vi.spyOn(f.contentWindow!, 'postMessage'));
+    hearSound({ bands: Array(32).fill(0.1), level: 0.2 });
+    for (const p of posted) expect(p).toHaveBeenCalledWith(expect.objectContaining({ termpaperBackground: 'sound' }), '*');
+    // One stops: still wanted; the pane goes too: not.
+    said(frames[0]!, 'sound-unwanted');
+    expect(asked()).toEqual([true]);
+    paneBg.dispose();
+    expect(asked()).toEqual([true, false]);
   });
 });
 

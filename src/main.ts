@@ -8,13 +8,17 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
-import { BackgroundPage, type SoundFrame } from './background-page';
+import { BackgroundPage, hearSound, type SoundFrame } from './background-page';
+import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
+import { FullScreen } from './full-screen';
 import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
 import { setPrimarySelection } from './primary-selection';
 import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
 import { applyPaneHeaderSettings } from './pane-header';
+import { applyCursor } from './cursor-style';
+import { applyTabLook } from './tab-look';
 import {
   WindowSession, deletePreset, deleteTemplate, listPresets, listTemplates, openPresetWindow, openTemplateTab,
   openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, setKwinPlaces, templateExists,
@@ -38,7 +42,7 @@ import type { PlatformScrollBar } from './scroll-bar';
 import { watchWheelGestures } from './wheel-gesture';
 import { setLateFrames } from './late-frames';
 import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
-import { onTopBandPress, pageFrame, setFrame, systemFrame } from './frame';
+import { onTopBandPress, pageFrame, setFrame, setTabStripHeight, systemFrame } from './frame';
 
 /** How long after a window resize whether it is minimised is asked (once the resizes have settled). */
 const MINIMIZED_ASK_MS = 100;
@@ -221,7 +225,10 @@ async function main() {
     if (askingMinimized !== null) clearTimeout(askingMinimized);
     askingMinimized = setTimeout(() => {
       askingMinimized = null;
-      win.isMinimized().then((on) => backgroundPage.setMinimized(on)).catch(warnWith('window', 'isMinimized failed:'));
+      win.isMinimized().then((on) => {
+        backgroundPage.setMinimized(on);
+        setPanePagesMinimized(on);
+      }).catch(warnWith('window', 'isMinimized failed:'));
     }, MINIMIZED_ASK_MS);
   }).catch(warnWith('window', 'Could not watch the window size:'));
   // Screen space backgrounds (screen-space.ts): the window follows its place on the desktop while Settings
@@ -229,14 +236,16 @@ async function main() {
   onScreenSpaceFailure((why) => settingsPanel.showScreenSpaceError(why));
   startScreenSpace(platform.screenSpaceOff ?? null);
   // Windows: a frame's own process ended: the background page is made again (crash.rs).
-  getCurrentWebviewWindow().listen('termpaper://frame-gone', () => backgroundPage.remake())
+  getCurrentWebviewWindow().listen('termpaper://frame-gone', () => {
+    backgroundPage.remake();
+    remakePanePages();
+  })
     .catch(warnWith('window', 'Could not hear of frames ending:'));
-  // The system's sound, for a background page that listens, while the window wants it (system_sound.rs).
-  getCurrentWebviewWindow().listen<SoundFrame>('termpaper://sound', (e) => backgroundPage.hear(e.payload))
+  // The system's sound, for the window's background pages (its own and its panes') that listen (system_sound.rs).
+  getCurrentWebviewWindow().listen<SoundFrame>('termpaper://sound', (e) => hearSound(e.payload))
     .catch(warnWith('window', 'Could not hear the system sound:'));
 
-  // When settings change, update all terminal themes and toggle the transparent background
-  let prevHadImage = transparentPanes();
+  // When settings change, update all terminal themes, and each pane's background (its own over the window's).
   // Windows, in the system's frame: Mica under the strip as Settings has it. Off, nothing is set: the
   // backdrop is the system's choice until Mica is turned on.
   let micaOn = false;
@@ -252,22 +261,22 @@ async function main() {
     invoke('window_set_mica', { on }).catch(warnWith('window', 'window_set_mica failed:'));
   };
   applyMica(getSettings().windowMica);
+  /** Settings' Hide menu bar when maximized, to full screen mode (below, once the bar is found). */
+  let onFullScreenSetting: (on: boolean) => void = () => {};
+  /** Whether the strip's height has been told to the frame (window_set_strip_height) in this window. */
+  let stripSent = false;
   setOnSettingsChanged((settings) => {
     applyMica(settings.windowMica);
+    onFullScreenSetting(settings.hideBarWhenMaximized);
     const theme = computeTerminalTheme();
     const themeText = JSON.stringify(theme);
     const transform = terminalColorTransform();
-    const hasImage = transparentPanes(settings);
     backgroundPage.apply(settings);
-    const imageToggled = hasImage !== prevHadImage;
-    prevHadImage = hasImage;
 
     const scrollBar = scrollBarLook(settings);
     tabManager.forEachTerminal((terminal, leaf) => {
-      if (imageToggled) {
-        leaf.renderer.setTransparentBackground(hasImage);
-        leaf.miniSplit.setTransparentBackground(hasImage);
-      }
+      // Its text over a background or not, as it changes (pane-backdrop.ts tells the renderers).
+      leaf.backdrop.apply(settings);
       leaf.scrollBar.apply(scrollBar);
       applyColours(terminal, theme, themeText, transform);
       applyTerminalPadding(terminal, settings.terminalPadding);
@@ -276,12 +285,24 @@ async function main() {
       const { size } = paneFontSize(settings.fontSize, leaf.fontOffset);
       if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
       applyPaneHeaderSettings(leaf.header, settings);
+      applyCursor(terminal, settings);
+      if (leaf.miniSplit.terminal) applyCursor(leaf.miniSplit.terminal, settings);
       leaf.miniSplit.update();
       leaf.fit();
       leaf.protocol.resized();
       leaf.protocol.setAlwaysAllow(settings.alwaysAllowContent);
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);
+    // The tabs' sizes (tab-look.ts): the strip as tall as they want, the frame allowing; Windows' system
+    // frame extends DWM's frame under it.
+    const strip = applyTabLook(settings);
+    // Told at the start too, not only at a change: the frame never keeps another window's.
+    if (setTabStripHeight(strip) || !stripSent) {
+      stripSent = true;
+      invoke('window_set_strip_height', { height: strip }).catch(warnWith('window', 'window_set_strip_height failed:'));
+    }
+    tabManager.applyTabLook();
+    tabManager.applyViewTabOnHover(settings.viewTabOnHover);
     tabManager.recolourActivity();
     tabManager.applyFocusSizes();
     settingsPanel.loadValues(settings);
@@ -359,6 +380,29 @@ async function main() {
     getCurrentWebviewWindow().listen('window-frame', askFrame).catch(warnWith('window', 'Could not hear the window frame:'));
     // Once more now: macOS's toolbar (frame.rs) may have come after window_platform's answer.
     askFrame();
+  }
+
+  // Full screen mode (Settings' Hide menu bar when maximized): the bar hides while the window is maximized, in
+  // full screen or zoomed to fill the screen (macOS), asked once a resize has settled.
+  const titlebar = document.getElementById('titlebar');
+  if (titlebar) {
+    const fullScreen = new FullScreen(titlebar);
+    fullScreen.setOn(getSettings().hideBarWhenMaximized);
+    onFullScreenSetting = (on) => fullScreen.setOn(on);
+    let asking: ReturnType<typeof setTimeout> | null = null;
+    const askFilled = () => {
+      Promise.all([invoke<boolean>('window_is_maximized'), win.isFullscreen().catch(() => false)])
+        .then(([maximized, full]) => fullScreen.setMaximized(maximized || full))
+        .catch(warnWith('window', 'window_is_maximized failed:'));
+    };
+    askFilled();
+    win.onResized(() => {
+      if (asking !== null) clearTimeout(asking);
+      asking = setTimeout(() => {
+        asking = null;
+        askFilled();
+      }, MAXIMIZED_ASK_MS);
+    }).catch(warnWith('window', 'Could not watch the window size:'));
   }
 
   // Through Termpaper's commands, not the window's: on macOS Tauri's own take the keyboard (window_is_maximized in lib.rs).
@@ -680,7 +724,7 @@ async function main() {
       await tabManager.createTab(shellParam, params.get('shellName') || shellParam);
       opened = true;
     } else if (restoreId) {
-      opened = await session.restoreOwn(restoreId);
+      opened = await session.restoreOwn(restoreId, params.get('as') === 'was');
     } else if (setName && setMember) {
       opened = await session.restoreSetWindow(setName, setMember);
     } else if (presetName) {
@@ -694,10 +738,10 @@ async function main() {
       // the app suite it opens with a tab (its scenes open the launch window themselves). With no launch
       // window, the saved files that are not the last state go now (they would after its choice).
       const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
-      // After an install over Termpaper (src-tauri/src/updates.rs): its windows back at once.
-      const updated = !launchArgs.shell && !appSuite && await invoke<boolean>('update_restore').catch(() => false);
+      // After an install over Termpaper (src-tauri/src/updates.rs): its windows back at once, as they were.
+      const updated = !launchArgs.shell && !appSuite ? await invoke<string[] | null>('update_restore').catch(() => null) : null;
       if (updated) {
-        opened = await restoreAfterUpdate(session);
+        opened = await restoreAfterUpdate(session, updated);
       } else if (!launchArgs.shell && getSettings().showLaunchWindow && !appSuite) {
         opened = await showLaunchWindow();
       } else {

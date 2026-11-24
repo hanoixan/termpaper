@@ -19,7 +19,12 @@
  * session file too, and its last state is its set's layout (as of the set's
  * last Update, or as it changed while the set's Auto-update was on) with the
  * window's own history and last commands. Its full layout is saved as well,
- * only for when its set is gone.
+ * for when its set is gone, and for an update.
+ *
+ * Before an update closes Termpaper (src-tauri/src/updates.rs), every window
+ * saves in full, its history included, and the app keeps their ids for the
+ * next start, which brings each back as it was (`asTheyWere`): a set's window
+ * too, still in its set, as it was rather than as its set was saved.
  */
 
 import { newWindowOptions, focusWindow, destroyWindow } from './window-options';
@@ -317,18 +322,21 @@ export class WindowSession {
 
   /**
    * Before an install over Termpaper: this window written to its set as it is now if the set's Auto-update
-   * is on (a set with it off stays as it was saved, and its window comes back as the set has it), and
-   * saved in full; the app is told, and the window closes if `close` (it saves again as it closes). Its
-   * windows come back at the next start (src-tauri/src/updates.rs).
+   * is on (a set with it off stays as it was saved), and saved in full as it is, a window that saves
+   * nothing otherwise (a `termpaper -w` window, one held by the launch window) too; the app is told its
+   * id, and the window closes if `close` (it saves again as it closes). It comes back as it was at the
+   * next start (src-tauri/src/updates.rs, `asTheyWere`).
    */
   private async saveForUpdate(close: boolean): Promise<void> {
+    let saved = false;
     try {
+      this.keep();
       if (this.set && this.autoUpdate) await this.writeToSet(true);
-      await this.saveInFull();
+      saved = (await this.saveInFull()) && this.tabs.tabCount > 0;
     } catch (e) {
       log.warn('update', 'Could not save the window for the update:', e);
     }
-    await invoke('update_saved').catch(warnWith('update', 'update_saved failed:'));
+    await invoke('update_saved', { windowId: saved ? this.id : null }).catch(warnWith('update', 'update_saved failed:'));
     if (close) await getCurrentWindow().close();
   }
 
@@ -523,10 +531,11 @@ export class WindowSession {
 
   /**
    * A saved window's layout as it comes back: a set window's from its set, with its own history and last
-   * commands (`setWindowFromLastState`); its own, a free window's, if its set or its place in it is gone;
-   * its own, still in its set, if the set's file cannot be read (it does not parse, or a later build's).
+   * commands (`setWindowFromLastState`), or with `asItWas` (after an update) its own, still in its set; its
+   * own, a free window's, if its set or its place in it is gone; its own, still in its set, if the set's
+   * file cannot be read (it does not parse, or a later build's).
    */
-  private static async asItComesBack(raw: unknown, layout: WindowLayout, sets: SetsRead): Promise<Omit<LastStateWindow, 'activeAt'>> {
+  private static async asItComesBack(raw: unknown, layout: WindowLayout, sets: SetsRead, asItWas = false): Promise<Omit<LastStateWindow, 'activeAt'>> {
     const set = parseMembership(raw && typeof raw === 'object' ? (raw as Record<string, unknown>).set : null);
     if (!set) return { layout, set: null, autoUpdate: false };
     if (!sets.has(set.name)) sets.set(set.name, readWindowSet(set.name).catch((e): 'unreadable' => {
@@ -538,15 +547,15 @@ export class WindowSession {
     if (file === 'unreadable') return { layout, set, autoUpdate: false };
     const entry = file?.windows.find((w) => w.member === set.member);
     if (!file || !entry) return { layout, set: null, autoUpdate: false };
-    return { layout: setWindowFromLastState(entry, layout), set, autoUpdate: file.autoUpdate };
+    return { layout: asItWas ? layout : setWindowFromLastState(entry, layout), set, autoUpdate: file.autoUpdate };
   }
 
-  /** Rebuild this window from its saved files. False if there is nothing usable. */
-  async restoreOwn(id: string): Promise<boolean> {
+  /** Rebuild this window from its saved files (`asItWas`: its own layout, after an update). False if there is nothing usable. */
+  async restoreOwn(id: string, asItWas = false): Promise<boolean> {
     const raw = await readJson(layoutPath(id));
     const saved = parseWindowLayout(raw);
     if (!saved) return false;
-    const back = await WindowSession.asItComesBack(raw, saved, new Map());
+    const back = await WindowSession.asItComesBack(raw, saved, new Map(), asItWas);
     // In the register before its tabs are built: a set loaded meanwhile counts it as open.
     if (back.set) await assignSet(getCurrentWindow().label, back.set).catch(warnWith('window-set', 'Could not register this window\'s set:'));
     await applyBounds(back.layout.bounds);
@@ -613,6 +622,23 @@ export class WindowSession {
     return { windows, drop };
   }
 
+  /**
+   * The windows an update saved (`ids`, from src-tauri/src/updates.rs's marker), in that order, each as it
+   * was (`asItComesBack`'s `asItWas`): a set's window still in its set. One whose file is gone or cannot be
+   * read is left out.
+   */
+  static async asTheyWere(ids: string[]): Promise<LastStateWindow[]> {
+    const sets: SetsRead = new Map();
+    const windows: LastStateWindow[] = [];
+    for (const id of ids) {
+      const raw = await readJson(layoutPath(id));
+      const layout = parseWindowLayout(raw);
+      if (!layout || layout.id !== id) continue;
+      windows.push({ ...(await WindowSession.asItComesBack(raw, layout, sets, true)), activeAt: lastActive(raw) });
+    }
+    return windows;
+  }
+
   /** A session file that cannot be read (and its history), set aside under `.unreadable`, and logged. */
   private static async setAside(name: string): Promise<void> {
     for (const path of [layoutPath(name), scrollbackPath(name)]) {
@@ -638,10 +664,11 @@ export class WindowSession {
   }
 
   /**
-   * Restore Last State: every window of `saved` (`lastState`), the first in this window, the rest as
-   * new windows. False if this window could not be built (it opens a new tab instead).
+   * Restore Last State: every window of `saved` (`lastState`, or after an update `asTheyWere`: `asItWas`),
+   * the first in this window, the rest as new windows. False if this window could not be built (it opens
+   * a new tab instead).
    */
-  async restoreLastState(saved: LastStateWindow[]): Promise<boolean> {
+  async restoreLastState(saved: LastStateWindow[], asItWas = false): Promise<boolean> {
     const [first, ...rest] = saved;
     if (!first) return false;
     try {
@@ -658,7 +685,7 @@ export class WindowSession {
       this.adoptSet(first.set, first.autoUpdate);
     } finally {
       // The other windows open whatever became of this one, each in the register before it is made.
-      for (const [i, { layout, set }] of rest.entries()) await openWindowAt({ restore: layout.id }, layout.bounds, i, set);
+      for (const [i, { layout, set }] of rest.entries()) await openWindowAt({ restore: layout.id, ...(asItWas ? { as: 'was' } : {}) }, layout.bounds, i, set);
     }
     return true;
   }

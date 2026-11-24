@@ -22,8 +22,9 @@ pub const READY_WAIT: Duration = Duration::from_secs(60);
 /// What the runner drives: Termpaper over the connection, and the harness's own actions.
 pub trait Target: Sync {
     fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError>;
-    /// Quits Termpaper, starts it again with the same profile, and waits for its main window.
-    fn restart(&self) -> Result<Value, String>;
+    /// Quits Termpaper (`update`: as for an update, its windows saved to come back), starts it again with
+    /// the same profile, and waits for its main window.
+    fn restart(&self, update: bool) -> Result<Value, String>;
     fn wait_ready(&self, label: &str, timeout: Duration) -> bool;
     /// The window that became ready last, other than the main one.
     fn newest_window(&self) -> Option<String>;
@@ -348,7 +349,7 @@ impl Runner<'_> {
             .map(Duration::from_millis)
             .unwrap_or_else(|| own_wait.map_or(COMMAND_WAIT, |w| w + COMMAND_GRACE));
         match method {
-            "harness.restart" => self.target.restart(),
+            "harness.restart" => self.target.restart(params["update"] == json!(true)),
             // Where the windows are now, kept for harness.windowsAsRemembered.
             // Where Termpaper cannot place windows (app.info's positions false: Wayland without KWin),
             // `wherePlaced` leaves the windows' places alone: nothing to remember or to check.
@@ -627,7 +628,7 @@ mod tests {
                 _ => Err(RpcError::failed(format!("{method} failed"))),
             }
         }
-        fn restart(&self) -> Result<Value, String> {
+        fn restart(&self, _update: bool) -> Result<Value, String> {
             *lock(&self.restarts) += 1;
             Ok(json!({ "pid": 2 }))
         }

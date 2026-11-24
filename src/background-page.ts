@@ -30,11 +30,15 @@
  *   alike in every window (in the page's CSS px, `pageUnitsPerCss`), and scaled to this window's where its
  *   monitor's DPI is not the primary one's (Windows). The engine draws only what shows of it, but a page
  *   that sizes a canvas to its viewport has one the desktop's size in each window: the cost of a portal.
+ * - A pane with a background of its own (Pane Settings' Background, pane-backdrop.ts) has a page of its own
+ *   (`pane`): its box is in the pane, under its text (the pane isolates it), clipped to the pane, with the
+ *   background colour over it as much as the pane's opacity leaves (its overlay), and its showing is the
+ *   pane's alone (`onShown`), not the window's.
  */
 import { invoke } from './invoke';
 import { log } from './log';
 import { guardFrame } from './frame-focus';
-import { setBackgroundPageShown, shownBackgroundColor, type Settings } from './settings';
+import { overlayColour, setBackgroundPageShown, shownBackgroundColor, type Settings } from './settings';
 import { onScreenGeometry, pagePlacement, screenGeometry } from './screen-space';
 
 /**
@@ -48,6 +52,9 @@ export const BACKGROUND_BOX_ID = 'tp-background-box';
 
 /** The frame's id, by which the dev harness and the app suite find it. */
 export const BACKGROUND_FRAME_ID = 'tp-background-page';
+
+/** A pane's own page's frame's class (a pane's page has no id: a window may have many). */
+const PANE_FRAME_CLASS = 'tp-pane-background-page';
 
 /** How many times a minute a frame whose process ended is made again, at most. */
 const REMAKES_A_MINUTE = 3;
@@ -68,13 +75,13 @@ interface FramePlace extends FrameRect {
 }
 
 /**
- * Where the page is laid out: over the window's panes (`area`, the panes' root), the whole of it; in screen
- * space, the whole desktop's (`pagePlacement`), shown over `area` alone (its box). The one place the page's
- * position and size are decided.
+ * Where the page is laid out: over the window's panes (`area`, the panes' root, or a pane), the whole of it;
+ * in screen space (`screen`, while the window follows its place), the whole desktop's (`pagePlacement`),
+ * shown over `area` alone (its box). The one place the page's position and size are decided.
  * @internal Exported for its tests.
  */
-export function backgroundRect(area: DOMRect): FramePlace {
-  const g = screenGeometry();
+export function backgroundRect(area: DOMRect, screen = true): FramePlace {
+  const g = screen ? screenGeometry() : null;
   if (!g) return { left: area.left, top: area.top, width: area.width, height: area.height, scale: 1, capped: false };
   const p = pagePlacement(g);
   return { left: p.left, top: p.top, width: p.width, height: p.height, scale: p.scale, capped: p.capped };
@@ -99,6 +106,24 @@ export interface SoundFrame {
 /** The window's background page (main.ts makes one), for the dev harness (`background.stats`). */
 let made: BackgroundPage | null = null;
 export const windowBackground = (): BackgroundPage | null => made;
+
+/** The window's pages (its own and its panes') that want the system's sound now (`followSound`). */
+const hearing = new Set<BackgroundPage>();
+/** What the window last told the Rust side: it wants sound captured. */
+let windowWantsSound = false;
+
+/** The window wants sound while any of its pages does (system_sound.rs captures while any window does). */
+function tellSound(): void {
+  const on = hearing.size > 0;
+  if (on === windowWantsSound) return;
+  windowWantsSound = on;
+  invoke('background_sound', { on }).catch((e) => log.warn('background', 'background_sound failed:', e));
+}
+
+/** A frame of the system's sound (system_sound.rs `EVENT`), for each page of the window that wants it. */
+export function hearSound(frame: SoundFrame): void {
+  for (const page of hearing) page.hear(frame);
+}
 
 /** What background_page_open gives the frame. */
 interface Opened {
@@ -132,6 +157,17 @@ export class BackgroundPage {
   private soundWanted = false;
   /** What the window last told the Rust side: it wants sound captured. */
   private soundOn = false;
+  /** The settings ask for screen space. */
+  private screen = false;
+  /** A pane's page: the colour over it (the pane's opacity), in its own layer over the frame. */
+  private overlay: HTMLDivElement | null = null;
+  private overlayColour = '';
+  /** What it listens to, until `dispose`. */
+  private readonly listening = new AbortController();
+  private readonly unlistenGeometry: () => void;
+  /** A pane's page: the pane's id (the app keeps its page by it), and where its showing is told. */
+  private readonly pane: string | null;
+  private readonly onShown: ((on: boolean) => void) | null;
 
   /**
    * `area`: the panes' root, which the page lies under. `focusPane`: gives the keyboard to the window's
@@ -143,15 +179,19 @@ export class BackgroundPage {
     private readonly focusPane: () => void,
     private readonly report: (why: string | null) => void = () => {},
     private readonly doc: Document = document,
+    own: { pane: string; onShown: (on: boolean) => void } | null = null,
   ) {
-    made = this;
+    if (!own) made = this;
+    this.pane = own?.pane ?? null;
+    this.onShown = own?.onShown ?? null;
+    const { signal } = this.listening;
     this.resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.place());
     this.resize?.observe(area);
     const win = doc.defaultView;
-    win?.addEventListener('resize', () => this.place());
+    win?.addEventListener('resize', () => this.place(), { signal });
     // Screen space: at each move of the window, and as it begins or ends.
-    onScreenGeometry(() => this.place());
-    doc.addEventListener('visibilitychange', () => this.showWhileVisible());
+    this.unlistenGeometry = onScreenGeometry(() => this.place());
+    doc.addEventListener('visibilitychange', () => this.showWhileVisible(), { signal });
     // A page Termpaper serves has run: the panes let it through.
     win?.addEventListener('message', (e) => {
       const frame = this.frame;
@@ -162,17 +202,52 @@ export class BackgroundPage {
         this.soundWanted = what === 'sound-wanted';
         this.followSound();
       }
-    });
+    }, { signal });
   }
 
-  /** Follows the settings: the page they name, or none; `retry` loads a page left out for safety. */
-  apply(s: Settings, retry = false): void {
+  /**
+   * A pane's page, gone with its pane: its frame, what it listened to, and the app's page unless `close` is
+   * false (a pane of the same id has it now: a pane restarted in another shell).
+   */
+  dispose(close = true): void {
+    if (close) this.apply(null);
+    else {
+      this.asked++;
+      this.key = null;
+      this.remove();
+    }
+    this.soundWanted = false;
+    this.followSound();
+    this.listening.abort();
+    this.unlistenGeometry();
+    this.resize?.disconnect();
+  }
+
+  /** The app's page for this frame, by its pane where it is a pane's. */
+  private get paneArg(): { pane?: string } {
+    return this.pane ? { pane: this.pane } : {};
+  }
+
+  /**
+   * Follows the settings (a pane's: the window's with its own over them; null, none): the page they name,
+   * or none; `retry` loads a page left out for safety.
+   */
+  apply(s: Settings | null, retry = false): void {
     // The background colour as the window shows it (Settings' Color override applied).
     this.backstop = shownBackgroundColor();
     if (this.frame) this.frame.style.backgroundColor = this.backstop;
-    this.soundAllowed = s.backgroundSound;
+    this.soundAllowed = !!s?.backgroundSound;
     this.followSound();
-    const wanted = wantedPage(s);
+    if (s && this.pane) {
+      this.overlayColour = overlayColour(s.backgroundImageOpacity);
+      if (this.overlay) this.overlay.style.backgroundColor = this.overlayColour;
+    }
+    const screen = !!s?.backgroundScreenSpace;
+    if (screen !== this.screen) {
+      this.screen = screen;
+      this.place();
+    }
+    const wanted = s ? wantedPage(s) : null;
     const key = wanted ? `${wanted.network ? 'on' : 'off'} ${wanted.source}` : null;
     if (key === this.key && !retry) return;
     this.key = key;
@@ -180,10 +255,11 @@ export class BackgroundPage {
     if (!wanted) {
       this.remove();
       this.report(null);
-      invoke('background_page_close').catch((e) => log.warn('background', 'background_page_close failed:', e));
+      (this.pane ? invoke('background_page_close', { pane: this.pane }) : invoke('background_page_close'))
+        .catch((e) => log.warn('background', 'background_page_close failed:', e));
       return;
     }
-    invoke<Opened>('background_page_open', { ...wanted, retry })
+    invoke<Opened>('background_page_open', { ...wanted, retry, ...this.paneArg })
       .then((opened) => {
         if (ask !== this.asked) return;
         this.report(null);
@@ -219,7 +295,8 @@ export class BackgroundPage {
     // A new page: it asks for sound itself if it listens.
     this.soundWanted = false;
     const frame = this.doc.createElement('iframe');
-    frame.id = BACKGROUND_FRAME_ID;
+    if (this.pane) frame.className = PANE_FRAME_CLASS;
+    else frame.id = BACKGROUND_FRAME_ID;
     frame.setAttribute('sandbox', BACKGROUND_SANDBOX);
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.setAttribute('aria-hidden', 'true');
@@ -231,10 +308,11 @@ export class BackgroundPage {
       backgroundColor: this.backstop,
     });
     const box = this.doc.createElement('div');
-    box.id = BACKGROUND_BOX_ID;
+    if (!this.pane) box.id = BACKGROUND_BOX_ID;
     box.setAttribute('aria-hidden', 'true');
     Object.assign(box.style, {
-      position: 'fixed', overflow: 'hidden', zIndex: '-1', pointerEvents: 'none', margin: '0', padding: '0',
+      // A pane's: in the pane, under its text (the pane isolates it: pane-backdrop.ts).
+      position: this.pane ? 'absolute' : 'fixed', overflow: 'hidden', zIndex: '-1', pointerEvents: 'none', margin: '0', padding: '0',
     });
     // Clipped without being a scroller where the engine has `clip` (a page's scrollIntoView or #fragment
     // could scroll a hidden-overflow box, and move its picture against the desktop); `hidden` stays
@@ -244,6 +322,14 @@ export class BackgroundPage {
       if (box.scrollLeft !== 0 || box.scrollTop !== 0) box.scrollTo(0, 0);
     });
     box.appendChild(frame);
+    // A pane's: the background colour over the page, as much as the pane's opacity leaves.
+    this.overlay = null;
+    if (this.pane) {
+      const overlay = this.doc.createElement('div');
+      Object.assign(overlay.style, { position: 'absolute', inset: '0', pointerEvents: 'none', backgroundColor: this.overlayColour });
+      box.appendChild(overlay);
+      this.overlay = overlay;
+    }
     frame.addEventListener('load', () => {
       // A network page in the wrapper has no runtime to say it ran: its load is all there is.
       if (this.frame === frame && !opened.served) this.shown(frame);
@@ -253,12 +339,14 @@ export class BackgroundPage {
     this.box = box;
     this.place();
     this.showWhileVisible();
-    this.doc.body.prepend(box);
+    if (this.pane) this.area.prepend(box);
+    else this.doc.body.prepend(box);
     guardFrame(frame, this.focusPane);
   }
 
   private shown(frame: HTMLIFrameElement): void {
-    setBackgroundPageShown(true);
+    if (this.onShown) this.onShown(true);
+    else setBackgroundPageShown(true);
     // Hidden as it ran: the page pauses now.
     if (frame.style.display === 'none') this.showWhileVisible();
   }
@@ -272,20 +360,23 @@ export class BackgroundPage {
     this.box = null;
     this.soundWanted = false;
     this.followSound();
-    setBackgroundPageShown(false);
+    this.overlay = null;
+    if (this.onShown) this.onShown(false);
+    else setBackgroundPageShown(false);
   }
 
   /** The box over the panes' area, and the frame in it where `backgroundRect` says. */
   private place(): void {
     if (!this.frame || !this.box) return;
     const area = this.area.getBoundingClientRect();
-    const r = backgroundRect(area);
+    const r = backgroundRect(area, this.screen);
     if (r.capped && !this.saidCapped) {
       this.saidCapped = true;
       log.info('background', `The desktop is larger than a page is laid out at: the screen space page is laid out at ${Math.round(r.width)} x ${Math.round(r.height)} CSS px and scaled`);
     }
+    // A pane's box is in the pane, at its top left; the window's is fixed over the panes' area.
     Object.assign(this.box.style, {
-      left: `${area.left}px`, top: `${area.top}px`, width: `${area.width}px`, height: `${area.height}px`,
+      left: this.pane ? '0px' : `${area.left}px`, top: this.pane ? '0px' : `${area.top}px`, width: `${area.width}px`, height: `${area.height}px`,
     });
     Object.assign(this.frame.style, {
       left: `${r.left - area.left}px`, top: `${r.top - area.top}px`, width: `${r.width}px`, height: `${r.height}px`,
@@ -318,14 +409,16 @@ export class BackgroundPage {
   }
 
   /**
-   * The window wants the system's sound captured while its page listens, Settings lets it, and the window
-   * shows; told to the Rust side as that changes (it captures while any window wants it).
+   * The page wants the system's sound while it listens, Settings lets it, and the window shows; the window
+   * wants it while any of its pages does (`tellSound`).
    */
   private followSound(): void {
     const on = !!this.frame && this.soundAllowed && this.soundWanted && !this.hidden();
     if (on === this.soundOn) return;
     this.soundOn = on;
-    invoke('background_sound', { on }).catch((e) => log.warn('background', 'background_sound failed:', e));
+    if (on) hearing.add(this);
+    else hearing.delete(this);
+    tellSound();
   }
 
   /** A frame of the system's sound, for the page (only while the window wants it: `followSound`). */

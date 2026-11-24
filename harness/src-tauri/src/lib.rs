@@ -270,16 +270,24 @@ impl Session {
 
     /// Asks Termpaper to quit, and stops the process it started if it has not gone after a while.
     fn stop_termpaper(&self) {
+        self.stop_termpaper_as(false);
+    }
+
+    /// Asks Termpaper to quit (`update`: as for an update, its windows saved to come back, which takes
+    /// longer), and stops it if it has not.
+    fn stop_termpaper_as(&self, update: bool) {
         let Some(process) = lock(&self.process).take() else {
             return;
         };
         if !process.running() {
             return;
         }
-        let asked = self
-            .link
-            .request("app.quit", json!({}), Duration::from_secs(5));
-        let quit = process.wait(Duration::from_secs(15));
+        let asked = self.link.request(
+            "app.quit",
+            json!({ "update": update }),
+            Duration::from_secs(5),
+        );
+        let quit = process.wait(Duration::from_secs(if update { 40 } else { 15 }));
         if !quit {
             process.kill();
             process.wait(Duration::from_secs(5));
@@ -342,7 +350,7 @@ impl Session {
         // so one exit fails one step, not every one after it.
         if !self.link.connected() && !*lock(&self.finished) {
             self.event("termpaper.revive", json!({ "before": id }));
-            if let Err(e) = runner::Target::restart(self) {
+            if let Err(e) = runner::Target::restart(self, false) {
                 self.event(
                     "termpaper.revive.failed",
                     json!({ "before": id, "error": e }),
@@ -528,11 +536,11 @@ impl runner::Target for Session {
     /// Quits Termpaper and starts it again. A start whose main window's page is never ready (seen on
     /// Windows: the page did not load in a minute, as if the last run's WebView2 still held the profile's
     /// folder) is stopped and tried once more, after a moment, before the step fails.
-    fn restart(&self) -> Result<Value, String> {
+    fn restart(&self, update: bool) -> Result<Value, String> {
         let app = APP.get().ok_or("the harness is not up")?;
         let mut tries = Vec::new();
         for attempt in 1..=2 {
-            self.stop_termpaper();
+            self.stop_termpaper_as(update && attempt == 1);
             if attempt > 1 {
                 std::thread::sleep(Duration::from_secs(3));
             }
@@ -615,7 +623,7 @@ async fn harness_record(
 #[tauri::command]
 async fn harness_restart(session: State<'_>) -> Result<Value, String> {
     blocking(session.inner().clone(), |s| {
-        s.action(runner::Target::restart)
+        s.action(|s| runner::Target::restart(s, false))
     })
     .await
 }
