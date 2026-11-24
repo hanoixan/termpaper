@@ -1,15 +1,19 @@
 /**
  * The dev harness's reads of the UI design (harness/checks/ui-design.json), through the page's own events,
  * with no window focused:
- * - `ui.design`: the title bar's buttons, the tabs' shape, gap, corner, fonts and lines, their fades, the
- *   selected tab's hidden title and its pane bar's colour, and Settings' pane bar rows.
+ * - `ui.design`: the title bar's buttons, the tabs' shape, gap, corner, width, fonts and lines, their
+ *   ellipses, height and close button, the selected tab's hidden title, outline and pane bar's colour, the
+ *   strip's height, and Settings' pane bar and tab rows.
  * - `tab.hover`: View tab on hover: a move onto a tab, off the strip, and the strip scrolled under a still
  *   mouse, with the timings.
  * - `settings.search`: what Settings' search shows for a phrase, and its dividers.
  * - `pane.cursor`: a pane's cursor as its renderer draws it, focused and not, and its blink's timing.
  */
 import type { Terminal } from '@xterm/xterm';
-import { overflows } from '../tab-fade';
+import { fullText } from '../tab-fit';
+import { getSettings } from '../settings';
+import { closeButtonSize, tabHeight } from '../tab-look';
+import { frameNow, stripHeightNow } from '../frame';
 import { SCROLL_SETTLE_MS } from '../tab-hover';
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -27,17 +31,23 @@ const FAINT_OPACITY = 0.35;
  */
 const SETTLE_SLACK_MS = 60;
 
-/** 2 pt, in CSS px. */
-const TWO_PT = 8 / 3;
-/** The shell's line against the title (titlebar.css). */
-const SHELL_SHARE = 0.66;
+/** A point, in CSS px. */
+const PT_PX = 4 / 3;
 
-/** A line of a tab (its title or its shell): whether it fades exactly where it does not fit, and as the CSS says. */
-function fadeRight(line: HTMLElement): boolean {
-  if (!shown(line)) return true;
-  const fades = line.classList.contains('tab-fade');
-  const mask = getComputedStyle(line).getPropertyValue('mask-image') || getComputedStyle(line).getPropertyValue('-webkit-mask-image');
-  return fades === overflows(line) && (!fades || /linear-gradient/.test(mask));
+/**
+ * A line of a tab (its title or its shell) as shown against its whole text: whole and fitting, or cut in the
+ * middle (`cut`), its start and its end kept, an ellipsis between, fitting; or not laid out (hidden).
+ */
+function lineFit(line: HTMLElement): { cut: boolean; ok: boolean } {
+  if (!shown(line)) return { cut: false, ok: true };
+  const whole = fullText(line);
+  const text = line.textContent ?? '';
+  const fits = line.scrollWidth - line.clientWidth <= 0.5;
+  if (text === whole) return { cut: false, ok: fits };
+  const at = text.indexOf('…');
+  const head = text.slice(0, at);
+  const tail = text.slice(at + 1);
+  return { cut: true, ok: fits && at >= 0 && whole.startsWith(head) && whole.endsWith(tail) && head.length + tail.length < whole.length };
 }
 
 export function designMetrics() {
@@ -68,8 +78,11 @@ export function designMetrics() {
         <= row.getBoundingClientRect().top + parseFloat(getComputedStyle(row).paddingTop) + 1,
       leadFirst: lead.classList.contains('tab-status-lead') && !!activity && (lead.textContent ?? '').endsWith(' ')
         && (!shown(lead) || activity.getBoundingClientRect().left < shell.getBoundingClientRect().left),
-      fades: [title, shell].filter((l) => l.classList.contains('tab-fade')).length,
-      fadeRight: fadeRight(title) && fadeRight(shell),
+      cuts: [title, shell].filter((l) => lineFit(l).cut).length,
+      fitOk: lineFit(title).ok && lineFit(shell).ok,
+      width: tab.getBoundingClientRect().width,
+      height: tab.getBoundingClientRect().height,
+      close: tab.querySelector('.tab-close')?.getBoundingClientRect(),
     };
   });
   const header = document.querySelector<HTMLElement>('.tab-content:not([style*="display: none"]) .split-view-leaf-focused > .pane-header');
@@ -89,6 +102,13 @@ export function designMetrics() {
     colour: ring.borderTopColor,
     radius: ring.borderTopRightRadius,
   } : null;
+  const settings = getSettings();
+  const wantTab = tabHeight(settings.tabTitleSizePt, settings.tabShellSizePt);
+  const shellLine = settings.tabShellSizePt * PT_PX * 1.2;
+  const range = (key: string) => {
+    const input = document.querySelector<HTMLInputElement>(`.settings-panel input[data-setting="${key}"]`);
+    return input ? [Number(input.min), Number(input.max)] : null;
+  };
   const outlineOk = !!outline && !!active && ringWidths.slice(0, 3).every((w) => w > 0 && w <= 1) && ringWidths[3] === 0
     && outline.colour === getComputedStyle(active).color && outline.radius === cs.borderTopRightRadius;
   return {
@@ -103,12 +123,25 @@ export function designMetrics() {
     radiusOk: cs.borderTopRightRadius === '6px' && corners.every((c) => c === '0px'),
     fontBase: base,
     fonts: { title: r1(lines[0]!.title), shell: r1(lines[0]!.shell) },
-    fontsOk: lines.every((l) => near(l.title - base, TWO_PT, 0.1) && near(l.shell, l.title * SHELL_SHARE, 0.1)),
+    fontsOk: lines.every((l) => (settings.tabTitleSizePt === 0 || near(l.title, settings.tabTitleSizePt * PT_PX, 0.1)) && near(l.shell, settings.tabShellSizePt * PT_PX, 0.1)),
+    titleHidden: settings.tabTitleSizePt === 0 ? tabs.every((t) => !shown(t.querySelector('.tab-title'))) : null,
+    tabWidth: r1(lines[0]!.width),
+    widthOk: lines.every((l) => near(l.width, settings.tabWidth)),
+    tabHeight: r1(lines[0]!.height),
+    tabHeightWanted: wantTab,
+    stripHeight: r1(bar.height),
+    // The strip as tall as the tabs want, the frame allowing (frame.ts: the system's buttons keep it taller),
+    // and the tabs 2 px below its top, flush with its bottom.
+    heightOk: near(bar.height, stripHeightNow()) && bar.height >= wantTab + 2 - 0.6
+      && (frameNow().mode !== 'termpaper' || near(bar.height, wantTab + 2))
+      && lines.every((l) => near(l.height, bar.height - 2)),
+    closeOk: lines.every((l) => !l.close || (l.close.height <= shellLine + 0.5 && near(l.close.height, closeButtonSize(settings.tabShellSizePt)))),
+    ranges: { title: range('tabTitleSizePt'), shell: range('tabShellSizePt'), width: range('tabWidth') },
     titleAbove: lines.every((l) => l.above),
     activeTitleHidden: !!active && !shown(active.querySelector('.tab-title')) && others.every((t) => shown(t.querySelector('.tab-title'))),
     glyphFirst: lines.every((l) => l.leadFirst),
-    fades: lines.reduce((n, l) => n + l.fades, 0),
-    fadeOk: lines.every((l) => l.fadeRight),
+    cuts: lines.reduce((n, l) => n + l.cuts, 0),
+    fitOk: lines.every((l) => l.fitOk),
     paneBar: header ? getComputedStyle(header).backgroundColor : null,
     activeTab: active ? getComputedStyle(active).backgroundColor : null,
     paneBarOk: !!header && !!active && getComputedStyle(header).backgroundColor === getComputedStyle(active).backgroundColor,
@@ -371,9 +404,47 @@ export async function fieldMenu(root: ParentNode, params: Record<string, unknown
   return {
     fieldThere: field.isConnected,
     menuGone: !menu || menu.style.display !== 'block',
-    paneSettingsOpen: paneWas ? !!document.querySelector('.pane-config') : null,
+    paneSettingsOpen: paneWas ? !!document.querySelector('.pane-config:not(.pane-config-closing)') : null,
     settingsOpen: settingsWas ? !!document.querySelector('.settings-panel-open') : null,
     shown,
     value: field.value,
+  };
+}
+
+/**
+ * `pane.settingsClose`: the open Pane Settings closed by `how` (`escape`, `close`: its ×, `outside`: a press on
+ * the pane's text), as the page hears it: how long it took to go (`ms`), whether it slid out to the right
+ * (`slid`), and its transition's duration and easing against the Settings panel's (`same`).
+ */
+export async function paneSettingsClose(params: Record<string, unknown>) {
+  const panel = document.querySelector<HTMLElement>('.pane-config:not(.pane-config-closing)');
+  if (!panel) throw new Error('no Pane Settings open');
+  const how = typeof params.how === 'string' ? params.how : 'escape';
+  // Read now: a computed style is live, and empty once its element has gone.
+  const ownStyle = getComputedStyle(panel);
+  const own = { transitionDuration: ownStyle.transitionDuration, transitionTimingFunction: ownStyle.transitionTimingFunction };
+  const settingsStyle = getComputedStyle(document.querySelector<HTMLElement>('.settings-panel')!);
+  const settings = { transitionDuration: settingsStyle.transitionDuration, transitionTimingFunction: settingsStyle.transitionTimingFunction };
+  const left0 = panel.getBoundingClientRect().left;
+  let maxLeft = left0;
+  const start = performance.now();
+  if (how === 'close') panel.querySelector<HTMLElement>('.pane-config-close')!.click();
+  else if (how === 'outside') {
+    const pane = panel.parentElement!.querySelector<HTMLElement>('.xterm-screen') ?? panel.parentElement!;
+    const r = pane.getBoundingClientRect();
+    pane.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10, button: 0, buttons: 1 }));
+  } else panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  while (panel.isConnected && performance.now() - start < 2000) {
+    await frame();
+    if (panel.isConnected) maxLeft = Math.max(maxLeft, panel.getBoundingClientRect().left);
+  }
+  const ms = performance.now() - start;
+  return {
+    duration: own.transitionDuration,
+    easing: own.transitionTimingFunction,
+    gone: !panel.isConnected,
+    ms: Math.round(ms),
+    same: own.transitionDuration === settings.transitionDuration && own.transitionTimingFunction === settings.transitionTimingFunction,
+    slid: maxLeft > left0 + 20,
   };
 }

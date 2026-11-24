@@ -285,6 +285,17 @@ pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
     let _ = (window, on);
 }
 
+/// The page's tabs want a strip `height` CSS px high (Settings' tab font sizes). Windows, the system's frame:
+/// DWM's frame is extended under all of it (`windows::set_strip_height`); nothing elsewhere, where the page
+/// draws its strip itself.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn set_strip_height(window: &tauri::WebviewWindow, height: f64) {
+    #[cfg(windows)]
+    if system() && height.is_finite() && height > 0.0 {
+        windows::set_strip_height(window, height);
+    }
+}
+
 /// Windows, the system's frame: the system's resize from the window's top (`windows::resize_from_top`);
 /// nothing elsewhere.
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -784,15 +795,38 @@ mod windows {
         }
     }
 
-    /// DWM's frame under the strip, in physical px for the window's DPI.
+    /// The strips the pages' tabs want, in CSS px, by window (`set_strip_height`): Settings' tab font sizes.
+    static WANTED: std::sync::Mutex<Option<std::collections::HashMap<isize, f64>>> =
+        std::sync::Mutex::new(None);
+
+    /// DWM's frame under the strip, in physical px for the window's DPI: the caption buttons' strip, or the
+    /// one the page's tabs want where that is taller (so Mica, or the frame's colour, is under all of it).
     fn extend_frame(hwnd: isize) {
+        let scale = f64::from(dpi(hwnd)) / 96.0;
+        let wanted = WANTED
+            .lock()
+            .ok()
+            .and_then(|w| w.as_ref().and_then(|m| m.get(&hwnd).copied()))
+            .unwrap_or(0.0);
         let margins = Margins {
             left: 0,
             right: 0,
-            top: strip(hwnd),
+            top: strip(hwnd).max((wanted * scale).round() as i32),
             bottom: 0,
         };
         unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
+    }
+
+    /// The page's tabs want a strip `height` CSS px high: DWM's frame is extended under all of it.
+    pub fn set_strip_height(window: &tauri::WebviewWindow, height: f64) {
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
+        let hwnd = hwnd.0 as isize;
+        if let Ok(mut w) = WANTED.lock() {
+            w.get_or_insert_with(Default::default).insert(hwnd, height);
+        }
+        extend_frame(hwnd);
     }
 
     /// The top resize band's answer at `lparam` (a screen point), with its corners, over DWM's buttons too,

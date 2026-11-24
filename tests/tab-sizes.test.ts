@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { middleEllipsis } from '../src/tab-fit';
+import { applyTabLook, closeButtonSize, tabHeight, tabStripHeight } from '../src/tab-look';
+import { parseSettings } from '../src/settings';
+import { setFrame, setTabStripHeight, stripHeightNow } from '../src/frame';
+
+describe('a middle ellipsis', () => {
+  const tenEach = (s: string) => [...s].length * 10;
+  it('keeps the start and the end, as many characters as the room holds', () => {
+    expect(middleEllipsis('abcdefghijklmnop', 100, tenEach)).toBe('abcde…mnop');
+    expect(middleEllipsis('abcdefghijklmnop', 60, tenEach)).toBe('abc…op');
+    expect(middleEllipsis('abcdef', 60, tenEach)).toBe('abcdef');
+    expect(middleEllipsis('abcdef', 5, tenEach)).toBe('…');
+  });
+  it('measures the text, not a count of characters', () => {
+    // Wide W's take more room than narrow i's.
+    const widths = (s: string) => [...s].reduce((n, c) => n + (c === 'W' ? 20 : 5), 0);
+    expect(middleEllipsis('WWWWWWWWiiiiiiii', 60, widths)).toBe('WW…ii');
+    // The same count of characters, the other way round: more of them kept where they are narrow.
+    expect(middleEllipsis('iiiiiiiiWWWWWWWW', 60, widths)).toBe('iii…WW');
+  });
+});
+
+describe('the tabs\' sizes', () => {
+  it('make a 34 px tab in a 36 px strip at the defaults, taller and shorter with the fonts', () => {
+    const s = parseSettings('{}');
+    expect([s.tabTitleSizePt, s.tabShellSizePt, s.tabWidth]).toEqual([11, 8, 128]);
+    expect(tabHeight(11, 8)).toBe(34);
+    expect(tabStripHeight(11, 8)).toBe(36);
+    expect(tabHeight(16, 8)).toBeGreaterThan(34);
+    // No title: the shell line alone.
+    expect(tabHeight(0, 8)).toBe(Math.ceil(8 * 4 / 3 * 1.2) + 3);
+    expect(tabHeight(11, 12)).toBeGreaterThan(tabHeight(11, 8));
+  });
+  it('are clamped into Settings\' ranges', () => {
+    const s = parseSettings('{"tabTitleSizePt": -3, "tabShellSizePt": 2, "tabWidth": 500}');
+    expect([s.tabTitleSizePt, s.tabShellSizePt, s.tabWidth]).toEqual([0, 8, 128]);
+    const t = parseSettings('{"tabTitleSizePt": 99, "tabShellSizePt": 99, "tabWidth": 3}');
+    expect([t.tabTitleSizePt, t.tabShellSizePt, t.tabWidth]).toEqual([24, 24, 16]);
+    expect(parseSettings('{"tabWidth": "wide"}').tabWidth).toBe(128);
+  });
+  it('fit the close button in the shell line', () => {
+    expect(closeButtonSize(24)).toBe(16);
+    expect(closeButtonSize(8)).toBeCloseTo(8 * 4 / 3 * 1.2);
+    expect(closeButtonSize(8)).toBeLessThan(16);
+  });
+  it('are tokens the CSS takes, and size 0 hides the title', () => {
+    const root = document.createElement('div');
+    expect(applyTabLook({ tabTitleSizePt: 0, tabShellSizePt: 10, tabWidth: 64 }, root)).toBe(tabStripHeight(0, 10));
+    expect(root.classList.contains('tp-tab-no-title')).toBe(true);
+    expect(root.style.getPropertyValue('--tp-tab-width')).toBe('64px');
+    expect(root.style.getPropertyValue('--tp-tab-shell-size')).toBe('10pt');
+    applyTabLook({ tabTitleSizePt: 11, tabShellSizePt: 8, tabWidth: 128 }, root);
+    expect(root.classList.contains('tp-tab-no-title')).toBe(false);
+  });
+});
+
+describe('the strip\'s height', () => {
+  it('is the tabs\' in Termpaper\'s frame and Linux\'s, never less than the system\'s caption buttons on Windows or the Mac\'s title bar', () => {
+    const root = document.createElement('div');
+    setFrame({ mode: 'termpaper' }, root);
+    setTabStripHeight(tabStripHeight(16, 12), root);
+    expect(stripHeightNow()).toBe(tabStripHeight(16, 12));
+    expect(root.style.getPropertyValue('--tp-strip-height')).toBe(`${tabStripHeight(16, 12)}px`);
+    setTabStripHeight(tabStripHeight(0, 8), root);
+    expect(stripHeightNow()).toBe(tabStripHeight(0, 8));
+    setFrame({ mode: 'system', platform: 'linux', stripHeight: 36 }, root);
+    expect(stripHeightNow()).toBe(tabStripHeight(0, 8));
+    for (const platform of ['windows', 'macos']) {
+      setFrame({ mode: 'system', platform, stripHeight: 36 }, root);
+      expect(stripHeightNow()).toBe(36);
+      setTabStripHeight(50, root);
+      expect(stripHeightNow()).toBe(50);
+      setTabStripHeight(tabStripHeight(0, 8), root);
+    }
+    setFrame({ mode: 'termpaper' }, root);
+    setTabStripHeight(36, root);
+  });
+});

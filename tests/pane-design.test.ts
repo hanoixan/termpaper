@@ -4,7 +4,7 @@ import { resolve } from 'path';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async (cmd: string) => (cmd === 'list_shells' ? [{ name: 'Command Prompt', path: 'cmd.exe' }] : [])) }));
 
-import { openPaneConfig, slidIn } from '../src/pane-config';
+import { openPaneConfig, PANEL_SLIDE_MS, slidIn } from '../src/pane-config';
 import { SettingsPanel } from '../src/settings-panel';
 import { defaultSetting, PANE_BAR_MIN_PX, parseSettings } from '../src/settings';
 import { applyPaneHeaderSettings, createPaneHeader, releasePaneHeader } from '../src/pane-header';
@@ -33,8 +33,41 @@ describe('Pane Settings', () => {
     expect(header.querySelector('.settings-title')!.textContent).toBe('Pane settings');
     expect(panel.querySelector('.pane-config-done')).toBeNull();
     // Its × closes it, as Settings' does.
-    header.querySelector<HTMLButtonElement>('.pane-config-close')!.click();
-    expect(container.querySelector('.pane-config')).toBeNull();
+    vi.useFakeTimers();
+    try {
+      header.querySelector<HTMLButtonElement>('.pane-config-close')!.click();
+      // It slides out, as Settings does, then goes.
+      expect(panel.isConnected).toBe(true);
+      expect(panel.classList.contains('pane-config-open')).toBe(false);
+      expect(panel.classList.contains('pane-config-closing')).toBe(true);
+      panel.dispatchEvent(new Event('transitionend'));
+      expect(panel.isConnected).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('slide out at the Settings panel\'s speed, gone without a transition\'s end too', async () => {
+    vi.useFakeTimers();
+    try {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      await openPaneConfig({ shellPath: 'cmd.exe', startCwd: null, initialCommand: null, container, terminal: { focus: vi.fn() } }, { restart: vi.fn() });
+      const panel = container.querySelector<HTMLElement>('.pane-config')!;
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(panel.classList.contains('pane-config-closing')).toBe(true);
+      vi.advanceTimersByTime(PANEL_SLIDE_MS);
+      expect(panel.isConnected).toBe(true);
+      vi.advanceTimersByTime(100);
+      expect(panel.isConnected).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    const seconds = (rule: string) => Number(/transition: \w+ ([\d.]+)s ease/.exec(rule)?.[1]);
+    const dialogs = /\.pane-config \{[^}]*\}/.exec(css('dialogs.css'))![0];
+    const settings = /\.settings-panel \{[^}]*\}/.exec(css('settings.css'))![0];
+    expect(seconds(dialogs) * 1000).toBe(PANEL_SLIDE_MS);
+    expect(seconds(settings)).toBe(seconds(dialogs));
   });
 
   it('lie along the pane\'s right side from its bar to its bottom, 280 px wide or the pane\'s width', () => {

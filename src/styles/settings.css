@@ -3,10 +3,10 @@
 
 .settings-panel {
   position: fixed;
-  top: 36px;
+  top: var(--tp-strip-height, 36px);
   right: -280px;
   width: 280px;
-  height: calc(100vh - 36px);
+  height: calc(100vh - var(--tp-strip-height, 36px));
   display: flex;
   flex-direction: column;
   background: var(--tp-mantle);

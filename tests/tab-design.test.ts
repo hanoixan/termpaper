@@ -14,7 +14,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
 
 import { TabManager } from '../src/tab-manager';
 import { SCROLL_SETTLE_MS, TabHover } from '../src/tab-hover';
-import { fadeIfOverflowing, FADE_PART, FADE_TO } from '../src/tab-fade';
+import { fitLine, fullText } from '../src/tab-fit';
 import { getSettings, parseSettings } from '../src/settings';
 import { installFakeTree, made, setUpPage } from './fixtures/tab-harness';
 
@@ -58,18 +58,17 @@ describe('a tab', () => {
     expect(statuses.every((s) => s.style.display === '')).toBe(true);
   });
 
-  it('fades a line too long for it, and only that line', async () => {
+  it('cuts a line too long for it in the middle, to its width, and leaves one that fits whole', async () => {
     await tabs.createTab(null, 'a');
     const title = document.querySelector<HTMLElement>('.tab-title')!;
-    const shell = document.querySelector<HTMLElement>('.tab-shell')!;
-    laidOut(title, 100, 160);
-    laidOut(shell, 100, 60);
-    tabs.applyTabActivityVisibility(true);
-    expect(title.classList.contains('tab-fade')).toBe(true);
-    expect(shell.classList.contains('tab-fade')).toBe(false);
-    laidOut(title, 100, 100);
-    expect(fadeIfOverflowing(title)).toBe(false);
-    expect(title.classList.contains('tab-fade')).toBe(false);
+    // Laid out 10 px a character, in a 100 px line (jsdom lays nothing out).
+    Object.defineProperty(title, 'clientWidth', { configurable: true, get: () => 100 });
+    Object.defineProperty(title, 'scrollWidth', { configurable: true, get: () => [...(title.textContent ?? '')].length * 10 });
+    fitLine(title, 'C:/Users/sean/projects/termpaper/src');
+    expect(title.textContent).toBe('C:/Us\u2026/src');
+    expect(fullText(title)).toBe('C:/Users/sean/projects/termpaper/src');
+    fitLine(title, 'short');
+    expect(title.textContent).toBe('short');
   });
 });
 
@@ -80,17 +79,17 @@ describe('the tabs\' look (titlebar.css)', () => {
     expect(titlebar).toMatch(/--tp-tab-radius: 6px/);
     expect(titlebar).toMatch(/#titlebar-tabs \{[^}]*--tp-tab-gap: 2px[^}]*padding: var\(--tp-tab-gap\) 0 0 var\(--tp-tab-gap\)/);
   });
-  it('has the title 2 pt larger than the tab\'s text, and the shell\'s line 66 % of the title', () => {
-    expect(titlebar).toMatch(/\.tab-title \{[^}]*font-size: calc\(1em \+ 2pt\)/);
-    expect(titlebar).toMatch(/\.tab-shell-row \{[^}]*font-size: calc\(\(1em \+ 2pt\) \* 0\.66\)/);
+  it('takes the title\'s and the shell line\'s sizes, the width and the close button\'s from Settings', () => {
+    expect(titlebar).toMatch(/\.tab-title \{[^}]*font-size: var\(--tp-tab-title-size, 11pt\)/);
+    expect(titlebar).toMatch(/\.tab-shell-row \{[^}]*font-size: var\(--tp-tab-shell-size, 8pt\)/);
+    expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*width: var\(--tp-tab-width, 128px\)/);
+    expect(titlebar).toMatch(/\.tab-close \{[^}]*width: var\(--tp-tab-close-size, 16px\);[^}]*height: var\(--tp-tab-close-size, 16px\)/);
   });
-  it('hides the selected tab\'s title', () => {
-    expect(titlebar).toMatch(/\.titlebar-tab\.active \.tab-title \{ display: none; \}/);
+  it('hides the selected tab\'s title, and every title at size 0', () => {
+    expect(titlebar).toMatch(/\.titlebar-tab\.active \.tab-title, html\.tp-tab-no-title \.tab-title \{ display: none; \}/);
   });
-  it('fades over the last 20 % of a line, to half its opacity, with no ellipsis', () => {
-    const stop = `#000 ${(1 - FADE_PART) * 100}%, rgba(0, 0, 0, ${FADE_TO}) 100%`;
-    expect(titlebar).toContain(`mask-image: linear-gradient(to right, ${stop});`);
-    expect(titlebar).toContain(`-webkit-mask-image: linear-gradient(to right, ${stop});`);
+  it('has no fade: a line too long is cut in the middle (tab-fit.ts)', () => {
+    expect(titlebar).not.toMatch(/mask-image/);
     expect(titlebar).not.toMatch(/\.tab-(title|shell) \{[^}]*text-overflow: ellipsis/);
   });
   it('colours the focused pane\'s bar as the selected tab', () => {

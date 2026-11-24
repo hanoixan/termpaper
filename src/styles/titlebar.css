@@ -34,7 +34,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 12px;
+  /* Its lines' room (tab-look.ts: the tab is as tall as its lines and this, above and below), and at its
+     sides 12 px, less in a narrow tab. */
+  padding: var(--tp-tab-pad-y, 1.5px) clamp(1px, calc(var(--tp-tab-width, 128px) * 0.09375), 12px);
   box-sizing: border-box;
   border-top-right-radius: var(--tp-tab-radius);
   background: var(--tp-chrome-tab);
@@ -45,8 +47,11 @@
   border: none;
   outline: none;
   white-space: nowrap;
-  min-width: 80px;
-  max-width: 180px;
+  /* Settings' Tab width (tab-look.ts), whatever its text. */
+  flex: none;
+  width: var(--tp-tab-width, 128px);
+  min-width: 0;
+  overflow: hidden;
   border-right: 1px solid var(--tp-chrome-bar);
   transition: background 0.1s, color 0.1s;
 }
@@ -73,13 +78,15 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  /* 16 px, or the shell line's height where that is less (tab-look.ts closeButtonSize). */
+  flex: none;
+  width: var(--tp-tab-close-size, 16px);
+  height: var(--tp-tab-close-size, 16px);
   border-radius: 3px;
   border: none;
   background: transparent;
   color: var(--tp-chrome-text-dim);
-  font-size: 14px;
+  font-size: calc(var(--tp-tab-close-size, 16px) * 0.875);
   line-height: 1;
   cursor: pointer;
   padding: 0;
@@ -287,12 +294,13 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
 .titlebar-tab.dragging { visibility: hidden; }
 
 /*
- * A tab's text (tab-manager.ts): its title, 2 pt larger than the tab's 12 px, over a line of its activity
- * glyph, a space, its shell and its bell, 66 % of the title's size. The selected tab's title is hidden: its pane bar
- * shows it. Each box hides its overflow and clips at its padding box: padding above and below, taken back
- * by a negative margin, gives a font's ink room past its line (accents and descenders, and capitals on
- * WSL's fallback font, were cut) and leaves the lines where they were. A title or shell too long for its
- * line fades over its last 20 % to half its opacity (`tab-fade`, tab-fade.ts), with no ellipsis.
+ * A tab's text (tab-manager.ts): its title, in Settings' Tab title size (none at 0), over a line of its
+ * activity glyph, a space, its shell and its bell, in Tab shell size (tab-look.ts). The selected tab's title
+ * is hidden: its pane bar shows it. Each box hides its overflow and clips at its padding box: padding above
+ * and below, taken back by a negative margin, gives a font's ink room past its line (accents and descenders,
+ * and capitals on WSL's fallback font, were cut) and leaves the lines where they were. A title or shell too
+ * long for its line is cut in the middle to the line's width, an ellipsis between its start and its end
+ * (tab-fit.ts).
  */
 .tab-text {
   flex: 1;
@@ -305,9 +313,9 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
   justify-content: center;
   line-height: 1.2;
 }
-.tab-title { font-size: calc(1em + 2pt); overflow: hidden; text-overflow: clip; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
-.titlebar-tab.active .tab-title { display: none; }
-.tab-shell-row { display: flex; align-items: baseline; font-size: calc((1em + 2pt) * 0.66); overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
+.tab-title { font-size: var(--tp-tab-title-size, 11pt); overflow: hidden; text-overflow: clip; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
+.titlebar-tab.active .tab-title, html.tp-tab-no-title .tab-title { display: none; }
+.tab-shell-row { display: flex; align-items: baseline; font-size: var(--tp-tab-shell-size, 8pt); overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
 .tab-shell {
   flex: 1;
   min-width: 0;
@@ -317,10 +325,6 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
   opacity: 0.5;
   padding-block: 0.5em;
   margin-block: -0.5em;
-}
-.tab-fade {
-  -webkit-mask-image: linear-gradient(to right, #000 80%, rgba(0, 0, 0, 0.5) 100%);
-  mask-image: linear-gradient(to right, #000 80%, rgba(0, 0, 0, 0.5) 100%);
 }
 /* A tab's panes (shown while it is the active tab) */
 .tab-content { width: 100%; height: 100%; }

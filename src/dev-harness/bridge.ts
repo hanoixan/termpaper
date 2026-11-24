@@ -52,7 +52,7 @@ import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 import { slidIn } from '../pane-config';
-import { designMetrics, fieldMenu, paneCursor, settingsSearch, tabHover } from './ui-design';
+import { designMetrics, fieldMenu, paneCursor, paneSettingsClose, settingsSearch, tabHover } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
@@ -1274,6 +1274,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return tabHover(params, (i) => (tabs.treeOf(tabs.tabIds()[i] ?? '')?.getAllLeaves() ?? []).map((l) => l.terminal));
     case 'ui.fieldMenu':
       return fieldMenu(root, params);
+    case 'pane.settingsClose':
+      return paneSettingsClose(params);
     case 'settings.search':
       return settingsSearch(params);
     case 'pane.cursor':

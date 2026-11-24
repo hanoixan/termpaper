@@ -5,6 +5,9 @@ import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
 import { describeError, log, warnWith } from './log';
 import { applyChrome, parseHex } from './chrome';
 import { imagePad, onScreenGeometry, paddedPlacement, screenGeometry, setScreenSpaceWanted } from './screen-space';
+import {
+  clampTabSize, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX,
+} from './tab-look';
 import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, type UnfocusedCursor } from './cursor-style';
 
 export interface Settings {
@@ -54,6 +57,12 @@ export interface Settings {
   showTabActivity: boolean;
   /** Hovering a tab shows its view until the mouse leaves it (tab-hover.ts). */
   viewTabOnHover: boolean;
+  /** The tabs' title size in pt; 0 shows no title (tab-look.ts). */
+  tabTitleSizePt: number;
+  /** The tabs' shell line's size in pt, TAB_SHELL_MIN_PT at least. */
+  tabShellSizePt: number;
+  /** A tab's width in px, TAB_WIDTH_MIN_PX to TAB_WIDTH_MAX_PX. */
+  tabWidth: number;
   spawnBehavior: string;
   terminalPadding: number;
   fontFamily: string;
@@ -149,6 +158,9 @@ const DEFAULTS: Readonly<Settings> = {
   overrideContrast: 0,
   showTabActivity: true,
   viewTabOnHover: true,
+  tabTitleSizePt: TAB_TITLE_DEFAULT_PT,
+  tabShellSizePt: TAB_SHELL_MIN_PT,
+  tabWidth: TAB_WIDTH_MAX_PX,
   spawnBehavior: 'newWindow',
   terminalPadding: 8,
   fontFamily: 'Cascadia Code',
@@ -160,7 +172,7 @@ const DEFAULTS: Readonly<Settings> = {
   focusMinHeight: 0,
   miniSplitRows: 6,
   focusedCursor: 'blinkingBar',
-  unfocusedCursor: 'bar',
+  unfocusedCursor: 'faintBar',
   paneShowsTimeModified: false,
   alwaysAllowContent: false,
   windowFrame: 'system',
@@ -207,6 +219,10 @@ export function parseSettings(raw: string): Settings {
   if (!('showLaunchWindow' in parsed) && (parsed as Record<string, unknown>).restoreSession === false) merged.showLaunchWindow = false;
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   if (merged.backgroundType !== 'webpage') merged.backgroundType = 'image';
+  // The tabs' sizes, within Settings' ranges (tab-look.ts).
+  merged.tabTitleSizePt = clampTabSize(merged.tabTitleSizePt, 0, TAB_TITLE_MAX_PT, TAB_TITLE_DEFAULT_PT);
+  merged.tabShellSizePt = clampTabSize(merged.tabShellSizePt, TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT);
+  merged.tabWidth = clampTabSize(merged.tabWidth, TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, TAB_WIDTH_MAX_PX);
   // Settings' least pane bar height: one saved lower when it went to 1 px (a bare line) is taken as it.
   if (merged.paneHeaderHeight < PANE_BAR_MIN_PX) merged.paneHeaderHeight = PANE_BAR_MIN_PX;
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);

@@ -19,10 +19,37 @@ let open: HTMLElement | null = null;
 /** The open panel's close, as Escape closes it (the pane's terminal takes the keyboard back). */
 let closeOpen: (() => void) | null = null;
 
+/**
+ * How long Pane Settings take to slide in and out: the Settings panel's (settings.css, dialogs.css: 0.2 s,
+ * ease).
+ * @internal Exported for its tests.
+ */
+export const PANEL_SLIDE_MS = 200;
+
+/** Panels sliding out: gone once their slide ends (or a little after, should no transition end come). */
+const closing = new Set<HTMLElement>();
+
+/**
+ * Close the panel shown: it slides out to the pane's right, as the Settings panel does to the window's, and
+ * goes; one still sliding out goes at once when another opens.
+ */
 function closePaneConfig(): void {
-  open?.remove();
+  for (const panel of closing) panel.remove();
+  closing.clear();
+  const panel = open;
   open = null;
   closeOpen = null;
+  if (!panel) return;
+  closing.add(panel);
+  panel.classList.remove('pane-config-open');
+  panel.classList.add('pane-config-closing');
+  const gone = () => {
+    clearTimeout(late);
+    closing.delete(panel);
+    panel.remove();
+  };
+  const late = setTimeout(gone, PANEL_SLIDE_MS + 100);
+  panel.addEventListener('transitionend', (e) => { if (e.target === panel) gone(); });
 }
 
 /** Closes the pane settings shown in `container`, as Escape does; whether they were shown there (the pane's gear toggles them). */

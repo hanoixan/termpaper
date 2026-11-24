@@ -533,6 +533,13 @@ fn window_set_mica(window: tauri::WebviewWindow, on: bool) {
     frame::set_mica(&window, on);
 }
 
+/// The strip's height the page's tabs want, in CSS px (Settings' tab font sizes): the system's frame on
+/// Windows is extended under all of it.
+#[tauri::command]
+fn window_set_strip_height(window: tauri::WebviewWindow, height: f64) {
+    frame::set_strip_height(&window, height);
+}
+
 /// Whether `name` is set to 1 in the app's environment.
 fn env_is_one(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| v == "1")
@@ -1516,6 +1523,7 @@ fn app_commands() -> (
         window_corners_square,
         window_frame,
         window_set_mica,
+        window_set_strip_height,
         window_resize_from_top,
         window_set_inner_size,
         create_session,

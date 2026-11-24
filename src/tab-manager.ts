@@ -27,7 +27,7 @@ import { log, errorKind, warnWith } from './log';
 import { BELL_ICON } from './icons';
 import { windowSize } from './window-options';
 import { TabHover } from './tab-hover';
-import { TabFades } from './tab-fade';
+import { fitLine, TabFits } from './tab-fit';
 
 export { setNewDropdownMode } from './tab-focus-mode';
 export type { NewButtonMode } from './tab-focus-mode';
@@ -194,8 +194,8 @@ export class TabManager {
   private revealing: { frame: number; cap: ReturnType<typeof setTimeout>; subs: ({ dispose(): void } | undefined)[] } | null = null;
   /** The wait before a viewed tab's panes may take WebGL contexts (`viewTab`). */
   private viewDwell: ReturnType<typeof setTimeout> | null = null;
-  /** Each tab's title and shell, faded where too long (tab-fade.ts). */
-  private fades = new TabFades();
+  /** Each tab's title and shell, cut in the middle where too long (tab-fit.ts). */
+  private fits = new TabFits();
   /** Sessions being released, waiting for the mark that their output before the hold has all arrived. */
   private heldWaits = new Map<string, () => void>();
   /** How long a tear-off waits for that mark before going on without it. */
@@ -560,7 +560,7 @@ export class TabManager {
     // Its text's capitals centred in their lines, whatever the font's ascent and descent (text-centre.ts).
     centreCaps(tabLabel);
     centreCaps(tabShellLabel);
-    this.fades.watch(tabEl, [tabLabel, tabShellLabel]);
+    this.fits.watch(tabEl, [tabLabel, tabShellLabel]);
     this.dragController.attachTab(tabEl);
 
     const tab: TabSession = {
@@ -663,7 +663,7 @@ export class TabManager {
     tab.viewTree.detach();
 
     if (this.viewedTabId === tabId) this.viewedTabId = null;
-    this.fades.unwatch(tab.tabElement);
+    this.fits.unwatch(tab.tabElement);
     tab.container.remove();
     tab.tabElement.remove();
     this.tabs.delete(tabId);
@@ -912,10 +912,9 @@ export class TabManager {
     if (!leaf) return;
 
     const raw = tabLabel({ shell: tab.shellName, cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
-    // Whole: a title too long for its tab fades out at the tab's edge (tab-fade.ts).
-    setText(tab.tabLabel, raw.trim());
-    setText(tab.tabShellLabel, tab.shellName);
-    this.fades.refresh(tab.tabElement);
+    // A title or shell too long for its line is cut in the middle, to the line's width (tab-fit.ts).
+    fitLine(tab.tabLabel, raw.trim());
+    fitLine(tab.tabShellLabel, tab.shellName);
   }
 
   /**
@@ -1056,8 +1055,8 @@ export class TabManager {
     tab.container.style.display = 'flex';
     tab.tabElement.classList.add('active');
     this.activeTabId = tabId;
-    // The selected tab's title is hidden, the others' shown: each faded as it fits now.
-    for (const [, t] of this.tabs) this.fades.refresh(t.tabElement);
+    // The selected tab's title is hidden, the others' shown: each fitted to its room now.
+    for (const [, t] of this.tabs) this.fits.refresh(t.tabElement);
     // Shown again: new contexts, their canvas textures uploaded again. One taken while the tab was viewed
     // on hover is kept, the pane now as recently used as any shown (`touch`).
     for (const leaf of tab.viewTree.getAllLeaves()) {
@@ -1092,7 +1091,7 @@ export class TabManager {
     tab.tabGlyph.dispose();
     tab.viewTree.dispose();
     if (this.viewedTabId === tabId) this.viewedTabId = null;
-    this.fades.unwatch(tab.tabElement);
+    this.fits.unwatch(tab.tabElement);
 
     // Remove DOM
     tab.container.remove();
@@ -1133,8 +1132,20 @@ export class TabManager {
     const display = show ? '' : 'none';
     for (const [, tab] of this.tabs) {
       for (const status of tab.tabElement.querySelectorAll<HTMLElement>('.tab-status')) status.style.display = display;
-      this.fades.refresh(tab.tabElement);
+      this.fits.refresh(tab.tabElement);
     }
+  }
+
+  /**
+   * Settings' tab sizes changed (tab-look.ts): each tab's lines centred and fitted again in their new font
+   * and width.
+   */
+  applyTabLook(): void {
+    for (const [, tab] of this.tabs) {
+      centreCaps(tab.tabLabel);
+      centreCaps(tab.tabShellLabel);
+    }
+    this.fits.refreshAll();
   }
 
   /** Settings' View tab on hover turned off: the selected tab's view again. */
