@@ -26,6 +26,7 @@ export function stubPage(): void {
 /** keyCodes of the keys the tests press (Chromium's, which xterm and win32-input-mode read). */
 const KEY_CODES: Record<string, number> = {
   Equal: 187, Minus: 189, KeyB: 66, Digit0: 48, NumpadAdd: 107, NumpadSubtract: 109, Numpad0: 96, KeyA: 65, ControlLeft: 17,
+  KeyC: 67, KeyV: 86, Insert: 45,
 };
 
 interface Pane {

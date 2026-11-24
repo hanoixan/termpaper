@@ -293,3 +293,17 @@
 }
 .link-confirm-scheme, .link-confirm-handler { color: var(--tp-overlay0); font-size: 11px; padding-top: 6px; }
 .link-confirm-handler { padding-top: 2px; }
+
+/* The question before a multi-line paste (paste-warning.ts): the text's first lines, as they would be typed. */
+.paste-warning-overlay { z-index: 110; }
+.paste-warning-text {
+  max-height: 132px;
+  overflow: auto;
+  padding: 5px 6px;
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  background: var(--tp-surface0);
+  color: var(--tp-text);
+  font-family: var(--tp-font-mono);
+  white-space: pre;
+}

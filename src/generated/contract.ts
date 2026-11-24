@@ -58,6 +58,8 @@ export const APP_COMMANDS = [
   'clipboard_read_text',
   'clipboard_write_text',
   'native_paste',
+  'clipboard_key_pressed',
+  'clipboard_key_taken',
   'window_is_maximized',
   'window_set_maximized',
   'window_corners_square',

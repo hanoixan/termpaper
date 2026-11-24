@@ -443,13 +443,14 @@ export class MiniSplit {
       fontSize: this.main.options.fontSize,
       theme: this.main.options.theme,
       allowTransparency: true,
-      // As the pane's (terminal.ts): a right click selects nothing.
+      // As the pane's (terminal.ts): a right click selects nothing, and Option+drag selects on the Mac.
       rightClickSelectsWord: false,
       // The pane's cursor (Settings' Focused Cursor and Unfocused Cursor): the strip has the keyboard.
       cursorStyle: this.main.options.cursorStyle,
       cursorBlink: this.main.options.cursorBlink,
       cursorBlinkInterval: this.main.options.cursorBlinkInterval,
       cursorInactiveStyle: this.main.options.cursorInactiveStyle,
+      macOptionClickForcesSelection: true,
       cols: this.main.cols,
       rows: this.main.rows,
       scrollback: 0,

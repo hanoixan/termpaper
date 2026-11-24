@@ -10,11 +10,19 @@
  * frames are documents of their own: their page runtime does the same there.
  * On Windows the engine's menus and keys are also off at the source
  * (src-tauri/src/engine.rs).
+ *
+ * A text field takes the copy and paste keys a pane takes (keys/clipboard-keys.ts), so they are the same
+ * everywhere in Termpaper: on Windows and Linux Ctrl+Shift+C and Ctrl+Insert copy, Ctrl+Shift+V and
+ * Shift+Insert paste, besides the engine's own Ctrl+C and Ctrl+V; on the Mac Cmd+C, Cmd+V and Cmd+A, through
+ * the Edit menu (its Select All is the app's: `selectAllInField`).
  */
 
 import { copyText, pasteNatively, readClipboard } from './clipboard';
+import { clipboardKeyOf, keyPlatform } from './keys/clipboard-keys';
+import { invoke } from './invoke';
 import { log, warnWith } from './log';
 
+/** Whether `target` is a text field of the app's (not xterm's helper textarea, which is the terminal). */
 function editable(target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement | HTMLElement {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
@@ -53,6 +61,62 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 `;
 
+/** A field's text, its selection and the clipboard: Termpaper's, never the engine's API, whose read asks in its own prompt. */
+function fieldOps(field: HTMLElement) {
+  const doc = field.ownerDocument;
+  const input = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
+  const selected = () => (input ? input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0) : doc.getSelection()?.toString() ?? '');
+  const insert = (text: string) => {
+    field.focus();
+    if (input) input.setRangeText(text, input.selectionStart ?? 0, input.selectionEnd ?? 0, 'end');
+    else doc.execCommand('insertText', false, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  return {
+    cut: () => { const t = selected(); if (t) { copyText(t, 'cut'); insert(''); } },
+    copy: () => { const t = selected(); if (t) copyText(t); },
+    paste: () => { if (!pasteNatively(field, (text) => log.warn('clipboard', text))) readClipboard().then((t) => { if (t) insert(t); }).catch(warnWith('clipboard', 'Could not paste:')); },
+    selectAll: () => { field.focus(); if (input) input.select(); else doc.execCommand('selectAll'); },
+  };
+}
+
+/**
+ * The Mac's Edit menu's Select All (src-tauri/src/edit_menu.rs), for what has the keyboard: a text field of the
+ * app's, all of its text; a program's page (its frame), all of the page's own, by its runtime
+ * (protocol/page-runtime.ts); else the focused pane (`pane`), unless something else has the keyboard.
+ */
+export function editMenuSelectAll(doc: Document, pane: { container: HTMLElement; terminal: { selectAll(): void } } | null): void {
+  const has = doc.activeElement;
+  if (editable(has)) {
+    fieldOps(has).selectAll();
+    return;
+  }
+  if (has instanceof HTMLIFrameElement) {
+    has.contentWindow?.postMessage({ type: 'termpaper', name: '_select_all' }, '*');
+    return;
+  }
+  if (pane && (!has || has === doc.body || pane.container.contains(has))) pane.terminal.selectAll();
+}
+
+/**
+ * A copy or paste key in a text field, as a pane takes it (keys/clipboard-keys.ts): done here, through
+ * Termpaper's clipboard, where the engine would do something else or nothing (Ctrl+Shift+C opens no devtools,
+ * Ctrl+Shift+V and the Insert keys paste and copy the same in every engine). Ctrl+C, Ctrl+V and the Mac's Cmd
+ * keys are the engine's own (the Mac's through its Edit menu), which do the same. True when it was done here.
+ */
+function fieldClipboardKey(e: KeyboardEvent, field: HTMLElement, platform = keyPlatform()): boolean {
+  if (platform === 'mac' || e.type !== 'keydown') return false;
+  if (e.ctrlKey && !e.shiftKey && e.key !== 'Insert') return false;
+  const action = clipboardKeyOf(e, { platform, ctrlVPastes: true, hasSelection: true });
+  if (!action || action === 'selectAll') return false;
+  e.preventDefault();
+  // The press is the field's: no program's page in this window may take it for a request of its own
+  // (page-clipboard.ts), a held key's repeats included.
+  invoke('clipboard_key_taken').catch(() => {});
+  if (!e.repeat) fieldOps(field)[action]();
+  return true;
+}
+
 let fieldMenu: HTMLElement | null = null;
 
 function hideFieldMenu(): void {
@@ -68,21 +132,8 @@ function showFieldMenu(doc: Document, field: HTMLElement, x: number, y: number):
   }
   const menu = fieldMenu;
   menu.replaceChildren();
-  const input = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
-  const selected = () => (input ? input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0) : doc.getSelection()?.toString() ?? '');
-  const insert = (text: string) => {
-    field.focus();
-    if (input) input.setRangeText(text, input.selectionStart ?? 0, input.selectionEnd ?? 0, 'end');
-    else doc.execCommand('insertText', false, text);
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  };
-  const actions: [string, () => void][] = [
-    // The clipboard through Termpaper (clipboard.ts), never the engine's API, whose read asks in its own prompt.
-    ['Cut', () => { const t = selected(); if (t) { copyText(t, 'cut'); insert(''); } }],
-    ['Copy', () => { const t = selected(); if (t) copyText(t); }],
-    ['Paste', () => { if (!pasteNatively(field, (text) => log.warn('clipboard', text))) readClipboard().then((t) => { if (t) insert(t); }).catch(warnWith('clipboard', 'Could not paste:')); }],
-    ['Select All', () => { field.focus(); if (input) input.select(); else doc.execCommand('selectAll'); }],
-  ];
+  const ops = fieldOps(field);
+  const actions: [string, () => void][] = [['Cut', ops.cut], ['Copy', ops.copy], ['Paste', ops.paste], ['Select All', ops.selectAll]];
   for (const [label, act] of actions) {
     const item = doc.createElement('div');
     item.className = 'split-menu-item';
@@ -137,6 +188,9 @@ export function suppressBrowserMenus(doc: Document): () => void {
     // The terminal's keys are its program's: xterm takes them (and prevents their default) itself.
     if (!isTerminal(e.target) && isBrowserKey(e)) e.preventDefault();
   };
+  // A field's copy and paste keys, as a pane's: in capture, so a dialog that keeps its keys to itself has them too.
+  const onFieldKey = (e: KeyboardEvent) => { if (editable(e.target)) fieldClipboardKey(e, e.target); };
+  doc.addEventListener('keydown', onFieldKey, true);
   // Bubbling, so a menu the app shows itself (it prevents the default) is seen as such.
   doc.addEventListener('contextmenu', onMenu);
   doc.addEventListener('mousedown', onButton);
@@ -159,6 +213,7 @@ export function suppressBrowserMenus(doc: Document): () => void {
     doc.removeEventListener('drop', onDrop);
     doc.removeEventListener('click', onClick);
     doc.removeEventListener('keydown', onKey);
+    doc.removeEventListener('keydown', onFieldKey, true);
     doc.removeEventListener('focusin', onFocusIn);
     style.remove();
     fieldMenu?.remove();

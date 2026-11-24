@@ -33,13 +33,13 @@ describe('the system clipboard, through Termpaper', () => {
   });
 
   it('pastes into a pane through its paste (bracketed, its input and progress), as typed', async () => {
-    const terminal = { paste: vi.fn() };
+    const terminal = { paste: vi.fn(), modes: { bracketedPasteMode: false } };
     await pasteClipboard(terminal);
     expect(terminal.paste).toHaveBeenCalledWith('from the system');
   });
 
   it('pastes nothing from an empty clipboard, or one that could not be read', async () => {
-    const terminal = { paste: vi.fn() };
+    const terminal = { paste: vi.fn(), modes: { bracketedPasteMode: false } };
     invoke.mockResolvedValueOnce(null);
     await pasteClipboard(terminal);
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
@@ -51,7 +51,7 @@ describe('the system clipboard, through Termpaper', () => {
   });
 
   it('tells the pane when the clipboard could not be read (held, too big), for its strip', async () => {
-    const terminal = { paste: vi.fn() };
+    const terminal = { paste: vi.fn(), modes: { bracketedPasteMode: false } };
     const notice = vi.fn();
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     invoke.mockRejectedValueOnce(new Error('the clipboard is held by another program'));

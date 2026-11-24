@@ -112,7 +112,7 @@ Press the gear at the right end of a pane's bar (or choose **Pane Settings…** 
 
 ## Pane Menu
 
-Shift+right-click anywhere in a terminal pane to open the pane menu at the pointer. The keyboard's menu key, or **Shift+F10** on Windows and Linux, opens it in the middle of the pane with the keyboard in it (neither key is sent to the program): Up, Down, Home and End move along its items, Enter or Space chooses one, and Escape closes it. A plain right click belongs to the terminal: a program that reads the mouse (Claude Code, vim with `mouse=a`) gets it, and otherwise it does nothing. Shift+right click is never sent to the program, even if Shift is let go before the button; and a right click begun without Shift stays the program's, press and release, even if Shift is pressed before the button is let go. On macOS Ctrl+click is the right button, as elsewhere on the Mac: a program reading the mouse, or a page over its cells, gets it as a right click (a Ctrl+drag as a right drag), and Ctrl+Shift+click opens the pane menu. The Mac has no menu key, and Shift+F10 stays the program's there: the pane menu is Ctrl+Shift+click's.
+Shift+right-click anywhere in a terminal pane to open the pane menu at the pointer. The keyboard's menu key, or **Shift+F10** on Windows and Linux, opens it in the middle of the pane with the keyboard in it (neither key is sent to the program): Up, Down, Home and End move along its items, Enter or Space chooses one, and Escape closes it. A plain right click belongs to the terminal: a program that reads the mouse (Claude Code, vim with `mouse=a`) gets it, and otherwise it does nothing. Shift+right click is never sent to the program, even if Shift is let go before the button; and a right click begun without Shift stays the program's, press and release, even if Shift is pressed before the button is let go. On macOS Ctrl+click is the right button, as elsewhere on the Mac: a program reading the mouse, or a page over its cells, gets it as a right click (a Ctrl+drag as a right drag), and Ctrl+Shift+click opens the pane menu. The Mac has no menu key, and Shift+F10 stays the program's there: the pane menu is Ctrl+Shift+click's. With Settings' **Shift+right-click goes to the program** on, a Shift+right click on a pane's text is the program's instead (a program that reads the mouse gets a right click with Shift), and only a Shift+right click on the pane's bar, or the menu key, opens the pane menu.
 
 | Item | Action |
 |------|--------|
@@ -130,9 +130,27 @@ Shift+right-click anywhere in a terminal pane to open the pane menu at the point
 | **Save Tab as Template…** | Save this pane's tab under a name (see [Tab Templates](#tab-templates)) |
 | **Save Window as Preset…** | Save this window's tabs and panes under a name (see [Presets](#presets)) |
 
-On Linux, text you select in a pane becomes the primary selection, and a middle click pastes the primary selection into the pane, as in other Linux terminals. While the program in the pane takes mouse clicks (vim with `mouse=a`, for example), the middle click goes to the program: hold Shift to paste.
-
 The menu closes when you click an item, click elsewhere, press Escape, or right-click again.
+
+---
+
+## Copy and Paste
+
+| | Windows and Linux | macOS |
+|---|---|---|
+| Copy | **Ctrl+Shift+C**, **Ctrl+Insert**; **Ctrl+C** when text is selected (it clears the selection), otherwise Ctrl+C goes to the program as an interrupt | **Cmd+C** |
+| Paste | **Ctrl+Shift+V**, **Shift+Insert**; **Ctrl+V** on Windows (on Linux Ctrl+V goes to the program, `^V`) | **Cmd+V** |
+| Select all | the pane menu's Select All | **Cmd+A** |
+
+Settings' **Ctrl+V pastes** changes Ctrl+V on Windows and Linux (System: on for Windows, off for Linux). Pasting with Ctrl+V on Windows takes it from programs that use it themselves, such as vim's and Neovim's visual block (`^V`): there use vim's Ctrl+Q, or turn the setting off. A selection of blank cells alone copies nothing: Ctrl+C lets it go and goes to the program. On macOS Ctrl+C and Ctrl+V always go to the program, whether or not text is selected; Copy, Paste and Select All are also in the menu bar's Edit menu. None of these keys reaches the program, whatever keyboard mode it asked for (win32-input-mode, the kitty protocol, modifyOtherKeys), but a page that takes keys is offered them first ([Content from programs](#content-from-programs)): Termpaper copies or pastes only when the page leaves the key. The same keys copy and paste in Termpaper's own text fields (Settings, Pane Settings, the dialogs), and in a program's page that has the keyboard (a field it shows): there the page asks Termpaper to copy its selection or to paste into its field, which Termpaper does only while its window and frame have the keyboard, and only for your own press of that key in that window (as the engine reports the keyboard's keys: WebView2's accelerator keys on Windows, GTK's key events on Linux; a page's script cannot make one), one press for one request, so a page can never read the clipboard on its own. On Windows a page's field takes Shift+Insert and Ctrl+Insert from the engine itself. On the Mac a page's field takes Cmd+C and Cmd+V from the Edit menu, and Edit > Select All selects all of the page's field. In selection cursor mode the copy keys copy and the paste keys do nothing.
+
+A paste is typed into the program as typed text, without its control characters (all but tab and line breaks, ESC among them, so a paste cannot end bracketed paste early or send escape sequences of its own), through the pane's input (a large one shows its progress, and Esc stops it). When the program asks for bracketed paste (DECSET 2004, as bash, zsh, PowerShell's line editor and most editors do), the paste is wrapped so the program knows it is one, and a multi-line paste waits at the prompt. Without it, each line of a multi-line paste would run as it arrives, so Termpaper asks first (**Paste Multiple Lines**: Paste or Cancel, Cancel having the keyboard); Settings' **Warn before a multi-line paste** turns the question off.
+
+A program may set the clipboard with OSC 52 (`ESC ] 52 ; c ; <base64> BEL`, as tmux, Neovim and programs over SSH do), up to 1 MiB of text. Settings' **Programs may set the clipboard** (on by default) turns it off: then such a set is refused, and the log says so once. Reading the clipboard through OSC 52 is always refused: the program gets no answer, so one that waits for it (Neovim's OSC 52 paste) waits until its own timeout. On Linux an OSC 52 for the primary selection (`p`) sets it; elsewhere it sets the clipboard.
+
+**Shift+drag** selects text even while the program reads the mouse (vim with `mouse=a`, htop, Claude Code); on macOS **Option+drag** does too.
+
+On Linux, text you select in a pane becomes the primary selection, and a middle click pastes the primary selection into the pane, as in other Linux terminals. While the program in the pane takes mouse clicks (vim with `mouse=a`, for example), the middle click goes to the program: hold Shift to paste. Windows and macOS have no primary selection, and a middle click pastes nothing there.
 
 ---
 
@@ -151,7 +169,7 @@ A terminal's plain keys say nothing of most modifiers: Ctrl+Enter and Shift+Ente
 - **Windows:** the pseudo console (ConPTY) asks for win32-input-mode when a pane starts, and every key press and release goes to it with its modifiers, so a console program reading its key events sees Ctrl+Enter as Ctrl+Enter (Claude Code's new line, for one). Keys typed through an input method, and dead keys, go as the text they make.
 - **Linux and macOS:** a program can turn on the kitty keyboard protocol (`CSI > flags u`; Termpaper answers its query, `CSI ? u`, and has all five of its flags) or xterm's modifyOtherKeys (`CSI > 4 ; 2 m`). Ctrl+Enter then comes as `CSI 13;5u` (or `CSI 27;5;13~`). Text typed without Ctrl or Alt comes as text, as before. What a program turned on goes when the shell has the keyboard again (at its prompt, where the shell marks it, or when the shell is back in the foreground), so a program that crashed with it on does not leave Ctrl+C an escape code; `reset` turns it off too. One consequence: a program suspended with Ctrl+Z loses what it turned on when the shell takes the foreground, so after `fg` it gets plain keys (Ctrl+Enter as Enter again) until it asks again, which most programs do when they redraw or are restarted.
 
-Termpaper's own keys stay its own whatever the program asked: the pane and tab shortcuts, Ctrl+C with a selection (it copies), the clipboard's keys (Ctrl+Shift+V and Shift+Insert paste, Ctrl+Insert copies), Shift+PageUp and Shift+PageDown, the menu key and (on Windows and Linux) Shift+F10, which open the pane menu, the [font size keys](#font-size) (Ctrl+=, Ctrl+- and Ctrl+0), and on macOS the Cmd keys. A page that takes keys is offered them first, as always ([Content from programs](#content-from-programs)).
+Termpaper's own keys stay its own whatever the program asked: the pane and tab shortcuts, the [copy and paste keys](#copy-and-paste) (Ctrl+C with a selection copies; Ctrl+Shift+C and Ctrl+Insert copy; Ctrl+Shift+V, Shift+Insert and, where it pastes, Ctrl+V paste), Shift+PageUp and Shift+PageDown, the menu key and (on Windows and Linux) Shift+F10, which open the pane menu, the [font size keys](#font-size) (Ctrl+=, Ctrl+- and Ctrl+0), and on macOS the Cmd keys. A page that takes keys is offered them first, as always ([Content from programs](#content-from-programs)).
 
 ---
 
@@ -364,7 +382,11 @@ Standard terminal input is active. The following shortcuts are intercepted befor
 
 | Shortcut | Action |
 |----------|--------|
-| `Ctrl+C` | Copy selection to clipboard (if text is selected); otherwise sends interrupt to shell |
+| `Ctrl+Shift+C`, `Ctrl+Insert` | Copy the selection (macOS: `Cmd+C`) |
+| `Ctrl+C` | Copy the selection if text is selected (it clears it); otherwise sends interrupt to shell. On macOS always the shell's |
+| `Ctrl+Shift+V`, `Shift+Insert` | Paste (macOS: `Cmd+V`) |
+| `Ctrl+V` | Paste on Windows; sent to the shell on Linux and macOS (Settings: **Ctrl+V pastes**) |
+| `Cmd+A` | macOS: select all of the pane |
 
 #### Enter Selection Cursor Mode
 

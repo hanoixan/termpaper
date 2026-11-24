@@ -18,7 +18,7 @@ describe('the Mac: Paste is a native paste', () => {
   it("puts the keyboard in the pane's xterm textarea, then sends AppKit's paste: (the pane's paste follows its paste event)", async () => {
     const textarea = document.createElement('textarea');
     document.body.appendChild(textarea);
-    const terminal = { paste: vi.fn(), textarea };
+    const terminal = { paste: vi.fn(), textarea, modes: { bracketedPasteMode: false } };
     await clipboard.pasteClipboard(terminal);
     expect(document.activeElement).toBe(textarea);
     expect(invoke.mock.calls.map(([c]) => c)).toEqual(['native_paste']);
@@ -62,7 +62,7 @@ describe('the Mac: Paste is a native paste', () => {
   it("a check's own clipboard is read as everywhere", async () => {
     invoke.mockClear();
     clipboard.useClipboardForChecks({ read: async () => 'own', write: async () => {} });
-    const terminal = { paste: vi.fn(), textarea: document.createElement('textarea') };
+    const terminal = { paste: vi.fn(), textarea: document.createElement('textarea'), modes: { bracketedPasteMode: false } };
     await clipboard.pasteClipboard(terminal);
     expect(terminal.paste).toHaveBeenCalledWith('own');
     expect(invoke).not.toHaveBeenCalled();
