@@ -261,14 +261,15 @@ pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json
             reconcile(&mut s, app);
         }
     }
+    // In the keys' order, as either of serde_json's maps writes them.
     serde_json::json!({
-        "running": s.capture.is_some(),
         "capturing": s.source.is_some(),
+        "error": s.error,
+        "frames": FRAMES.load(Ordering::Relaxed),
+        "running": s.capture.is_some(),
         "source": s.source,
         "synthetic": s.synthetic,
         "wanting": s.wanting.iter().collect::<Vec<_>>(),
-        "frames": FRAMES.load(Ordering::Relaxed),
-        "error": s.error,
     })
 }
 

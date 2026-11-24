@@ -1560,7 +1560,7 @@ fn file_url(path: &Path) -> Result<String, String> {
 
 /// Settings' Browse...: a page picked in the system's dialog (`file_dialog`), which opens in the folder
 /// of the pages installed with Termpaper, as a `file:` URL; None for a cancel. The dev harness's answer
-/// is taken instead of the dialog (a name alone: a page in that folder).
+/// is taken instead of the dialog (a name, and the page's query if any: a page in that folder).
 #[tauri::command]
 pub async fn pick_background_page(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
     use tauri::Manager;
@@ -1574,7 +1574,20 @@ pub async fn pick_background_page(window: tauri::WebviewWindow) -> Result<Option
                 .to_string())
     ));
     let picked = match crate::dev_harness::take_dialog_answer() {
-        Some(file) if file.is_relative() => folder.as_ref().map(|f| f.join(file)),
+        Some(file) if file.is_relative() => {
+            // A page in the folder, by name, and the page's query after it (`sky.html?lat=1`).
+            let text = file.to_string_lossy().into_owned();
+            let (name, query) = text.split_once('?').unwrap_or((&text, ""));
+            let Some(folder) = folder else {
+                return Ok(None);
+            };
+            let url = file_url(&folder.join(name))?;
+            return Ok(Some(if query.is_empty() {
+                url
+            } else {
+                format!("{url}?{query}")
+            }));
+        }
         Some(file) => Some(file),
         None => crate::file_dialog::pick_file(window, folder, &crate::file_dialog::PAGES).await,
     };

@@ -58,8 +58,9 @@ describe('the Settings panel\'s order', () => {
     expect(at('Background image')).toBe(at('Background type') + 1);
     expect(at('Background webpage')).toBe(at('Background image') + 1);
     expect(at('Background has network access')).toBe(at('Background webpage') + 1);
+    expect(at('Backgrounds may react to sound')).toBe(at('Background has network access') + 1);
     // Screen space is either type's, under both's rows.
-    expect(at('Screen space')).toBe(at('Background has network access') + 1);
+    expect(at('Screen space')).toBe(at('Backgrounds may react to sound') + 1);
     expect(at('Background opacity')).toBe(at('Screen space') + 1);
     expect(at('Color override')).toBe(at('Background opacity') + 1);
     expect(order.slice(at('Color override') + 1, at('Color override') + 5)).toEqual(['Temperature', 'Saturation', 'Brightness', 'Contrast']);

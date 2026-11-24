@@ -45,7 +45,7 @@ import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
-import { backgroundPoints, backgroundScreen, backgroundState, backgroundTrace, listenToBackground } from './background';
+import { backgroundPoints, backgroundScreen, backgroundState, backgroundStats, backgroundTrace, listenToBackground } from './background';
 import { colourProbe, colourState } from './colour-probe';
 import { paneCells, paneRecord } from './pane-record';
 import { paneLink } from './pane-link';
@@ -1316,6 +1316,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return backgroundPoints(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
     case 'background.trace':
       return backgroundTrace(params);
+    case 'background.stats':
+      return backgroundStats(params);
     case 'background.screen':
       return backgroundScreen(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
     case 'settings.get':

@@ -96,6 +96,10 @@ export interface SoundFrame {
   level: number;
 }
 
+/** The window's background page (main.ts makes one), for the dev harness (`background.stats`). */
+let made: BackgroundPage | null = null;
+export const windowBackground = (): BackgroundPage | null => made;
+
 /** What background_page_open gives the frame. */
 interface Opened {
   url: string;
@@ -140,6 +144,7 @@ export class BackgroundPage {
     private readonly report: (why: string | null) => void = () => {},
     private readonly doc: Document = document,
   ) {
+    made = this;
     this.resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.place());
     this.resize?.observe(area);
     const win = doc.defaultView;

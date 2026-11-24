@@ -10,7 +10,7 @@ import type { ViewLeaf } from '../split-view';
 import { BACKGROUND_FRAME_ID } from '../background-page';
 import { bufferText, until } from '../harness/wait';
 import { desktopInWindow, heardGeometry, onScreenSpaceFrame, screenGeometry, screenSpaceFollowState, screenSpaceOff, setScreenSpaceFollowing, type ScreenGeometry } from '../screen-space';
-import { BACKGROUND_BOX_ID } from '../background-page';
+import { BACKGROUND_BOX_ID, windowBackground } from '../background-page';
 
 /** What the check's page says of itself. */
 interface PageReport {
@@ -55,6 +55,12 @@ function fromBackground(source: MessageEventSource | null): boolean {
 /** Hears the check's page, from the start: its reports come whenever it loads. */
 export function listenToBackground(): void {
   window.addEventListener('message', (e) => {
+    const stats = e.data as (PageStats & { termpaperBackground?: unknown; id?: unknown }) | null;
+    if (stats?.termpaperBackground === 'stats' && typeof stats.id === 'number' && fromBackground(e.source)) {
+      statsAsked.get(stats.id)?.({ ...stats, at: Date.now() });
+      statsAsked.delete(stats.id);
+      return;
+    }
     const data = (e.data as { termpaperBackgroundTest?: PageReport } | null)?.termpaperBackgroundTest;
     if (!data || typeof data.tag !== 'string' || !fromBackground(e.source)) return;
     reports.set(data.tag, { ...data, at: Date.now() });
@@ -405,4 +411,87 @@ export function backgroundTrace(params: Record<string, unknown>) {
   // `readLeadPx`: how far the place the frame drew (the shared place read in it, screen-space.ts
   // `sharedPlace`) was past the place last heard (median; 0 where nothing is shared, or with `follow` off).
   return { frames: frames.length, frameMs, moving: lags.length, lagPx: median(lags), latencyMs: median(latencies), readLeadPx: median(leads), readLeadMaxPx: leads.length ? Math.max(...leads) : null, ...screenSpaceFollowState() };
+}
+
+/** What the page's runtime says of it (background_page.rs `runtime`): its frames, contexts, sound frames heard. */
+interface PageStats {
+  frames: number;
+  contexts: string[];
+  heard: number;
+  held: boolean;
+  info: Record<string, unknown> | null;
+  at: number;
+}
+
+const statsAsked = new Map<number, (s: PageStats) => void>();
+let statsCount = 0;
+
+/** The page's stats, asked of its runtime; null when it does not answer within a second and a half. */
+function askStats(): Promise<PageStats | null> {
+  const win = frame()?.contentWindow;
+  if (!win) return Promise.resolve(null);
+  const id = ++statsCount;
+  return new Promise((done) => {
+    const timer = setTimeout(() => {
+      statsAsked.delete(id);
+      done(null);
+    }, 1500);
+    statsAsked.set(id, (s) => {
+      clearTimeout(timer);
+      done(s);
+    });
+    win.postMessage({ termpaperBackground: 'stats', id }, '*');
+  });
+}
+
+/** `value`'s field at a dotted path (`info.extra.sun.alt`). */
+const field = (value: unknown, path: string): unknown => path.split('.').reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), value);
+
+/**
+ * The GPU backgrounds' check (harness/checks/gpu-backgrounds.json): the page's frames over `sampleMs`
+ * (2000) as its runtime counted them, against the cap its kit says (`fps`, `underCap`), the contexts its
+ * canvases made (`webgl2`), the frames its kit drew (`drawn`, `moving`), the sound frames it was handed
+ * (`heard`), and what its `termpaperInfo` says (`info`). With `page`, first waits (up to `timeoutMs`) for
+ * that page to answer, shown. With `hidden`, the window is first taken for minimised or shown again, as
+ * main.ts does at a resize (background-page.ts `setMinimized`). `want`: the fields (dotted paths) and the
+ * values they must have, as background.state's.
+ */
+export async function backgroundStats(params: Record<string, unknown>) {
+  const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 20_000;
+  const sample = typeof params.sampleMs === 'number' ? params.sampleMs : 2000;
+  const page = typeof params.page === 'string' ? params.page : null;
+  if (typeof params.hidden === 'boolean') windowBackground()?.setMinimized(params.hidden);
+  const shown = () => document.documentElement.classList.contains('tp-background-page');
+  const first = await until(async () => {
+    const s = await askStats();
+    return s && (!page || s.info?.page === page) && (params.hidden === true || shown()) ? s : null;
+  }, `the background page${page ? ` ${page}` : ''} to answer`, ms, 250);
+  await new Promise((r) => setTimeout(r, sample));
+  const second = await askStats();
+  if (!second) throw new Error('the background page stopped answering');
+  const seconds = Math.max(0.001, (second.at - first.at) / 1000);
+  const frames = second.frames - first.frames;
+  const drawn = Number(second.info?.drawn ?? 0) - Number(first.info?.drawn ?? 0);
+  const fps = Math.round((frames / seconds) * 10) / 10;
+  const cap = Number(second.info?.fps ?? 0);
+  const heard = second.heard - first.heard;
+  const result: Record<string, unknown> = {
+    page: second.info?.page ?? null,
+    contexts: second.contexts,
+    webgl2: second.contexts.includes('webgl2'),
+    fps,
+    cap,
+    underCap: cap > 0 && fps <= cap + Math.max(1, cap * 0.1),
+    frames,
+    drawn,
+    moving: drawn > 0,
+    heard,
+    heardSome: heard > 0,
+    held: second.held,
+    info: second.info,
+  };
+  const want = params.want && typeof params.want === 'object' ? params.want as Record<string, unknown> : {};
+  const mismatched = Object.entries(want).filter(([k, v]) => JSON.stringify(field(result, k)) !== JSON.stringify(v))
+    .map(([k, v]) => `${k}: ${JSON.stringify(field(result, k))}, not ${JSON.stringify(v)}`);
+  return { matches: mismatched.length === 0, mismatched, ...result };
 }

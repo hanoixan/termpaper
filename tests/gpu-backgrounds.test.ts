@@ -1,7 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { JSDOM, VirtualConsole } from 'jsdom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * The GPU backgrounds installed with Termpaper (backgrounds/, Tauri's resources): each one
@@ -56,23 +55,31 @@ describe('the GPU backgrounds', () => {
 });
 
 describe('a page with no WebGL2', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState(null, '', '/');
+    document.body.innerHTML = '';
+    document.documentElement.removeAttribute('style');
+    delete document.documentElement.dataset.background;
+    delete document.documentElement.dataset.error;
+  });
+
   it.each(PAGES)('%s shows its still picture and says so', (name) => {
-    // jsdom has no canvas contexts (it says so, which is not the page's error); anything else is.
-    const errors: string[] = [];
-    const virtualConsole = new VirtualConsole();
-    virtualConsole.on('jsdomError', (e) => { if (!/Not implemented: HTMLCanvasElement/.test(e.message)) errors.push(e.message); });
-    virtualConsole.on('error', (e) => errors.push(String(e)));
-    const dom = new JSDOM(page(name), { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://tpbg.localhost/x/page.html?fps=5', virtualConsole });
-    const win = dom.window as unknown as Window & { termpaperInfo: () => { page: string; gl: string; error: string | null; fps: number } };
-    const info = win.termpaperInfo();
+    // No canvas context here (jsdom's has none): the page's script, run in this window, as a page
+    // whose engine has no WebGL2.
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    window.history.replaceState(null, '', '/page.html?fps=5');
+    const html = page(name);
+    const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
+    new Function(script)();
+    const info = (window as unknown as { termpaperInfo: () => { page: string; gl: string; error: string | null; fps: number } }).termpaperInfo();
     expect(info.page).toBe(name);
     expect(info.gl).toBe('none');
     expect(info.error).toBe('no WebGL2');
     expect(info.fps).toBe(5);
-    expect(win.document.documentElement.dataset.background).toBe('none');
-    expect(win.document.documentElement.style.background).not.toBe('');
-    expect(errors).toEqual([]);
-    dom.window.close();
+    expect(document.documentElement.dataset.background).toBe('none');
+    expect(document.documentElement.style.background).not.toBe('');
+    expect(document.querySelector('canvas')?.style.display).toBe('none');
   });
 });
 

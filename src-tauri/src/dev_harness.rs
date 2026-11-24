@@ -190,8 +190,9 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 53] = [
+    const PAGE_METHODS: [&str; 54] = [
         "background.state",
+        "background.stats",
         "background.points",
         "background.screen",
         "background.trace",
@@ -546,6 +547,7 @@ mod live {
                 "background.truth" => background_truth(app, params),
                 "background.drag" => background_drag(app, params),
                 "background.match" => background_match(app, params),
+                "background.sound" => Ok(crate::system_sound::harness(app, &params)),
                 "window.maximizeQuietly" => maximize_quietly(app, &params),
                 "window.captionPresses" => caption_presses(app, &params),
                 "window.captionClick" => caption_click(app, &params),
