@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The methods Termpaper answers.
-pub const TERMPAPER_METHODS: [&str; 79] = [
+pub const TERMPAPER_METHODS: [&str; 87] = [
     "app.info",
     "background.state",
     "background.points",
@@ -90,6 +90,14 @@ pub const TERMPAPER_METHODS: [&str; 79] = [
     "app.clipboardAccess",
     "app.links",
     "pane.link",
+    "ui.design",
+    "tab.hover",
+    "settings.search",
+    "pane.cursor",
+    "ui.fieldMenu",
+    "pane.settingsClose",
+    "tab.keySelect",
+    "tab.drag",
 ];
 
 /// The harness's own: restart Termpaper (its profile kept), remember the windows' places and find them

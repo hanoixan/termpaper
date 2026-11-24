@@ -1,6 +1,8 @@
 /**
- * Per-pane settings, opened from the pane's right-click menu: the shell, the
- * folder to start in and a command to run at start. A shell chosen here
+ * Per-pane settings, opened from the pane's gear or its menu: the shell, the
+ * folder to start in and a command to run at start. They slide in from the
+ * pane's right, under its bar, as Settings does from the window's, with its
+ * header (the title, and × to close them). A shell chosen here
  * replaces the running one at once, after a warning that the pane's programs
  * end and its history is cleared (the pane's own shell chosen: restarted, its
  * history kept). Folder and command apply when the pane next starts (a
@@ -11,15 +13,43 @@ import { listShells, pickerEntries, pickShell } from './shell-picker';
 import type { ShellInfo } from './shell-picker';
 import type { PaneMeta } from './session';
 import { warnWith } from './log';
+import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 
 let open: HTMLElement | null = null;
 /** The open panel's close, as Escape closes it (the pane's terminal takes the keyboard back). */
 let closeOpen: (() => void) | null = null;
 
+/**
+ * How long Pane Settings take to slide in and out: the Settings panel's (settings.css, dialogs.css: 0.2 s,
+ * ease).
+ * @internal Exported for its tests.
+ */
+export const PANEL_SLIDE_MS = 200;
+
+/** Panels sliding out: gone once their slide ends (or a little after, should no transition end come). */
+const closing = new Set<HTMLElement>();
+
+/**
+ * Close the panel shown: it slides out to the pane's right, as the Settings panel does to the window's, and
+ * goes; one still sliding out goes at once when another opens.
+ */
 function closePaneConfig(): void {
-  open?.remove();
+  for (const panel of closing) panel.remove();
+  closing.clear();
+  const panel = open;
   open = null;
   closeOpen = null;
+  if (!panel) return;
+  closing.add(panel);
+  panel.classList.remove('pane-config-open');
+  panel.classList.add('pane-config-closing');
+  const gone = () => {
+    clearTimeout(late);
+    closing.delete(panel);
+    panel.remove();
+  };
+  const late = setTimeout(gone, PANEL_SLIDE_MS + 100);
+  panel.addEventListener('transitionend', (e) => { if (e.target === panel) gone(); });
 }
 
 /** Closes the pane settings shown in `container`, as Escape does; whether they were shown there (the pane's gear toggles them). */
@@ -99,7 +129,7 @@ function askToReplace(panel: HTMLElement, title: string, text: string, confirm: 
     });
     panel.appendChild(box);
     // Cancel has the keyboard: Enter at once leaves the pane as it is.
-    no.focus();
+    no.focus({ preventScroll: true });
   });
 }
 
@@ -107,12 +137,27 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   closePaneConfig();
   const panel = document.createElement('div');
   panel.className = 'pane-config';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'Pane settings');
   open = panel;
 
-  const title = document.createElement('div');
-  title.className = 'pane-config-title';
+  // Its header, as the Settings panel's: the title, and × to close it.
+  const header = document.createElement('div');
+  header.className = 'settings-header pane-config-header';
+  const title = document.createElement('span');
+  title.className = 'settings-title pane-config-title';
   title.textContent = 'Pane settings';
-  panel.appendChild(title);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'pane-config-close';
+  close.textContent = '×';
+  close.title = 'Close';
+  close.setAttribute('aria-label', 'Close');
+  close.addEventListener('click', () => finish());
+  header.append(title, close);
+  const body = document.createElement('div');
+  body.className = 'pane-config-body';
+  panel.append(header, body);
 
   const row = (label: string, control: HTMLElement) => {
     const el = document.createElement('label');
@@ -120,7 +165,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     const text = document.createElement('span');
     text.textContent = label;
     el.append(text, control);
-    panel.appendChild(el);
+    body.appendChild(el);
   };
 
   // The shell: Termpaper's own list (any shell may be chosen, the pane's own included, to restart it).
@@ -153,20 +198,14 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   const note = document.createElement('div');
   note.className = 'pane-config-note';
   note.textContent = 'Starting folder and initial command apply the next time this pane starts.';
-  panel.appendChild(note);
-
-  const done = document.createElement('button');
-  done.className = 'pane-config-done';
-  done.textContent = 'Done';
-  done.addEventListener('click', () => finish());
-  panel.appendChild(done);
+  body.appendChild(note);
 
   /** The shell list, then the warning; on yes, the chosen shell replaces the pane's. */
   async function chooseShell(): Promise<void> {
     const was = current();
     const choice = await pickShell(panel, shells, leaf.shellPath, 'Shell');
     if (!choice || open !== panel) {
-      shell.focus();
+      shell.focus({ preventScroll: true });
       return;
     }
     const same = was !== undefined && choice.path === was.path;
@@ -175,7 +214,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
       : await askToReplace(panel, `Switch to ${choice.name}?`, 'Running programs in this pane end, and its history is cleared.', 'Switch',
         carriedWarning(leaf.startCwd, leaf.initialCommand));
     if (!go || open !== panel) {
-      shell.focus();
+      shell.focus({ preventScroll: true });
       return;
     }
     finish(false);
@@ -188,11 +227,18 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     // Commit a field still being edited.
     (document.activeElement as HTMLElement | null)?.blur?.();
     document.removeEventListener('mousedown', onOutside, true);
+    leaf.container.removeEventListener('scroll', keepUnscrolled);
     closePaneConfig();
     if (refocus) requestAnimationFrame(() => leaf.terminal.focus());
   }
+  /** The pane never scrolls under the panel, whatever brings it into view: it lies over the pane, moving nothing. */
+  function keepUnscrolled(): void {
+    if (leaf.container.scrollLeft !== 0) leaf.container.scrollLeft = 0;
+    if (leaf.container.scrollTop !== 0) leaf.container.scrollTop = 0;
+  }
   function onOutside(e: MouseEvent): void {
-    if (panel.contains(e.target as Node)) return;
+    // Its fields' menu (context-menu.ts) is its own, though drawn on the page's body.
+    if (panel.contains(e.target as Node) || inFieldMenu(e.target)) return;
     // The pane's own gear: its click closes the panel (closePaneConfigIn), rather than closing and opening it.
     if (e.target instanceof Element && e.target.closest('.pane-header-gear') && leaf.container.contains(e.target)) return;
     finish();
@@ -200,6 +246,12 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
 
   panel.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    // Esc with a field's menu open closes the menu alone.
+    if (e.key === 'Escape' && fieldMenuShown()) {
+      e.preventDefault();
+      hideFieldMenu();
+      return;
+    }
     if (e.key === 'Escape' || (e.key === 'Enter' && e.target instanceof HTMLInputElement)) {
       e.preventDefault();
       finish();
@@ -207,8 +259,39 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   });
   panel.addEventListener('keyup', (e) => e.stopPropagation());
 
+  // Under the pane's bar, along the pane's right side, from which it slides in (`pane-config-open`).
+  const bar = leaf.container.querySelector<HTMLElement>(':scope > .pane-header');
+  panel.style.setProperty('--tp-pane-config-top', `${bar?.offsetHeight ?? 0}px`);
   leaf.container.appendChild(panel);
+  leaf.container.addEventListener('scroll', keepUnscrolled);
+  void panel.offsetWidth;
+  panel.classList.add('pane-config-open');
   closeOpen = () => finish();
   document.addEventListener('mousedown', onOutside, true);
-  shell.focus();
+  // Without a scroll: the panel starts off the pane's right edge, and a focus that scrolled it into view
+  // would scroll the pane's (hidden) overflow, its contents pushed left until the slide ended.
+  shell.focus({ preventScroll: true });
+}
+
+/** A box as getBoundingClientRect gives it. */
+interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+}
+
+/** The slide-in's width (dialogs.css), or the pane's where it is narrower. */
+const PANEL_PX = 280;
+
+/**
+ * Whether Pane Settings (`panel`'s box) lie as they slide in to in `pane`: along its right side, from the
+ * bottom of its bar (`barBottom`) to the pane's bottom, PANEL_PX wide or the pane's width, within a pixel.
+ * @internal Exported for the scenes and the dev harness.
+ */
+export function slidIn(panel: Box, pane: Box, barBottom: number): boolean {
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  return near(panel.right, pane.right) && near(panel.top, barBottom) && near(panel.bottom, pane.bottom)
+    && near(panel.width, Math.min(PANEL_PX, pane.width));
 }

@@ -6,6 +6,7 @@
 
 import { isValidPresetName } from './layout';
 import { warnWith } from './log';
+import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 
 /**
  * Ask for a preset name in a small box at (x, y). Resolves with the name, or
@@ -35,7 +36,8 @@ export function promptPresetName(
       resolve(name);
     };
     function onOutside(e: MouseEvent): void {
-      if (!box.contains(e.target as Node)) finish(null);
+      // Its field's menu (context-menu.ts) is the box's own, though drawn on the page's body.
+      if (!box.contains(e.target as Node) && !inFieldMenu(e.target)) finish(null);
     }
 
     input.addEventListener('input', () => {
@@ -49,6 +51,8 @@ export function promptPresetName(
     // Its first lines run as the key is handled: the default is prevented in time.
     const onKey = async (e: KeyboardEvent) => {
       e.stopPropagation();
+      // Esc with the field's menu open closes the menu alone.
+      if (e.key === 'Escape' && fieldMenuShown()) { e.preventDefault(); hideFieldMenu(); return; }
       if (e.key === 'Escape') { e.preventDefault(); finish(null); return; }
       if (e.key !== 'Enter') return;
       e.preventDefault();

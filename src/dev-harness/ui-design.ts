@@ -1,0 +1,558 @@
+/**
+ * The dev harness's reads of the UI design (harness/checks/ui-design.json), through the page's own events,
+ * with no window focused:
+ * - `ui.design`: the title bar's buttons, the tabs' shape, gap, corner, width, fonts and lines, their
+ *   ellipses, height and close button, the selected tab's hidden title, outline and pane bar's colour, the
+ *   strip's height, and Settings' pane bar and tab rows.
+ * - `tab.hover`: View tab on hover: a move onto a tab, off the strip, and the strip scrolled under a still
+ *   mouse, with the timings.
+ * - `settings.search`: what Settings' search shows for a phrase, and its dividers.
+ * - `pane.cursor`: a pane's cursor as its renderer draws it, focused and not, and its blink's timing.
+ */
+import type { Terminal } from '@xterm/xterm';
+import { fullText } from '../tab-fit';
+import { getSettings } from '../settings';
+import { closeButtonSize, tabHeight } from '../tab-look';
+import { frameNow, stripHeightNow } from '../frame';
+import { SCROLL_SETTLE_MS } from '../tab-hover';
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const frame = () => new Promise((done) => requestAnimationFrame(() => done(undefined)));
+const shown = (el: Element | null) => !!el && el.getClientRects().length > 0;
+const near = (a: number, b: number, within = 0.6) => Math.abs(a - b) <= within;
+
+/** The faint bar's opacity (vendor/xterm's FAINT_CURSOR_OPACITY, patch 29). */
+const FAINT_OPACITY = 0.35;
+
+/**
+ * How much later than an 80 ms timer of the page's own, run alongside, the view may change after the last
+ * scroll, the view's change itself (timed on the move onto a tab) aside: the poll, and a frame.
+ */
+const SETTLE_SLACK_MS = 60;
+
+/** A point, in CSS px. */
+const PT_PX = 4 / 3;
+
+/**
+ * A line of a tab (its title or its shell) as shown against its whole text: whole and fitting, or cut in the
+ * middle (`cut`), its start and its end kept, an ellipsis between, fitting; or not laid out (hidden).
+ */
+function lineFit(line: HTMLElement): { cut: boolean; ok: boolean } {
+  if (!shown(line)) return { cut: false, ok: true };
+  const whole = fullText(line);
+  const text = line.textContent ?? '';
+  const fits = line.scrollWidth - line.clientWidth <= 0.5;
+  if (text === whole) return { cut: false, ok: fits };
+  const at = text.indexOf('…');
+  const head = text.slice(0, at);
+  const tail = text.slice(at + 1);
+  // The ellipsis alone in a line too narrow even for it (a narrow tab, a large font) is all there is to show.
+  const least = head.length + tail.length === 0;
+  return { cut: true, ok: (fits || least) && at >= 0 && whole.startsWith(head) && whole.endsWith(tail) && head.length + tail.length < whole.length };
+}
+
+export function designMetrics() {
+  const bar = document.getElementById('titlebar')!.getBoundingClientRect();
+  const strip = document.getElementById('titlebar-tabs')!;
+  const stripBox = strip.getBoundingClientRect();
+  const stripStyle = getComputedStyle(strip);
+  const tabs = [...strip.querySelectorAll<HTMLElement>('.titlebar-tab')];
+  const first = tabs[0]!;
+  const firstBox = first.getBoundingClientRect();
+  const cs = getComputedStyle(first);
+  const base = parseFloat(cs.fontSize);
+  const active = strip.querySelector<HTMLElement>('.titlebar-tab.active');
+  const others = tabs.filter((t) => t !== active);
+  const lines = tabs.map((tab) => {
+    const title = tab.querySelector<HTMLElement>('.tab-title')!;
+    const row = tab.querySelector<HTMLElement>('.tab-shell-row')!;
+    const shell = row.querySelector<HTMLElement>('.tab-shell')!;
+    const corner = tab.querySelector<HTMLElement>('.tab-corner');
+    const glyph = corner?.querySelector<HTMLElement>('.tab-status-activity') ?? null;
+    const close = corner?.querySelector<HTMLElement>('.tab-close') ?? null;
+    const seen = (el: HTMLElement | null) => !!el && shown(el) && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0';
+    const selected = tab.classList.contains('active');
+    const hovered = tab.matches(':hover');
+    const activityOn = getSettings().showTabActivity;
+    return {
+      title: parseFloat(getComputedStyle(title).fontSize),
+      shell: parseFloat(getComputedStyle(row).fontSize),
+      titleShown: shown(title),
+      // Their lines, their padding aside (each has room for its ink above and below, taken back by its margin).
+      // (and the title's centring move, text-centre.ts).
+      above: !shown(title) || title.getBoundingClientRect().bottom - parseFloat(getComputedStyle(title).paddingBottom) - (parseFloat(title.style.top) || 0)
+        <= row.getBoundingClientRect().top + parseFloat(getComputedStyle(row).paddingTop) + 1,
+      // The glyph in the corner, the close button's place and size, the shell line without it: the selected
+      // tab shows its close button and no glyph; another its glyph (with Show tab activity) and no close button
+      // until hovered.
+      glyphCorner: !!corner && !!glyph && !!close && !row.querySelector('.tab-activity')
+        && [...row.children].every((c) => c === shell || c.classList.contains('tab-status-bell'))
+        && near(corner.getBoundingClientRect().width, close.getBoundingClientRect().width) && near(glyph.getBoundingClientRect().left, close.getBoundingClientRect().left)
+        && (selected ? seen(close) && !seen(glyph) : hovered ? seen(close) && !seen(glyph) : !seen(close) && seen(glyph) === activityOn),
+      cuts: [title, shell].filter((l) => lineFit(l).cut).length,
+      fitOk: lineFit(title).ok && lineFit(shell).ok,
+      width: tab.getBoundingClientRect().width,
+      height: tab.getBoundingClientRect().height,
+      close: tab.querySelector('.tab-close')?.getBoundingClientRect(),
+    };
+  });
+  const header = document.querySelector<HTMLElement>('.tab-content:not([style*="display: none"]) .split-view-leaf-focused > .pane-header');
+  const gap = document.getElementById('titlebar-settings-gap')!.getBoundingClientRect();
+  const sets = document.getElementById('titlebar-window-sets')!.getBoundingClientRect();
+  const gear = document.getElementById('titlebar-settings')!.getBoundingClientRect();
+  const buttonWidth = parseFloat(getComputedStyle(document.getElementById('titlebar')!).getPropertyValue('--tp-window-button-width'));
+  const slider = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneHeaderHeight"]');
+  const labels = [...document.querySelectorAll<HTMLElement>('.settings-panel [data-search-label]')].map((e) => e.dataset.searchLabel);
+  const time = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneShowsTimeModified"]');
+  const corners = [cs.borderTopLeftRadius, cs.borderBottomLeftRadius, cs.borderBottomRightRadius];
+  // The selected tab's outline (its ::before): top and sides, none at the bottom, its text's colour, its corner.
+  const ring = active ? getComputedStyle(active, '::before') : null;
+  const ringWidths = ring ? [ring.borderTopWidth, ring.borderLeftWidth, ring.borderRightWidth, ring.borderBottomWidth].map((w) => parseFloat(w)) : [];
+  const outline = ring && active ? {
+    widths: ringWidths,
+    colour: ring.borderTopColor,
+    radius: ring.borderTopRightRadius,
+  } : null;
+  const settings = getSettings();
+  const wantTab = tabHeight(settings.tabTitleSizePt, settings.tabShellSizePt);
+  const shellLine = settings.tabShellSizePt * PT_PX * 1.2;
+  const range = (key: string) => {
+    const input = document.querySelector<HTMLInputElement>(`.settings-panel input[data-setting="${key}"]`);
+    return input ? [Number(input.min), Number(input.max)] : null;
+  };
+  // 1 px round the top and sides, open at the bottom, along the corner: the selected tab's in its title's
+  // colour, every other tab's in the selected tab's background.
+  const ringOf = (tab: HTMLElement) => {
+    const r = getComputedStyle(tab, '::before');
+    const w = [r.borderTopWidth, r.borderLeftWidth, r.borderRightWidth, r.borderBottomWidth].map((v) => parseFloat(v));
+    return { ok: w.slice(0, 3).every((v) => v === 1) && w[3] === 0 && r.borderTopRightRadius === cs.borderTopRightRadius, colour: r.borderTopColor };
+  };
+  const titleColour = active ? getComputedStyle(active.querySelector('.tab-title') ?? active).color : '';
+  const outlineOk = !!outline && !!active && ringOf(active).ok && outline.colour === titleColour;
+  const activeBackground = active ? getComputedStyle(active).backgroundColor : '';
+  const othersOutlineOk = !!active && others.every((t) => ringOf(t).ok && ringOf(t).colour === activeBackground);
+  // The close button's room: the shell line, or with none the tab within its padding.
+  const closeRoom = settings.tabShellSizePt > 0 ? shellLine : wantTab - 3;
+  return {
+    tabs: tabs.length,
+    tabTop: r1(firstBox.top - bar.top),
+    // Where the first tab lies in the strip's content (the strip may be scrolled: tabs keep their width).
+    tabLeft: r1(firstBox.left + strip.scrollLeft - stripBox.left - parseFloat(stripStyle.borderLeftWidth || '0')),
+    tabBottom: r1(bar.bottom - firstBox.bottom),
+    tabGapOk: tabs.every((t) => near(t.getBoundingClientRect().top - bar.top, 2)) && near(firstBox.left + strip.scrollLeft - stripBox.left, 2) && near(bar.bottom - firstBox.bottom, 0),
+    outline,
+    outlineOk,
+    othersOutlineOk,
+    radius: cs.borderTopRightRadius,
+    radiusOk: cs.borderTopRightRadius === '6px' && corners.every((c) => c === '0px'),
+    fontBase: base,
+    fonts: { title: r1(lines[0]!.title), shell: r1(lines[0]!.shell) },
+    fontsOk: lines.every((l) => (settings.tabTitleSizePt === 0 || near(l.title, settings.tabTitleSizePt * PT_PX, 0.1)) && (settings.tabShellSizePt === 0 || near(l.shell, settings.tabShellSizePt * PT_PX, 0.1))),
+    titleHidden: settings.tabTitleSizePt === 0 ? tabs.every((t) => !shown(t.querySelector('.tab-title'))) : null,
+    shellHidden: settings.tabShellSizePt === 0 ? tabs.every((t) => !shown(t.querySelector('.tab-shell-row'))) : null,
+    tabWidth: r1(lines[0]!.width),
+    widthOk: lines.every((l) => near(l.width, settings.tabWidth)),
+    tabHeight: r1(lines[0]!.height),
+    tabHeightWanted: wantTab,
+    stripHeight: r1(bar.height),
+    // The strip as tall as the tabs want, the frame allowing (frame.ts: the system's buttons keep it taller),
+    // and the tabs 2 px below its top, flush with its bottom.
+    heightOk: near(bar.height, stripHeightNow()) && bar.height >= wantTab + 2 - 0.6
+      && (frameNow().mode !== 'termpaper' || near(bar.height, wantTab + 2))
+      && lines.every((l) => near(l.height, bar.height - 2)),
+    closeOk: lines.every((l) => !l.close || (l.close.height <= closeRoom + 0.5 && near(l.close.height, closeButtonSize(settings.tabShellSizePt, settings.tabTitleSizePt)))),
+    ranges: { title: range('tabTitleSizePt'), shell: range('tabShellSizePt'), width: range('tabWidth') },
+    titleAbove: lines.every((l) => l.above),
+    activeTitleHidden: !!active && !shown(active.querySelector('.tab-title')) && others.every((t) => shown(t.querySelector('.tab-title'))),
+    glyphCorner: lines.every((l) => l.glyphCorner),
+    strip: stripView(),
+    cuts: lines.reduce((n, l) => n + l.cuts, 0),
+    fitOk: lines.every((l) => l.fitOk),
+    // The lines that do not fit, as laid out: what shows, its whole text, its width against its room.
+    unfit: tabs.flatMap((tab, i) => [tab.querySelector<HTMLElement>('.tab-title')!, tab.querySelector<HTMLElement>('.tab-shell')!]
+      .filter((l) => !lineFit(l).ok)
+      .map((l) => ({ tab: i, line: l.className, text: l.textContent, full: fullText(l), scroll: l.scrollWidth, client: l.clientWidth }))).slice(0, 4),
+    paneBar: header ? getComputedStyle(header).backgroundColor : null,
+    activeTab: active ? getComputedStyle(active).backgroundColor : null,
+    paneBarOk: !!header && !!active && getComputedStyle(header).backgroundColor === getComputedStyle(active).backgroundColor,
+    buttonWidth,
+    buttonGap: r1(gap.width),
+    buttonsTogether: near(gear.left - sets.right, 2, 0.6),
+    paneBarMin: slider?.min ?? null,
+    timeAfterHeight: labels.indexOf('Show Time Last Modified') === labels.indexOf('Pane bar height') + 1,
+    timeBoxOff: !!time && !time.checked,
+  };
+}
+
+/** The tab viewed on hover now, by index (-1: none), and the active tab's. */
+function viewState(strip: HTMLElement) {
+  const tabs = [...strip.querySelectorAll<HTMLElement>('.titlebar-tab')];
+  return { viewed: tabs.findIndex((t) => t.classList.contains('viewed')), active: tabs.findIndex((t) => t.classList.contains('active')) };
+}
+
+/** A mouse move at `x, y`, on what is there, as the page hears one. */
+function moveAt(x: number, y: number): void {
+  (document.elementFromPoint(x, y) ?? document.body).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: 0 }));
+}
+
+/** The cell width a pane's renderer draws with now (CSS px), by xterm's render service. */
+function cellWidth(terminal: Terminal): number {
+  const dims = (terminal as unknown as { _core: { _renderService: { dimensions: { css: { cell: { width: number } } } } } })._core._renderService.dimensions;
+  return dims.css.cell.width;
+}
+
+export async function tabHover(params: Record<string, unknown>, terminalsOf: (tab: number) => Terminal[] = () => []) {
+  const strip = document.getElementById('titlebar-tabs')!;
+  const tabs = [...strip.querySelectorAll<HTMLElement>('.titlebar-tab')];
+  const before = viewState(strip);
+  const index = typeof params.tab === 'number' ? params.tab : before.active === 0 ? 1 : 0;
+  const target = tabs[index];
+  if (!target) throw new Error(`no tab ${index}`);
+  // The strip at its start (the selected tab may have scrolled it): a scroll the hover takes for a browse,
+  // so the move onto the tab waits until that has settled.
+  if (strip.scrollLeft !== 0) {
+    strip.scrollLeft = 0;
+    await pause(SCROLL_SETTLE_MS + 60);
+  }
+  await frame();
+  const box = target.getBoundingClientRect();
+  // The view's change itself, timed (its panes laid out and drawn): the scroll's settle is held to it too.
+  const switchStart = performance.now();
+  moveAt(box.left + box.width / 2, box.top + box.height / 2);
+  // At once: nothing waited for.
+  const now = viewState(strip);
+  // Then unseen until its panes have drawn: how long, and the cell width they draw with as it shows, against
+  // the selected tab's (a pane's first frame drew with its old metrics, its letters spaced out).
+  const viewedContent = document.querySelector<HTMLElement>('.tab-content.tab-content-viewed');
+  const heldAtFirst = viewedContent?.style.visibility === 'hidden';
+  while (viewedContent && viewedContent.style.visibility === 'hidden' && performance.now() - switchStart < 1000) await pause(1);
+  const holdMs = performance.now() - switchStart;
+  const shownCells = terminalsOf(index).map(cellWidth);
+  const selectedCells = terminalsOf(before.active).map(cellWidth);
+  const viewedBox = document.querySelector('.tab-content.tab-content-viewed')?.getBoundingClientRect();
+  const activeBox = [...document.querySelectorAll<HTMLElement>('.tab-content:not(.tab-content-viewed)')].find((c) => c.style.display !== 'none')?.getBoundingClientRect();
+  const covers = !!viewedBox && !!activeBox && near(viewedBox.left, activeBox.left) && near(viewedBox.top, activeBox.top)
+    && near(viewedBox.width, activeBox.width) && near(viewedBox.height, activeBox.height);
+  // Through the frame that draws it.
+  await frame();
+  const switchMs = performance.now() - switchStart;
+  strip.dispatchEvent(new MouseEvent('mouseleave'));
+  const after = viewState(strip);
+  const result: Record<string, unknown> = {
+    cells: { shown: shownCells.map(r1), selected: selectedCells.map(r1) },
+    cellsOk: shownCells.length > 0 && selectedCells.length > 0 && shownCells.every((w) => w > 0 && near(w, selectedCells[0]!, 0.01)),
+    held: heldAtFirst,
+    holdMs: Math.round(holdMs),
+    holdOk: heldAtFirst && holdMs <= 150,
+    immediate: now.viewed === index && now.active === before.active,
+    covers,
+    back: after.viewed === -1 && after.active === before.active,
+  };
+  // The strip scrolled under a still mouse (a Shift+wheel's steps, 16 ms apart).
+  const scrolls = strip.scrollWidth > strip.clientWidth + 1;
+  result.scrolls = scrolls;
+  if (scrolls) {
+    const at = { x: strip.getBoundingClientRect().left + Math.min(strip.clientWidth / 2, 200), y: box.top + box.height / 2 };
+    moveAt(at.x, at.y);
+    const start = viewState(strip).viewed;
+    let lastScroll = 0;
+    const onScroll = () => { lastScroll = performance.now(); };
+    strip.addEventListener('scroll', onScroll);
+    // A change of view counts as during the scroll only when it came sooner than SCROLL_SETTLE_MS after a
+    // scroll: on a loaded machine a 16 ms step can come later than that, and the view then rightly changes.
+    let early = 0;
+    let was = start;
+    const gaps: number[] = [];
+    let previous = performance.now();
+    try {
+      const steps = typeof params.steps === 'number' ? params.steps : 10;
+      for (let i = 0; i < steps; i++) {
+        strip.scrollLeft += 40;
+        await pause(16);
+        const now = viewState(strip).viewed;
+        if (now !== was && performance.now() - lastScroll < SCROLL_SETTLE_MS - 2) early++;
+        was = now;
+        gaps.push(Math.round(performance.now() - previous));
+        previous = performance.now();
+      }
+      // The page's own timer lateness now, for the same wait: the view's change is held to it.
+      const control = performance.now();
+      let late = SCROLL_SETTLE_MS;
+      setTimeout(() => { late = performance.now() - control; }, SCROLL_SETTLE_MS);
+      const under = document.elementFromPoint(at.x, at.y)?.closest<HTMLElement>('.titlebar-tab');
+      const expected = under ? tabs.indexOf(under) : -1;
+      const want = expected === viewState(strip).active ? -1 : expected;
+      const t0 = performance.now();
+      while (viewState(strip).viewed !== want && performance.now() - t0 < 1000) await pause(2);
+      const settle = performance.now() - lastScroll;
+      await pause(Math.max(0, SCROLL_SETTLE_MS + 20 - (performance.now() - control)));
+      result.duringScroll = early;
+      result.stepGaps = gaps;
+      result.settleMs = Math.round(settle);
+      result.timerMs = Math.round(late);
+      result.switchMs = Math.round(switchMs);
+      result.settledOn = viewState(strip).viewed === want;
+      result.settleOk = early === 0 && result.settledOn === true && settle >= SCROLL_SETTLE_MS - 2
+        && settle - switchMs <= Math.max(late, SCROLL_SETTLE_MS) + SETTLE_SLACK_MS;
+    } finally {
+      strip.removeEventListener('scroll', onScroll);
+      strip.dispatchEvent(new MouseEvent('mouseleave'));
+      strip.scrollLeft = 0;
+    }
+  }
+  return result;
+}
+
+export function settingsSearch(params: Record<string, unknown>) {
+  const panel = document.querySelector<HTMLElement>('.settings-panel')!;
+  const input = panel.querySelector<HTMLInputElement>('.settings-search')!;
+  input.value = typeof params.phrase === 'string' ? params.phrase : '';
+  input.dispatchEvent(new Event('input'));
+  const body = panel.querySelector<HTMLElement>('.settings-body')!;
+  const items = [...body.querySelectorAll<HTMLElement>('[data-search-label], .settings-separator')].filter(shown);
+  const found = items.filter((e) => !e.classList.contains('settings-separator')).map((e) => e.dataset.searchLabel);
+  const seps = items.map((e) => e.classList.contains('settings-separator'));
+  // A divider only between two settings shown, never two together, none at either end.
+  const dividersOk = seps.every((sep, i) => !sep || (i > 0 && i < seps.length - 1 && !seps[i - 1] && !seps[i + 1]));
+  const empty = shown(panel.querySelector('.settings-search-empty'));
+  if (params.clear === true) {
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+  }
+  return { phrase: params.phrase, found, dividers: seps.filter(Boolean).length, dividersOk, empty };
+}
+
+/** What the bridge reads of xterm's renderer (internals, for this check alone). */
+interface Internals {
+  _core: { _renderService: { _renderer: { value: Record<string, unknown> & { _coreBrowserService?: object } } } };
+}
+
+/** The renderer's cursor model's style (null: none), and how many rectangles it draws. */
+function drawnCursor(renderer: Record<string, unknown>) {
+  const model = renderer._model as { cursor?: { style: string } } | undefined;
+  const rects = (renderer._rectangleRenderer as { value?: { _verticesCursor: { count: number } } } | undefined)?.value?._verticesCursor.count;
+  return { style: model?.cursor?.style ?? null, rects: rects ?? null };
+}
+
+export async function paneCursor(terminal: Terminal, params: Record<string, unknown>) {
+  const o = terminal.options;
+  const renderer = (terminal as unknown as Internals)._core._renderService._renderer.value;
+  const kind = '_cursorBlinkStateManager' in renderer ? 'webgl' : 'dom';
+  const redraw = async () => {
+    terminal.refresh(0, terminal.rows - 1);
+    await frame();
+    await frame();
+  };
+  // xterm draws no cursor until the terminal's first focus or key (its _showCursor), which no pane has had
+  // where no window has the focus: marked shown, as that first focus would.
+  const core = (terminal as unknown as { _core: { coreService: { isCursorInitialized: boolean } } })._core;
+  const initialized = core.coreService.isCursorInitialized;
+  core.coreService.isCursorInitialized = true;
+  await redraw();
+  const state = (terminal as unknown as { _core: { coreService: { isCursorInitialized: boolean; isCursorHidden: boolean }; _renderService: { _isPaused: boolean; _isHeld?: boolean } } })._core;
+  const result: Record<string, unknown> = {
+    kind,
+    cursorState: { initialized, hidden: state.coreService.isCursorHidden, paused: state._renderService._isPaused, y: terminal.buffer.active.cursorY },
+    options: { style: o.cursorStyle, blink: o.cursorBlink, interval: o.cursorBlinkInterval, inactive: o.cursorInactiveStyle },
+  };
+  if (kind !== 'webgl') return result;
+  const rect = (renderer._rectangleRenderer as { value?: { _cursorFloat: Float32Array; _cursorFaintFloat?: Float32Array } }).value;
+  if (rect?._cursorFaintFloat) result.faintAlpha = r1((rect._cursorFaintFloat[3]! / rect._cursorFloat[3]!) * 100) / 100;
+  result.faintOk = result.faintAlpha === FAINT_OPACITY;
+  // The pane drawn as without the focus, then as with it, whatever the window has (its renderer told so; a
+  // blink started anew, so its cursor is shown as it is read).
+  const browser = renderer._coreBrowserService!;
+  const focus = (on: boolean) => Object.defineProperty(browser, 'isFocused', { configurable: true, get: () => on });
+  try {
+    focus(false);
+    (renderer._updateCursorBlink as () => void).call(renderer);
+    await redraw();
+    result.unfocused = drawnCursor(renderer);
+    focus(true);
+    (renderer._updateCursorBlink as () => void).call(renderer);
+    await redraw();
+    result.focused = drawnCursor(renderer);
+    if (params.blink === true) {
+      // The blink as its timer shows and hides the cursor: each change's time from the last.
+      const blink = () => (renderer._cursorBlinkStateManager as { value?: { isCursorVisible: boolean } }).value;
+      const changes: number[] = [];
+      const t0 = performance.now();
+      let was = blink()?.isCursorVisible ?? true;
+      const ms = typeof params.ms === 'number' ? params.ms : 2300;
+      while (performance.now() - t0 < ms) {
+        await pause(4);
+        const now = blink()?.isCursorVisible ?? true;
+        if (now !== was) changes.push(performance.now() - t0);
+        was = now;
+      }
+      // From one change to the next (the first, from the timer's start before the reading, is left out).
+      const gaps = changes.slice(1).map((t, i) => Math.round(t - changes[i]!));
+      const interval = o.cursorBlinkInterval ?? 600;
+      result.blinks = gaps;
+      result.blinkOk = o.cursorBlink ? gaps.length >= 3 && gaps.every((g) => Math.abs(g - interval) <= 60) : changes.length === 0;
+    }
+  } finally {
+    delete (browser as { isFocused?: boolean }).isFocused;
+    (renderer._updateCursorBlink as () => void).call(renderer);
+    await redraw();
+  }
+  return result;
+}
+
+/**
+ * `ui.fieldMenu`: a Termpaper text field's menu, as the user uses it, through the page's own events: the field
+ * (`selector`) given `text` and all of it selected, a right click on it, then the menu's `item` pressed (its
+ * press, then its click), or with `escape` an Esc instead. What came of it: whether the menu showed, whether
+ * Settings and Pane Settings are still open, the field's text after, and whether it is still in the page.
+ */
+export async function fieldMenu(root: ParentNode, params: Record<string, unknown>) {
+  const selector = typeof params.selector === 'string' ? params.selector : '';
+  const field = root.querySelector<HTMLInputElement>(selector);
+  if (!field) throw new Error(`nothing matches ${selector}`);
+  const settingsWas = !!document.querySelector('.settings-panel-open');
+  const paneWas = !!document.querySelector('.pane-config');
+  if (typeof params.text === 'string') {
+    field.focus({ preventScroll: true });
+    field.value = params.text;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  field.setSelectionRange(0, field.value.length);
+  const r = field.getBoundingClientRect();
+  const x = r.left + Math.min(20, r.width / 2);
+  const y = r.top + r.height / 2;
+  field.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2, buttons: 2 }));
+  const menu = document.querySelector<HTMLElement>('.termpaper-field-menu');
+  const shown = !!menu && menu.style.display === 'block';
+  if (params.escape === true) {
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  } else {
+    const label = typeof params.item === 'string' ? params.item : '';
+    const item = [...(menu?.querySelectorAll<HTMLElement>('.split-menu-item') ?? [])].find((i) => i.textContent === label);
+    if (!item) throw new Error(`the field's menu has no ${label}`);
+    const at = item.getBoundingClientRect();
+    const init = { bubbles: true, cancelable: true, clientX: at.left + 4, clientY: at.top + 4, button: 0 };
+    item.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }));
+    item.dispatchEvent(new MouseEvent('mouseup', init));
+    item.click();
+  }
+  await pause(100);
+  return {
+    fieldThere: field.isConnected,
+    menuGone: !menu || menu.style.display !== 'block',
+    paneSettingsOpen: paneWas ? !!document.querySelector('.pane-config:not(.pane-config-closing)') : null,
+    settingsOpen: settingsWas ? !!document.querySelector('.settings-panel-open') : null,
+    shown,
+    value: field.value,
+  };
+}
+
+/**
+ * `pane.settingsClose`: the open Pane Settings closed by `how` (`escape`, `close`: its ×, `outside`: a press on
+ * the pane's text), as the page hears it: how long it took to go (`ms`), whether it slid out to the right
+ * (`slid`), and its transition's duration and easing against the Settings panel's (`same`).
+ */
+export async function paneSettingsClose(params: Record<string, unknown>) {
+  const panel = document.querySelector<HTMLElement>('.pane-config:not(.pane-config-closing)');
+  if (!panel) throw new Error('no Pane Settings open');
+  const how = typeof params.how === 'string' ? params.how : 'escape';
+  // Read now: a computed style is live, and empty once its element has gone.
+  const ownStyle = getComputedStyle(panel);
+  const own = { transitionDuration: ownStyle.transitionDuration, transitionTimingFunction: ownStyle.transitionTimingFunction };
+  const settingsStyle = getComputedStyle(document.querySelector<HTMLElement>('.settings-panel')!);
+  const settings = { transitionDuration: settingsStyle.transitionDuration, transitionTimingFunction: settingsStyle.transitionTimingFunction };
+  const left0 = panel.getBoundingClientRect().left;
+  let maxLeft = left0;
+  const start = performance.now();
+  if (how === 'close') panel.querySelector<HTMLElement>('.pane-config-close')!.click();
+  else if (how === 'outside') {
+    const pane = panel.parentElement!.querySelector<HTMLElement>('.xterm-screen') ?? panel.parentElement!;
+    const r = pane.getBoundingClientRect();
+    pane.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10, button: 0, buttons: 1 }));
+  } else panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  while (panel.isConnected && performance.now() - start < 2000) {
+    await frame();
+    if (panel.isConnected) maxLeft = Math.max(maxLeft, panel.getBoundingClientRect().left);
+  }
+  const ms = performance.now() - start;
+  return {
+    duration: own.transitionDuration,
+    easing: own.transitionTimingFunction,
+    gone: !panel.isConnected,
+    ms: Math.round(ms),
+    same: own.transitionDuration === settings.transitionDuration && own.transitionTimingFunction === settings.transitionTimingFunction,
+    slid: maxLeft > left0 + 20,
+  };
+}
+
+/**
+ * The strip as it scrolls: whether its tabs overflow it (`scrolls`), the selected tab whole within it
+ * (`activeVisible`), and the edges marked where tabs are out of view (`moreLeft`, `moreRight`, as the scroll
+ * has them: `edgesOk`).
+ */
+export function stripView() {
+  const strip = document.getElementById('titlebar-tabs')!;
+  const s = strip.getBoundingClientRect();
+  const active = strip.querySelector<HTMLElement>('.titlebar-tab.active');
+  const a = active?.getBoundingClientRect();
+  const left = strip.scrollLeft > 0.5;
+  const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 0.5;
+  const moreLeft = strip.classList.contains('tp-more-left');
+  const moreRight = strip.classList.contains('tp-more-right');
+  const mask = getComputedStyle(strip).getPropertyValue('mask-image') || getComputedStyle(strip).getPropertyValue('-webkit-mask-image');
+  // Clear of the fade on a side with more tabs beyond it (tab-manager.ts STRIP_FADE_PX).
+  const all = [...strip.querySelectorAll('.titlebar-tab')];
+  const i = active ? all.indexOf(active) : -1;
+  const fade = 24;
+  return {
+    activeClear: !!a && (i === 0 || a.left >= s.left + fade - 0.5) && (i === all.length - 1 || a.right <= s.right - fade + 0.5),
+    activeVisible: !!a && a.left >= s.left - 0.5 && a.right <= s.right + 0.5,
+    edgesOk: moreLeft === left && moreRight === right && ((left || right) === /linear-gradient/.test(mask)),
+    moreLeft,
+    moreRight,
+    scrolls: strip.scrollWidth > strip.clientWidth + 1,
+  };
+}
+
+/**
+ * `tab.drag`: tab `from` dragged along the strip as the page hears a mouse do it (a press on it, moves, and a
+ * release), to the strip's right end and held there while it scrolls, then let go: whether the strip scrolled
+ * to its end under the dragged tab (`scrolled`), where the tab went (`to`, `last`), and whether the strip shows
+ * the moved tab whole after the drop (`movedVisible`), the selected tab staying selected (`selectedKept`).
+ */
+export async function tabDrag(params: Record<string, unknown>) {
+  const strip = document.getElementById('titlebar-tabs')!;
+  const tabs = () => [...strip.querySelectorAll<HTMLElement>('.titlebar-tab')];
+  const from = typeof params.from === 'number' ? params.from : 0;
+  const tab = tabs()[from];
+  if (!tab) throw new Error(`no tab ${from}`);
+  const id = tab.dataset.tabId;
+  const selected = strip.querySelector<HTMLElement>('.titlebar-tab.active')?.dataset.tabId;
+  const s = strip.getBoundingClientRect();
+  const y = s.top + s.height / 2;
+  const t = tab.getBoundingClientRect();
+  const x0 = Math.max(s.left + 4, Math.min(t.left + 20, s.right - 4));
+  const ev = (type: string, x: number, buttons: number) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons });
+  tab.dispatchEvent(ev('mousedown', x0, 1));
+  const edge = s.right - 3;
+  for (const x of [x0 + 20, (x0 + edge) / 2, edge]) {
+    document.dispatchEvent(ev('mousemove', x, 1));
+    await pause(30);
+  }
+  const t0 = performance.now();
+  while (strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1 && performance.now() - t0 < 5000) await pause(20);
+  const scrolled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
+  document.dispatchEvent(ev('mouseup', edge, 0));
+  await pause(100);
+  const order = tabs();
+  const moved = order.find((e) => e.dataset.tabId === id);
+  const m = moved?.getBoundingClientRect();
+  const s2 = strip.getBoundingClientRect();
+  return {
+    last: !!moved && order.indexOf(moved) === order.length - 1,
+    movedVisible: !!m && m.left >= s2.left - 0.5 && m.right <= s2.right + 0.5,
+    scrolled,
+    selectedKept: strip.querySelector<HTMLElement>('.titlebar-tab.active')?.dataset.tabId === selected,
+    to: moved ? order.indexOf(moved) : -1,
+  };
+}

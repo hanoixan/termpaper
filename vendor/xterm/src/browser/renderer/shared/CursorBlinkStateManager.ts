@@ -6,12 +6,15 @@
 import { ICoreBrowserService } from 'browser/services/Services';
 
 /**
- * The time between cursor blinks.
+ * The time between cursor blinks, where the terminal gives none (Termpaper: its `cursorBlinkInterval`).
  */
 const BLINK_INTERVAL = 600;
 
 export class CursorBlinkStateManager {
   public isCursorVisible: boolean;
+
+  /** Termpaper: the time between blinks, the terminal's `cursorBlinkInterval`. */
+  private readonly _interval: number;
 
   private _animationFrame: number | undefined;
   private _blinkStartTimeout: number | undefined;
@@ -26,8 +29,10 @@ export class CursorBlinkStateManager {
 
   constructor(
     private _renderCallback: () => void,
-    private _coreBrowserService: ICoreBrowserService
+    private _coreBrowserService: ICoreBrowserService,
+    interval: number = BLINK_INTERVAL
   ) {
+    this._interval = interval > 0 && Number.isFinite(interval) ? interval : BLINK_INTERVAL;
     this.isCursorVisible = true;
     if (this._coreBrowserService.isFocused) {
       this._restartInterval();
@@ -67,7 +72,7 @@ export class CursorBlinkStateManager {
     }
   }
 
-  private _restartInterval(timeToStart: number = BLINK_INTERVAL): void {
+  private _restartInterval(timeToStart: number = this._interval): void {
     // Clear any existing interval
     if (this._blinkInterval) {
       this._coreBrowserService.window.clearInterval(this._blinkInterval);
@@ -82,7 +87,7 @@ export class CursorBlinkStateManager {
       // Check if another animation restart was requested while this was being
       // started
       if (this._animationTimeRestarted) {
-        const time = BLINK_INTERVAL - (Date.now() - this._animationTimeRestarted);
+        const time = this._interval - (Date.now() - this._animationTimeRestarted);
         this._animationTimeRestarted = undefined;
         if (time > 0) {
           this._restartInterval(time);
@@ -103,7 +108,7 @@ export class CursorBlinkStateManager {
         if (this._animationTimeRestarted) {
           // calc time diff
           // Make restart interval do a setTimeout initially?
-          const time = BLINK_INTERVAL - (Date.now() - this._animationTimeRestarted);
+          const time = this._interval - (Date.now() - this._animationTimeRestarted);
           this._animationTimeRestarted = undefined;
           this._restartInterval(time);
           return;
@@ -115,7 +120,7 @@ export class CursorBlinkStateManager {
           this._renderCallback();
           this._animationFrame = undefined;
         });
-      }, BLINK_INTERVAL);
+      }, this._interval);
     }, timeToStart);
   }
 

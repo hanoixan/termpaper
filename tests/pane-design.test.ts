@@ -1,0 +1,125 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async (cmd: string) => (cmd === 'list_shells' ? [{ name: 'Command Prompt', path: 'cmd.exe' }] : [])) }));
+
+import { openPaneConfig, PANEL_SLIDE_MS, slidIn } from '../src/pane-config';
+import { SettingsPanel } from '../src/settings-panel';
+import { defaultSetting, PANE_BAR_MIN_PX, parseSettings } from '../src/settings';
+import { applyPaneHeaderSettings, createPaneHeader, releasePaneHeader } from '../src/pane-header';
+import { paneHeaderMetrics } from '../src/layout';
+
+const css = (file: string) => readFileSync(resolve(__dirname, '../src/styles', file), 'utf8');
+
+afterEach(() => document.body.replaceChildren());
+
+describe('Pane Settings', () => {
+  it('slide in at the pane\'s right, under its bar, with the Settings panel\'s header', async () => {
+    const container = document.createElement('div');
+    const bar = document.createElement('div');
+    bar.className = 'pane-header';
+    Object.defineProperty(bar, 'offsetHeight', { value: 18 });
+    container.appendChild(bar);
+    document.body.appendChild(container);
+    const close = vi.fn();
+    await openPaneConfig({ shellPath: 'cmd.exe', startCwd: null, initialCommand: null, container, terminal: { focus: close } }, { restart: vi.fn() });
+    const panel = container.querySelector<HTMLElement>('.pane-config')!;
+    expect(panel.classList.contains('pane-config-open')).toBe(true);
+    expect(panel.style.getPropertyValue('--tp-pane-config-top')).toBe('18px');
+    expect(panel.getAttribute('role')).toBe('dialog');
+    const header = panel.firstElementChild!;
+    expect(header.className).toBe('settings-header pane-config-header');
+    expect(header.querySelector('.settings-title')!.textContent).toBe('Pane settings');
+    expect(panel.querySelector('.pane-config-done')).toBeNull();
+    // Its × closes it, as Settings' does.
+    vi.useFakeTimers();
+    try {
+      header.querySelector<HTMLButtonElement>('.pane-config-close')!.click();
+      // It slides out, as Settings does, then goes.
+      expect(panel.isConnected).toBe(true);
+      expect(panel.classList.contains('pane-config-open')).toBe(false);
+      expect(panel.classList.contains('pane-config-closing')).toBe(true);
+      panel.dispatchEvent(new Event('transitionend'));
+      expect(panel.isConnected).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('slide out at the Settings panel\'s speed, gone without a transition\'s end too', async () => {
+    vi.useFakeTimers();
+    try {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      await openPaneConfig({ shellPath: 'cmd.exe', startCwd: null, initialCommand: null, container, terminal: { focus: vi.fn() } }, { restart: vi.fn() });
+      const panel = container.querySelector<HTMLElement>('.pane-config')!;
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(panel.classList.contains('pane-config-closing')).toBe(true);
+      vi.advanceTimersByTime(PANEL_SLIDE_MS);
+      expect(panel.isConnected).toBe(true);
+      vi.advanceTimersByTime(100);
+      expect(panel.isConnected).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    const seconds = (rule: string) => Number(/transition: \w+ ([\d.]+)s ease/.exec(rule)?.[1]);
+    const dialogs = /\.pane-config \{[^}]*\}/.exec(css('dialogs.css'))![0];
+    const settings = /\.settings-panel \{[^}]*\}/.exec(css('settings.css'))![0];
+    expect(seconds(dialogs) * 1000).toBe(PANEL_SLIDE_MS);
+    expect(seconds(settings)).toBe(seconds(dialogs));
+  });
+
+  it('lie along the pane\'s right side from its bar to its bottom, 280 px wide or the pane\'s width', () => {
+    const pane = { left: 0, top: 36, right: 600, bottom: 436, width: 600 };
+    expect(slidIn({ left: 320, top: 54, right: 600, bottom: 436, width: 280 }, pane, 54)).toBe(true);
+    // Centred, as they were: no.
+    expect(slidIn({ left: 160, top: 150, right: 440, bottom: 300, width: 280 }, pane, 54)).toBe(false);
+    // Still sliding in.
+    expect(slidIn({ left: 460, top: 54, right: 740, bottom: 436, width: 280 }, pane, 54)).toBe(false);
+    expect(slidIn({ left: 0, top: 54, right: 200, bottom: 436, width: 200 }, { ...pane, right: 200, width: 200 }, 54)).toBe(true);
+  });
+
+  it('are styled to slide in from the right, under the bar', () => {
+    const dialogs = css('dialogs.css');
+    expect(dialogs).toMatch(/\.pane-config \{[^}]*top: var\(--tp-pane-config-top, 0px\);[^}]*right: 0;[^}]*bottom: 0;[^}]*width: min\(280px, 100%\);[^}]*transform: translateX\(100%\);[^}]*transition: transform 0\.2s ease;/);
+    expect(dialogs).toMatch(/\.pane-config\.pane-config-open \{ transform: none; \}/);
+    // The Settings panel's width and slide.
+    expect(css('settings.css')).toMatch(/\.settings-panel \{[^}]*width: 280px;[^}]*transition: right 0\.2s ease;/);
+  });
+});
+
+describe('Settings\' pane bar', () => {
+  const labels = (panel: SettingsPanel) => [...panel.element.querySelectorAll<HTMLElement>('.settings-label, .settings-row > span:not(.settings-mono)')]
+    .map((el) => el.textContent ?? '');
+
+  it('offers a bar 10 px high at the least, Show Time Last Modified just after it, off by default', () => {
+    const panel = new SettingsPanel(vi.fn());
+    panel.loadValues(parseSettings('{}'));
+    const order = labels(panel);
+    expect(order.indexOf('Show Time Last Modified')).toBe(order.indexOf('Pane bar height') + 1);
+    expect(order).not.toContain('Pane shows change time');
+    const slider = panel.element.querySelector<HTMLInputElement>('input[data-setting="paneHeaderHeight"]')!;
+    expect(PANE_BAR_MIN_PX).toBe(10);
+    expect(slider.min).toBe('10');
+    // At its least the bar still has its text.
+    expect(paneHeaderMetrics(PANE_BAR_MIN_PX).showText).toBe(true);
+    // A height saved lower, when the slider went to 1 px, is taken as the least.
+    expect(parseSettings('{"paneHeaderHeight": 4}').paneHeaderHeight).toBe(10);
+    expect(parseSettings('{"paneHeaderHeight": 24}').paneHeaderHeight).toBe(24);
+    expect(defaultSetting('paneShowsTimeModified')).toBe(false);
+    expect(panel.element.querySelector<HTMLInputElement>('input[data-setting="paneShowsTimeModified"]')!.checked).toBe(false);
+    panel.close();
+  });
+
+  it('shows the time where it was, with the setting on', () => {
+    const header = createPaneHeader(Date.now());
+    applyPaneHeaderSettings(header, parseSettings('{}'));
+    expect(header.time.hidden).toBe(true);
+    applyPaneHeaderSettings(header, parseSettings('{"paneShowsTimeModified": true}'));
+    expect(header.time.hidden).toBe(false);
+    // Between the title and the gear, as it was.
+    expect([...header.el.children]).toEqual([header.title, header.time, header.gear]);
+    releasePaneHeader(header);
+  });
+});

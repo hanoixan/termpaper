@@ -1,10 +1,11 @@
 /**
- * The bar at the top of each pane: the pane's title on the left and, with Settings' "Pane shows change
- * time" (on by default), the local time its view last changed on the right: the last bytes it received,
+ * The bar at the top of each pane: the pane's title on the left and, with Settings' "Show Time Last
+ * Modified" (off by default), the local time its view last changed on the right: the last bytes it received,
  * or its start before any (decision 21; the activity glyph is the tab's alone now); then, at the bar's
- * right end, the pane's gear, which opens its Pane Settings (split-view.ts). Its height comes from Settings;
- * at small heights it is a bare line. Below 14 px the bar has no gear, which would be too small to hit, and a
- * bare one none at all (Pane Settings stay in the pane menu). The bar can be shown only while hovered.
+ * right end, the pane's gear, which opens its Pane Settings (split-view.ts). Its height comes from Settings
+ * (10 px at least, a lower one saved taken as that; the bare line is for a bar given less). Below 14 px the
+ * bar has no gear, which would be too small to hit, and a bare one none at all (Pane Settings stay in the
+ * pane menu). The bar can be shown only while hovered.
  */
 
 import { GEAR_ICON } from './icons';
@@ -145,7 +146,7 @@ export function applyPaneHeaderSettings(header: PaneHeader, settings: Settings):
   const shift = shiftFor(fontSize, family);
   header.title.style.transform = shift ? `translateY(${shift}px)` : '';
   header.time.style.transform = header.title.style.transform;
-  header.time.hidden = !settings.paneShowsChangeTime;
+  header.time.hidden = !settings.paneShowsTimeModified;
   header.el.classList.toggle('pane-header-bare', !showText);
   header.el.classList.toggle('pane-header-hover', settings.paneHeaderHoverOnly);
 }

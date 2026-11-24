@@ -1,6 +1,7 @@
 /* The bar at the top of each pane (pane-header.ts). */
 
-/* Pane bar: title and activity at the top of each pane */
+/* Pane bar: title and activity at the top of each pane. In the chrome's colours (src/chrome.ts): the focused
+   pane's bar in the selected tab's, so the tab and its pane bar are one colour, the other panes' in a tab's. */
 .pane-header {
   flex: 0 0 auto;
   display: flex;
@@ -8,17 +9,20 @@
   gap: 6px;
   padding: 0 6px;
   overflow: hidden;
-  background: var(--tp-mantle);
+  background: var(--tp-chrome-tab);
   border-bottom: 1px solid var(--tp-surface0);
   box-sizing: border-box;
-  color: var(--tp-subtext0);
+  color: var(--tp-chrome-text-dim);
   font-family: var(--tp-font-ui);
   line-height: 1;
   white-space: nowrap;
   user-select: none;
   cursor: default;
 }
-.split-view-leaf-focused > .pane-header { color: var(--tp-text); background: var(--tp-base); }
+.split-view-leaf-focused > .pane-header { color: var(--tp-chrome-text); background: var(--tp-chrome-tab-active); }
+/* Windows, the system's frame: the other tabs show the strip's colour (their own is clear), and so do the
+   other panes' bars. */
+html.tp-frame-windows .split-view-leaf:not(.split-view-leaf-focused) > .pane-header:not(.pane-header-bare) { background: var(--tp-chrome-bar); }
 /*
  * Its overflow is hidden for the ellipsis, which clips at its padding box: with line-height 1 that was the
  * em box, and a font whose ink reaches past it (WSL's fallback for Segoe UI: capitals 1 px, accents 3 px)
@@ -26,7 +30,7 @@
  * was; the bar's own box is the clip (pane.headerText's "inside").
  */
 .pane-header-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-block: 0.5em; margin-block: -0.5em; }
-/* When the pane last changed (Settings' Pane shows change time), in the bar's text colour. */
+/* When the pane last changed (Settings' Show Time Last Modified), in the bar's text colour. */
 .pane-header-time { flex-shrink: 0; }
 /* Too short for text: just a line */
 .pane-header-bare { padding: 0; border-bottom: none; background: var(--tp-surface0); }
@@ -58,11 +62,11 @@
   border: none;
   border-radius: 4px;
   background: transparent;
-  color: var(--tp-overlay0);
+  color: var(--tp-chrome-text-dim);
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
 }
 .pane-header-gear svg { width: var(--tp-pane-gear-icon, 13px); height: var(--tp-pane-gear-icon, 13px); }
-.pane-header-gear:hover { background: var(--tp-surface0); color: var(--tp-text); }
+.pane-header-gear:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
 .pane-header-gear[hidden] { display: none; }
 .pane-header-gear:focus { outline: none; }

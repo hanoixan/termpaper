@@ -554,10 +554,14 @@
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
         { "method": "titlebar.metrics", "expect": "\"buttonsOk\":true.*\"gearGapOk\":true" },
         { "method": "pane.headerText", "expect": "\"centred\":true.*\"inside\":true" },
-        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-title" }, "expect": "\"centred\":true.*\"inside\":true" },
-        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-shell" }, "expect": "\"centred\":true.*\"inside\":true" }
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-shell" }, "expect": "\"centred\":true.*\"inside\":true" },
+        { "method": "tab.new", "expect": "\"tabs\":\\d+" },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab:not(.active) .tab-title" }, "expect": "\"centred\":true.*\"inside\":true" },
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab:not(.active) .tab-shell" }, "expect": "\"centred\":true.*\"inside\":true" },
+        { "method": "tab.close" }
       ],
-      "verify": "Termpaper's window buttons: each 28 px wide, their edges touching, the close icon 23 px from the window's right (as with 46 px buttons) and 9 px of title bar past the close button. The gear one 46 px button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title and the active tab's title and shell: their capitals' ink centred in their lines within 1 px (they sat 2 to 4 px high on WSL), and no glyph cut: the text's ink, and accented capitals' and descenders', inside every box that clips it (WSL's capitals lost 1 px, accents 3).",
+      "verify": "Termpaper's window buttons: each 28 px wide, their edges touching, the close icon 23 px from the window's right (as with 46 px buttons) and 9 px of title bar past the close button. The gear one button's width (28 px, its own) from the window buttons, Termpaper's or DWM's; on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title, the active tab's shell (its title is hidden: the pane bar shows it) and another tab's title and shell: their capitals' ink centred in their lines within 1 px (they sat 2 to 4 px high on WSL), and no glyph cut: the text's ink, and accented capitals' and descenders', inside every box that clips it (WSL's capitals lost 1 px, accents 3).",
       "shots": { "windows": "main" }
     },
     {
@@ -603,11 +607,12 @@
     {
       "id": "activity-glyph",
       "title": "The activity glyph, version 3: where the tab's panes changed; the pane bar's change time",
-      "text": "In a new tab, a command clears the alternate screen, waits, then writes one red \"a\" in its bottom left cell and waits; once quiet, the tab's glyph has a dot for each cell with text: the bottom left cell's alone. The harness reads the tab's glyph and the pane bar's change time (on by default, h:mm am/pm). Then the same in yellow, and the change time off.",
+      "text": "In a new tab, a command clears the alternate screen, waits, then writes one red \"a\" in its bottom left cell and waits; once quiet, the tab's glyph has a dot for each cell with text: the bottom left cell's alone. The harness reads the tab's glyph and the pane bar's change time (Show Time Last Modified, off by default, turned on here: h:mm am/pm). Then the same in yellow, and the change time off again.",
       "kind": "auto",
       "run": [
         {"method": "ui.key", "params": {"key": "Escape"}},
         {"method": "ui.waitFor", "params": {"selector": ".launch-overlay", "gone": true}},
+        {"method": "settings.set", "params": {"key": "paneShowsTimeModified", "value": true}},
         {"method": "tab.new", "expect": "\"tabs\":\\d+"},
         {"method": "pane.waitFor", "params": {"pattern": "\\S", "timeoutMs": 20000}},
         {"method": "harness.wait", "params": {"ms": 1500}},
@@ -622,9 +627,8 @@
         {"method": "harness.wait", "params": {"ms": 3000}},
         {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":10304,\"colour\":\"yellow\"\\},\"time\":\\{\"shown\":true,\"text\":\"\\d{1,2}:\\d{2}(am|pm)\"\\}"},
         {"method": "harness.wait", "params": {"ms": 5000}},
-        {"method": "settings.set", "params": {"key": "paneShowsChangeTime", "value": false}},
+        {"method": "settings.set", "params": {"key": "paneShowsTimeModified", "value": false}},
         {"method": "pane.glyph", "expect": "\"time\":\\{\"shown\":false"},
-        {"method": "settings.set", "params": {"key": "paneShowsChangeTime", "value": true}},
         {"method": "pane.run", "params": {"command": "clear"}, "platforms": ["linux", "macos"]},
         {"method": "pane.run", "params": {"command": "cls"}, "platforms": ["windows"]},
         {"method": "harness.wait", "params": {"ms": 1500}},
@@ -633,7 +637,7 @@
         {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":(102[4-9]\\d|103\\d\\d|104[0-8]\\d|1049[0-4]),"},
         {"method": "tab.close"}
       ],
-      "verify": "The tab's glyph ⡀ (U+2840, the bottom left dot alone): red, then yellow, in the title bar's colours. The pane bar shows the time it last changed, as 3:07pm, and nothing with Pane shows change time off; no glyph on the pane bar. After a resize of the window, the glyph is not all 8 dots: the cells are compared as usual.",
+      "verify": "The tab's glyph ⡀ (U+2840, the bottom left dot alone): red, then yellow, in the title bar's colours. The pane bar shows the time it last changed, as 3:07pm, and nothing with Show Time Last Modified off; no glyph on the pane bar. After a resize of the window, the glyph is not all 8 dots: the cells are compared as usual.",
       "shots": { "windows": "main" }
     },
     {

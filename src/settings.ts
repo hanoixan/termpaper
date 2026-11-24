@@ -5,6 +5,11 @@ import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
 import { describeError, log, warnWith } from './log';
 import { applyChrome, parseHex } from './chrome';
 import { imagePad, onScreenGeometry, paddedPlacement, screenGeometry, setScreenSpaceWanted } from './screen-space';
+import {
+  clampTabSize, TAB_SHELL_DEFAULT_PT, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_DEFAULT_PX,
+  TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX,
+} from './tab-look';
+import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, type UnfocusedCursor } from './cursor-style';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -51,6 +56,14 @@ export interface Settings {
   overrideBrightnessLevel: number;
   overrideContrast: number;
   showTabActivity: boolean;
+  /** Hovering a tab shows its view until the mouse leaves it (tab-hover.ts). */
+  viewTabOnHover: boolean;
+  /** The tabs' title size in pt; 0 shows no title (tab-look.ts). */
+  tabTitleSizePt: number;
+  /** The tabs' shell line's size in pt; 0 shows no shell line. */
+  tabShellSizePt: number;
+  /** A tab's width in px, TAB_WIDTH_MIN_PX to TAB_WIDTH_MAX_PX. */
+  tabWidth: number;
   spawnBehavior: string;
   terminalPadding: number;
   fontFamily: string;
@@ -66,8 +79,11 @@ export interface Settings {
   focusMinHeight: number;
   /** Rows in the live strip shown while a pane is scrolled back; 0 is off. */
   miniSplitRows: number;
-  /** The pane bar shows when the pane last changed (pane-header.ts). */
-  paneShowsChangeTime: boolean;
+  /** The cursor in the pane with the keyboard, and in the others (cursor-style.ts). */
+  focusedCursor: FocusedCursor;
+  unfocusedCursor: UnfocusedCursor;
+  /** Settings' Show Time Last Modified: the pane bar shows when its pane last changed (pane-header.ts). Off by default. */
+  paneShowsTimeModified: boolean;
   /** Show content from programs without asking (RFC 6.7). Off by default: each pane's consent bar asks first (RFC 11). */
   alwaysAllowContent: boolean;
   /** How ended line feed content is frozen to a still: page render (default) or screen capture (spec 2.6). */
@@ -121,6 +137,9 @@ export type BackgroundType = 'image' | 'webpage';
 /** The windows' frame: Termpaper's (today's look) or the system's. */
 export type WindowFrame = 'termpaper' | 'system';
 
+/** The least Pane bar height (Settings' slider, and a saved one: `parseSettings`). */
+export const PANE_BAR_MIN_PX = 10;
+
 const DEFAULTS: Readonly<Settings> = {
   windowAudioStartsMuted: true,
   showLaunchWindow: true,
@@ -139,6 +158,10 @@ const DEFAULTS: Readonly<Settings> = {
   overrideBrightnessLevel: 50,
   overrideContrast: 0,
   showTabActivity: true,
+  viewTabOnHover: true,
+  tabTitleSizePt: TAB_TITLE_DEFAULT_PT,
+  tabShellSizePt: TAB_SHELL_DEFAULT_PT,
+  tabWidth: TAB_WIDTH_DEFAULT_PX,
   spawnBehavior: 'newWindow',
   terminalPadding: 8,
   fontFamily: 'Cascadia Code',
@@ -149,7 +172,9 @@ const DEFAULTS: Readonly<Settings> = {
   focusMinWidth: 0,
   focusMinHeight: 0,
   miniSplitRows: 6,
-  paneShowsChangeTime: true,
+  focusedCursor: 'blinkingBar',
+  unfocusedCursor: 'faintBar',
+  paneShowsTimeModified: false,
   alwaysAllowContent: false,
   windowFrame: 'system',
   windowMica: false,
@@ -195,6 +220,14 @@ export function parseSettings(raw: string): Settings {
   if (!('showLaunchWindow' in parsed) && (parsed as Record<string, unknown>).restoreSession === false) merged.showLaunchWindow = false;
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   if (merged.backgroundType !== 'webpage') merged.backgroundType = 'image';
+  // The tabs' sizes, within Settings' ranges (tab-look.ts).
+  merged.tabTitleSizePt = clampTabSize(merged.tabTitleSizePt, 0, TAB_TITLE_MAX_PT, TAB_TITLE_DEFAULT_PT);
+  merged.tabShellSizePt = clampTabSize(merged.tabShellSizePt, TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, TAB_SHELL_DEFAULT_PT);
+  merged.tabWidth = clampTabSize(merged.tabWidth, TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, TAB_WIDTH_DEFAULT_PX);
+  // Settings' least pane bar height: one saved lower when it went to 1 px (a bare line) is taken as it.
+  if (merged.paneHeaderHeight < PANE_BAR_MIN_PX) merged.paneHeaderHeight = PANE_BAR_MIN_PX;
+  merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
+  merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
   if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.

@@ -214,6 +214,8 @@ export interface ITerminalOptions {
   cursorBlink?: boolean;
   cursorStyle?: CursorStyle;
   cursorWidth?: number;
+  /** Termpaper: the blinking cursor's time shown and time hidden, each, in ms (600 by default). */
+  cursorBlinkInterval?: number;
   cursorInactiveStyle?: CursorInactiveStyle;
   customGlyphs?: boolean;
   disableStdin?: boolean;
