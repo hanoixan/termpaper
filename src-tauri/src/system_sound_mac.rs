@@ -5,7 +5,7 @@
 
 use crate::system_sound::Source;
 use block2::RcBlock;
-use objc2::rc::Retained;
+use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, ClassBuilder, NSObject, Sel};
 use objc2::{msg_send, sel, ClassType, Encode, Encoding};
 use std::ffi::{c_char, c_void, CStr};
@@ -177,7 +177,7 @@ pub fn open() -> Result<Box<dyn Source>, String> {
             return Err("no display to capture the sound of".into());
         }
         let none: Retained<AnyObject> = msg_send![class(c"NSArray")?, array];
-        let filter: Retained<AnyObject> = msg_send![class(c"SCContentFilter")?, alloc];
+        let filter: Allocated<AnyObject> = msg_send![class(c"SCContentFilter")?, alloc];
         let filter: Retained<AnyObject> =
             msg_send![filter, initWithDisplay: display, excludingWindows: &*none];
         let config: Retained<AnyObject> = msg_send![class(c"SCStreamConfiguration")?, new];
@@ -194,7 +194,7 @@ pub fn open() -> Result<Box<dyn Source>, String> {
             epoch: 0,
         };
         let _: () = msg_send![&*config, setMinimumFrameInterval: second];
-        let stream: Retained<AnyObject> = msg_send![class(c"SCStream")?, alloc];
+        let stream: Allocated<AnyObject> = msg_send![class(c"SCStream")?, alloc];
         let stream: Retained<AnyObject> = msg_send![
             stream,
             initWithFilter: &*filter,
