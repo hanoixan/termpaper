@@ -1,0 +1,110 @@
+/**
+ * Full screen mode: with Hide menu bar when maximized on, a maximized window's bar hides; the mouse resting
+ * at the top edge shows it over the panes, and it hides again a second after the mouse has left it.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const invoke = vi.fn(async (_cmd: string, _args?: unknown) => undefined);
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown) => invoke(cmd, args) }));
+
+import { FullScreen } from '../src/full-screen';
+
+/** full-screen.ts's REVEAL_MS and HIDE_MS. */
+const REVEAL_MS = 125;
+const HIDE_MS = 1000;
+
+const root = () => document.documentElement.classList;
+const enter = (el: Element) => el.dispatchEvent(new MouseEvent('mouseenter'));
+const leave = (el: Element) => el.dispatchEvent(new MouseEvent('mouseleave'));
+
+describe('full screen mode', () => {
+  let bar: HTMLElement;
+  let full: FullScreen;
+  const edge = () => document.getElementById('titlebar-reveal')!;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    invoke.mockClear();
+    bar = document.createElement('div');
+    bar.id = 'titlebar';
+    document.body.appendChild(bar);
+    full = new FullScreen(bar);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.replaceChildren();
+    root().remove('tp-bar-hidden', 'tp-bar-shown');
+  });
+
+  it('hides the bar only with the setting on and the window maximized, and tells the app', () => {
+    full.setMaximized(true);
+    expect(root().contains('tp-bar-hidden')).toBe(false);
+    full.setOn(true);
+    expect(root().contains('tp-bar-hidden')).toBe(true);
+    expect(invoke).toHaveBeenLastCalledWith('window_bar_hidden', { hidden: true });
+    full.setMaximized(false);
+    expect(root().contains('tp-bar-hidden')).toBe(false);
+    expect(invoke).toHaveBeenLastCalledWith('window_bar_hidden', { hidden: false });
+    full.setMaximized(true);
+    full.setOn(false);
+    expect(root().contains('tp-bar-hidden')).toBe(false);
+    expect(invoke).toHaveBeenCalledTimes(4);
+  });
+
+  it('shows the bar once the mouse has rested at the top edge, not at a pass over it', () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    enter(edge());
+    vi.advanceTimersByTime(REVEAL_MS - 25);
+    leave(edge());
+    vi.advanceTimersByTime(200);
+    expect(full.state.shown).toBe(false);
+    enter(edge());
+    vi.advanceTimersByTime(REVEAL_MS);
+    expect(full.state.shown).toBe(true);
+    expect(root().contains('tp-bar-shown')).toBe(true);
+  });
+
+  it('hides the shown bar a second after the mouse left it, not if it came back', () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    enter(edge());
+    vi.advanceTimersByTime(REVEAL_MS);
+    enter(bar);
+    leave(bar);
+    vi.advanceTimersByTime(HIDE_MS - 100);
+    enter(bar);
+    vi.advanceTimersByTime(HIDE_MS);
+    expect(full.state.shown).toBe(true);
+    leave(bar);
+    vi.advanceTimersByTime(HIDE_MS);
+    expect(full.state.shown).toBe(false);
+    expect(root().contains('tp-bar-shown')).toBe(false);
+    expect(root().contains('tp-bar-hidden')).toBe(true);
+  });
+
+  it('keeps the bar while one of its own lists shows', () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    const list = document.createElement('div');
+    list.id = 'titlebar-new-dropdown';
+    list.className = 'open';
+    bar.appendChild(list);
+    enter(edge());
+    vi.advanceTimersByTime(REVEAL_MS);
+    leave(bar);
+    vi.advanceTimersByTime(HIDE_MS * 3);
+    expect(full.state.shown).toBe(true);
+    list.classList.remove('open');
+    vi.advanceTimersByTime(HIDE_MS);
+    expect(full.state.shown).toBe(false);
+  });
+
+  it('has no key that shows it: only the top edge', () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    for (const key of ['Alt', 'F10', 'Escape', 'F11']) document.dispatchEvent(new KeyboardEvent('keydown', { key }));
+    vi.advanceTimersByTime(HIDE_MS);
+    expect(full.state.shown).toBe(false);
+  });
+});

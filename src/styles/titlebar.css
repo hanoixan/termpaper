@@ -224,6 +224,28 @@ html.tp-frame-system #titlebar-edge { display: none; }
 #termpaper-root { height: calc(100vh - var(--tp-strip-height, 36px)); position: relative; }
 
 /*
+ * Full screen mode (src/full-screen.ts): while the bar hides, the panes have its room and the bar lies above
+ * the window's top, out of sight; the mouse at the top edge (#titlebar-reveal, a strip over the panes' top)
+ * slides it in over the panes, whose size stays. In Windows' system frame DWM's buttons are off meanwhile
+ * (frame.rs): the bar has Termpaper's own, and no room kept for DWM's.
+ */
+#titlebar-reveal { display: none; }
+html.tp-bar-hidden #titlebar-reveal { display: block; position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 260; }
+html.tp-bar-hidden #termpaper-root { height: 100vh; }
+html.tp-bar-hidden #titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 250;
+  transform: translateY(-100%);
+  transition: transform 150ms ease-out;
+}
+html.tp-bar-hidden.tp-bar-shown #titlebar { transform: none; box-shadow: 0 2px 8px var(--tp-shadow-light); }
+html.tp-bar-hidden.tp-frame-windows #titlebar-controls { display: flex; }
+html.tp-bar-hidden.tp-frame-windows #titlebar { padding-right: 0; }
+
+/*
  * The system's frame (src/frame.ts): the system's window buttons, not these, and the strip in the room the
  * frame leaves it (macOS's traffic lights on its left, DWM's caption buttons on its right).
  */

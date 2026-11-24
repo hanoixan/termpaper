@@ -531,6 +531,13 @@ fn window_resize_from_top(window: tauri::WebviewWindow, corner: bool) {
     frame::resize_from_top(&window, corner);
 }
 
+/// Full screen mode (src/full-screen.ts): the window's bar hides or is back (`frame::set_bar_hidden`). Sync:
+/// on the main thread, where Win32 is.
+#[tauri::command]
+fn window_bar_hidden(window: tauri::WebviewWindow, hidden: bool) {
+    frame::set_bar_hidden(&window, hidden);
+}
+
 /// Windows, in the system's frame: Mica under the strip, or the frame's colour (Settings > Mica backdrop).
 #[tauri::command]
 fn window_set_mica(window: tauri::WebviewWindow, on: bool) {
@@ -1519,6 +1526,7 @@ fn app_commands() -> (
         window_set_maximized,
         window_corners_square,
         window_frame,
+        window_bar_hidden,
         window_set_mica,
         window_resize_from_top,
         window_set_inner_size,

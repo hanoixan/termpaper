@@ -91,6 +91,8 @@ export interface Settings {
   windowFrame: WindowFrame;
   /** Windows, in the system's frame: Mica under the tab strip, else the frame's colour. */
   windowMica: boolean;
+  /** Full screen mode (full-screen.ts): a maximized window hides its bar until the mouse is at its top edge. */
+  hideBarWhenMaximized: boolean;
   /**
    * Detailed log (for bug reports): termpaper.log gets info lines too, not only warnings and errors
    * (src-tauri/src/applog.rs). The app follows settings.json, so it applies at once.
@@ -155,6 +157,7 @@ const DEFAULTS: Readonly<Settings> = {
   alwaysAllowContent: false,
   windowFrame: 'system',
   windowMica: false,
+  hideBarWhenMaximized: false,
   detailedLog: false,
   checkForUpdates: true,
   warnMultiLinePaste: true,

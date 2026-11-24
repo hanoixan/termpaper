@@ -10,6 +10,7 @@ import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
 import { BackgroundPage } from './background-page';
 import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
+import { FullScreen } from './full-screen';
 import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
 import { setPrimarySelection } from './primary-selection';
 import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
@@ -255,8 +256,11 @@ async function main() {
     invoke('window_set_mica', { on }).catch(warnWith('window', 'window_set_mica failed:'));
   };
   applyMica(getSettings().windowMica);
+  /** Settings' Hide menu bar when maximized, to full screen mode (below, once the bar is found). */
+  let onFullScreenSetting: (on: boolean) => void = () => {};
   setOnSettingsChanged((settings) => {
     applyMica(settings.windowMica);
+    onFullScreenSetting(settings.hideBarWhenMaximized);
     const theme = computeTerminalTheme();
     const themeText = JSON.stringify(theme);
     const transform = terminalColorTransform();
@@ -357,6 +361,29 @@ async function main() {
     getCurrentWebviewWindow().listen('window-frame', askFrame).catch(warnWith('window', 'Could not hear the window frame:'));
     // Once more now: macOS's toolbar (frame.rs) may have come after window_platform's answer.
     askFrame();
+  }
+
+  // Full screen mode (Settings' Hide menu bar when maximized): the bar hides while the window is maximized, in
+  // full screen or zoomed to fill the screen (macOS), asked once a resize has settled.
+  const titlebar = document.getElementById('titlebar');
+  if (titlebar) {
+    const fullScreen = new FullScreen(titlebar);
+    fullScreen.setOn(getSettings().hideBarWhenMaximized);
+    onFullScreenSetting = (on) => fullScreen.setOn(on);
+    let asking: ReturnType<typeof setTimeout> | null = null;
+    const askFilled = () => {
+      Promise.all([invoke<boolean>('window_is_maximized'), win.isFullscreen().catch(() => false)])
+        .then(([maximized, full]) => fullScreen.setMaximized(maximized || full))
+        .catch(warnWith('window', 'window_is_maximized failed:'));
+    };
+    askFilled();
+    win.onResized(() => {
+      if (asking !== null) clearTimeout(asking);
+      asking = setTimeout(() => {
+        asking = null;
+        askFilled();
+      }, MAXIMIZED_ASK_MS);
+    }).catch(warnWith('window', 'Could not watch the window size:'));
   }
 
   // Through Termpaper's commands, not the window's: on macOS Tauri's own take the keyboard (window_is_maximized in lib.rs).

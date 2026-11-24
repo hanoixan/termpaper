@@ -32,6 +32,10 @@ By default (**Window frame** set to **System** in Settings), every window has th
 
 The tab row then has the system's title bar colour, and **Window chrome color** is greyed out.
 
+### Full screen mode
+
+With Settings' **Hide menu bar when maximized** on (it is off by default), a maximized window hides its bar (its tabs, **+** and **[+]**, window sets, the gear and the window buttons), and its panes have the room: only the pane bars are at the top. On the Mac, macOS's full screen and a zoom that fills the screen hide it too. Rest the mouse at the window's top edge for an eighth of a second and the bar slides in over the panes, whose size stays as it is; it slides out again once the mouse has been off it for a second (while a list of its own shows, such as **+**'s shells, it stays). No key shows it: the top edge alone does. In the system's frame on Windows, the system's window buttons are off while the bar hides, and the bar that slides in has Termpaper's own minimize, restore and close buttons. On macOS and Linux the system's title bar above it, when the window has one, stays as the system has it (macOS's full screen hides its own).
+
 ---
 
 ## Tabs
@@ -222,6 +226,7 @@ Click the **gear** at the right of the title bar, left of the window buttons, to
 | Window opacity | Slider | 10% -- 100% | 100% |
 | Window frame | Drop-down | Termpaper / System | System |
 | Mica backdrop | Checkbox (Windows 11, System frame) | On / Off | Off |
+| Hide menu bar when maximized | Checkbox | On / Off | Off |
 | Window chrome color | Color picker | Any color | The system's |
 | Default text color | Color picker | Any color | #ffffff |
 | Background color | Color picker | Any color | #1e1e2e |

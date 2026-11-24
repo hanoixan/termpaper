@@ -20,7 +20,7 @@
  * window's background webpage and what its page said (background.state), and points where it must be drawn
  * (background.points), where the background sits on the desktop in screen space (background.screen), and a
  * link in a pane's text pressed as the user would (pane.link: pane-link.ts), a pane's text selected or not
- * (pane.select), a text field's (ui.select), and a clipboard of the check's own in place of the system's, what was
+ * (pane.select), a text field's (ui.select), the mouse onto an element or off it (ui.hover), and a clipboard of the check's own in place of the system's, what was
  * copied to it read back (app.checkClipboard), with the Mac's Edit menu's Select All as the app hears it
  * (app.editSelectAll).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
@@ -1231,6 +1231,14 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return paneSelect(leafOf(tabs, params), params);
     case 'pane.drag':
       return paneDrag(leafOf(tabs, params), params);
+    case 'ui.hover': {
+      // The mouse onto the first element `selector` matches, or with `leave` off it, as the engine tells it.
+      const el = first(root, textOf(params, 'selector'), undefined);
+      const leave = params.leave === true;
+      el.dispatchEvent(new MouseEvent(leave ? 'mouseleave' : 'mouseenter'));
+      el.dispatchEvent(new MouseEvent(leave ? 'mouseout' : 'mouseover', { bubbles: true }));
+      return { over: !leave };
+    }
     case 'ui.select':
       return selectField(root, textOf(params, 'selector'));
     case 'app.checkClipboard':

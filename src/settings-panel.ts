@@ -157,6 +157,8 @@ export class SettingsPanel {
     // Read when Termpaper starts: said, and said plainly while the choice is not this run's frame.
     this.frameHint = this.addHint(body, FRAME_HINT);
     if (platform.mica) this.addCheckbox(body, 'windowMica', 'Mica backdrop', false);
+    this.addCheckbox(body, 'hideBarWhenMaximized', 'Hide menu bar when maximized', false);
+    this.addHint(body, 'Maximized (on the Mac, full screen or zoomed to fill the screen), the bar with the tabs hides. Rest the mouse at the window\'s top edge to show it.');
     this.addChromeColorPicker(body);
     if (platform.systemFrame) this.addHint(body, "In the system frame, the title bar is the system's color.");
 
@@ -773,7 +775,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {

@@ -1,0 +1,123 @@
+{
+  "name": "full-screen",
+  "title": "Full screen mode: the bar hides while maximized",
+  "description": "Hand check of Settings' Hide menu bar when maximized (src/full-screen.ts): off by default; on, a maximized window's bar (tabs, + and [+], window sets, the gear, the window buttons) hides and the panes have its room. The mouse resting at the top edge for an eighth of a second slides it in over the panes, whose size stays; a second after the mouse has left it, it slides out. No key shows it. In Windows' system frame DWM's caption buttons are off while it hides, and the bar has Termpaper's own. The automatic steps maximize the window without activating it (Windows: window.maximizeQuietly; elsewhere Termpaper's own maximize) and move the mouse through the page's own events (ui.hover); the manual ones use the real mouse.",
+  "steps": [
+    {
+      "id": "hidden",
+      "title": "Maximized with the setting on: the bar hides, the panes take its room",
+      "text": "From the launch window, a tab in the Default shell. The setting is off by default; on, and the window maximized, the bar is above the window's top, out of sight, and the panes start at the top.",
+      "kind": "auto",
+      "required": "the bar hiding is the feature: it must hide on every platform",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "settings.get", "expect": "\"hideBarWhenMaximized\":false" },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-hidden" }, "expect": "^\\[\\]$" },
+        { "method": "settings.set", "params": { "key": "hideBarWhenMaximized", "value": true }, "expect": "true" },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-hidden" }, "expect": "^\\[\\]$" },
+        { "method": "window.maximizeQuietly", "params": { "on": true }, "expect": "\"maximized\":true", "platforms": ["windows"] },
+        { "method": "ui.click", "params": { "selector": "#btn-maximize" }, "platforms": ["linux", "macos"] },
+        { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden", "timeoutMs": 5000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": "#titlebar", "rects": true }, "expect": "\"top\":-[1-9]" },
+        { "method": "ui.query", "params": { "selector": "#termpaper-root", "rects": true }, "expect": "\"top\":0[,}]" },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" }
+      ],
+      "verify": "The capture shows the pane bar at the window's top, no tab strip.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "top-edge",
+      "title": "The top edge shows it over the panes; a second away hides it",
+      "text": "The mouse onto the top edge: not shown at once, shown after an eighth of a second, at the top, over the panes, whose area stays at the top. In Windows' system frame its window buttons are Termpaper's own, the page's to hit, and DWM's are off. The mouse into the bar and out: still shown after half a second, hidden a second after. Back over it before the second is out, it stays.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.hover", "params": { "selector": "#titlebar-reveal" } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
+        { "method": "harness.wait", "params": { "ms": 400 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "ui.query", "params": { "selector": "#titlebar", "rects": true }, "expect": "\"top\":0[,}]" },
+        { "method": "ui.query", "params": { "selector": "#termpaper-root", "rects": true }, "expect": "\"top\":0[,}]" },
+        { "method": "harness.shot" },
+        { "method": "ui.query", "params": { "selector": "#titlebar-controls", "rects": true }, "expect": "\"shown\":true", "platforms": ["windows"] },
+        { "method": "window.captionPresses", "params": { "selectors": ["#btn-minimize", "#btn-maximize", "#btn-close"] }, "expect": "^\\{\"at\":\\[\\{\"chain\":\\[\"WRY_WEBVIEW\",[^]]*\\],\"class\":\"Chrome_RenderWidgetHostHWND\",\"code\":1\\},\\{\"chain\":\\[\"WRY_WEBVIEW\",[^]]*\\],\"class\":\"Chrome_RenderWidgetHostHWND\",\"code\":1\\},\\{\"chain\":\\[\"WRY_WEBVIEW\",[^]]*\\],\"class\":\"Chrome_RenderWidgetHostHWND\",\"code\":1\\}\\]", "platforms": ["windows"] },
+        { "method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{[^}]*\"dwm\":null[^}]*\\},\\{[^}]*\"dwm\":null[^}]*\\},\\{[^}]*\"dwm\":null[^}]*\\}\\].*\"maximized\":true", "platforms": ["windows"] },
+        { "method": "ui.hover", "params": { "selector": "#titlebar-reveal", "leave": true } },
+        { "method": "ui.hover", "params": { "selector": "#titlebar" } },
+        { "method": "ui.hover", "params": { "selector": "#titlebar", "leave": true } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "ui.hover", "params": { "selector": "#titlebar" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "ui.hover", "params": { "selector": "#titlebar", "leave": true } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-hidden" }, "expect": "^\\[\\{" }
+      ],
+      "verify": "The capture shows the bar over the top of the panes, the panes' text where it was.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "no-key",
+      "title": "No key shows it",
+      "text": "Alt, F10 and Escape, at the page and in the pane: the bar stays hidden.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.key", "params": { "key": "Alt" } },
+        { "method": "ui.key", "params": { "key": "F10" } },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "pane.key", "params": { "key": "Alt", "code": "AltLeft", "keyCode": 18, "alt": true } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" }
+      ],
+      "verify": "The bar stayed hidden."
+    },
+    {
+      "id": "restored",
+      "title": "Restored, or the setting off: the bar is back",
+      "text": "The window restored: the bar is in its place and the panes below it. Maximized again it hides; the setting turned off, it is back at once, the window still maximized; then the window restored.",
+      "kind": "auto",
+      "run": [
+        { "method": "window.maximizeQuietly", "params": { "on": false }, "expect": "\"maximized\":false", "platforms": ["windows"] },
+        { "method": "ui.click", "params": { "selector": "#btn-maximize" }, "platforms": ["linux", "macos"] },
+        { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden", "gone": true, "timeoutMs": 5000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": "#titlebar", "rects": true }, "expect": "\"top\":0[,}]" },
+        { "method": "ui.query", "params": { "selector": "#termpaper-root", "rects": true }, "expect": "\"top\":[1-9]" },
+        { "method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,\"dwm\":8,", "platforms": ["windows"] },
+        { "method": "window.maximizeQuietly", "params": { "on": true }, "expect": "\"maximized\":true", "platforms": ["windows"] },
+        { "method": "ui.click", "params": { "selector": "#btn-maximize" }, "platforms": ["linux", "macos"] },
+        { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden", "timeoutMs": 5000 } },
+        { "method": "settings.set", "params": { "key": "hideBarWhenMaximized", "value": false }, "expect": "false" },
+        { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden", "gone": true, "timeoutMs": 5000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": "#termpaper-root", "rects": true }, "expect": "\"top\":[1-9]" },
+        { "method": "window.captionPresses", "params": {}, "expect": "\"buttons\":\\[\\{\"chain\":\\[\"Tauri Window=8\"\\],\"class\":\"Tauri Window\",\"code\":8,\"dwm\":8,.*\"maximized\":true", "platforms": ["windows"] },
+        { "method": "window.maximizeQuietly", "params": { "on": false }, "expect": "\"maximized\":false", "platforms": ["windows"] },
+        { "method": "ui.click", "params": { "selector": "#btn-maximize" }, "platforms": ["linux", "macos"] }
+      ],
+      "verify": "The capture shows the bar back above the panes.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "real-mouse",
+      "title": "With the real mouse",
+      "text": "Settings > Hide menu bar when maximized on, then maximize the window (its maximize button, or a double click on the bar). Move the mouse to the very top of the screen and rest it there: the bar slides down over the panes after a moment, and the text in the panes does not move. Use it (a tab, +, the gear), then move the mouse down into a pane: a second later it slides up. A quick pass over the top edge shows nothing. On Windows in the system frame, Windows' own buttons are gone meanwhile and the bar has minimize, restore and close of its own, which work.",
+      "kind": "manual",
+      "answer": { "type": "choice", "options": ["Shows and hides as it should", "Something is off (say what in the note)"] }
+    },
+    {
+      "id": "mac-full-screen",
+      "title": "macOS: full screen and a zoom that fills the screen",
+      "text": "With the setting on: the green button's Enter Full Screen hides the bar; the mouse at the top of the screen shows macOS's menu bar and Termpaper's bar below it, and both go again. Exit full screen: the bar is back. Then Option-click the green button (zoom) on a screen the window fills: the bar hides too.",
+      "kind": "manual",
+      "platforms": ["macos"],
+      "answer": { "type": "choice", "options": ["Hidden in both, shown at the top edge", "Something is off (say what in the note)"] }
+    }
+  ]
+}

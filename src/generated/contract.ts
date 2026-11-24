@@ -64,6 +64,7 @@ export const APP_COMMANDS = [
   'window_set_maximized',
   'window_corners_square',
   'window_frame',
+  'window_bar_hidden',
   'window_set_mica',
   'window_resize_from_top',
   'window_set_inner_size',
