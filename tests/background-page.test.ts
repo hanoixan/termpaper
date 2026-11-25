@@ -218,7 +218,7 @@ describe('the background page\'s frame', () => {
     bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html', backgroundSound: true }));
     expect(asked()).toEqual([true]);
     bg.hear(frameOf);
-    expect(posted).toHaveBeenLastCalledWith({ termpaperBackground: 'sound', bands: frameOf.bands, level: 0.25 }, '*');
+    expect(posted).toHaveBeenLastCalledWith({ termpaperBackground: 'sound', bands: frameOf.bands, level: 0.25, at: undefined }, '*');
     // Minimised: not wanted, and given nothing; shown again, wanted again.
     bg.setMinimized(true);
     expect(asked()).toEqual([true, false]);

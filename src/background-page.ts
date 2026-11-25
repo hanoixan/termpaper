@@ -102,6 +102,8 @@ export function wantedPage(s: Settings): { source: string; network: boolean } | 
 export interface SoundFrame {
   bands: number[];
   level: number;
+  /** When it was heard (ms since the epoch, UTC): the same for every window. */
+  at?: number;
 }
 
 /** The window's background page (main.ts makes one), for the dev harness (`background.stats`). */
@@ -483,6 +485,6 @@ export class BackgroundPage {
   /** A frame of the system's sound, for the page (only while the window wants it: `followSound`). */
   hear(frame: SoundFrame): void {
     if (!this.soundOn || !Array.isArray(frame?.bands)) return;
-    this.frame?.contentWindow?.postMessage({ termpaperBackground: 'sound', bands: frame.bands, level: frame.level }, '*');
+    this.frame?.contentWindow?.postMessage({ termpaperBackground: 'sound', bands: frame.bands, level: frame.level, at: frame.at }, '*');
   }
 }

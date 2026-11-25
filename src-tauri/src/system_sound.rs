@@ -45,6 +45,9 @@ pub struct Frame {
     pub bands: Vec<f32>,
     /// How loud it is, 0 to 1.
     pub level: f32,
+    /// When it was heard: milliseconds since the epoch (UTC). Every window is sent the same frames with the
+    /// same times, so each finds the same onsets in them (the pages' kit).
+    pub at: u64,
 }
 
 /// Where the samples come from.
@@ -59,13 +62,22 @@ struct Capture {
     stop: Arc<AtomicBool>,
 }
 
+/// The dev harness's made-up sound.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Synth {
+    #[default]
+    Off,
+    Music,
+    Noise,
+}
+
 #[derive(Default)]
 struct State {
     /// The windows that want sound now, by label.
     wanting: BTreeSet<String>,
     capture: Option<Capture>,
-    /// The harness's made-up sound, in place of the system's.
-    synthetic: bool,
+    /// The harness's made-up sound, in place of the system's: none, music, or white noise.
+    synthetic: Synth,
     /// What the capture runs from now ("system" or "synthetic"), None while it is not running.
     source: Option<&'static str>,
     /// Why the system's sound could not be had, last time it was tried.
@@ -143,18 +155,26 @@ fn reconcile(s: &mut State, app: &tauri::AppHandle) {
     }
 }
 
-fn open(synthetic: bool) -> Result<Box<dyn Source>, String> {
-    if synthetic {
-        return Ok(Box::new(Synthetic::default()));
+fn open(synthetic: Synth) -> Result<Box<dyn Source>, String> {
+    match synthetic {
+        Synth::Off => platform::open(),
+        Synth::Music => Ok(Box::new(Synthetic::default())),
+        Synth::Noise => Ok(Box::new(Synthetic {
+            noise_only: true,
+            ..Synthetic::default()
+        })),
     }
-    platform::open()
 }
 
 /// The capture's thread: samples read, and each FRAME a frame sent to every wanting window, until told
 /// to stop.
-fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: bool) {
+fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: Synth) {
     use tauri::Emitter;
-    let what = if synthetic { "synthetic" } else { "system" };
+    let what = if synthetic == Synth::Off {
+        "system"
+    } else {
+        "synthetic"
+    };
     let mut failed = 0;
     while !stop.load(Ordering::SeqCst) {
         let mut source = match open(synthetic) {
@@ -213,7 +233,10 @@ fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: bool) {
                 continue;
             }
             next = (next + FRAME).max(now);
-            let frame = analyser.frame();
+            let mut frame = analyser.frame();
+            frame.at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
             let wanting: Vec<String> = state().wanting.iter().cloned().collect();
             for label in wanting {
                 let _ = app.emit_to(label.as_str(), EVENT, &frame);
@@ -251,7 +274,14 @@ fn wait(stop: &AtomicBool, how_long: Duration) -> bool {
 #[cfg(feature = "dev-harness")]
 pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json::Value {
     let mut s = state();
-    if let Some(on) = params["synthetic"].as_bool() {
+    let asked = match &params["synthetic"] {
+        serde_json::Value::Bool(true) => Some(Synth::Music),
+        serde_json::Value::Bool(false) => Some(Synth::Off),
+        serde_json::Value::String(k) if k == "music" => Some(Synth::Music),
+        serde_json::Value::String(k) if k == "noise" => Some(Synth::Noise),
+        _ => None,
+    };
+    if let Some(on) = asked {
         if on != s.synthetic {
             s.synthetic = on;
             if let Some(c) = s.capture.take() {
@@ -268,7 +298,11 @@ pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json
         "frames": FRAMES.load(Ordering::Relaxed),
         "running": s.capture.is_some(),
         "source": s.source,
-        "synthetic": s.synthetic,
+        "synthetic": match s.synthetic {
+            Synth::Off => serde_json::json!(false),
+            Synth::Music => serde_json::json!("music"),
+            Synth::Noise => serde_json::json!("noise"),
+        },
         "wanting": s.wanting.iter().collect::<Vec<_>>(),
     })
 }
@@ -342,14 +376,18 @@ impl Analyser {
         // A full-scale sine's bin is FFT_SIZE/4 with the Hann window: magnitudes relative to that.
         let full = FFT_SIZE as f32 / 4.0;
         for (b, &(lo, hi)) in self.edges.iter().enumerate() {
-            let mut peak = 0.0f32;
+            // The band's mean power per bin: white noise, the same in every bin, reads the same in every
+            // band (its highs no louder than its bass).
+            let mut power = 0.0f32;
             for k in lo..hi {
-                peak = peak.max((self.re[k] * self.re[k] + self.im[k] * self.im[k]).sqrt());
+                power += self.re[k] * self.re[k] + self.im[k] * self.im[k];
             }
-            let db = 20.0 * (peak / full).max(1e-9).log10();
-            // -70 dB is nothing, -10 dB all: and higher bands, where music is quieter, lifted a little.
-            let lift = 9.0 * b as f32 / BANDS as f32;
-            let v = ((db + lift + 70.0) / 60.0).clamp(0.0, 1.0);
+            let db = 10.0
+                * (power / (hi - lo) as f32 / (full * full))
+                    .max(1e-12)
+                    .log10();
+            // -70 dB is nothing, -10 dB all.
+            let v = ((db + 70.0) / 60.0).clamp(0.0, 1.0);
             self.bands[b] = ease(self.bands[b], v);
         }
         let rms = (sum / (FFT_SIZE / 4) as f32).sqrt();
@@ -358,6 +396,7 @@ impl Analyser {
         Frame {
             bands: self.bands.iter().map(|v| round3(*v)).collect(),
             level: round3(self.level),
+            at: 0,
         }
     }
 }
@@ -415,13 +454,14 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
-/// Made-up music for the dev harness: a kick twice a second, a bass line, a chord and a hiss of hats,
-/// made as the time passes.
+/// Made-up sound for the dev harness, made as the time passes: music (a kick twice a second, a bass line,
+/// a chord and a hiss of hats), or white noise whose level changes every 1.5 s.
 #[derive(Default)]
 struct Synthetic {
     t: u64,
     started: Option<Instant>,
     noise: u32,
+    noise_only: bool,
 }
 
 impl Source for Synthetic {
@@ -452,6 +492,12 @@ impl Source for Synthetic {
                 .wrapping_mul(1_664_525)
                 .wrapping_add(1_013_904_223);
             let hiss = (self.noise >> 9) as f32 / (1u32 << 23) as f32 - 0.5;
+            if self.noise_only {
+                let level = [0.05, 0.4, 1.0, 0.15, 0.7][(t / 1.5) as usize % 5];
+                out.push((hiss * 2.0 * level).clamp(-1.0, 1.0));
+                self.t += 1;
+                continue;
+            }
             let hat = hiss * 0.25 * (-((t * 4.0 + 0.5) % 1.0) * 20.0).exp();
             out.push((kick * 0.6 + bass + chord + hat).clamp(-1.0, 1.0));
             self.t += 1;
@@ -824,6 +870,29 @@ mod tests {
         assert!(f.bands[loudest] > 0.8, "{f:?}");
         assert!(f.bands[2] < 0.2, "{f:?}");
         assert!(f.level > 0.7 && f.level <= 1.0, "{f:?}");
+    }
+
+    #[test]
+    fn white_noise_reads_alike_in_the_low_middle_and_high_bands() {
+        for amplitude in [0.02f32, 0.2, 0.9] {
+            let mut a = Analyser::new(48_000);
+            let mut n = 7u32;
+            let noise: Vec<f32> = (0..FFT_SIZE)
+                .map(|_| {
+                    n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    ((n >> 9) as f32 / (1u32 << 23) as f32 - 0.5) * 2.0 * amplitude
+                })
+                .collect();
+            a.push(&noise);
+            let f = a.frame();
+            let mean =
+                |r: std::ops::Range<usize>| f.bands[r.clone()].iter().sum::<f32>() / r.len() as f32;
+            let (low, mid, high) = (mean(0..8), mean(8..20), mean(20..32));
+            assert!(
+                (low - mid).abs() < 0.1 && (mid - high).abs() < 0.1 && (low - high).abs() < 0.1,
+                "{amplitude}: {low} {mid} {high}"
+            );
+        }
     }
 
     #[test]
