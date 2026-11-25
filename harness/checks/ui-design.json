@@ -545,15 +545,43 @@
     {
       "id": "hover",
       "title": "View tab on hover: at once, back off the strip, and after a scroll once still for 80 ms",
-      "text": "A mouse move onto the first tab (the page's own event) shows its view at once, laid over the selected tab's at its size, the selected tab still selected; the view is kept unseen until its panes have drawn (two frames, 100 ms at most; 150 ms allowed), and as it shows its panes draw with the selected tab's cell width (their first frame drew with old metrics, letters spaced out); off the strip, the selected tab's view again. Then, the mouse still over the strip, the strip is scrolled in ten steps 16 ms apart, as Shift+wheel scrolls it: the view does not change sooner than 80 ms after a scroll (a step later than that, on a loaded machine, rightly lets it change), and changes to the tab now under the mouse once the strip has been still for 80 ms, no later than an 80 ms timer of the page's own run alongside, plus 60 ms and the time the view's change itself takes (timed on the move onto a tab).",
+      "text": "A mouse move onto the first tab (the page's own event) shows its view at once, laid over the selected tab's at its size, the selected tab still selected; the view is kept unseen until its panes have drawn (two frames, 100 ms at most; 150 ms allowed), and as it shows its panes draw with the selected tab's cell width (their first frame drew with old metrics, letters spaced out); off the strip, the selected tab's view again. Then, the mouse still over the strip, the strip is scrolled in ten steps 16 ms apart, as Shift+wheel scrolls it: the view does not change sooner than 80 ms after a scroll (a step later than that, on a loaded machine, rightly lets it change), and changes to the tab now under the mouse once the strip has been still for 80 ms, no later than an 80 ms timer of the page's own run alongside, plus 60 ms and the time the view's change itself takes (timed on the move onto a tab). The same with wheels over the strip as the page hears them, deltaX alone (macOS's Shift+wheel, a trackpad's swipe) and deltaY with Shift (Windows' and Linux's): each scrolls the strip. On the Mac, the hovered panes' renderer and font are the same as the view first shows and 300 ms later (one look a hover: WebGL at once from the contexts free, else the DOM renderer throughout).",
       "kind": "auto",
       "run": [
         {
           "method": "tab.hover",
           "params": {
-            "tab": 0
+            "tab": 0,
+            "look": true
           },
-          "expect": "\"back\":true,\"cells\":.*\"cellsOk\":true,\"covers\":true,\"duringScroll\":0,\"held\":true,\"holdMs\":\\d+,\"holdOk\":true,\"immediate\":true,\"scrolls\":true,\"settleMs\":\\d+,\"settleOk\":true"
+          "expect": "\"back\":true,\"cells\":.*\"cellsOk\":true,\"covers\":true,\"duringScroll\":0,\"held\":true,\"holdMs\":\\d+,\"holdOk\":true,\"immediate\":true,\"look\":\\{.*\"scrolls\":true,\"settleMs\":\\d+,\"settleOk\":true"
+        },
+        {
+          "method": "tab.hover",
+          "params": {
+            "tab": 0,
+            "look": true
+          },
+          "expect": "\"lookSame\":true",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "tab.hover",
+          "params": {
+            "tab": 0,
+            "wheel": "x"
+          },
+          "expect": "\"duringScroll\":0,.*\"settleOk\":true,.*\"wheel\":\"x\",\"wheelOk\":true"
+        },
+        {
+          "method": "tab.hover",
+          "params": {
+            "tab": 0,
+            "wheel": "shiftY"
+          },
+          "expect": "\"duringScroll\":0,.*\"settleOk\":true,.*\"wheel\":\"shiftY\",\"wheelOk\":true"
         }
       ],
       "verify": "The view on hover came at once and went back; after the scroll it changed only once the strip was still for 80 ms."
@@ -763,7 +791,7 @@
             "text": "fieldmenu-{{run}}",
             "item": "Copy"
           },
-          "expect": "\"fieldThere\":true,\"menuGone\":true,\"paneSettingsOpen\":null,\"settingsOpen\":true,\"shown\":true,\"value\":\"fieldmenu-{{run}}\""
+          "expect": "\"fieldThere\":true,\"menuGone\":true,\"paneSettingsOpen\":null,.*\"settingsOpen\":true,\"shown\":true,\"value\":\"fieldmenu-{{run}}\""
         },
         {
           "method": "app.checkClipboard",
@@ -794,7 +822,44 @@
             "selector": ".settings-panel .settings-search",
             "escape": true
           },
-          "expect": "\"menuGone\":true,\"paneSettingsOpen\":null,\"settingsOpen\":true,\"shown\":true"
+          "expect": "\"menuGone\":true,\"paneSettingsOpen\":null,.*\"settingsOpen\":true,\"shown\":true"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "text": "colour",
+            "selection": [
+              3,
+              3
+            ],
+            "engineSelects": true,
+            "escape": true
+          },
+          "expect": "\"selectionAfter\":\\[3,3\\],\"selectionKept\":true,\"settingsOpen\":true,\"shown\":true"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "text": "colour",
+            "selection": [
+              1,
+              4
+            ],
+            "engineSelects": true,
+            "escape": true
+          },
+          "expect": "\"selectionAfter\":\\[1,4\\],\"selectionKept\":true,\"settingsOpen\":true,\"shown\":true"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".settings-panel .settings-search",
+            "text": "",
+            "escape": true
+          },
+          "expect": "\"menuGone\":true"
         },
         {
           "method": "ui.click",
@@ -820,7 +885,7 @@
             "text": "fieldmenu-folder-{{run}}",
             "item": "Copy"
           },
-          "expect": "\"fieldThere\":true,\"menuGone\":true,\"paneSettingsOpen\":true,\"settingsOpen\":null,\"shown\":true"
+          "expect": "\"fieldThere\":true,\"menuGone\":true,\"paneSettingsOpen\":true,.*\"settingsOpen\":null,\"shown\":true"
         },
         {
           "method": "app.checkClipboard",
@@ -836,6 +901,20 @@
             "escape": true
           },
           "expect": "\"paneSettingsOpen\":true"
+        },
+        {
+          "method": "ui.fieldMenu",
+          "params": {
+            "selector": ".pane-config input",
+            "text": "fieldmenu-folder",
+            "selection": [
+              2,
+              2
+            ],
+            "engineSelects": true,
+            "escape": true
+          },
+          "expect": "\"paneSettingsOpen\":true,\"selectionAfter\":\\[2,2\\],\"selectionKept\":true"
         },
         {
           "method": "ui.fieldMenu",

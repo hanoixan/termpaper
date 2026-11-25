@@ -164,13 +164,43 @@ function showFieldMenu(doc: Document, field: HTMLElement, x: number, y: number):
   Object.assign(menu.style, { display: 'block', left: `${x}px`, top: `${y}px` });
 }
 
+/** A field's selection (its caret where nothing is selected), to be put back (`putBack`). */
+function fieldSelection(field: HTMLElement): () => void {
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = field;
+    return () => {
+      if (start === null || end === null) return;
+      if (field.selectionStart !== start || field.selectionEnd !== end) field.setSelectionRange(start, end, direction ?? undefined);
+    };
+  }
+  const selection = field.ownerDocument.getSelection();
+  const ranges = selection ? Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i).cloneRange()) : [];
+  return () => {
+    if (!selection) return;
+    selection.removeAllRanges();
+    for (const r of ranges) selection.addRange(r);
+  };
+}
+
 /** Keeps the engine's menus, autoscroll, history buttons and drags off `doc`; the returned function stops it. */
 export function suppressBrowserMenus(doc: Document): () => void {
+  // A right click in a text field leaves its selection and caret as they were: the engine's own press moves
+  // the caret to the click (Chromium, WebKitGTK), and WebKit on the Mac selects the word under it before the
+  // menu event (all of a one-word search). Taken at the press that opens the menu, put back at the menu.
+  let before: { field: HTMLElement; putBack: () => void } | null = null;
+  const onPress = (e: MouseEvent) => {
+    const opensMenu = e.button === 2 || (e.button === 0 && e.ctrlKey && keyPlatform() === 'mac');
+    before = opensMenu && editable(e.target) ? { field: e.target, putBack: fieldSelection(e.target) } : null;
+  };
   const onMenu = (e: MouseEvent) => {
+    const pressed = before;
+    before = null;
     if (e.defaultPrevented) return; // the app's own menu (a pane's) is showing
     e.preventDefault();
-    if (editable(e.target)) showFieldMenu(doc, e.target, e.clientX, e.clientY);
-    else hideFieldMenu();
+    if (editable(e.target)) {
+      if (pressed?.field === e.target) pressed.putBack();
+      showFieldMenu(doc, e.target, e.clientX, e.clientY);
+    } else hideFieldMenu();
   };
   const onButton = (e: MouseEvent) => {
     // Middle: autoscroll. Back and forward (3, 4): a step in the page's history.
@@ -219,6 +249,7 @@ export function suppressBrowserMenus(doc: Document): () => void {
   doc.addEventListener('keydown', onFieldKey, true);
   // Bubbling, so a menu the app shows itself (it prevents the default) is seen as such.
   doc.addEventListener('contextmenu', onMenu);
+  doc.addEventListener('mousedown', onPress, true);
   doc.addEventListener('mousedown', onButton);
   doc.addEventListener('mouseup', onButton);
   doc.addEventListener('auxclick', onButton);
@@ -232,6 +263,7 @@ export function suppressBrowserMenus(doc: Document): () => void {
   return () => {
     doc.removeEventListener('scroll', onPageScroll, true);
     doc.removeEventListener('contextmenu', onMenu);
+    doc.removeEventListener('mousedown', onPress, true);
     doc.removeEventListener('mousedown', onButton);
     doc.removeEventListener('mouseup', onButton);
     doc.removeEventListener('auxclick', onButton);

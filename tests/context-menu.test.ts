@@ -49,6 +49,44 @@ describe('suppressBrowserMenus', () => {
     expect(menu()!.style.display).toBe('none');
   });
 
+  it("leaves a field's selection and caret as they were at a right click, whatever the engine did between press and menu", () => {
+    const field = document.createElement('input');
+    field.value = 'colour';
+    document.body.appendChild(field);
+    // A caret, then a selection, each kept: the engine moves the caret to the click (Chromium, WebKitGTK), or
+    // selects the word under it (WebKit on the Mac: all of a one-word search) before the menu event.
+    for (const [start, end] of [[3, 3], [1, 4]] as const) {
+      field.setSelectionRange(start, end);
+      fire(field, 'mousedown', { button: 2, buttons: 2 });
+      field.setSelectionRange(0, 6);
+      expect(fire(field, 'contextmenu', { button: 2 })).toBe(true);
+      expect([field.selectionStart, field.selectionEnd]).toEqual([start, end]);
+      expect(menu()?.style.display).toBe('block');
+    }
+  });
+
+  it("keeps the Mac's Control+click's selection too, and leaves a left press alone", () => {
+    const field = document.createElement('input');
+    field.value = 'colour panel';
+    document.body.appendChild(field);
+    Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' });
+    try {
+      field.setSelectionRange(2, 2);
+      fire(field, 'mousedown', { button: 0, ctrlKey: true });
+      field.setSelectionRange(0, 6);
+      fire(field, 'contextmenu', { button: 0, ctrlKey: true });
+      expect([field.selectionStart, field.selectionEnd]).toEqual([2, 2]);
+    } finally {
+      delete (navigator as { platform?: string }).platform;
+    }
+    // A left press moves the caret as it should; a menu from the keyboard (no press) keeps what is there.
+    field.setSelectionRange(2, 2);
+    fire(field, 'mousedown', { button: 0 });
+    field.setSelectionRange(5, 5);
+    fire(field, 'contextmenu', { button: 0 });
+    expect([field.selectionStart, field.selectionEnd]).toEqual([5, 5]);
+  });
+
   it("cuts, copies and pastes through Termpaper's clipboard, never the engine's API (its read asks in its own prompt)", async () => {
     const field = document.createElement('input');
     field.value = 'hello world';

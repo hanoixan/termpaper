@@ -227,6 +227,15 @@ function cellWidth(terminal: Terminal): number {
   return dims.css.cell.width;
 }
 
+/** A pane's look: its renderer (`webgl` or `dom`) and the font it draws with. */
+function look(terminal: Terminal): string {
+  const renderer = (terminal as unknown as Internals)._core._renderService._renderer.value;
+  const kind = renderer && '_cursorBlinkStateManager' in renderer ? 'webgl' : 'dom';
+  const rows = terminal.element?.querySelector<HTMLElement>('.xterm-rows');
+  const font = kind === 'dom' && rows ? `${getComputedStyle(rows).fontSize} ${getComputedStyle(rows).fontFamily}` : `${terminal.options.fontSize}px ${terminal.options.fontFamily}`;
+  return `${kind} ${font}`;
+}
+
 export async function tabHover(params: Record<string, unknown>, terminalsOf: (tab: number) => Terminal[] = () => []) {
   const strip = document.getElementById('titlebar-tabs')!;
   const tabs = [...strip.querySelectorAll<HTMLElement>('.titlebar-tab')];
@@ -259,9 +268,17 @@ export async function tabHover(params: Record<string, unknown>, terminalsOf: (ta
   const activeBox = [...document.querySelectorAll<HTMLElement>('.tab-content:not(.tab-content-viewed)')].find((c) => c.style.display !== 'none')?.getBoundingClientRect();
   const covers = !!viewedBox && !!activeBox && near(viewedBox.left, activeBox.left) && near(viewedBox.top, activeBox.top)
     && near(viewedBox.width, activeBox.width) && near(viewedBox.height, activeBox.height);
+  const firstLook = terminalsOf(index).map(look);
   // Through the frame that draws it.
   await frame();
   const switchMs = performance.now() - switchStart;
+  // `look`: the hovered panes' renderer and font as the view first shows and 300 ms later, the mouse still
+  // on the tab: one look a hover (the Mac's change of renderer showed as the font changing).
+  let lookLater: string[] | null = null;
+  if (params.look === true) {
+    await pause(300);
+    lookLater = terminalsOf(index).map(look);
+  }
   strip.dispatchEvent(new MouseEvent('mouseleave'));
   const after = viewState(strip);
   const result: Record<string, unknown> = {
@@ -274,6 +291,10 @@ export async function tabHover(params: Record<string, unknown>, terminalsOf: (ta
     covers,
     back: after.viewed === -1 && after.active === before.active,
   };
+  if (lookLater) {
+    result.look = { first: firstLook, later: lookLater };
+    result.lookSame = firstLook.length > 0 && firstLook.every((l, i) => l === lookLater![i]);
+  }
   // The strip scrolled under a still mouse (a Shift+wheel's steps, 16 ms apart).
   const scrolls = strip.scrollWidth > strip.clientWidth + 1;
   result.scrolls = scrolls;
@@ -292,8 +313,17 @@ export async function tabHover(params: Record<string, unknown>, terminalsOf: (ta
     let previous = performance.now();
     try {
       const steps = typeof params.steps === 'number' ? params.steps : 10;
+      // `wheel`: each step a wheel over the tab under the mouse, as the page hears one (strip-wheel.ts
+      // scrolls the strip): "x" deltaX alone (macOS's Shift+wheel, a trackpad's swipe), "shiftY" deltaY with
+      // Shift (Windows' and Linux's). Else the strip's scroll set, as the engine's own scrolling sets it.
+      const wheel = params.wheel === 'x' ? { deltaX: 40, deltaY: 0 } : params.wheel === 'shiftY' ? { deltaX: 0, deltaY: 40, shiftKey: true } : null;
+      let wheelMoves = 0;
       for (let i = 0; i < steps; i++) {
-        strip.scrollLeft += 40;
+        if (wheel) {
+          const left = strip.scrollLeft;
+          (document.elementFromPoint(at.x, at.y) ?? strip).dispatchEvent(new WheelEvent('wheel', { ...wheel, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }));
+          if (strip.scrollLeft > left) wheelMoves++;
+        } else strip.scrollLeft += 40;
         await pause(16);
         const now = viewState(strip).viewed;
         if (now !== was && performance.now() - lastScroll < SCROLL_SETTLE_MS - 2) early++;
@@ -318,6 +348,10 @@ export async function tabHover(params: Record<string, unknown>, terminalsOf: (ta
       result.timerMs = Math.round(late);
       result.switchMs = Math.round(switchMs);
       result.settledOn = viewState(strip).viewed === want;
+      if (wheel) {
+        result.wheel = params.wheel;
+        result.wheelOk = wheelMoves === steps;
+      }
       result.settleOk = early === 0 && result.settledOn === true && settle >= SCROLL_SETTLE_MS - 2
         && settle - switchMs <= Math.max(late, SCROLL_SETTLE_MS) + SETTLE_SLACK_MS;
     } finally {
@@ -503,13 +537,23 @@ export async function fieldMenu(root: ParentNode, params: Record<string, unknown
     field.value = params.text;
     field.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  field.setSelectionRange(0, field.value.length);
+  // `selection` [start, end]: the field's selection (a caret where they are the same) before the right click,
+  // else all of its text. The press first, as the user's; with `engineSelects`, all of the text selected
+  // between press and menu, as WebKit on the Mac selects the word under a right click: the menu keeps the
+  // selection as it was before the press (`selectionKept`).
+  const sel = Array.isArray(params.selection) ? (params.selection as number[]) : [0, field.value.length];
+  field.setSelectionRange(sel[0]!, sel[1]!);
   const r = field.getBoundingClientRect();
   const x = r.left + Math.min(20, r.width / 2);
   const y = r.top + r.height / 2;
-  field.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2, buttons: 2 }));
+  const press = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2, buttons: 2 };
+  field.dispatchEvent(new MouseEvent('mousedown', press));
+  if (params.engineSelects === true) field.setSelectionRange(0, field.value.length);
+  field.dispatchEvent(new MouseEvent('contextmenu', press));
   const menu = document.querySelector<HTMLElement>('.termpaper-field-menu');
   const shown = !!menu && menu.style.display === 'block';
+  const selectionAfter = [field.selectionStart, field.selectionEnd];
+  const selectionKept = selectionAfter[0] === sel[0] && selectionAfter[1] === sel[1];
   if (params.escape === true) {
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   } else {
@@ -527,6 +571,8 @@ export async function fieldMenu(root: ParentNode, params: Record<string, unknown
     fieldThere: field.isConnected,
     menuGone: !menu || menu.style.display !== 'block',
     paneSettingsOpen: paneWas ? !!document.querySelector('.pane-config:not(.pane-config-closing)') : null,
+    selectionAfter,
+    selectionKept,
     settingsOpen: settingsWas ? !!document.querySelector('.settings-panel-open') : null,
     shown,
     value: field.value,

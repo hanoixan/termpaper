@@ -15,7 +15,7 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'w1
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
 
 import { ContextBudget, PaneRenderer, type RendererAddon } from '../src/pane-renderer';
-import { TabManager, VIEW_REVEAL_MAX_MS, VIEW_WEBGL_DWELL_MS } from '../src/tab-manager';
+import { hoverWebglAtOnce, TabManager, VIEW_REVEAL_MAX_MS, VIEW_WEBGL_DWELL_MS } from '../src/tab-manager';
 import { installFakeTree, made, setUpPage } from './fixtures/tab-harness';
 
 /** A pane renderer in `budget`, its addons faked. */
@@ -165,5 +165,42 @@ describe('A tab viewed on hover, before its panes have drawn', () => {
     tabs.viewTab(null);
     expect(box(2).style.visibility).toBe('');
     expect(box(0).style.visibility).toBe('');
+  });
+});
+
+describe('View tab on hover on the Mac: one look a hover', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (navigator as { platform?: string }).platform;
+  });
+
+  it('takes free contexts as the view begins, kept unseen until drawn, and never changes renderer while shown', async () => {
+    expect(hoverWebglAtOnce()).toBe(true);
+    installFakeTree();
+    const page = setUpPage();
+    const tabs = new TabManager(page.root, page.bar);
+    await tabs.createTab(null, 'a');
+    await tabs.createTab(null, 'b');
+    tabs.switchTab(tabs.tabIds()[0]!);
+    const hovered = made[1]!.renderer;
+    const box = made[1]!.container.parentElement!;
+    let drew: (() => void) | null = null;
+    (made[1]!.terminal as unknown as { onRender: (f: () => void) => { dispose(): void } }).onRender = (f) => { drew = f; return { dispose: () => {} }; };
+    tabs.viewTab(tabs.tabIds()[1]!);
+    expect(hovered.restoreForHover).toHaveBeenCalledTimes(1);
+    expect(box.style.visibility).toBe('hidden');
+    vi.advanceTimersByTime(40);
+    expect(box.style.visibility).toBe('hidden');
+    drew!();
+    expect(box.style.visibility).toBe('');
+    // Neither the dwell nor a scroll of the strip asks again while it shows.
+    vi.advanceTimersByTime(VIEW_WEBGL_DWELL_MS * 3);
+    page.bar.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(VIEW_WEBGL_DWELL_MS * 3);
+    expect(hovered.restoreForHover).toHaveBeenCalledTimes(1);
   });
 });

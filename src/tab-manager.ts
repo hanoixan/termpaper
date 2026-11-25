@@ -1,3 +1,5 @@
+import { keyPlatform } from './keys/clipboard-keys';
+import { attachStripWheel } from './strip-wheel';
 import { newWindowOptions } from './window-options';
 import { setText } from './set-text';
 import { invoke } from './invoke';
@@ -55,6 +57,14 @@ export const STRIP_FADE_PX = 24;
  * @internal Exported for its tests.
  */
 export const VIEW_REVEAL_MAX_MS = 100;
+/**
+ * Whether a tab viewed on hover takes its WebGL contexts as the view begins, rather than after
+ * VIEW_WEBGL_DWELL_MS (`viewTab`): on the Mac, where a change of renderer while shown shows.
+ * @internal Exported for its tests.
+ */
+export function hoverWebglAtOnce(): boolean {
+  return keyPlatform() === 'mac';
+}
 /** How long the mouse rests on a tab before its tooltip shows. */
 const TOOLTIP_DELAY_MS = 400;
 
@@ -269,6 +279,8 @@ export class TabManager {
       ownScroll: () => this.dragController.isDragging
         || (this.ownScrollTo !== null && Math.abs(tabBar.scrollLeft - this.ownScrollTo) < 1 && performance.now() < this.ownScrollUntil),
     });
+    // Shift+wheel and a sideways wheel scroll the strip (strip-wheel.ts).
+    attachStripWheel(tabBar);
     // The strip's edges show where tabs are scrolled out of view (titlebar.css).
     tabBar.addEventListener('scroll', () => this.showStripEdges(), { passive: true });
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.showStripEdges()).observe(tabBar);
@@ -1011,11 +1023,19 @@ export class TabManager {
       // spaced out, then redrawn.
       tab.container.style.visibility = 'hidden';
       tab.container.style.display = 'flex';
-      this.revealWhenDrawn(tab);
-      // Drawn at once by xterm's DOM renderer (its panes' WebGL released while hidden); WebGL only once the
-      // mouse has stayed VIEW_WEBGL_DWELL_MS, and only from contexts free: a glance along the strip makes no
-      // context, and the selected tab's panes never lose theirs to a tab only viewed. Mini splits stay on DOM.
-      this.armViewDwell();
+      if (hoverWebglAtOnce()) {
+        // The Mac: WebKit's DOM text and the WebGL atlas's glyphs differ in weight and smoothing, so a change
+        // of renderer while the view shows is seen as its font changing. One look a hover: WebGL at once from
+        // the contexts free, the view kept unseen until it has drawn; a pane with none stays on DOM throughout.
+        for (const leaf of tab.viewTree.getAllLeaves()) leaf.renderer.restoreForHover();
+        this.revealWhenDrawn(tab);
+      } else {
+        this.revealWhenDrawn(tab);
+        // Drawn at once by xterm's DOM renderer (its panes' WebGL released while hidden); WebGL only once the
+        // mouse has stayed VIEW_WEBGL_DWELL_MS, and only from contexts free: a glance along the strip makes no
+        // context, and the selected tab's panes never lose theirs to a tab only viewed. Mini splits stay on DOM.
+        this.armViewDwell();
+      }
     }
     // Pages of the tab no longer shown left the screen, those of the one shown reached it (RFC 3.8).
     for (const t of [was, tab]) for (const leaf of t?.viewTree.getAllLeaves() ?? []) leaf.protocol.pages.refresh();
@@ -1070,6 +1090,8 @@ export class TabManager {
   private armViewDwell(): void {
     if (this.viewDwell !== null) clearTimeout(this.viewDwell);
     this.viewDwell = null;
+    // The Mac's hover took its renderers as it began, for its whole length (`viewTab`).
+    if (hoverWebglAtOnce()) return;
     const tab = this.viewedTabId !== null ? this.tabs.get(this.viewedTabId) : undefined;
     if (!tab) return;
     this.viewDwell = setTimeout(() => {
