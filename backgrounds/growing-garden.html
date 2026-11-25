@@ -141,8 +141,12 @@ const Kit = (() => {
   const RANGES = [[0, 8], [8, 20], [20, 32]];
   const RECORD_MS = 10500;
   const LIFE_MS = 10000;
-  /** An onset: the balance up by RISE over its lowest of the last LOOKBACK ms, the group itself up by RAW. */
-  const ONSET = { rise: 0.12, raw: 0.06, floor: 0.1, lookback: 300, refractory: 160 };
+  /**
+   * An onset: the balance up by RISE (the low group's higher: its few bins swing more by chance) over its
+   * lowest of the last LOOKBACK ms, the group itself up by RAW. Each frame's groups are the mean of its
+   * own and the frame before's, so a one-frame swing counts for half.
+   */
+  const ONSET = { rise: [0.16, 0.12, 0.12], raw: 0.06, floor: 0.1, lookback: 300, refractory: 160 };
   const record = [];
   let recordVersion = 0;
   const groupsOf = (bands) => RANGES.map(([a, b]) => {
@@ -157,7 +161,10 @@ const Kit = (() => {
     const at = localOf(frame.at || Date.now());
     if (record.length && at <= record[record.length - 1].at) return;
     const bands = Float32Array.from(frame.bands || []);
-    record.push({ at, bands, g: groupsOf(bands), level: frame.level || 0 });
+    const raw = groupsOf(bands);
+    const before = record[record.length - 1];
+    const g = before ? raw.map((v, i) => (v + before.raw[i]) / 2) : raw;
+    record.push({ at, bands, raw, g, level: frame.level || 0 });
     while (record.length && record[0].at < at - RECORD_MS) record.shift();
     recordVersion++;
   };
@@ -183,13 +190,13 @@ const Kit = (() => {
         }
         if (lowBal === Infinity) continue;
         const rise = bal[x] - lowBal;
-        hit[i][x] = rise > ONSET.rise && f.g[x] - lowRaw > ONSET.raw && f.g[x] > ONSET.floor;
+        hit[i][x] = rise > ONSET.rise[x] && f.g[x] - lowRaw > ONSET.raw && f.g[x] > ONSET.floor;
         if (!hit[i][x]) continue;
         let first = true;
         for (let j = i - 1; j >= 0 && frames[j].at > f.at - ONSET.refractory; j--) if (hit[j][x]) first = false;
         if (first) {
           found.push({
-            t: f.at, group: GROUPS[x], strength: Math.min(1, 0.3 + 0.7 * (rise - ONSET.rise) / 0.3),
+            t: f.at, group: GROUPS[x], strength: Math.min(1, 0.3 + 0.7 * (rise - ONSET.rise[x]) / 0.3),
             pan: Math.max(-1, Math.min(1, bal[2] - bal[0])),
           });
         }
@@ -683,7 +690,11 @@ vec3 curl(vec3 p) {
   const onParams = (f) => { changed.add(f); return () => changed.delete(f); };
 
   /** The onsets in raw frames ({ at: local ms, bands }), as a page finds them in its record. */
-  const onsets = (frames) => detect(frames.map((f) => ({ at: f.at, g: groupsOf(f.bands) })));
+  const onsets = (frames) => detect(frames.map((f, i) => {
+    const raw = groupsOf(f.bands);
+    const before = i > 0 ? groupsOf(frames[i - 1].bands) : raw;
+    return { at: f.at, g: raw.map((v, x) => (v + before[x]) / 2) };
+  }));
 
   return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, get seed() { return seed(); }, get quality() { return quality(); } };
 })();

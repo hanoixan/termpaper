@@ -572,7 +572,7 @@
     {
       "id": "page-settings",
       "title": "A page's own settings show under its address, and reach it",
-      "text": "The sky declares its place, facing, view height and field of view (its application/termpaper-params block, read without running it): Settings' Page settings shows each, and one changed (facing 90, east) is saved for the address and reaches the page, which reads it as it starts, so it loads again with it.",
+      "text": "The sky declares its place, facing, field of view, view height, sun and moon size, star count, constellation lines and sound strength (its application/termpaper-params block, read without running it): Settings' Page settings shows each, and one changed (facing 90, east) is saved for the address and reaches the page, which reads it as it starts, so it loads again with it.",
       "kind": "auto",
       "run": [
         {
@@ -617,7 +617,7 @@
           "params": {
             "selector": "[data-page-option]"
           },
-          "expect": "Latitude \\(north \\+\\)51\\.50 \\(from the address\\)[\\s\\S]*Longitude[\\s\\S]*Facing[\\s\\S]*180 \\(default\\)[\\s\\S]*View height[\\s\\S]*Field of view"
+          "expect": "Latitude \\(north \\+\\)51\\.50 \\(from the address\\)[\\s\\S]*Longitude[\\s\\S]*Facing[\\s\\S]*180 \\(default\\)[\\s\\S]*Field of view[\\s\\S]*Altitude of the view[\\s\\S]*Sun and moon size[\\s\\S]*Stars[\\s\\S]*Constellation lines[\\s\\S]*Sound strength"
         },
         {
           "method": "ui.set",
@@ -2379,7 +2379,7 @@
             ],
             "want": true,
             "page": "sky-through-the-screen",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2417,7 +2417,7 @@
             ],
             "want": true,
             "page": "sky-through-the-screen",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2455,7 +2455,7 @@
             ],
             "want": true,
             "page": "murmuration",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2493,7 +2493,7 @@
             ],
             "want": true,
             "page": "murmuration",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2531,7 +2531,7 @@
             ],
             "want": true,
             "page": "night-city-flight",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2569,7 +2569,7 @@
             ],
             "want": true,
             "page": "night-city-flight",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2607,7 +2607,7 @@
             ],
             "want": true,
             "page": "fractal-flight",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2645,7 +2645,7 @@
             ],
             "want": true,
             "page": "fractal-flight",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2683,7 +2683,7 @@
             ],
             "want": true,
             "page": "gyroid",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2721,7 +2721,7 @@
             ],
             "want": true,
             "page": "gyroid",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2759,7 +2759,7 @@
             ],
             "want": true,
             "page": "growing-garden",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2797,7 +2797,7 @@
             ],
             "want": true,
             "page": "growing-garden",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2835,7 +2835,7 @@
             ],
             "want": true,
             "page": "kelp-reef",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2873,7 +2873,7 @@
             ],
             "want": true,
             "page": "kelp-reef",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2911,7 +2911,7 @@
             ],
             "want": true,
             "page": "firefly-meadow",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2949,7 +2949,7 @@
             ],
             "want": true,
             "page": "firefly-meadow",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -2987,7 +2987,7 @@
             ],
             "want": true,
             "page": "aurora-field",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3025,7 +3025,7 @@
             ],
             "want": true,
             "page": "aurora-field",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3063,7 +3063,7 @@
             ],
             "want": true,
             "page": "fractal-forest",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3101,7 +3101,7 @@
             ],
             "want": true,
             "page": "fractal-forest",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3139,7 +3139,7 @@
             ],
             "want": true,
             "page": "swarm-surface",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3177,7 +3177,7 @@
             ],
             "want": true,
             "page": "swarm-surface",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3215,7 +3215,7 @@
             ],
             "want": true,
             "page": "phosphor-tunnel",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3253,7 +3253,7 @@
             ],
             "want": true,
             "page": "phosphor-tunnel",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3291,7 +3291,7 @@
             ],
             "want": true,
             "page": "oscilloscope",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3329,7 +3329,7 @@
             ],
             "want": true,
             "page": "oscilloscope",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3367,7 +3367,7 @@
             ],
             "want": true,
             "page": "brick-breaker",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3405,7 +3405,7 @@
             ],
             "want": true,
             "page": "brick-breaker",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3443,7 +3443,7 @@
             ],
             "want": true,
             "page": "vector-shooter",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3481,7 +3481,7 @@
             ],
             "want": true,
             "page": "vector-shooter",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3519,7 +3519,7 @@
             ],
             "want": true,
             "page": "storm-behind-the-trees",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3557,7 +3557,7 @@
             ],
             "want": true,
             "page": "storm-behind-the-trees",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3595,7 +3595,7 @@
             ],
             "want": true,
             "page": "paper-flight",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },
@@ -3633,7 +3633,7 @@
             ],
             "want": true,
             "page": "paper-flight",
-            "sampleMs": 600
+            "sampleMs": 1500
           },
           "expect": "\"matches\":true"
         },

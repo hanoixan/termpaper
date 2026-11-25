@@ -27,6 +27,8 @@ pub const EVENT: &str = "termpaper://sound";
 const FRAME: Duration = Duration::from_millis(33);
 /// The samples each spectrum is made from (at 48 kHz, 43 ms).
 const FFT_SIZE: usize = 2048;
+/// The fewest FFT bins a band is read from.
+const MIN_BINS: usize = 4;
 /// The bands' range, Hz: low and high edge.
 const LOW_HZ: f32 = 30.0;
 const HIGH_HZ: f32 = 16_000.0;
@@ -62,7 +64,8 @@ struct Capture {
     stop: Arc<AtomicBool>,
 }
 
-/// The dev harness's made-up sound.
+/// The dev harness's made-up sound (only it asks for one).
+#[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Synth {
     #[default]
@@ -339,7 +342,14 @@ impl Analyser {
                 let hi = ((f1 / bin_hz).ceil() as usize)
                     .max(lo + 1)
                     .min(FFT_SIZE / 2);
-                (lo, hi)
+                // At least MIN_BINS bins round the band's middle: a low band of one or two bins reads
+                // a noise's chance swings as loud as a kick.
+                if hi - lo < MIN_BINS {
+                    let lo = ((lo + hi) / 2).saturating_sub(MIN_BINS / 2).max(1);
+                    (lo, (lo + MIN_BINS).min(FFT_SIZE / 2))
+                } else {
+                    (lo, hi)
+                }
             })
             .collect();
         Analyser {
@@ -870,6 +880,20 @@ mod tests {
         assert!(f.bands[loudest] > 0.8, "{f:?}");
         assert!(f.bands[2] < 0.2, "{f:?}");
         assert!(f.level > 0.7 && f.level <= 1.0, "{f:?}");
+    }
+
+    #[test]
+    fn every_band_is_read_from_at_least_a_few_bins() {
+        for rate in [44_100, 48_000, 96_000] {
+            let a = Analyser::new(rate);
+            assert!(
+                a.edges
+                    .iter()
+                    .all(|&(lo, hi)| hi - lo >= MIN_BINS && lo >= 1 && hi <= FFT_SIZE / 2),
+                "{rate}: {:?}",
+                a.edges
+            );
+        }
     }
 
     #[test]
