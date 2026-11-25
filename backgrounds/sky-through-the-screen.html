@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sky through the screen</title>
-<meta name="description" content="The sun, the moon with its phase, the planets and the bright stars where they are now, seen through the screen. High onsets in the sound send shooting stars across, placed by its balance; each onset quickens the twinkling, which eases back; kept-up highs bring a meteor shower. Settings: latitude, longitude (guessed from the time zone), facing (south by default), field of view, altitude of the view, sun and moon size, star count, constellation lines, sound strength; also t, a fixed time.">
+<meta name="description" content="The sky through the screen as through a window, where it really is now from where you are: a physically scattered atmosphere by day and at twilight, the sun, the moon with its phase, the planets, the bright stars, a field of faint ones and the Milky Way by night, the eye adapting to each. The stars glow in four groups that the sound's onsets light in turn (a seeded rhythm without sound), high onsets send shooting stars placed by the balance, and kept-up highs a meteor shower. Settings: latitude, longitude, facing, field of view, view height, sun and moon size, star count, constellation lines, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#02030a}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -1109,54 +1109,157 @@ function starOfDate(raH, dec, T, eps) {
   return eclToEq(lon, lat, eps);
 }
 
+// The atmosphere, as light scatters in it: Rayleigh (the air) and Mie (haze), single scattering of the sun
+// and the moon along each view ray, marched through an atmosphere 60 km deep over a round earth. Shared by
+// the sky's shader and the page (which works out the light on the land the same way).
+const AIR = `
+const float RE = 6360e3, RA = 6420e3;
+const vec3 BR = vec3(5.8e-6, 13.5e-6, 33.1e-6);
+const float BM = 21e-6;
+vec2 hitSphere(vec3 o, vec3 d, float r) {
+  float b = dot(o, d), c = dot(o, o) - r * r, h = b * b - c;
+  if (h < 0.0) return vec2(1e9, -1e9);
+  h = sqrt(h);
+  return vec2(-b - h, -b + h);
+}
+// The light l scattered toward the eye along d (unit vectors, z up), per unit of the light's own, and
+// what of the light behind reaches the eye (trans).
+vec3 scatter(vec3 d, vec3 l, int steps, int lsteps, out vec3 trans) {
+  vec3 o = vec3(0.0, 0.0, RE + 2.0);
+  float t1 = hitSphere(o, d, RA).y;
+  vec2 g = hitSphere(o, d, RE);
+  if (g.x > 0.0) t1 = min(t1, g.x);
+  float ds = t1 / float(steps);
+  vec3 sumR = vec3(0.0), sumM = vec3(0.0);
+  float optR = 0.0, optM = 0.0;
+  for (int i = 0; i < 32; i++) {
+    if (i >= steps) break;
+    vec3 p = o + d * (ds * (float(i) + 0.5));
+    float h = length(p) - RE;
+    float hr = exp(-h / 8000.0) * ds, hm = exp(-h / 1200.0) * ds;
+    optR += hr; optM += hm;
+    // Toward the light: shadowed by the earth, or the air it crosses.
+    vec2 ge = hitSphere(p, l, RE);
+    if (ge.x > 0.0) continue;
+    float lt = hitSphere(p, l, RA).y, lds = lt / float(lsteps);
+    float lr = 0.0, lm = 0.0;
+    for (int k = 0; k < 8; k++) {
+      if (k >= lsteps) break;
+      float lh = length(p + l * (lds * (float(k) + 0.5))) - RE;
+      lr += exp(-lh / 8000.0) * lds; lm += exp(-lh / 1200.0) * lds;
+    }
+    vec3 att = exp(-(BR * (optR + lr) + BM * 1.1 * (optM + lm)));
+    sumR += att * hr; sumM += att * hm;
+  }
+  trans = exp(-(BR * optR + BM * 1.1 * optM));
+  float mu = dot(d, l);
+  float pr = 3.0 / (16.0 * 3.14159) * (1.0 + mu * mu);
+  float gg = 0.76;
+  float pm = 3.0 / (8.0 * 3.14159) * ((1.0 - gg * gg) * (1.0 + mu * mu)) / ((2.0 + gg * gg) * pow(1.0 + gg * gg - 2.0 * gg * mu, 1.5));
+  return sumR * BR * pr + sumM * BM * pm;
+}`;
+
 const SKY_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform vec3 uF, uR, uU, uSun, uMoon;
 uniform vec2 uTan;
-uniform float uMoonLight;
+uniform float uSunI, uMoonI, uExposure, uPixAng, uNight, uTwilight;
 uniform vec2 uSunCos;
+uniform int uSteps, uLSteps;
 uniform mat3 uToGal;
+uniform vec3 uGround;
+uniform vec4 uStars;
 ${Kit.glsl.noise}
-float hills(float az) { return 0.012 + 0.03 * fbm2(vec2(az * 3.0, 1.7)) - 0.012 * noise2(vec2(az * 40.0, 3.1)); }
+${AIR}
+float hills(float az) {
+  float h = 0.010 + 0.028 * fbm2(vec2(az * 2.6, 1.7)) + 0.006 * fbm2(vec2(az * 11.0, 4.0));
+  // A line of trees along the ridge: crowns of different heights, and gaps.
+  float trees = smoothstep(0.35, 0.75, noise2(vec2(az * 9.0, 9.0)));
+  float crowns = pow(abs(sin(az * 260.0 + 3.0 * noise2(vec2(az * 60.0, 2.0)))), 0.6) * (0.5 + 0.5 * noise2(vec2(az * 140.0, 5.0)));
+  return h + trees * 0.012 * (0.4 + 0.6 * crowns);
+}
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   vec3 d = normalize(uF + p.x * uTan.x * uR + p.y * uTan.y * uU);
-  float se = uSun.z;
-  float day = smoothstep(-0.1, 0.25, se);
-  float h = 1.0 - max(d.z, 0.0);
-  vec3 dayCol = mix(vec3(0.16, 0.38, 0.8), vec3(0.66, 0.8, 0.95), pow(h, 4.0));
-  vec3 nightCol = mix(vec3(0.004, 0.006, 0.016), vec3(0.016, 0.024, 0.045), pow(h, 3.0));
-  nightCol += uMoonLight * vec3(0.03, 0.045, 0.08) * (0.4 + 0.6 * pow(h, 2.0));
-  vec3 col = mix(nightCol, dayCol, day);
-  float mu = dot(d, uSun);
-  // Twilight: a glow on the sun's side as it sets or rises.
-  float twx = (se + 0.04) / 0.13;
-  float tw = exp(-twx * twx);
-  col += tw * (vec3(1.0, 0.42, 0.14) * pow(max(mu, 0.0), 3.0) * pow(h, 6.0) + vec3(0.22, 0.12, 0.28) * pow(h, 2.0) * 0.5);
-  // The sun: its disc and the halo around it.
-  col += smoothstep(-0.12, 0.02, se) * (vec3(1.0, 0.85, 0.6) * pow(max(mu, 0.0), 40.0) * 0.35 + vec3(1.0, 0.95, 0.85) * smoothstep(uSunCos.x, uSunCos.y, mu) * 4.0);
-  // The Milky Way, by galactic latitude, where it is dark enough.
-  vec3 g = uToGal * d;
-  float band = exp(-(g.z * g.z) / 0.0256) * (0.55 + 0.45 * fbm3(g * 5.0)) * (0.5 + 0.5 * smoothstep(-1.0, 1.0, g.x));
-  float dark = 1.0 - smoothstep(-0.25, -0.08, se);
-  col += dark * band * vec3(0.05, 0.055, 0.07) * smoothstep(0.0, 0.2, d.z) * (1.0 - uMoonLight * 0.6);
-  // The land: hills along the horizon, lit by the sky.
   float az = atan(d.x, d.y);
-  if (d.z < hills(az)) {
-    vec3 sky = mix(vec3(0.01, 0.012, 0.02), vec3(0.25, 0.3, 0.25), day);
-    col = sky * (0.25 + 0.1 * noise2(vec2(az * 200.0, d.z * 200.0))) + tw * vec3(0.06, 0.03, 0.02);
+  float ridge = hills(az);
+  vec3 dv = vec3(d.xy, max(d.z, ridge + 0.002));
+  dv = normalize(dv);
+  vec3 tS, tM;
+  vec3 col = scatter(dv, uSun, uSteps, uLSteps, tS) * uSunI;
+  if (uMoonI > 0.0) col += scatter(dv, uMoon, uSteps / 2 + 2, 3, tM) * uMoonI;
+  // Twilight: the sky lit from beyond the horizon by light scattered more than once (which a single
+  // scattering leaves out): blue overhead, warm low toward the sun, the earth's shadow low opposite.
+  if (uTwilight > 0.0) {
+    vec2 sunAz = normalize(uSun.xy + 1e-6);
+    float toward = dot(normalize(dv.xy + 1e-6), sunAz);
+    float low = exp(-max(dv.z, 0.0) * 6.0);
+    vec3 tw = vec3(0.22, 0.42, 1.0) * (0.55 + 0.45 * (1.0 - low));
+    tw += vec3(1.0, 0.45, 0.16) * low * pow(max(toward, 0.0), 2.0) * 1.4;
+    tw += vec3(0.6, 0.38, 0.55) * low * pow(max(-toward, 0.0), 2.0) * 0.35 * exp(-max(dv.z, 0.0) * 18.0);
+    col += tw * uTwilight;
   }
-  o = vec4(col, 1.0);
+  // Airglow and starlight: the night sky's own faint light, greenish near the horizon.
+  col += vec3(1.0e-6, 1.15e-6, 1.4e-6) * (0.6 + 1.4 * pow(1.0 - max(dv.z, 0.0), 3.0));
+  // The Milky Way: a band by galactic latitude, brightest toward the centre, with dark lanes of dust and
+  // clouds of stars, and a field of faint stars thickest along it; dimmed by the air in front.
+  vec3 g = uToGal * dv;
+  float lat = g.z;
+  float glon = atan(g.y, g.x);
+  float core = exp(-pow(glon / 0.9, 2.0));
+  float band = exp(-lat * lat / (0.012 + 0.03 * core)) * (0.35 + 0.65 * fbm3(g * 6.0)) * (0.45 + 0.9 * core);
+  float dust = smoothstep(0.45, 0.75, fbm3(g * 14.0 + 3.0)) * exp(-pow(lat - 0.01 * sin(glon * 3.0), 2.0) / 0.004);
+  float clouds = pow(fbm3(g * 28.0), 3.0) * 2.0;
+  vec3 mw = vec3(0.9, 0.86, 0.8) * band * (1.0 - 0.85 * dust) * (0.7 + clouds);
+  // Faint stars: one at most to a cell of a grid in galactic longitude and latitude, as bright as its
+  // seeded magnitude and its group's light.
+  vec2 cellSize = vec2(uPixAng * 5.0);
+  vec2 gp = vec2(glon, asin(clamp(lat, -1.0, 1.0))) / cellSize;
+  vec2 cell = floor(gp);
+  float field = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec2 c = cell + vec2(float(i & 1), float(i >> 1)) - 0.5;
+    vec2 h = hash22(c * 0.731 + 17.0);
+    float there = step(h.x, 0.06 + 0.45 * band);
+    vec2 at = c + 0.2 + 0.6 * hash22(c + 3.1);
+    float dist = length((gp - at) * cellSize) / uPixAng;
+    float mag = pow(hash12(c * 1.37 + 9.0), 5.0);
+    int grp = int(hash12(c + 41.0) * 3.999);
+    float light = grp == 0 ? uStars.x : grp == 1 ? uStars.y : grp == 2 ? uStars.z : uStars.w;
+    field += there * mag * light * exp(-dist * dist * 1.4);
+  }
+  vec3 starsCol = vec3(0.9, 0.92, 1.0) * field * 3.0e-5;
+  col += (mw * 5.0e-6 + starsCol) * tS * smoothstep(-0.02, 0.06, dv.z);
+  // The sun's disc, darker at its rim, through the air in front of it.
+  float mu = dot(d, uSun);
+  float disc = smoothstep(uSunCos.x, uSunCos.y, mu);
+  float rim = sqrt(max(0.0, 1.0 - pow(acos(min(mu, 1.0)) / max(acos(uSunCos.x), 1e-4), 2.0)));
+  col += disc * tS * uSunI * 60.0 * (0.4 + 0.6 * rim);
+  // The land: hills and the trees on them, dark, lit a little by the sky.
+  if (d.z < ridge) {
+    float shade = 0.6 + 0.4 * noise2(vec2(az * 300.0, d.z * 300.0));
+    col = uGround * shade * (0.35 + 0.65 * smoothstep(-0.3, 0.0, d.z - ridge));
+  }
+  col *= uExposure;
+  // Night vision: colour fades as the light does, toward a cool grey.
+  float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = mix(col, lum * vec3(0.62, 0.8, 1.25), uNight * 0.8);
+  col = aces(col);
+  o = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
 }`;
 
+// The stars: each a point as wide as it is bright, lit by its group (the kit's star triggers), dimmed and
+// reddened by the air low down, and seen only where the sky is dark enough for it.
 const POINT_VS = `
 in vec3 aDir;
 in vec4 aLook;
 uniform vec3 uF, uR, uU;
 uniform vec2 uTan;
 uniform mat3 uToHor;
-uniform float uSky, uMoon, uPx, uTwinkle;
+uniform float uSky, uMoon, uPx;
+uniform vec4 uStars;
 out vec3 vCol;
 out float vAlpha;
 ${Kit.glsl.noise}
@@ -1172,16 +1275,14 @@ void main() {
   vec2 s = vec2(dot(h, uR), dot(h, uU)) / max(z, 1e-4) / uTan;
   float mag = aLook.w;
   float flux = pow(10.0, -0.4 * (mag - 1.5));
-  // Seen where the sky is dark enough for it (the faintest magnitude seen falls as it brightens); dimmed and
-  // reddened low down.
   float low = smoothstep(-0.01, 0.2, h.z);
   float limit = 5.5 - 11.0 * pow(uSky, 0.8) - 1.5 * uMoon;
   float seen = clamp((limit - mag) / 1.5, 0.0, 1.0) * min(1.0, flux * 1.4 + 0.15) * low;
-  // Twinkling: noise along a circle through its domain, turned by the phase (no jump, however late).
-  float twinkle = 1.0 + 0.25 * (noise2(vec2(float(gl_VertexID) * 7.3 + 19.0 * cos(uTwinkle), 19.0 * sin(uTwinkle))) - 0.5) * (1.2 - h.z);
-  vAlpha = seen * twinkle;
-  vCol = aLook.rgb * mix(vec3(1.0, 0.7, 0.5), vec3(1.0), low);
-  gl_PointSize = clamp((3.4 - 0.5 * mag) * uPx, 1.5, 10.0);
+  int grp = int(hash11(float(gl_VertexID) * 0.618 + 0.3) * 3.999);
+  float light = grp == 0 ? uStars.x : grp == 1 ? uStars.y : grp == 2 ? uStars.z : uStars.w;
+  vAlpha = seen * light;
+  vCol = aLook.rgb * mix(vec3(1.0, 0.62, 0.42), vec3(1.0), low);
+  gl_PointSize = clamp((3.6 - 0.55 * mag) * uPx * (0.85 + 0.3 * light), 1.5, 14.0);
   gl_Position = (z > 0.0 && h.z > -0.02) ? vec4(s, 0.0, 1.0) : vec4(2.0, 2.0, 0.0, 1.0);
 }`;
 const POINT_FS = `
@@ -1191,23 +1292,38 @@ out vec4 o;
 void main() {
   vec2 c = gl_PointCoord * 2.0 - 1.0;
   float r = dot(c, c);
-  float a = exp(-r * 3.0) * vAlpha * 1.3;
+  // A seeing disc: a sharp core in a soft halo.
+  float a = (exp(-r * 6.0) + 0.25 * exp(-r * 1.6)) * vAlpha * 1.2;
   o = vec4(vCol * a, a);
 }`;
 
-// Lines: the constellations' figures, shooting stars and a meteor shower, placed on the screen by the page.
+// Lines (the constellations' figures, shooting stars, meteors): each segment a quad a pixel and a half
+// wide, its edges smoothed, its ends faded.
 const LINE_VS = `
-in vec2 aAt;
+in vec2 aCorner;
+in vec4 aSeg;
 in vec4 aLook;
+uniform vec2 uPx;
 out vec4 vLook;
+out vec2 vD;
 void main() {
+  vec2 a = aSeg.xy, b = aSeg.zw;
+  vec2 ap = a * uPx * 0.5, bp = b * uPx * 0.5;
+  vec2 t = normalize(bp - ap + 1e-6), n = vec2(-t.y, t.x);
+  float w = 1.2;
+  vec2 p = mix(ap - t * w, bp + t * w, aCorner.x) + n * aCorner.y * w;
+  vD = vec2(aCorner.x, aCorner.y);
   vLook = aLook;
-  gl_Position = vec4(aAt, 0.0, 1.0);
+  gl_Position = vec4(p / (uPx * 0.5), 0.0, 1.0);
 }`;
 const LINE_FS = `
 in vec4 vLook;
+in vec2 vD;
 out vec4 o;
-void main() { o = vec4(vLook.rgb * vLook.a, vLook.a); }`;
+void main() {
+  float a = vLook.a * smoothstep(1.0, 0.2, abs(vD.y)) * smoothstep(0.0, 0.08, vD.x) * smoothstep(1.0, 0.92, vD.x);
+  o = vec4(vLook.rgb * a, a);
+}`;
 
 const MOON_VS = `
 uniform vec2 uAt, uSize;
@@ -1217,29 +1333,88 @@ void main() {
   vP = c;
   gl_Position = vec4(uAt + c * uSize, 0.0, 1.0);
 }`;
+// The moon: its seas, craters with bright rims and rays, darker toward its limb, lit from the sun's side,
+// its night side faintly by the earth; reddened and dimmed low down, and paled by a bright sky.
 const MOON_FS = `
 in vec2 vP;
 out vec4 o;
 uniform vec3 uRight, uUp, uToward, uSunDir;
 uniform float uSky, uLow;
 ${Kit.glsl.noise}
+float craters(vec2 p) {
+  vec2 c = floor(p), f = fract(p);
+  float r = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 g = vec2(float(i), float(j));
+    vec2 h = hash22(c + g);
+    vec2 at = g + h - f;
+    float size = 0.15 + 0.35 * hash12(c + g + 7.0);
+    float d = length(at) / size;
+    r += (smoothstep(0.75, 1.0, d) * smoothstep(1.25, 1.0, d) * 0.5 - smoothstep(1.0, 0.6, d) * 0.15) * step(0.55, hash12(c + g + 3.0));
+  }
+  return r;
+}
 void main() {
   float r2 = dot(vP, vP);
   if (r2 > 1.0) discard;
   vec3 n = vP.x * uRight + vP.y * uUp + sqrt(1.0 - r2) * uToward;
-  float lit = smoothstep(-0.03, 0.06, dot(n, uSunDir));
-  vec2 m = vP * 3.0;
-  float maria = smoothstep(0.45, 0.7, fbm2(m + 4.0)) * 0.35 + 0.08 * noise2(m * 6.0);
-  vec3 face = vec3(0.92, 0.91, 0.86) * (1.0 - maria);
-  vec3 col = face * (lit + 0.025) * mix(vec3(1.0, 0.72, 0.5), vec3(1.0), uLow);
-  float edge = smoothstep(1.0, 0.92, r2);
-  o = vec4(col * edge, edge * mix(1.0, 0.7, uSky));
+  float lit = smoothstep(-0.02, 0.08, dot(n, uSunDir));
+  vec2 m = vP * 2.2;
+  float maria = smoothstep(0.42, 0.62, fbm2(m * 1.3 + 4.0));
+  float detail = craters(m * 3.0) + 0.5 * craters(m * 7.0 + 11.0) + 0.25 * craters(m * 15.0 + 5.0);
+  float tycho = exp(-length(vP - vec2(-0.1, -0.55)) * 12.0) + 0.25 * pow(max(0.0, cos(atan(vP.y + 0.55, vP.x + 0.1) * 9.0)), 30.0) * exp(-length(vP - vec2(-0.1, -0.55)) * 2.5);
+  float albedo = (0.72 - 0.32 * maria + 0.18 * detail + 0.35 * tycho) * (0.9 + 0.1 * noise2(m * 30.0));
+  float limb = 0.75 + 0.25 * sqrt(1.0 - r2);
+  vec3 face = vec3(0.98, 0.95, 0.9) * albedo * limb;
+  vec3 col = face * (lit + 0.012) * mix(vec3(1.0, 0.66, 0.42), vec3(1.0), uLow);
+  float edge = smoothstep(1.0, 0.94, r2);
+  o = vec4(col * edge * mix(1.0, 0.75, uSky), edge * mix(1.0, 0.55, uSky));
 }`;
+
+/**
+ * The scattering, worked out the same way on the page (fewer steps): the light reaching the eye from
+ * direction `d` per unit of the light from `l`, as [r, g, b].
+ */
+function scatterJS(d, l) {
+  const RE = 6360e3, RA = 6420e3, BR = [5.8e-6, 13.5e-6, 33.1e-6], BM = 21e-6;
+  const hit = (o, v, r) => {
+    const b = o[0] * v[0] + o[1] * v[1] + o[2] * v[2], c = o[0] ** 2 + o[1] ** 2 + o[2] ** 2 - r * r, h = b * b - c;
+    return h < 0 ? [1e9, -1e9] : [-b - Math.sqrt(h), -b + Math.sqrt(h)];
+  };
+  const o = [0, 0, RE + 2];
+  let t1 = hit(o, d, RA)[1];
+  const g = hit(o, d, RE);
+  if (g[0] > 0) t1 = Math.min(t1, g[0]);
+  const ds = t1 / 12;
+  const sumR = [0, 0, 0], sumM = [0, 0, 0];
+  let optR = 0, optM = 0;
+  for (let i = 0; i < 12; i++) {
+    const p = [o[0] + d[0] * ds * (i + 0.5), o[1] + d[1] * ds * (i + 0.5), o[2] + d[2] * ds * (i + 0.5)];
+    const h = Math.hypot(...p) - RE, hr = Math.exp(-h / 8000) * ds, hm = Math.exp(-h / 1200) * ds;
+    optR += hr; optM += hm;
+    if (hit(p, l, RE)[0] > 0) continue;
+    const lt = hit(p, l, RA)[1], lds = lt / 6;
+    let lr = 0, lm = 0;
+    for (let k = 0; k < 6; k++) {
+      const q = [p[0] + l[0] * lds * (k + 0.5), p[1] + l[1] * lds * (k + 0.5), p[2] + l[2] * lds * (k + 0.5)];
+      const lh = Math.hypot(...q) - RE;
+      lr += Math.exp(-lh / 8000) * lds; lm += Math.exp(-lh / 1200) * lds;
+    }
+    for (let c = 0; c < 3; c++) {
+      const att = Math.exp(-(BR[c] * (optR + lr) + BM * 1.1 * (optM + lm)));
+      sumR[c] += att * hr; sumM[c] += att * hm;
+    }
+  }
+  const mu = d[0] * l[0] + d[1] * l[1] + d[2] * l[2];
+  const pr = 3 / (16 * Math.PI) * (1 + mu * mu), gg = 0.76;
+  const pm = 3 / (8 * Math.PI) * ((1 - gg * gg) * (1 + mu * mu)) / ((2 + gg * gg) * Math.pow(1 + gg * gg - 2 * gg * mu, 1.5));
+  return [0, 1, 2].map((c) => sumR[c] * BR[c] * pr + sumM[c] * BM * pm);
+}
+const luminance = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 
 Kit.start({
   name: 'sky-through-the-screen',
   fps: 10,
-  pixels: 640 * 360,
   still: 'linear-gradient(#02030a, #0a1024 70%, #05060a 70%)',
   setup(k) {
     const gl = k.gl;
@@ -1254,9 +1429,10 @@ Kit.start({
     const starBuf = k.buffer(data, gl.DYNAMIC_DRAW);
     const vao = k.mesh(points, [{ buffer: starBuf, layout: [['aDir', 3], ['aLook', 4]] }]);
     const MAX_LINES = 400;
-    const lineData = new Float32Array(MAX_LINES * 2 * 6);
+    const lineData = new Float32Array(MAX_LINES * 8);
     const lineBuf = k.buffer(lineData, gl.DYNAMIC_DRAW);
-    const lineVao = k.mesh(lines, [{ buffer: lineBuf, layout: [['aAt', 2], ['aLook', 4]] }]);
+    const corners = k.buffer(new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]));
+    const lineVao = k.mesh(lines, [{ buffer: corners, layout: [['aCorner', 2]] }, { buffer: lineBuf, layout: [['aSeg', 4], ['aLook', 4]], divisor: 1 }]);
     const starAt = new Map(STARS.map(([ra], i) => [ra.toFixed(4), i]));
     const figureIndex = FIGURES.map(([a, b]) => [starAt.get(a.toFixed(4)), starAt.get(b.toFixed(4))]).filter(([a, b]) => a !== undefined && b !== undefined);
     const eqOfDate = new Array(STARS.length);
@@ -1282,7 +1458,7 @@ Kit.start({
       sun: { alt: Math.round(last.sun.alt), az: Math.round(last.sun.az) },
       moon: { alt: Math.round(last.moon.alt), az: Math.round(last.moon.az), lit: +last.lit.toFixed(2) },
       planets: Object.fromEntries(last.planets.map((p) => [p.name, { alt: Math.round(p.alt), az: Math.round(p.az) }])),
-      stars: last.stars, shooting: last.shooting, meteors: last.meteors,
+      stars: last.stars, lines: last.lines, shooting: last.shooting, meteors: last.meteors, exposure: last.exposure,
     });
     return {
       draw() {
@@ -1310,25 +1486,49 @@ Kit.start({
         const sunDir = fromAltAz(sun.alt, sun.az);
         const cosE = e.sun[0] * e.moon[0] + e.sun[1] * e.moon[1] + e.sun[2] * e.moon[2];
         const lit = (1 - cosE) / 2;
-        const skyLight = Math.max(0, Math.min(1, (sunDir[2] + 0.2) / 0.35));
+        const skyLit = Math.max(0, Math.min(1, (sunDir[2] + 0.2) / 0.35));
         const moonLight = Math.max(0, moonH[2]) > 0 ? lit * Math.min(1, moonH[2] * 4) : 0;
-        const dark = 1 - skyLight;
+        const dark = 1 - skyLit;
         const stars = Math.min(STARS.length, Math.round(Kit.num('stars', STARS.length, 20, STARS.length)));
+        // The light: the sun's, the moon's (its share of the sun's by its phase), and the eye's adaptation
+        // to the brightest of them (and to night itself).
+        const SUN = 22;
+        const moonI = moonH[2] > -0.05 ? SUN * 2.6e-6 * Math.pow(lit, 1.6) : 0;
+        // The eye's adaptation: to the light coming from the middle of the view and from overhead, by the
+        // model itself, kept dimmer the darker it is (night stays night).
+        const add = (a, b, k) => a.map((v, i) => v + b[i] * k);
+        const lightFrom = (d) => add(scatterJS(d, sunDir).map((v) => v * SUN), moonI > 0 ? scatterJS(d, moonH) : [0, 0, 0], moonI);
+        // Twilight's light, which single scattering leaves out: falling tenfold for every three degrees
+        // the sun sinks, faded in as it nears the horizon.
+        const twilight = sun.alt < 4 ? 0.35 * Math.pow(10, Math.min(0, sun.alt) / 3) * Math.min(1, (4 - sun.alt) / 5) : 0;
+        const viewL = luminance(lightFrom(F)) + twilight * 0.5, upL = add(lightFrom([0, 0, 1]), [0.22, 0.42, 1.0], twilight);
+        const L = Math.max(viewL, luminance(upL) * 0.7) + 1.5e-6;
+        const level = Math.max(0, Math.min(1, (Math.log10(L) + 6.5) / 5.5));
+        const exposure = (0.006 + 0.21 * Math.pow(level, 1.5)) / L;
+        const night = 1 - Math.max(0, Math.min(1, (Math.log10(L) + 4.5) / 2.5));
+        const ground = [0.1, 0.12, 0.07].map((a, i) => luminance(upL) * a * 0.9 + upL[i] * 0.02 + 1.5e-7);
+        const groups = k.stars();
 
         // The lines: the figures (with `lines`), shooting stars at high onsets, and while highs are kept up,
         // a meteor shower; each placed and timed from the seed and the time alone.
         let n = 0;
         const line = (a, b, col, alpha) => {
           if (n >= MAX_LINES || alpha <= 0.002) return;
-          lineData.set([a[0], a[1], ...col, alpha, b[0], b[1], ...col, alpha], n * 12);
+          lineData.set([a[0], a[1], b[0], b[1], ...col, alpha], n * 8);
           n++;
         };
-        if (Kit.num('lines', 0) > 0) {
+        let figured = 0;
+        if (k.flag('lines', false)) {
           for (const [a, b] of figureIndex) {
             const ha = toHorizon(m, eqOfDate[a]), hb = toHorizon(m, eqOfDate[b]);
             if (ha[2] < 0 || hb[2] < 0) continue;
             const pa = project(ha), pb = project(hb);
-            if (pa && pb) line(pa, pb, [0.55, 0.65, 0.95], 0.22 * dark);
+            if (!pa || !pb) continue;
+            // Shortened at each end, so the line stops short of its stars.
+            const dx = pb[0] - pa[0], dy = pb[1] - pa[1], len = Math.hypot(dx * tx, dy * ty) || 1;
+            const cut = Math.min(0.35, 0.012 / len);
+            line([pa[0] + dx * cut, pa[1] + dy * cut], [pb[0] - dx * cut, pb[1] - dy * cut], [0.5, 0.62, 0.95], 0.45 * Math.pow(night, 1.5));
+            figured++;
           }
         }
         let shooting = 0;
@@ -1367,7 +1567,7 @@ Kit.start({
           }
         }
         last = {
-          ms, sun, lit, moon: { alt: moonAlt, az: moonGeo.az }, stars, shooting, meteors,
+          ms, sun, lit, moon: { alt: moonAlt, az: moonGeo.az }, stars, lines: figured, shooting, meteors, exposure: Math.round(exposure),
           planets: e.planets.map((p) => ({ name: p.name, ...altAz(toHorizon(m, p.eq)) })),
         };
 
@@ -1377,8 +1577,18 @@ Kit.start({
         gl.uniform3fv(sky.u.uF, F); gl.uniform3fv(sky.u.uR, R); gl.uniform3fv(sky.u.uU, U);
         gl.uniform2f(sky.u.uTan, tx, ty);
         gl.uniform3fv(sky.u.uSun, sunDir);
-        gl.uniform1f(sky.u.uMoonLight, moonLight);
-        gl.uniform2f(sky.u.uSunCos, Math.cos(0.27 * BODIES * 1.15 * RAD), Math.cos(0.27 * BODIES * 0.85 * RAD));
+        gl.uniform3fv(sky.u.uMoon, moonH);
+        gl.uniform1f(sky.u.uSunI, SUN);
+        gl.uniform1f(sky.u.uMoonI, moonI);
+        gl.uniform1f(sky.u.uExposure, exposure);
+        gl.uniform1f(sky.u.uPixAng, 2 * ty / k.height);
+        gl.uniform1i(sky.u.uSteps, k.tiered(8, 12, 16, 24));
+        gl.uniform1i(sky.u.uLSteps, k.tiered(3, 4, 6, 8));
+        gl.uniform3fv(sky.u.uGround, ground);
+        gl.uniform1f(sky.u.uNight, night);
+        gl.uniform1f(sky.u.uTwilight, twilight);
+        gl.uniform4fv(sky.u.uStars, groups);
+        gl.uniform2f(sky.u.uSunCos, Math.cos(0.27 * BODIES * RAD), Math.cos(0.27 * BODIES * 0.96 * RAD));
         // Horizontal to galactic: horizontal to equatorial (of date, near enough J2000's), then galactic.
         const h2e = new Float32Array([...m[0], ...m[1], ...m[2]]);
         const g = new Float32Array(9);
@@ -1396,21 +1606,21 @@ Kit.start({
         gl.uniform2f(points.u.uTan, tx, ty);
         // Equatorial to horizontal: the transpose of m's columns, as a column-major matrix.
         gl.uniformMatrix3fv(points.u.uToHor, true, h2e);
-        gl.uniform1f(points.u.uSky, skyLight);
+        gl.uniform1f(points.u.uSky, skyLit);
         gl.uniform1f(points.u.uMoon, moonLight);
         gl.uniform1f(points.u.uPx, Math.max(0.6, k.height / 400));
-        // Twinkling's phase, pushed on by each onset and easing back slowly.
-        gl.uniform1f(points.u.uTwinkle, k.phase(20) + 3.0 * k.pushes({ rise: 0.04, life: 6 }));
+        gl.uniform4fv(points.u.uStars, groups);
         gl.bindVertexArray(vao);
         gl.drawArrays(gl.POINTS, 0, 7 + stars);
         if (n > 0) {
           gl.blendFunc(gl.ONE, gl.ONE);
           gl.useProgram(lines);
+          gl.uniform2f(lines.u.uPx, k.width, k.height);
           gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
-          gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineData, 0, n * 12);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineData, 0, n * 8);
           gl.bindBuffer(gl.ARRAY_BUFFER, null);
           gl.bindVertexArray(lineVao);
-          gl.drawArrays(gl.LINES, 0, n * 2);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
         }
         // The moon, at BODIES times its size, its phase lit from the sun's side.
         const at = project(moonH);
@@ -1429,7 +1639,7 @@ Kit.start({
           gl.uniform3fv(moon.u.uUp, Ux);
           gl.uniform3fv(moon.u.uToward, M.map((v) => -v));
           gl.uniform3fv(moon.u.uSunDir, sunDir);
-          gl.uniform1f(moon.u.uSky, skyLight);
+          gl.uniform1f(moon.u.uSky, skyLit);
           gl.uniform1f(moon.u.uLow, Math.min(1, Math.max(0, moonH[2] * 5)));
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           k.fullscreen();
