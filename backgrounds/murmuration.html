@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Murmuration</title>
-<meta name="description" content="Starlings at dusk: flocks whose every bird is placed from the seed and the time alone, their shapes deforming and turning as they ride their paths. A low onset in the sound sends a shock wave through the flock, a high one peels a small group off to rejoin it, each onset pushes the flocks on along their paths, and kept-up bass brings a second flock. Settings: bird count, flocks, dusk sky, wind, sound strength.">
+<meta name="description" content="Starlings at dusk: flocks whose every bird is placed from the seed and the time alone, their shapes deforming and turning as they ride their paths; no bird ever comes or goes. A low onset in the sound sends a shock wave through the flock, a high one peels a small group off to rejoin it, each onset pushes the flocks on along their paths, and kept-up bass splits each flock in two, the halves weaving round each other until they merge again. Settings: bird count, flocks, dusk sky, wind, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#3a3550}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -929,15 +929,15 @@ void main() {
 // passes through it, and a small group peels off and comes back.
 const BIRD_VS = `
 uniform mat4 uView, uProj;
-uniform float uPx, uFlocks, uSpin, uBreath, uMorph, uFirst, uShow;
+uniform float uPx, uFlocks, uSpin, uBreath, uMorph, uSplit, uWeave;
 uniform vec3 uCentre[4], uHeading[4];
 uniform vec4 uWave[3], uPeel[3];
 uniform float uWaveA[3], uPeelA[3];
 out float vA;
 ${Kit.glsl.noise}
 void main() {
-  float id = float(gl_VertexID) + uFirst;
-  int flock = uFirst > 0.0 ? 3 : int(mod(id, uFlocks));
+  float id = float(gl_VertexID);
+  int flock = int(mod(id, uFlocks));
   vec3 h = hash33(vec3(id * 0.0137, id * 0.0071 + 3.1, id * 0.0029 + 7.7)) * 2.0 - 1.0;
   vec3 home = normalize(h + 1e-4) * pow(hash11(id * 0.731 + 0.17), 0.45);
   vec2 loop = 5.7 * vec2(cos(uMorph), sin(uMorph));
@@ -948,6 +948,11 @@ void main() {
   // Each bird a little ahead or behind along the way the flock goes, and fluttering.
   float flutter = hash11(id * 0.913);
   vec3 p = uCentre[flock] + shape + uHeading[flock] * (flutter - 0.5) * 4.0;
+  // Kept-up bass splits each flock in two: its halves (by bird) weave round each other, and come back
+  // together as the gate shuts. No bird comes or goes.
+  float side = hash11(id * 0.377 + 0.11) < 0.5 ? -1.0 : 1.0;
+  float w = uWeave + float(flock) * 2.1;
+  p += side * uSplit * vec3(cos(w) * 22.0, sin(w * 2.0) * 4.0, sin(w) * 12.0);
   p += 0.4 * vec3(sin(uMorph * 37.0 + id), sin(uMorph * 41.0 + id * 1.3), sin(uMorph * 29.0 + id * 0.7));
   for (int i = 0; i < 3; i++) {
     vec3 off = p - uWave[i].xyz;
@@ -963,7 +968,7 @@ void main() {
   gl_PointSize = clamp(size, 1.0, 4.0);
   // Seen edge on as it banks, a bird is lighter: the flock's waves.
   vec3 d = normalize(mat3(uView) * (uHeading[flock] + 0.3 * vec3(sin(id), 0.0, cos(id * 1.7))));
-  vA = clamp(size, 0.3, 1.0) * (0.45 + 0.55 * abs(d.y) + 0.25 * abs(d.z)) * uShow;
+  vA = clamp(size, 0.3, 1.0) * (0.45 + 0.55 * abs(d.y) + 0.25 * abs(d.z));
 }`;
 const BIRD_FS = `
 in float vA;
@@ -993,7 +998,8 @@ Kit.start({
     k.info(() => shown);
     return {
       draw(t) {
-        const birds = Math.round(k.num('birds', 32768, 1024, 65536));
+        // The birds: the setting's count, more or fewer by the quality's tier (and never changing with it).
+        const birds = Math.min(65536, Math.round(k.num('birds', 32768, 1024, 65536) * k.tiered(0.5, 1, 1.25, 1.5)));
         const flocks = Math.round(k.num('flocks', 1, 1, 3));
         const wind = k.num('wind', 1, 0, 2);
         const [top, mid, low] = DUSKS[String(k.param('dusk', 'amber'))] || DUSKS.amber;
@@ -1004,7 +1010,7 @@ Kit.start({
           return [c[0] + (f - 1) * 18 * (f < 3 ? 1 : 0), c[1] + 26 + (f === 3 ? 6 : 0), c[2] - 95 - (f === 3 ? 20 : 0)];
         };
         const centres = new Float32Array(12), headings = new Float32Array(12);
-        for (let f = 0; f < 4; f++) {
+        for (let f = 0; f < 3; f++) {
           const a = centre(f, s), b = centre(f, s + 0.5);
           centres.set(a, f * 3);
           const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
@@ -1027,8 +1033,8 @@ Kit.start({
             peelA[pl++] = e.strength * k.env.push(e.age, { rise: 0.6, life: 8 });
           }
         }
-        const second = k.gate('low', 0.5);
-        shown = { birds, flocks, second: +second.toFixed(2) };
+        const split = k.gate('low', 0.5);
+        shown = { birds, drawn: birds, flocks, split: +split.toFixed(2) };
         gl.viewport(0, 0, k.width, k.height);
         gl.disable(gl.BLEND);
         gl.useProgram(sky);
@@ -1053,16 +1059,10 @@ Kit.start({
         gl.uniform1fv(bird.u.uWaveA, waveA);
         gl.uniform4fv(bird.u.uPeel, peels);
         gl.uniform1fv(bird.u.uPeelA, peelA);
-        gl.uniform1f(bird.u.uFirst, 0);
-        gl.uniform1f(bird.u.uShow, 1);
+        gl.uniform1f(bird.u.uSplit, split);
+        gl.uniform1f(bird.u.uWeave, k.phase(16));
         gl.bindVertexArray(null);
         gl.drawArrays(gl.POINTS, 0, birds);
-        // Kept-up bass: a second flock of its own, fading in and out with the gate.
-        if (second > 0.01) {
-          gl.uniform1f(bird.u.uFirst, 65536);
-          gl.uniform1f(bird.u.uShow, second);
-          gl.drawArrays(gl.POINTS, 0, Math.round(birds / 2));
-        }
       },
     };
   },
