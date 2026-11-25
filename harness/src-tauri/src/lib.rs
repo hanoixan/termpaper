@@ -64,6 +64,14 @@ pub struct Args {
     /// the last automatic one. Neither window takes the focus (as --unfocused)
     #[arg(long)]
     pub auto_only: bool,
+    /// Only these manual steps are asked (ids, comma-separated): every automatic step runs, and the other
+    /// manual steps are "not rechecked", neither passed nor failed. Not with --auto-only or --soak
+    #[arg(long, value_delimiter = ',')]
+    pub manual: Option<Vec<String>>,
+    /// The check list's manual steps, a line each (`id: title`), and the harness exits: no window opens.
+    /// A --manual given too is checked first, as a run's start checks it
+    #[arg(long)]
+    pub list_manual: bool,
     /// The load and soak test's plan (harness/soak/soak.json), run instead of a check list: three windows
     /// looping as fast as they can, sampled, and reported on (reference/designs/soak-test.md). Unfocused
     #[arg(long)]
@@ -103,6 +111,55 @@ pub(crate) fn platform_label(given: Option<&str>, platform: &Platform) -> String
     }
 }
 
+/// The run's `--manual` filter, checked against its check list: none, or the manual steps it asks.
+pub(crate) fn manual_filter(args: &Args, check: &CheckList) -> Result<Option<Vec<String>>, String> {
+    let Some(ids) = &args.manual else {
+        return Ok(None);
+    };
+    if args.auto_only {
+        return Err("--manual asks some manual steps, --auto-only none: give one of them".into());
+    }
+    if args.soak.is_some() {
+        return Err("--manual is for a check list's run, not --soak".into());
+    }
+    check.manual_filter(ids).map(Some)
+}
+
+/// Whether a run asks `step`: every automatic step; a manual one unless --auto-only, or a --manual
+/// filter that leaves it out.
+pub(crate) fn asks(step: &checklist::Step, auto_only: bool, manual: Option<&[String]>) -> bool {
+    step.kind == Kind::Auto || (!auto_only && manual.is_none_or(|ids| ids.contains(&step.id)))
+}
+
+/// Each step's line in the summary, before the run.
+pub(crate) fn step_lines(
+    check: &CheckList,
+    platform: &Platform,
+    release: bool,
+    auto_only: bool,
+    manual: Option<&[String]>,
+) -> Vec<StepLine> {
+    check
+        .steps
+        .iter()
+        .map(|s| StepLine {
+            id: s.id.clone(),
+            title: s.title.clone(),
+            kind: if s.kind == Kind::Auto {
+                "auto"
+            } else {
+                "manual"
+            }
+            .into(),
+            skipped_here: !s.applies(platform),
+            release_only: s.applies(platform) && !s.here(platform, release),
+            not_run: auto_only && s.kind == Kind::Manual,
+            not_rechecked: !auto_only && !asks(s, auto_only, manual),
+            ..StepLine::default()
+        })
+        .collect()
+}
+
 /// A run of one check list.
 pub struct Session {
     args: Args,
@@ -116,6 +173,8 @@ pub struct Session {
     process: Mutex<Option<Process>>,
     lines: Mutex<Vec<StepLine>>,
     fake_user: Option<Value>,
+    /// The manual steps a --manual filter asks (every one without it).
+    manual: Option<Vec<String>>,
     finished: Mutex<bool>,
     /// Held by each of the run's actions (a step's run, an answer, a restart, Finish): one at a time, so
     /// Finish waits for what is in flight, and nothing starts Termpaper again after it.
@@ -130,6 +189,7 @@ impl Session {
         area: Option<(f64, f64, f64, f64)>,
     ) -> Result<Session, String> {
         let check = CheckList::load(args.check.as_deref().ok_or("no --check")?)?;
+        let manual = manual_filter(&args, &check)?;
         let platform = Platform::here();
         let label = platform_label(args.platform.as_deref(), &platform);
         let stamp = results::stamp(SystemTime::now());
@@ -178,24 +238,13 @@ impl Session {
             env: check.env.clone().into_iter().collect(),
             remove_env: agent_env::own(),
         };
-        let lines = check
-            .steps
-            .iter()
-            .map(|s| StepLine {
-                id: s.id.clone(),
-                title: s.title.clone(),
-                kind: if s.kind == Kind::Auto {
-                    "auto"
-                } else {
-                    "manual"
-                }
-                .into(),
-                skipped_here: !s.applies(&platform),
-                release_only: s.applies(&platform) && !s.here(&platform, args.release),
-                not_run: args.auto_only && s.kind == Kind::Manual,
-                ..StepLine::default()
-            })
-            .collect();
+        let lines = step_lines(
+            &check,
+            &platform,
+            args.release,
+            args.auto_only,
+            manual.as_deref(),
+        );
         lock(&results).event(
             "run.start",
             json!({
@@ -203,7 +252,7 @@ impl Session {
                 "platform": label, "os": platform.os, "wsl": platform.wsl,
                 "harness": env!("CARGO_PKG_VERSION"), "unfocused": args.unfocused,
                 "fakeUser": args.fake_user.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                "release": args.release, "autoOnly": args.auto_only,
+                "release": args.release, "autoOnly": args.auto_only, "manual": manual,
                 "steps": check.steps.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "here": s.here(&platform, args.release) })).collect::<Vec<_>>(),
             }),
         );
@@ -219,6 +268,7 @@ impl Session {
             process: Mutex::new(None),
             lines: Mutex::new(lines),
             fake_user,
+            manual,
             finished: Mutex::new(false),
             actions: Mutex::new(()),
             harness_bounds,
@@ -303,6 +353,11 @@ impl Session {
         );
     }
 
+    /// Whether the run asks `step` (asks).
+    fn asks(&self, step: &checklist::Step) -> bool {
+        asks(step, self.args.auto_only, self.manual.as_deref())
+    }
+
     fn line_of(&self, id: &str) -> Result<(usize, &checklist::Step), String> {
         self.check
             .steps
@@ -343,7 +398,7 @@ impl Session {
     fn run_step(&self, id: &str) -> Result<runner::Outcome, String> {
         let (index, step) = self.line_of(id)?;
         // A manual step runs only what says whether it applies here.
-        if step.kind != Kind::Auto && (step.run.is_empty() || self.args.auto_only) {
+        if step.kind != Kind::Auto && (step.run.is_empty() || !self.asks(step)) {
             return Err(format!("step {id} is a manual one"));
         }
         // Termpaper gone mid-run (it crashed, or quit by itself): started again with the same profile,
@@ -379,6 +434,11 @@ impl Session {
         if self.args.auto_only && step.kind == Kind::Manual {
             return Err(format!("step {id} is a manual one: not run (--auto-only)"));
         }
+        if !self.asks(step) {
+            return Err(format!(
+                "step {id} is a manual one: not rechecked (--manual)"
+            ));
+        }
         let mut outcome = runner::Outcome::default();
         // A manual step is captured, and records, once the user has done it; an auto step did at its run.
         if step.kind == Kind::Manual && answer.verdict != "skip" {
@@ -401,7 +461,7 @@ impl Session {
             hello["version"].as_str().unwrap_or("?"),
             hello["pid"].as_u64().map_or("?".into(), |p| p.to_string())
         );
-        let header = [
+        let mut header = vec![
             (
                 "Platform",
                 format!(
@@ -437,6 +497,9 @@ impl Session {
                 },
             ),
         ];
+        if let Some(ids) = &self.manual {
+            header.push(("Manual", results::manual_header(ids)));
+        }
         let text = results::summary(
             &format!("{}: {}", self.check.title, self.label),
             &header,
@@ -566,6 +629,14 @@ impl runner::Target for Session {
     }
 }
 
+/// --list-manual's output: a line per manual step, `id: title`.
+pub(crate) fn manual_list(check: &CheckList) -> String {
+    check
+        .manual_steps()
+        .map(|s| format!("{}: {}\n", s.id, s.title))
+        .collect()
+}
+
 pub(crate) static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 type State<'a> = tauri::State<'a, Arc<Session>>;
@@ -597,6 +668,7 @@ fn harness_init(session: State) -> Value {
         "hello": session.link.hello(),
         "fakeUser": session.fake_user,
         "autoOnly": session.args.auto_only,
+        "manual": session.manual,
     })
 }
 
@@ -784,6 +856,18 @@ pub fn run() {
             Err(e) => fail(&e),
         }
     }
+    // A check list's manual steps listed: no window, and no Termpaper needed.
+    if args.list_manual {
+        let Some(path) = &args.check else {
+            fail("--list-manual lists a check list's steps: give --check");
+        };
+        let check = CheckList::load(path).unwrap_or_else(|e| fail(&e));
+        if let Err(e) = manual_filter(&args, &check) {
+            fail(&e);
+        }
+        print!("{}", manual_list(&check));
+        std::process::exit(0);
+    }
     let plan = match (&args.check, &args.soak) {
         (Some(check), None) => ("check list", check.clone()),
         (None, Some(soak)) => ("soak plan", soak.clone()),
@@ -805,6 +889,16 @@ pub fn run() {
             && args.warmup_minutes >= 0.0)
     {
         fail("the soak's minutes are more than 0 (the warm-up's, 0 or more)");
+    }
+    // A --manual filter's mistakes, before any window opens.
+    if args.manual.is_some() {
+        let check = match &args.check {
+            Some(path) => CheckList::load(path).unwrap_or_else(|e| fail(&e)),
+            None => fail("--manual is for a check list's run, not --soak"),
+        };
+        if let Err(e) = manual_filter(&args, &check) {
+            fail(&e);
+        }
     }
     // A run of the automatic steps alone, or a soak, has no one at it: nothing of it takes the focus.
     args.unfocused |= args.auto_only || args.soak.is_some();
@@ -974,5 +1068,125 @@ mod tests {
         .unwrap();
         assert_eq!(plain.results, PathBuf::from("harness-results"));
         assert!(!plain.unfocused && plain.fake_user.is_none() && !plain.auto_only);
+        assert!(plain.manual.is_none() && !plain.list_manual);
+    }
+
+    fn ui_design() -> (PathBuf, CheckList) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../checks/ui-design.json");
+        let check = CheckList::load(&path).unwrap();
+        (path, check)
+    }
+
+    fn args_for(path: &Path, more: &[&str]) -> Args {
+        let path = path.to_string_lossy().into_owned();
+        let mut line = vec!["termpaper-harness", "--check", &path, "--termpaper", "tp"];
+        line.extend_from_slice(more);
+        Args::try_parse_from(line).unwrap()
+    }
+
+    #[test]
+    fn a_manual_filter_is_checked_at_the_start() {
+        let (path, check) = ui_design();
+        let args = args_for(&path, &["--manual", "cursor-look,tabs-look", "--release"]);
+        assert_eq!(
+            manual_filter(&args, &check).unwrap(),
+            Some(vec!["cursor-look".to_string(), "tabs-look".to_string()])
+        );
+        assert_eq!(manual_filter(&args_for(&path, &[]), &check).unwrap(), None);
+        // An unknown id names the check's manual steps.
+        let err = manual_filter(&args_for(&path, &["--manual", "cursor-lok"]), &check).unwrap_err();
+        let all: Vec<&str> = check.manual_steps().map(|s| s.id.as_str()).collect();
+        assert!(
+            err.contains("\"cursor-lok\"")
+                && err.ends_with(&format!("its manual steps: {}", all.join(", "))),
+            "{err}"
+        );
+        // An automatic step's id is not a manual one.
+        let auto = check.steps.iter().find(|s| s.kind == Kind::Auto).unwrap();
+        assert!(manual_filter(&args_for(&path, &["--manual", &auto.id]), &check).is_err());
+        let err = manual_filter(
+            &args_for(&path, &["--manual", "cursor-look", "--auto-only"]),
+            &check,
+        )
+        .unwrap_err();
+        assert!(err.contains("--auto-only"), "{err}");
+    }
+
+    #[test]
+    fn a_manual_filter_asks_its_steps_and_runs_every_automatic_one() {
+        let (_, check) = ui_design();
+        let windows = Platform {
+            os: "windows".into(),
+            wsl: false,
+        };
+        let manual = ["cursor-look".to_string()];
+        let lines = step_lines(&check, &windows, false, false, Some(&manual));
+        for (step, line) in check.steps.iter().zip(&lines) {
+            let named = step.id == "cursor-look";
+            assert_eq!(
+                asks(step, false, Some(&manual)),
+                step.kind == Kind::Auto || named
+            );
+            assert_eq!(
+                line.not_rechecked,
+                step.kind == Kind::Manual && !named,
+                "{}",
+                step.id
+            );
+            assert!(!line.not_run);
+        }
+        // Without a filter, or under --auto-only, nothing is "not rechecked".
+        assert!(step_lines(&check, &windows, false, false, None)
+            .iter()
+            .all(|l| !l.not_rechecked));
+        assert!(step_lines(&check, &windows, false, true, None)
+            .iter()
+            .all(|l| !l.not_rechecked && (l.kind == "auto" || l.not_run)));
+        // The summary: the others not rechecked, neither failed nor unanswered.
+        let mut lines = lines;
+        for line in lines.iter_mut().filter(|l| !l.not_rechecked) {
+            line.answer = Some(Answer {
+                verdict: "pass".into(),
+                choice: None,
+                text: None,
+                note: None,
+            });
+        }
+        let here = |l: &&StepLine| !l.skipped_here && !l.release_only;
+        let others = lines
+            .iter()
+            .filter(here)
+            .filter(|l| l.not_rechecked)
+            .count();
+        let asked = lines.iter().filter(here).count() - others;
+        let text = results::summary(
+            "UI design: windows",
+            &[("Manual", results::manual_header(&manual))],
+            &lines,
+        );
+        assert!(text.contains("- **Manual:** cursor-look only"), "{text}");
+        assert!(
+            text.contains(&format!(
+                "{asked} passed, 0 failed, 0 skipped, 0 not answered, of {asked} ({others} manual: not rechecked (--manual)"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains("(tabs-look) | manual | not rechecked |"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_manual_steps_are_listed_by_id_and_title() {
+        let (_, check) = ui_design();
+        let list = manual_list(&check);
+        let lines: Vec<&str> = list.lines().collect();
+        assert_eq!(lines.len(), check.manual_steps().count());
+        let cursor = check.steps.iter().find(|s| s.id == "cursor-look").unwrap();
+        assert!(lines.contains(&format!("cursor-look: {}", cursor.title).as_str()));
+        let args = args_for(Path::new("c.json"), &["--list-manual", "--manual", "a,b"]);
+        assert!(args.list_manual);
+        assert_eq!(args.manual, Some(vec!["a".to_string(), "b".to_string()]));
     }
 }

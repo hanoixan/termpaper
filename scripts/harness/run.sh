@@ -4,7 +4,8 @@
 # Termpaper (its dev-harness build, from a scratch profile) to its left; on Wayland the compositor places
 # them itself. Both take the focus, as any app the user starts. Builds both first unless --no-build.
 #
-#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach] [--release] [--auto-only]
+#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach] [--release] [--auto-only | --manual ID,ID]
+#   bash scripts/harness/run.sh --check ui-design --list-manual
 #   bash scripts/harness/run.sh --soak [--platform NAME] [--results DIR] [--no-build] [--detach] [-- <the harness's soak options>]
 #
 # --release runs the steps kept for the release tests too (a step's "release": the file dialog's, for
@@ -12,6 +13,12 @@
 #
 # --auto-only runs the automatic steps alone (the harness's --auto-only): the manual ones are not run, the
 # harness finishes by itself after the last, and neither window takes the focus.
+#
+# --manual a,b asks only those manual steps (the harness's --manual), to recheck a fix: every automatic
+# step runs, and the other manual steps are "not rechecked" in the summary, neither passed nor failed. An
+# id that is not one of the check's manual steps is refused before anything starts, naming them; not with
+# --auto-only. --list-manual prints the check's manual steps (id: title) and starts nothing; it builds
+# nothing either, so it reads the check with the harness already built.
 #
 # --soak runs the load and soak test (harness/soak/soak.json) instead of a check list, unfocused;
 # scripts/soak.sh starts it with its options (what follows --: --soak-minutes, --sample-minutes, ...).
@@ -40,6 +47,8 @@ build=1
 detach=0
 release=()
 auto_only=()
+manual=()
+list_manual=0
 soak=0
 extra=()
 while [ $# -gt 0 ]; do
@@ -51,6 +60,8 @@ while [ $# -gt 0 ]; do
     --detach) detach=1; shift ;;
     --release) release=(--release); shift ;;
     --auto-only) auto_only=(--auto-only); shift ;;
+    --manual) manual=(--manual "${2:?--manual needs step ids, as a,b}"); shift 2 ;;
+    --list-manual) list_manual=1; build=0; shift ;;
     --soak) soak=1; check=soak; shift ;;
     --) shift; extra=("$@"); break ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -59,6 +70,14 @@ done
 case "$check" in
   "" | -* | *[!a-z0-9-]*) echo "--check $check: a check list's name is lower-case letters, digits and -" >&2; exit 2 ;;
 esac
+# The ids go into the harness's command line (over ssh too): ids and commas, nothing else.
+if [ ${#manual[@]} -gt 0 ]; then
+  case "${manual[1]}" in
+    "" | [!a-z0-9]* | *[!a-z0-9,-]*) echo "--manual ${manual[1]}: step ids, lower-case letters, digits and -, with commas between" >&2; exit 2 ;;
+  esac
+  [ ${#auto_only[@]} -eq 0 ] || { echo "--manual asks some manual steps, --auto-only none: give one of them" >&2; exit 2; }
+  [ "$soak" -eq 0 ] || { echo "--manual is for a check list's run, not --soak" >&2; exit 2; }
+fi
 os="$(uname -s)"
 if [ -z "$platform" ]; then
   if [ "$os" = Darwin ]; then platform=macos
@@ -80,6 +99,15 @@ if [ "$soak" -eq 1 ]; then
 fi
 termpaper="$target/termpaper/release/termpaper"
 harness="$target/harness/release/termpaper-harness"
+# The check's manual steps (id: title), with a --manual filter checked first: the harness's --list-manual,
+# which opens no window and says what it refuses itself.
+if [ "$list_manual" -eq 1 ] || [ ${#manual[@]} -gt 0 ]; then
+  for f in "$check_file" "$harness"; do
+    [ -f "$f" ] || { echo "missing: $f (build with scripts/harness/build.sh)" >&2; exit 2; }
+  done
+  if [ "$list_manual" -eq 1 ]; then exec "$harness" --check "$check_file" --list-manual ${manual[@]+"${manual[@]}"}; fi
+  "$harness" --check "$check_file" --list-manual "${manual[@]}" > /dev/null || exit 2
+fi
 for f in "$check_file" "$termpaper" "$harness"; do
   [ -f "$f" ] || { echo "missing: $f (build with scripts/harness/build.sh)" >&2; exit 2; }
 done
@@ -88,8 +116,9 @@ results="$(cd "$results" && pwd)"
 output="$results/$platform/harness-output.txt"
 plan=(--check "$check_file")
 [ "$soak" -eq 0 ] || plan=(--soak "$check_file")
-args=("${plan[@]}" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${auto_only[@]+"${auto_only[@]}"} ${extra[@]+"${extra[@]}"})
+args=("${plan[@]}" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${auto_only[@]+"${auto_only[@]}"} ${manual[@]+"${manual[@]}"} ${extra[@]+"${extra[@]}"})
 echo "starting the harness on $platform with $check_file"
+[ ${#manual[@]} -eq 0 ] || echo "manual steps asked: ${manual[1]} (the others: not rechecked)"
 echo "results: $results/$platform/$check/<stamp>/"
 
 if [ "$os" = Darwin ]; then

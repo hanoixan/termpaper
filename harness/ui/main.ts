@@ -5,7 +5,8 @@
  * manual step, when the run reaches it, asks the user: its hand, its answer and Pass, Fail or Skip. At the
  * end the window lists any automatic failures, each with Retry, and offers Finish. With --fake-user a
  * scripted user (fake-user.ts) answers the manual steps through the same controls. With --auto-only the
- * manual steps are not run, and the harness finishes by itself once the last automatic step ends.
+ * manual steps are not run, and the harness finishes by itself once the last automatic step ends. With
+ * --manual only the manual steps it names are asked: the others are "not rechecked", as the summary says.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -43,6 +44,8 @@ interface Init {
   fakeUser: FakeUser | null;
   /** The automatic steps only (--auto-only). */
   autoOnly: boolean;
+  /** The manual steps asked (--manual), or null for every one. */
+  manual: string[] | null;
 }
 
 interface Outcome {
@@ -66,6 +69,8 @@ const HAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 7.5V20a4 
 const TAIL_LINES = 6;
 /** What a manual step's line shows in an --auto-only run (the summary's words, results.rs NOT_RUN). */
 const NOT_RUN = 'manual: not run (--auto-only)';
+/** What a manual step's line shows when a --manual run leaves it out (results.rs NOT_RECHECKED). */
+const NOT_RECHECKED = 'not rechecked';
 /** What an automatic step's line shows for its verdict. */
 const MARK: Record<Verdict, string> = { pass: '✓', fail: '✗', skip: '–' };
 
@@ -111,7 +116,8 @@ class Row {
   /** An automatic step's failed checks, for the list at the end. */
   failures: string[] = [];
 
-  constructor(readonly step: Step, index: number, readonly here: boolean, private readonly changed: () => void, notRun = false) {
+  /** `notAsked`: what the line says of a manual step the run does not ask (--auto-only, --manual). */
+  constructor(readonly step: Step, index: number, readonly here: boolean, private readonly changed: () => void, notAsked: string | null = null) {
     const li = this.li;
     li.dataset.id = step.id;
     li.classList.add(step.kind);
@@ -156,8 +162,8 @@ class Row {
       this.badge.classList.add('here');
       this.recorded = true;
       li.classList.add('recorded');
-    } else if (notRun) {
-      this.badge.textContent = NOT_RUN;
+    } else if (notAsked) {
+      this.badge.textContent = notAsked;
       this.recorded = true;
       li.classList.add('recorded', 'not-run');
     }
@@ -322,7 +328,12 @@ async function start(): Promise<void> {
     const done = autos().filter((r) => r.recorded).length;
     progress.textContent = `Running automatic checks: ${done} of ${autos().length}`;
   };
-  init.check.steps.forEach((step, i) => rows.push(new Row(step, i, init.here[i] ?? true, changed, init.autoOnly && step.kind === 'manual')));
+  const notAsked = (step: Step) => {
+    if (step.kind !== 'manual') return null;
+    if (init.autoOnly) return NOT_RUN;
+    return init.manual && !init.manual.includes(step.id) ? NOT_RECHECKED : null;
+  };
+  init.check.steps.forEach((step, i) => rows.push(new Row(step, i, init.here[i] ?? true, changed, notAsked(step))));
   $('steps').replaceChildren(...rows.map((r) => r.li));
   changed();
 
