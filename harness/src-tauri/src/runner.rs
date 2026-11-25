@@ -85,6 +85,49 @@ pub fn text_of(result: &Value) -> String {
     }
 }
 
+/// Whether `name` is a plain file or folder name: no separator, no `..`, no drive.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '\0'])
+}
+
+/// harness.files: the folder `dir` of Termpaper's profile, made again (emptied first) with its files, each
+/// copied from a file (`copy`: its name to the source's path) or written (`write`: its name to its text).
+/// Names are plain names: everything stays in the profile, which the harness removes after the run.
+fn files_in(profile: &std::path::Path, params: &Value) -> Result<Value, String> {
+    let name = params["dir"].as_str().ok_or("harness.files needs a dir")?;
+    if !plain_name(name) {
+        return Err(format!(
+            "harness.files: {name:?} is not a plain folder name"
+        ));
+    }
+    let dir = profile.join(name);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut made = Vec::new();
+    for (key, write) in [("copy", false), ("write", true)] {
+        for (file, what) in params[key].as_object().into_iter().flatten() {
+            if !plain_name(file) {
+                return Err(format!("harness.files: {file:?} is not a plain file name"));
+            }
+            let what = what
+                .as_str()
+                .ok_or_else(|| format!("harness.files: {file}'s {key} is not text"))?;
+            let to = dir.join(file);
+            let done = if write {
+                std::fs::write(&to, what)
+            } else {
+                std::fs::copy(what, &to).map(|_| ())
+            };
+            done.map_err(|e| format!("{}: {e}", to.display()))?;
+            made.push(file.clone());
+        }
+    }
+    made.sort();
+    Ok(json!({ "dir": dir.to_string_lossy(), "files": made }))
+}
+
 /// The windows' labels, places and sizes as `harness.rememberWindows` read them (x, y, width, height),
 /// for a later `harness.windowsAsRemembered`: across Termpaper's restarts, whoever moved them last.
 static REMEMBERED: Mutex<Vec<(String, [f64; 4])>> = Mutex::new(Vec::new());
@@ -415,6 +458,15 @@ impl Runner<'_> {
             ),
             "harness.clipboardGet" => crate::clipboard::get(),
             "harness.clipboardRestore" => crate::clipboard::restore(),
+            "harness.files" => {
+                let profile = self
+                    .vars
+                    .iter()
+                    .find(|(name, _)| *name == "profile")
+                    .map(|(_, p)| std::path::PathBuf::from(p))
+                    .ok_or("harness.files: the run has no profile")?;
+                files_in(&profile, params)
+            }
             "harness.wait" => {
                 std::thread::sleep(Duration::from_millis(params["ms"].as_u64().unwrap_or(1000)));
                 Ok(Value::Null)
@@ -694,6 +746,45 @@ mod tests {
             .collect();
         std::fs::remove_dir_all(&dir).unwrap();
         (out, log)
+    }
+
+    #[test]
+    fn harness_files_makes_a_folder_of_the_profile_and_nothing_outside_it() {
+        let profile = scratch("files");
+        let source = profile.join("source.png");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(&source, b"png").unwrap();
+        let made = files_in(
+            &profile,
+            &json!({ "dir": "walk", "copy": { "a 1.png": source.to_string_lossy() }, "write": { "b.html": "<p>b" } }),
+        )
+        .unwrap();
+        assert_eq!(made["files"], json!(["a 1.png", "b.html"]));
+        assert_eq!(
+            std::fs::read(profile.join("walk").join("a 1.png")).unwrap(),
+            b"png"
+        );
+        assert_eq!(
+            std::fs::read_to_string(profile.join("walk").join("b.html")).unwrap(),
+            "<p>b"
+        );
+        // Made again: emptied first.
+        files_in(
+            &profile,
+            &json!({ "dir": "walk", "write": { "c.htm": "" } }),
+        )
+        .unwrap();
+        assert!(!profile.join("walk").join("b.html").exists());
+        for bad in [
+            json!({ "dir": ".." }),
+            json!({ "dir": "a/b" }),
+            json!({ "dir": "walk", "write": { "../x.html": "" } }),
+            json!({ "dir": "walk", "write": { "C:x.html": "" } }),
+            json!({}),
+        ] {
+            assert!(files_in(&profile, &bad).is_err(), "{bad}");
+        }
+        std::fs::remove_dir_all(&profile).unwrap();
     }
 
     #[test]

@@ -1,0 +1,643 @@
+{
+  "name": "bg-arrows",
+  "title": "The background's arrows: the previous and next file in its folder",
+  "description": "Settings' and Pane Settings' arrows over the background's file (src/background-files.ts; src-tauri/src/background_files.rs background_next_file): the previous and next image, or page (.html, .htm), in the current file's own folder, alphabetically (case-insensitive, 2 before 10), hidden files passed over, looping past either end. The steps check, on a folder of three images and three pages the harness makes in the run's profile (harness.files): next and previous walk the images in Settings and loop; the pages, as file:// addresses without the old query, and the page shows; the arrows are off with why for an http(s) address and for no file; and in Pane Settings, from the window's file, the folder's next and previous become the pane's own. Run with --auto-only: no window takes the focus. Without it, two hand steps follow: the arrows' look and keyboard, and a real folder by hand.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "A pane at its prompt; a folder of three images and three pages in the profile",
+      "text": "The default shell starts from the launch window. In the run's profile, a folder (bg-arrows) of three images (Shot 1.png, shot 2.png and shot 10.png: the check's own picture), three pages (page 1.html, Page 2.htm, page 10.html), and what the arrows must pass over: a hidden image (.hidden.png) and a note (notes.txt).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.files",
+          "params": {
+            "dir": "bg-arrows",
+            "copy": {
+              "Shot 1.png": "{{checks}}/assets/background-check.png",
+              "shot 2.png": "{{checks}}/assets/background-check.png",
+              "shot 10.png": "{{checks}}/assets/background-check.png",
+              ".hidden.png": "{{checks}}/assets/background-check.png"
+            },
+            "write": {
+              "page 1.html": "<!doctype html><title>page 1</title><body style=\"margin:0;background:#203040\"></body>",
+              "Page 2.htm": "<!doctype html><title>Page 2</title><body style=\"margin:0;background:#302040\"></body>",
+              "page 10.html": "<!doctype html><title>page 10</title><body style=\"margin:0;background:#204030\"></body>",
+              "notes.txt": "not a background"
+            }
+          },
+          "expect": "\"files\":\\[[^\\]]*\"shot 10\\.png\""
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImageOpacity",
+            "value": 100
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        }
+      ],
+      "verify": "A prompt."
+    },
+    {
+      "id": "settings-image",
+      "title": "Settings' image: next and previous walk the folder's images in order, and loop",
+      "text": "Background type Image, shot 2.png. Over the image's file, Next file gives shot 10.png, then past the last Shot 1.png (the first: case-insensitive, 2 before 10; the hidden image, the note and the pages passed over); Previous file goes back past the first to shot 10.png, then to shot 2.png. Each shows as the file's name and is the setting's path.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImagePath",
+            "value": "{{profile}}/bg-arrows/shot 2.png"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "shot 2.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"backgroundImagePath\":\"[^\"]*bg-arrows[^\"]*shot 2\\.png\""
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"image\"] button"
+          },
+          "expect": "^\\[\\{[^{}]*\"disabled\":false[^{}]*\"title\":\"Previous file\"\\},\\{[^{}]*\"disabled\":false[^{}]*\"title\":\"Next file\"\\}\\]$"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"image\"] .file-arrow-next"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "shot 10.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"backgroundImagePath\":\"[^\"]*bg-arrows[^\"]*shot 10\\.png\""
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"image\"] .file-arrow-next"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "Shot 1.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"backgroundImagePath\":\"[^\"]*bg-arrows[^\"]*Shot 1\\.png\""
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"image\"] .file-arrow-previous"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "shot 10.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"backgroundImagePath\":\"[^\"]*bg-arrows[^\"]*shot 10\\.png\""
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"image\"] .file-arrow-previous"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "shot 2.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"backgroundImagePath\":\"[^\"]*bg-arrows[^\"]*shot 2\\.png\""
+        }
+      ],
+      "verify": "The check's picture behind the pane.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "settings-page",
+      "title": "Settings' webpage: next and previous walk the folder's pages, as file:// addresses without the old query",
+      "text": "Background type Webpage, Page 2.htm with a query (?seed=5). Next file gives page 10.html's file:// address, with no query, then past the last page 1.html; Previous file goes back past the first to page 10.html, then to Page 2.htm. Each is the setting and the field's address, and shows.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{profile}}/bg-arrows/Page%202.htm?seed=5"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{profile}}/bg-arrows/Page%202.htm?seed=5"
+          },
+          "platforms": [
+            "linux",
+            "macos"
+          ]
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"webpage\"] .file-arrow-next"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"backgroundPageUrl\":\"file:///[^\"]*/bg-arrows/page%2010\\.html\""
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel input[data-setting=\"backgroundPageUrl\"]"
+          },
+          "expect": "\"value\":\"file:///[^\"]*/bg-arrows/page%2010\\.html\""
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"webpage\"] .file-arrow-next"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"backgroundPageUrl\":\"file:///[^\"]*/bg-arrows/page%201\\.html\""
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel input[data-setting=\"backgroundPageUrl\"]"
+          },
+          "expect": "\"value\":\"file:///[^\"]*/bg-arrows/page%201\\.html\""
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"webpage\"] .file-arrow-previous"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"backgroundPageUrl\":\"file:///[^\"]*/bg-arrows/page%2010\\.html\""
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel input[data-setting=\"backgroundPageUrl\"]"
+          },
+          "expect": "\"value\":\"file:///[^\"]*/bg-arrows/page%2010\\.html\""
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"webpage\"] .file-arrow-previous"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"backgroundPageUrl\":\"file:///[^\"]*/bg-arrows/Page%202\\.htm\""
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel input[data-setting=\"backgroundPageUrl\"]"
+          },
+          "expect": "\"value\":\"file:///[^\"]*/bg-arrows/Page%202\\.htm\""
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "visible": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "Page 2's colour behind the pane.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "settings-off",
+      "title": "Settings' arrows are off, saying why, for an http(s) address and for no file",
+      "text": "With Background type Image (so nothing is loaded), the webpage's address an https one: its arrows are off, their tooltip says an http(s) address has no folder. No image: the image's arrows are off, saying no file is chosen.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "https://example.invalid/page.html"
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"webpage\"] button"
+          },
+          "expect": "^\\[(\\{[^{}]*\"disabled\":true[^{}]*\"title\":\"An http\\(s\\) address has no folder[^{}]*\\},?){2}\\]$"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImagePath",
+            "value": ""
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"image\"] button"
+          },
+          "expect": "^\\[(\\{[^{}]*\"disabled\":true[^{}]*\"title\":\"No file chosen[^{}]*\\},?){2}\\]$"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImagePath",
+            "value": "{{profile}}/bg-arrows/shot 2.png"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "{{profile}}/bg-arrows/Page 2.htm"
+          }
+        }
+      ],
+      "verify": "Nothing changes on the screen."
+    },
+    {
+      "id": "pane-image",
+      "title": "Pane Settings' image: from the window's image, the folder's next and previous become the pane's own",
+      "text": "A pane's gear, its Background type Image: the pane has no image of its own, so the arrows go from the window's (shot 2.png). Next file makes shot 10.png the pane's own, then Shot 1.png past the last; Previous file goes back past the first to shot 10.png.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.gear",
+          "params": {
+            "pane": 0
+          },
+          "expect": "\"slidIn\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": ".pane-config [data-background=\"type\"] select",
+            "value": "image"
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".pane-config [data-background=\"image\"] .file-arrows button"
+          },
+          "expect": "^\\[\\{[^{}]*\"disabled\":false[^{}]*\"title\":\"Previous file\"\\},\\{[^{}]*\"disabled\":false[^{}]*\"title\":\"Next file\"\\}\\]$"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".pane-config .file-arrows[data-arrows=\"image\"] .file-arrow-next"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config [data-background=\"image\"] .pane-config-own",
+            "text": "shot 10.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".pane-config .file-arrows[data-arrows=\"image\"] .file-arrow-next"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config [data-background=\"image\"] .pane-config-own",
+            "text": "Shot 1.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".pane-config .file-arrows[data-arrows=\"image\"] .file-arrow-previous"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config [data-background=\"image\"] .pane-config-own",
+            "text": "shot 10.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-view-leaf.tp-pane-image",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "harness.shot",
+          "params": {}
+        }
+      ],
+      "verify": "Pane Settings open, the image's arrows at its label's right."
+    },
+    {
+      "id": "pane-page",
+      "title": "Pane Settings' webpage: the folder's pages, the pane's own; off for an http(s) address",
+      "text": "The pane's Background type Webpage: the arrows go from the window's page (Page 2.htm). Next file makes page 10.html the pane's own, then page 1.html past the last; Previous file goes back to page 10.html. An https address as the pane's (its type Image again, so nothing loads): the arrows are off, saying why. Then the pane is given back the window's background.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": ".pane-config [data-background=\"type\"] select",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".pane-config .file-arrows[data-arrows=\"webpage\"] .file-arrow-next"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".pane-config [data-background=\"page\"] input"
+          },
+          "expect": "\"value\":\"file:///[^\"]*/bg-arrows/page%2010\\.html\""
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".pane-config .file-arrows[data-arrows=\"webpage\"] .file-arrow-next"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".pane-config [data-background=\"page\"] input"
+          },
+          "expect": "\"value\":\"file:///[^\"]*/bg-arrows/page%201\\.html\""
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".pane-config .file-arrows[data-arrows=\"webpage\"] .file-arrow-previous"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".pane-config [data-background=\"page\"] input"
+          },
+          "expect": "\"value\":\"file:///[^\"]*/bg-arrows/page%2010\\.html\""
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".tp-pane-background-page",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": ".pane-config [data-background=\"type\"] select",
+            "value": "image"
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": ".pane-config [data-background=\"page\"] input",
+            "value": "https://example.invalid/page.html"
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".pane-config .file-arrows[data-arrows=\"webpage\"] button"
+          },
+          "expect": "^\\[(\\{[^{}]*\"disabled\":true[^{}]*\"title\":\"An http\\(s\\) address has no folder[^{}]*\\},?){2}\\]$"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": ".pane-config [data-background=\"type\"] select",
+            "value": ""
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": ".pane-config [data-background=\"page\"] input",
+            "value": ""
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".pane-config [data-background=\"image\"] .pane-config-clear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".pane-config-close"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-view-leaf[data-own-background]",
+            "gone": true,
+            "timeoutMs": 5000
+          }
+        }
+      ],
+      "verify": "The pane back to the window's background."
+    },
+    {
+      "id": "the-look",
+      "title": "The arrows look like Termpaper and work from the keyboard",
+      "text": "Open Settings (the gear), Background type Image, then Webpage; and a pane's gear, its Background. At the right of the label over the image's file and over the webpage's address: two small arrows, < and >, in Termpaper's own buttons (as Browse... and x are), lit on hover, dim while off. Rest the mouse on each: Previous file, Next file. Tab to them and press Enter or Space: each moves to the folder's previous or next file.",
+      "kind": "manual",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "Looks right and works from the keyboard",
+          "Something is off (say what in the note)"
+        ]
+      }
+    },
+    {
+      "id": "real-folder",
+      "title": "A real folder, by hand",
+      "text": "In Settings, Background type Image, pick a picture with ... from a folder of your own pictures. Press Next file and Previous file through the folder: each picture in the order your file manager sorts by name (2 before 10), none hidden, back to the first after the last. Add a picture to the folder: the next press finds it. Then Background type Webpage, an address of a page in a folder with other .html pages (Browse... gives the installed ones): Next file loads the next page.",
+      "kind": "manual",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "Works as said",
+          "Something is off (say what in the note)"
+        ]
+      }
+    }
+  ]
+}

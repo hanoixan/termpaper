@@ -129,11 +129,11 @@ describe('the dev harness bridge', () => {
   it('tells what the page shows, and clicks the element named', async () => {
     const { tabs, out } = fixture();
     const root = document.createElement('div');
-    root.innerHTML = '<div class="dialog"><button class="b">New  Window</button><button class="b">Restore</button></div>';
+    root.innerHTML = '<div class="dialog"><button class="b" title="A new window">New  Window</button><button class="b">Restore</button></div>';
     const clicked: string[] = [];
     root.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => clicked.push(b.textContent ?? '')));
     expect(await answer(tabs, 'main', 'ui.query', { selector: '.b' }, out, root)).toEqual([
-      { tag: 'button', id: undefined, className: 'b', text: 'New Window', shown: false, disabled: false },
+      { tag: 'button', id: undefined, className: 'b', text: 'New Window', shown: false, disabled: false, title: 'A new window' },
       { tag: 'button', id: undefined, className: 'b', text: 'Restore', shown: false, disabled: false },
     ]);
     expect(await answer(tabs, 'main', 'ui.click', { selector: '.b', text: 'Restore' }, out, root)).toEqual({ clicked: 'Restore' });

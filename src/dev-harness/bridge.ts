@@ -186,6 +186,8 @@ function query(root: ParentNode, selector: string, rects = false) {
     disabled: 'disabled' in e ? !!(e as HTMLButtonElement).disabled : undefined,
     checked: e instanceof HTMLInputElement && (e.type === 'checkbox' || e.type === 'radio') ? e.checked : undefined,
     value: e instanceof HTMLInputElement || e instanceof HTMLSelectElement ? e.value : undefined,
+    // Its tooltip, where it has one (an arrow off says why).
+    title: e.title || undefined,
   }));
 }
 

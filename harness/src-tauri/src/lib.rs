@@ -381,6 +381,11 @@ impl Session {
                 ("os", self.platform.os.clone()),
                 // What an agent's shell added that Termpaper starts without (agent_env.rs), comma-separated.
                 ("agentVariables", self.launch.remove_env.join(",")),
+                // Termpaper's profile (harness.files makes its folders there).
+                (
+                    "profile",
+                    self.launch.profile.to_string_lossy().into_owned(),
+                ),
                 // The check list's folder (its files beside it: harness/checks/assets/).
                 (
                     "checks",

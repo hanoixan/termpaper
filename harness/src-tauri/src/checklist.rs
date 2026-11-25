@@ -106,9 +106,9 @@ pub const TERMPAPER_METHODS: [&str; 92] = [
 ];
 
 /// The harness's own: restart Termpaper (its profile kept), remember the windows' places and find them
-/// there again, wait, wait for a window's page, capture now, and set, read or restore the system clipboard as
-/// a program apart from Termpaper (clipboard.rs).
-pub const HARNESS_METHODS: [&str; 10] = [
+/// there again, wait, wait for a window's page, capture now, set, read or restore the system clipboard as
+/// a program apart from Termpaper (clipboard.rs), and make a folder of files in Termpaper's profile.
+pub const HARNESS_METHODS: [&str; 11] = [
     "harness.restart",
     "harness.rememberWindows",
     "harness.windowsAsRemembered",
@@ -119,6 +119,7 @@ pub const HARNESS_METHODS: [&str; 10] = [
     "harness.clipboardGet",
     "harness.clipboardRestore",
     "harness.systemClipboard",
+    "harness.files",
 ];
 
 /// The platforms a step may be kept to: an OS, or WSL (Linux under WSLg). "-wsl" in a list keeps it off WSL
