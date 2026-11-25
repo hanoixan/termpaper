@@ -4,11 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fractal forest</title>
-<meta name="description" content="A slow flight over fractally branched trees on a fractal terrain in the late afternoon, with a flock of birds wheeling over the canopy. Parameters: speed (metres a second), fps, scale.">
+<meta name="description" content="A slow flight over rolling hills of branching fractal trees, on a great loop worked out from the time, with the trees grown from the seed. A low onset in the sound startles birds up from a tree, to settle again within seconds, onsets rock the canopy, and kept-up loudness brings the season's leaves, petals or snow falling. Settings: speed, tree density, season, bird count, terrain roughness, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#c9b79a}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
-[{"id": "speed", "label": "Speed (metres a second)", "type": "range", "min": 0, "max": 60, "step": 1, "default": 5}]
+[
+{"id": "speed", "label": "Speed (metres a second)", "type": "range", "min": 0, "max": 60, "step": 1, "live": true, "default": 5},
+{"id": "trees", "label": "Tree density", "type": "range", "min": 0.1, "max": 1, "step": 0.05, "live": true, "default": 0.8},
+{"id": "season", "label": "Season", "type": "choice", "options": [{"value": "spring", "label": "Spring"}, {"value": "summer", "label": "Summer"}, {"value": "autumn", "label": "Autumn"}, {"value": "winter", "label": "Winter"}], "default": "summer", "live": true},
+{"id": "birds", "label": "Birds", "type": "range", "min": 0, "max": 384, "step": 8, "live": true, "default": 160},
+{"id": "rough", "label": "Terrain roughness", "type": "range", "min": 0, "max": 3, "step": 0.1, "live": true, "default": 1},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
 </script>
 </head>
 <body>
@@ -18,10 +25,14 @@
 // rate and a capped number of pixels (scaled up to the window), paused while hidden, and a still
 // picture where WebGL2 is missing or lost.
 //
-// The rule for a page: its frame is a pure function of (seed, time, settings, quality, size), with sound
-// only an additive, momentary modifier on top. No state carried from one frame to the next, no
-// Math.random, no counting frames: time is `now()` (the exact local clock, or the `t` the page was given),
-// randomness is `rand(seed, ...keys)`, and the same inputs draw the same picture in every window. ----
+// The rule for a page: its frame is a pure function of (seed, exact local time, settings, quality, size,
+// and the sound's events). No state carried from one frame to the next, no Math.random, no counting
+// frames, no time summed frame by frame, no seeding from the clock: time is `now()` (the exact local
+// clock, or the `t` the page was given), randomness is `rand(seed, ...keys)`, and the same inputs draw the
+// same picture in every window. The one memory is the record of the sound heard in the last 10 s, from
+// which the events and gates are derived, never simulation state. Raw loudness only opens slow gates;
+// events come from a band group's rise against the others; each event's effect is a fixed envelope that
+// ends within 10 s. Shaders are given time as phases (`loop`, `phase`), never as a large number. ----
 const Kit = (() => {
   'use strict';
   const query = new URLSearchParams(location.search);
@@ -46,6 +57,17 @@ const Kit = (() => {
     const own = declared.find((d) => d && d.id === name);
     return own && own.default !== undefined ? own.default : fallback;
   };
+  /** Switch `name`: on for true, 1, 'true' or 'on'. */
+  const flag = (name, fallback = false) => {
+    const v = param(name, fallback);
+    return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
+  };
+  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const colour = (name, fallback = '#ffffff') => {
+    const v = String(param(name, fallback));
+    const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  };
   /** Whether setting `name` is given (saved, or in the query), not left to the page. */
   const has = (name) => (given && given.values && given.values[name] !== undefined) || query.has(name);
   /** Setting `name` as a number within lo..hi, or `fallback` when it is not given. */
@@ -69,43 +91,9 @@ const Kit = (() => {
     : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
   const html = document.documentElement;
   /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
-  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, seed: 0, pixels: null, budget: 0, withinBudget: true };
+  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, seed: 0, pixels: null, budget: 0, withinBudget: true, events: { low: 0, mid: 0, high: 0 }, gates: {}, probe: null };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
-
-  // Sound: Termpaper's spectrum (32 bands and a level, 0 to 1) while it gives one, else the page's own.
-  const BANDS = 32;
-  const sound = { bands: new Float32Array(BANDS), level: 0, live: false };
-  const heard = new Float32Array(BANDS);
-  let heardLevel = 0;
-  let heardAt = -1e9;
-  const listen = () => {
-    state.sound = 'self';
-    const s = window.termpaperSound;
-    if (!s || typeof s.listen !== 'function') return;
-    s.listen((f) => {
-      for (let i = 0; i < BANDS; i++) heard[i] = f.bands[i] || 0;
-      heardLevel = f.level || 0;
-      heardAt = performance.now();
-    });
-  };
-  const hear = (t) => {
-    sound.live = performance.now() - heardAt < 750;
-    state.sound = sound.live ? 'live' : 'self';
-    if (sound.live) {
-      sound.bands.set(heard);
-      sound.level = heardLevel;
-      return;
-    }
-    // By itself: a slow beat in the low bands, and a drift through the rest.
-    const beat = Math.pow(1 - ((t * 0.9) % 1), 3);
-    for (let i = 0; i < BANDS; i++) {
-      const x = i / BANDS;
-      const drift = 0.5 + 0.5 * Math.sin(t * (0.31 + x * 0.7) + i * 1.7) * Math.sin(t * 0.13 + i * 0.5);
-      sound.bands[i] = Math.max(0, Math.min(1, (0.45 - 0.25 * x) * drift + (x < 0.2 ? beat * (0.6 - x * 2) : 0)));
-    }
-    sound.level = 0.25 + 0.2 * beat + 0.1 * Math.sin(t * 0.21);
-  };
 
   /**
    * A number 0..1 from a seed and any keys (numbers or text), the same for the same ones each time: the
@@ -125,7 +113,10 @@ const Kit = (() => {
     return ((h ^ (h >>> 14)) >>> 0) / 4294967296;
   };
 
-  /** A seeded stream of numbers 0..1, each call the next: state carried, so outside the rule (older pages). */
+  /**
+   * A seeded sequence of numbers 0..1, each call the next: for a computation run from a fixed start each
+   * time (a game round's plan, from the seed and the round), never carried from frame to frame.
+   */
   const stream = (seed) => {
     let a = seed >>> 0;
     return () => {
@@ -136,6 +127,190 @@ const Kit = (() => {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   };
+
+  // ---- Sound, by the rules: a band group counts only against the mean of the others, an onset is a
+  // sudden rise of that balance, raw loudness only opens slow gates, and every effect of an event is a
+  // fixed envelope from its onset time, its group, its strength and the seed, over at most 10 s.
+  //
+  // The one memory a page keeps is the record of what it heard: the frames of the last 10 s (from
+  // Termpaper, stamped with when they were heard, the same for every window). The events and the gates
+  // are pure functions of that record and the time, so every window hearing the same sound finds the same
+  // onsets, give or take a frame. ----
+  const BANDS = 32;
+  const GROUPS = ['low', 'mid', 'high'];
+  /** The bands of each group: under 150 Hz, to 1.5 kHz, above. */
+  const RANGES = [[0, 8], [8, 20], [20, 32]];
+  const RECORD_MS = 10500;
+  const LIFE_MS = 10000;
+  /** An onset: the balance up by RISE over its lowest of the last LOOKBACK ms, the group itself up by RAW. */
+  const ONSET = { rise: 0.12, raw: 0.06, floor: 0.1, lookback: 300, refractory: 160 };
+  const record = [];
+  let recordVersion = 0;
+  const groupsOf = (bands) => RANGES.map(([a, b]) => {
+    let s = 0;
+    for (let i = a; i < b; i++) s += bands[i] || 0;
+    return s / (b - a);
+  });
+  const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
+  /** Local milliseconds of a UTC time, as now() counts. */
+  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
+  const keep = (frame) => {
+    const at = localOf(frame.at || Date.now());
+    if (record.length && at <= record[record.length - 1].at) return;
+    const bands = Float32Array.from(frame.bands || []);
+    record.push({ at, bands, g: groupsOf(bands), level: frame.level || 0 });
+    while (record.length && record[0].at < at - RECORD_MS) record.shift();
+    recordVersion++;
+  };
+  /**
+   * The onsets in `frames` (sorted by time): for each group, the first frame of a run in which its balance
+   * rose sharply over its lowest of the lookback, the group itself rose too, and it is not faint. A frame
+   * without a full lookback before it in the record is not judged (a window that joins late agrees from
+   * then on).
+   */
+  const detect = (frames) => {
+    const found = [];
+    const start = frames.length ? frames[0].at : 0;
+    const hit = frames.map(() => [false, false, false]);
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (f.at - ONSET.lookback < start) continue;
+      const bal = balanceOf(f.g);
+      for (let x = 0; x < 3; x++) {
+        let lowBal = Infinity, lowRaw = Infinity;
+        for (let j = i - 1; j >= 0 && frames[j].at >= f.at - ONSET.lookback; j--) {
+          lowBal = Math.min(lowBal, balanceOf(frames[j].g)[x]);
+          lowRaw = Math.min(lowRaw, frames[j].g[x]);
+        }
+        if (lowBal === Infinity) continue;
+        const rise = bal[x] - lowBal;
+        hit[i][x] = rise > ONSET.rise && f.g[x] - lowRaw > ONSET.raw && f.g[x] > ONSET.floor;
+        if (!hit[i][x]) continue;
+        let first = true;
+        for (let j = i - 1; j >= 0 && frames[j].at > f.at - ONSET.refractory; j--) if (hit[j][x]) first = false;
+        if (first) {
+          found.push({
+            t: f.at, group: GROUPS[x], strength: Math.min(1, 0.3 + 0.7 * (rise - ONSET.rise) / 0.3),
+            pan: Math.max(-1, Math.min(1, bal[2] - bal[0])),
+          });
+        }
+      }
+    }
+    return found;
+  };
+  let detected = { version: -1, events: [] };
+  /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
+  const forcedEvents = (() => {
+    const text = query.get('events');
+    if (text === null) return null;
+    return text.split(',').filter(Boolean).map((e) => {
+      const [group, ago, strength, pan] = e.split(':');
+      return { group, ago: parseFloat(ago) || 0, strength: parseFloat(strength ?? '1'), pan: parseFloat(pan ?? '0') || 0 };
+    }).filter((e) => GROUPS.includes(e.group));
+  })();
+  const forcedGates = (() => {
+    const text = query.get('gates');
+    if (text === null) return null;
+    return Object.fromEntries(text.split(',').filter(Boolean).map((g) => {
+      const [name, v] = g.split(':');
+      return [name, Math.max(0, Math.min(1, parseFloat(v ?? '1')))];
+    }));
+  })();
+  /** The harness's probe: what a frame is drawn with in place of sound, while it measures the page. */
+  let probe = null;
+  /** Sound strength: the page's setting `sound`, 0 to 1 (0, no sound for this page). */
+  const strength = () => num('sound', 1, 0, 1);
+  /** The events of the last 10 s at `at` (local ms), oldest first, their strength by the page's. */
+  const eventsAt = (at) => {
+    const s = strength();
+    if (s <= 0) return [];
+    let list;
+    if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else if (forcedEvents) list = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else {
+      if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+      list = detected.events;
+    }
+    return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+  };
+  /**
+   * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
+   * over a second, at any time in the last two (so it holds about 2 s), against `over`.
+   */
+  const gateAt = (at, name, over = 0.4) => {
+    if (strength() <= 0) return 0;
+    if (probe) return probe.gates[name] ?? 0;
+    if (forcedGates) return forcedGates[name] ?? 0;
+    const x = GROUPS.indexOf(name);
+    let most = 0;
+    for (let end = at; end >= at - 2000; end -= 250) {
+      let sum = 0, n = 0;
+      for (let i = record.length - 1; i >= 0 && record[i].at > end - 1000; i--) {
+        if (record[i].at > end) continue;
+        sum += x < 0 ? record[i].level : record[i].g[x];
+        n++;
+      }
+      // A second needs most of its frames heard to count.
+      if (n >= 20) most = Math.max(most, sum / n);
+    }
+    const v = Math.max(0, Math.min(1, (most - over + 0.05) / 0.1));
+    return v * v * (3 - 2 * v);
+  };
+  /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
+  const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
+  let unlisten = null;
+  const followListening = () => {
+    const want = strength() > 0;
+    const s = window.termpaperSound;
+    if (want && !unlisten && s && typeof s.listen === 'function') unlisten = s.listen(keep);
+    else if (!want && unlisten) {
+      unlisten();
+      unlisten = null;
+      record.length = 0;
+      recordVersion++;
+    }
+    state.sound = want ? (unlisten ? 'listening' : 'none') : 'off';
+  };
+
+  /** The envelopes an event's effect follows, from its age in seconds; each is 0 from its life on (at most 10 s). */
+  const env = {
+    /**
+     * A push: up quickly (over about `rise` s), then back to 0 by `life`: smoothly, never faster than it
+     * came, or with `rock`, swinging back past 0 that many times as it settles (a sway).
+     */
+    push(age, { rise = 0.12, life = 8, rock = 0 } = {}) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const up = 1 - Math.exp(-age / rise);
+      const x = age / end;
+      const down = rock ? Math.cos(Math.PI * 2 * rock * x) * (1 - x) * (1 - x) : 1 - x * x * (3 - 2 * x);
+      return up * down;
+    },
+    /** A flash: at once, then fading (by half every `half` s), to 0 by `life`. */
+    flash(age, half = 0.3, life = 3) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const x = age / end;
+      return Math.pow(0.5, age / half) * (1 - x * x);
+    },
+    /** A ripple: the radius it has reached at `speed` a second, and how strong it still is (a flash). */
+    ripple(age, speed = 1, half = 0.6, life = 4) {
+      return { radius: Math.max(0, age) * speed, strength: env.flash(age, half, life) };
+    },
+  };
+
+  /**
+   * A deterministic path: a point at path time `s` for the seed and a key, a sum of slow sines (`size` each
+   * way, `period` the slowest's in seconds). Add pushes to `s` to move a thing along it.
+   */
+  const path = (seed, key, s, { size = [1, 1, 1], period = 60, parts = 3 } = {}) => size.map((amp, axis) => {
+    let v = 0;
+    for (let i = 0; i < parts; i++) {
+      const f = (1 + i + rand(seed, key, axis, i, 'f')) / period;
+      v += amp * Math.sin(2 * Math.PI * (f * s + rand(seed, key, axis, i, 'p'))) / (1 + i);
+    }
+    return v / 1.6;
+  });
 
   // Column-major 4x4 matrices.
   const m4 = {
@@ -225,12 +400,13 @@ vec3 curl(vec3 p) {
     const budget = () => (o.pixels || 640 * 360) * scale * sides() * sides();
     let gl = null;
     let app = null;
+    /** The time of the frame being drawn (local ms). */
+    let frameAt = now();
     let running = false;
     let told = false;
     let timer = 0;
     let raf = 0;
     let due = 0;
-    let last = 0;
     const stop = () => {
       running = false;
       clearTimeout(timer);
@@ -251,7 +427,7 @@ vec3 curl(vec3 p) {
       html.dataset.background = kind;
       if (why) html.dataset.error = why;
     };
-    if (o.sound) listen();
+    followListening();
     try {
       gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
     } catch (e) { gl = null; }
@@ -374,7 +550,27 @@ vec3 curl(vec3 p) {
       };
     };
     const api = {
-      gl, canvas, sound, num, param, has, query, rand, stream, now, m4, glsl, program, buffer, mesh, particles,
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, particles, env, path,
+      /** The time of the frame being drawn (local ms). */
+      now: () => frameAt,
+      /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
+      loop: (period) => (((frameAt % (period * 1000)) + period * 1000) % (period * 1000)) / (period * 1000),
+      /** The same as an angle, 0 to 2 pi. */
+      phase: (period) => 2 * Math.PI * ((((frameAt % (period * 1000)) + period * 1000) % (period * 1000)) / (period * 1000)),
+      /** The sound's events of the last 10 s at the frame's time, each { t, group, strength, pan }, with its `age` in s. */
+      events: () => eventsAt(frameAt).map((e) => ({ ...e, age: (frameAt - e.t) / 1000 })),
+      /** A slow gate (see gateAt), 0 to 1, for the frame's time. */
+      gate: (name, over) => gateAt(frameAt, name, over),
+      /** The sum of pushes (env.push with `shape`) of the events `pick` keeps, each by its strength. */
+      pushes(shape, pick = () => true) {
+        let sum = 0;
+        for (const e of eventsAt(frameAt)) if (pick(e)) sum += e.strength * env.push((frameAt - e.t) / 1000, shape);
+        return sum;
+      },
+      /** The frames heard in the last `ms` (the live trace's). */
+      frames: (ms) => framesAt(frameAt, ms),
+      /** Sound strength, 0 to 1. */
+      get strength() { return strength(); },
       get seed() { return seed(); },
       get quality() { return quality(); },
       get width() { return canvas.width; },
@@ -421,23 +617,52 @@ vec3 curl(vec3 p) {
 
     // With the pixelhash parameter, a hash of what each frame drew (the harness compares windows' with it).
     const hashing = num('pixelhash', 0) > 0;
+    let readBack = new Uint8Array(0);
     const pixelHash = () => {
+      // Every pixel: a change of a point or a line a pixel wide shows in it.
       const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
       let hash = 0x811c9dc5;
-      // A 64 x 64 grid of samples over the picture, read a row at a time.
-      for (let y = 0; y < 64; y++) {
-        const row = Math.floor((y + 0.5) * h / 64);
-        const one = new Uint8Array(4 * w);
-        gl.readPixels(0, row, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
-        for (let x = 0; x < 64; x++) {
-          const at = 4 * Math.floor((x + 0.5) * w / 64);
-          for (let c = 0; c < 3; c++) hash = Math.imul(hash ^ one[at + c], 0x01000193);
-        }
+      for (let i = 0; i < readBack.length; i += 4) {
+        hash = Math.imul(hash ^ (readBack[i] | (readBack[i + 1] << 8) | (readBack[i + 2] << 16)), 0x01000193);
       }
       return (hash >>> 0).toString(16);
     };
-    // A change of quality or settings: the size follows; the page hears it (`onParams`).
+    /** A frame drawn for local time `at` (ms): the page's draw, with the time and sound of that moment. */
+    const drawAt = (at) => {
+      frameAt = at;
+      const events = eventsAt(at);
+      const counts = { low: 0, mid: 0, high: 0 };
+      for (const e of events) counts[e.group]++;
+      state.events = counts;
+      app.draw(at / 1000);
+    };
+    // With the probe parameter (the harness's), the page measured once: its picture with no sound, with an
+    // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
+    const probing = num('probe', 0) > 0;
+    const measure = () => {
+      const at = Kit.now();
+      const one = (events) => {
+        probe = { events, gates: {} };
+        drawAt(at);
+        return pixelHash();
+      };
+      const result = {};
+      try {
+        result.none = one([]);
+        for (const g of GROUPS) result[g] = one([{ group: g, ago: 0.05, strength: 1, pan: 0 }]);
+        result.old = one(GROUPS.map((g) => ({ group: g, ago: 10.5, strength: 1, pan: 0 })));
+      } finally {
+        probe = null;
+      }
+      drawAt(at);
+      state.probe = result;
+    };
+    // A change of quality or settings: the size follows, listening follows Sound strength; the page hears
+    // it (`onParams`).
     changed.add(() => {
+      followListening();
       state.quality = quality();
       state.seed = seed();
       if (state.gl === 'webgl2') size();
@@ -454,19 +679,14 @@ vec3 curl(vec3 p) {
     const frame = (now) => {
       raf = 0;
       if (!running) return;
-      // The time: the local clock's seconds into the hour, small enough for a shader's float to keep its
-      // steps (a page that needs longer cycles reads now()).
-      const t = (((Kit.now() % 3600000) + 3600000) % 3600000) / 1000;
-      const dt = last ? Math.min(0.25, (now - last) / 1000) : 1 / fps;
-      last = now;
-      if (o.sound) hear(t);
       try {
-        timed(() => app.draw(t, dt));
+        timed(() => drawAt(Kit.now()));
+        if (hashing) state.pixels = pixelHash();
+        if (probing && !state.probe) measure();
       } catch (e) {
         return still(String((e && e.message) || e), 'failed');
       }
       state.drawn++;
-      if (hashing) state.pixels = pixelHash();
       due = Math.max(due + interval, now + interval * 0.5);
       plan();
     };
@@ -478,7 +698,6 @@ vec3 curl(vec3 p) {
       } else if (!running && state.gl === 'webgl2') {
         running = true;
         state.paused = false;
-        last = 0;
         due = performance.now();
         plan();
       }
@@ -497,22 +716,28 @@ vec3 curl(vec3 p) {
   /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
   const onParams = (f) => { changed.add(f); return () => changed.delete(f); };
 
-  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, get seed() { return seed(); }, get quality() { return quality(); } };
+  /** The onsets in raw frames ({ at: local ms, bands }), as a page finds them in its record. */
+  const onsets = (frames) => detect(frames.map((f) => ({ at: f.at, g: groupsOf(f.bands) })));
+
+  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, get seed() { return seed(); }, get quality() { return quality(); } };
 })();
 // ---- end of the kit ----
 
-const SPEED = Kit.num('speed', 5, 0, 60);
 const GRID = 150;
 const STEP = 1.6;
 const TREE_CELL = 5.5;
-const TREES_X = 44, TREES_Z = 40;
+const TREES_X = 44, TREES_Z = 44;
 const TEMPLATES = 4;
 const SEGS = 40;
-const BIRDS = 384;
+/** The flight: round a circle this many metres across, so the place is exact from the clock alone. */
+const LOOP_RADIUS = 800;
+/** The birds a low onset startles from a tree, and how long they are up. */
+const STARTLED = 24, UP = 8;
 
 const COMMON = `
 ${Kit.glsl.noise}
-float terrain(vec2 p) { return 22.0 * fbm2(p * 0.009) + 5.0 * fbm2(p * 0.045 + 7.0) - 14.0; }
+uniform float uRough;
+float terrain(vec2 p) { return 22.0 * fbm2(p * 0.009) + 5.0 * uRough * fbm2(p * 0.045 + 7.0) - 14.0; }
 const vec3 SUN = normalize(vec3(-0.55, 0.42, -0.72));
 vec3 hazed(vec3 col, float dist, float y) {
   vec3 sky = mix(vec3(0.85, 0.72, 0.55), vec3(0.55, 0.65, 0.8), clamp(y, 0.0, 1.0));
@@ -534,28 +759,45 @@ void main() {
   o = vec4(col, 1.0);
 }`;
 
+// The ground's grid, laid out ahead of the camera along its heading.
 const GROUND_VS = `
 in vec2 aGrid;
 uniform mat4 uView, uProj;
 uniform vec2 uOrigin;
+uniform vec4 uAxes;
 out vec3 vW;
 ${COMMON}
 void main() {
-  vec2 xz = uOrigin + aGrid;
+  vec2 xz = uOrigin + aGrid.x * uAxes.xy - aGrid.y * uAxes.zw;
   vW = vec3(xz.x, terrain(xz), xz.y);
   gl_Position = uProj * uView * vec4(vW, 1.0);
 }`;
 const GROUND_FS = `
 in vec3 vW;
 out vec4 o;
-uniform vec3 uEye;
+uniform vec3 uEye, uGround;
 ${COMMON}
 void main() {
   vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
   if (n.y < 0.0) n = -n;
   float lit = max(dot(n, SUN), 0.0);
-  vec3 col = mix(vec3(0.16, 0.2, 0.08), vec3(0.32, 0.28, 0.16), noise2(vW.xz * 0.2)) * (0.35 + 0.8 * lit);
+  vec3 col = mix(uGround, vec3(0.32, 0.28, 0.16), noise2(vW.xz * 0.2)) * (0.35 + 0.8 * lit);
   o = vec4(hazed(col, length(vW - uEye), 0.1), 1.0);
+}`;
+
+const TREE = `
+uniform vec2 uCell0;
+uniform float uDensity;
+uniform sampler2D uTrees;
+bool tree(int i, out vec2 xz, out vec3 h, out float kind, out float size, out mat2 r) {
+  vec2 cell = uCell0 + vec2(float(i % ${TREES_X}), float(i / ${TREES_X}));
+  h = hash33(vec3(cell * 1.37, 4.0));
+  kind = floor(h.z * ${TEMPLATES.toFixed(1)});
+  xz = (cell + 0.2 + 0.6 * h.xy) * ${TREE_CELL.toFixed(1)};
+  size = 0.9 + 0.7 * fract(h.x * 13.0);
+  float turn = h.y * 6.2831;
+  r = mat2(cos(turn), -sin(turn), sin(turn), cos(turn));
+  return fract(h.y * 31.7) < uDensity;
 }`;
 
 // A branch: one of a tree's segments (from its template's row of the data texture), drawn as a
@@ -563,42 +805,29 @@ void main() {
 const BRANCH_VS = `
 uniform mat4 uView, uProj;
 uniform vec3 uEye;
-uniform vec2 uCell0;
-uniform sampler2D uTrees;
 out vec3 vCol;
 out float vDist;
-flat out float vLeaf;
 ${COMMON}
+${TREE}
 void main() {
-  int tree = gl_InstanceID / ${SEGS};
-  int seg = gl_InstanceID - tree * ${SEGS};
-  vec2 cell = uCell0 + vec2(float(tree % ${TREES_X}), float(tree / ${TREES_X}));
-  vec3 h = hash33(vec3(cell * 1.37, 4.0));
-  float kind = floor(h.z * ${TEMPLATES.toFixed(1)});
+  int i = gl_InstanceID / ${SEGS};
+  int seg = gl_InstanceID - i * ${SEGS};
+  vec2 xz; vec3 h; float kind, size; mat2 r;
+  bool here = tree(i, xz, h, kind, size, r);
   vec4 a = texelFetch(uTrees, ivec2(seg * 2, int(kind)), 0);
   vec4 b = texelFetch(uTrees, ivec2(seg * 2 + 1, int(kind)), 0);
   vDist = 0.0;
-  vLeaf = 0.0;
   vCol = vec3(0.0);
-  if (a.w <= 0.0 && b.w <= 0.0) {
-    // A template with fewer segments: nothing here.
+  if (!here || (a.w <= 0.0 && b.w <= 0.0)) {
     gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
     return;
   }
-  vec2 xz = (cell + 0.2 + 0.6 * h.xy) * ${TREE_CELL.toFixed(1)};
-  float ground = terrain(xz);
-  float size = 0.9 + 0.7 * fract(h.x * 13.0);
-  float turn = h.y * 6.2831;
-  mat2 r = mat2(cos(turn), -sin(turn), sin(turn), cos(turn));
   vec2 ra = r * a.xz, rb = r * b.xz;
-  vec3 pa = vec3(ra.x, a.y, ra.y) * size, pb = vec3(rb.x, b.y, rb.y) * size;
-  vec3 root = vec3(xz.x, ground - 0.3, xz.y);
-  vec3 A = root + pa, B = root + pb;
-  int corner = gl_VertexID;
-  float along = float(corner >> 1);
-  float side = float(corner & 1) * 2.0 - 1.0;
-  vec3 axis = B - A;
-  vec3 across = normalize(cross(axis, uEye - A) + vec3(1e-5));
+  vec3 root = vec3(xz.x, terrain(xz) - 0.3, xz.y);
+  vec3 A = root + vec3(ra.x, a.y, ra.y) * size, B = root + vec3(rb.x, b.y, rb.y) * size;
+  float along = float(gl_VertexID >> 1);
+  float side = float(gl_VertexID & 1) * 2.0 - 1.0;
+  vec3 across = normalize(cross(B - A, uEye - A) + vec3(1e-5));
   float width = mix(a.w, b.w, along) * size;
   vec3 p = mix(A, B, along) + across * side * max(width, 0.0);
   vec4 e = uView * vec4(p, 1.0);
@@ -609,46 +838,43 @@ void main() {
 const BRANCH_FS = `
 in vec3 vCol;
 in float vDist;
-flat in float vLeaf;
 out vec4 o;
 ${COMMON}
 void main() { o = vec4(hazed(vCol, vDist, 0.1), 1.0); }`;
 
-// The leaves: soft clumps at each tree's twig tips.
+// The leaves: soft clumps at each tree's twig tips, in the season's colours, swaying.
 const LEAF_VS = `
 uniform mat4 uView, uProj;
-uniform vec2 uCell0;
-uniform sampler2D uTrees;
-uniform float uPx, uTime;
+uniform float uPx, uSway, uPush;
+uniform vec3 uLeafA, uLeafB;
+uniform vec2 uWind;
 out vec3 vCol;
 out float vDist;
 ${COMMON}
+${TREE}
 void main() {
-  int tree = gl_VertexID / ${SEGS};
-  int seg = gl_VertexID - tree * ${SEGS};
-  vec2 cell = uCell0 + vec2(float(tree % ${TREES_X}), float(tree / ${TREES_X}));
-  vec3 h = hash33(vec3(cell * 1.37, 4.0));
-  vec2 xz = (cell + 0.2 + 0.6 * h.xy) * ${TREE_CELL.toFixed(1)};
-  float kind = floor(h.z * ${TEMPLATES.toFixed(1)});
+  int i = gl_VertexID / ${SEGS};
+  int seg = gl_VertexID - i * ${SEGS};
+  vec2 xz; vec3 h; float kind, size; mat2 r;
+  bool here = tree(i, xz, h, kind, size, r);
   vec4 b = texelFetch(uTrees, ivec2(seg * 2 + 1, int(kind)), 0);
   vDist = 0.0;
   vCol = vec3(0.0);
   gl_PointSize = 1.0;
   // Only at the tips (the thinnest twigs).
-  if (b.w <= 0.0 || b.w >= 0.05) {
+  if (!here || b.w <= 0.0 || b.w >= 0.05) {
     gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
     return;
   }
-  float size = 0.9 + 0.7 * fract(h.x * 13.0);
-  float turn = h.y * 6.2831;
-  vec2 bxz = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * b.xz;
+  vec2 bxz = r * b.xz;
   vec3 p = vec3(xz.x, terrain(xz) - 0.3, xz.y) + vec3(bxz.x, b.y, bxz.y) * size;
-  p.x += sin(uTime * 1.3 + p.z * 0.2) * 0.08;
+  float sway = sin(uSway + p.z * 0.2 + p.x * 0.13) * 0.08 + uPush * 0.35 * (0.6 + 0.4 * sin(p.x * 0.3));
+  p.xz += uWind * sway;
   vec4 e = uView * vec4(p, 1.0);
   gl_Position = uProj * e;
   gl_PointSize = clamp(uPx * 620.0 * size / -e.z, 2.0, 24.0);
   vDist = -e.z;
-  vec3 tint = mix(vec3(0.12, 0.26, 0.08), vec3(0.42, 0.4, 0.12), fract(h.x * 7.0 + float(seg) * 0.13) * (kind == 3.0 ? 1.0 : 0.35));
+  vec3 tint = mix(uLeafA, uLeafB, fract(h.x * 7.0 + float(seg) * 0.13));
   vCol = tint * (0.75 + 0.5 * fract(float(seg) * 0.618));
 }`;
 const LEAF_FS = `
@@ -664,42 +890,42 @@ void main() {
   o = vec4(hazed(vCol * lit, vDist, 0.1), 1.0);
 }`;
 
-const FLOCK_VS = `
-in vec4 aPos;
-in vec4 aVel;
-out vec4 oPos;
-out vec4 oVel;
-uniform float uTime, uDt;
-uniform vec3 uAhead;
-${Kit.glsl.noise}
-void main() {
-  float id = float(gl_VertexID);
-  vec3 c = uAhead + vec3(sin(uTime * 0.11) * 30.0, 16.0 + sin(uTime * 0.17) * 6.0, cos(uTime * 0.09) * 20.0);
-  vec3 home = (hash33(vec3(id * 0.37, id * 0.11, 8.0)) - 0.5) * vec3(26.0, 6.0, 20.0);
-  float a = uTime * 0.3;
-  home.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * home.xz;
-  vec3 p = aPos.xyz, v = aVel.xyz;
-  vec3 acc = (c + home - p) * 0.5 - v * 0.25 + noise3v(p * 0.05 + uTime * 0.2) * 4.0;
-  v += acc * uDt;
-  float s = length(v);
-  if (s > 14.0) v *= 14.0 / s;
-  if (s < 6.0) v *= 6.0 / max(s, 1e-3);
-  p += v * uDt;
-  oPos = vec4(p, aPos.w);
-  oVel = vec4(v, aVel.w);
-}`;
+// A bird: in the flock wheeling ahead (from its id and the time), or one of those a low onset startles
+// from a tree, out and up and back in again within its time up.
 const BIRD_VS = `
 in vec2 aWing;
-in vec4 aPos;
-in vec4 aVel;
 uniform mat4 uView, uProj;
-uniform float uTime;
+uniform float uFlap, uSpin, uFlock;
+uniform vec3 uCentre, uAhead;
+uniform vec4 uStartle[2];
+uniform float uStartleAge[2];
 out float vDist;
+${COMMON}
 void main() {
-  vec3 f = normalize(aVel.xyz + vec3(0.0, 0.0, 1e-4));
+  float id = float(gl_InstanceID);
+  vec3 p, f;
+  if (id < uFlock) {
+    vec3 home = (hash33(vec3(id * 0.37, id * 0.11, 8.0)) - 0.5) * vec3(26.0, 6.0, 20.0);
+    float a = uSpin + home.y * 0.05;
+    mat2 r = mat2(cos(a), -sin(a), sin(a), cos(a));
+    vec2 hz = r * home.xz;
+    p = uCentre + vec3(hz.x, home.y, hz.y);
+    p += 0.6 * vec3(sin(uFlap * 0.05 + id), sin(uFlap * 0.07 + id * 1.3), cos(uFlap * 0.04 + id));
+    f = normalize(vec3(-hz.y, 0.0, hz.x) + uAhead * 4.0);
+  } else {
+    int g = int((id - uFlock) / ${STARTLED.toFixed(1)});
+    float s = uStartleAge[g] / ${UP.toFixed(1)};
+    if (s <= 0.0 || s >= 1.0) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); vDist = 0.0; return; }
+    vec3 hb = hash33(vec3(id * 0.53, uStartle[g].w, 2.0)) - 0.5;
+    vec3 dir = normalize(vec3(hb.x, 0.0, hb.z) + 1e-3);
+    vec3 top = vec3(uStartle[g].x, terrain(uStartle[g].xz) + 6.0 + hb.y * 3.0, uStartle[g].z);
+    float arc = sin(3.14159 * s);
+    p = top + dir * 12.0 * arc + vec3(0.0, 16.0 * arc * (0.7 + hb.y), 0.0);
+    f = normalize(dir * cos(3.14159 * s) + vec3(0.0, 0.8 * cos(3.14159 * s), 0.0) + 1e-3);
+  }
   vec3 side = normalize(cross(f, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
-  float flap = sin(uTime * 11.0 + aPos.w * 50.0);
-  vec3 p = aPos.xyz + (side * aWing.x + vec3(0.0, abs(aWing.x) * flap * 0.5, 0.0) - f * abs(aWing.x) * 0.4 + f * aWing.y) * 0.32;
+  float flap = sin(uFlap + id * 50.0);
+  p += (side * aWing.x + vec3(0.0, abs(aWing.x) * flap * 0.5, 0.0) - f * abs(aWing.x) * 0.4 + f * aWing.y) * 0.32;
   vec4 e = uView * vec4(p, 1.0);
   gl_Position = uProj * e;
   vDist = -e.z;
@@ -710,11 +936,48 @@ out vec4 o;
 ${COMMON}
 void main() { o = vec4(hazed(vec3(0.06, 0.05, 0.05), vDist, 0.3), 1.0); }`;
 
+// Kept-up loudness: leaves, petals or snow falling round the camera.
+const FALL_VS = `
+uniform mat4 uView, uProj;
+uniform vec3 uEye;
+uniform vec4 uAxes;
+uniform float uFall, uSway, uPx;
+out float vDist;
+${Kit.glsl.noise}
+void main() {
+  float id = float(gl_VertexID);
+  vec3 h = hash33(vec3(id * 0.71, id * 0.29, 6.0));
+  vec2 local = vec2((h.x - 0.5) * 50.0, 4.0 + h.y * 40.0);
+  vec3 p = vec3(uEye.x + local.x * uAxes.x + local.y * uAxes.z, uEye.y + 4.0 - fract(h.z + uFall) * 30.0, uEye.z + local.x * uAxes.y + local.y * uAxes.w);
+  p.x += sin(uSway + id) * 0.8;
+  p.z += cos(uSway * 0.7 + id) * 0.8;
+  vec4 e = uView * vec4(p, 1.0);
+  gl_Position = uProj * e;
+  vDist = -e.z;
+  gl_PointSize = clamp(uPx * 30.0 / -e.z, 1.0, 5.0);
+}`;
+const FALL_FS = `
+in float vDist;
+out vec4 o;
+uniform vec3 uColour;
+uniform float uShow;
+void main() {
+  vec2 c = gl_PointCoord * 2.0 - 1.0;
+  if (dot(c, c) > 1.0) discard;
+  o = vec4(uColour * uShow, uShow);
+}`;
+
+const SEASONS = {
+  spring: { leaves: [[0.32, 0.5, 0.2], [0.95, 0.75, 0.82]], ground: [0.18, 0.26, 0.1], fall: [1.0, 0.8, 0.86] },
+  summer: { leaves: [[0.12, 0.26, 0.08], [0.26, 0.38, 0.1]], ground: [0.16, 0.2, 0.08], fall: [0.35, 0.5, 0.18] },
+  autumn: { leaves: [[0.65, 0.3, 0.06], [0.85, 0.6, 0.12]], ground: [0.28, 0.2, 0.08], fall: [0.85, 0.45, 0.1] },
+  winter: { leaves: [[0.82, 0.84, 0.88], [0.6, 0.62, 0.66]], ground: [0.62, 0.64, 0.68], fall: [0.95, 0.97, 1.0] },
+};
+
 /** A tree's branches, recursively: segments (start, radius; end, radius) in metres, root at 0. */
-function template(seed) {
+function template(seed, kind) {
   const r = Kit.stream(seed);
   const segs = [];
-  const kind = seed % TEMPLATES;
   const branch = (p, dir, len, rad, depth) => {
     if (segs.length >= SEGS) return;
     const q = [p[0] + dir[0] * len, p[1] + dir[1] * len, p[2] + dir[2] * len];
@@ -749,37 +1012,44 @@ Kit.start({
     const ground = k.program(GROUND_VS, GROUND_FS);
     const branch = k.program(BRANCH_VS, BRANCH_FS);
     const leaf = k.program(LEAF_VS, LEAF_FS);
-    const flockMove = k.program(FLOCK_VS, null, ['oPos', 'oVel']);
     const bird = k.program(BIRD_VS, BIRD_FS);
-    // The templates in a float texture: one row each, two texels a segment.
+    const fall = k.program(FALL_VS, FALL_FS);
+    // The templates in a float texture, from the seed: one row each, two texels a segment.
     const tex = gl.createTexture();
     const rows = new Float32Array(TEMPLATES * SEGS * 8);
-    for (let i = 0; i < TEMPLATES; i++) rows.set(template(i + 4 * 7), i * SEGS * 8);
+    for (let i = 0; i < TEMPLATES; i++) rows.set(template((k.seed * 4 + i) >>> 0, i), i * SEGS * 8);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SEGS * 2, TEMPLATES, 0, gl.RGBA, gl.FLOAT, rows);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    // The ground's grid: triangles over GRID x GRID points, STEP apart.
+    // The ground's grid: triangles over GRID x GRID points, STEP apart, ahead of the camera.
     const tris = [];
-    const at = (i, j) => [(i - GRID / 2) * STEP, -j * STEP];
+    const at = (i, j) => [(i - GRID / 2) * STEP, -(j - 8) * STEP];
     for (let j = 0; j < GRID - 1; j++) for (let i = 0; i < GRID - 1; i++) {
       tris.push(...at(i, j), ...at(i + 1, j), ...at(i, j + 1), ...at(i + 1, j), ...at(i + 1, j + 1), ...at(i, j + 1));
     }
     const grid = k.mesh(ground, [{ buffer: k.buffer(new Float32Array(tris)), layout: [['aGrid', 2]] }]);
     const gridCount = tris.length / 2;
-    const r = k.stream(21);
-    const data = new Float32Array(BIRDS * 8);
-    for (let i = 0; i < BIRDS; i++) data.set([(r() - 0.5) * 30, 20 + r() * 6, -60 + (r() - 0.5) * 30, r(), 0, 0, -8, 0], i * 8);
-    const flock = k.particles([['aPos', 4], ['aVel', 4]], data);
     const wing = new Float32Array([-1, 0, 0, 0.35, 0, -0.1, 0, -0.1, 0, 0.35, 1, 0]);
-    const bindBirds = flock.drawer(bird, 1, [{ buffer: k.buffer(wing), layout: [['aWing', 2]] }]);
-    let z = 0;
-    k.info(() => ({ metres: Math.round(-z), trees: TREES_X * TREES_Z }));
+    const wings = k.mesh(bird, [{ buffer: k.buffer(wing), layout: [['aWing', 2]] }]);
+    let shown = {};
+    k.info(() => shown);
     return {
-      draw(t, dt) {
-        z -= SPEED * dt;
-        const eye = [Math.sin(t * 0.04) * 10, 34 + Math.sin(t * 0.05) * 5, z];
-        const look = [Math.sin(t * 0.04 + 0.5) * 6, 6, z - 70];
+      draw(t) {
+        const speed = k.num('speed', 5, 0, 60);
+        const density = k.num('trees', 0.8, 0.1, 1);
+        const birds = Math.round(k.num('birds', 160, 0, 384));
+        const rough = k.num('rough', 1, 0, 3);
+        const season = SEASONS[String(k.param('season', 'summer'))] || SEASONS.summer;
+        // Round the loop: the angle exact from the clock.
+        const a = speed > 0 ? 2 * Math.PI * k.loop(2 * Math.PI * LOOP_RADIUS / speed) : 0;
+        const fw = [-Math.sin(a), Math.cos(a)];
+        const right = [-fw[1], fw[0]];
+        const weave = Math.sin(k.phase(157)) * 10;
+        const eye = [Math.cos(a) * LOOP_RADIUS + right[0] * weave, 34 + Math.sin(k.phase(125.7)) * 5, Math.sin(a) * LOOP_RADIUS + right[1] * weave];
+        const ahead = (d, side) => [eye[0] + fw[0] * d + right[0] * side, eye[2] + fw[1] * d + right[1] * side];
+        const lk = ahead(70, Math.sin(k.phase(157) + 0.5) * 6 - weave);
+        const look = [lk[0], 6, lk[1]];
         const aspect = k.width / k.height;
         const fovy = 0.95;
         const view = Kit.m4.lookAt(eye, look, [0, 1, 0]);
@@ -791,54 +1061,90 @@ Kit.start({
         const rl = Math.hypot(...R);
         R = R.map((v) => v / rl);
         const U = [R[1] * f[2] - R[2] * f[1], R[2] * f[0] - R[0] * f[2], R[0] * f[1] - R[1] * f[0]];
-        flock.step(flockMove, (u) => {
-          gl.uniform1f(u.uTime, t);
-          gl.uniform1f(u.uDt, Math.min(dt, 0.05));
-          gl.uniform3fv(u.uAhead, [eye[0], 6, z - 95]);
-        });
+        const axes = [right[0], right[1], fw[0], fw[1]];
+        // The trees' cells: a square block centred ahead.
+        const mid = ahead(110, 0);
+        const cell0 = [Math.floor(mid[0] / TREE_CELL) - TREES_X / 2, Math.floor(mid[1] / TREE_CELL) - TREES_Z / 2];
+        // Low onsets startle birds up from a tree ahead (the balance picks which side); every onset rocks
+        // the canopy, which swings back.
+        const startle = new Float32Array(8), startleAge = new Float32Array(2);
+        let n = 0;
+        for (const e of k.events().reverse()) {
+          if (e.group !== 'low' || n >= 2 || e.age >= UP) continue;
+          const c = ahead(45 + 30 * k.rand(k.seed, Math.round(e.t), 'd'), e.pan * 30);
+          startle.set([(Math.floor(c[0] / TREE_CELL) + 0.5) * TREE_CELL, 0, (Math.floor(c[1] / TREE_CELL) + 0.5) * TREE_CELL, (Math.round(e.t) % 997) * 0.37], n * 4);
+          startleAge[n++] = e.age;
+        }
+        const push = k.pushes({ rise: 0.12, life: 3, rock: 1.6 });
+        const falling = k.gate('all', 0.45);
+        shown = { metres: Math.round(a * LOOP_RADIUS), trees: TREES_X * TREES_Z, startled: n, falling: +falling.toFixed(2) };
         gl.viewport(0, 0, k.width, k.height);
         gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.BLEND);
         gl.useProgram(sky);
         gl.uniform3fv(sky.u.uF, f); gl.uniform3fv(sky.u.uR, R); gl.uniform3fv(sky.u.uU, U);
         gl.uniform2f(sky.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
         k.fullscreen();
         gl.enable(gl.DEPTH_TEST);
         gl.clear(gl.DEPTH_BUFFER_BIT);
-        // The ground's grid and the trees' cells follow the camera, snapped to their own steps.
-        const origin = [Math.round(eye[0] / STEP) * STEP, Math.round((z + 12) / STEP) * STEP];
-        gl.useProgram(ground);
-        gl.uniformMatrix4fv(ground.u.uView, false, view);
-        gl.uniformMatrix4fv(ground.u.uProj, false, proj);
-        gl.uniform2fv(ground.u.uOrigin, origin);
+        const common = (prog) => {
+          gl.useProgram(prog);
+          gl.uniformMatrix4fv(prog.u.uView, false, view);
+          gl.uniformMatrix4fv(prog.u.uProj, false, proj);
+          if (prog.u.uRough) gl.uniform1f(prog.u.uRough, rough);
+        };
+        common(ground);
+        gl.uniform2f(ground.u.uOrigin, Math.round(eye[0] / STEP) * STEP, Math.round(eye[2] / STEP) * STEP);
+        gl.uniform4fv(ground.u.uAxes, axes);
         gl.uniform3fv(ground.u.uEye, eye);
+        gl.uniform3fv(ground.u.uGround, season.ground);
         gl.bindVertexArray(grid);
         gl.drawArrays(gl.TRIANGLES, 0, gridCount);
-        const cell0 = [Math.floor(eye[0] / TREE_CELL) - TREES_X / 2, Math.floor((z - 4) / TREE_CELL) - TREES_Z + 4];
         gl.bindVertexArray(null);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.useProgram(branch);
-        gl.uniformMatrix4fv(branch.u.uView, false, view);
-        gl.uniformMatrix4fv(branch.u.uProj, false, proj);
+        common(branch);
         gl.uniform3fv(branch.u.uEye, eye);
         gl.uniform2fv(branch.u.uCell0, cell0);
+        gl.uniform1f(branch.u.uDensity, density);
         gl.uniform1i(branch.u.uTrees, 0);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, TREES_X * TREES_Z * SEGS);
-        gl.useProgram(leaf);
-        gl.uniformMatrix4fv(leaf.u.uView, false, view);
-        gl.uniformMatrix4fv(leaf.u.uProj, false, proj);
+        common(leaf);
         gl.uniform2fv(leaf.u.uCell0, cell0);
+        gl.uniform1f(leaf.u.uDensity, density);
         gl.uniform1i(leaf.u.uTrees, 0);
         gl.uniform1f(leaf.u.uPx, k.height / 360);
-        gl.uniform1f(leaf.u.uTime, t);
+        gl.uniform1f(leaf.u.uSway, k.phase(4.83));
+        gl.uniform1f(leaf.u.uPush, push);
+        gl.uniform2fv(leaf.u.uWind, right);
+        gl.uniform3fv(leaf.u.uLeafA, season.leaves[0]);
+        gl.uniform3fv(leaf.u.uLeafB, season.leaves[1]);
         gl.drawArrays(gl.POINTS, 0, TREES_X * TREES_Z * SEGS);
-        gl.useProgram(bird);
-        gl.uniformMatrix4fv(bird.u.uView, false, view);
-        gl.uniformMatrix4fv(bird.u.uProj, false, proj);
-        gl.uniform1f(bird.u.uTime, t);
-        bindBirds();
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, flock.count);
-        gl.bindVertexArray(null);
+        if (birds + n > 0) {
+          common(bird);
+          const c = ahead(95, Math.sin(k.phase(57.1)) * 30);
+          gl.uniform3f(bird.u.uCentre, c[0], 22 + Math.sin(k.phase(37)) * 6, c[1]);
+          gl.uniform3f(bird.u.uAhead, fw[0], 0, fw[1]);
+          gl.uniform1f(bird.u.uSpin, k.phase(20.9));
+          gl.uniform1f(bird.u.uFlap, k.phase(0.571));
+          gl.uniform1f(bird.u.uFlock, birds);
+          gl.uniform4fv(bird.u.uStartle, startle);
+          gl.uniform1fv(bird.u.uStartleAge, startleAge);
+          gl.bindVertexArray(wings);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, birds + n * STARTLED);
+          gl.bindVertexArray(null);
+        }
+        if (falling > 0.01) {
+          common(fall);
+          gl.uniform3fv(fall.u.uEye, eye);
+          gl.uniform4fv(fall.u.uAxes, axes);
+          gl.uniform1f(fall.u.uFall, k.loop(season === SEASONS.winter ? 15 : 10));
+          gl.uniform1f(fall.u.uSway, k.phase(3.7));
+          gl.uniform1f(fall.u.uPx, k.height / 360);
+          gl.uniform3fv(fall.u.uColour, season.fall);
+          gl.uniform1f(fall.u.uShow, falling);
+          gl.drawArrays(gl.POINTS, 0, 3000);
+        }
       },
     };
   },

@@ -14,7 +14,10 @@ const PAGES = [
   'oscilloscope', 'brick-breaker', 'vector-shooter', 'storm-behind-the-trees', 'paper-flight',
 ];
 /** The pages rewritten to the rules (docs/termpaper-usage.md): each frame a pure function of its inputs. */
-const RULED = ['sky-through-the-screen', 'gyroid', 'growing-garden', 'fractal-flight'];
+const RULED = [
+  'sky-through-the-screen', 'gyroid', 'growing-garden', 'fractal-flight', 'murmuration', 'kelp-reef', 'firefly-meadow',
+  'aurora-field', 'fractal-forest', 'swarm-surface',
+];
 const page = (name: string) => readFileSync(resolve(dir, `${name}.html`), 'utf8');
 const kit = readFileSync(resolve(__dirname, '../scripts/backgrounds/kit.js'), 'utf8').replace(/\r\n/g, '\n').trimEnd();
 
