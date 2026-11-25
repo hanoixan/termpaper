@@ -13,7 +13,8 @@ const PAGES = [
   'kelp-reef', 'firefly-meadow', 'aurora-field', 'fractal-forest', 'swarm-surface', 'phosphor-tunnel',
   'oscilloscope', 'brick-breaker', 'vector-shooter', 'storm-behind-the-trees', 'paper-flight',
 ];
-const SOUND = ['murmuration', 'night-city-flight', 'gyroid', 'aurora-field', 'oscilloscope', 'storm-behind-the-trees'];
+/** The pages rewritten to the rules (docs/termpaper-usage.md): each frame a pure function of its inputs. */
+const RULED = ['sky-through-the-screen', 'gyroid', 'growing-garden', 'fractal-flight'];
 const page = (name: string) => readFileSync(resolve(dir, `${name}.html`), 'utf8');
 const kit = readFileSync(resolve(__dirname, '../scripts/backgrounds/kit.js'), 'utf8').replace(/\r\n/g, '\n').trimEnd();
 
@@ -46,7 +47,18 @@ describe('the GPU backgrounds', () => {
     expect(pixels || lines).toBeTruthy();
     if (pixels) expect(Number(pixels[1]) * Number(pixels[2])).toBeLessThanOrEqual(640 * 360);
     expect(/\bstill: '[^']+'/.test(start)).toBe(true);
-    expect(/\bsound: true/.test(start)).toBe(SOUND.includes(name));
+  });
+
+  it.each(RULED)('%s keeps the rules: no clock but the kit\'s, no randomness but the seed\'s, time as phases', (name) => {
+    const html = page(name);
+    const own = html.slice(html.indexOf('// ---- end of the kit ----'));
+    expect(own).not.toMatch(/Math\.random|Date\.now\(|performance\.now\(|new Date\(\)/);
+    // Shaders are given time as phases, never as a large number.
+    expect(own).not.toMatch(/\buTime\b/);
+    // Every page has Sound strength (and Quality, which Termpaper gives every page), each followed live.
+    const manifest = JSON.parse(/<script type="application\/termpaper-params">([\s\S]*?)<\/script>/.exec(html)![1]!) as { id: string; live?: boolean }[];
+    expect(manifest.map((m) => m.id)).toContain('sound');
+    expect(manifest.every((m) => m.live)).toBe(true);
   });
 
   it('kits are what scripts/backgrounds/sync-kit.mjs puts in', () => {

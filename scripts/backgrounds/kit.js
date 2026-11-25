@@ -35,6 +35,17 @@ const Kit = (() => {
     const own = declared.find((d) => d && d.id === name);
     return own && own.default !== undefined ? own.default : fallback;
   };
+  /** Switch `name`: on for true, 1, 'true' or 'on'. */
+  const flag = (name, fallback = false) => {
+    const v = param(name, fallback);
+    return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
+  };
+  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const colour = (name, fallback = '#ffffff') => {
+    const v = String(param(name, fallback));
+    const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  };
   /** Whether setting `name` is given (saved, or in the query), not left to the page. */
   const has = (name) => (given && given.values && given.values[name] !== undefined) || query.has(name);
   /** Setting `name` as a number within lo..hi, or `fallback` when it is not given. */
@@ -220,8 +231,8 @@ const Kit = (() => {
       // A second needs most of its frames heard to count.
       if (n >= 20) most = Math.max(most, sum / n);
     }
-    const v = (most - over + 0.05) / 0.1;
-    return Math.max(0, Math.min(1, v * v * (3 - 2 * v)));
+    const v = Math.max(0, Math.min(1, (most - over + 0.05) / 0.1));
+    return v * v * (3 - 2 * v);
   };
   /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
   const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
@@ -367,6 +378,8 @@ vec3 curl(vec3 p) {
     const budget = () => (o.pixels || 640 * 360) * scale * sides() * sides();
     let gl = null;
     let app = null;
+    /** The time of the frame being drawn (local ms). */
+    let frameAt = now();
     let running = false;
     let told = false;
     let timer = 0;
@@ -515,7 +528,7 @@ vec3 curl(vec3 p) {
       };
     };
     const api = {
-      gl, canvas, num, param, has, query, rand, stream, m4, glsl, program, buffer, mesh, particles, env, path,
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, particles, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
@@ -582,18 +595,15 @@ vec3 curl(vec3 p) {
 
     // With the pixelhash parameter, a hash of what each frame drew (the harness compares windows' with it).
     const hashing = num('pixelhash', 0) > 0;
+    let readBack = new Uint8Array(0);
     const pixelHash = () => {
+      // Every pixel: a change of a point or a line a pixel wide shows in it.
       const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
       let hash = 0x811c9dc5;
-      // A 64 x 64 grid of samples over the picture, read a row at a time.
-      for (let y = 0; y < 64; y++) {
-        const row = Math.floor((y + 0.5) * h / 64);
-        const one = new Uint8Array(4 * w);
-        gl.readPixels(0, row, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
-        for (let x = 0; x < 64; x++) {
-          const at = 4 * Math.floor((x + 0.5) * w / 64);
-          for (let c = 0; c < 3; c++) hash = Math.imul(hash ^ one[at + c], 0x01000193);
-        }
+      for (let i = 0; i < readBack.length; i += 4) {
+        hash = Math.imul(hash ^ (readBack[i] | (readBack[i + 1] << 8) | (readBack[i + 2] << 16)), 0x01000193);
       }
       return (hash >>> 0).toString(16);
     };
@@ -638,7 +648,6 @@ vec3 curl(vec3 p) {
     state.quality = quality();
     state.seed = seed();
     const interval = 1000 / fps;
-    let frameAt = Kit.now();
     const plan = () => {
       timer = setTimeout(() => {
         timer = 0;
