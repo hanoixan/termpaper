@@ -357,10 +357,7 @@ fn save_all(app: &tauri::AppHandle, close: bool) {
             }
             let ids = saved_ids(saved.as_ref());
             drop(saved);
-            crate::applog::info(&format!(
-                "update: {} windows saved to come back",
-                ids.len()
-            ));
+            crate::applog::info(&format!("update: {} windows saved to come back", ids.len()));
             write_marker_with(app, &ids);
             return;
         }

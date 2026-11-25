@@ -253,7 +253,7 @@ mod live {
         "pane.settingsClose",
         "tab.keySelect",
         "tab.drag",
-    "ui.hover",
+        "ui.hover",
     ];
 
     /// How long a page has to answer, beyond the wait a request asks for (timeoutMs).

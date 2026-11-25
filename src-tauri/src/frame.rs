@@ -614,7 +614,9 @@ mod windows {
     static BARE: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
 
     fn bare(hwnd: isize) -> bool {
-        BARE.lock().unwrap_or_else(|e| e.into_inner()).contains(&hwnd)
+        BARE.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&hwnd)
     }
 
     /// The window's bar hides (`hidden`) or is back: DWM's frame and buttons follow, and its page is told
@@ -801,7 +803,11 @@ mod windows {
         let c = client(hwnd);
         let band = top_band(hwnd);
         // While the bar hides, DWM's buttons are not there to leave room for.
-        let b = if bare(hwnd) { Rect::default() } else { buttons(hwnd).unwrap_or_default() };
+        let b = if bare(hwnd) {
+            Rect::default()
+        } else {
+            buttons(hwnd).unwrap_or_default()
+        };
         let key = [c.right, c.bottom, band, b.left, b.top, b.right, b.bottom].map(|v| v as isize);
         let key = [host, key[0], key[1], key[2], key[3], key[4], key[5], key[6]];
         if let Some(state) = state {
@@ -1134,7 +1140,9 @@ mod windows {
                 result
             }
             WM_NCDESTROY => {
-                BARE.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| *w != hwnd);
+                BARE.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|w| *w != hwnd);
                 RemoveWindowSubclass(hwnd, subclass, SUBCLASS_ID);
                 // Its strip's height goes with it: a window given its handle later starts from none.
                 forget_strip_height(hwnd);

@@ -130,7 +130,9 @@ fn slot(label: &str, pane: Option<&str>) -> Option<String> {
         Some(id)
             if !id.is_empty()
                 && id.len() <= 128
-                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
         {
             Some(format!("{label}{SLOT_MARK}{id}"))
         }
@@ -1557,7 +1559,11 @@ pub async fn background_page_open(
     use tauri::Manager;
     let label = slot(window.label(), pane.as_deref()).ok_or("not a pane's id")?;
     // As the log says it: the window, and the pane's page (never its id: the log is the user's to send).
-    let said = format!("window {}{}", window.label(), if pane.is_some() { ", a pane's" } else { "" });
+    let said = format!(
+        "window {}{}",
+        window.label(),
+        if pane.is_some() { ", a pane's" } else { "" }
+    );
     let app = window.app_handle().clone();
     if !cfg!(windows) && retry != Some(true) && left_open_before(&app, &source) {
         crate::applog::warn(&format!(
@@ -1573,9 +1579,7 @@ pub async fn background_page_open(
     match &opened {
         Ok(_) if !cfg!(windows) => trial(&app, &source),
         Ok(_) => {}
-        Err(e) => crate::applog::warn(&format!(
-            "{said}: the background page did not open: {e}"
-        )),
+        Err(e) => crate::applog::warn(&format!("{said}: the background page did not open: {e}")),
     }
     opened
 }
@@ -2083,21 +2087,36 @@ mod tests {
         let panes = opened(&pane, &source, false).unwrap();
         assert_ne!(path_of(&own), path_of(&panes));
         for o in [&own, &panes] {
-            assert_eq!(respond("w-panes", &path_of(o), None).status(), StatusCode::OK);
+            assert_eq!(
+                respond("w-panes", &path_of(o), None).status(),
+                StatusCode::OK
+            );
             assert!(frame_allowed("w-panes", &o.url));
             // Not another window's, nor one whose label begins the same.
-            assert_eq!(respond("w-panes-2", &path_of(o), None).status(), StatusCode::NOT_FOUND);
+            assert_eq!(
+                respond("w-panes-2", &path_of(o), None).status(),
+                StatusCode::NOT_FOUND
+            );
             assert!(!frame_allowed("w-panes-2", &o.url));
         }
         assert_eq!(slot("w", Some("a/b")), None);
         assert_eq!(slot("w", Some("")), None);
         // The pane's page closed: the window's stays.
         close(&pane);
-        assert_eq!(respond("w-panes", &path_of(&panes), None).status(), StatusCode::NOT_FOUND);
-        assert_eq!(respond("w-panes", &path_of(&own), None).status(), StatusCode::OK);
+        assert_eq!(
+            respond("w-panes", &path_of(&panes), None).status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            respond("w-panes", &path_of(&own), None).status(),
+            StatusCode::OK
+        );
         let again = opened(&pane, &source, false).unwrap();
         forget("w-panes");
-        assert_eq!(respond("w-panes", &path_of(&again), None).status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            respond("w-panes", &path_of(&again), None).status(),
+            StatusCode::NOT_FOUND
+        );
         assert!(!lock().pages.keys().any(|k| of_window(k, "w-panes")));
     }
 
