@@ -23,6 +23,11 @@
   --tp-close-red: #e64553;
   /* Translucent: focus rings and scrollbar thumbs, shadows, the dialog overlay */
   --tp-faint: rgba(255, 255, 255, 0.15);
+  /* The line round what is chosen: the focused pane (panes.css) and the selected tab's top and sides
+     (titlebar.css) draw the same, from these alone. */
+  --tp-focus-line-width: 2px;
+  --tp-focus-line-style: dotted;
+  --tp-focus-line-color: var(--tp-faint);
   --tp-shadow-light: rgba(0, 0, 0, 0.3);
   --tp-shadow: rgba(0, 0, 0, 0.4);
   --tp-shadow-deep: rgba(0, 0, 0, 0.5);

@@ -72,10 +72,11 @@
 }
 .titlebar-tab:hover { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
 .titlebar-tab.active { background: var(--tp-chrome-tab-active); color: var(--tp-chrome-text); }
-/* Each tab's outline: 1 px round its top and sides, following its corner, open along its bottom, where the
-   selected tab runs on into its pane bar. The selected tab's in its title's colour (its text's), every other
-   tab's in the selected tab's background. A border of a box of its own over the tab, inside its overflow's
-   clip (the tab's right border is the separator). */
+/* Each tab's outline round its top and sides, following its corner, open along its bottom, where the
+   selected tab runs on into its pane bar. The selected tab's is the focused pane's line (tokens.css
+   --tp-focus-line-*: its width, style and colour); every other tab's 1 px solid in the selected tab's
+   background. A border of a box of its own over the tab, inside its overflow's clip (the tab's right border
+   is the separator). */
 .titlebar-tab { position: relative; }
 .titlebar-tab::before {
   content: '';
@@ -86,7 +87,10 @@
   border-top-right-radius: var(--tp-tab-radius);
   pointer-events: none;
 }
-.titlebar-tab.active::before { border-color: currentColor; }
+.titlebar-tab.active::before {
+  border: var(--tp-focus-line-width) var(--tp-focus-line-style) var(--tp-focus-line-color);
+  border-bottom: none;
+}
 /* A tab whose view shows while the mouse is on it (Settings' View tab on hover, tab-hover.ts). */
 .titlebar-tab.viewed { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
 .titlebar-tab.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }

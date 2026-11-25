@@ -131,14 +131,19 @@ export function designMetrics() {
   const labels = [...document.querySelectorAll<HTMLElement>('.settings-panel [data-search-label]')].map((e) => e.dataset.searchLabel);
   const time = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneShowsTimeModified"]');
   const corners = [cs.borderTopLeftRadius, cs.borderBottomLeftRadius, cs.borderBottomRightRadius];
-  // The selected tab's outline (its ::before): top and sides, none at the bottom, its text's colour, its corner.
+  // The selected tab's outline (its ::before): top and sides, none at the bottom, its corner, in the focused
+  // pane's line (its ::after): the same width, style and colour.
   const ring = active ? getComputedStyle(active, '::before') : null;
   const ringWidths = ring ? [ring.borderTopWidth, ring.borderLeftWidth, ring.borderRightWidth, ring.borderBottomWidth].map((w) => parseFloat(w)) : [];
   const outline = ring && active ? {
     widths: ringWidths,
+    style: ring.borderTopStyle,
     colour: ring.borderTopColor,
     radius: ring.borderTopRightRadius,
   } : null;
+  const focusedPane = document.querySelector<HTMLElement>('.tab-content:not([style*="display: none"]) .split-view-leaf-focused');
+  const paneRing = focusedPane ? getComputedStyle(focusedPane, '::after') : null;
+  const paneLine = paneRing ? { width: parseFloat(paneRing.borderTopWidth), style: paneRing.borderTopStyle, colour: paneRing.borderTopColor } : null;
   const settings = getSettings();
   const wantTab = tabHeight(settings.tabTitleSizePt, settings.tabShellSizePt);
   const shellLine = settings.tabShellSizePt * PT_PX * 1.2;
@@ -146,15 +151,16 @@ export function designMetrics() {
     const input = document.querySelector<HTMLInputElement>(`.settings-panel input[data-setting="${key}"]`);
     return input ? [Number(input.min), Number(input.max)] : null;
   };
-  // 1 px round the top and sides, open at the bottom, along the corner: the selected tab's in its title's
-  // colour, every other tab's in the selected tab's background.
+  // Every other tab's: 1 px solid round the top and sides, open at the bottom, along the corner, in the
+  // selected tab's background.
   const ringOf = (tab: HTMLElement) => {
     const r = getComputedStyle(tab, '::before');
     const w = [r.borderTopWidth, r.borderLeftWidth, r.borderRightWidth, r.borderBottomWidth].map((v) => parseFloat(v));
-    return { ok: w.slice(0, 3).every((v) => v === 1) && w[3] === 0 && r.borderTopRightRadius === cs.borderTopRightRadius, colour: r.borderTopColor };
+    return { ok: w.slice(0, 3).every((v) => v === 1) && w[3] === 0 && r.borderTopStyle === 'solid' && r.borderTopRightRadius === cs.borderTopRightRadius, colour: r.borderTopColor };
   };
-  const titleColour = active ? getComputedStyle(active.querySelector('.tab-title') ?? active).color : '';
-  const outlineOk = !!outline && !!active && ringOf(active).ok && outline.colour === titleColour;
+  const outlineOk = !!outline && !!paneLine && outline.widths.slice(0, 3).every((v) => v === paneLine.width) && outline.widths[3] === 0
+    && [ring!.borderLeftStyle, ring!.borderRightStyle, outline.style].every((v) => v === paneLine.style) && ring!.borderBottomStyle === 'none'
+    && [ring!.borderLeftColor, ring!.borderRightColor, outline.colour].every((v) => v === paneLine.colour) && outline.radius === cs.borderTopRightRadius;
   const activeBackground = active ? getComputedStyle(active).backgroundColor : '';
   const othersOutlineOk = !!active && others.every((t) => ringOf(t).ok && ringOf(t).colour === activeBackground);
   // The close button's room: the shell line, or with none the tab within its padding.
@@ -168,6 +174,7 @@ export function designMetrics() {
     tabGapOk: tabs.every((t) => near(t.getBoundingClientRect().top - bar.top, 2)) && near(firstBox.left + strip.scrollLeft - stripBox.left, 2) && near(bar.bottom - firstBox.bottom, 0),
     outline,
     outlineOk,
+    paneLine,
     othersOutlineOk,
     radius: cs.borderTopRightRadius,
     radiusOk: cs.borderTopRightRadius === '6px' && corners.every((c) => c === '0px'),

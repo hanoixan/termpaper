@@ -146,7 +146,8 @@
   left: 0;
   right: 0;
   bottom: 0;
-  border: 2px dotted var(--tp-faint);
+  /* The focus line (tokens.css), as the selected tab's outline. */
+  border: var(--tp-focus-line-width) var(--tp-focus-line-style) var(--tp-focus-line-color);
   pointer-events: none;
   z-index: 50;
 }

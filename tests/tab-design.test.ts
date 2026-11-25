@@ -226,7 +226,7 @@ describe('View tab on hover while the strip scrolls', () => {
 });
 
 describe('the tabs\' outlines (titlebar.css)', () => {
-  it('are 1 px round the top and sides, along the corner, open at the bottom: the selected tab\'s in its text colour, the others\' in its background', () => {
+  it('are round the top and sides, along the corner, open at the bottom: the selected tab\'s the focused pane\'s line, the others\' 1 px in its background', () => {
     const titlebar = css('titlebar.css');
     const rule = /\.titlebar-tab::before \{([^}]*)\}/.exec(titlebar)?.[1] ?? '';
     expect(rule).toMatch(/border: 1px solid var\(--tp-chrome-tab-active\);/);
@@ -234,7 +234,17 @@ describe('the tabs\' outlines (titlebar.css)', () => {
     expect(rule).toMatch(/border-top-right-radius: var\(--tp-tab-radius\);/);
     expect(rule).toMatch(/inset: 0;/);
     expect(rule).toMatch(/pointer-events: none;/);
-    expect(titlebar).toMatch(/\.titlebar-tab\.active::before \{ border-color: currentColor; \}/);
+    // The selected tab's: the focused pane's line, from the same tokens (tokens.css), still open at the bottom.
+    const focusLine = 'border: var(--tp-focus-line-width) var(--tp-focus-line-style) var(--tp-focus-line-color);';
+    const active = /\.titlebar-tab\.active::before \{([^}]*)\}/.exec(titlebar)?.[1] ?? '';
+    expect(active).toContain(focusLine);
+    expect(active).toMatch(/border-bottom: none;/);
+    const pane = /\.split-view-leaf-focused::after \{([^}]*)\}/.exec(css('panes.css'))?.[1] ?? '';
+    expect(pane).toContain(focusLine);
+    const tokens = css('tokens.css');
+    expect(tokens).toMatch(/--tp-focus-line-width: 2px;/);
+    expect(tokens).toMatch(/--tp-focus-line-style: dotted;/);
+    expect(tokens).toMatch(/--tp-focus-line-color: var\(--tp-faint\);/);
     expect(titlebar).toMatch(/\.titlebar-tab \{ position: relative; \}/);
   });
   it('hide the shell line at size 0', () => {
