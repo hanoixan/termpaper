@@ -108,6 +108,19 @@ describe('the page options area', () => {
     expect(invoke.mock.calls.filter(([c]) => c === 'background_page_manifest')).toHaveLength(1);
     area.element.remove();
   });
+
+  it('shows the address\'s own value while none is saved, and the window\'s in a pane', async () => {
+    forgetManifest('C:/bg/sky.html?deg=45');
+    invoke.mockImplementation(() => Promise.resolve([{ id: 'deg', label: 'Facing', type: 'range', min: 0, max: 359, step: 1, default: 180 }, { id: 'fov', label: 'Fov', type: 'range', min: 10, max: 120, step: 1, default: 55 }]));
+    const area = new PageOptionsArea(() => {}, () => ({}), () => ({ quality: 0.2, values: { fov: 30 } }));
+    area.show('C:/bg/sky.html?deg=45');
+    await flush();
+    await flush();
+    const text = area.element.textContent ?? '';
+    expect(text).toContain('Facing45 (from the address)');
+    expect(text).toContain("Fov30 (the window's)");
+    expect(text).toContain("Quality20% (the window's)");
+  });
 });
 
 describe('a page\'s params', () => {

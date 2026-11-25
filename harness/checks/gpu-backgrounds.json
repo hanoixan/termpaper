@@ -570,7 +570,7 @@
           "params": {
             "selector": "[data-page-option]"
           },
-          "expect": "lat[\\s\\S]*lon[\\s\\S]*deg[\\s\\S]*alt[\\s\\S]*fov"
+          "expect": "Latitude \\(north \\+\\)51\\.50 \\(from the address\\)[\\s\\S]*Longitude[\\s\\S]*Facing[\\s\\S]*180 \\(default\\)[\\s\\S]*View height[\\s\\S]*Field of view"
         },
         {
           "method": "ui.set",

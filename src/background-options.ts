@@ -154,6 +154,12 @@ export function parseManifest(raw: unknown): PageParam[] {
   return out;
 }
 
+/** The query of a page's address (its parameters, which a page takes as its settings' values). */
+function queryOf(address: string): URLSearchParams {
+  const at = address.indexOf('?');
+  return new URLSearchParams(at < 0 ? '' : address.slice(at + 1).split('#')[0]);
+}
+
 /** The manifests read, by address. */
 const manifests = new Map<string, Promise<PageParam[]>>();
 const known = new Map<string, PageParam[]>();
@@ -259,10 +265,17 @@ export class PageOptionsArea {
     const own = this.current(this.address);
     const base = this.inherited(this.address);
     const quality = own.quality ?? base.quality ?? DEFAULT_QUALITY;
-    this.body.appendChild(this.slider('quality', 'Quality', 0, 1, 0.01, quality, own.quality !== undefined, (v) => `${Math.round(v * 100)}%`, (v) => this.put({ quality: v })));
+    const qualityFrom = own.quality !== undefined ? '' : base.quality !== undefined ? " (the window's)" : ' (default)';
+    this.body.appendChild(this.slider('quality', 'Quality', 0, 1, 0.01, quality, qualityFrom, (v) => `${Math.round(v * 100)}%`, (v) => this.put({ quality: v })));
+    const query = queryOf(this.address);
     for (const p of this.params) {
-      const value = own.values?.[p.id] ?? base.values?.[p.id] ?? p.default;
+      // What the page will have: a saved value, else the address's (its query), else the page's default.
+      const fromAddress = query.get(p.id);
+      const addressValue = fromAddress === null ? undefined : p.type === 'range' ? (Number.isFinite(Number(fromAddress)) ? Number(fromAddress) : undefined)
+        : p.type === 'switch' ? fromAddress !== '0' && fromAddress !== 'false' : fromAddress;
+      const value = own.values?.[p.id] ?? base.values?.[p.id] ?? addressValue ?? p.default;
       const set = own.values?.[p.id] !== undefined;
+      const from = set ? '' : base.values?.[p.id] !== undefined ? " (the window's)" : addressValue !== undefined ? ' (from the address)' : ' (default)';
       const put = (v: ParamValue | undefined) => {
         const values = { ...(this.current(this.address).values ?? {}) };
         if (v === undefined) delete values[p.id];
@@ -272,8 +285,8 @@ export class PageOptionsArea {
       if (p.type === 'range') {
         const fallback = typeof p.default === 'number' ? p.default : (p.min! + p.max!) / 2;
         const decimals = Math.max(0, Math.min(4, -Math.floor(Math.log10(p.step!))));
-        this.body.appendChild(this.slider(p.id, p.label, p.min!, p.max!, p.step!, typeof value === 'number' ? value : fallback, set,
-          (v) => (typeof value === 'number' || set ? v.toFixed(decimals) : 'Page default'), put));
+        this.body.appendChild(this.slider(p.id, p.label, p.min!, p.max!, p.step!, typeof value === 'number' ? value : fallback, from,
+          (v) => (typeof value === 'number' || set ? v.toFixed(decimals) : "the page's own"), put));
       } else {
         this.body.appendChild(this.control(p, value, set, put));
       }
@@ -287,7 +300,7 @@ export class PageOptionsArea {
     this.save(this.address, next);
   }
 
-  private slider(id: string, label: string, min: number, max: number, step: number, value: number, set: boolean, format: (v: number) => string, put: (v: number | undefined) => void): HTMLElement {
+  private slider(id: string, label: string, min: number, max: number, step: number, value: number, from: string, format: (v: number) => string, put: (v: number | undefined) => void): HTMLElement {
     const row = document.createElement('div');
     row.className = 'settings-block';
     row.dataset.pageOption = id;
@@ -298,7 +311,7 @@ export class PageOptionsArea {
     name.textContent = label;
     const shown = document.createElement('span');
     shown.className = 'settings-value';
-    shown.textContent = format(value) + (set ? '' : ' (default)');
+    shown.textContent = format(value) + from;
     labels.append(name, shown);
     const input = document.createElement('input');
     input.type = 'range';
