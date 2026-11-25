@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sky through the screen</title>
-<meta name="description" content="The sun, the moon with its phase, the planets and the bright stars where they are now, seen through the screen. Parameters: lat, lon (degrees; guessed from the time zone), deg (the way the screen faces, degrees from north; south by default), alt (the view's middle above the horizon, degrees), fov (the view's height, degrees), t (a fixed time, ISO or ms), speed (time's pace), bodies (the sun and moon drawn this many times their size), fps, scale.">
+<meta name="description" content="The sun, the moon with its phase, the planets and the bright stars where they are now, seen through the screen. High onsets in the sound send shooting stars across, placed by its balance; each onset quickens the twinkling, which eases back; kept-up highs bring a meteor shower. Settings: latitude, longitude (guessed from the time zone), facing (south by default), field of view, altitude of the view, sun and moon size, star count, constellation lines, sound strength; also t, a fixed time.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#02030a}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
-[{"id": "lat", "label": "Latitude (north +)", "type": "range", "min": -90, "max": 90, "step": 0.01}, {"id": "lon", "label": "Longitude (east +)", "type": "range", "min": -180, "max": 180, "step": 0.01}, {"id": "deg", "label": "Facing (degrees from north)", "type": "range", "min": 0, "max": 359, "step": 1, "default": 180}, {"id": "alt", "label": "View height above the horizon", "type": "range", "min": -10, "max": 80, "step": 1, "default": 22}, {"id": "fov", "label": "Field of view (degrees tall)", "type": "range", "min": 10, "max": 120, "step": 1, "default": 55}]
+[{"id": "lat", "label": "Latitude (north +)", "type": "range", "min": -90, "max": 90, "step": 0.01, "live": true}, {"id": "lon", "label": "Longitude (east +)", "type": "range", "min": -180, "max": 180, "step": 0.01, "live": true}, {"id": "deg", "label": "Facing (degrees from north)", "type": "range", "min": 0, "max": 359, "step": 1, "live": true, "default": 180}, {"id": "fov", "label": "Field of view (degrees tall)", "type": "range", "min": 10, "max": 120, "step": 1, "live": true, "default": 55}, {"id": "alt", "label": "Altitude of the view (degrees)", "type": "range", "min": -10, "max": 80, "step": 1, "live": true, "default": 22}, {"id": "bodies", "label": "Sun and moon size", "type": "range", "min": 1, "max": 8, "step": 0.5, "live": true, "default": 4}, {"id": "stars", "label": "Stars", "type": "range", "min": 20, "max": 144, "step": 1, "live": true, "default": 144}, {"id": "lines", "label": "Constellation lines", "type": "switch", "default": false, "live": true}, {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}]
 </script>
 </head>
 <body>
@@ -18,10 +18,14 @@
 // rate and a capped number of pixels (scaled up to the window), paused while hidden, and a still
 // picture where WebGL2 is missing or lost.
 //
-// The rule for a page: its frame is a pure function of (seed, time, settings, quality, size), with sound
-// only an additive, momentary modifier on top. No state carried from one frame to the next, no
-// Math.random, no counting frames: time is `now()` (the exact local clock, or the `t` the page was given),
-// randomness is `rand(seed, ...keys)`, and the same inputs draw the same picture in every window. ----
+// The rule for a page: its frame is a pure function of (seed, exact local time, settings, quality, size,
+// and the sound's events). No state carried from one frame to the next, no Math.random, no counting
+// frames, no time summed frame by frame, no seeding from the clock: time is `now()` (the exact local
+// clock, or the `t` the page was given), randomness is `rand(seed, ...keys)`, and the same inputs draw the
+// same picture in every window. The one memory is the record of the sound heard in the last 10 s, from
+// which the events and gates are derived, never simulation state. Raw loudness only opens slow gates;
+// events come from a band group's rise against the others; each event's effect is a fixed envelope that
+// ends within 10 s. Shaders are given time as phases (`loop`, `phase`), never as a large number. ----
 const Kit = (() => {
   'use strict';
   const query = new URLSearchParams(location.search);
@@ -46,6 +50,17 @@ const Kit = (() => {
     const own = declared.find((d) => d && d.id === name);
     return own && own.default !== undefined ? own.default : fallback;
   };
+  /** Switch `name`: on for true, 1, 'true' or 'on'. */
+  const flag = (name, fallback = false) => {
+    const v = param(name, fallback);
+    return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
+  };
+  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const colour = (name, fallback = '#ffffff') => {
+    const v = String(param(name, fallback));
+    const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  };
   /** Whether setting `name` is given (saved, or in the query), not left to the page. */
   const has = (name) => (given && given.values && given.values[name] !== undefined) || query.has(name);
   /** Setting `name` as a number within lo..hi, or `fallback` when it is not given. */
@@ -69,43 +84,9 @@ const Kit = (() => {
     : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
   const html = document.documentElement;
   /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
-  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, seed: 0, pixels: null, budget: 0, withinBudget: true };
+  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, seed: 0, pixels: null, budget: 0, withinBudget: true, events: { low: 0, mid: 0, high: 0 }, gates: {}, probe: null };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
-
-  // Sound: Termpaper's spectrum (32 bands and a level, 0 to 1) while it gives one, else the page's own.
-  const BANDS = 32;
-  const sound = { bands: new Float32Array(BANDS), level: 0, live: false };
-  const heard = new Float32Array(BANDS);
-  let heardLevel = 0;
-  let heardAt = -1e9;
-  const listen = () => {
-    state.sound = 'self';
-    const s = window.termpaperSound;
-    if (!s || typeof s.listen !== 'function') return;
-    s.listen((f) => {
-      for (let i = 0; i < BANDS; i++) heard[i] = f.bands[i] || 0;
-      heardLevel = f.level || 0;
-      heardAt = performance.now();
-    });
-  };
-  const hear = (t) => {
-    sound.live = performance.now() - heardAt < 750;
-    state.sound = sound.live ? 'live' : 'self';
-    if (sound.live) {
-      sound.bands.set(heard);
-      sound.level = heardLevel;
-      return;
-    }
-    // By itself: a slow beat in the low bands, and a drift through the rest.
-    const beat = Math.pow(1 - ((t * 0.9) % 1), 3);
-    for (let i = 0; i < BANDS; i++) {
-      const x = i / BANDS;
-      const drift = 0.5 + 0.5 * Math.sin(t * (0.31 + x * 0.7) + i * 1.7) * Math.sin(t * 0.13 + i * 0.5);
-      sound.bands[i] = Math.max(0, Math.min(1, (0.45 - 0.25 * x) * drift + (x < 0.2 ? beat * (0.6 - x * 2) : 0)));
-    }
-    sound.level = 0.25 + 0.2 * beat + 0.1 * Math.sin(t * 0.21);
-  };
 
   /**
    * A number 0..1 from a seed and any keys (numbers or text), the same for the same ones each time: the
@@ -125,7 +106,10 @@ const Kit = (() => {
     return ((h ^ (h >>> 14)) >>> 0) / 4294967296;
   };
 
-  /** A seeded stream of numbers 0..1, each call the next: state carried, so outside the rule (older pages). */
+  /**
+   * A seeded sequence of numbers 0..1, each call the next: for a computation run from a fixed start each
+   * time (a game round's plan, from the seed and the round), never carried from frame to frame.
+   */
   const stream = (seed) => {
     let a = seed >>> 0;
     return () => {
@@ -136,6 +120,197 @@ const Kit = (() => {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   };
+
+  // ---- Sound, by the rules: a band group counts only against the mean of the others, an onset is a
+  // sudden rise of that balance, raw loudness only opens slow gates, and every effect of an event is a
+  // fixed envelope from its onset time, its group, its strength and the seed, over at most 10 s.
+  //
+  // The one memory a page keeps is the record of what it heard: the frames of the last 10 s (from
+  // Termpaper, stamped with when they were heard, the same for every window). The events and the gates
+  // are pure functions of that record and the time, so every window hearing the same sound finds the same
+  // onsets, give or take a frame. ----
+  const BANDS = 32;
+  const GROUPS = ['low', 'mid', 'high'];
+  /** The bands of each group: under 150 Hz, to 1.5 kHz, above. */
+  const RANGES = [[0, 8], [8, 20], [20, 32]];
+  const RECORD_MS = 10500;
+  const LIFE_MS = 10000;
+  /**
+   * An onset: the balance up by RISE (the low group's higher: its few bins swing more by chance) over its
+   * lowest of the last LOOKBACK ms, the group itself up by RAW. Each frame's groups are the mean of its
+   * own and the frame before's, so a one-frame swing counts for half.
+   */
+  const ONSET = { rise: [0.16, 0.12, 0.12], raw: 0.06, floor: 0.1, lookback: 300, refractory: 160 };
+  const record = [];
+  let recordVersion = 0;
+  const groupsOf = (bands) => RANGES.map(([a, b]) => {
+    let s = 0;
+    for (let i = a; i < b; i++) s += bands[i] || 0;
+    return s / (b - a);
+  });
+  const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
+  /** Local milliseconds of a UTC time, as now() counts. */
+  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
+  const keep = (frame) => {
+    const at = localOf(frame.at || Date.now());
+    if (record.length && at <= record[record.length - 1].at) return;
+    const bands = Float32Array.from(frame.bands || []);
+    const raw = groupsOf(bands);
+    const before = record[record.length - 1];
+    const g = before ? raw.map((v, i) => (v + before.raw[i]) / 2) : raw;
+    record.push({ at, bands, raw, g, level: frame.level || 0 });
+    while (record.length && record[0].at < at - RECORD_MS) record.shift();
+    recordVersion++;
+  };
+  /**
+   * The onsets in `frames` (sorted by time): for each group, the first frame of a run in which its balance
+   * rose sharply over its lowest of the lookback, the group itself rose too, and it is not faint. A frame
+   * without a full lookback before it in the record is not judged (a window that joins late agrees from
+   * then on).
+   */
+  const detect = (frames) => {
+    const found = [];
+    const start = frames.length ? frames[0].at : 0;
+    const hit = frames.map(() => [false, false, false]);
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (f.at - ONSET.lookback < start) continue;
+      const bal = balanceOf(f.g);
+      for (let x = 0; x < 3; x++) {
+        let lowBal = Infinity, lowRaw = Infinity;
+        for (let j = i - 1; j >= 0 && frames[j].at >= f.at - ONSET.lookback; j--) {
+          lowBal = Math.min(lowBal, balanceOf(frames[j].g)[x]);
+          lowRaw = Math.min(lowRaw, frames[j].g[x]);
+        }
+        if (lowBal === Infinity) continue;
+        const rise = bal[x] - lowBal;
+        hit[i][x] = rise > ONSET.rise[x] && f.g[x] - lowRaw > ONSET.raw && f.g[x] > ONSET.floor;
+        if (!hit[i][x]) continue;
+        let first = true;
+        for (let j = i - 1; j >= 0 && frames[j].at > f.at - ONSET.refractory; j--) if (hit[j][x]) first = false;
+        if (first) {
+          found.push({
+            t: f.at, group: GROUPS[x], strength: Math.min(1, 0.3 + 0.7 * (rise - ONSET.rise[x]) / 0.3),
+            pan: Math.max(-1, Math.min(1, bal[2] - bal[0])),
+          });
+        }
+      }
+    }
+    return found;
+  };
+  let detected = { version: -1, events: [] };
+  /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
+  const forcedEvents = (() => {
+    const text = query.get('events');
+    if (text === null) return null;
+    return text.split(',').filter(Boolean).map((e) => {
+      const [group, ago, strength, pan] = e.split(':');
+      return { group, ago: parseFloat(ago) || 0, strength: parseFloat(strength ?? '1'), pan: parseFloat(pan ?? '0') || 0 };
+    }).filter((e) => GROUPS.includes(e.group));
+  })();
+  const forcedGates = (() => {
+    const text = query.get('gates');
+    if (text === null) return null;
+    return Object.fromEntries(text.split(',').filter(Boolean).map((g) => {
+      const [name, v] = g.split(':');
+      return [name, Math.max(0, Math.min(1, parseFloat(v ?? '1')))];
+    }));
+  })();
+  /** The harness's probe: what a frame is drawn with in place of sound, while it measures the page. */
+  let probe = null;
+  /** Sound strength: the page's setting `sound`, 0 to 1 (0, no sound for this page). */
+  const strength = () => num('sound', 1, 0, 1);
+  /** The events of the last 10 s at `at` (local ms), oldest first, their strength by the page's. */
+  const eventsAt = (at) => {
+    const s = strength();
+    if (s <= 0) return [];
+    let list;
+    if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else if (forcedEvents) list = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else {
+      if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+      list = detected.events;
+    }
+    return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+  };
+  /**
+   * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
+   * over a second, at any time in the last two (so it holds about 2 s), against `over`.
+   */
+  const gateAt = (at, name, over = 0.4) => {
+    if (strength() <= 0) return 0;
+    if (probe) return probe.gates[name] ?? 0;
+    if (forcedGates) return forcedGates[name] ?? 0;
+    const x = GROUPS.indexOf(name);
+    let most = 0;
+    for (let end = at; end >= at - 2000; end -= 250) {
+      let sum = 0, n = 0;
+      for (let i = record.length - 1; i >= 0 && record[i].at > end - 1000; i--) {
+        if (record[i].at > end) continue;
+        sum += x < 0 ? record[i].level : record[i].g[x];
+        n++;
+      }
+      // A second needs most of its frames heard to count.
+      if (n >= 20) most = Math.max(most, sum / n);
+    }
+    const v = Math.max(0, Math.min(1, (most - over + 0.05) / 0.1));
+    return v * v * (3 - 2 * v);
+  };
+  /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
+  const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
+  let unlisten = null;
+  const followListening = () => {
+    const want = strength() > 0;
+    const s = window.termpaperSound;
+    if (want && !unlisten && s && typeof s.listen === 'function') unlisten = s.listen(keep);
+    else if (!want && unlisten) {
+      unlisten();
+      unlisten = null;
+      record.length = 0;
+      recordVersion++;
+    }
+    state.sound = want ? (unlisten ? 'listening' : 'none') : 'off';
+  };
+
+  /** The envelopes an event's effect follows, from its age in seconds; each is 0 from its life on (at most 10 s). */
+  const env = {
+    /**
+     * A push: up quickly (over about `rise` s), then back to 0 by `life`: smoothly, never faster than it
+     * came, or with `rock`, swinging back past 0 that many times as it settles (a sway).
+     */
+    push(age, { rise = 0.12, life = 8, rock = 0 } = {}) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const up = 1 - Math.exp(-age / rise);
+      const x = age / end;
+      const down = rock ? Math.cos(Math.PI * 2 * rock * x) * (1 - x) * (1 - x) : 1 - x * x * (3 - 2 * x);
+      return up * down;
+    },
+    /** A flash: at once, then fading (by half every `half` s), to 0 by `life`. */
+    flash(age, half = 0.3, life = 3) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const x = age / end;
+      return Math.pow(0.5, age / half) * (1 - x * x);
+    },
+    /** A ripple: the radius it has reached at `speed` a second, and how strong it still is (a flash). */
+    ripple(age, speed = 1, half = 0.6, life = 4) {
+      return { radius: Math.max(0, age) * speed, strength: env.flash(age, half, life) };
+    },
+  };
+
+  /**
+   * A deterministic path: a point at path time `s` for the seed and a key, a sum of slow sines (`size` each
+   * way, `period` the slowest's in seconds). Add pushes to `s` to move a thing along it.
+   */
+  const path = (seed, key, s, { size = [1, 1, 1], period = 60, parts = 3 } = {}) => size.map((amp, axis) => {
+    let v = 0;
+    for (let i = 0; i < parts; i++) {
+      const f = (1 + i + rand(seed, key, axis, i, 'f')) / period;
+      v += amp * Math.sin(2 * Math.PI * (f * s + rand(seed, key, axis, i, 'p'))) / (1 + i);
+    }
+    return v / 1.6;
+  });
 
   // Column-major 4x4 matrices.
   const m4 = {
@@ -225,12 +400,13 @@ vec3 curl(vec3 p) {
     const budget = () => (o.pixels || 640 * 360) * scale * sides() * sides();
     let gl = null;
     let app = null;
+    /** The time of the frame being drawn (local ms). */
+    let frameAt = now();
     let running = false;
     let told = false;
     let timer = 0;
     let raf = 0;
     let due = 0;
-    let last = 0;
     const stop = () => {
       running = false;
       clearTimeout(timer);
@@ -251,7 +427,7 @@ vec3 curl(vec3 p) {
       html.dataset.background = kind;
       if (why) html.dataset.error = why;
     };
-    if (o.sound) listen();
+    followListening();
     try {
       gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
     } catch (e) { gl = null; }
@@ -336,45 +512,28 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
-    /**
-     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
-     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
-     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
-     */
-    const particles = (layout, data) => {
-      const per = layout.reduce((s, [, n]) => s + n, 0);
-      const count = data.length / per;
-      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
-      const tf = gl.createTransformFeedback();
-      const updates = new Map();
-      let cur = 0;
-      return {
-        count,
-        step(prog, set) {
-          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
-          gl.useProgram(prog);
-          if (set) set(prog.u);
-          gl.enable(gl.RASTERIZER_DISCARD);
-          gl.bindVertexArray(updates.get(prog)[cur]);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
-          gl.beginTransformFeedback(gl.POINTS);
-          gl.drawArrays(gl.POINTS, 0, count);
-          gl.endTransformFeedback();
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-          gl.bindVertexArray(null);
-          gl.disable(gl.RASTERIZER_DISCARD);
-          cur = 1 - cur;
-        },
-        drawer(prog, divisor = 0, extra = []) {
-          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
-          return () => gl.bindVertexArray(vaos[cur]);
-        },
-      };
-    };
     const api = {
-      gl, canvas, sound, num, param, has, query, rand, stream, now, m4, glsl, program, buffer, mesh, particles,
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      /** The time of the frame being drawn (local ms). */
+      now: () => frameAt,
+      /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
+      loop: (period) => (((frameAt % (period * 1000)) + period * 1000) % (period * 1000)) / (period * 1000),
+      /** The same as an angle, 0 to 2 pi. */
+      phase: (period) => 2 * Math.PI * ((((frameAt % (period * 1000)) + period * 1000) % (period * 1000)) / (period * 1000)),
+      /** The sound's events of the last 10 s at the frame's time, each { t, group, strength, pan }, with its `age` in s. */
+      events: () => eventsAt(frameAt).map((e) => ({ ...e, age: (frameAt - e.t) / 1000 })),
+      /** A slow gate (see gateAt), 0 to 1, for the frame's time. */
+      gate: (name, over) => gateAt(frameAt, name, over),
+      /** The sum of pushes (env.push with `shape`) of the events `pick` keeps, each by its strength. */
+      pushes(shape, pick = () => true) {
+        let sum = 0;
+        for (const e of eventsAt(frameAt)) if (pick(e)) sum += e.strength * env.push((frameAt - e.t) / 1000, shape);
+        return sum;
+      },
+      /** The frames heard in the last `ms` (the live trace's). */
+      frames: (ms) => framesAt(frameAt, ms),
+      /** Sound strength, 0 to 1. */
+      get strength() { return strength(); },
       get seed() { return seed(); },
       get quality() { return quality(); },
       get width() { return canvas.width; },
@@ -421,23 +580,56 @@ vec3 curl(vec3 p) {
 
     // With the pixelhash parameter, a hash of what each frame drew (the harness compares windows' with it).
     const hashing = num('pixelhash', 0) > 0;
+    let readBack = new Uint8Array(0);
     const pixelHash = () => {
+      // Every pixel: a change of a point or a line a pixel wide shows in it.
       const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
       let hash = 0x811c9dc5;
-      // A 64 x 64 grid of samples over the picture, read a row at a time.
-      for (let y = 0; y < 64; y++) {
-        const row = Math.floor((y + 0.5) * h / 64);
-        const one = new Uint8Array(4 * w);
-        gl.readPixels(0, row, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
-        for (let x = 0; x < 64; x++) {
-          const at = 4 * Math.floor((x + 0.5) * w / 64);
-          for (let c = 0; c < 3; c++) hash = Math.imul(hash ^ one[at + c], 0x01000193);
-        }
+      for (let i = 0; i < readBack.length; i += 4) {
+        hash = Math.imul(hash ^ (readBack[i] | (readBack[i + 1] << 8) | (readBack[i + 2] << 16)), 0x01000193);
       }
       return (hash >>> 0).toString(16);
     };
-    // A change of quality or settings: the size follows; the page hears it (`onParams`).
+    /** A frame drawn for local time `at` (ms): the page's draw, with the time and sound of that moment. */
+    const drawAt = (at) => {
+      frameAt = at;
+      const events = eventsAt(at);
+      const counts = { low: 0, mid: 0, high: 0 };
+      for (const e of events) counts[e.group]++;
+      state.events = counts;
+      app.draw(at / 1000);
+    };
+    // With the probe parameter (the harness's), the page measured once: its picture with no sound, with an
+    // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
+    const probing = num('probe', 0) > 0;
+    const measure = () => {
+      const at = Kit.now();
+      const one = (events) => {
+        probe = { events, gates: {} };
+        drawAt(at);
+        return pixelHash();
+      };
+      const result = {};
+      try {
+        result.none = one([]);
+        for (const g of GROUPS) result[g] = one([{ group: g, ago: 0.05, strength: 1, pan: 0 }]);
+        result.old = one(GROUPS.map((g) => ({ group: g, ago: 10.5, strength: 1, pan: 0 })));
+        // The verdicts: each group's onset changes the picture within 100 ms, and 10 s after the last
+        // event the picture is the no-sound one again.
+        result.reacts = Object.fromEntries(GROUPS.map((g) => [g, result[g] !== result.none]));
+        result.settles = result.old === result.none;
+      } finally {
+        probe = null;
+      }
+      drawAt(at);
+      state.probe = result;
+    };
+    // A change of quality or settings: the size follows, listening follows Sound strength; the page hears
+    // it (`onParams`).
     changed.add(() => {
+      followListening();
       state.quality = quality();
       state.seed = seed();
       if (state.gl === 'webgl2') size();
@@ -454,19 +646,14 @@ vec3 curl(vec3 p) {
     const frame = (now) => {
       raf = 0;
       if (!running) return;
-      // The time: the local clock's seconds into the hour, small enough for a shader's float to keep its
-      // steps (a page that needs longer cycles reads now()).
-      const t = (((Kit.now() % 3600000) + 3600000) % 3600000) / 1000;
-      const dt = last ? Math.min(0.25, (now - last) / 1000) : 1 / fps;
-      last = now;
-      if (o.sound) hear(t);
       try {
-        timed(() => app.draw(t, dt));
+        timed(() => drawAt(Kit.now()));
+        if (hashing) state.pixels = pixelHash();
+        if (probing && !state.probe) measure();
       } catch (e) {
         return still(String((e && e.message) || e), 'failed');
       }
       state.drawn++;
-      if (hashing) state.pixels = pixelHash();
       due = Math.max(due + interval, now + interval * 0.5);
       plan();
     };
@@ -478,7 +665,6 @@ vec3 curl(vec3 p) {
       } else if (!running && state.gl === 'webgl2') {
         running = true;
         state.paused = false;
-        last = 0;
         due = performance.now();
         plan();
       }
@@ -497,7 +683,14 @@ vec3 curl(vec3 p) {
   /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
   const onParams = (f) => { changed.add(f); return () => changed.delete(f); };
 
-  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, get seed() { return seed(); }, get quality() { return quality(); } };
+  /** The onsets in raw frames ({ at: local ms, bands }), as a page finds them in its record. */
+  const onsets = (frames) => detect(frames.map((f, i) => {
+    const raw = groupsOf(f.bands);
+    const before = i > 0 ? groupsOf(frames[i - 1].bands) : raw;
+    return { at: f.at, g: raw.map((v, x) => (v + before[x]) / 2) };
+  }));
+
+  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, get seed() { return seed(); }, get quality() { return quality(); } };
 })();
 // ---- end of the kit ----
 
@@ -537,26 +730,23 @@ function guessPlace() {
   try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { zone = ''; }
   if (ZONES[zone]) return ZONES[zone];
   // The zone's offset from UTC, 15 degrees an hour; a temperate latitude on its side of the equator.
-  const lon = -new Date().getTimezoneOffset() / 4;
+  const lon = -new Date(Date.UTC(2026, 0, 1)).getTimezoneOffset() / 4;
   const south = /^(Australia|Antarctica|Pacific\/(Auckland|Chatham|Fiji|Tongatapu))|America\/(Argentina|Santiago|Sao_Paulo|Montevideo|Asuncion|La_Paz|Lima)/.test(zone);
   return [south ? -33 : 40, Math.max(-180, Math.min(180, lon))];
 }
 const guessed = guessPlace();
-const LAT = Kit.num('lat', guessed[0], -90, 90);
-const LON = Kit.num('lon', guessed[1], -180, 180);
-const FACING = ((Kit.num('deg', 180) % 360) + 360) % 360;
-const VIEW_ALT = Kit.num('alt', 22, -10, 80);
-const FOV = Kit.num('fov', 55, 10, 120);
-const BODIES = Kit.num('bodies', 4, 1, 12);
-const SPEED = Kit.num('speed', 1, -100000, 100000);
-const fixed = (() => {
-  const t = Kit.query.get('t');
-  if (!t) return null;
-  const ms = /^-?\d+$/.test(t) ? Number(t) : Date.parse(t);
-  return Number.isFinite(ms) ? ms : null;
-})();
-const startedAt = Date.now();
-const now = () => (fixed ?? startedAt) + (Date.now() - startedAt) * (fixed === null ? SPEED : SPEED === 1 ? 0 : SPEED);
+// The view, from the settings each frame (a saved one, the address's, or the page's own; the place guessed).
+let LAT = 0, LON = 0, FACING = 180, VIEW_ALT = 22, FOV = 55, BODIES = 4;
+function readView() {
+  LAT = Kit.num('lat', guessed[0], -90, 90);
+  LON = Kit.num('lon', guessed[1], -180, 180);
+  FACING = ((Kit.num('deg', 180) % 360) + 360) % 360;
+  VIEW_ALT = Kit.num('alt', 22, -10, 80);
+  FOV = Kit.num('fov', 55, 10, 120);
+  BODIES = Kit.num('bodies', 4, 1, 8);
+}
+/** UTC milliseconds of a local time, as the ephemeris counts. */
+const utcOf = (local) => local + new Date(local).getTimezoneOffset() * 60000;
 
 // ---- The ephemeris: low precision, a fraction of a degree ----
 const RAD = Math.PI / 180;
@@ -684,6 +874,21 @@ const STARS = [
   [12.2524, -58.749, 2.79, -0.23], [7.4525, 8.289, 2.89, -0.09], [5.9954, 37.213, 2.62, -0.08], [15.3455, 71.834, 3.0, 0.05],
   [19.7496, 45.131, 2.87, -0.03], [1.9066, 63.67, 3.38, -0.15], [16.6194, -10.567, 2.56, 0.02], [17.7245, 4.567, 2.77, 1.16],
 ];
+// Constellation lines, each a pair of the catalogue's stars by right ascension (hours): Orion, the Plough,
+// Cassiopeia, Cygnus and the summer triangle, the Southern Cross, Scorpius, Leo, Gemini, Canis Major and
+// the square of Pegasus.
+const FIGURES = [
+  [5.9195, 5.4189], [5.9195, 5.6793], [5.4189, 5.5334], [5.5334, 5.6036], [5.6036, 5.6793], [5.6793, 5.7959], [5.5334, 5.2423],
+  [13.7923, 13.3987], [13.3987, 12.9005], [12.9005, 12.2571], [12.2571, 11.0621], [11.0621, 11.0307], [11.0307, 11.8972], [11.8972, 12.2571],
+  [0.153, 0.6751], [0.6751, 0.9451], [0.9451, 1.4302], [1.4302, 1.9066],
+  [20.6905, 20.3705], [20.3705, 19.512], [20.7702, 20.3705], [20.3705, 19.7496], [18.6156, 20.6905], [20.6905, 19.8464], [19.8464, 18.6156],
+  [12.4433, 12.5194], [12.7954, 12.2524],
+  [16.0906, 16.0056], [15.9809, 16.0056], [16.0056, 16.4901], [16.4901, 16.598], [16.598, 16.8361], [16.8361, 17.7081], [17.7081, 17.5601], [17.5601, 17.5127],
+  [10.1395, 10.3329], [10.3329, 11.2351], [11.2351, 11.8177], [11.8177, 10.1395],
+  [7.5767, 7.7553], [7.7553, 6.6285], [7.5767, 6.3827],
+  [6.7525, 6.3783], [6.7525, 6.9771], [6.9771, 7.1399], [7.1399, 7.4016],
+  [23.0794, 23.0629], [23.0629, 0.1398], [0.1398, 0.2206], [0.2206, 23.0794],
+];
 /** A star's colour from its B-V. */
 function starColour(bv) {
   const stops = [[-0.3, [0.62, 0.72, 1.0]], [0.0, [0.86, 0.9, 1.0]], [0.6, [1.0, 0.97, 0.9]], [1.0, [1.0, 0.86, 0.66]], [1.5, [1.0, 0.74, 0.5]], [2.0, [1.0, 0.62, 0.38]]];
@@ -710,7 +915,7 @@ in vec2 vUv;
 out vec4 o;
 uniform vec3 uF, uR, uU, uSun, uMoon;
 uniform vec2 uTan;
-uniform float uMoonLight, uTime;
+uniform float uMoonLight;
 uniform vec2 uSunCos;
 uniform mat3 uToGal;
 ${Kit.glsl.noise}
@@ -752,7 +957,7 @@ in vec4 aLook;
 uniform vec3 uF, uR, uU;
 uniform vec2 uTan;
 uniform mat3 uToHor;
-uniform float uSky, uMoon, uPx, uTime;
+uniform float uSky, uMoon, uPx, uTwinkle;
 out vec3 vCol;
 out float vAlpha;
 ${Kit.glsl.noise}
@@ -773,7 +978,8 @@ void main() {
   float low = smoothstep(-0.01, 0.2, h.z);
   float limit = 5.5 - 11.0 * pow(uSky, 0.8) - 1.5 * uMoon;
   float seen = clamp((limit - mag) / 1.5, 0.0, 1.0) * min(1.0, flux * 1.4 + 0.15) * low;
-  float twinkle = 1.0 + 0.25 * (noise2(vec2(float(gl_VertexID) * 7.3, uTime * 6.0)) - 0.5) * (1.2 - h.z);
+  // Twinkling: noise along a circle through its domain, turned by the phase (no jump, however late).
+  float twinkle = 1.0 + 0.25 * (noise2(vec2(float(gl_VertexID) * 7.3 + 19.0 * cos(uTwinkle), 19.0 * sin(uTwinkle))) - 0.5) * (1.2 - h.z);
   vAlpha = seen * twinkle;
   vCol = aLook.rgb * mix(vec3(1.0, 0.7, 0.5), vec3(1.0), low);
   gl_PointSize = clamp((3.4 - 0.5 * mag) * uPx, 1.5, 10.0);
@@ -789,6 +995,20 @@ void main() {
   float a = exp(-r * 3.0) * vAlpha * 1.3;
   o = vec4(vCol * a, a);
 }`;
+
+// Lines: the constellations' figures, shooting stars and a meteor shower, placed on the screen by the page.
+const LINE_VS = `
+in vec2 aAt;
+in vec4 aLook;
+out vec4 vLook;
+void main() {
+  vLook = aLook;
+  gl_Position = vec4(aAt, 0.0, 1.0);
+}`;
+const LINE_FS = `
+in vec4 vLook;
+out vec4 o;
+void main() { o = vec4(vLook.rgb * vLook.a, vLook.a); }`;
 
 const MOON_VS = `
 uniform vec2 uAt, uSize;
@@ -827,37 +1047,35 @@ Kit.start({
     const sky = k.program(Kit.glsl.screen, SKY_FS);
     const points = k.program(POINT_VS, POINT_FS);
     const moon = k.program(MOON_VS, MOON_FS);
-    const PER = 7;
-    const stride = PER;
+    const lines = k.program(LINE_VS, LINE_FS);
+    const stride = 7;
+    // The planets first, then the stars brightest first: a count of stars draws the brightest.
+    const byMag = STARS.map((star, i) => [star, i]).sort((a, b) => a[0][2] - b[0][2]);
     const data = new Float32Array((STARS.length + 7) * stride);
     const starBuf = k.buffer(data, gl.DYNAMIC_DRAW);
     const vao = k.mesh(points, [{ buffer: starBuf, layout: [['aDir', 3], ['aLook', 4]] }]);
+    const MAX_LINES = 400;
+    const lineData = new Float32Array(MAX_LINES * 2 * 6);
+    const lineBuf = k.buffer(lineData, gl.DYNAMIC_DRAW);
+    const lineVao = k.mesh(lines, [{ buffer: lineBuf, layout: [['aAt', 2], ['aLook', 4]] }]);
+    const starAt = new Map(STARS.map(([ra], i) => [ra.toFixed(4), i]));
+    const figureIndex = FIGURES.map(([a, b]) => [starAt.get(a.toFixed(4)), starAt.get(b.toFixed(4))]).filter(([a, b]) => a !== undefined && b !== undefined);
+    const eqOfDate = new Array(STARS.length);
     let starsT = null;
     // J2000 equatorial to galactic.
     const toGal = new Float32Array([-0.0548755604, 0.4941094279, -0.8676661490, -0.8734370902, -0.4448296300, -0.1980763734, -0.4838350155, 0.7469822445, 0.4559837762]);
     let last = null;
     const fill = (e) => {
-      // The stars' places of date change slowly: made again a day at a time.
+      // The stars' places of date change slowly: worked out again a day at a time (a cache, not a state).
       if (starsT === null || Math.abs(e.T - starsT) > 1 / 36525) {
         starsT = e.T;
-        STARS.forEach(([ra, dec, mag, bv], i) => {
-          const q = starOfDate(ra, dec, e.T, e.eps);
-          data.set([...q, ...starColour(bv), mag], i * stride);
-        });
+        STARS.forEach(([ra, dec], i) => { eqOfDate[i] = starOfDate(ra, dec, e.T, e.eps); });
+        byMag.forEach(([[, , mag, bv], i], n) => data.set([...eqOfDate[i], ...starColour(bv), mag], (7 + n) * stride));
       }
-      e.planets.forEach((p, i) => data.set([...p.eq, ...p.color, p.mag], (STARS.length + i) * stride));
+      e.planets.forEach((p, i) => data.set([...p.eq, ...p.color, p.mag], i * stride));
       gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    };
-    const az0 = FACING * RAD, alt0 = VIEW_ALT * RAD;
-    const F = [Math.sin(az0) * Math.cos(alt0), Math.cos(az0) * Math.cos(alt0), Math.sin(alt0)];
-    const R = [Math.cos(az0), -Math.sin(az0), 0];
-    const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
-    const project = (h) => {
-      const z = h[0] * F[0] + h[1] * F[1] + h[2] * F[2];
-      const ty = Math.tan(FOV * RAD / 2), tx = ty * k.width / k.height;
-      return z <= 0 ? null : [(h[0] * R[0] + h[1] * R[1] + h[2] * R[2]) / z / tx, (h[0] * U[0] + h[1] * U[1] + h[2] * U[2]) / z / ty];
     };
     k.info(() => last && {
       lat: +LAT.toFixed(2), lon: +LON.toFixed(2), deg: FACING, guessed: { place: !Kit.has('lat') || !Kit.has('lon'), facing: !Kit.has('deg') },
@@ -865,10 +1083,21 @@ Kit.start({
       sun: { alt: Math.round(last.sun.alt), az: Math.round(last.sun.az) },
       moon: { alt: Math.round(last.moon.alt), az: Math.round(last.moon.az), lit: +last.lit.toFixed(2) },
       planets: Object.fromEntries(last.planets.map((p) => [p.name, { alt: Math.round(p.alt), az: Math.round(p.az) }])),
+      stars: last.stars, shooting: last.shooting, meteors: last.meteors,
     });
     return {
-      draw(t) {
-        const ms = now();
+      draw() {
+        readView();
+        const az0 = FACING * RAD, alt0 = VIEW_ALT * RAD;
+        const F = [Math.sin(az0) * Math.cos(alt0), Math.cos(az0) * Math.cos(alt0), Math.sin(alt0)];
+        const R = [Math.cos(az0), -Math.sin(az0), 0];
+        const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
+        const ty = Math.tan(FOV * RAD / 2), tx = ty * k.width / k.height;
+        const project = (h) => {
+          const z = h[0] * F[0] + h[1] * F[1] + h[2] * F[2];
+          return z <= 0 ? null : [(h[0] * R[0] + h[1] * R[1] + h[2] * R[2]) / z / tx, (h[0] * U[0] + h[1] * U[1] + h[2] * U[2]) / z / ty];
+        };
+        const ms = utcOf(k.now());
         const e = ephemeris(ms);
         const m = horizonToEq(e.gmst);
         fill(e);
@@ -882,13 +1111,67 @@ Kit.start({
         const sunDir = fromAltAz(sun.alt, sun.az);
         const cosE = e.sun[0] * e.moon[0] + e.sun[1] * e.moon[1] + e.sun[2] * e.moon[2];
         const lit = (1 - cosE) / 2;
-        last = {
-          ms, sun, lit, moon: { alt: moonAlt, az: moonGeo.az },
-          planets: e.planets.map((p) => ({ name: p.name, ...altAz(toHorizon(m, p.eq)) })),
-        };
         const skyLight = Math.max(0, Math.min(1, (sunDir[2] + 0.2) / 0.35));
         const moonLight = Math.max(0, moonH[2]) > 0 ? lit * Math.min(1, moonH[2] * 4) : 0;
-        const ty = Math.tan(FOV * RAD / 2), tx = ty * k.width / k.height;
+        const dark = 1 - skyLight;
+        const stars = Math.min(STARS.length, Math.round(Kit.num('stars', STARS.length, 20, STARS.length)));
+
+        // The lines: the figures (with `lines`), shooting stars at high onsets, and while highs are kept up,
+        // a meteor shower; each placed and timed from the seed and the time alone.
+        let n = 0;
+        const line = (a, b, col, alpha) => {
+          if (n >= MAX_LINES || alpha <= 0.002) return;
+          lineData.set([a[0], a[1], ...col, alpha, b[0], b[1], ...col, alpha], n * 12);
+          n++;
+        };
+        if (Kit.num('lines', 0) > 0) {
+          for (const [a, b] of figureIndex) {
+            const ha = toHorizon(m, eqOfDate[a]), hb = toHorizon(m, eqOfDate[b]);
+            if (ha[2] < 0 || hb[2] < 0) continue;
+            const pa = project(ha), pb = project(hb);
+            if (pa && pb) line(pa, pb, [0.55, 0.65, 0.95], 0.22 * dark);
+          }
+        }
+        let shooting = 0;
+        for (const ev of k.events()) {
+          if (ev.group !== 'high') continue;
+          const r = (key) => k.rand(k.seed, Math.round(ev.t), key);
+          const age = ev.age;
+          const glow = ev.strength * k.env.flash(age, 0.25, 1.5) * (0.35 + 0.65 * dark);
+          if (glow <= 0) continue;
+          // Placed across the screen by the balance it came with; falling one way or the other.
+          const x0 = ev.pan * 0.7 + (r('x') - 0.5) * 0.3, y0 = 0.2 + 0.6 * r('y');
+          const ang = -Math.PI / 2 + (r('a') - 0.5) * 1.6;
+          const run = 0.35 + 0.25 * r('l');
+          const head = Math.min(1, age / 0.5);
+          const hx = x0 + Math.cos(ang) * run * head, hy = y0 + Math.sin(ang) * run * head;
+          line([hx - Math.cos(ang) * 0.12, hy - Math.sin(ang) * 0.12], [hx, hy], [1.0, 0.95, 0.85], glow);
+          shooting++;
+        }
+        let meteors = 0;
+        const shower = k.gate('high', 0.35);
+        if (shower > 0) {
+          const slot = 350;
+          const radiant = [(k.rand(k.seed, 'radiant', 0) - 0.5) * 1.2, 0.3 + 0.5 * k.rand(k.seed, 'radiant', 1)];
+          const nowSlot = Math.floor(k.now() / slot);
+          for (let j = nowSlot - 3; j <= nowSlot; j++) {
+            if (k.rand(k.seed, j, 'm') > 0.7) continue;
+            const age = (k.now() - (j + k.rand(k.seed, j, 'o')) * slot) / 1000;
+            const glow = shower * k.env.flash(age, 0.15, 0.8) * (0.3 + 0.7 * dark);
+            if (glow <= 0) continue;
+            const ang = k.rand(k.seed, j, 'a') * Math.PI * 2;
+            const from = 0.1 + 0.4 * k.rand(k.seed, j, 'r');
+            const reach = from + 0.25 * Math.min(1, age / 0.4);
+            const at = (r) => [radiant[0] + Math.cos(ang) * r, radiant[1] + Math.sin(ang) * r];
+            line(at(reach - 0.08), at(reach), [0.95, 0.9, 1.0], glow);
+            meteors++;
+          }
+        }
+        last = {
+          ms, sun, lit, moon: { alt: moonAlt, az: moonGeo.az }, stars, shooting, meteors,
+          planets: e.planets.map((p) => ({ name: p.name, ...altAz(toHorizon(m, p.eq)) })),
+        };
+
         gl.viewport(0, 0, k.width, k.height);
         gl.disable(gl.BLEND);
         gl.useProgram(sky);
@@ -897,14 +1180,13 @@ Kit.start({
         gl.uniform3fv(sky.u.uSun, sunDir);
         gl.uniform1f(sky.u.uMoonLight, moonLight);
         gl.uniform2f(sky.u.uSunCos, Math.cos(0.27 * BODIES * 1.15 * RAD), Math.cos(0.27 * BODIES * 0.85 * RAD));
-        gl.uniform1f(sky.u.uTime, t);
         // Horizontal to galactic: horizontal to equatorial (of date, near enough J2000's), then galactic.
         const h2e = new Float32Array([...m[0], ...m[1], ...m[2]]);
         const g = new Float32Array(9);
         for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) {
-          let s = 0;
-          for (let q = 0; q < 3; q++) s += toGal[q * 3 + r] * h2e[c * 3 + q];
-          g[c * 3 + r] = s;
+          let sum = 0;
+          for (let q = 0; q < 3; q++) sum += toGal[q * 3 + r] * h2e[c * 3 + q];
+          g[c * 3 + r] = sum;
         }
         gl.uniformMatrix3fv(sky.u.uToGal, false, g);
         k.fullscreen();
@@ -918,9 +1200,19 @@ Kit.start({
         gl.uniform1f(points.u.uSky, skyLight);
         gl.uniform1f(points.u.uMoon, moonLight);
         gl.uniform1f(points.u.uPx, Math.max(0.6, k.height / 400));
-        gl.uniform1f(points.u.uTime, t);
+        // Twinkling's phase, pushed on by each onset and easing back slowly.
+        gl.uniform1f(points.u.uTwinkle, k.phase(20) + 3.0 * k.pushes({ rise: 0.04, life: 6 }));
         gl.bindVertexArray(vao);
-        gl.drawArrays(gl.POINTS, 0, STARS.length + e.planets.length);
+        gl.drawArrays(gl.POINTS, 0, 7 + stars);
+        if (n > 0) {
+          gl.blendFunc(gl.ONE, gl.ONE);
+          gl.useProgram(lines);
+          gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineData, 0, n * 12);
+          gl.bindBuffer(gl.ARRAY_BUFFER, null);
+          gl.bindVertexArray(lineVao);
+          gl.drawArrays(gl.LINES, 0, n * 2);
+        }
         // The moon, at BODIES times its size, its phase lit from the sun's side.
         const at = project(moonH);
         if (at && moonH[2] > -0.02) {
@@ -943,6 +1235,7 @@ Kit.start({
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           k.fullscreen();
         }
+        gl.bindVertexArray(null);
       },
     };
   },

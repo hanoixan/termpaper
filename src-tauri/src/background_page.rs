@@ -938,7 +938,7 @@ fn runtime(offline: bool, boot: &str) -> String {
     else if (what === 'show') {{ told = false; if (document.visibilityState !== 'hidden' && held) show(); }}
     else if (what === 'sound' && Array.isArray(e.data.bands)) {{
       heard++;
-      const frame = Object.freeze({{ bands: Float32Array.from(e.data.bands), level: +e.data.level || 0 }});
+      const frame = Object.freeze({{ bands: Float32Array.from(e.data.bands), level: +e.data.level || 0, at: +e.data.at || Date.now() }});
       for (const f of hearing) try {{ f(frame); }} catch (x) {{}}
     }} else if (what === 'params' && e.data.params && typeof e.data.params === 'object') {{
       const p = e.data.params;

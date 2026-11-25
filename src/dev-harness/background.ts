@@ -456,7 +456,7 @@ const field = (value: unknown, path: string): unknown => path.split('.').reduce<
 
 /**
  * The GPU backgrounds' check (harness/checks/gpu-backgrounds.json): the page's frames over `sampleMs`
- * (2000) as its runtime counted them, against the cap its kit says (`fps`, `underCap`), the contexts its
+ * (2000) as its runtime counted them, against the cap its kit says (`fps`, `underCap`, `holdsCap`), the contexts its
  * canvases made (`webgl2`), the frames its kit drew (`drawn`, `moving`), the sound frames it was handed
  * (`heard`), and what its `termpaperInfo` says (`info`). With `page`, first waits (up to `timeoutMs`) for
  * that page to answer, shown. With `hidden`, the window is first taken for minimised or shown again, as
@@ -489,6 +489,8 @@ export async function backgroundStats(params: Record<string, unknown>) {
     fps,
     cap,
     underCap: cap > 0 && fps <= cap + Math.max(1, cap * 0.1),
+    // Holding its cap: drawing at least 80% of the frames it may.
+    holdsCap: cap > 0 && fps >= cap * 0.8,
     frames,
     drawn,
     moving: drawn > 0,

@@ -4,10 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gyroid</title>
-<meta name="description" content="A glassy isosurface morphing between a gyroid, a Schwarz P surface and a torus knot; ripples follow the sound's bass (and a slow pulse of their own without it). Parameters: fps, scale.">
+<meta name="description" content="A glassy isosurface morphing between a gyroid, a Schwarz P surface and a torus knot. Each onset in the sound sends a ripple across it from a point its balance picks, and pushes the morph on (it sways back a little); kept-up bass melts it toward the torus knot. Settings: shape mix, morph speed, glass colour, refraction, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#06121a}</style>
-<!-- The page's settings, which Termpaper shows under its address (none yet: [] ). -->
-<script type="application/termpaper-params">[]</script>
+<!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
+<script type="application/termpaper-params">
+[
+{"id": "shape", "label": "Shape mix", "type": "choice", "options": [{"value": "cycle", "label": "Each in turn"}, {"value": "gyroid", "label": "Gyroid"}, {"value": "schwarz-p", "label": "Schwarz P"}, {"value": "torus-knot", "label": "Torus knot"}], "default": "cycle", "live": true},
+{"id": "speed", "label": "Morph speed", "type": "range", "min": 0.2, "max": 3, "step": 0.1, "live": true, "default": 1},
+{"id": "glass", "label": "Glass colour", "type": "colour", "default": "#8cd9f2", "live": true},
+{"id": "refraction", "label": "Refraction", "type": "range", "min": 0, "max": 1, "step": 0.05, "live": true, "default": 0.5},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
+</script>
 </head>
 <body>
 <script>
@@ -16,10 +24,14 @@
 // rate and a capped number of pixels (scaled up to the window), paused while hidden, and a still
 // picture where WebGL2 is missing or lost.
 //
-// The rule for a page: its frame is a pure function of (seed, time, settings, quality, size), with sound
-// only an additive, momentary modifier on top. No state carried from one frame to the next, no
-// Math.random, no counting frames: time is `now()` (the exact local clock, or the `t` the page was given),
-// randomness is `rand(seed, ...keys)`, and the same inputs draw the same picture in every window. ----
+// The rule for a page: its frame is a pure function of (seed, exact local time, settings, quality, size,
+// and the sound's events). No state carried from one frame to the next, no Math.random, no counting
+// frames, no time summed frame by frame, no seeding from the clock: time is `now()` (the exact local
+// clock, or the `t` the page was given), randomness is `rand(seed, ...keys)`, and the same inputs draw the
+// same picture in every window. The one memory is the record of the sound heard in the last 10 s, from
+// which the events and gates are derived, never simulation state. Raw loudness only opens slow gates;
+// events come from a band group's rise against the others; each event's effect is a fixed envelope that
+// ends within 10 s. Shaders are given time as phases (`loop`, `phase`), never as a large number. ----
 const Kit = (() => {
   'use strict';
   const query = new URLSearchParams(location.search);
@@ -44,6 +56,17 @@ const Kit = (() => {
     const own = declared.find((d) => d && d.id === name);
     return own && own.default !== undefined ? own.default : fallback;
   };
+  /** Switch `name`: on for true, 1, 'true' or 'on'. */
+  const flag = (name, fallback = false) => {
+    const v = param(name, fallback);
+    return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
+  };
+  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const colour = (name, fallback = '#ffffff') => {
+    const v = String(param(name, fallback));
+    const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  };
   /** Whether setting `name` is given (saved, or in the query), not left to the page. */
   const has = (name) => (given && given.values && given.values[name] !== undefined) || query.has(name);
   /** Setting `name` as a number within lo..hi, or `fallback` when it is not given. */
@@ -67,43 +90,9 @@ const Kit = (() => {
     : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
   const html = document.documentElement;
   /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
-  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, seed: 0, pixels: null, budget: 0, withinBudget: true };
+  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, seed: 0, pixels: null, budget: 0, withinBudget: true, events: { low: 0, mid: 0, high: 0 }, gates: {}, probe: null };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
-
-  // Sound: Termpaper's spectrum (32 bands and a level, 0 to 1) while it gives one, else the page's own.
-  const BANDS = 32;
-  const sound = { bands: new Float32Array(BANDS), level: 0, live: false };
-  const heard = new Float32Array(BANDS);
-  let heardLevel = 0;
-  let heardAt = -1e9;
-  const listen = () => {
-    state.sound = 'self';
-    const s = window.termpaperSound;
-    if (!s || typeof s.listen !== 'function') return;
-    s.listen((f) => {
-      for (let i = 0; i < BANDS; i++) heard[i] = f.bands[i] || 0;
-      heardLevel = f.level || 0;
-      heardAt = performance.now();
-    });
-  };
-  const hear = (t) => {
-    sound.live = performance.now() - heardAt < 750;
-    state.sound = sound.live ? 'live' : 'self';
-    if (sound.live) {
-      sound.bands.set(heard);
-      sound.level = heardLevel;
-      return;
-    }
-    // By itself: a slow beat in the low bands, and a drift through the rest.
-    const beat = Math.pow(1 - ((t * 0.9) % 1), 3);
-    for (let i = 0; i < BANDS; i++) {
-      const x = i / BANDS;
-      const drift = 0.5 + 0.5 * Math.sin(t * (0.31 + x * 0.7) + i * 1.7) * Math.sin(t * 0.13 + i * 0.5);
-      sound.bands[i] = Math.max(0, Math.min(1, (0.45 - 0.25 * x) * drift + (x < 0.2 ? beat * (0.6 - x * 2) : 0)));
-    }
-    sound.level = 0.25 + 0.2 * beat + 0.1 * Math.sin(t * 0.21);
-  };
 
   /**
    * A number 0..1 from a seed and any keys (numbers or text), the same for the same ones each time: the
@@ -123,7 +112,10 @@ const Kit = (() => {
     return ((h ^ (h >>> 14)) >>> 0) / 4294967296;
   };
 
-  /** A seeded stream of numbers 0..1, each call the next: state carried, so outside the rule (older pages). */
+  /**
+   * A seeded sequence of numbers 0..1, each call the next: for a computation run from a fixed start each
+   * time (a game round's plan, from the seed and the round), never carried from frame to frame.
+   */
   const stream = (seed) => {
     let a = seed >>> 0;
     return () => {
@@ -134,6 +126,197 @@ const Kit = (() => {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   };
+
+  // ---- Sound, by the rules: a band group counts only against the mean of the others, an onset is a
+  // sudden rise of that balance, raw loudness only opens slow gates, and every effect of an event is a
+  // fixed envelope from its onset time, its group, its strength and the seed, over at most 10 s.
+  //
+  // The one memory a page keeps is the record of what it heard: the frames of the last 10 s (from
+  // Termpaper, stamped with when they were heard, the same for every window). The events and the gates
+  // are pure functions of that record and the time, so every window hearing the same sound finds the same
+  // onsets, give or take a frame. ----
+  const BANDS = 32;
+  const GROUPS = ['low', 'mid', 'high'];
+  /** The bands of each group: under 150 Hz, to 1.5 kHz, above. */
+  const RANGES = [[0, 8], [8, 20], [20, 32]];
+  const RECORD_MS = 10500;
+  const LIFE_MS = 10000;
+  /**
+   * An onset: the balance up by RISE (the low group's higher: its few bins swing more by chance) over its
+   * lowest of the last LOOKBACK ms, the group itself up by RAW. Each frame's groups are the mean of its
+   * own and the frame before's, so a one-frame swing counts for half.
+   */
+  const ONSET = { rise: [0.16, 0.12, 0.12], raw: 0.06, floor: 0.1, lookback: 300, refractory: 160 };
+  const record = [];
+  let recordVersion = 0;
+  const groupsOf = (bands) => RANGES.map(([a, b]) => {
+    let s = 0;
+    for (let i = a; i < b; i++) s += bands[i] || 0;
+    return s / (b - a);
+  });
+  const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
+  /** Local milliseconds of a UTC time, as now() counts. */
+  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
+  const keep = (frame) => {
+    const at = localOf(frame.at || Date.now());
+    if (record.length && at <= record[record.length - 1].at) return;
+    const bands = Float32Array.from(frame.bands || []);
+    const raw = groupsOf(bands);
+    const before = record[record.length - 1];
+    const g = before ? raw.map((v, i) => (v + before.raw[i]) / 2) : raw;
+    record.push({ at, bands, raw, g, level: frame.level || 0 });
+    while (record.length && record[0].at < at - RECORD_MS) record.shift();
+    recordVersion++;
+  };
+  /**
+   * The onsets in `frames` (sorted by time): for each group, the first frame of a run in which its balance
+   * rose sharply over its lowest of the lookback, the group itself rose too, and it is not faint. A frame
+   * without a full lookback before it in the record is not judged (a window that joins late agrees from
+   * then on).
+   */
+  const detect = (frames) => {
+    const found = [];
+    const start = frames.length ? frames[0].at : 0;
+    const hit = frames.map(() => [false, false, false]);
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (f.at - ONSET.lookback < start) continue;
+      const bal = balanceOf(f.g);
+      for (let x = 0; x < 3; x++) {
+        let lowBal = Infinity, lowRaw = Infinity;
+        for (let j = i - 1; j >= 0 && frames[j].at >= f.at - ONSET.lookback; j--) {
+          lowBal = Math.min(lowBal, balanceOf(frames[j].g)[x]);
+          lowRaw = Math.min(lowRaw, frames[j].g[x]);
+        }
+        if (lowBal === Infinity) continue;
+        const rise = bal[x] - lowBal;
+        hit[i][x] = rise > ONSET.rise[x] && f.g[x] - lowRaw > ONSET.raw && f.g[x] > ONSET.floor;
+        if (!hit[i][x]) continue;
+        let first = true;
+        for (let j = i - 1; j >= 0 && frames[j].at > f.at - ONSET.refractory; j--) if (hit[j][x]) first = false;
+        if (first) {
+          found.push({
+            t: f.at, group: GROUPS[x], strength: Math.min(1, 0.3 + 0.7 * (rise - ONSET.rise[x]) / 0.3),
+            pan: Math.max(-1, Math.min(1, bal[2] - bal[0])),
+          });
+        }
+      }
+    }
+    return found;
+  };
+  let detected = { version: -1, events: [] };
+  /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
+  const forcedEvents = (() => {
+    const text = query.get('events');
+    if (text === null) return null;
+    return text.split(',').filter(Boolean).map((e) => {
+      const [group, ago, strength, pan] = e.split(':');
+      return { group, ago: parseFloat(ago) || 0, strength: parseFloat(strength ?? '1'), pan: parseFloat(pan ?? '0') || 0 };
+    }).filter((e) => GROUPS.includes(e.group));
+  })();
+  const forcedGates = (() => {
+    const text = query.get('gates');
+    if (text === null) return null;
+    return Object.fromEntries(text.split(',').filter(Boolean).map((g) => {
+      const [name, v] = g.split(':');
+      return [name, Math.max(0, Math.min(1, parseFloat(v ?? '1')))];
+    }));
+  })();
+  /** The harness's probe: what a frame is drawn with in place of sound, while it measures the page. */
+  let probe = null;
+  /** Sound strength: the page's setting `sound`, 0 to 1 (0, no sound for this page). */
+  const strength = () => num('sound', 1, 0, 1);
+  /** The events of the last 10 s at `at` (local ms), oldest first, their strength by the page's. */
+  const eventsAt = (at) => {
+    const s = strength();
+    if (s <= 0) return [];
+    let list;
+    if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else if (forcedEvents) list = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else {
+      if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+      list = detected.events;
+    }
+    return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+  };
+  /**
+   * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
+   * over a second, at any time in the last two (so it holds about 2 s), against `over`.
+   */
+  const gateAt = (at, name, over = 0.4) => {
+    if (strength() <= 0) return 0;
+    if (probe) return probe.gates[name] ?? 0;
+    if (forcedGates) return forcedGates[name] ?? 0;
+    const x = GROUPS.indexOf(name);
+    let most = 0;
+    for (let end = at; end >= at - 2000; end -= 250) {
+      let sum = 0, n = 0;
+      for (let i = record.length - 1; i >= 0 && record[i].at > end - 1000; i--) {
+        if (record[i].at > end) continue;
+        sum += x < 0 ? record[i].level : record[i].g[x];
+        n++;
+      }
+      // A second needs most of its frames heard to count.
+      if (n >= 20) most = Math.max(most, sum / n);
+    }
+    const v = Math.max(0, Math.min(1, (most - over + 0.05) / 0.1));
+    return v * v * (3 - 2 * v);
+  };
+  /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
+  const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
+  let unlisten = null;
+  const followListening = () => {
+    const want = strength() > 0;
+    const s = window.termpaperSound;
+    if (want && !unlisten && s && typeof s.listen === 'function') unlisten = s.listen(keep);
+    else if (!want && unlisten) {
+      unlisten();
+      unlisten = null;
+      record.length = 0;
+      recordVersion++;
+    }
+    state.sound = want ? (unlisten ? 'listening' : 'none') : 'off';
+  };
+
+  /** The envelopes an event's effect follows, from its age in seconds; each is 0 from its life on (at most 10 s). */
+  const env = {
+    /**
+     * A push: up quickly (over about `rise` s), then back to 0 by `life`: smoothly, never faster than it
+     * came, or with `rock`, swinging back past 0 that many times as it settles (a sway).
+     */
+    push(age, { rise = 0.12, life = 8, rock = 0 } = {}) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const up = 1 - Math.exp(-age / rise);
+      const x = age / end;
+      const down = rock ? Math.cos(Math.PI * 2 * rock * x) * (1 - x) * (1 - x) : 1 - x * x * (3 - 2 * x);
+      return up * down;
+    },
+    /** A flash: at once, then fading (by half every `half` s), to 0 by `life`. */
+    flash(age, half = 0.3, life = 3) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const x = age / end;
+      return Math.pow(0.5, age / half) * (1 - x * x);
+    },
+    /** A ripple: the radius it has reached at `speed` a second, and how strong it still is (a flash). */
+    ripple(age, speed = 1, half = 0.6, life = 4) {
+      return { radius: Math.max(0, age) * speed, strength: env.flash(age, half, life) };
+    },
+  };
+
+  /**
+   * A deterministic path: a point at path time `s` for the seed and a key, a sum of slow sines (`size` each
+   * way, `period` the slowest's in seconds). Add pushes to `s` to move a thing along it.
+   */
+  const path = (seed, key, s, { size = [1, 1, 1], period = 60, parts = 3 } = {}) => size.map((amp, axis) => {
+    let v = 0;
+    for (let i = 0; i < parts; i++) {
+      const f = (1 + i + rand(seed, key, axis, i, 'f')) / period;
+      v += amp * Math.sin(2 * Math.PI * (f * s + rand(seed, key, axis, i, 'p'))) / (1 + i);
+    }
+    return v / 1.6;
+  });
 
   // Column-major 4x4 matrices.
   const m4 = {
@@ -223,12 +406,13 @@ vec3 curl(vec3 p) {
     const budget = () => (o.pixels || 640 * 360) * scale * sides() * sides();
     let gl = null;
     let app = null;
+    /** The time of the frame being drawn (local ms). */
+    let frameAt = now();
     let running = false;
     let told = false;
     let timer = 0;
     let raf = 0;
     let due = 0;
-    let last = 0;
     const stop = () => {
       running = false;
       clearTimeout(timer);
@@ -249,7 +433,7 @@ vec3 curl(vec3 p) {
       html.dataset.background = kind;
       if (why) html.dataset.error = why;
     };
-    if (o.sound) listen();
+    followListening();
     try {
       gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
     } catch (e) { gl = null; }
@@ -334,45 +518,28 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
-    /**
-     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
-     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
-     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
-     */
-    const particles = (layout, data) => {
-      const per = layout.reduce((s, [, n]) => s + n, 0);
-      const count = data.length / per;
-      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
-      const tf = gl.createTransformFeedback();
-      const updates = new Map();
-      let cur = 0;
-      return {
-        count,
-        step(prog, set) {
-          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
-          gl.useProgram(prog);
-          if (set) set(prog.u);
-          gl.enable(gl.RASTERIZER_DISCARD);
-          gl.bindVertexArray(updates.get(prog)[cur]);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
-          gl.beginTransformFeedback(gl.POINTS);
-          gl.drawArrays(gl.POINTS, 0, count);
-          gl.endTransformFeedback();
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-          gl.bindVertexArray(null);
-          gl.disable(gl.RASTERIZER_DISCARD);
-          cur = 1 - cur;
-        },
-        drawer(prog, divisor = 0, extra = []) {
-          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
-          return () => gl.bindVertexArray(vaos[cur]);
-        },
-      };
-    };
     const api = {
-      gl, canvas, sound, num, param, has, query, rand, stream, now, m4, glsl, program, buffer, mesh, particles,
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      /** The time of the frame being drawn (local ms). */
+      now: () => frameAt,
+      /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
+      loop: (period) => (((frameAt % (period * 1000)) + period * 1000) % (period * 1000)) / (period * 1000),
+      /** The same as an angle, 0 to 2 pi. */
+      phase: (period) => 2 * Math.PI * ((((frameAt % (period * 1000)) + period * 1000) % (period * 1000)) / (period * 1000)),
+      /** The sound's events of the last 10 s at the frame's time, each { t, group, strength, pan }, with its `age` in s. */
+      events: () => eventsAt(frameAt).map((e) => ({ ...e, age: (frameAt - e.t) / 1000 })),
+      /** A slow gate (see gateAt), 0 to 1, for the frame's time. */
+      gate: (name, over) => gateAt(frameAt, name, over),
+      /** The sum of pushes (env.push with `shape`) of the events `pick` keeps, each by its strength. */
+      pushes(shape, pick = () => true) {
+        let sum = 0;
+        for (const e of eventsAt(frameAt)) if (pick(e)) sum += e.strength * env.push((frameAt - e.t) / 1000, shape);
+        return sum;
+      },
+      /** The frames heard in the last `ms` (the live trace's). */
+      frames: (ms) => framesAt(frameAt, ms),
+      /** Sound strength, 0 to 1. */
+      get strength() { return strength(); },
       get seed() { return seed(); },
       get quality() { return quality(); },
       get width() { return canvas.width; },
@@ -419,23 +586,56 @@ vec3 curl(vec3 p) {
 
     // With the pixelhash parameter, a hash of what each frame drew (the harness compares windows' with it).
     const hashing = num('pixelhash', 0) > 0;
+    let readBack = new Uint8Array(0);
     const pixelHash = () => {
+      // Every pixel: a change of a point or a line a pixel wide shows in it.
       const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
       let hash = 0x811c9dc5;
-      // A 64 x 64 grid of samples over the picture, read a row at a time.
-      for (let y = 0; y < 64; y++) {
-        const row = Math.floor((y + 0.5) * h / 64);
-        const one = new Uint8Array(4 * w);
-        gl.readPixels(0, row, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
-        for (let x = 0; x < 64; x++) {
-          const at = 4 * Math.floor((x + 0.5) * w / 64);
-          for (let c = 0; c < 3; c++) hash = Math.imul(hash ^ one[at + c], 0x01000193);
-        }
+      for (let i = 0; i < readBack.length; i += 4) {
+        hash = Math.imul(hash ^ (readBack[i] | (readBack[i + 1] << 8) | (readBack[i + 2] << 16)), 0x01000193);
       }
       return (hash >>> 0).toString(16);
     };
-    // A change of quality or settings: the size follows; the page hears it (`onParams`).
+    /** A frame drawn for local time `at` (ms): the page's draw, with the time and sound of that moment. */
+    const drawAt = (at) => {
+      frameAt = at;
+      const events = eventsAt(at);
+      const counts = { low: 0, mid: 0, high: 0 };
+      for (const e of events) counts[e.group]++;
+      state.events = counts;
+      app.draw(at / 1000);
+    };
+    // With the probe parameter (the harness's), the page measured once: its picture with no sound, with an
+    // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
+    const probing = num('probe', 0) > 0;
+    const measure = () => {
+      const at = Kit.now();
+      const one = (events) => {
+        probe = { events, gates: {} };
+        drawAt(at);
+        return pixelHash();
+      };
+      const result = {};
+      try {
+        result.none = one([]);
+        for (const g of GROUPS) result[g] = one([{ group: g, ago: 0.05, strength: 1, pan: 0 }]);
+        result.old = one(GROUPS.map((g) => ({ group: g, ago: 10.5, strength: 1, pan: 0 })));
+        // The verdicts: each group's onset changes the picture within 100 ms, and 10 s after the last
+        // event the picture is the no-sound one again.
+        result.reacts = Object.fromEntries(GROUPS.map((g) => [g, result[g] !== result.none]));
+        result.settles = result.old === result.none;
+      } finally {
+        probe = null;
+      }
+      drawAt(at);
+      state.probe = result;
+    };
+    // A change of quality or settings: the size follows, listening follows Sound strength; the page hears
+    // it (`onParams`).
     changed.add(() => {
+      followListening();
       state.quality = quality();
       state.seed = seed();
       if (state.gl === 'webgl2') size();
@@ -452,19 +652,14 @@ vec3 curl(vec3 p) {
     const frame = (now) => {
       raf = 0;
       if (!running) return;
-      // The time: the local clock's seconds into the hour, small enough for a shader's float to keep its
-      // steps (a page that needs longer cycles reads now()).
-      const t = (((Kit.now() % 3600000) + 3600000) % 3600000) / 1000;
-      const dt = last ? Math.min(0.25, (now - last) / 1000) : 1 / fps;
-      last = now;
-      if (o.sound) hear(t);
       try {
-        timed(() => app.draw(t, dt));
+        timed(() => drawAt(Kit.now()));
+        if (hashing) state.pixels = pixelHash();
+        if (probing && !state.probe) measure();
       } catch (e) {
         return still(String((e && e.message) || e), 'failed');
       }
       state.drawn++;
-      if (hashing) state.pixels = pixelHash();
       due = Math.max(due + interval, now + interval * 0.5);
       plan();
     };
@@ -476,7 +671,6 @@ vec3 curl(vec3 p) {
       } else if (!running && state.gl === 'webgl2') {
         running = true;
         state.paused = false;
-        last = 0;
         due = performance.now();
         plan();
       }
@@ -495,7 +689,14 @@ vec3 curl(vec3 p) {
   /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
   const onParams = (f) => { changed.add(f); return () => changed.delete(f); };
 
-  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, get seed() { return seed(); }, get quality() { return quality(); } };
+  /** The onsets in raw frames ({ at: local ms, bands }), as a page finds them in its record. */
+  const onsets = (frames) => detect(frames.map((f, i) => {
+    const raw = groupsOf(f.bands);
+    const before = i > 0 ? groupsOf(frames[i - 1].bands) : raw;
+    return { at: f.at, g: raw.map((v, x) => (v + before[x]) / 2) };
+  }));
+
+  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, get seed() { return seed(); }, get quality() { return quality(); } };
 })();
 // ---- end of the kit ----
 
@@ -503,9 +704,13 @@ const FS = `
 in vec2 vUv;
 out vec4 o;
 uniform vec2 uTan;
-uniform float uTime, uBass, uLevel;
 uniform vec3 uW;
 uniform mat3 uSpin;
+uniform vec3 uGlass;
+uniform float uRefract;
+// The ripples of the last onsets: each from a point (xyz), its radius now (w), and its strength.
+uniform vec4 uRipple[4];
+uniform float uRippleA[4];
 vec3 env(vec3 d) {
   vec3 c = mix(vec3(0.02, 0.06, 0.09), vec3(0.18, 0.1, 0.26), smoothstep(-0.6, 0.9, d.y));
   c += vec3(1.0, 0.85, 0.7) * pow(max(dot(d, normalize(vec3(0.6, 0.7, 0.4))), 0.0), 16.0) * 3.0;
@@ -531,7 +736,12 @@ float field(vec3 p) {
   }
   knot -= 0.2;
   float d = uW.x * max(gyroid, ball) + uW.y * max(schwarz, ball) + uW.z * knot;
-  return d + 0.035 * (uBass + 0.15) * sin(length(p) * 11.0 - uTime * 7.0);
+  // Each ripple: a ring of waves going out from its point over the surface, fading.
+  for (int i = 0; i < 4; i++) {
+    float r = length(p - uRipple[i].xyz) - uRipple[i].w;
+    d += 0.05 * uRippleA[i] * sin(r * 16.0) * exp(-r * r * 12.0);
+  }
+  return d;
 }
 vec3 normalAt(vec3 p) {
   vec2 e = vec2(0.002, -0.002);
@@ -563,12 +773,12 @@ void main() {
     float cosi = max(dot(-d, n), 0.0);
     float fres = 0.04 + 0.96 * pow(1.0 - cosi, 5.0);
     vec3 refl = env(reflect(d, n));
-    vec3 refr = env(refract(d, n, 1.0 / 1.45)) * vec3(0.55, 0.85, 0.95);
+    vec3 refr = env(refract(d, n, 1.0 / mix(1.0, 1.9, uRefract))) * uGlass;
     vec3 glass = mix(refr * (0.6 + 0.4 * cosi), refl, fres);
-    glass += vec3(0.2, 0.6, 0.8) * pow(1.0 - cosi, 2.0) * 0.25 * (0.6 + uLevel);
+    glass += uGlass * pow(1.0 - cosi, 2.0) * 0.2;
     col = glass;
   }
-  col += glow * vec3(0.3, 0.7, 1.0) * (0.5 + uLevel);
+  col += glow * uGlass * 0.7;
   col *= 1.5;
   col = col / (1.0 + col * 0.6);
   o = vec4(pow(col, vec3(0.9)), 1.0);
@@ -578,42 +788,57 @@ Kit.start({
   name: 'gyroid',
   fps: 30,
   pixels: 520 * 292,
-  sound: true,
   still: 'radial-gradient(#1d4a5a, #06121a 70%)',
   setup(k) {
     const gl = k.gl;
     const prog = k.program(Kit.glsl.screen, FS);
-    let bass = 0;
-    let level = 0;
-    let shape = '';
-    k.info(() => ({ shape, bass: +bass.toFixed(2) }));
+    const SHAPES = ['gyroid', 'schwarz-p', 'torus-knot'];
+    let shown = '';
+    k.info(() => ({ shape: shown }));
     return {
-      draw(t, dt) {
-        const s = k.sound;
-        const low = (s.bands[1] + s.bands[2] + s.bands[3] + s.bands[4]) / 4;
-        bass += (low - bass) * Math.min(1, dt * 10);
-        level += (s.level - level) * Math.min(1, dt * 4);
-        // Twenty seconds each, ten to change from one to the next.
-        const cycle = (t / 30) % 3;
-        const i = Math.floor(cycle);
-        const f = cycle - i;
-        const blend = f < 2 / 3 ? 0 : (1 - Math.cos((f - 2 / 3) * 3 * Math.PI)) / 2;
+      draw() {
+        // The morph: through the shapes in turn (or one shape), its phase pushed by onsets and swaying back
+        // a little; kept-up bass melts it toward the torus knot.
+        const speed = k.num('speed', 1, 0.2, 3);
+        const mix = String(k.param('shape', 'cycle'));
+        const morph = k.loop(90 / speed) * 3 + 0.08 * k.pushes({ rise: 0.15, life: 5, rock: 0.5 });
         const w = [0, 0, 0];
-        w[i] = 1 - blend;
-        w[(i + 1) % 3] += blend;
-        shape = ['gyroid', 'schwarz-p', 'torus-knot'][blend < 0.5 ? i : (i + 1) % 3];
-        const a = t * 0.11, b = t * 0.07;
+        if (mix === 'cycle') {
+          const c = ((morph % 3) + 3) % 3;
+          const i = Math.floor(c);
+          const f = c - i;
+          const blend = f < 2 / 3 ? 0 : (1 - Math.cos((f - 2 / 3) * 3 * Math.PI)) / 2;
+          w[i] = 1 - blend;
+          w[(i + 1) % 3] += blend;
+        } else w[Math.max(0, SHAPES.indexOf(mix))] = 1;
+        const knot = k.gate('low', 0.45);
+        for (let i = 0; i < 3; i++) w[i] *= 1 - knot;
+        w[2] += knot;
+        shown = SHAPES[w.indexOf(Math.max(...w))];
+        // The spin, as phases of the exact time.
+        const a = k.phase(57.1), b = k.phase(89.8);
         const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
         const spin = new Float32Array([ca, sa * sb, -sa * cb, 0, cb, sb, sa, -ca * sb, ca * cb]);
+        // A ripple for each of the last four onsets, from a point its balance places round the shape.
+        const ripples = new Float32Array(16), strengths = new Float32Array(4);
+        k.events().slice(-4).forEach((e, i) => {
+          const r = (key) => k.rand(k.seed, Math.round(e.t), key);
+          const dir = [e.pan * 0.9, (r('y') - 0.5) * 1.6, 0.6 + 0.4 * r('z')];
+          const l = Math.hypot(...dir);
+          const ring = k.env.ripple(e.age, 0.9, 0.7, 4);
+          ripples.set([dir[0] / l * 1.6, dir[1] / l * 1.6, dir[2] / l * 1.6, ring.radius], i * 4);
+          strengths[i] = ring.strength * e.strength;
+        });
         const fovy = 0.85;
         gl.viewport(0, 0, k.width, k.height);
         gl.useProgram(prog);
         gl.uniform2f(prog.u.uTan, Math.tan(fovy / 2) * k.width / k.height, Math.tan(fovy / 2));
-        gl.uniform1f(prog.u.uTime, t);
-        gl.uniform1f(prog.u.uBass, bass);
-        gl.uniform1f(prog.u.uLevel, level);
         gl.uniform3fv(prog.u.uW, w);
         gl.uniformMatrix3fv(prog.u.uSpin, false, spin);
+        gl.uniform3fv(prog.u.uGlass, k.colour('glass', '#8cd9f2'));
+        gl.uniform1f(prog.u.uRefract, k.num('refraction', 0.5, 0, 1));
+        gl.uniform4fv(prog.u.uRipple, ripples);
+        gl.uniform1fv(prog.u.uRippleA, strengths);
         k.fullscreen();
       },
     };
