@@ -99,6 +99,7 @@ export const APP_COMMANDS = [
   'background_page_close',
   'background_page_manifest',
   'pick_background_page',
+  'background_next_file',
   'background_sound',
   'screen_geometry',
   'screen_space_watch',

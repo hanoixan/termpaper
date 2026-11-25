@@ -10,10 +10,12 @@
  *
  * Its Background section is Settings' background for this pane alone (pane-backdrop.ts): the type, the
  * image or the page's address, the page's network access, the opacity and screen space, each "Use the
- * window's" until set here, and applied at once.
+ * window's" until set here, and applied at once. Over the image and the page, arrows to the previous and
+ * next file in its folder (background-files.ts): the pane's own from then on.
  */
 
 import { optionsOf, PageOptionsArea, withOptions } from './background-options';
+import { FileArrows } from './background-files';
 import { listShells, pickerEntries, pickShell } from './shell-picker';
 import type { ShellInfo } from './shell-picker';
 import type { PaneMeta } from './session';
@@ -102,13 +104,21 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
   panel.appendChild(heading);
 
   const rows: Record<'type' | 'image' | 'page' | 'network' | 'opacity' | 'screen', HTMLElement> = {} as never;
-  const row = (key: keyof typeof rows, label: string, control: HTMLElement) => {
-    const el = document.createElement('label');
+  /** A field's row, under its label; with `arrows` at the label's right (a box, not a label: a click on the label's text is no arrow's). */
+  const row = (key: keyof typeof rows, label: string, control: HTMLElement, arrows?: FileArrows) => {
+    const el = document.createElement(arrows ? 'div' : 'label');
     el.className = 'pane-config-row';
     el.dataset.background = key;
     const text = document.createElement('span');
     text.textContent = label;
-    el.append(text, control);
+    if (arrows) {
+      const head = document.createElement('div');
+      head.className = 'pane-config-head';
+      head.append(text, arrows.element);
+      el.append(head, control);
+    } else {
+      el.append(text, control);
+    }
     panel.appendChild(el);
     rows[key] = el;
   };
@@ -156,7 +166,8 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
   clear.textContent = '\u00d7';
   clear.addEventListener('click', () => set('imagePath', undefined));
   imageRow.append(imageName, pick, clear);
-  row('image', 'Background image', imageRow);
+  const imageArrows = new FileArrows('image', (path) => set('imagePath', path));
+  row('image', 'Background image', imageRow, imageArrows);
 
   // The page's address, taken as it is committed (Enter, or leaving the field): each change loads it again.
   const page = document.createElement('input');
@@ -164,8 +175,14 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
   page.spellcheck = false;
   page.placeholder = WINDOWS;
   page.value = own.pageUrl ?? '';
+  page.setAttribute('aria-label', 'Background webpage');
   page.addEventListener('change', () => set('pageUrl', page.value.trim() || undefined));
-  row('page', 'Background webpage', page);
+  // From the pane's page, or the window's while it has none: the one the arrows reach becomes the pane's.
+  const pageArrows = new FileArrows('webpage', (url) => {
+    page.value = url;
+    set('pageUrl', url);
+  });
+  row('page', 'Background webpage', page, pageArrows);
 
   row('network', 'Background has network access', choice('pageNetwork', [['on', 'On'], ['off', 'Off']], onOff));
 
@@ -205,6 +222,8 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
     imageName.textContent = own.imagePath ? fileName(own.imagePath) : `${WINDOWS}${window.backgroundImagePath ? ` (${fileName(window.backgroundImagePath)})` : ''}`;
     imageName.classList.toggle('pane-config-own', !!own.imagePath);
     clear.disabled = !own.imagePath;
+    imageArrows.show(own.imagePath ?? window.backgroundImagePath);
+    pageArrows.show(own.pageUrl ?? window.backgroundPageUrl);
     const value = own.opacity ?? window.backgroundImageOpacity;
     if (document.activeElement !== opacity) opacity.value = String(value);
     opacityLabel.textContent = own.opacity === undefined ? `${WINDOWS} (${value}%)` : `${value}%`;

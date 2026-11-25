@@ -12,6 +12,7 @@ mod applog;
 mod audio;
 #[cfg(any(target_os = "linux", test))]
 mod backend;
+mod background_files;
 mod background_page;
 
 /// TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF=<dir>: Termpaper's own process traced into <dir>/heaptrack.<pid>.
@@ -1571,6 +1572,7 @@ fn app_commands() -> (
         background_page::background_page_close,
         background_page::background_page_manifest,
         background_page::pick_background_page,
+        background_files::background_next_file,
         system_sound::background_sound,
         screen_space::screen_geometry,
         screen_space::screen_space_watch,

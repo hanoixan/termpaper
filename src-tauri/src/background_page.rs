@@ -163,7 +163,7 @@ impl Windows {
 
 /// Where the setting's text says the page is.
 #[derive(Debug, PartialEq)]
-enum Location {
+pub(crate) enum Location {
     Local {
         path: PathBuf,
         query: Option<String>,
@@ -173,7 +173,7 @@ enum Location {
 
 /// The setting's text read as a page's place: an `http(s)` URL, a `file:` URL, a `~/` path in `home`, or an
 /// absolute path (quotes around it, as a copied path has, taken off).
-fn locate(text: &str, home: Option<&Path>) -> Result<Location, String> {
+pub(crate) fn locate(text: &str, home: Option<&Path>) -> Result<Location, String> {
     let text = text.trim();
     let text = text
         .strip_prefix('"')
@@ -1703,7 +1703,7 @@ fn installed_folder(app: &tauri::AppHandle) -> Option<PathBuf> {
 }
 
 /// `path` as a `file:` URL, the way the address field takes it.
-fn file_url(path: &Path) -> Result<String, String> {
+pub(crate) fn file_url(path: &Path) -> Result<String, String> {
     tauri::Url::from_file_path(path)
         .map(|u| u.to_string())
         .map_err(|_| format!("not a full path: {}", path.display()))

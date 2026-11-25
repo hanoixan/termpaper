@@ -1,6 +1,7 @@
 import { invoke } from './invoke';
 import type { Settings } from './settings';
 import { optionsOf, PageOptionsArea, withOptions } from './background-options';
+import { FileArrows } from './background-files';
 import { defaultSetting, onSettingsUnreadable, PANE_BAR_MIN_PX, replaceUnreadableSettings, settingsUnreadable } from './settings';
 import { isDragging, wireSlider } from './slider';
 import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from './scroll-bar';
@@ -93,6 +94,9 @@ export class SettingsPanel {
   /** The settings as last loaded: the options saved for the page's address are in them. */
   private loaded: Settings | null = null;
   private bgPageUrl: HTMLInputElement | null = null;
+  /** The arrows to the previous and next file in the image's folder, and in the page's (background-files.ts). */
+  private bgImageArrows: FileArrows | null = null;
+  private bgPageArrows: FileArrows | null = null;
   /** Why the background webpage is not shown, under its address, with Load again; hidden while it is. */
   private bgPageError: HTMLElement | null = null;
   /** The line under Screen space: what it does, why it is off here, or why it did not work after all. */
@@ -644,6 +648,11 @@ export class SettingsPanel {
     const lbl = document.createElement('div');
     lbl.textContent = 'Background webpage';
     lbl.className = 'settings-label settings-label-above';
+    // Over the address: the previous and next page in its folder, which load as one picked would.
+    this.bgPageArrows = new FileArrows('webpage', (url) => {
+      input.value = url;
+      this.onChanged('backgroundPageUrl', url);
+    });
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'settings-text';
@@ -684,7 +693,7 @@ export class SettingsPanel {
     again.addEventListener('click', () => this.platform.backgroundRetry?.());
     error.append(why, again);
     this.bgPageError = error;
-    row.append(lbl, field, hint, error);
+    row.append(this.fileHead(lbl, this.bgPageArrows), field, hint, error);
     row.dataset.searchLabel = 'Background webpage';
     parent.appendChild(row);
     return row;
@@ -888,11 +897,25 @@ export class SettingsPanel {
     controlRow.appendChild(filenameEl);
     controlRow.appendChild(browseBtn);
     controlRow.appendChild(clearBtn);
-    row.appendChild(lbl);
+    // Over the file: the previous and next image in its folder.
+    this.bgImageArrows = new FileArrows('image', (path) => {
+      this.onChanged(key, path);
+      this.displayFilename(path);
+      this.updateBgOpacityEnabled(true);
+    });
+    row.appendChild(this.fileHead(lbl, this.bgImageArrows));
     row.appendChild(controlRow);
     row.dataset.searchLabel = label;
     parent.appendChild(row);
     return row;
+  }
+
+  /** A file's label, with the arrows to its folder's previous and next file at its right. */
+  private fileHead(lbl: HTMLElement, arrows: FileArrows): HTMLElement {
+    const head = document.createElement('div');
+    head.className = 'settings-file-head';
+    head.append(lbl, arrows.element);
+    return head;
   }
 
   private addSelect<K extends KeysOf<string>>(parent: HTMLElement, key: K, label: string, options: { value: Settings[K]; label: string }[]): void {
@@ -1019,6 +1042,8 @@ export class SettingsPanel {
     for (const row of this.bgImageRows) row.hidden = page;
     for (const row of this.bgPageRows) row.hidden = !page;
     this.displayFilename(settings.backgroundImagePath);
+    this.bgImageArrows?.show(settings.backgroundImagePath);
+    this.bgPageArrows?.show(settings.backgroundPageUrl);
     if (this.bgPageUrl && document.activeElement !== this.bgPageUrl) this.bgPageUrl.value = settings.backgroundPageUrl;
     this.loaded = settings;
     this.pageOptions?.show(page ? settings.backgroundPageUrl : '');

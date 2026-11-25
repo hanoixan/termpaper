@@ -250,6 +250,29 @@
 }
 .settings-button:hover { background: var(--tp-surface1); }
 .settings-browse { padding: 2px 8px; font-size: 11px; }
+/* The background's file: its label, and at its right the arrows to the previous and next file in its
+   folder (background-files.ts), in Settings and in Pane Settings. */
+.settings-file-head, .pane-config-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.settings-file-head { margin-bottom: 4px; }
+.settings-file-head .settings-label-above { margin-bottom: 0; }
+.file-arrows { display: inline-flex; gap: 2px; }
+.file-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  background: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  cursor: pointer;
+}
+.file-arrow svg { width: 12px; height: 12px; }
+.file-arrow:hover:not(:disabled), .file-arrow:focus-visible { background: var(--tp-surface1); }
+.file-arrow:focus-visible { outline: 1px solid var(--tp-faint); outline-offset: 1px; }
+.file-arrow:disabled { opacity: 0.4; cursor: default; }
 .settings-clear { padding: 2px 6px; font-size: 14px; line-height: 1; }
 /* A platform's setting's button (Hide scroll bar): its value back to the system's; dim while it is. */
 .settings-system { padding: 2px 8px; font-size: 11px; }
