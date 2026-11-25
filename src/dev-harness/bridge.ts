@@ -22,7 +22,8 @@
  * link in a pane's text pressed as the user would (pane.link: pane-link.ts), a pane's text selected or not
  * (pane.select), a text field's (ui.select), the mouse onto an element or off it (ui.hover), and a clipboard of the check's own in place of the system's, what was
  * copied to it read back (app.checkClipboard), with the Mac's Edit menu's Select All as the app hears it
- * (app.editSelectAll), and the UI design's facts (ui-design.ts: ui.design, tab.hover, settings.search, pane.cursor).
+ * (app.editSelectAll), and the UI design's facts (ui-design.ts: ui.design, tab.hover, settings.search, pane.cursor, with
+ * ui.focusStandIn the window's focus where no window has it; blink-trace.ts records the blink's timers).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -52,7 +53,8 @@ import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 import { slidIn } from '../pane-config';
-import { designMetrics, fieldMenu, paneCursor, paneSettingsClose, settingsSearch, stripView, tabDrag, tabHover } from './ui-design';
+import { traceBlinks } from './blink-trace';
+import { designMetrics, fieldMenu, focusStandIn, paneCursor, paneSettingsClose, settingsSearch, stripView, tabDrag, tabHover } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
@@ -1300,6 +1302,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     }
     case 'settings.search':
       return settingsSearch(params);
+    case 'ui.focusStandIn':
+      return focusStandIn(params);
     case 'pane.cursor':
       return paneCursor(leafOf(tabs, params).terminal, params);
     case 'ui.textOffset':
@@ -1396,6 +1400,7 @@ interface Request {
 /** Listens for the harness's requests to this window, then says so. */
 export async function startDevHarness(tabs: TabManager): Promise<void> {
   const win = getCurrentWebviewWindow();
+  traceBlinks();
   listenToBackground();
   await win.listen<Request>(REQUEST_EVENT, ({ payload }) => {
     const { id, method } = payload;

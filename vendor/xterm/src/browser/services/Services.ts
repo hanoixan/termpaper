@@ -29,6 +29,9 @@ export interface ICoreBrowserService {
 
   readonly isFocused: boolean;
 
+  /** Termpaper (patch 31): the window has the focus: whether the textarea has it, from the page. */
+  handleWindowFocus(): boolean;
+
   readonly onDprChange: IEvent<number>;
   readonly onWindowChange: IEvent<Window & typeof globalThis>;
 

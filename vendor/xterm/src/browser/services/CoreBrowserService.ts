@@ -39,6 +39,16 @@ export class CoreBrowserService extends Disposable implements ICoreBrowserServic
     return this._window;
   }
 
+  /**
+   * Termpaper (patch 31): the window has the focus back, or first. The textarea has the focus if it is the
+   * page's focused element, whether or not a focus event came for it.
+   */
+  public handleWindowFocus(): boolean {
+    this._isFocused = this._textarea.ownerDocument.activeElement === this._textarea;
+    this._cachedIsFocused = undefined;
+    return this._isFocused;
+  }
+
   public set window(value: Window & typeof globalThis) {
     if (this._window !== value) {
       this._window = value;

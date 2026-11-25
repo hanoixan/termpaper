@@ -578,6 +578,20 @@ export class Terminal extends CoreTerminal implements ITerminal {
     this.register(this.onResize(() => this._renderService!.handleResize(this.cols, this.rows)));
     this.register(this.onBlur(() => this._renderService!.handleBlur()));
     this.register(this.onFocus(() => this._renderService!.handleFocus()));
+    // Termpaper (patch 31): the window's focus. A window given the focus with this terminal's textarea
+    // already the page's focused element (focused while the window had no focus, or kept through a switch
+    // to another window) gets no focus event for the textarea in WebView2 or WebKitGTK, so the renderer's
+    // blink timer, made meanwhile, would stay paused under a cursor drawn focused. At the window's focus the
+    // textarea's is taken from the page, and the renderer told, as at the textarea's own focus; at its blur,
+    // the renderer told so.
+    const win = this._coreBrowserService.window;
+    this.register(addDisposableDomListener(win, 'focus', () => {
+      if (!this._coreBrowserService!.handleWindowFocus()) return;
+      this.element!.classList.add('focus');
+      this._showCursor();
+      this._renderService!.handleFocus();
+    }));
+    this.register(addDisposableDomListener(win, 'blur', () => this._renderService!.handleBlur()));
     this.register(this._renderService.onDimensionsChange(() => this.viewport!.syncScrollArea()));
 
     this._selectionService = this.register(this._instantiationService.createInstance(SelectionService,

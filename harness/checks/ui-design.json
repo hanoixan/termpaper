@@ -6,7 +6,7 @@
     {
       "id": "start",
       "title": "A window at its shell's prompt, its cursor the default's from the start",
-      "text": "In a fresh profile, Settings untouched (settings.json has no cursor setting yet): the default shell starts from the launch window, and its pane's cursor is the default's at once, a vertical line blinking 500 ms on and 500 ms off with the focus, a faint one without it. Its shell then sets a long title, and the window is made 900 by 600 px, so a dozen tabs overflow its strip.",
+      "text": "In a fresh profile, Settings untouched (settings.json has no cursor setting yet): the default shell starts from the launch window (its New Shell clicked while no window has the focus), and its pane's cursor is the default's at once, a vertical line blinking 500 ms on and 500 ms off with the focus, a faint one without it. First as a person sees it: the pane given the focus as a click on it gives it (the harness's stand-in for the window's focus, and the window's focus event), nothing of xterm's set or started again, it is drawn focused and blinks from the renderer's own timer. Its shell then sets a long title, and the window is made 900 by 600 px, so a dozen tabs overflow its strip.",
       "kind": "auto",
       "run": [
         {
@@ -38,6 +38,27 @@
           "method": "harness.wait",
           "params": {
             "ms": 1500
+          }
+        },
+        {
+          "method": "ui.focusStandIn",
+          "params": {
+            "on": true
+          },
+          "expect": "\"hasFocus\":true"
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "live": true,
+            "ms": 3000
+          },
+          "expect": "\"blinkOk\":true,.*\"kind\":\"webgl\",\"live\":\\{\"focused\":true,\"paused\":false,.*\"options\":\\{\"blink\":true,\"inactive\":\"faintBar\",\"interval\":500,\"style\":\"bar\"\\}"
+        },
+        {
+          "method": "ui.focusStandIn",
+          "params": {
+            "on": false
           }
         },
         {
@@ -87,6 +108,75 @@
       "shots": {
         "windows": "main"
       }
+    },
+    {
+      "id": "first-shell",
+      "title": "A new window's first shell: its cursor blinks as a person sees it",
+      "text": "As the start step's launch-window pane (read before anything else touched its cursor): a new window's first pane, made while no window had the focus, its cursor read as it is, nothing of xterm's set or started again, given the focus as a click on it gives it (the harness's stand-in for the window's focus, and the window's focus event). It is drawn focused and blinks 500 ms on and 500 ms off from the renderer's own timer.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.focusStandIn",
+          "params": {
+            "window": "{{newestWindow}}",
+            "on": true
+          },
+          "expect": "\"hasFocus\":true"
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "live": true,
+            "ms": 3000
+          },
+          "expect": "\"blinkOk\":true,.*\"kind\":\"webgl\",\"live\":\\{\"focused\":true,\"paused\":false,.*\"options\":\\{\"blink\":true,\"inactive\":\"faintBar\",\"interval\":500,\"style\":\"bar\"\\}"
+        },
+        {
+          "method": "ui.focusStandIn",
+          "params": {
+            "window": "{{newestWindow}}",
+            "on": false
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        }
+      ],
+      "verify": "The new window's first pane blinked."
     },
     {
       "id": "buttons",

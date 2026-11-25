@@ -7,7 +7,9 @@
  * - `tab.hover`: View tab on hover: a move onto a tab, off the strip, and the strip scrolled under a still
  *   mouse, with the timings.
  * - `settings.search`: what Settings' search shows for a phrase, and its dividers.
- * - `pane.cursor`: a pane's cursor as its renderer draws it, focused and not, and its blink's timing.
+ * - `pane.cursor`: a pane's cursor as its renderer draws it, focused and not, and its blink's timing; with `live`,
+ *   as a person sees it, nothing of xterm's set or started again.
+ * - `ui.focusStandIn`: a stand-in for the window's focus, and the focus event a click on the window gives.
  */
 import type { Terminal } from '@xterm/xterm';
 import { fullText } from '../tab-fit';
@@ -15,6 +17,7 @@ import { getSettings } from '../settings';
 import { closeButtonSize, tabHeight } from '../tab-look';
 import { frameNow, stripHeightNow } from '../frame';
 import { SCROLL_SETTLE_MS } from '../tab-hover';
+import { blinkEvents } from './blink-trace';
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -357,9 +360,88 @@ function drawnCursor(renderer: Record<string, unknown>) {
   return { style: model?.cursor?.style ?? null, rects: rects ?? null };
 }
 
+/**
+ * The blink as its timer shows and hides the cursor, read once the pane's output is quiet (a shell's prompt
+ * drawn after a start moves the cursor, and xterm starts its blink again at a move): each change's time from
+ * the last. A move of the cursor or output meanwhile starts the blink again: the stretch it cuts is no
+ * blink's, and left out.
+ */
+async function readBlink(terminal: Terminal, renderer: Record<string, unknown>, params: Record<string, unknown>) {
+  const o = terminal.options;
+  const blinkQuietMs = Math.round(await quiet(terminal));
+  const blink = () => (renderer._cursorBlinkStateManager as { value?: { isCursorVisible: boolean } }).value;
+  const changes: number[] = [];
+  const restarts: number[] = [];
+  const t0 = performance.now();
+  const moved = [terminal.onCursorMove(() => restarts.push(performance.now() - t0)), terminal.onWriteParsed(() => restarts.push(performance.now() - t0))];
+  let was = blink()?.isCursorVisible ?? true;
+  const ms = typeof params.ms === 'number' ? params.ms : 2300;
+  try {
+    while (performance.now() - t0 < ms) {
+      await pause(4);
+      const now = blink()?.isCursorVisible ?? true;
+      if (now !== was) changes.push(performance.now() - t0);
+      was = now;
+    }
+  } finally {
+    for (const d of moved) d.dispose();
+  }
+  // From one change to the next (the first, from the timer's start before the reading, is left out), but
+  // not a stretch a restart fell in.
+  const blinks = changes.slice(1).map((t, i) => ({ from: changes[i]!, to: t }))
+    .filter((g) => !restarts.some((r) => r >= g.from - 4 && r <= g.to))
+    .map((g) => Math.round(g.to - g.from));
+  const interval = o.cursorBlinkInterval ?? 600;
+  const blinkOk = o.cursorBlink ? blinks.length >= 3 && blinks.every((g) => Math.abs(g - interval) <= 60) : changes.length === 0;
+  return { blinkOk, blinkQuietMs, blinkRestarts: restarts.length, blinks };
+}
+
+/**
+ * `ui.focusStandIn`: the page's stand-in for its window's focus, which no window has where the harness runs
+ * unfocused. On: document.hasFocus is true, and the window hears the focus event a person's click on it
+ * gives (with no focus event for the element the page had focused before, as WebView2 and WebKitGTK give
+ * none). Off: the window's blur, and document.hasFocus its own again.
+ */
+export function focusStandIn(params: Record<string, unknown>) {
+  if (params.on === false) {
+    window.dispatchEvent(new FocusEvent('blur'));
+    delete (document as { hasFocus?: unknown }).hasFocus;
+  } else {
+    Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => true });
+    window.dispatchEvent(new FocusEvent('focus'));
+  }
+  return { hasFocus: document.hasFocus() };
+}
+
+/**
+ * `pane.cursor` with `live`: the pane's cursor as a person sees it, nothing of xterm's set or started again.
+ * The pane has the keyboard as a click gives it (its textarea focused, where it is not already), the window's
+ * focus is `ui.focusStandIn`'s, and the blink is read from the renderer's own timer: `paused` where it has
+ * none running, `timers` its last events (blink-trace.ts).
+ */
+async function liveCursor(terminal: Terminal, renderer: Record<string, unknown>, params: Record<string, unknown>) {
+  const o = terminal.options;
+  if (document.activeElement !== terminal.textarea) terminal.focus();
+  await frame();
+  await frame();
+  const manager = (renderer._cursorBlinkStateManager as { value?: { isPaused: boolean } }).value;
+  const browser = renderer._coreBrowserService as { isFocused: boolean };
+  const model = renderer._model as { cursor?: { style: string } } | undefined;
+  return {
+    live: { focused: browser.isFocused, paused: manager ? manager.isPaused : null, style: model?.cursor?.style ?? null },
+    options: { style: o.cursorStyle, blink: o.cursorBlink, interval: o.cursorBlinkInterval, inactive: o.cursorInactiveStyle },
+    ...(await readBlink(terminal, renderer, params)),
+    timers: blinkEvents(12),
+  };
+}
+
 export async function paneCursor(terminal: Terminal, params: Record<string, unknown>) {
   const o = terminal.options;
   const renderer = (terminal as unknown as Internals)._core._renderService._renderer.value;
+  if (params.live === true) {
+    if (!('_cursorBlinkStateManager' in renderer)) return { kind: 'dom' };
+    return { kind: 'webgl', ...(await liveCursor(terminal, renderer, params)) };
+  }
   const kind = '_cursorBlinkStateManager' in renderer ? 'webgl' : 'dom';
   const redraw = async () => {
     terminal.refresh(0, terminal.rows - 1);
@@ -395,39 +477,7 @@ export async function paneCursor(terminal: Terminal, params: Record<string, unkn
     (renderer._updateCursorBlink as () => void).call(renderer);
     await redraw();
     result.focused = drawnCursor(renderer);
-    if (params.blink === true) {
-      // The pane's output quiet first (a shell's prompt drawn after a start moves the cursor, and xterm
-      // starts its blink again at a move): no output for QUIET_MS, 5 s at most.
-      result.blinkQuietMs = Math.round(await quiet(terminal));
-      // The blink as its timer shows and hides the cursor: each change's time from the last. A move of the
-      // cursor or output meanwhile starts the blink again: the stretch it cuts is no blink's, and left out.
-      const blink = () => (renderer._cursorBlinkStateManager as { value?: { isCursorVisible: boolean } }).value;
-      const changes: number[] = [];
-      const restarts: number[] = [];
-      const t0 = performance.now();
-      const moved = [terminal.onCursorMove(() => restarts.push(performance.now() - t0)), terminal.onWriteParsed(() => restarts.push(performance.now() - t0))];
-      let was = blink()?.isCursorVisible ?? true;
-      const ms = typeof params.ms === 'number' ? params.ms : 2300;
-      try {
-        while (performance.now() - t0 < ms) {
-          await pause(4);
-          const now = blink()?.isCursorVisible ?? true;
-          if (now !== was) changes.push(performance.now() - t0);
-          was = now;
-        }
-      } finally {
-        for (const d of moved) d.dispose();
-      }
-      // From one change to the next (the first, from the timer's start before the reading, is left out), but
-      // not a stretch a restart fell in.
-      const gaps = changes.slice(1).map((t, i) => ({ from: changes[i]!, to: t }))
-        .filter((g) => !restarts.some((r) => r >= g.from - 4 && r <= g.to))
-        .map((g) => Math.round(g.to - g.from));
-      const interval = o.cursorBlinkInterval ?? 600;
-      result.blinks = gaps;
-      result.blinkRestarts = restarts.length;
-      result.blinkOk = o.cursorBlink ? gaps.length >= 3 && gaps.every((g) => Math.abs(g - interval) <= 60) : changes.length === 0;
-    }
+    if (params.blink === true) Object.assign(result, await readBlink(terminal, renderer, params));
   } finally {
     delete (browser as { isFocused?: boolean }).isFocused;
     (renderer._updateCursorBlink as () => void).call(renderer);

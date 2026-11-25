@@ -94,3 +94,56 @@ describe('patch 29, the faint bar cursor', () => {
     term.dispose();
   });
 });
+
+describe('patch 31, the window\'s focus', () => {
+  /** The terminal's internals the patch works on. */
+  const core = (term: Terminal) => (term as unknown as { _core: { _coreBrowserService: { isFocused: boolean }; _renderService: { handleFocus(): void; handleBlur(): void }; element: HTMLElement; coreService: { isCursorInitialized: boolean } } })._core;
+
+  /** The page's focused element `el`, with no focus event (as a webview leaves it out), and the window's focus `on`. */
+  function pageFocus(el: Element | null, on: boolean): void {
+    Object.defineProperty(document, 'activeElement', { configurable: true, get: () => el ?? document.body });
+    Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => on });
+  }
+
+  afterEach(() => {
+    delete (document as { activeElement?: unknown }).activeElement;
+    delete (document as { hasFocus?: unknown }).hasFocus;
+  });
+
+  it('gives the renderer the focus when the window gets it with the textarea already focused', () => {
+    const { term } = opened({ cursorBlink: true });
+    const c = core(term);
+    const focus = vi.spyOn(c._renderService, 'handleFocus');
+    pageFocus(term.textarea!, false);
+    expect(c._coreBrowserService.isFocused).toBe(false);
+    pageFocus(term.textarea!, true);
+    window.dispatchEvent(new FocusEvent('focus'));
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(c._coreBrowserService.isFocused).toBe(true);
+    expect(c.element.classList.contains('focus')).toBe(true);
+    expect(c.coreService.isCursorInitialized).toBe(true);
+    term.dispose();
+  });
+
+  it('leaves a terminal whose textarea is not the focused element', () => {
+    const { term } = opened({ cursorBlink: true });
+    const c = core(term);
+    const focus = vi.spyOn(c._renderService, 'handleFocus');
+    pageFocus(document.body, true);
+    window.dispatchEvent(new FocusEvent('focus'));
+    expect(focus).not.toHaveBeenCalled();
+    expect(c._coreBrowserService.isFocused).toBe(false);
+    term.dispose();
+  });
+
+  it('tells the renderer at the window\'s blur, and stops listening once disposed', () => {
+    const { term } = opened({ cursorBlink: true });
+    const c = core(term);
+    const blur = vi.spyOn(c._renderService, 'handleBlur');
+    window.dispatchEvent(new FocusEvent('blur'));
+    expect(blur).toHaveBeenCalledTimes(1);
+    term.dispose();
+    window.dispatchEvent(new FocusEvent('blur'));
+    expect(blur).toHaveBeenCalledTimes(1);
+  });
+});
