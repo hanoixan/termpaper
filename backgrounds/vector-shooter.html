@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vector shooter</title>
-<meta name="description" content="A space shooter in glowing vector lines that plays itself: an autopilot skimmer against waves of drifting diamonds, pinwheels, lancers and cells that split, all original designs in the era's style. Parameters: fps, scale.">
-<style>html,body{margin:0;height:100%;overflow:hidden;background:#010104}</style>
+<meta name="description" content="A space shooter that plays itself on an amber vector display, an original design in the era's style: an autopilot dart against crystal prisms that split and turn aside the first shot that strikes them, pairs of pods joined by a deadly sweeping tether, and gate rings whose core is open to fire only through their turning gap. Parameters: fps, scale.">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#030201}</style>
 </head>
 <body>
 <script>
@@ -399,20 +399,29 @@ vec3 curl(vec3 p) {
 
 const AREA_H = 80;
 // Shapes as closed outlines (x forward, y left), unit size.
+// Shapes as closed outlines (x forward, y left), unit size.
 const SHAPES = {
+  // The player's ship: a split-tailed dart.
   skimmer: [[1.2, 0], [-0.8, 0.75], [-0.45, 0.25], [-0.8, 0.1], [-0.8, -0.1], [-0.45, -0.25], [-0.8, -0.75]],
-  diamond: [[1, 0], [0, 0.6], [-1, 0], [0, -0.6]],
-  pinwheel: [[1, 0.15], [0.15, 0.15], [0.15, 1], [-0.15, 1], [-0.15, 0.15], [-1, 0.15], [-1, -0.15], [-0.15, -0.15], [-0.15, -1], [0.15, -1], [0.15, -0.15], [1, -0.15]],
-  lancer: [[1.4, 0], [-0.8, 0.35], [-0.5, 0], [-0.8, -0.35]],
-  cell: [0, 1, 2, 3, 4, 5].map((i) => [Math.cos(i * Math.PI / 3), Math.sin(i * Math.PI / 3)]),
+  // A crystal: a long six-sided prism, with its facet line drawn apart.
+  prism: [[1.5, 0], [0.55, 0.55], [-0.55, 0.55], [-1.5, 0], [-0.55, -0.55], [0.55, -0.55]],
+  // A tether's pod: a blunt wedge facing out along the tether.
+  pod: [[0.7, 0], [0.1, 0.55], [-0.5, 0.35], [-0.5, -0.35], [0.1, -0.55]],
+  // A gate ring's core: a small eight-sided bead.
+  core: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)]),
 };
+// What there is to shoot: crystals that turn the first shot aside, pairs whose tether is deadly, and
+// rings that let shots through to their core only at their turning gap. One amber phosphor, as an
+// amber vector monitor drew, brighter for what matters.
 const KINDS = {
-  diamond: { size: 2.4, speed: 9, colour: [1.0, 0.3, 0.85], points: 50, spin: 1.2 },
-  pinwheel: { size: 2.6, speed: 14, colour: [0.55, 0.45, 1.0], points: 75, spin: 4 },
-  lancer: { size: 2.6, speed: 26, colour: [1.0, 0.72, 0.2], points: 100, spin: 0 },
-  cell: { size: 3.2, speed: 7, colour: [0.35, 1.0, 0.45], points: 120, spin: 0.6 },
+  prism: { size: 2.6, speed: 6, colour: [1.0, 0.9, 0.7], points: 80 },
+  tether: { size: 1.6, speed: 9, colour: [1.0, 0.6, 0.22], points: 120 },
+  gate: { size: 5.0, speed: 5, colour: [0.95, 0.7, 0.35], points: 200 },
 };
-// Seven-segment digits: which of a b c d e f g each lights.
+const SHIP_COLOUR = [1.0, 0.78, 0.4];
+const SHOT_COLOUR = [1.0, 0.95, 0.85];
+const GATE_SEGMENTS = 14;
+const GATE_GAP = 3;
 const SEVEN = ['1111110', '0110000', '1101101', '1111001', '0110011', '1011011', '1011111', '1110000', '1111111', '1111011'];
 
 const LINE_VS = `
@@ -469,26 +478,45 @@ void main() {
 const STAR_FS = `
 in float vA;
 out vec4 o;
-void main() { o = vec4(vec3(0.6, 0.7, 1.0) * vA, 1.0); }`;
+void main() { o = vec4(vec3(1.0, 0.7, 0.4) * vA * 0.7, 1.0); }`;
+
+/** A tether's two pods, at its ends. */
+const pods = (e) => [[e.x + Math.cos(e.a) * e.reach, e.y + Math.sin(e.a) * e.reach], [e.x - Math.cos(e.a) * e.reach, e.y - Math.sin(e.a) * e.reach]];
+/** The distance from p to the segment a..b. */
+function toSegment(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t);
+}
+/** Whether the angle `ang` from a gate's centre is in its gap. */
+function inGap(e, ang) {
+  const seg = Math.PI * 2 / GATE_SEGMENTS;
+  const rel = (((ang - e.a) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  return rel < seg * GATE_GAP;
+}
 
 function shooter(rand) {
-  const g = { w: 160, h: AREA_H, ship: null, enemies: [], shots: [], shards: [], sparks: [], score: 0, best: 0, lives: 3, wave: 0, cool: 0, respawn: 0, spawnIn: 1 };
-  const newShip = () => ({ x: g.w / 2, y: g.h / 2, vx: 0, vy: 0, a: Math.PI / 2 });
+  const g = { w: 160, h: AREA_H, ship: null, enemies: [], shots: [], shards: [], sparks: [], score: 0, best: 0, lives: 3, wave: 0, cool: 0, respawn: 0, spawnIn: 1, trickle: 0 };
+  const newShip = () => ({ x: g.w / 2, y: g.h / 2, vx: 0, vy: 0, a: Math.PI / 2, thrust: 0 });
   g.ship = newShip();
   const spawn = (kind, x, y) => {
     const k = KINDS[kind];
     const a = rand() * Math.PI * 2;
-    g.enemies.push({ kind, x, y, vx: Math.cos(a) * k.speed * 0.3, vy: Math.sin(a) * k.speed * 0.3, a: rand() * 6.28, size: k.size, burst: rand() * 2 });
+    g.enemies.push({
+      kind, x, y, a, size: k.size, hp: kind === 'prism' ? 2 : 1, spin: (rand() < 0.5 ? -1 : 1) * (kind === 'tether' ? 1.4 : kind === 'gate' ? 0.7 : 0.3),
+      vx: Math.cos(a) * k.speed, vy: Math.sin(a) * k.speed, reach: 3.2 + rand() * 1.5, home: [x, y], phase: rand() * 6.28, flash: 0,
+    });
   };
   const edge = () => {
     const side = Math.floor(rand() * 4);
     return side === 0 ? [rand() * g.w, -4] : side === 1 ? [rand() * g.w, g.h + 4] : side === 2 ? [-4, rand() * g.h] : [g.w + 4, rand() * g.h];
   };
+  const kindsNow = () => Object.keys(KINDS).slice(0, Math.min(3, 1 + Math.floor(g.wave / 2)));
   const wave = () => {
     g.wave++;
-    g.trickle = 4 + g.wave * 2;
-    const n = 3 + Math.min(14, g.wave * 2);
-    const kinds = Object.keys(KINDS).slice(0, Math.min(4, 1 + Math.floor(g.wave / 2)));
+    g.trickle = 3 + g.wave * 2;
+    const n = 3 + Math.min(10, g.wave * 2);
+    const kinds = kindsNow();
     for (let i = 0; i < n; i++) {
       const [x, y] = edge();
       spawn(kinds[Math.floor(rand() * kinds.length)], x, y);
@@ -501,41 +529,70 @@ function shooter(rand) {
       const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
       g.shards.push({ x, y, a, spin: (rand() - 0.5) * 8, vx: (Math.cos(a) * mx - Math.sin(a) * my) * 14 + (rand() - 0.5) * 8, vy: (Math.sin(a) * mx + Math.cos(a) * my) * 14 + (rand() - 0.5) * 8, p, q, size, colour, life: 1.2 });
     }
-    for (let i = 0; i < 14; i++) {
+    sparks(x, y, colour, 14);
+  };
+  const sparks = (x, y, colour, n) => {
+    for (let i = 0; i < n; i++) {
       const b = rand() * 6.28, s = 10 + rand() * 30;
-      g.sparks.push({ x, y, vx: Math.cos(b) * s, vy: Math.sin(b) * s, life: 0.4 + rand() * 0.5, colour });
+      g.sparks.push({ x, y, vx: Math.cos(b) * s, vy: Math.sin(b) * s, life: 0.3 + rand() * 0.5, colour });
     }
+  };
+  const kill = (e) => {
+    e.dead = true;
+    g.score += KINDS[e.kind].points;
+    const c = KINDS[e.kind].colour;
+    if (e.kind === 'tether') for (const [px, py] of pods(e)) burst(px, py, 'pod', e.size, e.a, c);
+    else if (e.kind === 'gate') {
+      burst(e.x, e.y, 'core', 1.2, e.a, c);
+      // The ring breaks into its arcs, flung out.
+      for (let i = GATE_GAP; i < GATE_SEGMENTS; i++) {
+        const a0 = e.a + i * Math.PI * 2 / GATE_SEGMENTS, a1 = a0 + Math.PI * 2 / GATE_SEGMENTS;
+        g.shards.push({ x: e.x, y: e.y, a: 0, spin: (rand() - 0.5) * 2, vx: Math.cos(a0) * 10, vy: Math.sin(a0) * 10, p: [Math.cos(a0), Math.sin(a0)], q: [Math.cos(a1), Math.sin(a1)], size: e.size * 2, colour: c, life: 1.0 });
+      }
+    } else burst(e.x, e.y, e.kind, e.size, e.a, c);
+  };
+  /** Whether a point touches an enemy, for the ship: its outline's reach (a tether's line too). */
+  const touches = (e, p, r) => {
+    if (e.kind === 'tether') { const [a, b] = pods(e); return toSegment(p, a, b) < r + 0.4; }
+    if (e.kind === 'gate') {
+      const d = Math.hypot(p[0] - e.x, p[1] - e.y);
+      return d < 1.2 + r || (Math.abs(d - e.size) < r + 0.3 && !inGap(e, Math.atan2(p[1] - e.y, p[0] - e.x)));
+    }
+    return Math.hypot(p[0] - e.x, p[1] - e.y) < e.size * 0.8 + r;
   };
   g.step = (dt) => {
     const s = g.ship;
-    g.spawnIn -= dt;
+    g.clock = (g.clock || 0) + dt;
     // A wave when the field is clear; between, a few more now and then from the edges.
     if (!g.enemies.length && g.spawnIn > 2) g.spawnIn = 2;
+    g.spawnIn -= dt;
     if (g.spawnIn <= 0) {
       if (!g.enemies.length) wave();
-      else if (g.enemies.length < 3 + g.wave && g.trickle-- > 0) {
-        const kinds = Object.keys(KINDS).slice(0, Math.min(4, 1 + Math.floor(g.wave / 2)));
+      else if (g.enemies.length < 2 + g.wave && g.trickle-- > 0) {
+        const kinds = kindsNow();
         const [x, y] = edge();
         spawn(kinds[Math.floor(rand() * kinds.length)], x, y);
       }
-      g.spawnIn = 1.2 + rand() * 1.5;
+      g.spawnIn = 1.5 + rand() * 1.5;
     }
     if (s) {
-      // The autopilot: turn to lead the nearest enemy, thrust toward a comfortable range, sidestep
-      // any too close, and fire when lined up.
-      let target = null, best = 1e9, threat = null, near = 1e9;
+      // The autopilot: it hovers about a point that wanders round the middle, turns its nose to the
+      // nearest target (a gate's core, aiming for when its gap comes round), keeps clear of tethers'
+      // lines and rings, and fires when lined up.
+      let target = null, best = 1e9, near = 1e9, away = [0, 0];
       for (const e of g.enemies) {
         const d = Math.hypot(e.x - s.x, e.y - s.y);
         if (d < best) { best = d; target = e; }
-        if (d < near) { near = d; threat = e; }
+        const reach = e.kind === 'tether' ? toSegment([s.x, s.y], ...pods(e)) : e.kind === 'gate' ? Math.abs(d - e.size) : d - e.size;
+        if (reach < near) { near = reach; away = [(s.x - e.x) / (d || 1), (s.y - e.y) / (d || 1)]; }
       }
-      // It hovers about a point that wanders round the middle, and turns its nose to the target.
-      g.clock = (g.clock || 0) + dt;
       const wx = g.w / 2 + Math.sin(g.clock * 0.23) * g.w * 0.28, wy = g.h / 2 + Math.sin(g.clock * 0.31 + 1) * g.h * 0.28;
       let want = Math.atan2(wy - s.y, wx - s.x);
+      let open = true;
       if (target) {
         const lead = best / 70;
         want = Math.atan2(target.y + target.vy * lead - s.y, target.x + target.vx * lead - s.x);
+        if (target.kind === 'gate') open = inGap(target, Math.atan2(s.y - target.y, s.x - target.x));
       }
       const turn = ((want - s.a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
       s.a += Math.max(-3 * dt, Math.min(3 * dt, turn));
@@ -543,71 +600,91 @@ function shooter(rand) {
       s.thrust = Math.min(1, hd / 20);
       s.vx += hx / hd * s.thrust * 30 * dt;
       s.vy += hy / hd * s.thrust * 30 * dt;
-      if (threat && near < 10) {
-        s.vx += (s.x - threat.x) / near * 32 * dt;
-        s.vy += (s.y - threat.y) / near * 32 * dt;
+      if (near < 6) {
+        s.vx += away[0] * 34 * dt;
+        s.vy += away[1] * 34 * dt;
       }
       s.vx *= 1 - 0.8 * dt;
       s.vy *= 1 - 0.8 * dt;
       s.x = Math.max(4, Math.min(g.w - 4, s.x + s.vx * dt));
       s.y = Math.max(4, Math.min(g.h - 4, s.y + s.vy * dt));
       g.cool -= dt;
-      if (target && Math.abs(turn) < 0.12 && g.cool <= 0) {
-        g.cool = 0.16;
+      if (target && open && Math.abs(turn) < 0.12 && g.cool <= 0) {
+        g.cool = 0.18;
         g.shots.push({ x: s.x + Math.cos(s.a) * 2.4, y: s.y + Math.sin(s.a) * 2.4, vx: Math.cos(s.a) * 90 + s.vx, vy: Math.sin(s.a) * 90 + s.vy, life: 1.4 });
       }
     } else {
       g.respawn -= dt;
       if (g.respawn <= 0) g.ship = newShip();
     }
+    const hurry = 1 + Math.min(1.0, g.wave * 0.08);
     for (const e of g.enemies) {
       const k = KINDS[e.kind];
-      e.a += k.spin * dt;
       const sx = g.ship ? g.ship.x : g.w / 2, sy = g.ship ? g.ship.y : g.h / 2;
       const d = Math.hypot(sx - e.x, sy - e.y) || 1;
-      if (e.kind === 'lancer') {
-        e.burst -= dt;
-        e.a = Math.atan2(e.vy, e.vx);
-        if (e.burst <= 0) { e.burst = 2.2; e.vx = (sx - e.x) / d * k.speed; e.vy = (sy - e.y) / d * k.speed; }
-        e.vx *= 1 - 0.6 * dt;
-        e.vy *= 1 - 0.6 * dt;
-      } else if (e.kind === 'pinwheel') {
-        const curl = Math.atan2(sy - e.y, sx - e.x) + 1.1;
-        e.vx += (Math.cos(curl) * k.speed - e.vx) * dt;
-        e.vy += (Math.sin(curl) * k.speed - e.vy) * dt;
+      e.a += e.spin * dt;
+      e.flash = Math.max(0, e.flash - dt * 3);
+      if (e.kind === 'prism') {
+        // Drifts straight, glancing off the edges once inside.
+        if (e.x < 3 || e.x > g.w - 3) e.vx = Math.abs(e.vx) * (e.x < 3 ? 1 : -1);
+        if (e.y < 3 || e.y > g.h - 3) e.vy = Math.abs(e.vy) * (e.y < 3 ? 1 : -1);
+        if (e.x < -2 || e.x > g.w + 2 || e.y < -2 || e.y > g.h + 2) { e.vx = (g.w / 2 - e.x) / 20; e.vy = (g.h / 2 - e.y) / 20; }
+      } else if (e.kind === 'tether') {
+        // Closes in slowly, its line sweeping as it turns.
+        e.vx += ((sx - e.x) / d * k.speed - e.vx) * dt * 0.4;
+        e.vy += ((sy - e.y) / d * k.speed - e.vy) * dt * 0.4;
       } else {
-        e.vx += ((sx - e.x) / d * k.speed - e.vx) * dt * 0.6;
-        e.vy += ((sy - e.y) / d * k.speed - e.vy) * dt * 0.6;
+        // Wanders a loop of its own across the field.
+        e.home[0] += ((sx - e.home[0]) * 0.04) * dt;
+        e.home[1] += ((sy - e.home[1]) * 0.04) * dt;
+        const tx = e.home[0] + Math.sin(g.clock * 0.3 + e.phase) * 22, ty = e.home[1] + Math.sin(g.clock * 0.43 + e.phase) * 14;
+        e.vx += ((tx - e.x) * 0.5 - e.vx) * dt;
+        e.vy += ((ty - e.y) * 0.5 - e.vy) * dt;
       }
-      const hurry = 1 + Math.min(1.2, g.wave * 0.1);
       e.x += e.vx * dt * hurry;
       e.y += e.vy * dt * hurry;
-      if (g.ship && Math.hypot(g.ship.x - e.x, g.ship.y - e.y) < e.size + 1.4) {
-        burst(g.ship.x, g.ship.y, 'skimmer', 2.2, g.ship.a, [0.3, 0.95, 1.0]);
+      if (g.ship && touches(e, [g.ship.x, g.ship.y], 1.3)) {
+        burst(g.ship.x, g.ship.y, 'skimmer', 2.2, g.ship.a, SHIP_COLOUR);
         g.ship = null;
         g.respawn = 2;
         g.lives--;
         if (g.lives < 0) { g.best = Math.max(g.best, g.score); g.score = 0; g.lives = 3; g.wave = 0; g.enemies = []; return; }
-        // Room to come back: the enemies nearby are pushed away.
         for (const o of g.enemies) { const dd = Math.hypot(o.x - g.w / 2, o.y - g.h / 2) || 1; if (dd < 30) { o.x += (o.x - g.w / 2) / dd * 30; o.y += (o.y - g.h / 2) / dd * 30; } }
       }
     }
+    const born = [];
     for (const sh of g.shots) {
       sh.x += sh.vx * dt;
       sh.y += sh.vy * dt;
       sh.life -= dt;
       for (const e of g.enemies) {
-        if (e.dead || Math.hypot(sh.x - e.x, sh.y - e.y) > e.size + 0.6) continue;
-        e.dead = true;
-        sh.life = 0;
-        g.score += KINDS[e.kind].points;
-        burst(e.x, e.y, e.kind, e.size, e.a, KINDS[e.kind].colour);
-        if (e.kind === 'cell') for (const s2 of [-1, 1]) {
-          g.enemies.push({ kind: 'diamond', x: e.x + s2 * 2, y: e.y, vx: s2 * 12, vy: (rand() - 0.5) * 8, a: 0, size: 1.8, burst: 0 });
+        if (e.dead || sh.life <= 0) continue;
+        if (e.kind === 'prism') {
+          if (Math.hypot(sh.x - e.x, sh.y - e.y) > e.size * 0.75 || sh.bent === e) continue;
+          if (e.hp > 1) {
+            // The first shot is split and turned aside by the crystal, which cracks.
+            e.hp--;
+            e.flash = 1;
+            sh.life = 0;
+            const a = Math.atan2(sh.vy, sh.vx), sp = Math.hypot(sh.vx, sh.vy);
+            for (const turn of [-0.55, 0.55]) born.push({ x: sh.x, y: sh.y, vx: Math.cos(a + turn) * sp, vy: Math.sin(a + turn) * sp, life: 0.6, bent: e });
+            sparks(sh.x, sh.y, KINDS.prism.colour, 4);
+          } else { kill(e); sh.life = 0; }
+        } else if (e.kind === 'tether') {
+          if (pods(e).some(([px, py]) => Math.hypot(sh.x - px, sh.y - py) < e.size * 0.9)) { kill(e); sh.life = 0; }
+        } else {
+          const dist = Math.hypot(sh.x - e.x, sh.y - e.y);
+          if (dist < 1.4) { kill(e); sh.life = 0; }
+          else if (Math.abs(dist - e.size) < 0.7 && !inGap(e, Math.atan2(sh.y - e.y, sh.x - e.x)) && !sh.inside) {
+            // The ring takes it.
+            sh.life = 0;
+            e.flash = 1;
+            sparks(sh.x, sh.y, KINDS.gate.colour, 3);
+          } else if (dist < e.size) sh.inside = true;
         }
-        break;
       }
     }
+    g.shots.push(...born);
     g.enemies = g.enemies.filter((e) => !e.dead);
     g.shots = g.shots.filter((sh) => sh.life > 0 && sh.x > -5 && sh.x < g.w + 5 && sh.y > -5 && sh.y < g.h + 5);
     for (const p of g.shards) { p.x += p.vx * dt; p.y += p.vy * dt; p.a += p.spin * dt; p.life -= dt; }
@@ -622,7 +699,7 @@ Kit.start({
   name: 'vector-shooter',
   fps: 30,
   pixels: 640 * 360,
-  still: '#010104',
+  still: '#030201',
   setup(k) {
     const gl = k.gl;
     const line = k.program(LINE_VS, LINE_FS);
@@ -655,13 +732,34 @@ Kit.start({
           }
         };
         if (g.ship) {
-          outline('skimmer', g.ship.x, g.ship.y, g.ship.a, 2.2, [0.3, 0.95, 1.0], 1);
+          outline('skimmer', g.ship.x, g.ship.y, g.ship.a, 2.2, SHIP_COLOUR, 1);
           const flame = (0.6 + 0.4 * Math.sin(t * 40)) * (g.ship.thrust || 0);
           const bx = g.ship.x - Math.cos(g.ship.a) * 1.8, by = g.ship.y - Math.sin(g.ship.a) * 1.8;
-          if (flame > 0.05) seg(bx, by, bx - Math.cos(g.ship.a) * 2.5 * flame, by - Math.sin(g.ship.a) * 2.5 * flame, [1.0, 0.6, 0.2], 0.8);
+          if (flame > 0.05) seg(bx, by, bx - Math.cos(g.ship.a) * 2.5 * flame, by - Math.sin(g.ship.a) * 2.5 * flame, [1.0, 0.45, 0.15], 0.8);
         }
-        for (const e of g.enemies) outline(e.kind, e.x, e.y, e.a, e.size, KINDS[e.kind].colour, 0.95);
-        for (const sh of g.shots) seg(sh.x, sh.y, sh.x - sh.vx * 0.02, sh.y - sh.vy * 0.02, [1, 1, 0.9], 1);
+        for (const e of g.enemies) {
+          const c = KINDS[e.kind].colour;
+          const glow = 0.85 + 0.15 * e.flash;
+          if (e.kind === 'prism') {
+            outline('prism', e.x, e.y, e.a, e.size, c, glow);
+            const ca = Math.cos(e.a), sa = Math.sin(e.a), s = e.size;
+            // Its facet, and once struck, a crack across it.
+            seg(e.x + ca * s * 1.5, e.y + sa * s * 1.5, e.x - ca * s * 1.5, e.y - sa * s * 1.5, c, 0.45);
+            if (e.hp < 2) seg(e.x + (0.3 * ca - 0.55 * sa) * s, e.y + (0.3 * sa + 0.55 * ca) * s, e.x + (-0.1 * ca + 0.2 * sa) * s, e.y + (-0.1 * sa - 0.2 * ca) * s, [1, 1, 1], 0.8);
+          } else if (e.kind === 'tether') {
+            const [p0, p1] = pods(e);
+            outline('pod', p0[0], p0[1], e.a, e.size, c, 0.95);
+            outline('pod', p1[0], p1[1], e.a + Math.PI, e.size, c, 0.95);
+            seg(p0[0], p0[1], p1[0], p1[1], c, 0.35 + 0.25 * Math.sin(t * 12 + e.phase));
+          } else {
+            outline('core', e.x, e.y, e.a * 2, 1.1, [1, 0.9, 0.7], 1);
+            for (let i = GATE_GAP; i < GATE_SEGMENTS; i++) {
+              const a0 = e.a + i * Math.PI * 2 / GATE_SEGMENTS + 0.05, a1 = e.a + (i + 1) * Math.PI * 2 / GATE_SEGMENTS - 0.05;
+              seg(e.x + Math.cos(a0) * e.size, e.y + Math.sin(a0) * e.size, e.x + Math.cos(a1) * e.size, e.y + Math.sin(a1) * e.size, c, glow);
+            }
+          }
+        }
+        for (const sh of g.shots) seg(sh.x, sh.y, sh.x - sh.vx * 0.02, sh.y - sh.vy * 0.02, SHOT_COLOUR, 1);
         for (const p of g.shards) {
           const ca = Math.cos(p.a), sa = Math.sin(p.a), s = p.size;
           seg(p.x + (p.p[0] * ca - p.p[1] * sa) * s * 0.5, p.y + (p.p[0] * sa + p.p[1] * ca) * s * 0.5, p.x + (p.q[0] * ca - p.q[1] * sa) * s * 0.5, p.y + (p.q[0] * sa + p.q[1] * ca) * s * 0.5, p.colour, Math.min(1, p.life));
@@ -675,12 +773,12 @@ Kit.start({
           for (let j = 0; j < 7; j++) if (on[j] === '1') {
             const [x0, y0, x1, y1] = S[j];
             const X = 4 + i * 3.2, Y = g.h - 4;
-            seg(X + x0 * 2, Y - y0 * 2, X + x1 * 2, Y - y1 * 2, [0.85, 0.9, 1.0], 0.7);
+            seg(X + x0 * 2, Y - y0 * 2, X + x1 * 2, Y - y1 * 2, [1.0, 0.8, 0.5], 0.7);
           }
         });
-        for (let i = 0; i < g.lives; i++) outline('skimmer', g.w - 5 - i * 5, g.h - 6, Math.PI / 2, 1.3, [0.3, 0.95, 1.0], 0.6);
+        for (let i = 0; i < g.lives; i++) outline('skimmer', g.w - 5 - i * 5, g.h - 6, Math.PI / 2, 1.3, SHIP_COLOUR, 0.6);
         gl.viewport(0, 0, k.width, k.height);
-        gl.clearColor(0.004, 0.004, 0.016, 1);
+        gl.clearColor(0.012, 0.007, 0.002, 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);

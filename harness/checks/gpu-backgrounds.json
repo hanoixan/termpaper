@@ -1480,7 +1480,7 @@
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "Behind the pane: a glowing vector ship hunting outlined enemies, a score top left.",
+      "verify": "Behind the pane: an amber vector dart shooting at crystal prisms, tethered pod pairs or gate rings, a score top left.",
       "shots": {
         "windows": "main"
       }

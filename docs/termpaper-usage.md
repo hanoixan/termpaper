@@ -332,7 +332,7 @@ Termpaper installs seventeen backgrounds of its own in a `backgrounds` folder be
 | `phosphor-tunnel.html` | A wireframe tunnel on a green phosphor tube, with scanlines and glow | 30 |
 | `oscilloscope.html` | A vector scope's Lissajous figure drawn by the sound's spectrum, drifting by itself without it (*sound*) | 30 |
 | `brick-breaker.html` | A paddle-and-bricks game that plays itself, in pixel art | 30 |
-| `vector-shooter.html` | A vector-graphics space shooter that plays itself | 30 |
+| `vector-shooter.html` | A space shooter that plays itself on an amber vector display: a dart against crystal prisms that turn the first shot aside, pod pairs joined by a deadly sweeping tether, and gate rings open to fire only through their turning gap | 30 |
 | `storm-behind-the-trees.html` | Rain, clouds lit from inside by branching lightning, and trees thrashing in the wind; strikes and a rumble follow the low end (*sound*) | 30 |
 | `paper-flight.html` | Paper airplanes and folded cranes gliding in formation, 1-bit and dithered, at a jerky frame rate | 8 |
 
