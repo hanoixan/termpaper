@@ -1,7 +1,7 @@
 {
   "name": "gpu-backgrounds",
   "title": "GPU webpage backgrounds: each page runs, cheaply, and sound only when asked",
-  "description": "The seventeen pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; and each page runs on WebGL2, at or under its frame rate cap, and draws nothing while hidden, with a shot of each. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
+  "description": "The seventeen pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; and white noise at any level sets off no onsets; each page holds its frame rate cap on WebGL2 at the default quality, answers an onset of each band group within 100 ms and is back to its no-sound look 10 s after, and draws nothing while hidden, with a shot of each; and every page draws the same pixels in two windows at a forced moment, without sound and with the same sound events. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
   "steps": [
     {
       "id": "start",
@@ -215,7 +215,7 @@
     {
       "id": "sound-off",
       "title": "Sound off: a page that listens is given nothing, and nothing is captured",
-      "text": "The murmuration listens for sound. With Backgrounds may react to sound off, the window does not want sound, nothing is captured, the page is handed no frames, and it moves by itself.",
+      "text": "Every page listens (its Sound strength above 0). With Backgrounds may react to sound off, the window does not want sound, nothing is captured, the murmuration is handed no frames, and it moves by itself.",
       "kind": "auto",
       "run": [
         {
@@ -242,7 +242,7 @@
             "page": "murmuration",
             "want": {
               "heard": 0,
-              "info.sound": "self",
+              "info.sound": "listening",
               "moving": true
             },
             "timeoutMs": 15000
@@ -293,14 +293,14 @@
             "page": "murmuration",
             "want": {
               "heardSome": true,
-              "info.sound": "live"
+              "info.sound": "listening"
             },
             "timeoutMs": 15000
           },
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "The flock tightening and loosening with the made-up beat.",
+      "verify": "The flock with shock waves through it and small groups peeling off on the made-up beat.",
       "shots": {
         "windows": "main"
       }
@@ -350,6 +350,53 @@
         }
       ],
       "verify": "The flock moving again."
+    },
+    {
+      "id": "noise",
+      "title": "White noise, at any level, sets off no onsets",
+      "text": "The made-up sound becomes white noise stepping through five levels (5%, 40%, 100%, 15%, 70%, 1.5 s each): every band rises and falls together, so no group of bands stands out from the others and the page finds no onsets (each group's events in its last 10 s: none), though it hears every frame.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": "noise"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 9000
+          }
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "expect": "\"capturing\":true,.*\"source\":\"synthetic\""
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "sampleMs": 1500,
+            "want": {
+              "heardSome": true,
+              "info.events.low": 0,
+              "info.events.mid": 0,
+              "info.events.high": 0
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": true
+          }
+        }
+      ],
+      "verify": "The flock moving by itself, untroubled by the noise."
     },
     {
       "id": "system-sound",
@@ -761,14 +808,14 @@
     },
     {
       "id": "page-sky-through-the-screen",
-      "title": "The sky through the screen: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "The sky through the screen: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "sky-through-the-screen.html?gputime=1"
+            "path": "sky-through-the-screen.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z&lat=51.5&lon=0"
           }
         },
         {
@@ -791,9 +838,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "sky-through-the-screen",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -832,14 +895,14 @@
     },
     {
       "id": "page-murmuration",
-      "title": "Murmuration: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Murmuration: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "murmuration.html?gputime=1"
+            "path": "murmuration.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -862,9 +925,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -903,14 +982,14 @@
     },
     {
       "id": "page-night-city-flight",
-      "title": "Night city flight: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Night city flight: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "night-city-flight.html?gputime=1"
+            "path": "night-city-flight.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -933,9 +1012,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "night-city-flight",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -974,14 +1069,14 @@
     },
     {
       "id": "page-fractal-flight",
-      "title": "Fractal flight: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Fractal flight: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "fractal-flight.html?gputime=1"
+            "path": "fractal-flight.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1004,9 +1099,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "fractal-flight",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1045,14 +1156,14 @@
     },
     {
       "id": "page-gyroid",
-      "title": "Gyroid: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Gyroid: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "gyroid.html?gputime=1"
+            "path": "gyroid.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1075,9 +1186,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1116,14 +1243,14 @@
     },
     {
       "id": "page-growing-garden",
-      "title": "Growing garden: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Growing garden: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "growing-garden.html?gputime=1"
+            "path": "growing-garden.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1146,9 +1273,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "growing-garden",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1180,21 +1323,21 @@
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "Behind the pane: plants on soil under the sky of the hour, as grown as the hour says.",
+      "verify": "Behind the pane: plants on soil under the sky of the hour, as grown as the time of day says.",
       "shots": {
         "windows": "main"
       }
     },
     {
       "id": "page-kelp-reef",
-      "title": "Kelp reef: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Kelp reef: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "kelp-reef.html?gputime=1"
+            "path": "kelp-reef.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1217,9 +1360,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "kelp-reef",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1258,14 +1417,14 @@
     },
     {
       "id": "page-firefly-meadow",
-      "title": "Firefly meadow: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Firefly meadow: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "firefly-meadow.html?gputime=1"
+            "path": "firefly-meadow.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1288,9 +1447,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "firefly-meadow",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1329,14 +1504,14 @@
     },
     {
       "id": "page-aurora-field",
-      "title": "Aurora field: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Aurora field: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "aurora-field.html?gputime=1"
+            "path": "aurora-field.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1359,9 +1534,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aurora-field",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1400,14 +1591,14 @@
     },
     {
       "id": "page-fractal-forest",
-      "title": "Fractal forest: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Fractal forest: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "fractal-forest.html?gputime=1"
+            "path": "fractal-forest.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1430,9 +1621,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "fractal-forest",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1464,21 +1671,21 @@
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "Behind the pane: a flight over branching trees in a golden haze, a flock far off.",
+      "verify": "Behind the pane: a flight over hills of branching trees in a golden haze, a flock far off.",
       "shots": {
         "windows": "main"
       }
     },
     {
       "id": "page-swarm-surface",
-      "title": "Swarm surface: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Swarm surface: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "swarm-surface.html?gputime=1"
+            "path": "swarm-surface.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1501,9 +1708,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "swarm-surface",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1542,14 +1765,14 @@
     },
     {
       "id": "page-phosphor-tunnel",
-      "title": "Phosphor tunnel: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Phosphor tunnel: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "phosphor-tunnel.html?gputime=1"
+            "path": "phosphor-tunnel.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1572,9 +1795,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "phosphor-tunnel",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1613,14 +1852,14 @@
     },
     {
       "id": "page-oscilloscope",
-      "title": "Oscilloscope: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Oscilloscope: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "oscilloscope.html?gputime=1"
+            "path": "oscilloscope.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1643,9 +1882,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "oscilloscope",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1677,21 +1932,21 @@
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "Behind the pane: a green Lissajous trace on a graticule, drifting.",
+      "verify": "Behind the pane: a green Lissajous figure on a graticule, drifting.",
       "shots": {
         "windows": "main"
       }
     },
     {
       "id": "page-brick-breaker",
-      "title": "Brick breaker: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Brick breaker: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "brick-breaker.html?gputime=1"
+            "path": "brick-breaker.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1714,9 +1969,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "brick-breaker",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1755,14 +2026,14 @@
     },
     {
       "id": "page-vector-shooter",
-      "title": "Vector shooter: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Vector shooter: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "vector-shooter.html?gputime=1"
+            "path": "vector-shooter.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1785,9 +2056,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "vector-shooter",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1826,14 +2113,14 @@
     },
     {
       "id": "page-storm-behind-the-trees",
-      "title": "Storm behind the trees: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Storm behind the trees: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "storm-behind-the-trees.html?gputime=1"
+            "path": "storm-behind-the-trees.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1856,9 +2143,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "storm-behind-the-trees",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1897,14 +2200,14 @@
     },
     {
       "id": "page-paper-flight",
-      "title": "Paper flight: runs on WebGL2 under its frame rate cap, and pauses when hidden",
-      "text": "The page picked through Browse...: its runtime says it ran, its canvas is WebGL2, it draws at or under its frame rate cap, it draws nothing while the window is hidden, and again once it shows.",
+      "title": "Paper flight: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (60%): its runtime says it ran, its canvas is WebGL2, it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "paper-flight.html?gputime=1"
+            "path": "paper-flight.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
           }
         },
         {
@@ -1927,9 +2230,25 @@
             "want": {
               "webgl2": true,
               "underCap": true,
+              "holdsCap": true,
               "moving": true,
               "info.gl": "webgl2",
               "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "paper-flight",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
             },
             "timeoutMs": 15000
           },
@@ -1967,9 +2286,1383 @@
       }
     },
     {
+      "id": "determinism",
+      "title": "Every page draws the same pixels in two windows, with no sound and with the same sound events",
+      "text": "A second window, and the background in screen space (both windows' seed 413, laid out at the desktop's size). Each page in turn at one forced moment: the two windows' pictures hash the same (the frame a function of seed, time, settings, quality and size alone); then again with the same made-up sound events and gates given to both (an onset of each group at a different age and balance, the low and high gates part open): the same again (the sound's effect a function of the events alone). One page at a time, in both windows.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gyroid.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "sky-through-the-screen.html?t=2026-06-21T22:30:00Z&lat=51.5&lon=0&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "sky-through-the-screen",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "sky-through-the-screen.html?t=2026-06-21T22:30:00Z&lat=51.5&lon=0&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "sky-through-the-screen",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "murmuration",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "murmuration",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "night-city-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "night-city-flight",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "night-city-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "night-city-flight",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "fractal-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "fractal-flight",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "fractal-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "fractal-flight",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gyroid.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "gyroid",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gyroid.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "gyroid",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "growing-garden.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "growing-garden",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "growing-garden.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "growing-garden",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "kelp-reef.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "kelp-reef",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "kelp-reef.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "kelp-reef",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "firefly-meadow",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "firefly-meadow",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aurora-field.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "aurora-field",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aurora-field.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "aurora-field",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "fractal-forest.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "fractal-forest",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "fractal-forest.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "fractal-forest",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "swarm-surface.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "swarm-surface",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "swarm-surface.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "swarm-surface",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "phosphor-tunnel.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "phosphor-tunnel",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "phosphor-tunnel.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "phosphor-tunnel",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "oscilloscope.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "oscilloscope",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "oscilloscope.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "oscilloscope",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "brick-breaker.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "brick-breaker",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "brick-breaker.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "brick-breaker",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "vector-shooter.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "vector-shooter",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "vector-shooter.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "vector-shooter",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "storm-behind-the-trees.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "storm-behind-the-trees",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "storm-behind-the-trees.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "storm-behind-the-trees",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "paper-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "paper-flight",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "paper-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "paper-flight",
+            "sampleMs": 600
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "One window again, the last page behind its pane."
+    },
+    {
       "id": "by-hand-look",
       "title": "By hand: how they look",
-      "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams or flicker, and reads as its name says. The vintage ones look like their era but copy no real product.",
+      "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes, and open its Page settings and move each one. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams, jumps or flicker (none on the hour either), and reads as its name says; each setting does what its label says, and the page follows it without loading again. The vintage ones look like their era but copy no real product.",
       "kind": "manual",
       "run": [
         {
@@ -1985,7 +3678,7 @@
     {
       "id": "by-hand-sound",
       "title": "By hand: the sound-reactive pages follow the system's own sound",
-      "text": "Turn on Backgrounds may react to sound, play music on this machine, and pick the murmuration, then the oscilloscope and the storm. The flock tightens with loud passages, the trace follows the music, and strikes and the rumble follow its low end. Pause the music: within a second they go on by themselves. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
+      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the low, middle or high bands against the others) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. Set a page's Sound strength to 0: it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
       "kind": "manual",
       "run": [
         {
@@ -1996,7 +3689,7 @@
           }
         }
       ],
-      "verify": "The pages react to the music, and stop reacting with the setting off."
+      "verify": "Each page reacts to the beats as the usage doc says, settles within 10 s of silence, and stops reacting with the setting off."
     },
     {
       "id": "by-hand-mac-permission",
@@ -2036,7 +3729,7 @@
     {
       "id": "by-hand-cost",
       "title": "By hand: the cost feels low",
-      "text": "With a page behind the panes, open Task Manager (Windows; termpaper.exe and msedgewebview2.exe, and the GPU column), top or the System Monitor (Linux), or Activity Monitor (Mac). Each page takes a few percent of a core and little of the GPU; the fractal flight and the gyroid the most. Typing in the pane stays as quick as without a background. Minimise the window: the cost goes to nothing.",
+      "text": "With a page behind the panes, open Task Manager (Windows; termpaper.exe and msedgewebview2.exe, and the GPU column), top or the System Monitor (Linux), or Activity Monitor (Mac). Each page takes a few percent of a core and little of the GPU; the fractal flight and the gyroid the most, the games a moment's more as a round starts. Typing in the pane stays as quick as without a background. Minimise the window: the cost goes to nothing.",
       "kind": "manual",
       "run": [],
       "verify": "The cost is low, and nothing while minimised."
