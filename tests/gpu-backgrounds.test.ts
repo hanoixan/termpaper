@@ -13,11 +13,6 @@ const PAGES = [
   'kelp-reef', 'firefly-meadow', 'aurora-field', 'fractal-forest', 'swarm-surface', 'phosphor-tunnel',
   'oscilloscope', 'brick-breaker', 'vector-shooter', 'storm-behind-the-trees', 'paper-flight',
 ];
-/** The pages rewritten to the rules (docs/termpaper-usage.md): each frame a pure function of its inputs. */
-const RULED = [
-  'sky-through-the-screen', 'gyroid', 'growing-garden', 'fractal-flight', 'murmuration', 'kelp-reef', 'firefly-meadow',
-  'aurora-field', 'fractal-forest', 'swarm-surface',
-];
 const page = (name: string) => readFileSync(resolve(dir, `${name}.html`), 'utf8');
 const kit = readFileSync(resolve(__dirname, '../scripts/backgrounds/kit.js'), 'utf8').replace(/\r\n/g, '\n').trimEnd();
 
@@ -52,7 +47,7 @@ describe('the GPU backgrounds', () => {
     expect(/\bstill: '[^']+'/.test(start)).toBe(true);
   });
 
-  it.each(RULED)('%s keeps the rules: no clock but the kit\'s, no randomness but the seed\'s, time as phases', (name) => {
+  it.each(PAGES)('%s keeps the rules (docs/termpaper-usage.md): no clock but the kit\'s, no randomness but the seed\'s, time as phases', (name) => {
     const html = page(name);
     const own = html.slice(html.indexOf('// ---- end of the kit ----'));
     expect(own).not.toMatch(/Math\.random|Date\.now\(|performance\.now\(|new Date\(\)/);

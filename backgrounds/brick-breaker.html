@@ -4,10 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Brick breaker</title>
-<meta name="description" content="A paddle-and-bricks game that plays itself, in original pixel art of its own: an autopilot paddle, bricks that take one to three hits, capsules that widen the paddle, split or slow the ball, and a new wall each round. Parameters: fps, scale.">
+<meta name="description" content="A pixel brick breaker playing itself, each round's play worked out from the seed and the round's number. An onset in the sound flashes the bricks in its band's columns, a strong low one drops a power-up that widens the paddle, onsets push the game on a little, and kept-up highs bring a multi-ball spell. Settings: palette, brick rows, speed, CRT effect, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0d0f24}</style>
-<!-- The page's settings, which Termpaper shows under its address (none yet: [] ). -->
-<script type="application/termpaper-params">[]</script>
+<!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
+<script type="application/termpaper-params">
+[
+{"id": "palette", "label": "Palette", "type": "choice", "options": [{"value": "classic", "label": "Classic"}, {"value": "pastel", "label": "Pastel"}, {"value": "mono", "label": "Green screen"}], "default": "classic", "live": true},
+{"id": "rows", "label": "Brick rows", "type": "range", "min": 3, "max": 9, "step": 1, "live": true, "default": 6},
+{"id": "speed", "label": "Speed", "type": "range", "min": 0.3, "max": 2, "step": 0.05, "live": true, "default": 1},
+{"id": "crt", "label": "CRT effect", "type": "switch", "default": true, "live": true},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
+</script>
 </head>
 <body>
 <script>
@@ -503,45 +511,8 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
-    /**
-     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
-     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
-     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
-     */
-    const particles = (layout, data) => {
-      const per = layout.reduce((s, [, n]) => s + n, 0);
-      const count = data.length / per;
-      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
-      const tf = gl.createTransformFeedback();
-      const updates = new Map();
-      let cur = 0;
-      return {
-        count,
-        step(prog, set) {
-          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
-          gl.useProgram(prog);
-          if (set) set(prog.u);
-          gl.enable(gl.RASTERIZER_DISCARD);
-          gl.bindVertexArray(updates.get(prog)[cur]);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
-          gl.beginTransformFeedback(gl.POINTS);
-          gl.drawArrays(gl.POINTS, 0, count);
-          gl.endTransformFeedback();
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-          gl.bindVertexArray(null);
-          gl.disable(gl.RASTERIZER_DISCARD);
-          cur = 1 - cur;
-        },
-        drawer(prog, divisor = 0, extra = []) {
-          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
-          return () => gl.bindVertexArray(vaos[cur]);
-        },
-      };
-    };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, particles, env, path,
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
@@ -719,9 +690,16 @@ const FIELD_W = 228;
 const COLS = 14, BRICK_W = 16, BRICK_H = 8, TOP = 26;
 const PADDLE_Y = 164;
 const STYLE = { flat: 0, brick: 1, ball: 2, paddle: 3, spark: 4, capsule: 5, wall: 6 };
-// The bricks' colours by the hits they still take, and the capsules'.
-const HIT_COLOURS = [[0.36, 0.84, 0.78], [0.98, 0.72, 0.3], [0.9, 0.36, 0.52]];
+// The bricks' colours by the hits they still take, by palette, and the capsules'.
+const PALETTES = {
+  classic: [[0.36, 0.84, 0.78], [0.98, 0.72, 0.3], [0.9, 0.36, 0.52]],
+  pastel: [[0.7, 0.85, 1.0], [1.0, 0.82, 0.9], [0.85, 0.95, 0.7]],
+  mono: [[0.3, 0.85, 0.4], [0.55, 1.0, 0.6], [0.8, 1.0, 0.8]],
+};
 const CAPSULES = { wide: [0.4, 0.62, 1.0], split: [0.62, 0.95, 0.45], slow: [0.96, 0.9, 0.42] };
+/** A round lasts this many seconds of game time: its play is worked out from the seed and its number. */
+const ROUND = 120;
+const STEP = 1 / 120;
 // Digits, 3 x 5 pixels each, row by row.
 const DIGITS = ['111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001', '111100111001111', '111100111101111', '111001010010010', '111101111101111', '111101111001111'];
 
@@ -784,33 +762,44 @@ const BACK_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform vec2 uSize;
-uniform float uTime;
+uniform float uShift, uTwinkle;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
   vec2 px = floor(vUv * uSize);
   vec3 col = vec3(0.05, 0.06, 0.14);
   // A slow diagonal check, and a few twinkling pixels.
-  if (mod(floor((px.x + px.y + floor(uTime * 4.0)) / 8.0), 2.0) < 1.0) col += vec3(0.012, 0.012, 0.03);
+  if (mod(floor((px.x + px.y + uShift) / 8.0), 2.0) < 1.0) col += vec3(0.012, 0.012, 0.03);
   float h = hash(px);
-  if (h > 0.996) col += vec3(0.5, 0.5, 0.7) * (0.5 + 0.5 * sin(uTime * 2.0 + h * 90.0));
+  if (h > 0.996) col += vec3(0.5, 0.5, 0.7) * (0.5 + 0.5 * sin(uTwinkle + h * 90.0));
   o = vec4(col, 1.0);
 }`;
+// The tube, when the CRT effect is on: every other line darker, the corners shaded.
+const CRT_FS = `
+in vec2 vUv;
+out vec4 o;
+uniform vec2 uSize;
+void main() {
+  float line = mod(floor(vUv.y * uSize.y), 2.0) < 1.0 ? 0.0 : 0.28;
+  vec2 c = vUv * 2.0 - 1.0;
+  float edge = 1.0 - smoothstep(0.75, 1.4, length(c * vec2(0.9, 1.0)));
+  o = vec4(0.0, 0.0, 0.0, 1.0 - (1.0 - line) * edge);
+}`;
 
-/** The game: its state, and a step of its logic. */
-function game(rand) {
-  const g = { round: 0, score: 0, lives: 3, bricks: [], balls: [], capsules: [], sparks: [], paddle: { x: FIELD_W / 2, w: 32, wideFor: 0 }, slowFor: 0, aimAt: 0, miss: 0, wait: 1 };
+/** A round's game from its start: its state, and a step of its logic (all its chances from `rand`). */
+function game(rand, number, rows0) {
+  const g = { round: number, score: 0, lives: 3, bricks: [], balls: [], capsules: [], sparks: [], paddle: { x: FIELD_W / 2, w: 32, wideFor: 0 }, slowFor: 0, aimAt: 0, miss: 0, walls: 0 };
   const newBall = () => ({ x: g.paddle.x, y: PADDLE_Y - 4, vx: (rand() - 0.5) * 60, vy: -110, stuck: 0.8 });
   const wall = () => {
-    g.round++;
+    const level = g.round + g.walls++;
     g.bricks = [];
-    const rows = 6 + Math.min(3, Math.floor(g.round / 2));
-    const kind = g.round % 4;
+    const rows = Math.min(9, rows0 + Math.min(3, Math.floor(level / 2)));
+    const kind = level % 4;
     for (let r = 0; r < rows; r++) for (let c = 0; c < COLS; c++) {
       const m = Math.min(c, COLS - 1 - c);
       const keep = kind === 0 ? true : kind === 1 ? (r + m) % 2 === 0 || r < 2 : kind === 2 ? m >= r - 2 : rand() < 0.75;
       if (!keep) continue;
-      const hp = 1 + (r < 2 ? Math.min(2, Math.floor(g.round / 2)) : 0) + (rand() < 0.1 ? 1 : 0);
-      g.bricks.push({ x: 2 + c * BRICK_W, y: TOP + r * BRICK_H, hp: Math.min(3, hp) });
+      const hp = 1 + (r < 2 ? Math.min(2, Math.floor(level / 2)) : 0) + (rand() < 0.1 ? 1 : 0);
+      g.bricks.push({ x: 2 + c * BRICK_W, y: TOP + r * BRICK_H, hp: Math.min(3, hp), col: c });
     }
     g.balls = [newBall()];
     g.capsules = [];
@@ -882,7 +871,7 @@ function game(rand) {
         else b.vy = b.y < br.y + BRICK_H / 2 ? -Math.abs(b.vy) : Math.abs(b.vy);
         br.hp--;
         g.score += 10;
-        spark(br.x + BRICK_W / 2, br.y + BRICK_H / 2, HIT_COLOURS[Math.max(0, br.hp)]);
+        spark(br.x + BRICK_W / 2, br.y + BRICK_H / 2, br.hp);
         if (br.hp === 0 && rand() < 0.12) {
           const kinds = Object.keys(CAPSULES);
           g.capsules.push({ x: br.x + BRICK_W / 2, y: br.y + BRICK_H / 2, kind: kinds[Math.floor(rand() * kinds.length)] });
@@ -918,13 +907,30 @@ function game(rand) {
       if (g.lives < 0) {
         g.lives = 3;
         g.score = 0;
-        g.round = 0;
         wall();
       } else g.balls = [newBall()];
     }
     if (!g.bricks.length) wall();
   };
   return g;
+}
+
+/**
+ * The game at a moment of game time: the round it is in, played from that round's start in fixed steps.
+ * A pure function of (seed, rows, game time); the last answer is kept only to save stepping again from
+ * the start (a memo), and a moment earlier than it is played afresh from its round's start.
+ */
+function games() {
+  let memo = null;
+  return (seed, rows, time) => {
+    const number = Math.floor(time / ROUND);
+    const steps = Math.floor((time - number * ROUND) / STEP);
+    if (!memo || memo.seed !== seed || memo.rows !== rows || memo.number !== number || memo.steps > steps) {
+      memo = { seed, rows, number, steps: 0, g: game(Kit.stream((seed ^ Math.imul(number + 1, 2654435761)) >>> 0), ((number % 8) + 8) % 8, rows) };
+    }
+    for (; memo.steps < steps; memo.steps++) memo.g.step(STEP);
+    return memo.g;
+  };
 }
 
 Kit.start({
@@ -937,20 +943,33 @@ Kit.start({
     const gl = k.gl;
     const back = k.program(Kit.glsl.screen, BACK_FS);
     const rect = k.program(RECT_VS, RECT_FS);
+    const crt = k.program(Kit.glsl.screen, CRT_FS);
     const MAX = 1200;
     const rects = new Float32Array(MAX * 8);
     const buf = k.buffer(rects, gl.DYNAMIC_DRAW);
     const vao = k.mesh(rect, [{ buffer: buf, layout: [['aRect', 4], ['aLook', 4]], divisor: 1 }]);
-    const g = game(k.stream(Date.now() & 0xffff));
-    let carry = 0;
-    k.info(() => ({ round: g.round, score: g.score, lives: g.lives, bricks: g.bricks.length }));
+    const play = games();
+    let shown = {};
+    k.info(() => shown);
     return {
-      draw(t, dt) {
-        carry += Math.min(dt, 0.25);
-        while (carry > 1 / 120) {
-          g.step(1 / 120);
-          carry -= 1 / 120;
+      draw(t) {
+        const speed = k.num('speed', 1, 0.3, 2);
+        const rows = Math.round(k.num('rows', 6, 3, 9));
+        const colours = PALETTES[String(k.param('palette', 'classic'))] || PALETTES.classic;
+        // Game time: onsets push it on a little (and it eases back, never visibly running backwards).
+        const time = t * speed + 1.5 * k.pushes({ rise: 0.3, life: 9 });
+        const g = play(k.seed, rows, time);
+        // Onsets flash the bricks in their band's columns (low the left, high the right); a strong low one
+        // drops a power-up that widens the paddle a while; kept-up highs, extra balls in play.
+        const flashes = [0, 0, 0];
+        let power = null;
+        for (const e of k.events()) {
+          const x = Kit.GROUPS.indexOf(e.group);
+          flashes[x] = Math.max(flashes[x], e.strength * k.env.flash(e.age, 0.25, 2));
+          if (e.group === 'low' && e.strength > 0.7 && e.age < 8) power = { age: e.age, x: 20 + k.rand(k.seed, Math.round(e.t), 'x') * (FIELD_W - 40) };
         }
+        const multi = k.gate('high', 0.35);
+        shown = { round: Math.floor(time / ROUND), score: g.score, lives: g.lives, bricks: g.bricks.length, multi: +multi.toFixed(2) };
         const W = k.width;
         const x0 = Math.floor((W - FIELD_W) / 2);
         let n = 0;
@@ -962,22 +981,44 @@ Kit.start({
         put(x0 - 8, 0, 8, H, [0.32, 0.36, 0.5], STYLE.wall);
         put(x0 + FIELD_W, 0, 8, H, [0.32, 0.36, 0.5], STYLE.wall);
         put(x0, 0, FIELD_W, 8, [0.32, 0.36, 0.5], STYLE.wall);
-        for (const br of g.bricks) put(x0 + br.x, br.y, BRICK_W - 1, BRICK_H - 1, HIT_COLOURS[br.hp - 1], STYLE.brick);
+        for (const br of g.bricks) {
+          const f = flashes[br.col < 5 ? 0 : br.col < 9 ? 1 : 2];
+          const c = colours[br.hp - 1];
+          put(x0 + br.x, br.y, BRICK_W - 1, BRICK_H - 1, c.map((v) => v + (1 - v) * 0.75 * Math.min(1, f)), STYLE.brick);
+        }
         for (const c of g.capsules) put(x0 + c.x - 6, c.y - 3, 12, 6, CAPSULES[c.kind], STYLE.capsule);
-        put(x0 + g.paddle.x - g.paddle.w / 2, PADDLE_Y, Math.round(g.paddle.w), 5, [0.85, 0.8, 0.95], STYLE.paddle);
+        // The power-up: falls for two seconds, then the paddle glows wide.
+        let wide = 0;
+        if (power) {
+          const fall = Math.min(1, power.age / 2);
+          if (fall < 1) put(x0 + power.x + (g.paddle.x - power.x) * fall - 6, TOP + (PADDLE_Y - TOP) * fall, 12, 6, CAPSULES.wide, STYLE.capsule);
+          else wide = 16 * Math.min(1, (8 - power.age) / 0.5);
+        }
+        put(x0 + g.paddle.x - g.paddle.w / 2 - wide / 2, PADDLE_Y, Math.round(g.paddle.w + wide), 5, wide ? [0.6, 0.75, 1.0] : [0.85, 0.8, 0.95], STYLE.paddle);
         for (const b of g.balls) put(x0 + b.x - 2, b.y - 2, 4, 4, [0.95, 0.95, 0.85], STYLE.ball);
-        for (const s of g.sparks) put(x0 + s.x, s.y, 1, 1, s.col, STYLE.spark);
+        // Multi-ball: balls on their own bouncing paths through the open field, from the time.
+        if (multi > 0.01) {
+          const tri = (v, lo, hi) => { const s = hi - lo; const m = ((v % (2 * s)) + 2 * s) % (2 * s); return lo + (m > s ? 2 * s - m : m); };
+          for (let i = 0; i < 4; i++) {
+            const bx = tri(FIELD_W * 1.37 * i + 97 * time * (1 + i * 0.13) % (2 * FIELD_W), 4, FIELD_W - 4);
+            const by = tri(53 * i + 83 * time * (1 + i * 0.07) % (2 * H), TOP + 80, PADDLE_Y - 6);
+            put(x0 + bx - 2, by - 2, 4, 4, [0.95 * multi, 0.85 * multi, 0.55 * multi], STYLE.ball);
+          }
+        }
+        for (const s of g.sparks) put(x0 + s.x, s.y, 1, 1, colours[Math.max(0, s.col)], STYLE.spark);
         // The score, and a small paddle for each life left.
         const text = String(g.score).padStart(5, '0');
         [...text].forEach((ch, i) => {
           const bits = DIGITS[+ch];
-          for (let p = 0; p < 15; p++) if (bits[p] === '1') put(x0 + 4 + i * 4 + (p % 3), 12 + Math.floor(p / 3), 1, 1, [0.9, 0.9, 1.0], STYLE.flat);
+          for (let q = 0; q < 15; q++) if (bits[q] === '1') put(x0 + 4 + i * 4 + (q % 3), 12 + Math.floor(q / 3), 1, 1, [0.9, 0.9, 1.0], STYLE.flat);
         });
         for (let i = 0; i < g.lives; i++) put(x0 + FIELD_W - 10 - i * 9, 13, 7, 3, [0.85, 0.8, 0.95], STYLE.flat);
         gl.viewport(0, 0, W, k.height);
+        gl.disable(gl.BLEND);
         gl.useProgram(back);
         gl.uniform2f(back.u.uSize, W, k.height);
-        gl.uniform1f(back.u.uTime, t);
+        gl.uniform1f(back.u.uShift, Math.floor(k.loop(4) * 16));
+        gl.uniform1f(back.u.uTwinkle, k.phase(Math.PI));
         k.fullscreen();
         gl.useProgram(rect);
         gl.uniform2f(rect.u.uSize, W, k.height);
@@ -987,6 +1028,14 @@ Kit.start({
         gl.bindVertexArray(vao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
         gl.bindVertexArray(null);
+        if (k.flag('crt', true)) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+          gl.useProgram(crt);
+          gl.uniform2f(crt.u.uSize, W, k.height);
+          k.fullscreen();
+          gl.disable(gl.BLEND);
+        }
       },
     };
   },

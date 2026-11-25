@@ -4,10 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Paper flight</title>
-<meta name="description" content="Paper airplanes and folded cranes gliding in formation across a black night sky, in dithered black and white at a slow, jerky frame rate: an original screen saver in the style of the late eighties. Parameters: fps (8 at most), scale.">
+<meta name="description" content="Formations of paper planes and folded cranes gliding across a night sky in jerky one-bit dithered 3D, each formation set off and flown as the seed and the time say. An onset in the sound makes one crane flap hard or one plane bank and right itself, onsets push the formations on, and kept-up highs bring a second formation. Settings: object kinds, count, frame rate, invert, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#000}</style>
-<!-- The page's settings, which Termpaper shows under its address (none yet: [] ). -->
-<script type="application/termpaper-params">[]</script>
+<!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
+<script type="application/termpaper-params">
+[
+{"id": "kinds", "label": "Object kinds", "type": "choice", "options": [{"value": "both", "label": "Planes and cranes"}, {"value": "planes", "label": "Paper planes"}, {"value": "cranes", "label": "Paper cranes"}], "default": "both", "live": true},
+{"id": "count", "label": "Count", "type": "range", "min": 3, "max": 9, "step": 1, "live": true, "default": 7},
+{"id": "fps", "label": "Frame rate", "type": "range", "min": 5, "max": 12, "step": 1, "live": true, "default": 8},
+{"id": "invert", "label": "Invert", "type": "switch", "default": false, "live": true},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
+</script>
 </head>
 <body>
 <script>
@@ -503,45 +511,8 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
-    /**
-     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
-     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
-     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
-     */
-    const particles = (layout, data) => {
-      const per = layout.reduce((s, [, n]) => s + n, 0);
-      const count = data.length / per;
-      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
-      const tf = gl.createTransformFeedback();
-      const updates = new Map();
-      let cur = 0;
-      return {
-        count,
-        step(prog, set) {
-          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
-          gl.useProgram(prog);
-          if (set) set(prog.u);
-          gl.enable(gl.RASTERIZER_DISCARD);
-          gl.bindVertexArray(updates.get(prog)[cur]);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
-          gl.beginTransformFeedback(gl.POINTS);
-          gl.drawArrays(gl.POINTS, 0, count);
-          gl.endTransformFeedback();
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-          gl.bindVertexArray(null);
-          gl.disable(gl.RASTERIZER_DISCARD);
-          cur = 1 - cur;
-        },
-        drawer(prog, divisor = 0, extra = []) {
-          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
-          return () => gl.bindVertexArray(vaos[cur]);
-        },
-      };
-    };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, particles, env, path,
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
@@ -730,6 +701,8 @@ const CRANE_BODY = [
   [-0.3, 0, 0], [-0.25, 0.08, 0], [-1.0, 0.55, 0],
 ];
 const CRANE_WING = [[0.25, 0.05, 0], [-0.25, 0.05, 0], [0.05, 0.05, 1.0]];
+/** A formation may set off every this many seconds (the seed says whether, and how it flies). */
+const SLOT = 7;
 
 const VS = `
 in vec3 aPos;
@@ -752,7 +725,7 @@ void main() {
 const FS = `
 in vec3 vW;
 out vec4 o;
-uniform float uLight;
+uniform float uLight, uInvert;
 float bayer(vec2 p) {
   ivec2 q = ivec2(mod(p, 4.0));
   int i = q.x + q.y * 4;
@@ -763,24 +736,44 @@ void main() {
   vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
   vec3 l = normalize(vec3(-0.4, 0.8, 0.45));
   float lum = 0.12 + 0.85 * abs(dot(n, l));
-  o = vec4(vec3(step(bayer(gl_FragCoord.xy), lum * uLight)), 1.0);
+  // A formation fading in or out does so by the dither too: still one bit.
+  float on = step(bayer(gl_FragCoord.xy), lum * uLight);
+  o = vec4(vec3(abs(uInvert - on)), 1.0);
 }`;
 const SKY_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform vec2 uSize;
-uniform float uTick;
+uniform float uTick, uInvert;
 ${Kit.glsl.noise}
 void main() {
   vec2 px = floor(vUv * uSize);
   float h = hash12(px * 0.731 + 11.0);
   float star = step(0.9984, h) * step(0.15, fract(h * 977.0 + uTick * 0.13));
-  o = vec4(vec3(star), 1.0);
+  o = vec4(vec3(abs(uInvert - star)), 1.0);
 }`;
+
+/** The formation set off in slot `n` (from the seed and `key`), or null: planes or cranes, in a V, a line
+ * or a slant, crossing the sky one way or the other. */
+function formation(seed, key, n, kinds, most) {
+  const r = (what) => Kit.rand(seed, key, n, what);
+  if (r('go') > 0.85) return null;
+  const cranes = kinds === 'cranes' ? true : kinds === 'planes' ? false : r('kind') < 0.45;
+  const count = 3 + Math.floor(r('count') * (most - 2));
+  const shape = Math.floor(r('shape') * 3);
+  const members = [];
+  for (let i = 0; i < count; i++) {
+    const rank = Math.ceil(i / 2) * (i % 2 ? 1 : -1);
+    const off = shape === 0 ? [-Math.abs(rank) * 2.6, 0, rank * 2.5] : shape === 1 ? [-i * 3.0, i * 0.25, 0] : [-i * 2.2, -i * 0.4, i * 2.0];
+    members.push({ off, phase: r(`p${i}`) * 6.28, bob: 0.3 + r(`b${i}`) * 0.4 });
+  }
+  const depth = 5 + r('depth') * 7;
+  return { cranes, members, dir: r('dir') < 0.5 ? 1 : -1, start: (n + r('at') * 0.5) * SLOT, y0: (r('y') - 0.3) * depth * 0.35, z: -depth, depth, speed: 1.4 + r('speed') * 1.2, sink: -0.08 - r('sink') * 0.12, yaw: (r('yaw') - 0.5) * 0.4 };
+}
 
 Kit.start({
   name: 'paper-flight',
-  fps: 8,
+  fps: 12,
   lines: 200,
   pixelated: true,
   depth: true,
@@ -793,60 +786,79 @@ Kit.start({
     const planeVao = k.mesh(prog, [{ buffer: k.buffer(new Float32Array(flat(PLANE, 0))), layout: [['aPos', 3], ['aWing', 1]] }]);
     const craneData = [...flat(CRANE_BODY, 0), ...flat(CRANE_WING, 1), ...flat(CRANE_WING.map(([x, y, z]) => [x, y, -z]), -1)];
     const craneVao = k.mesh(prog, [{ buffer: k.buffer(new Float32Array(craneData)), layout: [['aPos', 3], ['aWing', 1]] }]);
-    const r = k.stream(Date.now() & 0xffff);
-    const flights = [];
-    let tick = 0;
-    /** A formation: planes or cranes, in a V, a line or a slant, crossing the sky one way or the other. */
-    const launch = (t, aspect) => {
-      const cranes = r() < 0.45;
-      const count = 3 + Math.floor(r() * 5);
-      const shape = Math.floor(r() * 3);
-      const dir = r() < 0.5 ? 1 : -1;
-      const depth = 5 + r() * 7;
-      const span = depth * 0.55 * aspect + 4;
-      const members = [];
-      for (let i = 0; i < count; i++) {
-        const rank = Math.ceil(i / 2) * (i % 2 ? 1 : -1);
-        const off = shape === 0 ? [-Math.abs(rank) * 2.6, 0, rank * 2.5] : shape === 1 ? [-i * 3.0, i * 0.25, 0] : [-i * 2.2, -i * 0.4, i * 2.0];
-        members.push({ off, phase: r() * 6.28, bob: 0.3 + r() * 0.4 });
-      }
-      flights.push({ cranes, members, dir, start: t, x0: -dir * span, y0: (r() - 0.3) * depth * 0.35, z: -depth, speed: 1.4 + r() * 1.2, sink: -0.08 - r() * 0.12, span, yaw: (r() - 0.5) * 0.4 });
-    };
-    let next = 0;
-    k.info(() => ({ flights: flights.length }));
+    let shown = {};
+    k.info(() => shown);
     return {
-      draw(t) {
-        tick++;
+      draw(time) {
         const aspect = k.width / k.height;
-        if (t >= next || !flights.length) {
-          launch(t, aspect);
-          next = t + 6 + r() * 8;
+        // The page's own jerky frame rate: its time moves in whole frames.
+        const rate = Math.round(k.num('fps', 8, 5, 12));
+        const t = Math.floor(time * rate) / rate;
+        const kinds = String(k.param('kinds', 'both'));
+        const most = Math.round(k.num('count', 7, 3, 9));
+        const invert = k.flag('invert', false) ? 1 : 0;
+        // Formations move on together when pushed by onsets (slowly back).
+        const push = 3 * k.pushes({ rise: 0.3, life: 9 });
+        const at = (f) => t - f.start + push;
+        // The formations in the sky now: those set off in the last few slots and not yet across.
+        const flights = [];
+        const slot = Math.floor(t / SLOT);
+        for (let n = slot - 6; n <= slot; n++) {
+          const f = formation(k.seed, 'f', n, kinds, most);
+          if (f && at(f) >= 0) flights.push(f);
         }
+        // Kept-up highs: a second formation of its own, fading in by the dither.
+        const second = k.gate('high', 0.35);
+        if (second > 0.01) {
+          const n = Math.floor(t / 15);
+          for (const m of [n - 1, n]) {
+            const f = formation(k.seed, 'second', m, kinds, most) || formation(k.seed, 'second2', m, kinds, most);
+            if (f) { f.start = m * 15; f.show = second; f.speed *= 1.3; flights.push(f); }
+          }
+        }
+        // An onset: one crane of the newest formation flaps hard, or one plane banks and rights itself.
+        const extra = new Map();
+        const across = (f) => { const span = f.depth * 0.55 * aspect + 4; return Math.abs(-f.dir * span + f.dir * f.speed * at(f)) <= span + 12; };
+        const seen = flights.filter(across);
+        const newest = seen.filter((f) => !f.show).sort((a, b) => b.start - a.start)[0];
+        if (newest) {
+          for (const e of k.events()) {
+            const i = Math.floor(k.rand(k.seed, Math.round(e.t), 'who') * newest.members.length);
+            const v = e.strength * k.env.push(e.age, { rise: 0.15, life: 3, rock: 1.2 });
+            extra.set(i, (extra.get(i) || 0) + v);
+          }
+        }
+        shown = { flights: flights.length, rate, second: +second.toFixed(2) };
         gl.viewport(0, 0, k.width, k.height);
         gl.disable(gl.DEPTH_TEST);
         gl.useProgram(sky);
         gl.uniform2f(sky.u.uSize, k.width, k.height);
-        gl.uniform1f(sky.u.uTick, tick);
+        gl.uniform1f(sky.u.uTick, Math.floor(k.loop(600) * 600 * rate));
+        gl.uniform1f(sky.u.uInvert, invert);
         k.fullscreen();
         gl.enable(gl.DEPTH_TEST);
         gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.useProgram(prog);
         gl.uniformMatrix4fv(prog.u.uView, false, Kit.m4.lookAt([0, 0, 6], [0, 0, -10], [0, 1, 0]));
         gl.uniformMatrix4fv(prog.u.uProj, false, Kit.m4.perspective(0.9, aspect, 0.5, 80));
-        for (let f = flights.length - 1; f >= 0; f--) {
-          const fl = flights[f];
-          const age = t - fl.start;
-          const cx = fl.x0 + fl.dir * fl.speed * age;
-          if (Math.abs(cx) > fl.span + 12) { flights.splice(f, 1); continue; }
+        gl.uniform1f(prog.u.uInvert, invert);
+        // A phase of a motion `period` seconds round, at the page's own frame time.
+        const ph = (period) => 2 * Math.PI * ((((t % period) + period) % period) / period);
+        for (const fl of seen) {
+          const age = at(fl);
+          const span = fl.depth * 0.55 * aspect + 4;
+          const cx = -fl.dir * span + fl.dir * fl.speed * age;
+          if (Math.abs(cx) > span + 12) continue;
           const heading = fl.dir > 0 ? fl.yaw : Math.PI - fl.yaw;
-          for (const m of fl.members) {
+          fl.members.forEach((m, i) => {
+            const boost = fl === newest ? (extra.get(i) || 0) : 0;
             const ox = m.off[0] * Math.cos(heading) - m.off[2] * Math.sin(heading);
             const oz = m.off[0] * Math.sin(heading) + m.off[2] * Math.cos(heading);
             const x = cx + ox;
-            const y = fl.y0 + fl.sink * age + m.off[1] + Math.sin(t * 0.9 + m.phase) * m.bob;
+            const y = fl.y0 + fl.sink * age + m.off[1] + Math.sin(ph(6.98) + m.phase) * m.bob;
             const z = fl.z + oz;
-            const roll = Math.sin(t * 0.7 + m.phase) * 0.15;
-            const pitch = Math.cos(t * 0.9 + m.phase) * 0.08 + fl.sink * 0.3;
+            const roll = Math.sin(ph(8.98) + m.phase) * 0.15 + (fl.cranes ? 0 : 0.9 * boost);
+            const pitch = Math.cos(ph(6.98) + m.phase) * 0.08 + fl.sink * 0.3;
             // Turn about y (heading), tip about the length (roll) and nose (pitch); scale.
             const s = fl.cranes ? 1.5 : 1.3;
             const ch = Math.cos(-heading), sh = Math.sin(-heading), cr = Math.cos(roll), sr = Math.sin(roll), cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -855,9 +867,10 @@ Kit.start({
             const Y = [ch * (-sp * cr) + sh * sr, cp * cr, -sh * (-sp * cr) + ch * sr];
             const Z = [ch * (sp * sr) + sh * cr, -cp * sr, -sh * (sp * sr) + ch * cr];
             gl.uniformMatrix4fv(prog.u.uModel, false, new Float32Array([...X.map((v) => v * s), 0, ...Y.map((v) => v * s), 0, ...Z.map((v) => v * s), 0, x, y, z, 1]));
-            gl.uniform1f(prog.u.uLight, 1.0);
+            gl.uniform1f(prog.u.uLight, fl.show ?? 1);
             if (fl.cranes) {
-              gl.uniform1f(prog.u.uFlap, Math.sin(t * 2.2 + m.phase) * 0.6 + 0.2);
+              const flap = Math.min(1, Math.abs(boost));
+              gl.uniform1f(prog.u.uFlap, Math.sin(ph(2.86 * (1 - 0.6 * flap)) + m.phase) * (0.6 + 0.5 * flap) + 0.2);
               gl.bindVertexArray(craneVao);
               gl.drawArrays(gl.TRIANGLES, 0, craneData.length / 4);
             } else {
@@ -865,7 +878,7 @@ Kit.start({
               gl.bindVertexArray(planeVao);
               gl.drawArrays(gl.TRIANGLES, 0, PLANE.length);
             }
-          }
+          });
         }
         gl.bindVertexArray(null);
       },

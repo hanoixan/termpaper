@@ -4,11 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Night city flight</title>
-<meta name="description" content="Gliding down an avenue between procedural towers at night; window lights and signs pulse with the sound's spectrum (by themselves without it). Parameters: speed (metres a second), fps, scale.">
+<meta name="description" content="A slow flight down a night avenue between lit towers, the city worked out from the seed and the flight's place from the time. An onset in the sound lights a run of windows on a tower ahead (low sounds the ground floors, high ones the top), a strong low one sweeps a searchlight, onsets push the flight on, and kept-up highs bring a formation of lit drones. Settings: speed, tower density, height, light palette, fog, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#070816}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
-[{"id": "speed", "label": "Speed (metres a second)", "type": "range", "min": 0, "max": 200, "step": 1, "default": 22}]
+[
+{"id": "speed", "label": "Speed (metres a second)", "type": "range", "min": 0, "max": 200, "step": 1, "live": true, "default": 22},
+{"id": "density", "label": "Tower density", "type": "range", "min": 0.2, "max": 1, "step": 0.05, "live": true, "default": 1},
+{"id": "height", "label": "Height", "type": "range", "min": 0.3, "max": 2, "step": 0.05, "live": true, "default": 1},
+{"id": "palette", "label": "Light palette", "type": "choice", "options": [{"value": "warm", "label": "Warm"}, {"value": "cool", "label": "Cool"}, {"value": "neon", "label": "Neon"}], "default": "warm", "live": true},
+{"id": "fog", "label": "Fog", "type": "range", "min": 0.2, "max": 3, "step": 0.05, "live": true, "default": 1},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
 </script>
 </head>
 <body>
@@ -505,45 +512,8 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
-    /**
-     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
-     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
-     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
-     */
-    const particles = (layout, data) => {
-      const per = layout.reduce((s, [, n]) => s + n, 0);
-      const count = data.length / per;
-      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
-      const tf = gl.createTransformFeedback();
-      const updates = new Map();
-      let cur = 0;
-      return {
-        count,
-        step(prog, set) {
-          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
-          gl.useProgram(prog);
-          if (set) set(prog.u);
-          gl.enable(gl.RASTERIZER_DISCARD);
-          gl.bindVertexArray(updates.get(prog)[cur]);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
-          gl.beginTransformFeedback(gl.POINTS);
-          gl.drawArrays(gl.POINTS, 0, count);
-          gl.endTransformFeedback();
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-          gl.bindVertexArray(null);
-          gl.disable(gl.RASTERIZER_DISCARD);
-          cur = 1 - cur;
-        },
-        drawer(prog, divisor = 0, extra = []) {
-          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
-          return () => gl.bindVertexArray(vaos[cur]);
-        },
-      };
-    };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, particles, env, path,
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
@@ -716,20 +686,23 @@ vec3 curl(vec3 p) {
 })();
 // ---- end of the kit ----
 
-const SPEED = Kit.num('speed', 22, 0, 200);
 const CELL = 26;
 const SIDE = 9;
 const COLS = SIDE * 2 + 1;
 const ROWS = 34;
+/** The city repeats every this many rows (106 km), so the flight's place is exact modulo it. */
+const PERIOD_ROWS = 4096;
+/** The street's pattern (lamps, lines, cars' slots) repeats in this; the camera's place is kept modulo it. */
+const STREET = 13 * 4096;
+const DRONES = 36;
 
 const COMMON = `
 ${Kit.glsl.noise}
 const float CELL = ${CELL.toFixed(1)};
-uniform float uBands[32];
-float band(float k) { return uBands[int(clamp(k, 0.0, 31.0))]; }
+uniform float uFog;
 vec3 fogged(vec3 col, float dist, vec3 dir) {
   vec3 fog = mix(vec3(0.16, 0.08, 0.16), vec3(0.03, 0.035, 0.08), smoothstep(-0.02, 0.25, dir.y));
-  return mix(fog, col, exp(-dist * 0.0042));
+  return mix(fog, col, exp(-dist * 0.0042 * uFog));
 }`;
 
 const GROUND_FS = `
@@ -737,8 +710,15 @@ in vec2 vUv;
 out vec4 o;
 uniform vec3 uEye, uF, uR, uU;
 uniform vec2 uTan;
-uniform float uTime, uRow0, uZ0;
+uniform vec2 uCars;
+uniform vec4 uSearch;
 ${COMMON}
+float cars(float z, float lane) {
+  float slot = floor(z / 13.0);
+  float there = step(0.8, hash12(vec2(mod(slot, 4096.0), lane)));
+  float f = fract(z / 13.0) - 0.5;
+  return there * smoothstep(0.12, 0.0, abs(f));
+}
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   vec3 d = normalize(uF + p.x * uTan.x * uR + p.y * uTan.y * uU);
@@ -754,8 +734,8 @@ void main() {
     col += vec3(1.0, 0.62, 0.28) * exp(-dot(pool, pool) * 0.02) * 0.3;
     float lane = smoothstep(0.25, 0.0, abs(ax - 4.0)) * step(0.5, fract(z / 6.5)) * 0.06;
     col += vec3(0.7) * lane;
-    float carsA = smoothstep(0.7, 0.0, abs(w.x - 8.0)) * smoothstep(0.9, 1.0, noise2(vec2(z * 0.08 + uTime * 1.2, 1.0)));
-    float carsB = smoothstep(0.7, 0.0, abs(w.x + 8.0)) * smoothstep(0.9, 1.0, noise2(vec2(z * 0.08 - uTime * 1.5, 7.0)));
+    float carsA = smoothstep(0.7, 0.0, abs(w.x - 8.0)) * cars(z + uCars.x, 1.0);
+    float carsB = smoothstep(0.7, 0.0, abs(w.x + 8.0)) * cars(z - uCars.y, 7.0);
     col += vec3(1.0, 0.15, 0.1) * carsA * 1.5 + vec3(1.0, 0.95, 0.8) * carsB * 1.5;
     col = fogged(col, dist, d);
   } else {
@@ -764,6 +744,16 @@ void main() {
     vec2 sp = vec2(atan(d.x, -d.z), h) * 180.0;
     float star = step(0.9965, hash12(floor(sp))) * smoothstep(0.05, 0.3, h);
     col += vec3(star) * 0.6;
+    // A searchlight: a beam from the street far ahead, sweeping across the sky.
+    if (uSearch.w > 0.0) {
+      vec3 beam = normalize(vec3(sin(uSearch.x), cos(uSearch.x), -0.35));
+      vec3 from = vec3(uSearch.y, 0.0, uSearch.z);
+      vec3 to = from - uEye;
+      // Nearness of the ray to the beam's line.
+      vec3 n = normalize(cross(beam, d));
+      float miss = abs(dot(to, n));
+      col += vec3(0.75, 0.8, 1.0) * uSearch.w * exp(-miss * 0.06) * 0.7;
+    }
   }
   o = vec4(col, 1.0);
 }`;
@@ -772,20 +762,21 @@ const TOWER_VS = `
 in vec3 aPos;
 in vec3 aNrm;
 uniform mat4 uView, uProj;
-uniform float uRow0, uZ0;
+uniform float uRow0, uZ0, uDensity, uHeight;
 out vec3 vW, vN, vL;
 flat out vec4 vB;
+flat out vec2 vCell;
 ${COMMON}
 void main() {
   int i = gl_InstanceID;
   float ix = float(i % ${COLS}) - ${SIDE.toFixed(1)};
   float row = float(i / ${COLS});
-  float iz = uRow0 + row;
+  float iz = mod(uRow0 + row, ${PERIOD_ROWS.toFixed(1)});
   vec2 cell = vec2(ix, iz);
   float r = hash12(cell * 1.31 + 0.7);
-  float downtown = 0.5 + 0.5 * sin(iz * 0.07) * sin(iz * 0.023 + 1.0);
-  float h = 9.0 + 34.0 * hash12(cell + 9.1) + (30.0 + 190.0 * downtown) * pow(r, 3.0);
-  if (abs(ix) < 1.5) h = 0.0;
+  float downtown = 0.5 + 0.5 * sin(iz * 6.2831 * 45.0 / ${PERIOD_ROWS.toFixed(1)}) * sin(iz * 6.2831 * 15.0 / ${PERIOD_ROWS.toFixed(1)} + 1.0);
+  float h = (9.0 + 34.0 * hash12(cell + 9.1) + (30.0 + 190.0 * downtown) * pow(r, 3.0)) * uHeight;
+  if (abs(ix) < 1.5 || hash12(cell + 4.4) > uDensity) h = 0.0;
   vec2 size = vec2(14.0, 14.0) + vec2(6.0) * hash22(cell + 3.3);
   vec3 base = vec3(ix * CELL - size.x * 0.5, 0.0, uZ0 - row * CELL - size.y * 0.5);
   vec3 w = base + aPos * vec3(size.x, h, size.y);
@@ -793,14 +784,21 @@ void main() {
   vN = aNrm;
   vL = aPos * vec3(size.x, h, size.y);
   vB = vec4(hash12(cell + 0.17), hash12(cell + 5.9), h, hash12(cell + 2.4));
+  vCell = cell;
   gl_Position = uProj * uView * vec4(w, 1.0);
 }`;
 const TOWER_FS = `
 in vec3 vW, vN, vL;
 flat in vec4 vB;
+flat in vec2 vCell;
 out vec4 o;
 uniform vec3 uEye;
-uniform float uTime;
+uniform float uSign, uBeacon;
+uniform vec3 uWarm, uCool;
+// Runs of windows an onset lights: the tower's cell, and (from, to) of its height, how far the run has
+// gone across and how bright.
+uniform vec4 uRun[4];
+uniform vec4 uRunAt[4];
 ${COMMON}
 void main() {
   vec3 d = vW - uEye;
@@ -815,22 +813,61 @@ void main() {
     float win = step(0.18, f.x) * step(f.x, 0.82) * step(0.25, f.y) * step(f.y, 0.85);
     float seed = hash12(cell + vB.x * 97.0 + vN.x * 13.0 + vN.z * 7.0);
     float lit = step(seed, 0.25 + 0.4 * vB.y) * step(3.0, v) * step(v, vB.z - 2.0);
-    vec3 warm = mix(vec3(1.0, 0.72, 0.42), vec3(0.62, 0.82, 1.0), step(0.75, hash12(cell.yy + vB.x * 31.0)));
-    float pulse = 0.55 + 1.2 * band(floor(vB.w * 24.0 + 2.0)) * step(0.55, seed + 0.3 * vB.y);
-    col += win * lit * warm * pulse * (0.55 + 0.45 * hash12(cell * 3.1));
-    col += win * (1.0 - lit) * vec3(0.03, 0.035, 0.05);
+    vec3 warm = mix(uWarm, uCool, step(0.75, hash12(cell.yy + vB.x * 31.0)));
+    float run = 0.0;
+    for (int i = 0; i < 4; i++) {
+      if (uRun[i].w <= 0.0 || any(greaterThan(abs(vCell - uRun[i].xy), vec2(0.5)))) continue;
+      float from = uRunAt[i].x * vB.z, to = uRunAt[i].y * vB.z;
+      run = max(run, uRun[i].w * step(from, v) * step(v, to) * step(u, 6.0 + uRunAt[i].z) * step(3.0, v));
+    }
+    col += win * lit * warm * (0.55 + 0.45 * hash12(cell * 3.1)) * (1.0 - run);
+    col += win * run * vec3(1.0, 0.97, 0.88) * 2.2;
+    col += win * (1.0 - max(lit, run)) * vec3(0.03, 0.035, 0.05);
     float top = vB.z;
     float sign = step(0.62, vB.y) * step(top - 11.0, v) * step(v, top - 6.0) * step(2.0, u) * step(u, 12.0);
     vec3 hue = 0.5 + 0.5 * cos(6.2831 * (vB.x + vec3(0.0, 0.33, 0.67)));
-    float flick = 0.4 + 1.6 * band(floor(vB.x * 28.0 + 1.0));
-    col += sign * hue * flick * (0.7 + 0.3 * step(0.5, fract(u * 0.5 + uTime * 0.6)));
+    col += sign * hue * (0.9 + 0.3 * step(0.5, fract(u * 0.5 + uSign)));
   } else {
     col = vec3(0.02, 0.02, 0.03);
-    float beacon = step(120.0, vB.z) * smoothstep(1.2, 0.0, length(vL.xz - vec2(7.0))) * step(0.5, fract(uTime * 0.7 + vB.x));
+    float beacon = step(120.0, vB.z) * smoothstep(1.2, 0.0, length(vL.xz - vec2(7.0))) * step(0.5, fract(uBeacon + vB.x));
     col += vec3(1.0, 0.1, 0.05) * beacon * 3.0;
   }
   o = vec4(fogged(col, dist, normalize(d)), 1.0);
 }`;
+
+// Drones, while highs are kept up: a formation of lights over the avenue ahead, turning and changing.
+const DRONE_VS = `
+uniform mat4 uView, uProj;
+uniform float uTurn, uBlink, uPx;
+out vec3 vCol;
+${COMMON}
+void main() {
+  float id = float(gl_VertexID);
+  float ring = floor(id / 12.0), k = mod(id, 12.0);
+  float a = k / 12.0 * 6.2831 + uTurn * (ring == 1.0 ? -1.0 : 1.0);
+  float r = 10.0 + ring * 9.0;
+  vec3 p = vec3(cos(a) * r, 95.0 + sin(a * 2.0 + uTurn) * 4.0 + ring * 6.0, -220.0 + sin(a) * r * 0.6);
+  vec4 e = uView * vec4(p, 1.0);
+  gl_Position = uProj * e;
+  gl_PointSize = clamp(uPx * 900.0 / -e.z, 2.0, 6.0);
+  vCol = 0.5 + 0.5 * cos(6.2831 * (k / 12.0 + vec3(0.0, 0.33, 0.67)));
+  vCol *= 0.6 + 0.4 * step(0.5, fract(uBlink + k * 0.083));
+}`;
+const DRONE_FS = `
+in vec3 vCol;
+out vec4 o;
+uniform float uShow;
+void main() {
+  vec2 c = gl_PointCoord * 2.0 - 1.0;
+  float a = exp(-dot(c, c) * 3.0) * uShow;
+  o = vec4(vCol * a, a);
+}`;
+
+const PALETTES = {
+  warm: [[1.0, 0.72, 0.42], [0.62, 0.82, 1.0]],
+  cool: [[0.75, 0.88, 1.0], [0.95, 0.95, 0.85]],
+  neon: [[1.0, 0.35, 0.8], [0.3, 0.95, 1.0]],
+};
 
 function cube() {
   const faces = [
@@ -843,41 +880,65 @@ function cube() {
   return new Float32Array(out);
 }
 
+const mod = (a, n) => ((a % n) + n) % n;
+
 Kit.start({
   name: 'night-city-flight',
   fps: 30,
   pixels: 640 * 360,
   depth: true,
-  sound: true,
   still: 'linear-gradient(#03040c, #101330 60%, #2a1226 72%, #050509 72%)',
   setup(k) {
     const gl = k.gl;
     const ground = k.program(Kit.glsl.screen, GROUND_FS);
     const tower = k.program(TOWER_VS, TOWER_FS);
+    const drone = k.program(DRONE_VS, DRONE_FS);
     const box = cube();
     const vao = k.mesh(tower, [{ buffer: k.buffer(box), layout: [['aPos', 3], ['aNrm', 3]] }]);
-    let z = 0;
-    k.info(() => ({ metres: Math.round(-z) }));
-    const bands = new Float32Array(32);
+    let shown = {};
+    k.info(() => shown);
     return {
-      draw(t, dt) {
-        z -= SPEED * dt;
-        const s = k.sound;
-        for (let i = 0; i < 32; i++) bands[i] += (s.bands[i] - bands[i]) * Math.min(1, dt * 12);
-        const eye = [Math.sin(t * 0.11) * 9, 58 + Math.sin(t * 0.07) * 26, 0];
-        const look = [Math.sin((t + 1.5) * 0.11) * 6, 40 + Math.sin(t * 0.05) * 12, -160];
-        const roll = Math.cos(t * 0.11) * 0.05;
+      draw(t) {
+        const speed = k.num('speed', 22, 0, 200);
+        const fog = k.num('fog', 1, 0.2, 3);
+        const [warm, cool] = PALETTES[String(k.param('palette', 'warm'))] || PALETTES.warm;
+        // How far along: exact modulo the city's period; onsets push the flight on (slowly back).
+        const metres = mod(t * speed + 30 * k.pushes({ rise: 0.3, life: 9 }), PERIOD_ROWS * CELL);
+        const z = -metres;
+        const row0 = Math.floor(metres / CELL) - 1;
+        const z0 = -row0 * CELL - z;
+        const eye = [Math.sin(k.phase(57.1)) * 9, 58 + Math.sin(k.phase(89.8)) * 26, 0];
+        const look = [Math.sin(k.phase(57.1) + 0.165) * 6, 40 + Math.sin(k.phase(125.7)) * 12, -160];
+        const roll = Math.cos(k.phase(57.1)) * 0.05;
         const up = [Math.sin(roll), Math.cos(roll), 0];
+        // Onsets: a run of windows lit on a tower ahead, the band picking the floors (low the ground,
+        // high the top); a strong low one also sweeps a searchlight.
+        const runs = new Float32Array(16), runAt = new Float32Array(16);
+        let n = 0;
+        let search = [0, 0, 0, 0];
+        for (const e of k.events().reverse()) {
+          const r = (key) => k.rand(k.seed, Math.round(e.t), key);
+          if (n < 4) {
+            const ahead = 3 + Math.floor(r('row') * 4);
+            const ix = (r('side') < 0.5 ? -2 : 2);
+            const g = Kit.GROUPS.indexOf(e.group);
+            runs.set([ix, mod(Math.floor(metres / CELL) + ahead, PERIOD_ROWS), 0, e.strength * k.env.push(e.age, { rise: 0.1, life: 6 })], n * 4);
+            runAt.set([g / 3, (g + 1) / 3, 20 * Math.min(1, e.age / 0.4), 0], n * 4);
+            n++;
+          }
+          if (e.group === 'low' && e.strength > 0.7 && !search[3]) {
+            search = [-1.0 + 2.0 * Math.min(1, e.age / 4), (r('x') - 0.5) * 120, -300 - r('z') * 200, k.env.push(e.age, { rise: 0.3, life: 4 })];
+          }
+        }
+        const drones = k.gate('high', 0.35);
+        shown = { metres: Math.round(metres), runs: n, drones: +drones.toFixed(2) };
         const aspect = k.width / k.height;
         const fovy = 1.0;
         const view = Kit.m4.lookAt(eye, look, up);
         const proj = Kit.m4.perspective(fovy, aspect, 1, 1200);
-        // The towers' rows from just behind the camera on, ahead of it: placed from the camera (small
-        // numbers), hashed by their row.
-        const row0 = Math.floor(-z / CELL) - 1;
-        const z0 = -row0 * CELL - z;
         gl.viewport(0, 0, k.width, k.height);
         gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.BLEND);
         gl.useProgram(ground);
         const F = [look[0] - eye[0], look[1] - eye[1], look[2] - eye[2]];
         const fl = Math.hypot(...F);
@@ -886,25 +947,48 @@ Kit.start({
         const rl = Math.hypot(...R);
         R = R.map((v) => v / rl);
         const U = [R[1] * f[2] - R[2] * f[1], R[2] * f[0] - R[0] * f[2], R[0] * f[1] - R[1] * f[0]];
-        gl.uniform3fv(ground.u.uEye, [eye[0], eye[1], z % 1e6]);
+        gl.uniform3fv(ground.u.uEye, [eye[0], eye[1], -mod(metres, STREET)]);
         gl.uniform3fv(ground.u.uF, f); gl.uniform3fv(ground.u.uR, R); gl.uniform3fv(ground.u.uU, U);
         gl.uniform2f(ground.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
-        gl.uniform1f(ground.u.uTime, t);
-        gl.uniform1fv(ground.u.uBands, bands);
+        gl.uniform2f(ground.u.uCars, STREET * k.loop(STREET / 15), STREET * k.loop(STREET / 19));
+        gl.uniform4f(ground.u.uSearch, search[0], search[1], search[2] - mod(metres, STREET), search[3]);
+        gl.uniform1f(ground.u.uFog, fog);
         k.fullscreen();
         gl.enable(gl.DEPTH_TEST);
         gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.useProgram(tower);
         gl.uniformMatrix4fv(tower.u.uView, false, view);
         gl.uniformMatrix4fv(tower.u.uProj, false, proj);
-        gl.uniform1f(tower.u.uRow0, row0);
+        gl.uniform1f(tower.u.uRow0, mod(row0, PERIOD_ROWS));
         gl.uniform1f(tower.u.uZ0, z0);
+        gl.uniform1f(tower.u.uDensity, k.num('density', 1, 0.2, 1));
+        gl.uniform1f(tower.u.uHeight, k.num('height', 1, 0.3, 2));
         gl.uniform3fv(tower.u.uEye, eye);
-        gl.uniform1f(tower.u.uTime, t);
-        gl.uniform1fv(tower.u.uBands, bands);
+        gl.uniform1f(tower.u.uSign, k.loop(1.667));
+        gl.uniform1f(tower.u.uBeacon, k.loop(1.4286));
+        gl.uniform3fv(tower.u.uWarm, warm);
+        gl.uniform3fv(tower.u.uCool, cool);
+        gl.uniform1f(tower.u.uFog, fog);
+        gl.uniform4fv(tower.u.uRun, runs);
+        gl.uniform4fv(tower.u.uRunAt, runAt);
         gl.bindVertexArray(vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, box.length / 6, COLS * ROWS);
         gl.bindVertexArray(null);
+        if (drones > 0.01) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE);
+          gl.depthMask(false);
+          gl.useProgram(drone);
+          gl.uniformMatrix4fv(drone.u.uView, false, view);
+          gl.uniformMatrix4fv(drone.u.uProj, false, proj);
+          gl.uniform1f(drone.u.uTurn, k.phase(40));
+          gl.uniform1f(drone.u.uBlink, k.loop(1.2));
+          gl.uniform1f(drone.u.uPx, k.height / 360);
+          gl.uniform1f(drone.u.uShow, drones);
+          gl.uniform1f(drone.u.uFog, fog);
+          gl.drawArrays(gl.POINTS, 0, DRONES);
+          gl.depthMask(true);
+        }
       },
     };
   },

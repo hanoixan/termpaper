@@ -4,10 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storm behind the trees</title>
-<meta name="description" content="Heavy rain, ray-marched clouds lit from inside by branching lightning, and trees thrashing in the wind in the foreground, flashing into silhouette. With sound, strikes and a rumble through the clouds follow its low end. Parameters: fps, scale.">
+<meta name="description" content="A night storm behind wind-bent trees: ray-marched clouds lit from inside by lightning, slanting rain, all worked out from the seed and the time. Without sound the lightning keeps its own seeded rhythm; with sound that rhythm thins and strong low onsets bring the strikes, high onsets drive gusts of rain, onsets push the wind, and kept-up loudness brings the heavy storm. Settings: rain intensity, lightning frequency, wind, cloud darkness, trees, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0b0e14}</style>
-<!-- The page's settings, which Termpaper shows under its address (none yet: [] ). -->
-<script type="application/termpaper-params">[]</script>
+<!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
+<script type="application/termpaper-params">
+[
+{"id": "rain", "label": "Rain intensity", "type": "range", "min": 0, "max": 2, "step": 0.05, "live": true, "default": 1},
+{"id": "lightning", "label": "Lightning (strikes a minute)", "type": "range", "min": 0, "max": 30, "step": 1, "live": true, "default": 6},
+{"id": "wind", "label": "Wind", "type": "range", "min": 0, "max": 2, "step": 0.05, "live": true, "default": 1},
+{"id": "dark", "label": "Cloud darkness", "type": "range", "min": 0, "max": 1, "step": 0.05, "live": true, "default": 0.4},
+{"id": "trees", "label": "Trees", "type": "switch", "default": true, "live": true},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
+</script>
 </head>
 <body>
 <script>
@@ -503,45 +512,8 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
-    /**
-     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
-     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
-     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
-     */
-    const particles = (layout, data) => {
-      const per = layout.reduce((s, [, n]) => s + n, 0);
-      const count = data.length / per;
-      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
-      const tf = gl.createTransformFeedback();
-      const updates = new Map();
-      let cur = 0;
-      return {
-        count,
-        step(prog, set) {
-          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
-          gl.useProgram(prog);
-          if (set) set(prog.u);
-          gl.enable(gl.RASTERIZER_DISCARD);
-          gl.bindVertexArray(updates.get(prog)[cur]);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
-          gl.beginTransformFeedback(gl.POINTS);
-          gl.drawArrays(gl.POINTS, 0, count);
-          gl.endTransformFeedback();
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-          gl.bindVertexArray(null);
-          gl.disable(gl.RASTERIZER_DISCARD);
-          cur = 1 - cur;
-        },
-        drawer(prog, divisor = 0, extra = []) {
-          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
-          return () => gl.bindVertexArray(vaos[cur]);
-        },
-      };
-    };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, particles, env, path,
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
@@ -715,14 +687,16 @@ vec3 curl(vec3 p) {
 // ---- end of the kit ----
 
 const DROPS = 9000;
+/** The lightning's own rhythm: a chance of a strike in each second, from the seed and the second's number. */
+const SLOT = 1;
 
 // The clouds, at a quarter of the picture's size: a slab of fbm marched along each ray, lit dimly from
 // above and brightly from inside where the lightning is.
 const CLOUD_FS = `
 in vec2 vUv;
 out vec4 o;
-uniform float uAspect, uTime, uFlash, uRumble;
-uniform vec3 uBolt;
+uniform float uAspect, uFlash, uRumble, uDark, uFlicker;
+uniform vec3 uBolt, uWind;
 ${Kit.glsl.noise}
 void main() {
   vec3 d = normalize(vec3((vUv.x - 0.5) * uAspect * 1.2, (vUv.y - 0.32) * 1.2, 1.0));
@@ -731,14 +705,13 @@ void main() {
   float step = (t1 - t0) / 14.0;
   float trans = 1.0;
   vec3 col = vec3(0.0);
-  vec3 wind = vec3(uTime * 0.25, 0.0, uTime * 0.08);
   for (int i = 0; i < 14; i++) {
     vec3 p = d * (t0 + step * (float(i) + 0.5));
-    float dens = fbm3(p * 0.45 + wind) - 0.42 + 0.15 * smoothstep(1.6, 1.0, p.y);
+    float dens = fbm3(p * 0.45 + uWind) - 0.42 + 0.12 * uDark + 0.15 * smoothstep(1.6, 1.0, p.y);
     if (dens > 0.0) {
       float a = 1.0 - exp(-dens * step * 2.5);
-      float inside = uFlash * exp(-length(p.xz - uBolt.xz) * 0.35) * (0.6 + 0.4 * noise3(p * 2.0 + uTime));
-      vec3 lit = vec3(0.11, 0.12, 0.16) * (0.6 + 0.6 * (p.y - 1.0) / 1.6) + vec3(0.75, 0.8, 1.0) * inside + vec3(0.05, 0.05, 0.08) * uRumble;
+      float inside = uFlash * exp(-length(p.xz - uBolt.xz) * 0.35) * (0.6 + 0.4 * noise3(p * 2.0 + vec3(uFlicker)));
+      vec3 lit = vec3(0.11, 0.12, 0.16) * (1.0 - 0.6 * uDark) * (0.6 + 0.6 * (p.y - 1.0) / 1.6) + vec3(0.75, 0.8, 1.0) * inside + vec3(0.05, 0.05, 0.08) * uRumble;
       col += trans * a * lit;
       trans *= 1.0 - a;
       if (trans < 0.03) break;
@@ -786,21 +759,22 @@ void main() {
   o = vec4(vec3(0.85, 0.9, 1.0) * a, 1.0);
 }`;
 const RAIN_VS = `
-uniform float uAspect, uTime, uWind, uFlash;
+uniform float uAspect, uFall, uWind, uFlash, uGust;
 out float vA;
 ${Kit.glsl.noise}
 void main() {
   float id = float(gl_InstanceID);
   vec3 h = hash33(vec3(id * 0.13, id * 0.71, 3.0));
-  float near = 0.3 + 0.7 * h.z;
-  float fall = 1.6 * near + 0.6;
-  float slant = uWind * 0.35;
-  float y = fract(h.y - uTime * fall);
-  float x = fract(h.x + uTime * slant * fall / uAspect + y * slant / uAspect) * (uAspect + 0.2) - 0.1;
+  // Its speed a whole number of screens a cycle, so each drop's fall is exact from the time.
+  float speed = 1.0 + floor(h.z * 3.999);
+  float near = 0.3 + 0.7 * (speed - 1.0) / 3.0;
+  float slant = uWind * 0.35 + uGust * 0.5;
+  float y = fract(h.y - uFall * speed);
+  float x = fract(h.x + (1.0 - y) * slant / uAspect) * (uAspect + 0.2) - 0.1;
   float len = 0.03 + 0.05 * near;
   vec2 top = vec2(x, y), bottom = vec2(x - slant * len, y - len);
   vec2 p = mix(bottom, top, float(gl_VertexID >> 1)) + vec2(float(gl_VertexID & 1) * 0.0012 * near, 0.0);
-  vA = (0.025 + 0.06 * near) * (1.0 + 3.0 * uFlash);
+  vA = (0.025 + 0.06 * near) * (1.0 + 3.0 * uFlash) * (1.0 + 0.8 * uGust);
   gl_Position = vec4(p.x / uAspect * 2.0 - 1.0, p.y * 2.0 - 1.0, 0.0, 1.0);
 }`;
 const RAIN_FS = `
@@ -812,13 +786,15 @@ const TREE_VS = `
 in vec2 aCorner;
 in vec4 aSeg;
 in vec2 aWidth;
-uniform float uAspect, uTime, uWind, uShake;
+uniform float uAspect, uWind, uShake, uPush;
+uniform vec4 uPh;
+uniform vec2 uGustAt;
 out float vRim;
 ${Kit.glsl.noise}
 vec2 sway(vec2 p, float root) {
   float up = max(p.y - 0.1, 0.0);
-  float gust = uWind * (0.6 + 0.4 * sin(uTime * 0.7 + root)) + 0.35 * (noise2(vec2(uTime * 1.6 + root, 2.0)) - 0.5);
-  float shiver = 0.04 * sin(uTime * 9.0 + p.y * 30.0 + p.x * 20.0) * up;
+  float gust = uWind * (0.6 + 0.4 * sin(uPh.x + root)) + 0.35 * (noise2(uGustAt + vec2(root, 2.0)) - 0.5) + uPush;
+  float shiver = 0.04 * sin(uPh.y + p.y * 30.0 + p.x * 20.0) * up;
   return vec2((gust * 0.22 + shiver) * up * up * 2.2, -abs(gust) * 0.05 * up * up);
 }
 void main() {
@@ -828,7 +804,7 @@ void main() {
   float w = mix(aWidth.x, aWidth.x * 0.7, aCorner.x);
   vec2 p = mix(a, b + t * w * 0.5, aCorner.x) + n * aCorner.y * w;
   vRim = aCorner.y;
-  p += vec2(uShake * 0.003 * sin(uTime * 37.0), uShake * 0.002 * sin(uTime * 29.0));
+  p += vec2(uShake * 0.003 * sin(uPh.z), uShake * 0.002 * sin(uPh.w));
   gl_Position = vec4(p.x / uAspect * 2.0 - 1.0, p.y * 2.0 - 1.0, 0.0, 1.0);
 }`;
 const TREE_FS = `
@@ -893,7 +869,6 @@ Kit.start({
   name: 'storm-behind-the-trees',
   fps: 30,
   pixels: 640 * 360,
-  sound: true,
   still: 'linear-gradient(#141a24, #0b0e14 70%, #020304 72%)',
   setup(k) {
     const gl = k.gl;
@@ -903,7 +878,6 @@ Kit.start({
     const rain = k.program(RAIN_VS, RAIN_FS);
     const tree = k.program(TREE_VS, TREE_FS);
     const ground = k.program(Kit.glsl.screen, GROUND_FS);
-    const r = k.stream(Date.now() & 0xffff);
     const corners = k.buffer(new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]));
     let cloudTex = null, cloudFbo = null, cw = 0, ch = 0;
     const makeClouds = (w, h) => {
@@ -923,11 +897,12 @@ Kit.start({
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     };
     makeClouds(k.width, k.height);
-    let treeBuf = null, treeVao = null, treeCount = 0, treeAspect = 0;
+    let treeBuf = null, treeVao = null, treeCount = 0, treeKey = '';
     const plantTrees = (aspect) => {
-      if (Math.abs(aspect - treeAspect) < 0.01) return;
-      treeAspect = aspect;
-      const segs = trees(k.stream(7), aspect);
+      const key = `${aspect.toFixed(2)}:${k.seed}`;
+      if (key === treeKey) return;
+      treeKey = key;
+      const segs = trees(k.stream(k.seed ^ 7), aspect);
       treeCount = segs.length;
       if (treeBuf) { gl.deleteBuffer(treeBuf); gl.deleteVertexArray(treeVao); }
       treeBuf = k.buffer(new Float32Array(segs.flat()));
@@ -935,53 +910,70 @@ Kit.start({
     };
     const boltBuf = k.buffer(new Float32Array(5 * 600), gl.DYNAMIC_DRAW);
     const boltVao = k.mesh(boltProg, [{ buffer: corners, layout: [['aCorner', 2]] }, { buffer: boltBuf, layout: [['aSeg', 4], ['aWidth', 1]], divisor: 1 }]);
-    let boltCount = 0;
-    let boltX = 0.5;
-    let struckAt = -100;
-    let nextStrike = 3;
-    let lowWas = 0;
-    let strikes = 0;
-    let rumble = 0;
-    const strike = (t, aspect) => {
-      struckAt = t;
-      strikes++;
-      boltX = 0.15 * aspect + r() * aspect * 0.7;
-      const segs = bolt(r, boltX).slice(0, 600);
+    // The bolt drawn is the latest strike's, its shape from the seed and the strike's own key; the buffer
+    // holds the one last drawn (a memo).
+    let boltKey = '', boltCount = 0;
+    const shape = (key, x) => {
+      if (key === boltKey) return;
+      boltKey = key;
+      const segs = bolt(k.stream(k.rand(k.seed, key) * 4294967296 >>> 0), x).slice(0, 600);
       boltCount = segs.length;
       gl.bindBuffer(gl.ARRAY_BUFFER, boltBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(segs.flat()));
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
     };
-    k.info(() => ({ strikes, rumble: +rumble.toFixed(2) }));
+    let shown = {};
+    k.info(() => shown);
     return {
       resize(w, h) { makeClouds(w, h); },
-      draw(t, dt) {
+      draw(t) {
         const aspect = k.width / k.height;
         plantTrees(aspect);
-        // Strikes: every few seconds by themselves; with sound, when its low end jumps.
-        const s = k.sound;
-        const low = (s.bands[0] + s.bands[1] + s.bands[2] + s.bands[3]) / 4;
-        if (s.live) {
-          rumble += (low - rumble) * Math.min(1, dt * 8);
-          if (low - lowWas > 0.18 && low > 0.55 && t - struckAt > 2.5) strike(t, aspect);
-        } else rumble += (0 - rumble) * Math.min(1, dt * 2);
-        lowWas += (low - lowWas) * Math.min(1, dt * 4);
-        if (t > nextStrike && (!s.live || t - struckAt > 12)) {
-          strike(t, aspect);
-          nextStrike = t + 5 + r() * 9;
+        const perMinute = k.num('lightning', 6, 0, 30);
+        const rainy = k.num('rain', 1, 0, 2);
+        const windy = k.num('wind', 1, 0, 2);
+        const dark = k.num('dark', 0.4, 0, 1);
+        const heavy = k.gate('all', 0.45);
+        // The latest strike: on the storm's own seeded rhythm (thinned to a quarter while sound is heard,
+        // so its strong low onsets take over), or a strong low onset.
+        const listening = k.frames(2000).length > 0;
+        const chance = perMinute / 60 * SLOT * (listening ? 0.25 : 1) * (1 + heavy);
+        let at = -Infinity, key = '', x = 0.5;
+        const slot = Math.floor(t / SLOT);
+        for (let n = slot; n > slot - 6; n--) {
+          if (k.rand(k.seed, 'strike', n) >= chance) continue;
+          const when = (n + 0.8 * k.rand(k.seed, 'when', n)) * SLOT;
+          if (when <= t && when > at) { at = when; key = `s${n}`; x = 0.15 + 0.7 * k.rand(k.seed, 'x', n); }
         }
-        // The flash: two quick flickers, then a fading glow.
-        const since = t - struckAt;
+        let gust = 0;
+        for (const e of k.events()) {
+          if (e.group === 'low' && e.strength > 0.7) {
+            const when = t - e.age;
+            if (when > at) { at = when; key = `e${Math.round(e.t)}`; x = 0.5 + 0.35 * e.pan + 0.15 * (k.rand(k.seed, Math.round(e.t), 'x') - 0.5); }
+          }
+          if (e.group === 'high') gust += e.strength * k.env.push(e.age, { rise: 0.3, life: 4 });
+        }
+        const boltX = x * aspect;
+        if (key) shape(key, boltX);
+        // The flash: two quick flickers, then a fading glow; the thunder's shake a moment after.
+        const since = t - at;
         const flash = since < 0 ? 0 : since < 0.08 ? 1 : since < 0.14 ? 0.35 : since < 0.22 ? 0.9 : Math.exp(-(since - 0.22) * 4) * 0.8;
-        const wind = 0.8 + 0.5 * Math.sin(t * 0.13) + 0.3 * Math.sin(t * 0.47);
+        const rumble = since > 0.6 && since < 3.5 ? Math.sin(Math.PI * (since - 0.6) / 2.9) * 0.8 : 0;
+        // Wind and the clouds' drift: onsets push them, trees quickly (and swing back), clouds slowly.
+        const wind = windy * (0.8 + 0.5 * Math.sin(k.phase(48.3)) + 0.3 * Math.sin(k.phase(13.4))) * (1 + 0.6 * heavy);
+        const drift = k.phase(1005) + 0.05 * k.pushes({ rise: 0.4, life: 9 });
+        const treePush = 0.6 * k.pushes({ rise: 0.1, life: 3, rock: 1.5 });
+        shown = { strikes: key, since: +Math.min(99, since).toFixed(2), listening, gust: +gust.toFixed(2), heavy: +heavy.toFixed(2) };
         gl.bindFramebuffer(gl.FRAMEBUFFER, cloudFbo);
         gl.viewport(0, 0, cw, ch);
         gl.disable(gl.BLEND);
         gl.useProgram(clouds);
         gl.uniform1f(clouds.u.uAspect, aspect);
-        gl.uniform1f(clouds.u.uTime, t);
         gl.uniform1f(clouds.u.uFlash, flash);
-        gl.uniform1f(clouds.u.uRumble, rumble);
+        gl.uniform1f(clouds.u.uRumble, rumble * 0.5);
+        gl.uniform1f(clouds.u.uDark, Math.min(1, dark + 0.4 * heavy));
+        gl.uniform1f(clouds.u.uFlicker, k.phase(6.28));
+        gl.uniform3f(clouds.u.uWind, Math.cos(drift) * 40, 0, Math.sin(drift) * 40 * 0.32);
         // The bolt's place in the clouds, from its place across the picture.
         gl.uniform3f(clouds.u.uBolt, (boltX / aspect - 0.5) * aspect * 1.2 * 2.2, 1.6, 2.2);
         k.fullscreen();
@@ -997,7 +989,7 @@ Kit.start({
         k.fullscreen();
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
-        if (flash > 0.02) {
+        if (flash > 0.02 && boltCount) {
           gl.useProgram(boltProg);
           gl.uniform1f(boltProg.u.uAspect, aspect);
           gl.uniform1f(boltProg.u.uFlash, Math.min(1, flash * 1.5));
@@ -1006,25 +998,31 @@ Kit.start({
         }
         gl.useProgram(rain);
         gl.uniform1f(rain.u.uAspect, aspect);
-        gl.uniform1f(rain.u.uTime, t);
+        gl.uniform1f(rain.u.uFall, k.loop(1.5));
         gl.uniform1f(rain.u.uWind, wind);
         gl.uniform1f(rain.u.uFlash, flash);
+        gl.uniform1f(rain.u.uGust, Math.min(1.5, gust));
         gl.bindVertexArray(null);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, DROPS);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(DROPS * rainy * (1 + heavy)));
         gl.disable(gl.BLEND);
         gl.useProgram(ground);
         gl.uniform1f(ground.u.uAspect, aspect);
         gl.uniform1f(ground.u.uFlash, flash);
         k.fullscreen();
-        gl.useProgram(tree);
-        gl.uniform1f(tree.u.uAspect, aspect);
-        gl.uniform1f(tree.u.uTime, t);
-        gl.uniform1f(tree.u.uWind, wind);
-        gl.uniform1f(tree.u.uShake, rumble);
-        gl.uniform1f(tree.u.uFlash, flash);
-        gl.bindVertexArray(treeVao);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, treeCount);
-        gl.bindVertexArray(null);
+        if (k.flag('trees', true)) {
+          gl.useProgram(tree);
+          gl.uniform1f(tree.u.uAspect, aspect);
+          gl.uniform1f(tree.u.uWind, wind);
+          gl.uniform1f(tree.u.uShake, rumble);
+          gl.uniform1f(tree.u.uFlash, flash);
+          gl.uniform1f(tree.u.uPush, treePush);
+          gl.uniform4f(tree.u.uPh, k.phase(8.98), k.phase(0.698), k.phase(0.17), k.phase(0.217));
+          const g = k.phase(60);
+          gl.uniform2f(tree.u.uGustAt, Math.cos(g) * 15.3, Math.sin(g) * 15.3);
+          gl.bindVertexArray(treeVao);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, treeCount);
+          gl.bindVertexArray(null);
+        }
       },
     };
   },

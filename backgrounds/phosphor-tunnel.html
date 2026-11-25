@@ -4,11 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Phosphor tunnel</title>
-<meta name="description" content="A wireframe tunnel winding toward you on a green phosphor screen of the early eighties, with its afterglow, scanlines and bloom. An original design in the era's style. Parameters: speed, fps, scale.">
+<meta name="description" content="A wireframe tunnel on an old green-phosphor tube, winding on as it is worked out from the time; its afterglow is the tunnel of the last moments drawn again, fading. An onset in the sound sends a bright ring away down the tunnel, a strong low one tears the picture in a glitch, onsets push the travel on, and kept-up highs bring a second wireframe layer inside the first. Settings: phosphor colour, speed, tunnel shape, persistence, scanlines, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#020803}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
-[{"id": "speed", "label": "Speed", "type": "range", "min": 0, "max": 5, "step": 0.1, "default": 1}]
+[
+{"id": "phosphor", "label": "Phosphor colour", "type": "choice", "options": [{"value": "green", "label": "Green"}, {"value": "amber", "label": "Amber"}, {"value": "blue", "label": "Blue"}], "default": "green", "live": true},
+{"id": "speed", "label": "Speed", "type": "range", "min": 0, "max": 5, "step": 0.1, "live": true, "default": 1},
+{"id": "shape", "label": "Tunnel shape", "type": "choice", "options": [{"value": "round", "label": "Round"}, {"value": "octagon", "label": "Octagon"}, {"value": "hexagon", "label": "Hexagon"}, {"value": "square", "label": "Square"}, {"value": "triangle", "label": "Triangle"}], "default": "octagon", "live": true},
+{"id": "persistence", "label": "Persistence", "type": "range", "min": 0, "max": 0.9, "step": 0.05, "live": true, "default": 0.55},
+{"id": "scanlines", "label": "Scanlines", "type": "switch", "default": true, "live": true},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
 </script>
 </head>
 <body>
@@ -505,45 +512,8 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
-    /**
-     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
-     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
-     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
-     */
-    const particles = (layout, data) => {
-      const per = layout.reduce((s, [, n]) => s + n, 0);
-      const count = data.length / per;
-      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
-      const tf = gl.createTransformFeedback();
-      const updates = new Map();
-      let cur = 0;
-      return {
-        count,
-        step(prog, set) {
-          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
-          gl.useProgram(prog);
-          if (set) set(prog.u);
-          gl.enable(gl.RASTERIZER_DISCARD);
-          gl.bindVertexArray(updates.get(prog)[cur]);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
-          gl.beginTransformFeedback(gl.POINTS);
-          gl.drawArrays(gl.POINTS, 0, count);
-          gl.endTransformFeedback();
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-          gl.bindVertexArray(null);
-          gl.disable(gl.RASTERIZER_DISCARD);
-          cur = 1 - cur;
-        },
-        drawer(prog, divisor = 0, extra = []) {
-          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
-          return () => gl.bindVertexArray(vaos[cur]);
-        },
-      };
-    };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, particles, env, path,
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
@@ -716,10 +686,14 @@ vec3 curl(vec3 p) {
 })();
 // ---- end of the kit ----
 
-const SPEED = Kit.num('speed', 1, 0, 5);
 const RINGS = 26;
-const SIDES = 10;
 const GAP = 1.0;
+/**
+ * The phosphor's afterglow, without keeping a picture from frame to frame: the tunnel as it was at each
+ * of the last GHOSTS moments, STEP seconds apart, drawn over each other, each fainter by the persistence.
+ */
+const GHOSTS = 6, STEP = 1 / 30;
+const MAX_SIDES = 16;
 
 const LINE_VS = `
 in vec3 aLine;
@@ -733,25 +707,23 @@ const LINE_FS = `
 in float vI;
 out vec4 o;
 void main() { o = vec4(vec3(vI), 1.0); }`;
-// The phosphor holds what was drawn, fading.
-const KEEP_FS = `
-in vec2 vUv;
-out vec4 o;
-uniform sampler2D uLast;
-uniform float uKeep;
-void main() { o = vec4(texture(uLast, vUv).rgb * uKeep, 1.0); }`;
-// The tube: curved glass, bloom, scanlines, the phosphor's green, a little flicker.
+// The tube: curved glass, bloom, scanlines, the phosphor's colour, a little flicker, and a glitch's torn
+// rows.
 const TUBE_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uScreen;
 uniform vec2 uTexel;
-uniform float uTime, uLines;
+uniform float uFlicker, uLines, uScan, uGlitch, uGlitchSeed;
+uniform vec3 uPhosphor, uHot;
+${Kit.glsl.noise}
 void main() {
   vec2 c = vUv * 2.0 - 1.0;
   c *= 1.0 + 0.06 * dot(c, c);
   vec2 uv = c * 0.5 + 0.5;
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  float row = floor(uv.y * 24.0);
+  uv.x += (hash12(vec2(row, uGlitchSeed)) - 0.5) * 0.12 * uGlitch * step(0.5, hash12(vec2(row * 1.7, uGlitchSeed + 3.0)));
   float v = texture(uScreen, uv).r;
   float bloom = 0.0;
   for (int i = 0; i < 8; i++) {
@@ -760,13 +732,20 @@ void main() {
     bloom += texture(uScreen, uv + d * 2.0).r + texture(uScreen, uv + d * 5.0).r * 0.6;
   }
   v += bloom * 0.06;
-  float scan = 0.72 + 0.28 * sin(uv.y * uLines * 3.14159);
+  float scan = mix(1.0, 0.72 + 0.28 * sin(uv.y * uLines * 3.14159), uScan);
   float vignette = smoothstep(1.25, 0.55, length(c));
-  float flicker = 0.97 + 0.03 * sin(uTime * 53.0);
-  vec3 phosphor = vec3(0.25, 1.0, 0.45) * v + vec3(0.75, 1.0, 0.8) * max(v - 0.8, 0.0);
-  vec3 col = phosphor * scan * vignette * flicker + vec3(0.01, 0.025, 0.012) * vignette;
+  float flicker = 0.97 + 0.03 * sin(uFlicker);
+  vec3 phosphor = uPhosphor * v + uHot * max(v - 0.8, 0.0);
+  vec3 col = phosphor * scan * vignette * flicker + uPhosphor * 0.03 * vignette;
   o = vec4(col, 1.0);
 }`;
+
+const PHOSPHORS = {
+  green: [[0.25, 1.0, 0.45], [0.75, 1.0, 0.8]],
+  amber: [[1.0, 0.6, 0.15], [1.0, 0.9, 0.7]],
+  blue: [[0.4, 0.7, 1.0], [0.85, 0.95, 1.0]],
+};
+const SHAPES = { round: 16, octagon: 8, hexagon: 6, square: 4, triangle: 3 };
 
 Kit.start({
   name: 'phosphor-tunnel',
@@ -776,83 +755,104 @@ Kit.start({
   setup(k) {
     const gl = k.gl;
     const line = k.program(LINE_VS, LINE_FS);
-    const keep = k.program(Kit.glsl.screen, KEEP_FS);
     const tube = k.program(Kit.glsl.screen, TUBE_FS);
-    const max = RINGS * SIDES * 4 * 3;
+    const max = (GHOSTS * (RINGS + 4) * MAX_SIDES * 4 * 3) * 2;
     const verts = new Float32Array(max);
     const buf = k.buffer(verts, gl.DYNAMIC_DRAW);
     const vao = k.mesh(line, [{ buffer: buf, layout: [['aLine', 3]] }]);
-    let screens = [];
+    let screen = null;
     const make = (w, h) => {
-      for (const s of screens) { gl.deleteTexture(s.tex); gl.deleteFramebuffer(s.fbo); }
-      screens = [0, 1].map(() => {
-        const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        const fbo = gl.createFramebuffer();
-        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-        gl.clearColor(0, 0, 0, 1);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-        return { tex, fbo };
-      });
+      if (screen) { gl.deleteTexture(screen.tex); gl.deleteFramebuffer(screen.fbo); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      screen = { tex, fbo };
     };
     make(k.width, k.height);
-    let travelled = 0;
-    let cur = 0;
-    const path = (z, t) => [Math.sin(z * 0.11 + t * 0.21) * 1.6 + Math.sin(z * 0.043) * 1.2, Math.cos(z * 0.08 + t * 0.17) * 1.1];
+    // The tunnel's winding: its middle at distance z along it, at the moment whose wobble phases are a, b.
+    const path = (z, a, b) => [Math.sin(z * 0.11 + a) * 1.6 + Math.sin(z * 0.043) * 1.2, Math.cos(z * 0.08 + b) * 1.1];
+    let shown = {};
+    k.info(() => shown);
     return {
       resize(w, h) { make(w, h); },
-      draw(t, dt) {
-        travelled += dt * 3.2 * SPEED;
-        const aspect = k.width / k.height;
-        // The tunnel: rings ahead of the camera, each a polygon round the winding path, joined edge to edge.
-        const shift = travelled % GAP;
-        const base = Math.floor(travelled / GAP);
-        const here = path(travelled, t);
-        const ring = [];
-        for (let i = 0; i < RINGS; i++) {
-          const z = (i + 1) * GAP - shift;
-          const c = path(travelled + z, t);
-          const pts = [];
-          const twist = (base + i) * 0.08;
-          for (let s = 0; s < SIDES; s++) {
-            const a = (s / SIDES) * Math.PI * 2 + twist;
-            const x = c[0] - here[0] + Math.cos(a) * 1.9, y = c[1] - here[1] + Math.sin(a) * 1.9;
-            pts.push([x / z * 1.2, y / z * 1.2]);
-          }
-          ring.push({ pts, fade: Math.max(0, 1 - z / (RINGS * GAP)) * Math.min(1, z * 1.5) });
+      draw(t) {
+        const speed = k.num('speed', 1, 0, 5);
+        const sides = SHAPES[String(k.param('shape', 'octagon'))] || 10;
+        const keep = k.num('persistence', 0.55, 0, 0.9);
+        const [phosphor, hot] = PHOSPHORS[String(k.param('phosphor', 'green'))] || PHOSPHORS.green;
+        const push = 6 * k.pushes({ rise: 0.3, life: 9 });
+        const layer = k.gate('high', 0.35);
+        // Onsets send a bright ring away down the tunnel; a strong low one tears the picture for a moment.
+        const rings = [];
+        let glitch = 0, glitchSeed = 0;
+        for (const e of k.events()) {
+          const f = e.strength * k.env.flash(e.age, 0.6, 3);
+          if (f > 0.01) rings.push({ z: 1 + e.age * 10, f });
+          if (e.group === 'low' && e.strength > 0.7 && e.age < 0.35) { glitch = 1 - e.age / 0.35; glitchSeed = Math.round(e.t) % 1000; }
         }
         let n = 0;
         const put = (a, b, i) => {
+          if (n + 6 > max) return;
           verts[n++] = a[0]; verts[n++] = a[1]; verts[n++] = i;
           verts[n++] = b[0]; verts[n++] = b[1]; verts[n++] = i;
         };
-        ring.forEach((r, i) => {
-          for (let s = 0; s < SIDES; s++) {
-            put(r.pts[s], r.pts[(s + 1) % SIDES], r.fade * 0.9);
-            if (i + 1 < ring.length) put(r.pts[s], ring[i + 1].pts[s], r.fade * 0.55);
+        // One moment's tunnel, `ago` seconds back, at brightness `bright`.
+        const moment = (ago, bright) => {
+          const travelled = (t - ago) * 3.2 * speed + push;
+          const a = k.phase(29.9) - ago * 0.21, b = k.phase(37) - ago * 0.17;
+          const shift = ((travelled % GAP) + GAP) % GAP;
+          const base = Math.floor(travelled / GAP);
+          const here = path(travelled, a, b);
+          const polygon = (z, radius, twist) => {
+            const c = path(travelled + z, a, b);
+            const pts = [];
+            for (let s = 0; s < sides; s++) {
+              const ang = (s / sides) * Math.PI * 2 + twist;
+              pts.push([(c[0] - here[0] + Math.cos(ang) * radius) / z * 1.2, (c[1] - here[1] + Math.sin(ang) * radius) / z * 1.2]);
+            }
+            return pts;
+          };
+          const layers = layer > 0.01 ? [[1.9, 0.08, 1], [1.15, -0.13, layer]] : [[1.9, 0.08, 1]];
+          for (const [radius, turn, show] of layers) {
+            const ring = [];
+            for (let i = 0; i < RINGS; i++) {
+              const z = (i + 1) * GAP - shift;
+              const twist = ((base + i) % 10000) * turn;
+              ring.push({ pts: polygon(z, radius, twist), fade: Math.max(0, 1 - z / (RINGS * GAP)) * Math.min(1, z * 1.5) * show });
+            }
+            ring.forEach((r, i) => {
+              for (let s = 0; s < sides; s++) {
+                put(r.pts[s], r.pts[(s + 1) % sides], r.fade * 0.9 * bright);
+                if (i + 1 < ring.length) put(r.pts[s], ring[i + 1].pts[s], r.fade * 0.55 * bright);
+              }
+            });
           }
-        });
-        const from = screens[cur], to = screens[1 - cur];
-        gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo);
+          for (const r of rings) {
+            const pts = polygon(r.z, 1.9, 0);
+            for (let s = 0; s < sides; s++) put(pts[s], pts[(s + 1) % sides], r.f * bright * Math.max(0, 1 - r.z / (RINGS * GAP)) * 1.6);
+          }
+        };
+        for (let g = GHOSTS - 1; g >= 0; g--) {
+          const bright = Math.pow(keep, g);
+          if (g === 0 || bright > 0.02) moment(g * STEP, bright);
+        }
+        shown = { sides, rings: rings.length, glitch: +glitch.toFixed(2), layer: +layer.toFixed(2) };
+        gl.bindFramebuffer(gl.FRAMEBUFFER, screen.fbo);
         gl.viewport(0, 0, k.width, k.height);
-        gl.disable(gl.BLEND);
-        gl.useProgram(keep);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, from.tex);
-        gl.uniform1i(keep.u.uLast, 0);
-        gl.uniform1f(keep.u.uKeep, Math.pow(0.55, dt * 10));
-        k.fullscreen();
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
         gl.useProgram(line);
-        gl.uniform1f(line.u.uAspect, aspect);
+        gl.uniform1f(line.u.uAspect, k.width / k.height);
         gl.bindBuffer(gl.ARRAY_BUFFER, buf);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts, 0, n);
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
@@ -862,13 +862,18 @@ Kit.start({
         gl.disable(gl.BLEND);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.useProgram(tube);
-        gl.bindTexture(gl.TEXTURE_2D, to.tex);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, screen.tex);
         gl.uniform1i(tube.u.uScreen, 0);
         gl.uniform2f(tube.u.uTexel, 1 / k.width, 1 / k.height);
-        gl.uniform1f(tube.u.uTime, t);
+        gl.uniform1f(tube.u.uFlicker, k.phase(2 * Math.PI / 53));
         gl.uniform1f(tube.u.uLines, k.height);
+        gl.uniform1f(tube.u.uScan, k.flag('scanlines', true) ? 1 : 0);
+        gl.uniform1f(tube.u.uGlitch, glitch);
+        gl.uniform1f(tube.u.uGlitchSeed, glitchSeed);
+        gl.uniform3fv(tube.u.uPhosphor, phosphor);
+        gl.uniform3fv(tube.u.uHot, hot);
         k.fullscreen();
-        cur = 1 - cur;
       },
     };
   },

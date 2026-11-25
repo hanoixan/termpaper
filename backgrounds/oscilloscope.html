@@ -4,10 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Oscilloscope</title>
-<meta name="description" content="A vector scope's Lissajous figure drawn by the sound's spectrum on a green phosphor tube, drifting by itself without sound. An original design in the era's style. Parameters: fps, scale.">
+<meta name="description" content="An old X-Y oscilloscope drawing the sound: the beam's figure made from the spectrum heard just now, drifting through slow Lissajous figures in silence, its afterglow the last moments' traces drawn again, fading. An onset in the sound lengthens the persistence for a moment. Settings: mode, phosphor colour, persistence, grid, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#020803}</style>
-<!-- The page's settings, which Termpaper shows under its address (none yet: [] ). -->
-<script type="application/termpaper-params">[]</script>
+<!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
+<script type="application/termpaper-params">
+[
+{"id": "mode", "label": "Mode", "type": "choice", "options": [{"value": "xy", "label": "X-Y figure"}, {"value": "wave", "label": "Waveform"}], "default": "xy", "live": true},
+{"id": "phosphor", "label": "Phosphor colour", "type": "choice", "options": [{"value": "green", "label": "Green"}, {"value": "amber", "label": "Amber"}, {"value": "blue", "label": "Blue"}], "default": "green", "live": true},
+{"id": "persistence", "label": "Persistence", "type": "range", "min": 0, "max": 0.9, "step": 0.05, "live": true, "default": 0.5},
+{"id": "grid", "label": "Grid", "type": "switch", "default": true, "live": true},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
+</script>
 </head>
 <body>
 <script>
@@ -503,45 +511,8 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
-    /**
-     * Particles moved on the GPU by transform feedback: `layout` of floats each ([[name, n]...]), first
-     * state `data`; `step(prog, set)` runs an update program whose outputs follow the layout, and
-     * `drawer(prog, divisor, more)` gives a function that binds the current state for drawing.
-     */
-    const particles = (layout, data) => {
-      const per = layout.reduce((s, [, n]) => s + n, 0);
-      const count = data.length / per;
-      const bufs = [buffer(data, gl.DYNAMIC_COPY), buffer(data, gl.DYNAMIC_COPY)];
-      const tf = gl.createTransformFeedback();
-      const updates = new Map();
-      let cur = 0;
-      return {
-        count,
-        step(prog, set) {
-          if (!updates.has(prog)) updates.set(prog, bufs.map((b) => mesh(prog, [{ buffer: b, layout }])));
-          gl.useProgram(prog);
-          if (set) set(prog.u);
-          gl.enable(gl.RASTERIZER_DISCARD);
-          gl.bindVertexArray(updates.get(prog)[cur]);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
-          gl.beginTransformFeedback(gl.POINTS);
-          gl.drawArrays(gl.POINTS, 0, count);
-          gl.endTransformFeedback();
-          gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-          gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-          gl.bindVertexArray(null);
-          gl.disable(gl.RASTERIZER_DISCARD);
-          cur = 1 - cur;
-        },
-        drawer(prog, divisor = 0, extra = []) {
-          const vaos = bufs.map((b) => mesh(prog, [{ buffer: b, layout, divisor }, ...extra]));
-          return () => gl.bindVertexArray(vaos[cur]);
-        },
-      };
-    };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, particles, env, path,
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
@@ -715,41 +686,44 @@ vec3 curl(vec3 p) {
 // ---- end of the kit ----
 
 const POINTS = 3000;
+/**
+ * Persistence without keeping a picture: the beam's trace at each of the last GHOSTS moments, STEP s
+ * apart, each from the sound heard by then (the kit's record) and the time, drawn fading.
+ */
+const GHOSTS = 8, STEP = 1 / 30;
 
-// The beam: x and y each a sum of sines, their strengths from the spectrum's parts, the second's ratio
-// to the first drifting slowly; brighter where it moves slowly.
+// The beam: x and y each a sum of sines, their strengths from the spectrum's parts (the trace is the
+// sound itself: the one place loudness is drawn as it is), the second's ratio to the first drifting
+// slowly; brighter where it moves slowly. In the wave mode, x sweeps and y is the sum.
 const BEAM_VS = `
-uniform float uAspect, uRatio, uPhase, uTime, uLevel;
-uniform vec4 uLow, uHigh;
+uniform float uAspect, uRatio, uPhase, uLevel, uBright, uWave;
+uniform vec4 uLow, uHigh, uPh;
+uniform float uPh5;
 out float vI;
 vec2 at(float s) {
-  float x = uLow.x * sin(s) + uLow.z * 0.5 * sin(3.0 * s + uTime * 0.7) + uHigh.x * 0.25 * sin(7.0 * s + uTime * 1.3) + uHigh.z * 0.12 * sin(13.0 * s);
-  float y = uLow.y * sin(uRatio * s + uPhase) + uLow.w * 0.5 * sin(2.0 * uRatio * s - uTime * 0.5) + uHigh.y * 0.25 * sin(5.0 * s + uTime) + uHigh.w * 0.12 * sin(11.0 * s - uTime * 0.3);
+  float x = uLow.x * sin(s) + uLow.z * 0.5 * sin(3.0 * s + uPh.x) + uHigh.x * 0.25 * sin(7.0 * s + uPh.y) + uHigh.z * 0.12 * sin(13.0 * s);
+  float y = uLow.y * sin(uRatio * s + uPhase) + uLow.w * 0.5 * sin(2.0 * uRatio * s - uPh.z) + uHigh.y * 0.25 * sin(5.0 * s + uPh.w) + uHigh.w * 0.12 * sin(11.0 * s - uPh5);
+  if (uWave > 0.5) return vec2(s / 6.2831853 - 1.0, (x + y) * 0.5) * vec2(1.6, 1.0) * vec2(1.0, 0.45 + 0.55 * uLevel);
   return vec2(x, y) * (0.45 + 0.55 * uLevel);
 }
 void main() {
   float s = float(gl_VertexID) / ${(POINTS - 1).toFixed(1)} * 6.2831853 * 2.0;
   vec2 p = at(s);
   float speed = length(at(s + 0.004) - p) / 0.004;
-  vI = clamp(0.9 / (speed + 0.05), 0.15, 1.0);
+  vI = clamp(0.9 / (speed + 0.05), 0.15, 1.0) * uBright;
   gl_Position = vec4(p.x * 0.78 / uAspect, p.y * 0.78, 0.0, 1.0);
 }`;
 const BEAM_FS = `
 in float vI;
 out vec4 o;
 void main() { o = vec4(vec3(vI), 1.0); }`;
-const KEEP_FS = `
-in vec2 vUv;
-out vec4 o;
-uniform sampler2D uLast;
-uniform float uKeep;
-void main() { o = vec4(texture(uLast, vUv).rgb * uKeep, 1.0); }`;
 const TUBE_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uScreen;
 uniform vec2 uTexel;
-uniform float uTime, uAspect;
+uniform float uAspect, uGrid;
+uniform vec3 uPhosphor, uHot;
 void main() {
   vec2 c = vUv * 2.0 - 1.0;
   c *= 1.0 + 0.05 * dot(c, c);
@@ -772,96 +746,113 @@ void main() {
   float ticks = (step(abs(g.y), 0.1) * step(tick.x, 0.08) + step(abs(g.x), 0.1) * step(tick.y, 0.08)) * step(abs(g.y), 4.0);
   float scan = 0.8 + 0.2 * sin(uv.y / uTexel.y * 3.14159);
   float vignette = smoothstep(1.3, 0.5, length(c));
-  vec3 col = (vec3(0.3, 1.0, 0.5) * v + vec3(0.8, 1.0, 0.85) * max(v - 0.85, 0.0)) * scan;
-  col += vec3(0.1, 0.16, 0.12) * min(grid + ticks, 1.0) * 0.6;
-  col = col * vignette + vec3(0.008, 0.02, 0.01) * vignette;
+  vec3 col = (uPhosphor * v + uHot * max(v - 0.85, 0.0)) * scan;
+  col += uPhosphor * 0.2 * min(grid + ticks, 1.0) * 0.6 * uGrid;
+  col = col * vignette + uPhosphor * 0.025 * vignette;
   o = vec4(col, 1.0);
 }`;
+
+const PHOSPHORS = {
+  green: [[0.3, 1.0, 0.5], [0.8, 1.0, 0.85]],
+  amber: [[1.0, 0.62, 0.18], [1.0, 0.92, 0.72]],
+  blue: [[0.4, 0.72, 1.0], [0.85, 0.95, 1.0]],
+};
 
 Kit.start({
   name: 'oscilloscope',
   fps: 30,
   lines: 340,
-  sound: true,
   still: 'radial-gradient(#0d3a16, #020803 75%)',
   setup(k) {
     const gl = k.gl;
     const beam = k.program(BEAM_VS, BEAM_FS);
-    const keep = k.program(Kit.glsl.screen, KEEP_FS);
     const tube = k.program(Kit.glsl.screen, TUBE_FS);
-    let screens = [];
+    let screen = null;
     const make = (w, h) => {
-      for (const s of screens) { gl.deleteTexture(s.tex); gl.deleteFramebuffer(s.fbo); }
-      screens = [0, 1].map(() => {
-        const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        const fbo = gl.createFramebuffer();
-        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-        gl.clearColor(0, 0, 0, 1);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-        return { tex, fbo };
-      });
+      if (screen) { gl.deleteTexture(screen.tex); gl.deleteFramebuffer(screen.fbo); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      screen = { tex, fbo };
     };
     make(k.width, k.height);
-    let cur = 0;
-    const low = [0, 0, 0, 0], high = [0, 0, 0, 0];
-    let level = 0;
-    const part = (from, to) => {
-      let s = 0;
-      for (let i = from; i < to; i++) s += k.sound.bands[i];
-      return s / (to - from);
+    /** The spectrum's parts as heard over the 100 ms before `at` (local ms), from the record. */
+    const heard = (frames, at) => {
+      const near = frames.filter((f) => f.at <= at && f.at > at - 100);
+      const part = (from, to) => {
+        if (!near.length) return 0;
+        let s = 0;
+        for (const f of near) for (let i = from; i < to; i++) s += f.bands[i];
+        return s / ((to - from) * near.length);
+      };
+      const level = near.length ? near.reduce((s, f) => s + f.level, 0) / near.length : 0;
+      return {
+        low: [part(0, 4), part(4, 8), part(8, 13), part(13, 18)].map((v) => 0.6 + 0.9 * v),
+        high: [part(18, 22), part(22, 25), part(25, 28), part(28, 32)].map((v) => v * 1.4),
+        level,
+      };
     };
-    k.info(() => ({ level: +level.toFixed(2) }));
+    let shown = {};
+    k.info(() => shown);
     return {
       resize(w, h) { make(w, h); },
-      draw(t, dt) {
-        const want = [part(0, 4), part(4, 8), part(8, 13), part(13, 18)];
-        const wantHigh = [part(18, 22), part(22, 25), part(25, 28), part(28, 32)];
-        const ease = Math.min(1, dt * 8);
-        for (let i = 0; i < 4; i++) {
-          low[i] += (0.35 + 0.9 * want[i] - low[i]) * ease;
-          high[i] += (wantHigh[i] * 1.4 - high[i]) * ease;
-        }
-        level += (k.sound.level - level) * ease;
-        const from = screens[cur], to = screens[1 - cur];
-        gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo);
+      draw() {
+        const now = k.now();
+        const frames = k.frames(GHOSTS * STEP * 1000 + 200);
+        const [phosphor, hot] = PHOSPHORS[String(k.param('phosphor', 'green'))] || PHOSPHORS.green;
+        // An onset lengthens the persistence for a moment.
+        let flash = 0;
+        for (const e of k.events()) flash = Math.max(flash, e.strength * k.env.flash(e.age, 0.4, 3));
+        const keep = Math.min(0.92, k.num('persistence', 0.5, 0, 0.9) + 0.4 * flash);
+        // A phase at the moment `ago` seconds back, for a motion of `rate` radians a second.
+        const ph = (rate, ago) => k.phase(2 * Math.PI / rate) - ago * rate;
+        const sound = heard(frames, now);
+        shown = { level: +sound.level.toFixed(2), frames: frames.length, keep: +keep.toFixed(2) };
+        gl.bindFramebuffer(gl.FRAMEBUFFER, screen.fbo);
         gl.viewport(0, 0, k.width, k.height);
-        gl.disable(gl.BLEND);
-        gl.useProgram(keep);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, from.tex);
-        gl.uniform1i(keep.u.uLast, 0);
-        gl.uniform1f(keep.u.uKeep, Math.pow(0.5, dt * 12));
-        k.fullscreen();
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
         gl.useProgram(beam);
         gl.uniform1f(beam.u.uAspect, k.width / k.height);
-        gl.uniform1f(beam.u.uRatio, 2.0 + Math.sin(t * 0.021) * 0.5 + Math.sin(t * 0.0037) * 0.5);
-        gl.uniform1f(beam.u.uPhase, t * 0.35);
-        gl.uniform1f(beam.u.uTime, t);
-        gl.uniform1f(beam.u.uLevel, Math.min(1, level * 1.3));
-        gl.uniform4fv(beam.u.uLow, low);
-        gl.uniform4fv(beam.u.uHigh, high);
+        gl.uniform1f(beam.u.uWave, String(k.param('mode', 'xy')) === 'wave' ? 1 : 0);
+        gl.uniform1f(beam.u.uRatio, 2.0 + Math.sin(k.phase(2 * Math.PI / 0.021)) * 0.5 + Math.sin(k.phase(2 * Math.PI / 0.0037)) * 0.5);
         gl.bindVertexArray(null);
-        gl.drawArrays(gl.LINE_STRIP, 0, POINTS);
+        for (let g = GHOSTS - 1; g >= 0; g--) {
+          const bright = Math.pow(keep, g);
+          if (g > 0 && bright < 0.03) continue;
+          const ago = g * STEP;
+          const s = g === 0 ? sound : heard(frames, now - ago * 1000);
+          gl.uniform1f(beam.u.uPhase, ph(0.35, ago));
+          gl.uniform4f(beam.u.uPh, ph(0.7, ago), ph(1.3, ago), ph(0.5, ago), ph(1.0, ago));
+          gl.uniform1f(beam.u.uPh5, ph(0.3, ago));
+          gl.uniform1f(beam.u.uLevel, Math.min(1, s.level * 1.3));
+          gl.uniform4fv(beam.u.uLow, s.low);
+          gl.uniform4fv(beam.u.uHigh, s.high);
+          gl.uniform1f(beam.u.uBright, bright * (g === 0 ? 1 : 0.8));
+          gl.drawArrays(gl.LINE_STRIP, 0, POINTS);
+        }
         gl.disable(gl.BLEND);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.useProgram(tube);
-        gl.bindTexture(gl.TEXTURE_2D, to.tex);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, screen.tex);
         gl.uniform1i(tube.u.uScreen, 0);
         gl.uniform2f(tube.u.uTexel, 1 / k.width, 1 / k.height);
-        gl.uniform1f(tube.u.uTime, t);
         gl.uniform1f(tube.u.uAspect, k.width / k.height);
+        gl.uniform1f(tube.u.uGrid, k.flag('grid', true) ? 1 : 0);
+        gl.uniform3fv(tube.u.uPhosphor, phosphor);
+        gl.uniform3fv(tube.u.uHot, hot);
         k.fullscreen();
-        cur = 1 - cur;
       },
     };
   },
