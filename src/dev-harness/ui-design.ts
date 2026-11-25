@@ -251,11 +251,10 @@ export async function tabHover(params: Record<string, unknown>, terminalsOf: (ta
   const target = tabs[index];
   if (!target) throw new Error(`no tab ${index}`);
   // The strip at its start (the selected tab may have scrolled it): a scroll the hover takes for a browse,
-  // so the move onto the tab waits until that has settled.
-  if (strip.scrollLeft !== 0) {
-    strip.scrollLeft = 0;
-    await pause(SCROLL_SETTLE_MS + 60);
-  }
+  // so the move onto the tab waits until that has settled; as it does after a scroll just before (a reading
+  // before this one put the strip back at its start as it ended).
+  strip.scrollLeft = 0;
+  await pause(SCROLL_SETTLE_MS + 60);
   await frame();
   const box = target.getBoundingClientRect();
   // The view's change itself, timed (its panes laid out and drawn): the scroll's settle is held to it too.
