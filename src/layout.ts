@@ -4,6 +4,7 @@
  * be checked and round-tripped without a window.
  */
 
+import { parsePageOptionsMap, type PageOptions } from './background-options';
 import { hasControls, withoutControls, withoutFormat } from './plain-text';
 
 export interface PaneLayout {
@@ -42,6 +43,8 @@ export interface PaneBackground {
   /** How much of the image or the page shows through the background colour, 0 to 100. */
   opacity?: number;
   screenSpace?: boolean;
+  /** The pane's own options of background webpages, by address, over the window's (background-options.ts). */
+  pageOptions?: Record<string, PageOptions>;
 }
 
 export interface SplitLayout {
@@ -159,6 +162,8 @@ export function parsePaneBackground(raw: unknown): PaneBackground | null {
   if (typeof r.pageNetwork === 'boolean') out.pageNetwork = r.pageNetwork;
   if (typeof r.opacity === 'number' && Number.isFinite(r.opacity)) out.opacity = Math.round(Math.max(0, Math.min(100, r.opacity)));
   if (typeof r.screenSpace === 'boolean') out.screenSpace = r.screenSpace;
+  const pageOptions = parsePageOptionsMap(r.pageOptions);
+  if (Object.keys(pageOptions).length) out.pageOptions = pageOptions;
   return Object.keys(out).length > 0 ? out : null;
 }
 

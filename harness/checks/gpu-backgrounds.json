@@ -1,7 +1,7 @@
 {
   "name": "gpu-backgrounds",
   "title": "GPU webpage backgrounds: each page runs, cheaply, and sound only when asked",
-  "description": "The seventeen pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; and each page runs on WebGL2, at or under its frame rate cap, and draws nothing while hidden, with a shot of each. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
+  "description": "The seventeen pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; and each page runs on WebGL2, at or under its frame rate cap, and draws nothing while hidden, with a shot of each. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
   "steps": [
     {
       "id": "start",
@@ -419,6 +419,345 @@
         }
       ],
       "verify": "The flock moving by itself again."
+    },
+    {
+      "id": "quality",
+      "title": "The quality slider sets the page's render size, saved for its address",
+      "text": "Settings' Page settings under the webpage's address: Quality. The gyroid at the default (60%) draws its own size; at 0 its pixels are a sixteenth of that (160 x 90 for a page of 640 x 360), and at 100% 2.25 times it (960 x 540), the page told through its runtime without loading again; and the quality stays with the address.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gyroid.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "want": {
+              "info.quality": 0.6,
+              "info.budget": 151840,
+              "info.withinBudget": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "want": {
+              "info.quality": 0,
+              "info.budget": 9490,
+              "info.withinBudget": true,
+              "moving": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "want": {
+              "info.quality": 1,
+              "info.budget": 341640,
+              "info.withinBudget": true,
+              "moving": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"file:///[^\"]*/backgrounds/gyroid\\.html\":\\{\"quality\":1\\}"
+        }
+      ],
+      "verify": "The gyroid sharp, at its highest quality.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "page-settings",
+      "title": "A page's own settings show under its address, and reach it",
+      "text": "The sky declares its place, facing, view height and field of view (its application/termpaper-params block, read without running it): Settings' Page settings shows each, and one changed (facing 90, east) is saved for the address and reaches the page, which reads it as it starts, so it loads again with it.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "sky-through-the-screen.html?lat=51.5&lon=0"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "sky-through-the-screen",
+            "want": {
+              "info.extra.deg": 180,
+              "info.extra.guessed.facing": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": "input[data-page-option=\"fov\"]",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": "[data-page-option]"
+          },
+          "expect": "lat[\\s\\S]*lon[\\s\\S]*deg[\\s\\S]*alt[\\s\\S]*fov"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"deg\"]",
+            "value": 90
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "sky-through-the-screen",
+            "want": {
+              "info.extra.deg": 90,
+              "info.extra.guessed.facing": false,
+              "info.extra.lat": 51.5
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"file:///[^\"]*/backgrounds/sky-through-the-screen\\.html\\?lat=51\\.5&lon=0\":\\{\"values\":\\{\"deg\":90\\}"
+        }
+      ],
+      "verify": "The sky facing east.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "seeds",
+      "title": "Each window's page has its own seed; in screen space all have 413, and draw the same",
+      "text": "A second window shows the same background. Each window's page has a seed of its own (a hash of the window's label). In screen space every window's is 413, and the sky at one forced time (t), laid out at the desktop's size in both, draws the same pixels in both windows: its frame a function of its seed, time, settings, quality and size alone.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "sky-through-the-screen.html?t=2026-06-21T22:30:00Z&lat=51.5&lon=0&deg=250&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.seed"
+            ],
+            "want": false,
+            "page": "sky-through-the-screen",
+            "sampleMs": 500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "window": "main",
+            "want": {
+              "visible": true
+            }
+          },
+          "expect": "\"matches\":true",
+          "require": true
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "window": "{{newestWindow}}",
+            "want": {
+              "visible": true
+            }
+          },
+          "expect": "\"matches\":true",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.seed",
+              "info.width",
+              "info.height",
+              "info.pixels"
+            ],
+            "want": true,
+            "page": "sky-through-the-screen",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "sky-through-the-screen",
+            "want": {
+              "info.seed": 413
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "One window again, the sky behind its pane."
     },
     {
       "id": "page-sky-through-the-screen",

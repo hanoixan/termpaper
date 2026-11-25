@@ -241,6 +241,7 @@ The search field right of the **Settings** title shows only the settings whose l
 | Background webpage | Text field and Browse... (Webpage) | A full path, `~/...`, `file://` or `http(s)://` | None |
 | Background has network access | Checkbox (Webpage) | On / Off | Off |
 | Backgrounds may react to sound | Checkbox (Webpage) | On / Off | Off |
+| Page settings: Quality, and the page's own | Section (Webpage), per page address | Quality 0% -- 100%; the page's | Quality 60%; the page's |
 | Screen space | Checkbox | On / Off | Off |
 | Background opacity | Slider | 0% -- 100% | 100% |
 | Color override: Temperature | Slider | -1.0 -- +1.0 | 0 |
@@ -336,9 +337,31 @@ Termpaper installs seventeen backgrounds of its own in a `backgrounds` folder be
 | `storm-behind-the-trees.html` | Rain, clouds lit from inside by branching lightning, and trees thrashing in the wind; strikes and a rumble follow the low end (*sound*) | 30 |
 | `paper-flight.html` | Paper airplanes and folded cranes gliding in formation, 1-bit and dithered, at a jerky frame rate | 8 |
 
-The vintage ones (the phosphor tunnel, the oscilloscope, the two games and the paper flight) are original designs in their eras' styles. Every page takes `fps` (a lower frame rate than its own), `scale` (0.1 to 1: fewer pixels) and `gputime=1` (each frame's GPU time measured, where the engine can, for the dev harness) as a query on its address, as in `file:///C:/Program%20Files/Termpaper/backgrounds/gyroid.html?fps=15&scale=0.5`. Some take more: `speed` (the flights and the tunnel), `birds`, `fish`, `flies`, `motes` and `swarm` (how many), and the garden's `hour` (the hour to start at) and `day` (the seconds a day lasts). Copy one to a folder of your own to change it.
+The vintage ones (the phosphor tunnel, the oscilloscope, the two games and the paper flight) are original designs in their eras' styles. Every page takes `fps` (a lower frame rate than its own), `scale` (0.1 to 1: fewer pixels), `quality` and `seed` (as [Page settings](#page-settings-quality-and-a-pages-own) and Termpaper give them), `t` (a fixed time, an ISO date or milliseconds: every page then draws that moment) and `gputime=1` (each frame's GPU time measured, where the engine can, for the dev harness) as a query on its address, as in `file:///C:/Program%20Files/Termpaper/backgrounds/gyroid.html?fps=15&scale=0.5`. Some take more: `speed` (the flights and the tunnel), `birds`, `fish`, `flies`, `motes` and `swarm` (how many), and the garden's `hour` (the hour to start at) and `day` (the seconds a day lasts). Copy one to a folder of your own to change it.
 
 **The sky through the screen** is drawn for now, from where you are and the way the screen faces: `lat` and `lon` (degrees, north and east positive) and `deg` (the compass direction you look through the screen: 0 north, 90 east, 180 south). Without them it guesses the place from the system's time zone (its main city, else the zone's offset from UTC) and faces south. `alt` is the view's middle above the horizon (22 degrees), `fov` the view's height (55 degrees), `bodies` how many times their size the sun and the moon are drawn (4, so the moon's phase shows), `t` a fixed time (an ISO date, or milliseconds) and `speed` time's pace. The sun, the moon (with its parallax and phase) and the planets come from low-precision formulas, the planets' from JPL's Keplerian elements, good to a fraction of a degree; the stars are the 150 brightest, precessed to the date, with the air's refraction near the horizon. From London facing south-west, for example: `sky-through-the-screen.html?lat=51.5&lon=-0.13&deg=225`.
+
+#### Page settings: quality, and a page's own
+
+Under the webpage's address, **Page settings** (closed at first) has the page's **Quality** and the settings the page declares, each kept for that address, so each background remembers its own. A double click on a slider, or **Default** beside a setting, takes the saved value away. In Pane Settings, a pane's own webpage has the same, the pane's over the window's: what the pane does not set is the window's for that address.
+
+- **Quality** sets how many pixels the page draws before they are scaled up to the window: for the backgrounds installed with Termpaper, from 160 x 90 at 0% to 960 x 540 at 100% (in a page's own proportions; 60%, the default, is the 640 x 360 they were made for). A page drawn on a fixed grid of its own (the brick breaker, the paper flight) keeps its grid. A page is told of a change as it runs, without loading again.
+- **A page's own settings** are those it declares in its HTML, which Termpaper reads without running it, when the address is set:
+
+  ```html
+  <script type="application/termpaper-params">
+  [{ "id": "deg", "label": "Facing", "type": "range", "min": 0, "max": 359, "step": 1, "default": 180 },
+   { "id": "mood", "label": "Mood", "type": "choice", "options": ["calm", "storm"], "default": "calm" },
+   { "id": "tint", "label": "Tint", "type": "colour", "default": "#88ccff" },
+   { "id": "stars", "label": "Stars", "type": "switch", "default": true, "live": true }]
+  </script>
+  ```
+
+  Each has an `id`, a `label`, a `type` (`range` with `min`, `max` and `step`; `choice` with `options`; `colour`; `switch`) and a `default` (none: the page decides, as the sky guesses its place). A saved value comes before the address's query parameter of the same name, which comes before the default. A setting marked `live` is told to the page as it runs; any other is read as the page starts, so a change loads the page again. The sky's place (`lat`, `lon`), facing (`deg`), view height (`alt`) and field of view (`fov`) are its settings; the other installed pages declare the counts and speeds they already took as query parameters.
+- **What a page gets**: `termpaperParams.get()` gives `{ quality, values, seed }`, and `termpaperParams.onChange(f)` (or a `termpaperparams` event) tells it of a change; `termpaperClock.now()` is the exact local time.
+- **The seed** is the window's: a hash of its label, the same for that window each time. In [screen space](#screen-space-backgrounds) every window's is 413, so every window draws its part of the same picture. A pane's own page mixes the pane's id into its window's, unless the pane is in screen space.
+
+**A background's frame is a function of its inputs alone**: its seed, the time, its settings, its quality and its size, with sound only added on top for the moment it plays. It keeps nothing from one frame to the next, uses no `Math.random`, and counts no frames: so two windows with the same seed at the same time draw the same picture, and a page shows the same scene at the same moment however long it has run. The kit the installed pages share (`scripts/backgrounds/kit.js`) gives pages what this needs: `now()` (the exact local time, in milliseconds since the epoch plus the local offset, or the `t` it was given), the time each frame is drawn for (the local clock's seconds into the hour, which a shader's floats hold exactly enough), `seed`, and `rand(seed, ...keys)`, the same number for the same seed and keys each time. Most of the installed pages do not keep to it yet (their flocks, flights and games carry their state forward); the sky and the garden do.
 
 #### Backgrounds that react to sound
 

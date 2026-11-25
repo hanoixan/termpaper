@@ -558,6 +558,7 @@ mod live {
                 "background.drag" => background_drag(app, params),
                 "background.match" => background_match(app, params),
                 "background.sound" => Ok(crate::system_sound::harness(app, &params)),
+                "background.compare" => background_compare(app, &params),
                 "window.maximizeQuietly" => maximize_quietly(app, &params),
                 "window.captionPresses" => caption_presses(app, &params),
                 "window.captionClick" => caption_click(app, &params),
@@ -1132,6 +1133,45 @@ mod live {
     }
 
     /// A request for a window's page: sent once the page listens, answered through REPLY_EVENT.
+    /// Two windows' background pages read alike: `background.stats` asked of each window in `windows`
+    /// (the rest of `params` its params), and the `fields` (dotted paths into its answer) set side by side:
+    /// `same` when each is equal in both, and with `want` (true or false) `matches` when that is what came.
+    fn background_compare(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let labels: Vec<&str> = params["windows"]
+            .as_array()
+            .map(|w| w.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        if labels.len() != 2 {
+            return Err(RpcError::failed("give two windows"));
+        }
+        let fields: Vec<&str> = params["fields"]
+            .as_array()
+            .map(|f| f.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let mut each = Vec::new();
+        for label in &labels {
+            let mut asked = params.clone();
+            asked["window"] = json!(label);
+            if let Some(o) = asked.as_object_mut() {
+                o.remove("windows");
+                o.remove("fields");
+                o.remove("want");
+            }
+            each.push(ask_page(app, "background.stats", asked)?);
+        }
+        let at = |v: &Value, path: &str| path.split('.').fold(v.clone(), |v, k| v[k].clone());
+        let values: Vec<Value> = fields
+            .iter()
+            .map(|f| json!({ "field": f, "values": [at(&each[0], f), at(&each[1], f)] }))
+            .collect();
+        let same = fields.iter().all(|f| {
+            let (a, b) = (at(&each[0], f), at(&each[1], f));
+            !a.is_null() && a == b
+        });
+        let matches = params["want"].as_bool().is_none_or(|w| w == same);
+        Ok(json!({ "matches": matches, "same": same, "fields": values }))
+    }
+
     fn ask_page(app: &tauri::AppHandle, method: &str, params: Value) -> Result<Value, RpcError> {
         let label = label_of(&params).to_string();
         let asked = Instant::now();

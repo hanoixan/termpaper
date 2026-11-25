@@ -158,8 +158,9 @@
 .settings-select { padding: 2px 20px 2px 6px; }
 .settings-select option { background-color: var(--tp-surface0); color: var(--tp-text); }
 
-/* A section that shows and hides its settings (Color override): its heading, and the settings under it. */
-.settings-expander {
+/* A section that shows and hides its settings (Color override, a page's settings): its heading, and the
+   settings under it. */
+.settings-expander, .settings-page-options-heading {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -172,7 +173,7 @@
   text-align: left;
   cursor: pointer;
 }
-.settings-expander::before {
+.settings-expander::before, .settings-page-options-heading::before {
   content: '';
   width: 0;
   height: 0;
@@ -181,9 +182,9 @@
   border-color: transparent transparent transparent var(--tp-overlay0);
   transition: transform 0.1s;
 }
-.settings-expander[aria-expanded="true"]::before { transform: rotate(90deg); }
-.settings-expander:hover { color: var(--tp-text); }
-.settings-section { padding-left: 12px; }
+.settings-expander[aria-expanded="true"]::before, .settings-page-options-heading[aria-expanded="true"]::before { transform: rotate(90deg); }
+.settings-expander:hover, .settings-page-options-heading:hover { color: var(--tp-text); }
+.settings-section, .settings-page-options-body { padding-left: 12px; }
 .settings-font-select { max-width: 150px; }
 .settings-font-preview {
   padding: 6px 8px;

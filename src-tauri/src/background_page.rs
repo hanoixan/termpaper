@@ -99,6 +99,8 @@ struct Page {
     token: String,
     network: bool,
     source: Source,
+    /// What its runtime starts with (`boot`): its quality, its settings' values and its seed, as JSON.
+    boot: String,
 }
 
 /// Each window's page, by window label, and each of its panes' own (`slot`), and each one's generation:
@@ -790,7 +792,80 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// The runtime every HTML page Termpaper serves is given (see the module's notes); `offline` takes WebRTC
 /// and connecting links out too.
-fn runtime(offline: bool) -> String {
+/// A page's start for its runtime (`termpaperParams`): its quality (0 to 1; the pages' own default
+/// 0.6), its settings' values that hold, and its seed (413 when none is given), as JSON.
+fn boot(given: Option<&serde_json::Value>) -> String {
+    let quality = given
+        .and_then(|b| b["quality"].as_f64())
+        .filter(|q| q.is_finite())
+        .map_or(0.6, |q| q.clamp(0.0, 1.0));
+    let seed = given
+        .and_then(|b| b["seed"].as_u64())
+        .map_or(413, |s| s & 0xffff_ffff);
+    let mut values = serde_json::Map::new();
+    if let Some(given) = given.and_then(|b| b["values"].as_object()) {
+        for (k, v) in given.iter().take(64) {
+            let id = k.len() <= 40
+                && k.starts_with(|c: char| c.is_ascii_alphabetic())
+                && k.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            let value = v.is_boolean()
+                || v.as_f64().is_some_and(f64::is_finite)
+                || v.as_str().is_some_and(|t| t.len() <= 200);
+            if id && value {
+                values.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    serde_json::json!({ "quality": quality, "seed": seed, "values": values }).to_string()
+}
+
+/// The settings a page declares (its `<script type="application/termpaper-params">`, JSON), or null
+/// when it has none: read from its HTML without running it.
+fn manifest_in(html: &[u8]) -> Result<serde_json::Value, String> {
+    let lower = html.to_ascii_lowercase();
+    let Some(at) = [
+        &b"type=\"application/termpaper-params\""[..],
+        &b"type='application/termpaper-params'"[..],
+    ]
+    .iter()
+    .find_map(|t| find(&lower, t)) else {
+        return Ok(serde_json::Value::Null);
+    };
+    let open = at + find(&lower[at..], b">").ok_or("the settings' script is not closed")? + 1;
+    let close =
+        open + find(&lower[open..], b"</script").ok_or("the settings' script has no end")?;
+    let text = std::str::from_utf8(&html[open..close]).map_err(|_| "the settings are not UTF-8")?;
+    serde_json::from_str(text).map_err(|e| format!("the settings are not JSON: {e}"))
+}
+
+/// The settings the page at `source` declares (`manifest_in`), for Settings to show; null for a network
+/// page or one with none. A local page is found as it would be served (`local`).
+#[tauri::command]
+pub async fn background_page_manifest(
+    window: tauri::WebviewWindow,
+    source: String,
+) -> Result<serde_json::Value, String> {
+    use tauri::Manager;
+    let home = window.path().home_dir().ok();
+    let broad = Broad::of(&window);
+    let Location::Local { path, .. } = locate(&source, home.as_deref())? else {
+        return Ok(serde_json::Value::Null);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let (root, document) = local(&path, &broad)?;
+        let file = root.join(document);
+        let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
+        if size > MAX_WHOLE_BYTES {
+            return Ok(serde_json::Value::Null);
+        }
+        manifest_in(&std::fs::read(&file).map_err(|e| e.to_string())?)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn runtime(offline: bool, boot: &str) -> String {
     let rtc = if offline {
         format!(
             "for (const k of {RTC_NAMES}) {{ try {{ Object.defineProperty(window, k, {{ value: undefined, configurable: false, writable: false }}); }} catch (e) {{}} }}\nif (!window.__termpaperNoHints) {{ Object.defineProperty(window, '__termpaperNoHints', {{ value: true }});\n{NO_HINTS}\n}}\n"
@@ -826,6 +901,15 @@ fn runtime(offline: bool) -> String {
   document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? hide() : !told && show()));
   if (document.visibilityState === 'hidden') hide();
   const tell = (what) => {{ try {{ window.parent.postMessage(what, '*'); }} catch (e) {{}} }};
+  // The page's quality, its settings' values and its seed, from Termpaper (Settings', saved per address),
+  // and the local clock; each change told to `onChange` and as a termpaperparams event.
+  let params = Object.freeze({boot});
+  const changes = new Set();
+  Object.defineProperty(window, 'termpaperParams', {{ value: Object.freeze({{
+    get: () => params,
+    onChange(f) {{ if (typeof f !== 'function') return () => {{}}; changes.add(f); return () => changes.delete(f); }},
+  }}) }});
+  Object.defineProperty(window, 'termpaperClock', {{ value: Object.freeze({{ now: () => Date.now() - new Date().getTimezoneOffset() * 60000 }}) }});
   // The frames the page draws and its canvases' kinds, for the window to ask (`stats`).
   let frames = 0, last = -1;
   const contexts = new Set();
@@ -856,6 +940,11 @@ fn runtime(offline: bool) -> String {
       heard++;
       const frame = Object.freeze({{ bands: Float32Array.from(e.data.bands), level: +e.data.level || 0 }});
       for (const f of hearing) try {{ f(frame); }} catch (x) {{}}
+    }} else if (what === 'params' && e.data.params && typeof e.data.params === 'object') {{
+      const p = e.data.params;
+      params = Object.freeze({{ quality: Math.min(1, Math.max(0, +p.quality || 0)), seed: (+p.seed >>> 0), values: Object.freeze({{ ...(p.values || {{}}) }}) }});
+      for (const f of changes) try {{ f(params); }} catch (x) {{}}
+      try {{ dispatchEvent(new CustomEvent('termpaperparams', {{ detail: params }})); }} catch (x) {{}}
     }} else if (what === 'stats') {{
       let info = null;
       try {{ info = typeof window.termpaperInfo === 'function' ? JSON.parse(JSON.stringify(window.termpaperInfo())) : null; }} catch (x) {{}}
@@ -1070,7 +1159,7 @@ fn respond(label: &str, path: &str, range_header: Option<&str>) -> Response<Vec<
     };
     if rest == RUNTIME_PATH {
         return headed(StatusCode::OK, "text/javascript", &policy)
-            .body(runtime(!page.network).into_bytes())
+            .body(runtime(!page.network, &page.boot).into_bytes())
             .expect("the runtime");
     }
     match &page.source {
@@ -1457,6 +1546,7 @@ async fn prepare(
             token,
             network,
             source,
+            boot: boot(None),
         },
         Opened { url, served },
     ))
@@ -1555,6 +1645,7 @@ pub async fn background_page_open(
     network: bool,
     retry: Option<bool>,
     pane: Option<String>,
+    boot: Option<serde_json::Value>,
 ) -> Result<Opened, String> {
     use tauri::Manager;
     let label = slot(window.label(), pane.as_deref()).ok_or("not a pane's id")?;
@@ -1576,6 +1667,11 @@ pub async fn background_page_open(
     let home = window.path().home_dir().ok();
     let broad = Broad::of(&window);
     let opened = open(&label, &source, network, home.as_deref(), &broad).await;
+    if opened.is_ok() {
+        if let Some(page) = lock().pages.get_mut(&label) {
+            page.boot = self::boot(boot.as_ref());
+        }
+    }
     match &opened {
         Ok(_) if !cfg!(windows) => trial(&app, &source),
         Ok(_) => {}
@@ -1666,6 +1762,44 @@ pub fn background_page_close(window: tauri::WebviewWindow, pane: Option<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_starts_with_its_quality_values_and_seed_and_nothing_else() {
+        let b: serde_json::Value = serde_json::from_str(&boot(None)).unwrap();
+        assert_eq!(
+            b,
+            serde_json::json!({ "quality": 0.6, "seed": 413, "values": {} })
+        );
+        let given = serde_json::json!({
+            "quality": 7, "seed": 5_000_000_000u64,
+            "values": { "lat": 51.5, "deg": 180, "on": true, "hue": "#ff0000", "9bad": 1, "obj": { "x": 1 }, "long": "x".repeat(300) },
+        });
+        let b: serde_json::Value = serde_json::from_str(&boot(Some(&given))).unwrap();
+        assert_eq!(b["quality"], 1.0);
+        assert_eq!(b["seed"], 5_000_000_000u64 & 0xffff_ffff);
+        assert_eq!(
+            b["values"],
+            serde_json::json!({ "lat": 51.5, "deg": 180, "on": true, "hue": "#ff0000" })
+        );
+        let r = runtime(true, &boot(Some(&given)));
+        assert!(
+            r.contains("termpaperParams") && r.contains("\"lat\":51.5"),
+            "{r}"
+        );
+    }
+
+    #[test]
+    fn a_page_s_settings_are_read_from_its_html_without_running_it() {
+        let html = br#"<!doctype html><title>x</title><script type="application/termpaper-params">[{"id":"lat","label":"Latitude","type":"range","min":-90,"max":90}]</script><script>run()</script>"#;
+        assert_eq!(manifest_in(html).unwrap()[0]["id"], "lat");
+        assert_eq!(
+            manifest_in(b"<!doctype html><p>none").unwrap(),
+            serde_json::Value::Null
+        );
+        assert!(
+            manifest_in(br#"<script type='application/termpaper-params'>[oops</script>"#).is_err()
+        );
+    }
 
     #[test]
     fn a_picked_page_becomes_a_file_url_the_field_takes_back() {
@@ -1926,8 +2060,8 @@ mod tests {
         assert!(latin.ends_with(b"<p>\xE9"));
         // Short: the page's <meta charset> stays well within the first 1024 bytes.
         assert!(tag.len() < 200, "{}", tag.len());
-        assert!(runtime(true).contains("RTCPeerConnection"));
-        assert!(!runtime(false).contains("RTCPeerConnection"));
+        assert!(runtime(true, &boot(None)).contains("RTCPeerConnection"));
+        assert!(!runtime(false, &boot(None)).contains("RTCPeerConnection"));
     }
 
     #[test]
@@ -1937,8 +2071,8 @@ mod tests {
             String::from_utf8(page).unwrap(),
             "<head><LINK rel=\"no-PreConnect no-dns-prefetch\" href=//x.example><link rel=stylesheet href=a.css><p>preconnect</p>"
         );
-        assert!(runtime(true).contains("preconnect|dns-prefetch|prerender"));
-        assert!(!runtime(false).contains("dns-prefetch"));
+        assert!(runtime(true, &boot(None)).contains("preconnect|dns-prefetch|prerender"));
+        assert!(!runtime(false, &boot(None)).contains("dns-prefetch"));
     }
 
     #[test]
@@ -1954,7 +2088,7 @@ mod tests {
             String::from_utf8(page).unwrap(),
             "<script>w('<iframe>')</script><Script type=x>'<object'</SCRIPT><style>a::after{content:'<embed>'}</style><!-- <iframe> --><p data-x=\"<iframe>\" title='<frame>'>a < b</p><no-iframe>"
         );
-        assert!(runtime(true).contains("no frames in a page with network access off"));
+        assert!(runtime(true, &boot(None)).contains("no frames in a page with network access off"));
         assert!(
             rtc_off_script().contains("__termpaperNoHints")
                 && rtc_off_script().contains("createElementNS")

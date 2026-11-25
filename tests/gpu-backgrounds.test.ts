@@ -127,3 +127,55 @@ describe('the sky through the screen', () => {
     expect(apart(e.sun, e.moon)).toBeGreaterThan(179);
   });
 });
+
+describe('the kit', () => {
+  const load = (search: string, given: unknown, declared = '') => {
+    window.history.replaceState(null, '', `/page.html${search}`);
+    document.head.innerHTML = declared ? `<script type="application/termpaper-params">${declared}</script>` : '';
+    const changes: ((p: unknown) => void)[] = [];
+    (window as unknown as Record<string, unknown>).termpaperParams = given ? { get: () => given, onChange: (f: (p: unknown) => void) => changes.push(f) } : undefined;
+    const kit = new Function(`${kit_}\nreturn Kit;`)() as {
+      num: (n: string, f: number) => number; param: (n: string, f?: unknown) => unknown; has: (n: string) => boolean;
+      rand: (s: number, ...k: unknown[]) => number; now: () => number; seed: number; quality: number;
+    };
+    return { kit, change: (p: unknown) => { for (const f of changes) f(p); } };
+  };
+  const kit_ = kit;
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+    document.head.innerHTML = '';
+    delete (window as unknown as Record<string, unknown>).termpaperParams;
+  });
+
+  it('takes a saved setting over the query, and the query over the page\'s default', () => {
+    const declared = '[{"id":"deg","label":"Facing","type":"range","min":0,"max":359,"default":180},{"id":"alt","label":"Alt","type":"range","min":0,"max":90,"default":22}]';
+    const { kit, change } = load('?deg=90&alt=40', { quality: 0.3, seed: 7, values: { deg: 45 } }, declared);
+    expect(kit.num('deg', 0)).toBe(45);
+    expect(kit.num('alt', 0)).toBe(40);
+    expect(kit.has('deg') && kit.has('alt') && !kit.has('fov')).toBe(true);
+    expect(kit.quality).toBe(0.3);
+    expect(kit.seed).toBe(7);
+    change({ quality: 0.9, seed: 8, values: {} });
+    expect(kit.num('deg', 0)).toBe(90);
+    expect(kit.quality).toBe(0.9);
+    const bare = load('', null, declared).kit;
+    expect(bare.num('deg', 0)).toBe(180);
+    expect(bare.seed).toBe(413);
+    expect(bare.quality).toBe(0.6);
+  });
+
+  it('gives a stateless random by seed and keys, and the exact local time, or the forced one', () => {
+    const { kit } = load('?t=2026-06-21T12:00:00Z', null);
+    expect(kit.rand(1, 'a', 2)).toBe(kit.rand(1, 'a', 2));
+    expect(kit.rand(1, 'a', 2)).not.toBe(kit.rand(2, 'a', 2));
+    expect(kit.rand(1, 'a', 2)).not.toBe(kit.rand(1, 'a', 3));
+    const many = Array.from({ length: 2000 }, (_, i) => kit.rand(413, i));
+    expect(Math.min(...many)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...many)).toBeLessThan(1);
+    expect(Math.abs(many.reduce((a, b) => a + b, 0) / many.length - 0.5)).toBeLessThan(0.03);
+    const utc = Date.UTC(2026, 5, 21, 12);
+    expect(kit.now()).toBe(utc - new Date(utc).getTimezoneOffset() * 60000);
+    const live = load('', null).kit;
+    expect(Math.abs(live.now() - (Date.now() - new Date().getTimezoneOffset() * 60000))).toBeLessThan(1000);
+  });
+});

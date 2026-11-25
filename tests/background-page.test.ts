@@ -76,7 +76,7 @@ describe('the background page\'s frame', () => {
   it('is sandboxed, takes no input, sits behind the panes on the background colour, and lets them through once it has run', async () => {
     bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' }));
     await flush();
-    expect(invoke).toHaveBeenCalledWith('background_page_open', { source: 'C:/bg/index.html', network: false, retry: false });
+    expect(invoke).toHaveBeenCalledWith('background_page_open', { source: 'C:/bg/index.html', network: false, retry: false, boot: { quality: 0.6, values: {}, seed: expect.any(Number) } });
     const f = frame()!;
     expect(f.getAttribute('sandbox')).toBe(BACKGROUND_SANDBOX);
     expect(BACKGROUND_SANDBOX).toBe('allow-scripts');
@@ -140,10 +140,10 @@ describe('the background page\'s frame', () => {
     expect(invoke.mock.calls.filter(([c]) => c === 'background_page_open')).toHaveLength(1);
     bg.apply({ ...s, backgroundPageNetwork: true });
     await flush();
-    expect(invoke).toHaveBeenLastCalledWith('background_page_open', { source: 'C:/bg/index.html', network: true, retry: false });
+    expect(invoke).toHaveBeenLastCalledWith('background_page_open', { source: 'C:/bg/index.html', network: true, retry: false, boot: expect.any(Object) });
     bg.apply({ ...s, backgroundPageNetwork: true }, true);
     await flush();
-    expect(invoke).toHaveBeenLastCalledWith('background_page_open', { source: 'C:/bg/index.html', network: true, retry: true });
+    expect(invoke).toHaveBeenLastCalledWith('background_page_open', { source: 'C:/bg/index.html', network: true, retry: true, boot: expect.any(Object) });
     ready(frame()!);
     bg.apply({ ...s, backgroundType: 'image' });
     expect(frame()).toBeNull();

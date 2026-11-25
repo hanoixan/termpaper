@@ -18,6 +18,7 @@
  */
 import type { PaneBackground } from './layout';
 import { BackgroundPage } from './background-page';
+import { mergePageOptions } from './background-options';
 import { applyPaneBackgrounds, overlayColour, setOwnBackgrounds, shownBackgroundColor, transparentPanes, type Settings } from './settings';
 import { cover, imagePlacement, onScreenGeometry, screenGeometry, setScreenSpaceWanted } from './screen-space';
 import { invoke } from './invoke';
@@ -44,6 +45,7 @@ export function paneSettings(s: Settings, own: PaneBackground | null | undefined
     backgroundPageNetwork: own.pageNetwork ?? s.backgroundPageNetwork,
     backgroundImageOpacity: own.opacity ?? s.backgroundImageOpacity,
     backgroundScreenSpace: own.screenSpace ?? s.backgroundScreenSpace,
+    backgroundPageOptions: mergePageOptions(s.backgroundPageOptions, own.pageOptions),
   };
 }
 

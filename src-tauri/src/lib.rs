@@ -1569,6 +1569,7 @@ fn app_commands() -> (
         read_image_base64,
         background_page::background_page_open,
         background_page::background_page_close,
+        background_page::background_page_manifest,
         background_page::pick_background_page,
         system_sound::background_sound,
         screen_space::screen_geometry,

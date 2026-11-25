@@ -13,6 +13,7 @@
  * window's" until set here, and applied at once.
  */
 
+import { optionsOf, PageOptionsArea, withOptions } from './background-options';
 import { listShells, pickerEntries, pickShell } from './shell-picker';
 import type { ShellInfo } from './shell-picker';
 import type { PaneMeta } from './session';
@@ -168,6 +169,19 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
 
   row('network', 'Background has network access', choice('pageNetwork', [['on', 'On'], ['off', 'Off']], onOff));
 
+  // The page's quality and its own settings, the pane's over the window's (background-options.ts).
+  const options = new PageOptionsArea(
+    (address, change) => {
+      const map = withOptions(own.pageOptions, address, change);
+      set('pageOptions', Object.keys(map).length ? map : undefined);
+    },
+    (address) => optionsOf(own.pageOptions, address),
+    (address) => optionsOf(getSettings().backgroundPageOptions, address),
+    'settings-page-options pane-config-page-options',
+  );
+  options.element.dataset.background = 'options';
+  panel.appendChild(options.element);
+
   // The opacity: Termpaper's slider; a double click gives the window's back.
   const opacityLabel = document.createElement('span');
   const opacity = document.createElement('input');
@@ -198,6 +212,8 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
     rows.image.hidden = type !== 'image';
     rows.page.hidden = type !== 'webpage';
     rows.network.hidden = type !== 'webpage';
+    options.element.hidden = type !== 'webpage';
+    options.show(type === 'webpage' ? own.pageUrl ?? window.backgroundPageUrl : '');
     rows.opacity.hidden = type === 'none';
     rows.screen.hidden = type === 'none';
   }

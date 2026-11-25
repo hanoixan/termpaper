@@ -8,7 +8,7 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
-import { BackgroundPage, hearSound, type SoundFrame } from './background-page';
+import { BackgroundPage, hearSound, setBackgroundWindowLabel, type SoundFrame } from './background-page';
 import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
 import { FullScreen } from './full-screen';
 import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
@@ -130,6 +130,8 @@ async function main() {
   // here on, then asked, so no change between is missed. Each change the platform makes reaches this
   // window alone (its own target: another window's macOS appearance is that window's).
   const win = getCurrentWindow();
+  // Its background pages' seed is the window's (background-options.ts `seedOf`).
+  setBackgroundWindowLabel(win.label);
   let chromeChanged = () => applyChrome(getSettings());
   await win.onFocusChanged(({ payload: focused }) => {
     setWindowActive(focused);

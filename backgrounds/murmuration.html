@@ -6,24 +6,70 @@
 <title>Murmuration</title>
 <meta name="description" content="Starlings at dusk: a flock moved on the GPU, which tightens and swirls with the sound's loudness (moving by itself without it). Parameters: birds (up to 65536), fps, scale.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#3a3550}</style>
+<!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
+<script type="application/termpaper-params">
+[{"id": "birds", "label": "Birds", "type": "range", "min": 256, "max": 65536, "step": 256, "default": 65536}]
+</script>
 </head>
 <body>
 <script>
 // ---- Termpaper background kit: the same in every page of backgrounds/ (scripts/backgrounds/kit.js;
 // node scripts/backgrounds/sync-kit.mjs puts it in each). One WebGL2 context, drawn at a capped frame
 // rate and a capped number of pixels (scaled up to the window), paused while hidden, and a still
-// picture where WebGL2 is missing or lost. ----
+// picture where WebGL2 is missing or lost.
+//
+// The rule for a page: its frame is a pure function of (seed, time, settings, quality, size), with sound
+// only an additive, momentary modifier on top. No state carried from one frame to the next, no
+// Math.random, no counting frames: time is `now()` (the exact local clock, or the `t` the page was given),
+// randomness is `rand(seed, ...keys)`, and the same inputs draw the same picture in every window. ----
 const Kit = (() => {
   'use strict';
   const query = new URLSearchParams(location.search);
-  /** Query parameter `name` as a number within lo..hi, or `fallback` when it is not given. */
+  // What Termpaper hands the page through its runtime: its quality, its settings' values (saved per page
+  // address; over the query's and the page's own defaults) and its seed, and their changes.
+  const host = window.termpaperParams && typeof window.termpaperParams.get === 'function' ? window.termpaperParams : null;
+  let given = host ? host.get() : null;
+  const changed = new Set();
+  if (host) host.onChange((p) => { given = p; for (const f of changed) f(); });
+  /** The page's own settings and their defaults (its `application/termpaper-params` block). */
+  const declared = (() => {
+    try {
+      const block = document.querySelector('script[type="application/termpaper-params"]');
+      return block ? JSON.parse(block.textContent || '[]') : [];
+    } catch (e) { return []; }
+  })();
+  /** Setting `name`: Termpaper's saved value, else the query's, else the page's declared default, else `fallback`. */
+  const param = (name, fallback) => {
+    const saved = given && given.values ? given.values[name] : undefined;
+    if (saved !== undefined) return saved;
+    if (query.has(name)) return query.get(name);
+    const own = declared.find((d) => d && d.id === name);
+    return own && own.default !== undefined ? own.default : fallback;
+  };
+  /** Whether setting `name` is given (saved, or in the query), not left to the page. */
+  const has = (name) => (given && given.values && given.values[name] !== undefined) || query.has(name);
+  /** Setting `name` as a number within lo..hi, or `fallback` when it is not given. */
   const num = (name, fallback, lo = -Infinity, hi = Infinity) => {
-    const v = parseFloat(query.get(name) ?? '');
+    const v = parseFloat(String(param(name, '')));
     return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
   };
+  /** The quality, 0 to 1: Termpaper's, or the `quality` parameter; 0.6 draws the pages' own sizes. */
+  const quality = () => Math.min(1, Math.max(0, given && Number.isFinite(given.quality) ? given.quality : num('quality', 0.6, 0, 1)));
+  /** The page's seed: its window's (Termpaper's), or the `seed` parameter, or 413. */
+  const seed = () => (given && Number.isFinite(given.seed) ? given.seed >>> 0 : num('seed', 413) >>> 0);
+  /** The forced time (`t`: an ISO date or milliseconds since the epoch), as the local clock reads it then. */
+  const forced = (() => {
+    const t = query.get('t');
+    if (!t) return null;
+    const utc = /^-?\d+$/.test(t) ? Number(t) : Date.parse(t);
+    return Number.isFinite(utc) ? utc - new Date(utc).getTimezoneOffset() * 60000 : null;
+  })();
+  /** The exact local time, in milliseconds since the epoch plus the local offset (or the forced time). */
+  const now = () => (forced !== null ? forced
+    : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
   const html = document.documentElement;
   /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
-  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null };
+  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, seed: 0, pixels: null, budget: 0, withinBudget: true };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
 
@@ -61,8 +107,26 @@ const Kit = (() => {
     sound.level = 0.25 + 0.2 * beat + 0.1 * Math.sin(t * 0.21);
   };
 
-  /** A seeded random number generator: () => 0..1. */
-  const rand = (seed) => {
+  /**
+   * A number 0..1 from a seed and any keys (numbers or text), the same for the same ones each time: the
+   * page's randomness (rand(seed, star, 'x')).
+   */
+  const rand = (s, ...keys) => {
+    let h = (s >>> 0) ^ 0x9e3779b9;
+    for (const k of keys) {
+      const text = String(k);
+      for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+      h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+      h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+      h ^= h >>> 16;
+    }
+    h = Math.imul(h ^ (h >>> 15), h | 1);
+    h ^= h + Math.imul(h ^ (h >>> 7), h | 61);
+    return ((h ^ (h >>> 14)) >>> 0) / 4294967296;
+  };
+
+  /** A seeded stream of numbers 0..1, each call the next: state carried, so outside the rule (older pages). */
+  const stream = (seed) => {
     let a = seed >>> 0;
     return () => {
       a = (a + 0x6d2b79f5) >>> 0;
@@ -154,7 +218,11 @@ vec3 curl(vec3 p) {
     const fps = Math.min(cap, num('fps', cap, 1, cap));
     state.fps = fps;
     const scale = num('scale', 1, 0.1, 1);
-    const budget = (o.pixels || 640 * 360) * scale;
+    // The render size by quality: a page's own size (`pixels`, 640 x 360 by default) at 0.6, from a
+    // sixteenth of it at 0 (160 x 90) to 2.25 times it at 1 (960 x 540), its sides growing evenly. A page
+    // drawn on a fixed grid of its own (`lines` and `pixelated`) keeps it.
+    const sides = () => (120 + 600 * quality()) / 480;
+    const budget = () => (o.pixels || 640 * 360) * scale * sides() * sides();
     let gl = null;
     let app = null;
     let running = false;
@@ -194,13 +262,16 @@ vec3 curl(vec3 p) {
       const h = Math.max(1, innerHeight * dpr);
       let cw, ch;
       if (o.lines) {
-        ch = Math.max(1, Math.round(o.lines * Math.sqrt(scale)));
+        ch = Math.max(1, Math.round(o.lines * Math.sqrt(scale) * (o.pixelated ? 1 : sides())));
         cw = Math.max(1, Math.round(ch * w / h));
       } else {
-        const s = Math.min(1, Math.sqrt(budget / (w * h)), 2048 / Math.max(w, h));
+        const s = Math.min(1, Math.sqrt(budget() / (w * h)), 2048 / Math.max(w, h));
         cw = Math.max(1, Math.round(w * s));
         ch = Math.max(1, Math.round(h * s));
       }
+      // The pixels the quality allows, and whether the picture keeps to them.
+      state.budget = o.lines ? Math.round(ch * w / h) * ch : Math.round(budget());
+      state.withinBudget = cw * ch <= state.budget * 1.02 + cw + ch;
       if (cw === canvas.width && ch === canvas.height && state.width) return;
       canvas.width = cw;
       canvas.height = ch;
@@ -303,7 +374,9 @@ vec3 curl(vec3 p) {
       };
     };
     const api = {
-      gl, canvas, sound, num, query, rand, m4, glsl, program, buffer, mesh, particles,
+      gl, canvas, sound, num, param, has, query, rand, stream, now, m4, glsl, program, buffer, mesh, particles,
+      get seed() { return seed(); },
+      get quality() { return quality(); },
       get width() { return canvas.width; },
       get height() { return canvas.height; },
       /** What `termpaperInfo` adds of the page's own (`extra`). */
@@ -346,6 +419,31 @@ vec3 curl(vec3 p) {
     };
     addEventListener('resize', () => { if (state.gl === 'webgl2') size(); });
 
+    // With the pixelhash parameter, a hash of what each frame drew (the harness compares windows' with it).
+    const hashing = num('pixelhash', 0) > 0;
+    const pixelHash = () => {
+      const w = canvas.width, h = canvas.height;
+      let hash = 0x811c9dc5;
+      // A 64 x 64 grid of samples over the picture, read a row at a time.
+      for (let y = 0; y < 64; y++) {
+        const row = Math.floor((y + 0.5) * h / 64);
+        const one = new Uint8Array(4 * w);
+        gl.readPixels(0, row, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
+        for (let x = 0; x < 64; x++) {
+          const at = 4 * Math.floor((x + 0.5) * w / 64);
+          for (let c = 0; c < 3; c++) hash = Math.imul(hash ^ one[at + c], 0x01000193);
+        }
+      }
+      return (hash >>> 0).toString(16);
+    };
+    // A change of quality or settings: the size follows; the page hears it (`onParams`).
+    changed.add(() => {
+      state.quality = quality();
+      state.seed = seed();
+      if (state.gl === 'webgl2') size();
+    });
+    state.quality = quality();
+    state.seed = seed();
     const interval = 1000 / fps;
     const plan = () => {
       timer = setTimeout(() => {
@@ -356,7 +454,9 @@ vec3 curl(vec3 p) {
     const frame = (now) => {
       raf = 0;
       if (!running) return;
-      const t = now / 1000;
+      // The time: the local clock's seconds into the hour, small enough for a shader's float to keep its
+      // steps (a page that needs longer cycles reads now()).
+      const t = (((Kit.now() % 3600000) + 3600000) % 3600000) / 1000;
       const dt = last ? Math.min(0.25, (now - last) / 1000) : 1 / fps;
       last = now;
       if (o.sound) hear(t);
@@ -366,6 +466,7 @@ vec3 curl(vec3 p) {
         return still(String((e && e.message) || e), 'failed');
       }
       state.drawn++;
+      if (hashing) state.pixels = pixelHash();
       due = Math.max(due + interval, now + interval * 0.5);
       plan();
     };
@@ -393,7 +494,10 @@ vec3 curl(vec3 p) {
     follow();
   }
 
-  return { start, num, query, rand, m4, glsl };
+  /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
+  const onParams = (f) => { changed.add(f); return () => changed.delete(f); };
+
+  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, get seed() { return seed(); }, get quality() { return quality(); } };
 })();
 // ---- end of the kit ----
 
@@ -499,7 +603,7 @@ Kit.start({
     const sky = k.program(Kit.glsl.screen, SKY_FS);
     const move = k.program(MOVE_VS, null, ['oPos', 'oVel']);
     const bird = k.program(BIRD_VS, BIRD_FS);
-    const r = k.rand(7);
+    const r = k.stream(7);
     const data = new Float32Array(BIRDS * 8);
     for (let i = 0; i < BIRDS; i++) {
       data.set([(r() - 0.5) * 40, 26 + (r() - 0.5) * 12, -95 + (r() - 0.5) * 24, r(), (r() - 0.5) * 8, (r() - 0.5) * 2, (r() - 0.5) * 8, 0], i * 8);

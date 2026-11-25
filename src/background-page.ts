@@ -39,7 +39,8 @@ import { invoke } from './invoke';
 import { log } from './log';
 import { guardFrame } from './frame-focus';
 import { overlayColour, setBackgroundPageShown, shownBackgroundColor, type Settings } from './settings';
-import { onScreenGeometry, pagePlacement, screenGeometry } from './screen-space';
+import { onScreenGeometry, pagePlacement, screenGeometry, screenSpaceOff } from './screen-space';
+import { DEFAULT_QUALITY, knownManifest, optionsOf, seedOf, type ParamValue } from './background-options';
 
 /**
  * The frame's sandbox: scripts alone, with no origin of its own (background_page.rs says why).
@@ -125,6 +126,41 @@ export function hearSound(frame: SoundFrame): void {
   for (const page of hearing) page.hear(frame);
 }
 
+/** The window's label, for its pages' seed (main.ts sets it). */
+let windowLabel = 'main';
+export function setBackgroundWindowLabel(label: string): void {
+  windowLabel = label;
+}
+
+/** What a page is handed through its runtime (`termpaperParams`): its quality, its settings' values, its seed. */
+interface PageParams {
+  quality: number;
+  values: Record<string, ParamValue>;
+  seed: number;
+}
+
+/**
+ * The page's params as the settings have them for `source` (its options saved per address; for a pane,
+ * its own over the window's), with its seed: the window's, a pane's own mixed in, or 413 in screen space.
+ * @internal Exported for its tests.
+ */
+export function paramsFor(s: Settings, source: string, pane: string | null, label = windowLabel): PageParams {
+  const own = optionsOf(s.backgroundPageOptions, source);
+  const screen = s.backgroundScreenSpace && !screenSpaceOff();
+  return { quality: own.quality ?? DEFAULT_QUALITY, values: own.values ?? {}, seed: seedOf(label, pane, screen) };
+}
+
+/**
+ * The values a page reads only as it starts (its settings not marked live; all of them until its manifest
+ * is read), as text: a change loads the page again.
+ */
+function startValues(source: string, values: Record<string, ParamValue>): string {
+  const manifest = knownManifest(source);
+  const live = new Set((manifest ?? []).filter((p) => p.live).map((p) => p.id));
+  const fixed = Object.keys(values).filter((k) => !live.has(k)).sort().map((k) => [k, values[k]]);
+  return fixed.length ? JSON.stringify(fixed) : '';
+}
+
 /** What background_page_open gives the frame. */
 interface Opened {
   url: string;
@@ -151,6 +187,10 @@ export class BackgroundPage {
   private saidCapped = false;
   /** When frames were made again (`remake`), within the last minute. */
   private remakes: number[] = [];
+  /** What the page was opened with, and what its runtime has been told since. */
+  private params: PageParams | null = null;
+  private booted = '';
+  private told = '';
   /** Settings let pages react to sound. */
   private soundAllowed = false;
   /** The frame's page listens for sound. */
@@ -248,9 +288,16 @@ export class BackgroundPage {
       this.place();
     }
     const wanted = s ? wantedPage(s) : null;
-    const key = wanted ? `${wanted.network ? 'on' : 'off'} ${wanted.source}` : null;
-    if (key === this.key && !retry) return;
+    const params = s && wanted ? paramsFor(s, wanted.source, this.pane) : null;
+    const key = wanted && params ? `${wanted.network ? 'on' : 'off'} ${wanted.source} ${startValues(wanted.source, params.values)}` : null;
+    if (key === this.key && !retry) {
+      // The same page: its quality, its live settings and its seed told to it as they change.
+      if (params) this.tellParams(params);
+      return;
+    }
     this.key = key;
+    this.params = params;
+    this.booted = params ? JSON.stringify(params) : '';
     const ask = ++this.asked;
     if (!wanted) {
       this.remove();
@@ -259,7 +306,7 @@ export class BackgroundPage {
         .catch((e) => log.warn('background', 'background_page_close failed:', e));
       return;
     }
-    invoke<Opened>('background_page_open', { ...wanted, retry, ...this.paneArg })
+    invoke<Opened>('background_page_open', { ...wanted, retry, ...this.paneArg, boot: params })
       .then((opened) => {
         if (ask !== this.asked) return;
         this.report(null);
@@ -292,6 +339,8 @@ export class BackgroundPage {
   private show(opened: Opened): void {
     this.remove();
     this.opened = opened;
+    // Its runtime starts with what it was opened with (a change since is told once it runs: `shown`).
+    this.told = this.booted;
     // A new page: it asks for sound itself if it listens.
     this.soundWanted = false;
     const frame = this.doc.createElement('iframe');
@@ -345,6 +394,7 @@ export class BackgroundPage {
   }
 
   private shown(frame: HTMLIFrameElement): void {
+    if (this.params) this.tellParams(this.params);
     if (this.onShown) this.onShown(true);
     else setBackgroundPageShown(true);
     // Hidden as it ran: the page pauses now.
@@ -419,6 +469,15 @@ export class BackgroundPage {
     if (on) hearing.add(this);
     else hearing.delete(this);
     tellSound();
+  }
+
+  /** The page's params, told to its runtime when they are not what it has. */
+  private tellParams(params: PageParams): void {
+    this.params = params;
+    const text = JSON.stringify(params);
+    if (text === this.told || !this.frame) return;
+    this.told = text;
+    this.frame.contentWindow?.postMessage({ termpaperBackground: 'params', params }, '*');
   }
 
   /** A frame of the system's sound, for the page (only while the window wants it: `followSound`). */

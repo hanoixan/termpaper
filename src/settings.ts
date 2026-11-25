@@ -1,3 +1,4 @@
+import { parsePageOptionsMap, type PageOptions } from './background-options';
 import { invoke } from './invoke';
 import type { ITheme } from '@xterm/xterm';
 import { stableStringify } from './layout';
@@ -44,6 +45,11 @@ export interface Settings {
    * samples: src-tauri/src/system_sound.rs). Off, nothing is captured, and such a page moves by itself.
    */
   backgroundSound: boolean;
+  /**
+   * Each background webpage's options, by its address: its quality and the values of the settings it
+   * declares (background-options.ts). A page with none saved has its own defaults.
+   */
+  backgroundPageOptions: Record<string, PageOptions>;
   /**
    * The background (image or webpage) spans the whole desktop, every monitor, as one picture, and each
    * window shows its own part of it (screen-space.ts). Off where a window cannot know its place.
@@ -161,6 +167,7 @@ const DEFAULTS: Readonly<Settings> = {
   backgroundPageUrl: '',
   backgroundPageNetwork: false,
   backgroundSound: false,
+  backgroundPageOptions: {},
   backgroundScreenSpace: false,
   defaultTextColor: '#ffffff',
   overrideTemperature: 0,
@@ -230,6 +237,7 @@ export function parseSettings(raw: string): Settings {
   // Restoring turned off before the launch window was (`restoreSession`): Termpaper started in a new
   // window, as it does with the launch window off. Once: what is saved has the new key only.
   if (!('showLaunchWindow' in parsed) && (parsed as Record<string, unknown>).restoreSession === false) merged.showLaunchWindow = false;
+  merged.backgroundPageOptions = parsePageOptionsMap((parsed as Record<string, unknown>).backgroundPageOptions);
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   if (merged.backgroundType !== 'webpage') merged.backgroundType = 'image';
   // The tabs' sizes, within Settings' ranges (tab-look.ts).

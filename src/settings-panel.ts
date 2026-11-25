@@ -1,5 +1,6 @@
 import { invoke } from './invoke';
 import type { Settings } from './settings';
+import { optionsOf, PageOptionsArea, withOptions } from './background-options';
 import { defaultSetting, onSettingsUnreadable, PANE_BAR_MIN_PX, replaceUnreadableSettings, settingsUnreadable } from './settings';
 import { isDragging, wireSlider } from './slider';
 import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from './scroll-bar';
@@ -87,6 +88,10 @@ export class SettingsPanel {
   /** The background's rows for an image (its file) and for a webpage (its URL, its network access), shown by Background type. */
   private bgImageRows: HTMLElement[] = [];
   private bgPageRows: HTMLElement[] = [];
+  /** The page's quality and its own settings, under its address (background-options.ts). */
+  private pageOptions: PageOptionsArea | null = null;
+  /** The settings as last loaded: the options saved for the page's address are in them. */
+  private loaded: Settings | null = null;
   private bgPageUrl: HTMLInputElement | null = null;
   /** Why the background webpage is not shown, under its address, with Load again; hidden while it is. */
   private bgPageError: HTMLElement | null = null;
@@ -202,6 +207,7 @@ export class SettingsPanel {
     this.bgImageRows = [this.addFilePicker(body, 'backgroundImagePath', 'Background image')];
     this.bgPageRows = [
       this.addPageUrl(body),
+      this.addPageOptions(body),
       this.addCheckbox(body, 'backgroundPageNetwork', 'Background has network access', false),
       this.addHint(body, 'Off: only the page itself loads, from its folder or address, and nothing else reaches the network. '
         + 'On: it loads as a page does, but keeps no cookies or storage, and shows no frames from other sites.'),
@@ -615,6 +621,20 @@ export class SettingsPanel {
   }
 
   /**
+   * Page settings, under the webpage's address: its Quality, and the settings the page declares, each saved
+   * for the address it has (`backgroundPageOptions`).
+   */
+  private addPageOptions(parent: HTMLElement): HTMLElement {
+    const area = new PageOptionsArea(
+      (address, options) => this.onChanged('backgroundPageOptions', withOptions(this.loaded?.backgroundPageOptions, address, options)),
+      (address) => optionsOf(this.loaded?.backgroundPageOptions, address),
+    );
+    this.pageOptions = area;
+    parent.appendChild(area.element);
+    return area.element;
+  }
+
+  /**
    * The background webpage's place: a full path, a `file:` URL or an `http(s)` one. Taken as it is
    * committed (Enter, or leaving the field), not at each key: each change loads the page again.
    */
@@ -1000,6 +1020,8 @@ export class SettingsPanel {
     for (const row of this.bgPageRows) row.hidden = !page;
     this.displayFilename(settings.backgroundImagePath);
     if (this.bgPageUrl && document.activeElement !== this.bgPageUrl) this.bgPageUrl.value = settings.backgroundPageUrl;
+    this.loaded = settings;
+    this.pageOptions?.show(page ? settings.backgroundPageUrl : '');
     if (this.controls.backgroundPageNetwork) this.controls.backgroundPageNetwork.checked = settings.backgroundPageNetwork;
     if (this.controls.backgroundSound) this.controls.backgroundSound.checked = settings.backgroundSound;
     if (this.controls.backgroundScreenSpace) this.controls.backgroundScreenSpace.checked = settings.backgroundScreenSpace && !this.platform.screenSpaceOff;
