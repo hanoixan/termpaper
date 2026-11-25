@@ -4,12 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Firefly meadow</title>
-<meta name="description" content="Night grass swaying under a moon, and tens of thousands of fireflies, each placed from the seed and the time by noise along a loop through the air, blinking in slow waves. An onset in the sound flashes the third of them its band picks in sync, onsets push them along on the air, and kept-up mids lift some into a rising swirl. Settings: firefly count, grass height, moon, colour, sound strength.">
+<meta name="description" content="Night grass swaying under a moon, and tens of thousands of fireflies placed from the seed and the time by noise along a loop through the air, each in a loop of its own: lit for a moment, then dark, from a seeded offset that the sync draws together. A beat in the sound raises the sync toward Sound strength while its envelope lasts, so they flash together, onsets push them along on the air, and kept-up mids lift some into a rising swirl. Settings: firefly count, sync, lit and dark durations, grass height, moon, colour, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#050a14}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
 {"id": "flies", "label": "Fireflies", "type": "range", "min": 256, "max": 49152, "step": 256, "live": true, "default": 24576},
+{"id": "sync", "label": "Firefly sync", "type": "range", "min": 0, "max": 1, "step": 0.01, "live": true, "default": 0.15},
+{"id": "lit", "label": "Lit (seconds)", "type": "range", "min": 0.1, "max": 3, "step": 0.05, "live": true, "default": 0.6},
+{"id": "dark", "label": "Dark (seconds)", "type": "range", "min": 0.3, "max": 10, "step": 0.1, "live": true, "default": 3},
 {"id": "grass", "label": "Grass height", "type": "range", "min": 0.3, "max": 2, "step": 0.05, "live": true, "default": 1},
 {"id": "moon", "label": "Moon", "type": "switch", "default": true, "live": true},
 {"id": "colour", "label": "Colour", "type": "colour", "default": "#d9ff59", "live": true},
@@ -910,7 +913,8 @@ in vec2 vUv;
 out vec4 o;
 uniform vec3 uEye, uF, uR, uU;
 uniform vec2 uTan;
-uniform float uTwinkle, uMoon;
+uniform float uMoon;
+uniform vec4 uStars;
 ${NIGHT}
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
@@ -920,7 +924,10 @@ void main() {
   float m = dot(d, moon);
   col += (vec3(0.85, 0.9, 1.0) * smoothstep(0.9993, 0.9996, m) + vec3(0.15, 0.2, 0.3) * pow(max(m, 0.0), 60.0) * 0.6) * uMoon;
   vec2 sp = vec2(atan(d.x, -d.z), d.y) * 300.0;
-  col += step(0.997, hash12(floor(sp))) * smoothstep(0.05, 0.3, d.y) * (0.5 + 0.5 * sin(uTwinkle + hash12(floor(sp)) * 30.0)) * 0.7;
+  float sh = hash12(floor(sp));
+  int grp = int(hash12(floor(sp) + 7.0) * 3.999);
+  float light = grp == 0 ? uStars.x : grp == 1 ? uStars.y : grp == 2 ? uStars.z : uStars.w;
+  col += step(0.997, sh) * smoothstep(0.05, 0.3, d.y) * light * 0.75;
   // Trees along the far edge, then the meadow.
   float az = atan(d.x, -d.z);
   float trees = 0.02 + 0.05 * fbm2(vec2(az * 6.0, 1.0)) + 0.03 * smoothstep(0.5, 0.8, noise2(vec2(az * 14.0, 3.0)));
@@ -972,8 +979,8 @@ void main() { o = vec4(haze(vCol, vDist), 1.0); }`;
 const FLY_VS = `
 uniform mat4 uView, uProj;
 uniform float uPx, uAir, uDrift, uSwirl, uSwirlLoop;
-uniform vec4 uBlink;
-uniform vec3 uSync;
+uniform float uCycle, uLitShare, uSync;
+uniform vec4 uStars;
 out float vA;
 ${Kit.glsl.noise}
 void main() {
@@ -992,12 +999,12 @@ void main() {
   vec4 e = uView * vec4(p, 1.0);
   gl_Position = uProj * e;
   float dist = -e.z;
-  int which = int(h.z * 3.999);
-  float cycle = which == 0 ? uBlink.x : which == 1 ? uBlink.y : which == 2 ? uBlink.z : uBlink.w;
-  float phase = fract(cycle + h.x + p.x * 0.03);
-  float on = smoothstep(0.0, 0.08, phase) * (1.0 - smoothstep(0.12, 0.34, phase));
-  int group = int(mod(id, 3.0));
-  on = max(on, group == 0 ? uSync.x : group == 1 ? uSync.y : uSync.z);
+  // Its own loop: lit (a share of the loop), then dark, from a seeded offset that the sync draws toward
+  // everyone's (at 1, all light together).
+  float offset = hash11(id * 0.4471 + 0.29) * (1.0 - uSync);
+  float phase = fract(uCycle - offset);
+  float x = phase / max(uLitShare, 1e-3);
+  float on = x < 1.0 ? pow(sin(3.14159 * x), 0.7) : 0.0;
   vA = on * clamp(3.0 / dist, 0.15, 1.0);
   gl_PointSize = clamp(uPx * 22.0 / dist, 1.0, 7.0) * (0.6 + 0.4 * on);
 }`;
@@ -1028,18 +1035,19 @@ Kit.start({
     const turn = (s, period) => 2 * Math.PI * ((((s % period) + period) % period) / period);
     return {
       draw(t) {
-        const flies = Math.round(k.num('flies', 24576, 256, 49152));
+        const flies = Math.min(49152, Math.round(k.num('flies', 24576, 256, 49152) * k.tiered(0.5, 1, 1.25, 1.5)));
         const moon = k.flag('moon', true) ? 1 : 0;
         // The air carries them along, pushed on by each onset (slowly back).
         const s = t + 4 * k.pushes({ rise: 0.3, life: 9 });
-        // An onset flashes its band's third together.
-        const sync = [0, 0, 0];
-        for (const e of k.events()) {
-          const g = Kit.GROUPS.indexOf(e.group);
-          sync[g] = Math.max(sync[g], e.strength * k.env.flash(e.age, 0.35, 2.5));
-        }
+        // The blinking: each firefly's own loop of lit then dark, drawn toward the others' by the sync.
+        // Outside a beat the sync is the setting's; an onset's envelope raises it toward Sound strength.
+        const lit = k.num('lit', 0.6, 0.1, 3), darkFor = k.num('dark', 3, 0.3, 10);
+        const own = k.num('sync', 0.15, 0, 1);
+        let beat = 0;
+        for (const e of k.events()) beat = Math.max(beat, Math.min(1, e.strength / Math.max(0.05, k.strength)) * k.env.push(e.age, { rise: 0.25, life: 6 }));
+        const sync = own + (Math.max(own, k.strength) - own) * beat;
         const swirl = k.gate('mid', 0.4);
-        shown = { flies, swirl: +swirl.toFixed(2), sync: sync.map((v) => +v.toFixed(2)) };
+        shown = { flies, lit, dark: darkFor, swirl: +swirl.toFixed(2), sync: +sync.toFixed(3), syncUp: sync > own + 0.05 };
         const eye = [Math.sin(k.phase(209)) * 1.5, 1.1, 8];
         const at = [0, 1.0, -10];
         const aspect = k.width / k.height;
@@ -1060,7 +1068,7 @@ Kit.start({
         gl.uniform3fv(back.u.uEye, eye);
         gl.uniform3fv(back.u.uF, f); gl.uniform3fv(back.u.uR, R); gl.uniform3fv(back.u.uU, U);
         gl.uniform2f(back.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
-        gl.uniform1f(back.u.uTwinkle, k.phase(3.14));
+        gl.uniform4fv(back.u.uStars, k.stars());
         gl.uniform1f(back.u.uMoon, moon);
         k.fullscreen();
         gl.enable(gl.DEPTH_TEST);
@@ -1084,8 +1092,9 @@ Kit.start({
         gl.uniform1f(fly.u.uPx, k.height / 360);
         gl.uniform1f(fly.u.uAir, turn(s, 300));
         gl.uniform1f(fly.u.uDrift, ((s * 0.05) % 28 + 28) % 28);
-        gl.uniform4f(fly.u.uBlink, k.loop(3), k.loop(4), k.loop(5), k.loop(6));
-        gl.uniform3fv(fly.u.uSync, sync);
+        gl.uniform1f(fly.u.uCycle, k.loop(lit + darkFor));
+        gl.uniform1f(fly.u.uLitShare, lit / (lit + darkFor));
+        gl.uniform1f(fly.u.uSync, sync);
         gl.uniform1f(fly.u.uSwirl, swirl);
         gl.uniform1f(fly.u.uSwirlLoop, k.loop(12));
         gl.uniform3fv(fly.u.uColour, k.colour('colour', '#d9ff59'));
