@@ -5,7 +5,7 @@ import { resolve } from 'path';
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-import { BACKGROUND_BOX_ID, BACKGROUND_FRAME_ID, BACKGROUND_SANDBOX, BackgroundPage, hearSound, wantedPage } from '../src/background-page';
+import { BACKGROUND_BOX_ID, BACKGROUND_FRAME_ID, BACKGROUND_SANDBOX, BackgroundPage, hearSound, visiblePart, wantedPage } from '../src/background-page';
 import { applyPaneBackgrounds, getSettings, parseSettings, setBackgroundPageShown, transparentPanes, type Settings } from '../src/settings';
 import { SettingsPanel } from '../src/settings-panel';
 import { log } from '../src/log';
@@ -369,5 +369,19 @@ describe('Settings\' background', () => {
     expect(retry).toHaveBeenCalledOnce();
     panel.showBackgroundError(null);
     expect(error.hidden).toBe(true);
+  });
+});
+
+describe('the part of a screen space page a window shows', () => {
+  const place = { left: -1000, top: -200, width: 3840, height: 1080, scale: 1, capped: false };
+  it("is the box over the panes, in the page's CSS px", () => {
+    expect(visiblePart({ left: 10, top: 40, width: 800, height: 600 }, place)).toEqual({ x: 1010, y: 240, w: 800, h: 600 });
+  });
+  it("is in the page's own px where it is scaled, rounded outward, and cut to the page", () => {
+    expect(visiblePart({ left: 0.5, top: 0, width: 101, height: 50 }, { ...place, left: 0, top: 0, scale: 0.5 })).toEqual({ x: 1, y: 0, w: 202, h: 100 });
+    expect(visiblePart({ left: -50, top: 0, width: 100, height: 100 }, { ...place, left: 0, top: 0 })).toEqual({ x: 0, y: 0, w: 50, h: 100 });
+  });
+  it('is none (the whole page) where the window shows all of it', () => {
+    expect(visiblePart({ left: 0, top: 0, width: 3840, height: 1080 }, { ...place, left: 0, top: 0 })).toBeNull();
   });
 });

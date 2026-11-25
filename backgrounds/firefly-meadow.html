@@ -21,8 +21,10 @@
 <script>
 // ---- Termpaper background kit: the same in every page of backgrounds/ (scripts/backgrounds/kit.js;
 // node scripts/backgrounds/sync-kit.mjs puts it in each). One WebGL2 context, drawn at a capped frame
-// rate and a capped number of pixels (scaled up to the window), paused while hidden, and a still
-// picture where WebGL2 is missing or lost.
+// rate into a render target the quality scales against the window's own device pixels (1: one to one,
+// 0.5: half each way), remade only once a resize has ended; in screen space only the window's own part
+// of the desktop-sized scene is drawn. Paused while hidden, and a still picture where WebGL2 is missing
+// or lost.
 //
 // The rule for a page: its frame is a pure function of (seed, exact local time, settings, quality, size,
 // and the sound's events). No state carried from one frame to the next, no Math.random, no counting
@@ -74,8 +76,13 @@ const Kit = (() => {
     const v = parseFloat(String(param(name, '')));
     return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
   };
-  /** The quality, 0 to 1: Termpaper's, or the `quality` parameter; 0.6 draws the pages' own sizes. */
-  const quality = () => Math.min(1, Math.max(0, given && Number.isFinite(given.quality) ? given.quality : num('quality', 0.6, 0, 1)));
+  /**
+   * The quality, 0 to 1: Termpaper's, or the `quality` parameter (0.5 by default). It is the render
+   * target's scale against the window's device pixels, and picks the page's tier of work (`tier`).
+   */
+  const quality = () => Math.min(1, Math.max(0, given && Number.isFinite(given.quality) ? given.quality : num('quality', 0.5, 0, 1)));
+  /** The tier of work the quality asks for: 0 (under 30%), 1 (to 55%, the default's), 2 (to 80%), 3. */
+  const tier = () => { const q = quality(); return q < 0.3 ? 0 : q < 0.55 ? 1 : q < 0.8 ? 2 : 3; };
   /** The page's seed: its window's (Termpaper's), or the `seed` parameter, or 413. */
   const seed = () => (given && Number.isFinite(given.seed) ? given.seed >>> 0 : num('seed', 413) >>> 0);
   /** The forced time (`t`: an ISO date or milliseconds since the epoch), as the local clock reads it then. */
@@ -90,7 +97,14 @@ const Kit = (() => {
     : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
   const html = document.documentElement;
   /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
-  const state = { page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, seed: 0, pixels: null, budget: 0, withinBudget: true, events: { low: 0, mid: 0, high: 0 }, gates: {}, probe: null };
+  const state = {
+    page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, tier: 0, seed: 0,
+    // The render target: the whole scene's size (`full`), the canvas's (`width`, `height`), the part of
+    // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
+    // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
+    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0,
+    pixels: null, partMatch: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
+  };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
 
@@ -139,7 +153,8 @@ const Kit = (() => {
   const GROUPS = ['low', 'mid', 'high'];
   /** The bands of each group: under 150 Hz, to 1.5 kHz, above. */
   const RANGES = [[0, 8], [8, 20], [20, 32]];
-  const RECORD_MS = 10500;
+  /** The record holds 20 s: an onset's place in the stars' round counts the onsets of the 10 s before it. */
+  const RECORD_MS = 20500;
   const LIFE_MS = 10000;
   /**
    * An onset: the balance up by RISE (the low group's higher: its few bins swing more by chance) over its
@@ -264,6 +279,46 @@ const Kit = (() => {
   };
   /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
   const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
+  /**
+   * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Each onset (of any band
+   * group) triggers the next group in turn: its place in the round is the count of the onsets in the 10 s
+   * before it. Without sound (Sound strength 0, or nothing heard for 2 s), a seeded schedule triggers
+   * them instead: a chance in every STAR_SLOT ms, round the groups by the slot's number. Each group's
+   * brightness: STAR_BASE, and up toward 1 by its triggers' flashes. `seed` is the page's.
+   */
+  const STAR_SLOT = 1100, STAR_BASE = 0.45;
+  const starsAt = (at, s) => {
+    const out = [0, 0, 0, 0];
+    const strengthNow = strength();
+    const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
+    if (heard) {
+      let all;
+      if (probe) all = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+      else if (forcedEvents) all = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+      else {
+        if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+        all = detected.events;
+      }
+      all = all.filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
+      for (let i = 0; i < all.length; i++) {
+        const e = all[i];
+        const age = (at - e.t) / 1000;
+        if (age >= 6) continue;
+        let rank = 0;
+        for (let j = i - 1; j >= 0 && all[j].t >= e.t - LIFE_MS; j--) rank++;
+        out[rank % 4] += e.strength * strengthNow * env.flash(age, 0.7, 6);
+      }
+    } else {
+      const slot = Math.floor(at / STAR_SLOT);
+      for (let n = slot - 6; n <= slot; n++) {
+        if (rand(s, 'star', n) > 0.6) continue;
+        const when = (n + 0.6 * rand(s, 'starAt', n)) * STAR_SLOT;
+        if (when > at) continue;
+        out[((n % 4) + 4) % 4] += (0.5 + 0.5 * rand(s, 'starPeak', n)) * env.flash((at - when) / 1000, 0.7, 6);
+      }
+    }
+    return out.map((v) => STAR_BASE + (1 - STAR_BASE) * Math.min(1.4, v));
+  };
   let unlisten = null;
   const followListening = () => {
     const want = strength() > 0;
@@ -352,6 +407,8 @@ const Kit = (() => {
   const glsl = {
     /** A full-screen triangle with no attributes: vUv 0..1 over the screen. */
     screen: 'out vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n',
+    /** The pixel's place in the whole scene (gl_FragCoord is the canvas's, which may hold only a part). */
+    frag: 'uniform vec2 kOrigin;\nvec2 fragPx() { return gl_FragCoord.xy + kOrigin; }\n',
     /** Hashes, value noise, fbm and curl noise. */
     noise: `
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
@@ -388,8 +445,9 @@ vec3 curl(vec3 p) {
   const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 
   /**
-   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), its pixel
-   * budget `o.pixels` (or `o.lines`, a fixed height in pixels; the `scale` parameter may lower either),
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
+   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
+   * scale; the `scale` parameter may lower either),
    * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
    * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
    */
@@ -402,8 +460,6 @@ vec3 curl(vec3 p) {
     // The render size by quality: a page's own size (`pixels`, 640 x 360 by default) at 0.6, from a
     // sixteenth of it at 0 (160 x 90) to 2.25 times it at 1 (960 x 540), its sides growing evenly. A page
     // drawn on a fixed grid of its own (`lines` and `pixelated`) keeps it.
-    const sides = () => (120 + 600 * quality()) / 480;
-    const budget = () => (o.pixels || 640 * 360) * scale * sides() * sides();
     let gl = null;
     let app = null;
     /** The time of the frame being drawn (local ms). */
@@ -423,6 +479,13 @@ vec3 curl(vec3 p) {
     const canvas = document.createElement('canvas');
     canvas.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;display:block'
       + (o.pixelated ? ';image-rendering:crisp-edges;image-rendering:pixelated' : '');
+    /** The part of the page this window shows (Termpaper's word, in screen space), in CSS px; null: all. */
+    let part = null;
+    /** Drawn round the part, for what bleeds over its edge (glow, bokeh), in CSS px. */
+    const MARGIN = 24;
+    /** The whole scene's size and the canvas's corner in it (from the bottom, as GL counts), in target px. */
+    let full = [1, 1];
+    let origin = [0, 0];
     document.body.appendChild(canvas);
     const still = (why, kind) => {
       stop();
@@ -438,32 +501,87 @@ vec3 curl(vec3 p) {
       gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
     } catch (e) { gl = null; }
     if (!gl) return still('no WebGL2', 'none');
-    const size = () => {
-      const dpr = window.devicePixelRatio || 1;
-      const w = Math.max(1, innerWidth * dpr);
-      const h = Math.max(1, innerHeight * dpr);
-      let cw, ch;
-      if (o.lines) {
-        ch = Math.max(1, Math.round(o.lines * Math.sqrt(scale) * (o.pixelated ? 1 : sides())));
-        cw = Math.max(1, Math.round(ch * w / h));
-      } else {
-        const s = Math.min(1, Math.sqrt(budget() / (w * h)), 2048 / Math.max(w, h));
-        cw = Math.max(1, Math.round(w * s));
-        ch = Math.max(1, Math.round(h * s));
+    /** The target's pixels a CSS px: the device's by the quality (a page on a fixed grid: the grid's). */
+    const ratio = () => (o.lines && o.pixelated
+      ? o.lines * Math.sqrt(scale) / Math.max(1, innerHeight)
+      : (window.devicePixelRatio || 1) * Math.max(0.05, quality()) * scale);
+    /** The layout for now: the whole scene's size, and the canvas's rect in it (from the top). */
+    const layout = () => {
+      const r = ratio();
+      const fw = Math.max(1, Math.round(innerWidth * r)), fh = Math.max(1, Math.round(innerHeight * r));
+      let x0 = 0, y0 = 0, x1 = fw, y1 = fh;
+      if (part) {
+        const clamp = (v, hi) => Math.max(0, Math.min(hi, v));
+        x0 = clamp(Math.floor((part.x - MARGIN) * r), fw);
+        y0 = clamp(Math.floor((part.y - MARGIN) * r), fh);
+        x1 = Math.max(x0 + 1, clamp(Math.ceil((part.x + part.w + MARGIN) * r), fw));
+        y1 = Math.max(y0 + 1, clamp(Math.ceil((part.y + part.h + MARGIN) * r), fh));
       }
-      // The pixels the quality allows, and whether the picture keeps to them.
-      state.budget = o.lines ? Math.round(ch * w / h) * ch : Math.round(budget());
-      state.withinBudget = cw * ch <= state.budget * 1.02 + cw + ch;
-      if (cw === canvas.width && ch === canvas.height && state.width) return;
-      canvas.width = cw;
-      canvas.height = ch;
+      return { r, fw, fh, x0, y0, x1, y1 };
+    };
+    /** Set once the viewport is the kit's: the screen's viewport shifted again for a moved corner. */
+    let afterLayout = () => {};
+    const apply = (l) => {
+      const cw = l.x1 - l.x0, ch = l.y1 - l.y0;
+      const grew = l.fw !== full[0] || l.fh !== full[1];
+      full = [l.fw, l.fh];
+      origin = [l.x0, l.fh - l.y1];
+      if (part) {
+        Object.assign(canvas.style, { left: `${l.x0 / l.r}px`, top: `${l.y0 / l.r}px`, width: `${cw / l.r}px`, height: `${ch / l.r}px` });
+      } else Object.assign(canvas.style, { left: '0px', top: '0px', width: '100%', height: '100%' });
+      state.full = [l.fw, l.fh];
+      state.part = part ? [part.x, part.y, part.w, part.h] : null;
+      state.dpr = window.devicePixelRatio || 1;
+      state.ratio = Math.round(l.r * 10000) / 10000;
+      if (cw !== canvas.width || ch !== canvas.height || !state.width) {
+        canvas.width = cw;
+        canvas.height = ch;
+        state.remakes++;
+      }
       state.width = cw;
       state.height = ch;
-      if (app && app.resize) app.resize(cw, ch);
+      if (grew && app && app.resize) app.resize(l.fw, l.fh);
+      afterLayout();
     };
-    size();
+    // A resize remakes the target only once it has ended (no resize for SETTLE ms): meanwhile the last one
+    // is stretched. A move of the part alone (a window moved in screen space) is drawn at once.
+    const SETTLE = 300;
+    let settle = 0;
+    const size = (now) => {
+      const l = layout();
+      const same = l.x1 - l.x0 === canvas.width && l.y1 - l.y0 === canvas.height && l.fw === full[0] && l.fh === full[1];
+      clearTimeout(settle);
+      if (now || same || !state.width) apply(l);
+      else settle = setTimeout(() => apply(layout()), SETTLE);
+    };
+    size(true);
 
     const vao = gl.createVertexArray();
+    // The page draws the whole scene's coordinates (`width`, `height`, and its viewports in them); on the
+    // screen the kit shifts each viewport by the canvas's corner, so only the part's pixels are drawn, and
+    // a program that declares `kOrigin` (glsl.frag's fragPx) is told the shift for its own pixel patterns.
+    // While the whole scene is captured (`capture`), the screen is a target of the whole scene's size.
+    let capture = null;
+    let onScreen = true;
+    const rawBind = gl.bindFramebuffer.bind(gl), rawViewport = gl.viewport.bind(gl), rawUse = gl.useProgram.bind(gl);
+    // The viewport last asked for, set again (shifted or not) whenever the target changes.
+    let asked = [0, 0, 1, 1];
+    const setViewport = () => (onScreen && !capture
+      ? rawViewport(asked[0] - origin[0], asked[1] - origin[1], asked[2], asked[3])
+      : rawViewport(asked[0], asked[1], asked[2], asked[3]));
+    gl.bindFramebuffer = (target, fb) => {
+      if (target === gl.READ_FRAMEBUFFER) return rawBind(target, fb);
+      onScreen = fb === null;
+      rawBind(target, fb === null && capture ? capture.fbo : fb);
+      setViewport();
+    };
+    gl.viewport = (x, y, w, h) => { asked = [x, y, w, h]; setViewport(); };
+    afterLayout = setViewport;
+    gl.useProgram = (p) => {
+      rawUse(p);
+      const at = p && p.u ? p.u.kOrigin : null;
+      if (at) gl.uniform2f(at, capture ? 0 : origin[0], capture ? 0 : origin[1]);
+    };
     const program = (vs, fs, varyings) => {
       const shader = (type, src) => {
         const s = gl.createShader(type);
@@ -542,8 +660,14 @@ vec3 curl(vec3 p) {
       get strength() { return strength(); },
       get seed() { return seed(); },
       get quality() { return quality(); },
-      get width() { return canvas.width; },
-      get height() { return canvas.height; },
+      /** The whole scene's size in target pixels (the canvas may hold only a part of it). */
+      get width() { return full[0]; },
+      get height() { return full[1]; },
+      /** The tier of work (0 to 3) the quality asks for, and the value of a list for it (`tiered(a, b, c, d)`). */
+      get tier() { return tier(); },
+      tiered: (...v) => v[Math.min(v.length - 1, tier())],
+      /** The four star groups' brightness at the frame's time (see starsAt), each 0.45 to about 1. */
+      stars: () => { const v = starsAt(frameAt, seed()); state.stars = v.map((x) => Math.round(x * 100) / 100); return v; },
       /** What `termpaperInfo` adds of the page's own (`extra`). */
       info(f) { more = f; },
       /** Draws the full-screen triangle (glsl.screen) with the program in use. */
@@ -582,21 +706,89 @@ vec3 curl(vec3 p) {
       }
       if (timing.length > 8) gl.deleteQuery(timing.shift());
     };
-    addEventListener('resize', () => { if (state.gl === 'webgl2') size(); });
+    // A resize, heard or found at a frame (an engine may hold its event back): each restarts the wait.
+    let seen = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+    const resized = () => {
+      const now = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+      if (now.every((v, i) => v === seen[i])) return;
+      seen = now;
+      if (state.gl === 'webgl2') size(false);
+    };
+    addEventListener('resize', resized);
+    // Termpaper's word of the part this window shows (screen space), or null for the whole page.
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !e.data || e.data.termpaperBackground !== 'part') return;
+      const v = e.data.part;
+      const next = v && [v.x, v.y, v.w, v.h].every(Number.isFinite) && v.w > 0 && v.h > 0 ? { x: v.x, y: v.y, w: v.w, h: v.h } : null;
+      if (JSON.stringify(next) === JSON.stringify(part)) return;
+      part = next;
+      if (state.gl === 'webgl2') size(false);
+    });
 
-    // With the pixelhash parameter, a hash of what each frame drew (the harness compares windows' with it).
+    // With the pixelhash parameter, a hash of the whole scene the frame drew (the harness compares
+    // windows' with it), drawn again off screen at the whole scene's size every half second; and how
+    // much of the canvas matches that scene where it lies in it (`partMatch`: its parts line up).
     const hashing = num('pixelhash', 0) > 0;
     let readBack = new Uint8Array(0);
+    const hashOf = (px) => {
+      let hash = 0x811c9dc5;
+      for (let i = 0; i < px.length; i += 4) hash = Math.imul(hash ^ (px[i] | (px[i + 1] << 8) | (px[i + 2] << 16)), 0x01000193);
+      return (hash >>> 0).toString(16);
+    };
+    /** The canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
     const pixelHash = () => {
-      // Every pixel: a change of a point or a line a pixel wide shows in it.
       const w = canvas.width, h = canvas.height;
       if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
-      let hash = 0x811c9dc5;
-      for (let i = 0; i < readBack.length; i += 4) {
-        hash = Math.imul(hash ^ (readBack[i] | (readBack[i + 1] << 8) | (readBack[i + 2] << 16)), 0x01000193);
+      return hashOf(readBack);
+    };
+    let capturedAt = -Infinity;
+    const captureWhole = (at) => {
+      const [fw, fh] = full;
+      const fbo = gl.createFramebuffer();
+      const tex = gl.createRenderbuffer();
+      rawBind(gl.FRAMEBUFFER, fbo);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, tex);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, fw, fh);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, tex);
+      let depth = null;
+      if (o.depth) {
+        depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, fw, fh);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
       }
-      return (hash >>> 0).toString(16);
+      const whole = new Uint8Array(fw * fh * 4);
+      const mine = new Uint8Array(canvas.width * canvas.height * 4);
+      try {
+        rawBind(gl.FRAMEBUFFER, null);
+        gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, mine);
+        capture = { fbo };
+        rawBind(gl.FRAMEBUFFER, fbo);
+        onScreen = true;
+        rawViewport(0, 0, fw, fh);
+        gl.clear(gl.COLOR_BUFFER_BIT | (o.depth ? gl.DEPTH_BUFFER_BIT : 0));
+        drawAt(at);
+        rawBind(gl.FRAMEBUFFER, fbo);
+        gl.readPixels(0, 0, fw, fh, gl.RGBA, gl.UNSIGNED_BYTE, whole);
+      } finally {
+        capture = null;
+        rawBind(gl.FRAMEBUFFER, null);
+        onScreen = true;
+        setViewport();
+        gl.deleteFramebuffer(fbo);
+        gl.deleteRenderbuffer(tex);
+        if (depth) gl.deleteRenderbuffer(depth);
+      }
+      state.pixels = hashOf(whole);
+      let same = 0, n = 0;
+      const [ox, oy] = origin;
+      for (let y = 0; y < canvas.height; y += 2) for (let x = 0; x < canvas.width; x += 2) {
+        const a = (y * canvas.width + x) * 4, b = ((y + oy) * fw + x + ox) * 4;
+        n++;
+        if (Math.abs(mine[a] - whole[b]) <= 3 && Math.abs(mine[a + 1] - whole[b + 1]) <= 3 && Math.abs(mine[a + 2] - whole[b + 2]) <= 3) same++;
+      }
+      state.partMatch = n ? Math.round(same / n * 1000) / 1000 : null;
     };
     /** A frame drawn for local time `at` (ms): the page's draw, with the time and sound of that moment. */
     const drawAt = (at) => {
@@ -637,10 +829,12 @@ vec3 curl(vec3 p) {
     changed.add(() => {
       followListening();
       state.quality = quality();
+      state.tier = tier();
       state.seed = seed();
-      if (state.gl === 'webgl2') size();
+      if (state.gl === 'webgl2') size(true);
     });
     state.quality = quality();
+    state.tier = tier();
     state.seed = seed();
     const interval = 1000 / fps;
     const plan = () => {
@@ -652,9 +846,14 @@ vec3 curl(vec3 p) {
     const frame = (now) => {
       raf = 0;
       if (!running) return;
+      resized();
       try {
-        timed(() => drawAt(Kit.now()));
-        if (hashing) state.pixels = pixelHash();
+        const at = Kit.now();
+        timed(() => drawAt(at));
+        if (hashing && performance.now() - capturedAt > 500) {
+          capturedAt = performance.now();
+          captureWhole(at);
+        }
         if (probing && !state.probe) measure();
       } catch (e) {
         return still(String((e && e.message) || e), 'failed');
@@ -696,7 +895,7 @@ vec3 curl(vec3 p) {
     return { at: f.at, g: raw.map((v, x) => (v + before[x]) / 2) };
   }));
 
-  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, get seed() { return seed(); }, get quality() { return quality(); } };
+  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, starsAt, get seed() { return seed(); }, get quality() { return quality(); } };
 })();
 // ---- end of the kit ----
 

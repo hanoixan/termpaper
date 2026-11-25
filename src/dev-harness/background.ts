@@ -451,6 +451,32 @@ function askStats(): Promise<PageStats | null> {
   });
 }
 
+/**
+ * A resize drag, as the page sees one: its frame narrowed 6 CSS px at a time, 20 times 40 ms apart, and
+ * left 120 px narrower; the page's target remade how often during the drag (`remadeDuringDrag`) and in
+ * the second after it ended (`remadeAfterDrag`). Then the frame is let be (its own size again).
+ */
+async function dragFrame(): Promise<Record<string, unknown>> {
+  const f = frame();
+  const remakes = async () => Number((await askStats())?.info?.remakes ?? NaN);
+  if (!f) return { remadeDuringDrag: null, remadeAfterDrag: null };
+  const was = f.style.width;
+  const start = f.offsetWidth;
+  const before = await remakes();
+  let during = 0;
+  for (let i = 1; i <= 20; i++) {
+    f.style.width = `${start - i * 6}px`;
+    await new Promise((r) => setTimeout(r, 40));
+    if (i === 10) during = (await remakes()) - before;
+  }
+  during = Math.max(during, (await remakes()) - before);
+  await new Promise((r) => setTimeout(r, 1000));
+  const after = (await remakes()) - before - during;
+  f.style.width = was;
+  await new Promise((r) => setTimeout(r, 600));
+  return { remadeDuringDrag: during, remadeAfterDrag: after };
+}
+
 /** `value`'s field at a dotted path (`info.extra.sun.alt`). */
 const field = (value: unknown, path: string): unknown => path.split('.').reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), value);
 
@@ -473,6 +499,7 @@ export async function backgroundStats(params: Record<string, unknown>) {
     const s = await askStats();
     return s && (!page || s.info?.page === page) && (params.hidden === true || shown()) ? s : null;
   }, `the background page${page ? ` ${page}` : ''} to answer`, ms, 250);
+  const dragged = params.drag === true ? await dragFrame() : null;
   await new Promise((r) => setTimeout(r, sample));
   const second = await askStats();
   if (!second) throw new Error('the background page stopped answering');
@@ -499,6 +526,22 @@ export async function backgroundStats(params: Record<string, unknown>) {
     held: second.held,
     info: second.info,
   };
+  // The render target against the frame's own size (the page's CSS px) by the device's pixels and the
+  // quality (1: one to one): the whole scene's, which the canvas holds all of outside screen space.
+  const f = frame();
+  const css = f ? { width: f.offsetWidth, height: f.offsetHeight } : null;
+  const info = second.info ?? {};
+  const fullSize = Array.isArray(info.full) ? info.full as number[] : null;
+  const ratio = (window.devicePixelRatio || 1) * Math.max(0.05, Number(info.quality ?? 0));
+  const fixedGrid = Math.abs(Number(info.ratio ?? 0) - ratio) > 0.01 && Number(info.ratio ?? 0) > 0;
+  result.frameCss = css;
+  result.dpr = window.devicePixelRatio || 1;
+  result.targetMatches = css && fullSize && !fixedGrid
+    ? Math.abs(fullSize[0] - Math.round(css.width * ratio)) <= 1 && Math.abs(fullSize[1] - Math.round(css.height * ratio)) <= 1
+      && (info.part ? true : info.width === fullSize[0] && info.height === fullSize[1])
+    : null;
+  result.fixedGrid = fixedGrid;
+  if (dragged) Object.assign(result, dragged);
   const want = params.want && typeof params.want === 'object' ? params.want as Record<string, unknown> : {};
   const mismatched = Object.entries(want).filter(([k, v]) => JSON.stringify(field(result, k)) !== JSON.stringify(v))
     .map(([k, v]) => `${k}: ${JSON.stringify(field(result, k))}, not ${JSON.stringify(v)}`);

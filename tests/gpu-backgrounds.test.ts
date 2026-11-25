@@ -171,7 +171,7 @@ describe('the kit', () => {
     const bare = load('', null, declared).kit;
     expect(bare.num('deg', 0)).toBe(180);
     expect(bare.seed).toBe(413);
-    expect(bare.quality).toBe(0.6);
+    expect(bare.quality).toBe(0.5);
   });
 
   it('gives a stateless random by seed and keys, and the exact local time, or the forced one', () => {

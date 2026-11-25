@@ -793,12 +793,12 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 /// The runtime every HTML page Termpaper serves is given (see the module's notes); `offline` takes WebRTC
 /// and connecting links out too.
 /// A page's start for its runtime (`termpaperParams`): its quality (0 to 1; the pages' own default
-/// 0.6), its settings' values that hold, and its seed (413 when none is given), as JSON.
+/// 0.5), its settings' values that hold, and its seed (413 when none is given), as JSON.
 fn boot(given: Option<&serde_json::Value>) -> String {
     let quality = given
         .and_then(|b| b["quality"].as_f64())
         .filter(|q| q.is_finite())
-        .map_or(0.6, |q| q.clamp(0.0, 1.0));
+        .map_or(0.5, |q| q.clamp(0.0, 1.0));
     let seed = given
         .and_then(|b| b["seed"].as_u64())
         .map_or(413, |s| s & 0xffff_ffff);
@@ -1768,7 +1768,7 @@ mod tests {
         let b: serde_json::Value = serde_json::from_str(&boot(None)).unwrap();
         assert_eq!(
             b,
-            serde_json::json!({ "quality": 0.6, "seed": 413, "values": {} })
+            serde_json::json!({ "quality": 0.5, "seed": 413, "values": {} })
         );
         let given = serde_json::json!({
             "quality": 7, "seed": 5_000_000_000u64,

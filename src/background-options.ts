@@ -38,7 +38,7 @@ export interface PageOptions {
 }
 
 /** The quality a page has until one is set: the render size the pages were made for (640 x 360). */
-export const DEFAULT_QUALITY = 0.6;
+export const DEFAULT_QUALITY = 0.5;
 /**
  * Every window's seed in screen space, where they show one picture.
  * @internal Exported for its tests.

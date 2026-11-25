@@ -106,6 +106,30 @@ export interface SoundFrame {
   at?: number;
 }
 
+/** A part of a page, in its CSS px. */
+export interface PagePart {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * The part of a page placed at `r` that the box over `area` shows, in the page's CSS px (whole px, round
+ * outward), or null where it shows all of it.
+ * @internal Exported for its tests.
+ */
+export function visiblePart(area: { left: number; top: number; width: number; height: number }, r: FramePlace): PagePart | null {
+  const k = r.scale > 0 ? r.scale : 1;
+  const x0 = Math.max(0, Math.floor((area.left - r.left) / k));
+  const y0 = Math.max(0, Math.floor((area.top - r.top) / k));
+  const x1 = Math.min(r.width, Math.ceil((area.left + area.width - r.left) / k));
+  const y1 = Math.min(r.height, Math.ceil((area.top + area.height - r.top) / k));
+  if (x1 <= x0 || y1 <= y0) return { x: 0, y: 0, w: 1, h: 1 };
+  if (x0 <= 0 && y0 <= 0 && x1 >= r.width && y1 >= r.height) return null;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
 /** The window's background page (main.ts makes one), for the dev harness (`background.stats`). */
 let made: BackgroundPage | null = null;
 export const windowBackground = (): BackgroundPage | null => made;
@@ -193,6 +217,8 @@ export class BackgroundPage {
   private params: PageParams | null = null;
   private booted = '';
   private told = '';
+  /** The part of the page last told it (`tellPart`), as text. */
+  private toldPart = '';
   /** Settings let pages react to sound. */
   private soundAllowed = false;
   /** The frame's page listens for sound. */
@@ -397,6 +423,8 @@ export class BackgroundPage {
 
   private shown(frame: HTMLIFrameElement): void {
     if (this.params) this.tellParams(this.params);
+    this.toldPart = '';
+    this.place();
     if (this.onShown) this.onShown(true);
     else setBackgroundPageShown(true);
     // Hidden as it ran: the page pauses now.
@@ -435,6 +463,18 @@ export class BackgroundPage {
       transform: r.scale === 1 ? '' : `scale(${r.scale})`,
       transformOrigin: r.scale === 1 ? '' : '0 0',
     });
+    this.tellPart(this.screen ? visiblePart(area, r) : null);
+  }
+
+  /**
+   * The part of the page this window shows, in the page's CSS px (screen space; null: the whole page),
+   * told to it so it draws only that part (the kit, scripts/backgrounds/kit.js).
+   */
+  private tellPart(part: PagePart | null): void {
+    const text = JSON.stringify(part);
+    if (text === this.toldPart || !this.frame) return;
+    this.toldPart = text;
+    this.frame.contentWindow?.postMessage({ termpaperBackground: 'part', part }, '*');
   }
 
   /** The window has been minimised (`on`) or shown again. */
