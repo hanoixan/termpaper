@@ -1,7 +1,8 @@
 //! A run's results folder (`harness-results/<platform>/<check>/<stamp>/`): `log.jsonl`, a line per event
 //! (each step, its commands and their results, each answer, Termpaper's log lines and windows), the
 //! captures in `shots/`, Termpaper's own log copied at the end, and `summary.md`, written again after
-//! each answer so a run cut short still has one.
+//! each answer so a run cut short still has one. A manual step left out by `--manual` is "not rechecked"
+//! there, counted apart.
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -197,10 +198,20 @@ pub struct StepLine {
     pub release_only: bool,
     /// A manual step in a run of the automatic steps only (--auto-only): not run, neither passed nor failed.
     pub not_run: bool,
+    /// A manual step a run's `--manual` filter leaves out: not asked, neither passed nor failed.
+    pub not_rechecked: bool,
 }
 
 /// What the summary says of a manual step in an --auto-only run.
 pub const NOT_RUN: &str = "manual: not run (--auto-only)";
+
+/// What the summary says of a manual step a `--manual` run leaves out.
+pub const NOT_RECHECKED: &str = "not rechecked";
+
+/// The summary header's line for a `--manual` filter: "cursor-look only", "look, cursor-look only".
+pub fn manual_header(ids: &[String]) -> String {
+    format!("{} only", ids.join(", "))
+}
 
 fn cell(text: &str) -> String {
     text.replace('|', "\\|").replace(['\r', '\n'], " ")
@@ -210,7 +221,7 @@ fn cell(text: &str) -> String {
 pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> String {
     let here: Vec<&StepLine> = steps
         .iter()
-        .filter(|s| !s.skipped_here && !s.release_only && !s.not_run)
+        .filter(|s| !s.skipped_here && !s.release_only && !s.not_run && !s.not_rechecked)
         .collect();
     let release = steps.iter().filter(|s| s.release_only).count();
     let elsewhere = steps.iter().filter(|s| s.skipped_here).count();
@@ -218,8 +229,13 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
         .iter()
         .filter(|s| s.not_run && !s.skipped_here && !s.release_only)
         .count();
+    let not_rechecked = steps
+        .iter()
+        .filter(|s| s.not_rechecked && !s.not_run && !s.skipped_here && !s.release_only)
+        .count();
     let apart: Vec<String> = [
         (not_run, NOT_RUN.to_string()),
+        (not_rechecked, format!("manual: {NOT_RECHECKED} (--manual)")),
         (elsewhere, "not on this platform".into()),
         (release, "for the release tests only: --release".into()),
     ]
@@ -259,6 +275,8 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
             "release tests only".to_string()
         } else if s.not_run {
             NOT_RUN.to_string()
+        } else if s.not_rechecked {
+            NOT_RECHECKED.to_string()
         } else {
             s.answer
                 .as_ref()
@@ -425,6 +443,7 @@ mod tests {
                 skipped_here: false,
                 release_only: false,
                 not_run: false,
+                not_rechecked: false,
                 earlier: Vec::new(),
             },
             StepLine {
@@ -516,6 +535,67 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("| 3 | Mac (mac-only) | manual | not here |"));
+    }
+
+    #[test]
+    fn a_manual_filter_counts_the_steps_it_leaves_out_apart() {
+        let pass = Some(Answer {
+            verdict: "pass".into(),
+            choice: None,
+            text: None,
+            note: None,
+        });
+        let steps = vec![
+            StepLine {
+                id: "echo".into(),
+                title: "Echo".into(),
+                kind: "auto".into(),
+                checks: Some((1, 1)),
+                answer: pass.clone(),
+                ..StepLine::default()
+            },
+            StepLine {
+                id: "cursor-look".into(),
+                title: "Cursor".into(),
+                kind: "manual".into(),
+                answer: pass,
+                ..StepLine::default()
+            },
+            StepLine {
+                id: "tabs-look".into(),
+                title: "Tabs".into(),
+                kind: "manual".into(),
+                not_rechecked: true,
+                ..StepLine::default()
+            },
+            StepLine {
+                id: "mac-only".into(),
+                title: "Mac".into(),
+                kind: "manual".into(),
+                skipped_here: true,
+                not_rechecked: true,
+                ..StepLine::default()
+            },
+        ];
+        let header = [("Manual", manual_header(&["cursor-look".into()]))];
+        let text = summary("UI design: windows", &header, &steps);
+        assert!(text.contains("- **Manual:** cursor-look only\n"), "{text}");
+        // Neither a failure nor unanswered: counted apart, as a step not here is.
+        assert!(
+            text.contains(
+                "2 passed, 0 failed, 0 skipped, 0 not answered, of 2 (1 manual: not rechecked (--manual), 1 not on this platform)"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("| 3 | Tabs (tabs-look) | manual | not rechecked |"),
+            "{text}"
+        );
+        assert!(text.contains("| 4 | Mac (mac-only) | manual | not here |"));
+        assert_eq!(
+            manual_header(&["look".into(), "cursor-look".into()]),
+            "look, cursor-look only"
+        );
     }
 
     #[test]

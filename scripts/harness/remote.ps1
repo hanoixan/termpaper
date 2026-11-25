@@ -1,6 +1,6 @@
 # The dev harness on another machine, from Windows over SSH: perfbox (Linux, KDE) or the Mac.
 #
-#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly]
+#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly | -Manual <id,id>]
 #   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action start -Soak [-SoakMinutes 1440] [-SampleMinutes 5]
 #                                              [-FirstReportMinutes 60] [-ReportMinutes 60] [-WarmupMinutes 60]
 #
@@ -13,6 +13,9 @@
 #   start    scripts/harness/run.sh --no-build --detach there: the harness and Termpaper open on that machine's
 #            desktop. Only once its user has said they are ready. -AutoOnly: run.sh --auto-only, the automatic
 #            steps alone, finished by the harness itself, and neither window takes the focus.
+#            -Manual a,b: run.sh --manual a,b, only those manual steps asked (every automatic one runs, the
+#            other manual ones are "not rechecked"); run.sh refuses an id the check has no manual step by,
+#            naming them, before anything starts there. run.ps1 -Check <name> -ListManual lists them here.
 #            -Soak: the load and soak test instead (scripts/soak.sh --no-build --detach), with its minutes.
 #   stop     the soak test running there ends early, writing its report (scripts/soak.sh --stop).
 #   collect  that machine's harness-results, copied into this repository's harness-results.
@@ -32,6 +35,7 @@ param(
   [string]$PerfboxHost = 'perfbox',
   [string]$Dir = 'termpaper-harness',
   [switch]$AutoOnly,
+  [string[]]$Manual = @(),
   [switch]$Soak,
   [double]$SoakMinutes = 1440,
   [double]$SampleMinutes = 5,
@@ -42,6 +46,12 @@ param(
 $ErrorActionPreference = 'Stop'
 # It goes into a command line run on the other machine: a name, nothing else.
 if ($Check -notmatch '^[a-z0-9][a-z0-9-]*$') { throw "-Check '$Check': a check list's name is lower-case letters, digits and -" }
+# -Manual a,b arrives as two names, or as one with a comma from powershell -File; ids go into a command
+# line run on the other machine: lower-case letters, digits and -, nothing else.
+$Manual = @($Manual | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+foreach ($id in $Manual) { if ($id -notmatch '^[a-z0-9][a-z0-9-]*$') { throw "-Manual '$id': a step's id is lower-case letters, digits and -" } }
+if ($Manual.Count -gt 0 -and $AutoOnly) { throw '-Manual asks some manual steps, -AutoOnly none: give one of them' }
+if ($Manual.Count -gt 0 -and $Soak) { throw "-Manual is for a check list's run, not -Soak" }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 # It goes into command lines run on the other machine: a plain name in the home folder.
 if ($Dir -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "-Dir '$Dir': a folder name in the home folder (letters, digits, . _ -)" }
@@ -99,7 +109,8 @@ switch ($Action) {
       return
     }
     $autoOnlyArg = if ($AutoOnly) { ' --auto-only' } else { '' }
-    Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg"
+    $manualArg = if ($Manual.Count -gt 0) { " --manual '$($Manual -join ',')'" } else { '' }
+    Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg$manualArg"
   }
   'collect' {
     New-Item -ItemType Directory -Force (Join-Path $repo 'harness-results') | Out-Null

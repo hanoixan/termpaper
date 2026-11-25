@@ -426,6 +426,38 @@ impl CheckList {
         }
         Ok(())
     }
+
+    /// The manual steps, in order (--list-manual).
+    pub fn manual_steps(&self) -> impl Iterator<Item = &Step> {
+        self.steps.iter().filter(|s| s.kind == Kind::Manual)
+    }
+
+    /// The manual steps a `--manual` filter names, each once and in the order given: every id one of
+    /// this list's manual steps, or the error names them all.
+    pub fn manual_filter(&self, ids: &[String]) -> Result<Vec<String>, String> {
+        let mut named: Vec<String> = Vec::new();
+        for id in ids {
+            if !self.manual_steps().any(|s| s.id == *id) {
+                let all: Vec<&str> = self.manual_steps().map(|s| s.id.as_str()).collect();
+                return Err(format!(
+                    "--manual {id:?}: {} has no manual step by that id; {}",
+                    self.name,
+                    if all.is_empty() {
+                        "it has no manual steps".to_string()
+                    } else {
+                        format!("its manual steps: {}", all.join(", "))
+                    }
+                ));
+            }
+            if !named.contains(id) {
+                named.push(id.clone());
+            }
+        }
+        if named.is_empty() {
+            return Err("--manual names no step".into());
+        }
+        Ok(named)
+    }
 }
 
 /// `value` with `{{name}}` in each of its strings replaced by `vars`' value for it (others are left).
@@ -619,6 +651,44 @@ mod tests {
             ),
             json!({ "command": "echo smoke-R7", "list": ["w2", 3], "keep": "{{other}}" })
         );
+    }
+
+    #[test]
+    fn a_manual_filter_names_only_manual_steps() {
+        let check = CheckList::parse(&list(json!([
+            auto("connected"),
+            { "id": "look", "title": "Look", "text": "x", "kind": "manual" },
+            { "id": "cursor-look", "title": "Cursor", "text": "x", "kind": "manual" },
+        ])))
+        .unwrap();
+        let ids = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            check
+                .manual_steps()
+                .map(|s| s.id.as_str())
+                .collect::<Vec<_>>(),
+            ["look", "cursor-look"]
+        );
+        assert_eq!(
+            check
+                .manual_filter(&ids(&["cursor-look", "look", "cursor-look"]))
+                .unwrap(),
+            ids(&["cursor-look", "look"])
+        );
+        for wrong in ["typo", "connected", ""] {
+            let err = check.manual_filter(&ids(&[wrong])).unwrap_err();
+            assert!(
+                err.contains(&format!("{wrong:?}"))
+                    && err.ends_with("its manual steps: look, cursor-look"),
+                "{err}"
+            );
+        }
+        assert!(check.manual_filter(&[]).is_err());
+        let none = CheckList::parse(&list(json!([auto("connected")]))).unwrap();
+        assert!(none
+            .manual_filter(&ids(&["look"]))
+            .unwrap_err()
+            .ends_with("it has no manual steps"));
     }
 
     #[test]
