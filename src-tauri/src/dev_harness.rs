@@ -1164,9 +1164,23 @@ mod live {
             .iter()
             .map(|f| json!({ "field": f, "values": [at(&each[0], f), at(&each[1], f)] }))
             .collect();
+        // A field named in `near` (with a tolerance) is a list of numbers, each within it of the other's.
+        let near = params["near"].as_object();
         let same = fields.iter().all(|f| {
             let (a, b) = (at(&each[0], f), at(&each[1], f));
-            !a.is_null() && a == b
+            match near.and_then(|n| n.get(*f)).and_then(Value::as_f64) {
+                Some(tolerance) => match (a.as_array(), b.as_array()) {
+                    (Some(x), Some(y)) if x.len() == y.len() && !x.is_empty() => x
+                        .iter()
+                        .zip(y)
+                        .all(|(p, q)| match (p.as_f64(), q.as_f64()) {
+                            (Some(p), Some(q)) => (p - q).abs() <= tolerance,
+                            _ => false,
+                        }),
+                    _ => false,
+                },
+                None => !a.is_null() && a == b,
+            }
         });
         let matches = params["want"].as_bool().is_none_or(|w| w == same);
         Ok(json!({ "matches": matches, "same": same, "fields": values }))

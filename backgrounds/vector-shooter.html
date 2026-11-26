@@ -102,7 +102,7 @@ const Kit = (() => {
     // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
     // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
     full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, slices: 1, sliced: false, starsInTurn: null, starsHeard: null,
-    pixels: null, pixelsCoarse: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
+    pixels: null, pixelsCoarse: null, pixelsSig: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -851,6 +851,16 @@ vec3 curl(vec3 p) {
           hc = Math.imul(hc ^ (((r / n) >> 3) | (((g / n) >> 3) << 5) | (((b / n) >> 3) << 10)), 0x01000193);
         }
         state.pixelsCoarse = (hc >>> 0).toString(16);
+        // And a signature: 32 x 18 blocks' mean light, 0 to 255 (the harness compares windows' within a
+        // tolerance: a GPU may draw the same frame twice a few last bits apart).
+        const sig = [];
+        for (let j = 0; j < 18; j++) for (let i = 0; i < 32; i++) {
+          const x0 = Math.floor(i * fw / 32), x1 = Math.floor((i + 1) * fw / 32), y0 = Math.floor(j * fh / 18), y1 = Math.floor((j + 1) * fh / 18);
+          let sum = 0, n = 0;
+          for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) { const q = (y * fw + x) * 4; sum += 0.3 * whole[q] + 0.59 * whole[q + 1] + 0.11 * whole[q + 2]; n++; }
+          sig.push(n ? Math.round(sum / n * 10) / 10 : 0);
+        }
+        state.pixelsSig = sig;
       }
       let same = 0, n = 0;
       const [ox, oy] = origin;

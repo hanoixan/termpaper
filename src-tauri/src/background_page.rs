@@ -1750,15 +1750,17 @@ pub async fn pick_background_page(window: tauri::WebviewWindow) -> Result<Option
     let folder = installed_folder(window.app_handle());
     crate::applog::info(&format!(
         "background page: the file dialog opens in {}",
-        folder.as_deref().map_or("the system's choice of folder".into(), |f| format!(
-            "{} ({})",
-            f.display(),
-            if dialog_can_open(f) {
-                "a folder the dialog can open"
-            } else {
-                "a folder the dialog cannot open"
-            }
-        ))
+        folder
+            .as_deref()
+            .map_or("the system's choice of folder".into(), |f| format!(
+                "{} ({})",
+                f.display(),
+                if dialog_can_open(f) {
+                    "a folder the dialog can open"
+                } else {
+                    "a folder the dialog cannot open"
+                }
+            ))
     ));
     let picked = match crate::dev_harness::take_dialog_answer() {
         Some(file) if file.is_relative() => {
@@ -1801,12 +1803,22 @@ mod tests {
 
     #[test]
     fn the_dialogs_folder_is_plain_and_one_it_can_open() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("backgrounds");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("backgrounds");
         let dir = dir.canonicalize().unwrap();
         let plain = plain_folder(&dir);
-        assert!(!plain.to_string_lossy().starts_with(r"\\?\"), "{}", plain.display());
+        assert!(
+            !plain.to_string_lossy().starts_with(r"\\?\"),
+            "{}",
+            plain.display()
+        );
         if cfg!(windows) {
-            assert!(!plain.to_string_lossy().contains('/'), "{}", plain.display());
+            assert!(
+                !plain.to_string_lossy().contains('/'),
+                "{}",
+                plain.display()
+            );
             assert_eq!(plain_folder(Path::new("C:/a/b")), PathBuf::from(r"C:\a\b"));
         }
         assert!(dialog_can_open(&plain), "{}", plain.display());
