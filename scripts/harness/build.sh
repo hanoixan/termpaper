@@ -42,6 +42,12 @@ done
 # page sources as HEAD. Older pages would run this checkout's check lists against old harness code, which
 # leaves a new command's params unheard (a WSL run once read a blink with no blur sent, its pages from before
 # the blur's command).
+# A git worktree made on Windows names its git folder by a Windows path (gitdir: D:/...), which WSL's git
+# cannot follow: the same folder through /mnt.
+if ! git rev-parse HEAD >/dev/null 2>&1 && [ -f .git ]; then
+  gitdir="$(sed -n 's/^gitdir: \([A-Za-z]\):\//\/mnt\/\L\1\//p' .git)"
+  if [ -n "$gitdir" ] && [ -d "$gitdir" ]; then export GIT_DIR="$gitdir" GIT_WORK_TREE="$repo"; fi
+fi
 pages_of() {
   local stamp="$1/source-stamp.json" commit
   [ -f "$stamp" ] || { echo "$1 has no source stamp: build it again on Windows (npm run build:dev-harness, npm run build:harness-ui)" >&2; exit 2; }
