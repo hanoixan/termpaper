@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storm behind the trees</title>
-<meta name="description" content="A night storm behind wind-bent trees: ray-marched clouds lit from inside by lightning, slanting rain, all worked out from the seed and the time. Without sound the lightning keeps its own seeded rhythm; with sound that rhythm thins and strong low onsets bring the strikes, high onsets drive gusts of rain, onsets push the wind, and kept-up loudness brings the heavy storm. Settings: rain intensity, lightning frequency, wind, cloud darkness, trees, sound strength.">
+<meta name="description" content="A night storm behind trees bending in the wind: ray-marched clouds lit from inside by branching lightning, motion-blurred rain, and trees skinned on skeletons of bones whose every bend is worked out exactly from the seeded wind and their stiffness. Without sound the lightning keeps its own seeded rhythm; with sound that rhythm thins and strong low onsets bring the strikes, high onsets drive gusts of rain, every onset knocks the trees, which swing and settle, and kept-up loudness brings the heavy storm. Settings: rain intensity, lightning frequency, wind, cloud darkness, trees, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0b0e14}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -903,6 +903,8 @@ vec3 curl(vec3 p) {
 const DROPS = 9000;
 /** The lightning's own rhythm: a chance of a strike in each second, from the seed and the second's number. */
 const SLOT = 1;
+/** The most bones a tree has, and the camera's field of view (radians, tall). */
+const MAX_BONES = 96, FOV = 0.96;
 
 // The clouds, at a quarter of the picture's size: a slab of fbm marched along each ray, lit dimly from
 // above and brightly from inside where the lightning is.
@@ -949,32 +951,41 @@ void main() {
   vec4 c = texture(uClouds, vUv);
   o = vec4(sky * (1.0 - c.a) + c.rgb, 1.0);
 }`;
-// A glowing segment (the bolt's), in the picture's coordinates (0..aspect, 0..1).
+// Lightning: each segment of the channel a quad with a hot core and a glow round it, its brightness its
+// own (dimmer down the branches, fading toward their tips). Drawn with MAX blending, so where segments
+// meet or cross nothing is brighter than the brightest of them.
 const BOLT_VS = `
 in vec2 aCorner;
 in vec4 aSeg;
-in float aWidth;
-uniform float uAspect;
+in vec2 aLook;
+uniform float uAspect, uPx;
 out vec2 vD;
+out float vB;
 void main() {
   vec2 a = aSeg.xy, b = aSeg.zw;
   vec2 t = normalize(b - a + 1e-6), n = vec2(-t.y, t.x);
-  float w = aWidth;
-  vec2 p = mix(a - t * w, b + t * w, aCorner.x) + n * aCorner.y * w * 3.0;
-  vD = vec2(aCorner.y * 3.0, 0.0);
+  float w = aLook.x * 6.0 / uPx;
+  vec2 p = mix(a - t * w * 0.5, b + t * w * 0.5, aCorner.x) + n * aCorner.y * w;
+  vD = vec2(aCorner.y * 6.0, 0.0);
+  vB = aLook.y;
   gl_Position = vec4(p.x / uAspect * 2.0 - 1.0, p.y * 2.0 - 1.0, 0.0, 1.0);
 }`;
 const BOLT_FS = `
 in vec2 vD;
+in float vB;
 out vec4 o;
 uniform float uFlash;
 void main() {
-  float a = (exp(-vD.x * vD.x * 4.0) + 0.3 * exp(-abs(vD.x) * 1.2)) * uFlash;
-  o = vec4(vec3(0.85, 0.9, 1.0) * a, 1.0);
+  float core = exp(-vD.x * vD.x * 1.6);
+  float glow = 0.22 * exp(-abs(vD.x) * 0.9);
+  vec3 c = vec3(0.86, 0.9, 1.0) * glow + vec3(1.0) * core;
+  o = vec4(c * vB * uFlash, 1.0);
 }`;
+// Rain: each drop a streak as long as it falls in a frame's exposure, see-through at both ends.
 const RAIN_VS = `
-uniform float uAspect, uFall, uWind, uFlash, uGust;
+uniform float uAspect, uFall, uWind, uFlash, uGust, uPx;
 out float vA;
+out float vAlong;
 ${Kit.glsl.noise}
 void main() {
   float id = float(gl_InstanceID);
@@ -985,108 +996,221 @@ void main() {
   float slant = uWind * 0.35 + uGust * 0.5;
   float y = fract(h.y - uFall * speed);
   float x = fract(h.x + (1.0 - y) * slant / uAspect) * (uAspect + 0.2) - 0.1;
-  float len = 0.03 + 0.05 * near;
+  float len = 0.035 + 0.06 * near;
   vec2 top = vec2(x, y), bottom = vec2(x - slant * len, y - len);
-  vec2 p = mix(bottom, top, float(gl_VertexID >> 1)) + vec2(float(gl_VertexID & 1) * 0.0012 * near, 0.0);
-  vA = (0.025 + 0.06 * near) * (1.0 + 3.0 * uFlash) * (1.0 + 0.8 * uGust);
+  vAlong = float(gl_VertexID >> 1);
+  vec2 dir = normalize(top - bottom), side = vec2(-dir.y, dir.x);
+  vec2 p = mix(bottom, top, vAlong) + side * (float(gl_VertexID & 1) - 0.5) * (0.7 + 0.7 * near) / uPx;
+  vA = (0.03 + 0.07 * near) * (1.0 + 2.0 * uFlash) * (1.0 + 0.8 * uGust);
   gl_Position = vec4(p.x / uAspect * 2.0 - 1.0, p.y * 2.0 - 1.0, 0.0, 1.0);
 }`;
 const RAIN_FS = `
 in float vA;
+in float vAlong;
 out vec4 o;
-void main() { o = vec4(vec3(0.7, 0.75, 0.85) * vA, 1.0); }`;
-// The trees and the ground: dark, swaying hard in the wind; the lightning rims them a little.
+void main() {
+  // Motion blur: the drop smeared along its fall, clear at both ends.
+  float a = vA * smoothstep(0.0, 0.35, vAlong) * smoothstep(1.0, 0.6, vAlong);
+  o = vec4(vec3(0.72, 0.77, 0.86) * a, a);
+}`;
+// The trees: tubes skinned to their bones (each vertex to its own bone and, at a joint, its parent's), and
+// leaves skinned to the twigs they grow on; the bones' matrices in a float texture, four texels each.
 const TREE_VS = `
-in vec2 aCorner;
-in vec4 aSeg;
-in vec2 aWidth;
-uniform float uAspect, uWind, uShake, uPush;
-uniform vec4 uPh;
-uniform vec2 uGustAt;
-out float vRim;
-${Kit.glsl.noise}
-vec2 sway(vec2 p, float root) {
-  float up = max(p.y - 0.1, 0.0);
-  float gust = uWind * (0.6 + 0.4 * sin(uPh.x + root)) + 0.35 * (noise2(uGustAt + vec2(root, 2.0)) - 0.5) + uPush;
-  float shiver = 0.04 * sin(uPh.y + p.y * 30.0 + p.x * 20.0) * up;
-  return vec2((gust * 0.22 + shiver) * up * up * 2.2, -abs(gust) * 0.05 * up * up);
+in vec3 aPos;
+in vec3 aNrm;
+in vec4 aSkin;
+uniform sampler2D uBones;
+uniform mat4 uView, uProj;
+out vec3 vW, vN;
+out float vLeaf;
+mat4 bone(float i) {
+  int x = int(i) * 4;
+  return mat4(texelFetch(uBones, ivec2(x, 0), 0), texelFetch(uBones, ivec2(x + 1, 0), 0), texelFetch(uBones, ivec2(x + 2, 0), 0), texelFetch(uBones, ivec2(x + 3, 0), 0));
 }
 void main() {
-  float root = aWidth.y;
-  vec2 a = aSeg.xy + sway(aSeg.xy, root), b = aSeg.zw + sway(aSeg.zw, root);
-  vec2 t = normalize(b - a + 1e-6), n = vec2(-t.y, t.x);
-  float w = mix(aWidth.x, aWidth.x * 0.7, aCorner.x);
-  vec2 p = mix(a, b + t * w * 0.5, aCorner.x) + n * aCorner.y * w;
-  vRim = aCorner.y;
-  p += vec2(uShake * 0.003 * sin(uPh.z), uShake * 0.002 * sin(uPh.w));
-  gl_Position = vec4(p.x / uAspect * 2.0 - 1.0, p.y * 2.0 - 1.0, 0.0, 1.0);
+  mat4 m = bone(aSkin.x) * aSkin.z + bone(aSkin.y) * (1.0 - aSkin.z);
+  vec4 w = m * vec4(aPos, 1.0);
+  vW = w.xyz;
+  vN = normalize(mat3(m) * aNrm);
+  vLeaf = aSkin.w;
+  gl_Position = uProj * uView * w;
 }`;
 const TREE_FS = `
-in float vRim;
+in vec3 vW, vN;
+in float vLeaf;
 out vec4 o;
-uniform float uFlash;
-void main() { o = vec4(vec3(0.012, 0.014, 0.018) + vec3(0.08, 0.09, 0.12) * uFlash * smoothstep(0.4, 1.0, vRim), 1.0); }`;
+uniform vec3 uEye, uFlashDir;
+uniform float uFlash, uAmbient;
+void main() {
+  vec3 n = normalize(vN);
+  vec3 v = normalize(uEye - vW);
+  if (dot(n, v) < 0.0) n = -n;
+  vec3 bark = vec3(0.045, 0.036, 0.03), leaf = vec3(0.03, 0.05, 0.025);
+  vec3 base = mix(bark, leaf, vLeaf);
+  // The storm's dim light from above, and the flash: from the bolt's side, through the leaves too.
+  float sky = 0.5 + 0.5 * n.y;
+  float lit = max(dot(n, uFlashDir), 0.0);
+  float through = vLeaf * pow(max(dot(-v, uFlashDir), 0.0), 3.0) * 0.6;
+  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.5;
+  vec3 col = base * (uAmbient * sky) + (base * 3.0 * (lit + through) + vec3(0.25, 0.28, 0.35) * rim) * uFlash;
+  // The rain's haze, by distance.
+  float dist = length(vW - uEye);
+  col = mix(vec3(0.03, 0.035, 0.045) * (1.0 + 2.0 * uFlash), col, exp(-dist * 0.035));
+  o = vec4(col, 1.0);
+}`;
+// The ground: wet and dark, catching the flash.
 const GROUND_FS = `
 in vec2 vUv;
 out vec4 o;
-uniform float uAspect, uFlash;
+uniform float uAspect, uFlash, uHorizon;
 ${Kit.glsl.noise}
 void main() {
   float x = vUv.x * uAspect;
-  float hill = 0.1 + 0.04 * fbm2(vec2(x * 1.5, 1.0));
+  float hill = uHorizon + 0.025 * fbm2(vec2(x * 1.5, 1.0)) + 0.012 * smoothstep(0.4, 0.8, noise2(vec2(x * 9.0, 3.0)));
   if (vUv.y > hill) discard;
-  o = vec4(vec3(0.015, 0.017, 0.02) + vec3(0.03, 0.035, 0.05) * uFlash, 1.0);
+  float wet = smoothstep(0.55, 0.75, fbm2(vec2(x * 6.0, vUv.y * 30.0)));
+  vec3 col = vec3(0.014, 0.016, 0.02) + vec3(0.03, 0.035, 0.05) * uFlash + vec3(0.25, 0.28, 0.35) * wet * uFlash * smoothstep(hill - 0.2, hill, vUv.y);
+  o = vec4(col, 1.0);
 }`;
 
-/** A bolt: a jagged path down from the clouds toward a point near the ground, splitting into thinner,
- * shorter branches that give out on the way. */
-function bolt(rand, x) {
-  const segs = [];
-  const walk = (p, to, width, depth, steps) => {
-    let q = p;
-    for (let i = 0; i < steps; i++) {
-      const base = Math.atan2(to[1] - q[1], to[0] - q[0]);
-      const ang = base + (rand() - 0.5) * 1.7;
-      const len = 0.018 + rand() * 0.022;
-      const r = [q[0] + Math.cos(ang) * len, q[1] + Math.sin(ang) * len];
-      segs.push([...q, ...r, width]);
-      if (depth > 0 && rand() < 0.14) walk(r, [r[0] + (rand() - 0.5) * 0.5, r[1] - 0.1 - rand() * 0.25], width * 0.55, depth - 1, 6 + Math.floor(rand() * 10));
-      q = r;
-      if (q[1] <= to[1]) break;
+/** Midpoint displacement: the points of a jagged channel from a to b, `levels` times halved. */
+function jag(r, a, b, rough, levels) {
+  let pts = [a, b];
+  let amount = rough;
+  for (let l = 0; l < levels; l++) {
+    const next = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      const p = pts[i - 1], q = pts[i];
+      const dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy);
+      const off = (r() - 0.5) * amount * len;
+      next.push([(p[0] + q[0]) / 2 - dy / len * off, (p[1] + q[1]) / 2 + dx / len * off], q);
     }
-  };
-  walk([x, 0.8], [x + (rand() - 0.5) * 0.3, 0.1], 0.0035, 3, 60);
+    pts = next;
+    amount *= 0.92;
+  }
+  return pts;
+}
+/**
+ * A bolt: a tortuous channel from the cloud base down toward the ground at x (picture units), branching
+ * into thinner, dimmer channels that give out. Segments [x0, y0, x1, y1, width, brightness].
+ */
+function bolt(r, x) {
+  const segs = [];
+  // The main channel first, then its branches, then theirs: a long channel jagged finer than a short one.
+  const queue = [{ from: [x, 0.84], to: [x + (r() - 0.5) * 0.25, 0.22], width: 1, bright: 1, depth: 0 }];
+  while (queue.length && segs.length < 1200) {
+    const c = queue.shift();
+    const len = Math.hypot(c.to[0] - c.from[0], c.to[1] - c.from[1]);
+    const pts = jag(r, c.from, c.to, 0.55, Math.max(3, Math.min(7, Math.round(Math.log2(len * 260)))));
+    for (let i = 1; i < pts.length && segs.length < 1200; i++) {
+      // Fading toward a branch's tip; the main channel stays bright to the ground.
+      const k = c.depth ? 1 - i / pts.length : 1;
+      segs.push([...pts[i - 1], ...pts[i], c.width * (0.5 + 0.5 * k), c.bright * (0.2 + 0.8 * k)]);
+      if (c.depth < 2 && r() < (c.depth ? 0.05 : 0.04)) {
+        const ang = -Math.PI / 2 + (r() < 0.5 ? -1 : 1) * (0.35 + r() * 0.8);
+        const bl = (0.06 + r() * 0.2) / (c.depth + 1);
+        queue.push({ from: pts[i], to: [pts[i][0] + Math.cos(ang) * bl, pts[i][1] + Math.sin(ang) * bl], width: c.width * 0.45, bright: c.bright * 0.5 * (1 - i / pts.length * 0.5), depth: c.depth + 1 });
+      }
+    }
+  }
   return segs;
 }
-/** The trees: branching outlines rooted along the bottom. */
-function trees(rand, aspect) {
-  const segs = [];
-  const branch = (p, ang, len, width, depth, root) => {
-    const q = [p[0] + Math.cos(ang) * len, p[1] + Math.sin(ang) * len];
-    segs.push([...p, ...q, width, root]);
-    if (depth === 0) {
-      for (let i = 0; i < 5; i++) {
-        const a = ang + (rand() - 0.5) * 2.4;
-        segs.push([...q, q[0] + Math.cos(a) * 0.025, q[1] + Math.sin(a) * 0.025, 0.006, root]);
+
+/**
+ * A tree, from the seed: bones (rest start, direction, length, radii, parent, depth) grown recursively,
+ * and its mesh, skinned to them. `first` is its first bone's index among all trees'.
+ */
+function grow(r, root, first) {
+  const bones = [];
+  // Grown a level at a time (so a cap on bones trims the finest twigs evenly, not whole limbs).
+  const height = 4.6 + 2.6 * r();
+  let level = [{ parent: -1, start: root, dir: [0.06 * (r() - 0.5), 1, 0.06 * (r() - 0.5)], len: height * 0.55, r0: 0.2 + 0.08 * r(), depth: 0 }];
+  while (level.length) {
+    const next = [];
+    for (const g of level) {
+      if (bones.length >= MAX_BONES) break;
+      const b = { parent: g.parent, start: g.start, dir: g.dir, len: g.len, r0: g.r0, r1: g.r0 * 0.7, depth: g.depth, kids: 0 };
+      bones.push(b);
+      const me = bones.length - 1;
+      if (g.depth >= 5) continue;
+      const end = g.start.map((v, i) => v + g.dir[i] * g.len);
+      const kids = g.depth === 0 ? 3 : 2 + (r() < 0.45 ? 1 : 0);
+      for (let c = 0; c < kids; c++) {
+        const ang = r() * Math.PI * 2;
+        const spread = c === 0 ? 0.25 + 0.2 * r() : 0.6 + 0.4 * r();
+        let d = [g.dir[0] + Math.cos(ang) * spread, g.dir[1] + 0.3 - 0.08 * g.depth, g.dir[2] + Math.sin(ang) * spread];
+        const l = Math.hypot(...d);
+        d = d.map((v) => v / l);
+        const at = c === 0 ? end : g.start.map((v, i) => v + g.dir[i] * g.len * (0.55 + 0.4 * r()));
+        b.kids++;
+        next.push({ parent: me, start: at, dir: d, len: g.len * (c === 0 ? 0.72 : 0.58 + 0.15 * r()), r0: b.r1 * (c === 0 ? 1 : 0.72), depth: g.depth + 1 });
       }
-      return;
     }
-    const kids = 2 + (rand() < 0.35 ? 1 : 0);
-    for (let i = 0; i < kids; i++) branch(q, ang + (i - (kids - 1) / 2) * 0.55 + (rand() - 0.5) * 0.35, len * (0.7 + rand() * 0.1), width * 0.66, depth - 1, root);
+    level = next;
+  }
+  // Bones whose children were trimmed by the cap end in leaves too.
+  for (const b of bones) if (b.kids && !bones.some((c) => bones[c.parent] === b)) b.kids = 0;
+  // The mesh: each bone a tube of SIDES sides, its base ring skinned half to its parent; leaves on the
+  // last bones, in clumps round them.
+  const SIDES = 7;
+  const verts = [];
+  const basis = (d) => {
+    const up = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    let a = [d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]];
+    const l = Math.hypot(...a); a = a.map((v) => v / l);
+    const b = [d[1] * a[2] - d[2] * a[1], d[2] * a[0] - d[0] * a[2], d[0] * a[1] - d[1] * a[0]];
+    return [a, b];
   };
-  const places = [0.06, 0.24, aspect - 0.3, aspect - 0.09].concat(aspect > 2 ? [aspect * 0.55] : []);
-  places.forEach((x, i) => branch([x, 0.08], Math.PI / 2 + (rand() - 0.5) * 0.15, 0.17 + rand() * 0.06, 0.022, 6, i * 1.7));
-  return segs;
+  bones.forEach((b, bi) => {
+    const [ax, bx] = basis(b.dir);
+    const me = first + bi, parent = b.parent < 0 ? me : first + b.parent;
+    const ring = (t, rad) => Array.from({ length: SIDES }, (_, k) => {
+      const ang = k / SIDES * Math.PI * 2;
+      const n = ax.map((v, i) => v * Math.cos(ang) + bx[i] * Math.sin(ang));
+      return { p: b.start.map((v, i) => v + b.dir[i] * b.len * t + n[i] * rad), n };
+    });
+    const base = ring(0, b.r0), tip = ring(1, b.r1);
+    const put = (q, w) => verts.push(...q.p, ...q.n, me, parent, w, 0);
+    for (let k = 0; k < SIDES; k++) {
+      const k2 = (k + 1) % SIDES;
+      put(base[k], 0.5); put(tip[k], 1); put(tip[k2], 1);
+      put(base[k], 0.5); put(tip[k2], 1); put(base[k2], 0.5);
+    }
+    if (b.depth >= 3 && b.kids === 0) {
+      for (let f = 0; f < 44; f++) {
+        const t = 0.3 + 0.7 * r();
+        const c = b.start.map((v, i) => v + b.dir[i] * b.len * t + (r() - 0.5) * 0.55);
+        const n = [r() - 0.5, r() - 0.2, r() - 0.5];
+        const nl = Math.hypot(...n); const nn = n.map((v) => v / nl);
+        const [ua, ub] = basis(nn);
+        const size = 0.05 + 0.05 * r();
+        const corner = (sx, sy) => c.map((v, i) => v + ua[i] * sx * size + ub[i] * sy * size * 1.6);
+        const leaf = (q) => verts.push(...q, ...nn, me, me, 1, 1);
+        leaf(corner(-1, 0)); leaf(corner(1, 0)); leaf(corner(0, 1));
+        leaf(corner(-1, 0)); leaf(corner(0, -0.6)); leaf(corner(1, 0));
+      }
+    }
+  });
+  return { bones, verts };
+}
+
+/**
+ * A damped oscillator's steady response to a sine at `w` (rad/s): its gain (1 at rest) and phase lag,
+ * for natural frequency `w0` and damping `z`.
+ */
+function response(w, w0, z) {
+  const re = w0 * w0 - w * w, im = 2 * z * w0 * w;
+  return { gain: (w0 * w0) / Math.hypot(re, im), lag: Math.atan2(im, re) };
 }
 
 Kit.start({
   name: 'storm-behind-the-trees',
   fps: 30,
-  pixels: 640 * 360,
+  depth: true,
   still: 'linear-gradient(#141a24, #0b0e14 70%, #020304 72%)',
   setup(k) {
     const gl = k.gl;
-    const clouds = k.program(Kit.glsl.screen, CLOUD_FS);
+    const cloudsProg = k.program(Kit.glsl.screen, CLOUD_FS);
     const sky = k.program(Kit.glsl.screen, SKY_FS);
     const boltProg = k.program(BOLT_VS, BOLT_FS);
     const rain = k.program(RAIN_VS, RAIN_FS);
@@ -1111,26 +1235,57 @@ Kit.start({
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     };
     makeClouds(k.width, k.height);
-    let treeBuf = null, treeVao = null, treeCount = 0, treeKey = '';
-    const plantTrees = (aspect) => {
-      const key = `${aspect.toFixed(2)}:${k.seed}`;
-      if (key === treeKey) return;
-      treeKey = key;
-      const segs = trees(k.stream(k.seed ^ 7), aspect);
-      treeCount = segs.length;
-      if (treeBuf) { gl.deleteBuffer(treeBuf); gl.deleteVertexArray(treeVao); }
-      treeBuf = k.buffer(new Float32Array(segs.flat()));
-      treeVao = k.mesh(tree, [{ buffer: corners, layout: [['aCorner', 2]] }, { buffer: treeBuf, layout: [['aSeg', 4], ['aWidth', 2]], divisor: 1 }]);
+    // The trees, from the seed: their bones and their skinned mesh, for this shape of the picture (the
+    // count by the quality's tier).
+    let forest = null;
+    const boneTex = gl.createTexture();
+    const plant = (aspect, count) => {
+      const key = `${aspect.toFixed(2)}:${k.seed}:${count}`;
+      if (forest && forest.key === key) return forest;
+      const r = k.stream(k.seed ^ 0x51ee7);
+      const all = [], verts = [], rng = [];
+      for (let t = 0; t < count; t++) {
+        // Spread across the view, nearer at the sides, a clearing in the middle.
+        const side = t % 2 ? 1 : -1;
+        const z = -(5.5 + 11 * r());
+        const half = Math.tan(FOV / 2) * aspect * -z;
+        const x = side * half * (0.25 + 0.7 * r());
+        const g = grow(r, [x, 0, z], all.length);
+        g.bones.forEach((b) => {
+          b.parent = b.parent < 0 ? -1 : b.parent + all.length;
+          // Its swing: thinner bones quicker, and more pliant; damping light.
+          b.w0 = 2 * Math.PI * (0.35 + 0.35 * b.depth + 0.2 * r()) * (b.depth === 0 ? 0.8 : 1);
+          b.zeta = 0.08 + 0.06 * r();
+          b.give = [0.016, 0.04, 0.065, 0.09, 0.12, 0.15][b.depth] * (0.8 + 0.4 * r());
+          b.tree = t;
+        });
+        for (const b of g.bones) all.push(b);
+        for (const v of g.verts) verts.push(v);
+      }
+      // Each tree's wind: a seeded sum of gusts (slow) and buffeting (quick) on a mean push downwind.
+      for (let t = 0; t < count; t++) {
+        rng.push(Array.from({ length: 7 }, (_, i) => ({
+          w: 2 * Math.PI * (i < 3 ? 0.04 + 0.08 * r() : 0.25 + 1.4 * r()),
+          a: i < 3 ? 0.5 + 0.4 * r() : 0.18 + 0.2 * r(),
+          p: r() * Math.PI * 2,
+          side: r() - 0.5,
+        })));
+      }
+      const buf = k.buffer(new Float32Array(verts));
+      if (forest) { gl.deleteBuffer(forest.buf); gl.deleteVertexArray(forest.vao); }
+      const vao = k.mesh(tree, [{ buffer: buf, layout: [['aPos', 3], ['aNrm', 3], ['aSkin', 4]] }]);
+      forest = { key, bones: all, count: verts.length / 10, buf, vao, winds: rng, mats: new Float32Array(all.length * 16) };
+      return forest;
     };
-    const boltBuf = k.buffer(new Float32Array(5 * 600), gl.DYNAMIC_DRAW);
-    const boltVao = k.mesh(boltProg, [{ buffer: corners, layout: [['aCorner', 2]] }, { buffer: boltBuf, layout: [['aSeg', 4], ['aWidth', 1]], divisor: 1 }]);
+    const boltBuf = k.buffer(new Float32Array(8 * 1200), gl.DYNAMIC_DRAW);
+    const boltVao = k.mesh(boltProg, [{ buffer: corners, layout: [['aCorner', 2]] }, { buffer: boltBuf, layout: [['aSeg', 4], ['aLook', 2]], divisor: 1 }]);
     // The bolt drawn is the latest strike's, its shape from the seed and the strike's own key; the buffer
     // holds the one last drawn (a memo).
     let boltKey = '', boltCount = 0;
     const shape = (key, x) => {
       if (key === boltKey) return;
       boltKey = key;
-      const segs = bolt(k.stream(k.rand(k.seed, key) * 4294967296 >>> 0), x).slice(0, 600);
+      const segs = bolt(k.stream(k.rand(k.seed, key) * 4294967296 >>> 0), x).slice(0, 1200);
       boltCount = segs.length;
       gl.bindBuffer(gl.ARRAY_BUFFER, boltBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(segs.flat()));
@@ -1142,7 +1297,6 @@ Kit.start({
       resize(w, h) { makeClouds(w, h); },
       draw(t) {
         const aspect = k.width / k.height;
-        plantTrees(aspect);
         const perMinute = k.num('lightning', 6, 0, 30);
         const rainy = k.num('rain', 1, 0, 2);
         const windy = k.num('wind', 1, 0, 2);
@@ -1169,30 +1323,87 @@ Kit.start({
         }
         const boltX = x * aspect;
         if (key) shape(key, boltX);
-        // The flash: two quick flickers, then a fading glow; the thunder's shake a moment after.
+        // The flash: a strike's return strokes (two to four, from its key), each a quick flash, and the
+        // channel's dim glow between them; the thunder's shake a moment after.
         const since = t - at;
-        const flash = since < 0 ? 0 : since < 0.08 ? 1 : since < 0.14 ? 0.35 : since < 0.22 ? 0.9 : Math.exp(-(since - 0.22) * 4) * 0.8;
+        let flash = 0;
+        if (since >= 0 && since < 2) {
+          const strokes = 2 + Math.floor(k.rand(k.seed, key, 'strokes') * 3);
+          let when = 0;
+          for (let i = 0; i < strokes; i++) {
+            const age = since - when;
+            if (age >= 0) flash = Math.max(flash, (i ? 0.7 + 0.3 * k.rand(k.seed, key, i) : 1) * Math.exp(-age / 0.045));
+            when += 0.05 + 0.12 * k.rand(k.seed, key, 'gap', i);
+          }
+          flash = Math.max(flash, 0.25 * Math.exp(-since / 0.25));
+        }
         const rumble = since > 0.6 && since < 3.5 ? Math.sin(Math.PI * (since - 0.6) / 2.9) * 0.8 : 0;
-        // Wind and the clouds' drift: onsets push them, trees quickly (and swing back), clouds slowly.
-        const wind = windy * (0.8 + 0.5 * Math.sin(k.phase(48.3)) + 0.3 * Math.sin(k.phase(13.4))) * (1 + 0.6 * heavy);
+        // The wind: the trees' own (below), and the clouds' drift, pushed slowly by onsets.
+        const windBase = windy * (1 + 0.6 * heavy);
         const drift = k.phase(1005) + 0.05 * k.pushes({ rise: 0.4, life: 9 });
-        const treePush = 0.6 * k.pushes({ rise: 0.1, life: 3, rock: 1.5 });
-        shown = { strikes: key, since: +Math.min(99, since).toFixed(2), listening, gust: +gust.toFixed(2), heavy: +heavy.toFixed(2) };
+        // The trees: each bone's bend from its tree's wind, worked out exactly (see `response`), and from
+        // each onset its impulse response (it swings and settles); the bones' matrices from the root up.
+        const trees = k.flag('trees', true) ? k.tiered(3, 4, 6, 6) : 0;
+        const f = trees ? plant(aspect, trees) : null;
+        if (f) {
+          const events = k.events();
+          const R = new Array(f.bones.length), P = new Array(f.bones.length);
+          f.bones.forEach((b, bi) => {
+            const wind = f.winds[b.tree];
+            let bend = 0.6 * windBase, sway = 0;
+            for (const c of wind) {
+              const h = response(c.w, b.w0, b.zeta);
+              const v = c.a * windBase * h.gain * Math.sin(c.w * t + c.p - h.lag);
+              bend += v;
+              sway += v * c.side;
+            }
+            // Sound: each onset a knock that the bone answers as a damped oscillator (over by 10 s).
+            const wd = b.w0 * Math.sqrt(1 - b.zeta * b.zeta);
+            for (const e of events) {
+              if (e.age >= 10) continue;
+              bend += 0.9 * e.strength * Math.exp(-b.zeta * b.w0 * e.age) * Math.sin(wd * e.age) * (1 - (e.age / 10) ** 2);
+            }
+            const a = bend * b.give, c2 = sway * b.give * 0.6;
+            // Bend downwind (about z, wind along +x) and a little across (about x).
+            const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(c2), sb = Math.sin(c2);
+            const rz = [ca, -sa, 0, sa, ca, 0, 0, 0, 1];
+            const rx = [1, 0, 0, 0, cb, -sb, 0, sb, cb];
+            const mul = (m, n) => { const out = new Array(9); for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) out[r * 3 + c] = m[r * 3] * n[c] + m[r * 3 + 1] * n[3 + c] + m[r * 3 + 2] * n[6 + c]; return out; };
+            const own = mul(rz, rx);
+            const parent = b.parent < 0 ? null : b.parent;
+            const Rp = parent === null ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : R[parent];
+            const pivot = parent === null ? b.start : (() => {
+              const s = f.bones[parent].start, q = b.start.map((v, i) => v - s[i]), Rq = R[parent];
+              return [0, 1, 2].map((r) => P[parent][r] + Rq[r * 3] * q[0] + Rq[r * 3 + 1] * q[1] + Rq[r * 3 + 2] * q[2]);
+            })();
+            const Rb = mul(Rp, own);
+            R[bi] = Rb; P[bi] = pivot;
+            // The skin matrix: v -> pivot + Rb (v - start), column-major.
+            const tr = [0, 1, 2].map((r) => pivot[r] - (Rb[r * 3] * b.start[0] + Rb[r * 3 + 1] * b.start[1] + Rb[r * 3 + 2] * b.start[2]));
+            f.mats.set([Rb[0], Rb[3], Rb[6], 0, Rb[1], Rb[4], Rb[7], 0, Rb[2], Rb[5], Rb[8], 0, tr[0], tr[1], tr[2], 1], bi * 16);
+          });
+          gl.bindTexture(gl.TEXTURE_2D, boneTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, f.bones.length * 4, 1, 0, gl.RGBA, gl.FLOAT, f.mats);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        }
+        shown = { strikes: key, since: +Math.min(99, since).toFixed(2), listening, gust: +gust.toFixed(2), heavy: +heavy.toFixed(2), trees, bones: f ? f.bones.length : 0 };
         gl.bindFramebuffer(gl.FRAMEBUFFER, cloudFbo);
         gl.viewport(0, 0, cw, ch);
         gl.disable(gl.BLEND);
-        gl.useProgram(clouds);
-        gl.uniform1f(clouds.u.uAspect, aspect);
-        gl.uniform1f(clouds.u.uFlash, flash);
-        gl.uniform1f(clouds.u.uRumble, rumble * 0.5);
-        gl.uniform1f(clouds.u.uDark, Math.min(1, dark + 0.4 * heavy));
-        gl.uniform1f(clouds.u.uFlicker, k.phase(6.28));
-        gl.uniform3f(clouds.u.uWind, Math.cos(drift) * 40, 0, Math.sin(drift) * 40 * 0.32);
-        // The bolt's place in the clouds, from its place across the picture.
-        gl.uniform3f(clouds.u.uBolt, (boltX / aspect - 0.5) * aspect * 1.2 * 2.2, 1.6, 2.2);
+        gl.disable(gl.DEPTH_TEST);
+        gl.useProgram(cloudsProg);
+        gl.uniform1f(cloudsProg.u.uAspect, aspect);
+        gl.uniform1f(cloudsProg.u.uFlash, flash);
+        gl.uniform1f(cloudsProg.u.uRumble, rumble * 0.5);
+        gl.uniform1f(cloudsProg.u.uDark, Math.min(1, dark + 0.4 * heavy));
+        gl.uniform1f(cloudsProg.u.uFlicker, k.phase(6.28));
+        gl.uniform3f(cloudsProg.u.uWind, Math.cos(drift) * 40, 0, Math.sin(drift) * 40 * 0.32);
+        gl.uniform3f(cloudsProg.u.uBolt, (boltX / aspect - 0.5) * aspect * 1.2 * 2.2, 1.6, 2.2);
         k.fullscreen();
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, k.width, k.height);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.useProgram(sky);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, cloudTex);
@@ -1201,42 +1412,59 @@ Kit.start({
         gl.uniform2f(sky.u.uBoltAt, boltX / aspect, 0.6);
         gl.uniform1f(sky.u.uAspect, aspect);
         k.fullscreen();
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE);
-        if (flash > 0.02 && boltCount) {
+        if (flash > 0.01 && boltCount) {
+          gl.enable(gl.BLEND);
+          gl.blendEquation(gl.MAX);
+          gl.blendFunc(gl.ONE, gl.ONE);
           gl.useProgram(boltProg);
           gl.uniform1f(boltProg.u.uAspect, aspect);
-          gl.uniform1f(boltProg.u.uFlash, Math.min(1, flash * 1.5));
+          gl.uniform1f(boltProg.u.uPx, k.height);
+          gl.uniform1f(boltProg.u.uFlash, Math.min(1, flash * 1.3));
           gl.bindVertexArray(boltVao);
           gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, boltCount);
+          gl.blendEquation(gl.FUNC_ADD);
+          gl.disable(gl.BLEND);
         }
-        gl.useProgram(rain);
-        gl.uniform1f(rain.u.uAspect, aspect);
-        gl.uniform1f(rain.u.uFall, k.loop(1.5));
-        gl.uniform1f(rain.u.uWind, wind);
-        gl.uniform1f(rain.u.uFlash, flash);
-        gl.uniform1f(rain.u.uGust, Math.min(1.5, gust));
-        gl.bindVertexArray(null);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(DROPS * rainy * (1 + heavy)));
-        gl.disable(gl.BLEND);
+        // The far ground, then the trees in front of it.
+        const horizon = 0.5 - Math.tan(0.18) / Math.tan(FOV / 2) * 0.5;
         gl.useProgram(ground);
         gl.uniform1f(ground.u.uAspect, aspect);
         gl.uniform1f(ground.u.uFlash, flash);
+        gl.uniform1f(ground.u.uHorizon, horizon);
         k.fullscreen();
-        if (k.flag('trees', true)) {
+        if (f) {
+          gl.enable(gl.DEPTH_TEST);
+          const eye = [0 + 0.05 * Math.sin(rumble * 30), 1.6, 4];
+          const view = Kit.m4.lookAt(eye, [0, 1.6 + Math.tan(0.18) * 20, -16], [0, 1, 0]);
           gl.useProgram(tree);
-          gl.uniform1f(tree.u.uAspect, aspect);
-          gl.uniform1f(tree.u.uWind, wind);
-          gl.uniform1f(tree.u.uShake, rumble);
+          gl.uniformMatrix4fv(tree.u.uView, false, view);
+          gl.uniformMatrix4fv(tree.u.uProj, false, Kit.m4.perspective(FOV, aspect, 0.3, 200));
+          gl.uniform3fv(tree.u.uEye, eye);
+          const lx = (boltX / aspect - 0.5) * 2;
+          const fl = Math.hypot(lx, 0.6, -1);
+          gl.uniform3f(tree.u.uFlashDir, lx / fl, 0.6 / fl, -1 / fl);
           gl.uniform1f(tree.u.uFlash, flash);
-          gl.uniform1f(tree.u.uPush, treePush);
-          gl.uniform4f(tree.u.uPh, k.phase(8.98), k.phase(0.698), k.phase(0.17), k.phase(0.217));
-          const g = k.phase(60);
-          gl.uniform2f(tree.u.uGustAt, Math.cos(g) * 15.3, Math.sin(g) * 15.3);
-          gl.bindVertexArray(treeVao);
-          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, treeCount);
+          gl.uniform1f(tree.u.uAmbient, 0.25 + 0.6 * rumble * 0);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, boneTex);
+          gl.uniform1i(tree.u.uBones, 0);
+          gl.bindVertexArray(f.vao);
+          gl.drawArrays(gl.TRIANGLES, 0, f.count);
           gl.bindVertexArray(null);
+          gl.disable(gl.DEPTH_TEST);
         }
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(rain);
+        gl.uniform1f(rain.u.uAspect, aspect);
+        gl.uniform1f(rain.u.uFall, k.loop(1.5));
+        gl.uniform1f(rain.u.uWind, windy * (0.8 + 0.5 * Math.sin(k.phase(48.3)) + 0.3 * Math.sin(k.phase(13.4))) * (1 + 0.6 * heavy));
+        gl.uniform1f(rain.u.uFlash, flash);
+        gl.uniform1f(rain.u.uGust, Math.min(1.5, gust));
+        gl.uniform1f(rain.u.uPx, k.height);
+        gl.bindVertexArray(null);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(DROPS * 0.6 * rainy * (1 + heavy) * k.tiered(0.6, 1, 1.15, 1.3)));
+        gl.disable(gl.BLEND);
       },
     };
   },
