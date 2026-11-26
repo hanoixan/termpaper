@@ -133,6 +133,29 @@ describe('a frame', () => {
     expect(frame.push).toBeGreaterThan(0);
   });
 
+  it("starts each loop and phase, and shifts the shaders' hashes, at a point of the seed's own", () => {
+    const seen: string[] = [];
+    for (const seed of [9, 9, 10]) {
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeGl() as unknown as RenderingContext);
+      vi.spyOn(window, 'setTimeout').mockImplementation(((f: () => void) => { f(); return 0; }) as unknown as typeof setTimeout);
+      let frames = 0;
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => { if (frames++ < 1) f(0); return 0; });
+      load(`?t=2026-06-21T12:00:00Z&seed=${seed}`).start({
+        name: 'cycles', fps: 30,
+        setup: (k: Record<string, (...a: unknown[]) => number>) => ({ draw: () => seen.push(JSON.stringify([k.loop!(60), k.loop!(7), k.phase!(60) / (2 * Math.PI)])) }),
+      });
+      vi.restoreAllMocks();
+      document.body.innerHTML = '';
+    }
+    const [a, b, c] = seen.map((x) => JSON.parse(x) as number[]);
+    expect(a).toEqual(b);
+    expect(a![0]).not.toBeCloseTo(c![0]!, 3);
+    expect(a![0]).toBeCloseTo(a![2]!, 9);
+    expect(a![0]).not.toBeCloseTo(a![1]!, 3);
+    for (const v of a!) expect(v >= 0 && v < 1).toBe(true);
+    expect((load('') as unknown as { glsl: { noise: string } }).glsl.noise).toMatch(/uniform vec3 kSeed;[\s\S]*float hash11\(float p\) \{ p = fract\(\(p \+ kSeed\.x\)/);
+  });
+
   it('keeps every gate shut in silence', () => {
     const gates: number[] = [];
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeGl() as unknown as RenderingContext);

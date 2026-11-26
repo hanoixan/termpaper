@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sky through the screen</title>
-<meta name="description" content="The sky through the screen as through a window, where it really is now from where you are: a physically scattered atmosphere by day and at twilight, the sun, the moon with its phase, the planets, the bright stars, a field of faint ones and the Milky Way by night, the eye adapting to each. The stars glow in four groups that the sound's onsets light in turn (a seeded rhythm without sound), high onsets send shooting stars placed by the balance, and kept-up highs a meteor shower. Settings: latitude, longitude, facing, field of view, view height, sun and moon size, star count, constellation lines, sound strength.">
+<meta name="description" content="The sky through the screen as through a window, where it really is now from where you are: a physically scattered atmosphere by day and at twilight, the sun, the moon with its phase, the planets, the bright stars, a field of faint ones and the Milky Way by night, the eye adapting to each. The stars glow in four groups that the sound's onsets light in turn (a seeded rhythm without sound), high onsets send shooting stars placed by the balance, and kept-up highs a meteor shower. Settings: latitude, longitude, facing (each window its own way unless set), field of view, view height, sun and moon size, star count, constellation lines, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#02030a}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
-[{"id": "lat", "label": "Latitude (north +)", "type": "range", "min": -90, "max": 90, "step": 0.01, "live": true}, {"id": "lon", "label": "Longitude (east +)", "type": "range", "min": -180, "max": 180, "step": 0.01, "live": true}, {"id": "deg", "label": "Facing (degrees from north)", "type": "range", "min": 0, "max": 359, "step": 1, "live": true, "default": 180}, {"id": "fov", "label": "Field of view (degrees tall)", "type": "range", "min": 10, "max": 120, "step": 1, "live": true, "default": 55}, {"id": "alt", "label": "Altitude of the view (degrees)", "type": "range", "min": -10, "max": 80, "step": 1, "live": true, "default": 22}, {"id": "bodies", "label": "Sun and moon size", "type": "range", "min": 1, "max": 8, "step": 0.5, "live": true, "default": 4}, {"id": "stars", "label": "Stars", "type": "range", "min": 20, "max": 144, "step": 1, "live": true, "default": 144}, {"id": "lines", "label": "Constellation lines", "type": "switch", "default": false, "live": true}, {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}]
+[{"id": "lat", "label": "Latitude (north +)", "type": "range", "min": -90, "max": 90, "step": 0.01, "live": true}, {"id": "lon", "label": "Longitude (east +)", "type": "range", "min": -180, "max": 180, "step": 0.01, "live": true}, {"id": "deg", "label": "Facing (degrees from north; unset, the window's own toward the equator)", "type": "range", "min": 0, "max": 359, "step": 1, "live": true}, {"id": "fov", "label": "Field of view (degrees tall)", "type": "range", "min": 10, "max": 120, "step": 1, "live": true, "default": 55}, {"id": "alt", "label": "Altitude of the view (degrees)", "type": "range", "min": -10, "max": 80, "step": 1, "live": true, "default": 22}, {"id": "bodies", "label": "Sun and moon size", "type": "range", "min": 1, "max": 8, "step": 0.5, "live": true, "default": 4}, {"id": "stars", "label": "Stars", "type": "range", "min": 20, "max": 144, "step": 1, "live": true, "default": 144}, {"id": "lines", "label": "Constellation lines", "type": "switch", "default": false, "live": true}, {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}]
 </script>
 </head>
 <body>
@@ -398,13 +398,18 @@ const Kit = (() => {
     screen: 'out vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n',
     /** The pixel's place in the whole scene (gl_FragCoord is the canvas's, which may hold only a part). */
     frag: 'uniform vec2 kOrigin;\nvec2 fragPx() { return gl_FragCoord.xy + kOrigin; }\n',
-    /** Hashes, value noise, fbm and curl noise. */
+    /**
+     * Hashes, value noise, fbm and curl noise. Every hash is the seed's own (`kSeed`, set by the kit from
+     * the page's seed as each program is used), so whatever a page scatters or shapes with them differs
+     * from window to window, and is the same for the same seed.
+     */
     noise: `
-float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
-float hash12(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-vec2 hash22(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
-vec3 hash33(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+uniform vec3 kSeed;
+float hash11(float p) { p = fract((p + kSeed.x) * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float hash12(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hash13(vec3 p) { p = fract((p + kSeed) * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec2 hash22(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 hash33(vec3 p) { p = fract((p + kSeed) * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
 float noise2(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
@@ -612,6 +617,15 @@ vec3 curl(vec3 p) {
       rawUse(p);
       const at = p && p.u ? p.u.kOrigin : null;
       if (at) gl.uniform2f(at, capture ? 0 : origin[0], capture ? 0 : origin[1]);
+      const own = p && p.u ? p.u.kSeed : null;
+      if (own) gl.uniform3fv(own, seedShift());
+    };
+    // The seed's shift of the shaders' hashes (glsl.noise): three numbers 0 to 97, kept per seed.
+    let shiftFor = null, shift = null;
+    const seedShift = () => {
+      const s = seed();
+      if (shiftFor !== s) { shiftFor = s; shift = [0, 1, 2].map((i) => Math.round(rand(s, 'kSeed', i) * 97 * 1000) / 1000); }
+      return shift;
     };
     const program = (vs, fs, varyings) => {
       const shader = (type, src) => {
@@ -667,14 +681,21 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
+    const cycleAt = (period) => {
+      const ms = period * 1000;
+      return ((((frameAt % ms) + ms) % ms) / ms + rand(seed(), 'cycle', Math.round(period * 1e4))) % 1;
+    };
     const api = {
       gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
-      /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
-      loop: (period) => (((frameAt % (period * 1000)) + period * 1000) % (period * 1000)) / (period * 1000),
+      /**
+       * The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock, and
+       * started at a point of its own for the seed and the period (so two windows' motions are not in step).
+       */
+      loop: (period) => cycleAt(period),
       /** The same as an angle, 0 to 2 pi. */
-      phase: (period) => 2 * Math.PI * ((((frameAt % (period * 1000)) + period * 1000) % (period * 1000)) / (period * 1000)),
+      phase: (period) => 2 * Math.PI * cycleAt(period),
       /** The sound's events of the last 10 s at the frame's time, each { t, group, strength, pan }, with its `age` in s. */
       events: () => eventsAt(frameAt).map((e) => ({ ...e, age: (frameAt - e.t) / 1000 })),
       /** A slow gate (see gateAt), 0 to 1, for the frame's time. */
@@ -1050,7 +1071,9 @@ let LAT = 0, LON = 0, FACING = 180, VIEW_ALT = 22, FOV = 55, BODIES = 4;
 function readView() {
   LAT = Kit.num('lat', guessed[0], -90, 90);
   LON = Kit.num('lon', guessed[1], -180, 180);
-  FACING = ((Kit.num('deg', 180) % 360) + 360) % 360;
+  // Unset, each window faces its own way (from its seed) within 60 degrees of the equator's side.
+  const own = (LAT < 0 ? 0 : 180) + Math.round((Kit.rand(Kit.seed, 'facing') - 0.5) * 120);
+  FACING = ((Kit.num('deg', own) % 360) + 360) % 360;
   VIEW_ALT = Kit.num('alt', 22, -10, 80);
   FOV = Kit.num('fov', 55, 10, 120);
   BODIES = Kit.num('bodies', 4, 1, 8);

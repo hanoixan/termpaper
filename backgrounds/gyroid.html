@@ -404,13 +404,18 @@ const Kit = (() => {
     screen: 'out vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n',
     /** The pixel's place in the whole scene (gl_FragCoord is the canvas's, which may hold only a part). */
     frag: 'uniform vec2 kOrigin;\nvec2 fragPx() { return gl_FragCoord.xy + kOrigin; }\n',
-    /** Hashes, value noise, fbm and curl noise. */
+    /**
+     * Hashes, value noise, fbm and curl noise. Every hash is the seed's own (`kSeed`, set by the kit from
+     * the page's seed as each program is used), so whatever a page scatters or shapes with them differs
+     * from window to window, and is the same for the same seed.
+     */
     noise: `
-float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
-float hash12(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-vec2 hash22(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
-vec3 hash33(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+uniform vec3 kSeed;
+float hash11(float p) { p = fract((p + kSeed.x) * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float hash12(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hash13(vec3 p) { p = fract((p + kSeed) * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec2 hash22(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 hash33(vec3 p) { p = fract((p + kSeed) * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
 float noise2(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
@@ -618,6 +623,15 @@ vec3 curl(vec3 p) {
       rawUse(p);
       const at = p && p.u ? p.u.kOrigin : null;
       if (at) gl.uniform2f(at, capture ? 0 : origin[0], capture ? 0 : origin[1]);
+      const own = p && p.u ? p.u.kSeed : null;
+      if (own) gl.uniform3fv(own, seedShift());
+    };
+    // The seed's shift of the shaders' hashes (glsl.noise): three numbers 0 to 97, kept per seed.
+    let shiftFor = null, shift = null;
+    const seedShift = () => {
+      const s = seed();
+      if (shiftFor !== s) { shiftFor = s; shift = [0, 1, 2].map((i) => Math.round(rand(s, 'kSeed', i) * 97 * 1000) / 1000); }
+      return shift;
     };
     const program = (vs, fs, varyings) => {
       const shader = (type, src) => {
@@ -673,14 +687,21 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
+    const cycleAt = (period) => {
+      const ms = period * 1000;
+      return ((((frameAt % ms) + ms) % ms) / ms + rand(seed(), 'cycle', Math.round(period * 1e4))) % 1;
+    };
     const api = {
       gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
-      /** The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock. */
-      loop: (period) => (((frameAt % (period * 1000)) + period * 1000) % (period * 1000)) / (period * 1000),
+      /**
+       * The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock, and
+       * started at a point of its own for the seed and the period (so two windows' motions are not in step).
+       */
+      loop: (period) => cycleAt(period),
       /** The same as an angle, 0 to 2 pi. */
-      phase: (period) => 2 * Math.PI * ((((frameAt % (period * 1000)) + period * 1000) % (period * 1000)) / (period * 1000)),
+      phase: (period) => 2 * Math.PI * cycleAt(period),
       /** The sound's events of the last 10 s at the frame's time, each { t, group, strength, pan }, with its `age` in s. */
       events: () => eventsAt(frameAt).map((e) => ({ ...e, age: (frameAt - e.t) / 1000 })),
       /** A slow gate (see gateAt), 0 to 1, for the frame's time. */
@@ -1031,6 +1052,7 @@ vec3 env(vec3 d) {
 }
 float sheet(float f, float k) { return abs(f) / k - 0.045; }
 float field(vec3 p) {
+  vec3 seen = p;
   p = uSpin * p;
   float ball = length(p) - 1.75;
   float k = 3.2;
@@ -1047,9 +1069,10 @@ float field(vec3 p) {
   }
   knot -= 0.2;
   float d = uW.x * max(gyroid, ball) + uW.y * max(schwarz, ball) + uW.z * knot;
-  // Each ripple: a ring of waves going out from its point over the surface, fading.
+  // Each ripple: a ring of waves going out from its point over the surface, fading (its point on the
+  // side the eye sees, however the shape is turned).
   for (int i = 0; i < 4; i++) {
-    float r = length(p - uRipple[i].xyz) - uRipple[i].w;
+    float r = length(seen - uRipple[i].xyz) - uRipple[i].w;
     d += 0.05 * uRippleA[i] * sin(r * 16.0) * exp(-r * r * 12.0);
   }
   return d;
