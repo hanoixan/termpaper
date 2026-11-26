@@ -156,6 +156,32 @@ describe('a frame', () => {
     expect((load('') as unknown as { glsl: { noise: string } }).glsl.noise).toMatch(/uniform vec3 kSeed;[\s\S]*float hash11\(float p\) \{ p = fract\(\(p \+ kSeed\.x\)/);
   });
 
+  it('counts a cycle (lap) exactly as its loop goes back to 0', () => {
+    const at = (t: string) => {
+      let out: number[] = [];
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeGl() as unknown as RenderingContext);
+      vi.spyOn(window, 'setTimeout').mockImplementation(((f: () => void) => { f(); return 0; }) as unknown as typeof setTimeout);
+      let frames = 0;
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => { if (frames++ < 1) f(0); return 0; });
+      load(`?t=${t}&seed=9`).start({
+        name: 'laps', fps: 30,
+        setup: (k: Record<string, (...a: unknown[]) => number>) => ({ draw: () => { out = [k.loop!(4), k.lap!(4)]; } }),
+      });
+      vi.restoreAllMocks();
+      document.body.innerHTML = '';
+      return out;
+    };
+    const t0 = Date.parse('2026-06-21T12:00:00Z');
+    const [l0] = at(new Date(t0).toISOString());
+    // The moment this loop next goes back to 0, and 20 ms either side of it.
+    const wrap = t0 + Math.round((1 - l0!) * 4000);
+    const [before, lapBefore] = at(new Date(wrap - 20).toISOString());
+    const [after, lapAfter] = at(new Date(wrap + 20).toISOString());
+    expect(before).toBeGreaterThan(0.99);
+    expect(after).toBeLessThan(0.01);
+    expect(lapAfter).toBe(lapBefore! + 1);
+  });
+
   it('keeps every gate shut in silence', () => {
     const gates: number[] = [];
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeGl() as unknown as RenderingContext);

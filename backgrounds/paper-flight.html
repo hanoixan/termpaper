@@ -103,7 +103,7 @@ const Kit = (() => {
     // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
     // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
     full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, slices: 1, sliced: false, starsInTurn: null, starsHeard: null,
-    pixels: null, pixelsCoarse: null, pixelsSig: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
+    pixels: null, pixelsCoarse: null, pixelsSig: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null, continuity: null,
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -687,9 +687,15 @@ vec3 curl(vec3 p) {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return v;
     };
+    // A cycle's start for the seed: a fraction of its period (per period), the same for `loop`, `phase`
+    // and `lap`, so a count of cycles turns over exactly when its loop does.
+    const cycleStart = (period) => rand(seed(), 'cycle', Math.round(period * 1e4));
+    // The periods the page's cycles were asked for (the continuity reading checks each one's wrap).
+    const periodsAsked = new Set();
     const cycleAt = (period) => {
+      periodsAsked.add(period);
       const ms = period * 1000;
-      return ((((frameAt % ms) + ms) % ms) / ms + rand(seed(), 'cycle', Math.round(period * 1e4))) % 1;
+      return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
       gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
@@ -702,6 +708,11 @@ vec3 curl(vec3 p) {
       loop: (period) => cycleAt(period),
       /** The same as an angle, 0 to 2 pi. */
       phase: (period) => 2 * Math.PI * cycleAt(period),
+      /**
+       * How many cycles of `period` seconds have begun: it steps up exactly as `loop(period)` goes back to
+       * 0 (a page that counts cycles itself would step at another moment than its loop's: a jump).
+       */
+      lap: (period) => { periodsAsked.add(period); return Math.floor(frameAt / (period * 1000) + cycleStart(period)); },
       /** The sound's events of the last 10 s at the frame's time, each { t, group, strength, pan }, with its `age` in s. */
       events: () => eventsAt(frameAt).map((e) => ({ ...e, age: (frameAt - e.t) / 1000 })),
       /** A slow gate (see gateAt), 0 to 1, for the frame's time. */
@@ -818,6 +829,24 @@ vec3 curl(vec3 p) {
       return (hash >>> 0).toString(16);
     };
     /** The canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
+    /** 32 x 18 blocks' mean light, 0 to 255, of pixels `px` (`w` x `h`, RGBA). */
+    const signature = (px, w, h) => {
+      const sig = [];
+      for (let j = 0; j < 18; j++) for (let i = 0; i < 32; i++) {
+        const x0 = Math.floor(i * w / 32), x1 = Math.floor((i + 1) * w / 32), y0 = Math.floor(j * h / 18), y1 = Math.floor((j + 1) * h / 18);
+        let sum = 0, n = 0;
+        for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) { const q = (y * w + x) * 4; sum += 0.3 * px[q] + 0.59 * px[q + 1] + 0.11 * px[q + 2]; n++; }
+        sig.push(n ? Math.round(sum / n * 10) / 10 : 0);
+      }
+      return sig;
+    };
+    /** The signature of what the canvas holds now. */
+    const canvasSig = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return signature(readBack, w, h);
+    };
     const pixelHash = () => {
       const w = canvas.width, h = canvas.height;
       if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
@@ -875,14 +904,7 @@ vec3 curl(vec3 p) {
         state.pixelsCoarse = (hc >>> 0).toString(16);
         // And a signature: 32 x 18 blocks' mean light, 0 to 255 (the harness compares windows' within a
         // tolerance: a GPU may draw the same frame twice a few last bits apart).
-        const sig = [];
-        for (let j = 0; j < 18; j++) for (let i = 0; i < 32; i++) {
-          const x0 = Math.floor(i * fw / 32), x1 = Math.floor((i + 1) * fw / 32), y0 = Math.floor(j * fh / 18), y1 = Math.floor((j + 1) * fh / 18);
-          let sum = 0, n = 0;
-          for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) { const q = (y * fw + x) * 4; sum += 0.3 * whole[q] + 0.59 * whole[q + 1] + 0.11 * whole[q + 2]; n++; }
-          sig.push(n ? Math.round(sum / n * 10) / 10 : 0);
-        }
-        state.pixelsSig = sig;
+        state.pixelsSig = signature(whole, fw, fh);
       }
       let same = 0, n = 0;
       const [ox, oy] = origin;
@@ -927,6 +949,70 @@ vec3 curl(vec3 p) {
       }
       drawAt(at);
       state.probe = result;
+    };
+    // With the continuity parameter (the harness's), the page drawn without sound at its own frame steps
+    // over 4 s from now, and how much its picture changes from each frame to the next (the mean of its
+    // signature's blocks' changes): a frame changing far more than the frames round it is a jump (a
+    // cycle counted apart from its loop, a value re-picked, a wrap), where a motion speeding up changes
+    // each frame a little more than the last. `continuity` says how it went: the median and largest
+    // change, the largest spike (a change over the mean of the two before and the two after it, counted
+    // only where it changes the picture at all: more than 0.08 of 255) and where it is (ms from the
+    // start); then each cycle the page asked for (`loop`, `phase`, `lap`) across its next wrap, a spike
+    // there (`wraps`); and `smooth`: no spike of 3 or more.
+    const continuing = num('continuity', 0) > 0;
+    const measureContinuity = () => {
+      const at = Kit.now(), step = 1000 / fps, n = Math.round(4000 / step);
+      const changes = [];
+      let last = null;
+      try {
+        probe = { events: [], gates: {} };
+        for (let i = 0; i <= n; i++) {
+          drawAt(at + i * step);
+          const sig = canvasSig();
+          if (last) changes.push(sig.reduce((sum, v, j) => sum + Math.abs(v - last[j]), 0) / sig.length);
+          last = sig;
+        }
+      } finally {
+        probe = null;
+      }
+      // Each cycle the page asked for, across its next wrap (a phase scaled by a fraction, or counted
+      // apart from its loop, steps there): the change over the wrap against the changes either side.
+      const wraps = [];
+      const spikeOf = (c, round) => {
+        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+        return c > 0.08 ? c / Math.max(near, 0.02) : 0;
+      };
+      try {
+        probe = { events: [], gates: {} };
+        for (const period of [...periodsAsked].filter((v) => v * 1000 > step * 4).sort((a, b) => a - b).slice(0, 24)) {
+          const ms = period * 1000;
+          const from = ((((at % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
+          const wrapAt = at + Math.ceil((1 - from) * ms) ;
+          const sigs = [-2, -1, 0, 1].map((i) => { drawAt(wrapAt + i * step); return canvasSig(); });
+          const ch = [1, 2, 3].map((i) => sigs[i].reduce((sum, v, j) => sum + Math.abs(v - sigs[i - 1][j]), 0) / sigs[i].length);
+          wraps.push({ period, spike: +spikeOf(ch[1], [ch[0], ch[2]]).toFixed(1) });
+        }
+      } finally {
+        probe = null;
+      }
+      drawAt(at);
+      const sorted = [...changes].sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
+      const largest = sorted[sorted.length - 1];
+      let spike = 0, spikeAt = -1;
+      changes.forEach((c, i) => {
+        const round = [changes[i - 2], changes[i - 1], changes[i + 1], changes[i + 2]].filter((v) => v !== undefined);
+        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+        const r = c > 0.08 ? c / Math.max(near, 0.02) : 0;
+        if (r > spike) { spike = r; spikeAt = i; }
+      });
+      state.continuity = {
+        frames: changes.length, stepMs: +step.toFixed(1),
+        median: +median.toFixed(3), largest: +largest.toFixed(3),
+        spike: +spike.toFixed(1), atMs: spikeAt < 0 ? null : Math.round((spikeAt + 1) * step),
+        wraps, smooth: spike < 3 && wraps.every((w) => w.spike < 3),
+        changes: changes.map((c) => +c.toFixed(2)),
+      };
     };
     // A change of quality or settings: the size follows, listening follows Sound strength; the page hears
     // it (`onParams`).
@@ -987,6 +1073,7 @@ vec3 curl(vec3 p) {
           captureWhole(at);
         }
         if (probing && !state.probe) measure();
+        if (continuing && !state.continuity) measureContinuity();
       } catch (e) {
         return still(String((e && e.message) || e), 'failed');
       }
@@ -1314,7 +1401,10 @@ Kit.start({
         gl.uniform3fv(sky.u.uFar, c(4)); gl.uniform3fv(sky.u.uNear, c(5));
         gl.uniform2fv(sky.u.uSun, sunAt);
         gl.uniform1f(sky.u.uNight, Math.min(1, night));
-        gl.uniform1f(sky.u.uCloud, 3 * Math.floor(k.loop(240) * 240 * 2) / 480 * 2);
+        // The clouds drift on in steps of their own, counted over 256 of the 4-minute loops (a loop's end
+        // would set them back to its start: a jump every 4 minutes; this way one every 17 hours, kept small
+        // for the shader's precision).
+        gl.uniform1f(sky.u.uCloud, 6 * ((((k.lap(240) % 256) + 256) % 256) + Math.floor(k.loop(240) * 480) / 480));
         gl.uniform1f(sky.u.uSea, Math.floor(k.loop(8) * 8 * 4));
         gl.uniform1f(sky.u.uSeed, (k.seed % 997) * 0.37);
         gl.uniform4fv(sky.u.uStars, k.stars());
