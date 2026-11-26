@@ -1126,6 +1126,39 @@ vec3 curl(vec3 p) {
   return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, starsAt, get seed() { return seed(); }, get quality() { return quality(); } };
 })();
 // ---- end of the kit ----
+// The shaders' hashes and noise, by the names the kit's have, but hashed as integers: the kit's float
+// hashes (fract of products) come out differently where coordinates are large if a shader is compiled
+// another way (seen: one window's picture differing from another's at the scene's sides), and integers
+// do not. Seeded as the kit's are (its kSeed, set as each program is used); a coordinate counts to 1/64.
+const NOISE = `
+uniform vec3 kSeed;
+uint ihash(uint x) { x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+uint seedU() { return uint(kSeed.x * 1000.0) * 7919u ^ uint(kSeed.y * 1000.0) * 104729u ^ uint(kSeed.z * 1000.0) * 1299709u; }
+uint key(float v) { return uint(int(floor(v * 64.0))); }
+float u01(uint h) { return float(h >> 8u) / 16777216.0; }
+uint h2u(vec2 p) { return ihash(key(p.x) ^ ihash(key(p.y) ^ ihash(seedU()))); }
+uint h3u(vec3 p) { return ihash(key(p.x) ^ ihash(key(p.y) ^ ihash(key(p.z) ^ ihash(seedU())))); }
+float hash11(float p) { return u01(ihash(key(p) ^ ihash(seedU() + 17u))); }
+float hash12(vec2 p) { return u01(h2u(p)); }
+float hash13(vec3 p) { return u01(h3u(p)); }
+vec2 hash22(vec2 p) { uint h = h2u(p); return vec2(u01(h), u01(ihash(h))); }
+vec3 hash33(vec3 p) { uint h = h3u(p), g = ihash(h); return vec3(u01(h), u01(g), u01(ihash(g))); }
+float noise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
+    mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y),
+    u.z);
+}
+float fbm2(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * noise2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+float fbm3(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * noise3(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+`;
 // An ant farm: a formicarium of two panes of glass a few millimetres apart with soil between, on a desk,
 // seen side on. Everything is in centimetres: the glass's inside is 24 wide, its soil about 11.5 deep.
 //
@@ -1609,7 +1642,7 @@ uniform int uFoods;
 uniform vec4 uMound[3];
 uniform int uTier;
 ${Kit.glsl.frag}
-${Kit.glsl.noise}
+${NOISE}
 float sv(int i) { vec4 v = uSurf[i / 4]; int c = i - (i / 4) * 4; return c == 0 ? v.x : c == 1 ? v.y : c == 2 ? v.z : v.w; }
 float surfY(float x) {
   float u = clamp((x + ${HALF.toFixed(1)}) / ${W.toFixed(1)} * ${(SURF_N - 1).toFixed(1)}, 0.0, ${(SURF_N - 1).toFixed(1)});
@@ -1868,7 +1901,7 @@ out vec4 o;
 uniform vec3 uHead, uMeso, uGaster, uLegs, uMajor;
 uniform vec3 uLamp;
 uniform vec3 uSoilA;
-${Kit.glsl.noise}
+${NOISE}
 const vec3 LDIR = normalize(vec3(-0.35, 0.55, 0.76));
 // The nearest surface so far: its depth above the glass (z), its normal, albedo and gloss.
 float bz; vec3 bn; vec3 balb; float bgl; float bcov;
@@ -2082,7 +2115,7 @@ in vec2 vP;
 out vec4 o;
 uniform vec3 uLamp, uSky;
 uniform float uDay, uSurfMean;
-${Kit.glsl.noise}
+${NOISE}
 void main() {
   vec2 p = vP;
   vec3 r = vec3(0.0);
@@ -2636,6 +2669,10 @@ Kit.start({
         const ns = Math.min(MAX_SPRITES, sprites.length);
         for (let i = 0; i < ns; i++) spriteData.set(sprites[i], i * 12);
 
+        // The view: the glass and its frame filling the width, or the soil and the air above it the height,
+        // whichever is less; centred on what must show.
+        const scale = Math.min(k.width / VIEW_W, k.height / (VIEW_Y1 - VIEW_Y0));
+        const origin = [k.width / 2, k.height / 2 - (VIEW_Y0 + VIEW_Y1) / 2 * scale];
         // ---- What it says of itself.
         const lengthAt = (d) => { const s = standing(plan, d); let L = 0; for (let i = 0; i < plan.elems.length; i++) { const e = plan.elems[i]; if (e.kind !== 0) continue; if (i < s.done) L += e.len; else if (i === s.active) L += e.len * s.share; } return L; };
         if (!plan.grows) {
@@ -2672,11 +2709,7 @@ Kit.start({
         gl.bindTexture(gl.TEXTURE_2D, maskTex);
         gl.generateMipmap(gl.TEXTURE_2D);
 
-        // ---- The view: the glass and its frame filling the width, or the soil and the air above it the
-        // height, whichever is less; centred on what must show.
-        const scale = Math.min(k.width / VIEW_W, k.height / (VIEW_Y1 - VIEW_Y0));
-        const origin = [k.width / 2, k.height / 2 - (VIEW_Y0 + VIEW_Y1) / 2 * scale];
-        // The light: the lamp's warm, the day's through the window by the local hour.
+        // ---- The light: the lamp's warm, the day's through the window by the local hour.
         const hour = ((k.now() / 3600000) % 24 + 24) % 24;
         const dayLight = smooth(6, 8.5, hour) * (1 - smooth(17.5, 20, hour));
         const lamp = [1.08 + 0.05 * dayLight, 0.96 + 0.06 * dayLight, 0.82 + 0.16 * dayLight];

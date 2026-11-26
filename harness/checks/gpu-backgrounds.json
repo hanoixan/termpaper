@@ -4719,7 +4719,8 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixelsSig"
+              "info.pixelsSig",
+              "info.extra.digest"
             ],
             "near": {
               "info.pixelsSig": 2
@@ -4784,7 +4785,8 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixelsSig"
+              "info.pixelsSig",
+              "info.extra.digest"
             ],
             "near": {
               "info.pixelsSig": 2
@@ -4849,7 +4851,8 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixelsSig"
+              "info.pixelsSig",
+              "info.extra.digest"
             ],
             "near": {
               "info.pixelsSig": 2
@@ -4914,7 +4917,8 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixelsSig"
+              "info.pixelsSig",
+              "info.extra.digest"
             ],
             "near": {
               "info.pixelsSig": 2

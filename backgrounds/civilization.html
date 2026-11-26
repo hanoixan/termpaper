@@ -1130,6 +1130,39 @@ vec3 curl(vec3 p) {
   return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, starsAt, get seed() { return seed(); }, get quality() { return quality(); } };
 })();
 // ---- end of the kit ----
+// The shaders' hashes and noise, by the names the kit's have, but hashed as integers: the kit's float
+// hashes (fract of products) come out differently where coordinates are large if a shader is compiled
+// another way (seen: one window's picture differing from another's at the scene's sides), and integers
+// do not. Seeded as the kit's are (its kSeed, set as each program is used); a coordinate counts to 1/64.
+const NOISE = `
+uniform vec3 kSeed;
+uint ihash(uint x) { x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+uint seedU() { return uint(kSeed.x * 1000.0) * 7919u ^ uint(kSeed.y * 1000.0) * 104729u ^ uint(kSeed.z * 1000.0) * 1299709u; }
+uint key(float v) { return uint(int(floor(v * 64.0))); }
+float u01(uint h) { return float(h >> 8u) / 16777216.0; }
+uint h2u(vec2 p) { return ihash(key(p.x) ^ ihash(key(p.y) ^ ihash(seedU()))); }
+uint h3u(vec3 p) { return ihash(key(p.x) ^ ihash(key(p.y) ^ ihash(key(p.z) ^ ihash(seedU())))); }
+float hash11(float p) { return u01(ihash(key(p) ^ ihash(seedU() + 17u))); }
+float hash12(vec2 p) { return u01(h2u(p)); }
+float hash13(vec3 p) { return u01(h3u(p)); }
+vec2 hash22(vec2 p) { uint h = h2u(p); return vec2(u01(h), u01(ihash(h))); }
+vec3 hash33(vec3 p) { uint h = h3u(p), g = ihash(h); return vec3(u01(h), u01(g), u01(ihash(g))); }
+float noise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
+    mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y),
+    u.z);
+}
+float fbm2(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * noise2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+float fbm3(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * noise3(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+`;
 // Civilization: one site from the end of the ice age to the far future, then the next (the seed and the
 // loop's number pick it), seen from the air. A loop runs from 11000 BCE to 2400 CE in the time scale's
 // clock (kept across a change of scale), the date at any moment a function of the seed and the time.
@@ -1804,7 +1837,7 @@ uniform float uR, uRF, uYear, uIce, uSnow, uAutumn, uSea, uForest, uFarm, uEra;
 uniform vec4 uPulse[4];
 ${COMMON}
 ${SHADOW}
-${Kit.glsl.noise}
+${NOISE}
 vec4 site(vec2 xz) { return texture(uMap, (xz + ${MAP.toFixed(1)}) / ${(2 * MAP).toFixed(1)}); }
 // Tree crowns seen from above: cells of crowns, each a dome lit by the sun, dark gaps between.
 vec3 canopy(vec2 p, vec3 base, out float crown) {
@@ -1947,7 +1980,7 @@ uniform float uIce, uRiverMode;
 uniform sampler2D uMap;
 ${COMMON}
 ${SHADOW}
-${Kit.glsl.noise}
+${NOISE}
 void main() {
   vec2 xz = vW.xz;
   vec4 s = texture(uMap, (xz + ${MAP.toFixed(1)}) / ${(2 * MAP).toFixed(1)});
@@ -2004,7 +2037,7 @@ uniform vec3 uLampCol;
 uniform vec2 uC;
 ${COMMON}
 ${SHADOW}
-${Kit.glsl.noise}
+${NOISE}
 void main() {
   float kind = vB.y, w = vB.x;
   float across = vUV.y / w + 0.5;
@@ -2116,7 +2149,7 @@ out vec4 o;
 uniform float uLitShare, uWarmth, uHour;
 ${COMMON}
 ${SHADOW}
-${Kit.glsl.noise}
+${NOISE}
 void main() {
   vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
   if (dot(n, uEye - vW) < 0.0) n = -n;
@@ -2271,7 +2304,7 @@ out vec4 o;
 uniform float uLeaf, uAutumn, uIce;
 ${COMMON}
 ${SHADOW}
-${Kit.glsl.noise}
+${NOISE}
 void main() {
   // Clumps of leaves: the crown's normal bent by lumps, darker in the hollows between them.
   vec3 q = vW * 0.9 + vSeed * 40.0;
@@ -2999,6 +3032,8 @@ Kit.start({
           roads: S.roadsAt(year), cars: carsNow, people: peopleNow, boats: boatsNow, trains: trainsNow, flyers: flyersNow, herds: herdsNow,
           glows: ng, sea: +sea.toFixed(1), sun: +sunAlt.toFixed(1), night: +night.toFixed(2), festival: +festival.toFixed(2), fireworks,
           pulses: pulses.length, camera: Math.round(dist), plan: S.growth,
+          // A digest of what is drawn (the parts', movers' and glows' numbers), to tell two windows' apart.
+          digest: (() => { let h = 0x811c9dc5; const f = (arr, n) => { for (let i = 0; i < n; i++) h = Math.imul(h ^ Math.round(arr[i] * 100), 0x01000193); }; f(boxData, nb * 16); f(rndData, nrd * 16); f(moverData, nm * 12); f(glowData, ng * 8); return (h >>> 0).toString(16); })(),
           // Whether the sound's events and gate reach the city (the harness's reading, with made-up sound).
           reacting: { district: pulses.some((p) => p.light > 0.01), surge: pulses.some((p) => p.surge > 0.01), festival: festival > 0.01 && (fireworks > 0 || lanternsLit > 0) },
         };
