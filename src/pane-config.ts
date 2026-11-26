@@ -14,7 +14,7 @@
  * next file in its folder (background-files.ts): the pane's own from then on.
  */
 
-import { optionsOf, PageOptionsArea, withOptions } from './background-options';
+import { optionsOf, PageOptionsArea, renamedPage, withOptions } from './background-options';
 import { FileArrows } from './background-files';
 import { listShells, pickerEntries, pickShell } from './shell-picker';
 import type { ShellInfo } from './shell-picker';
@@ -174,7 +174,7 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
   page.type = 'text';
   page.spellcheck = false;
   page.placeholder = WINDOWS;
-  page.value = own.pageUrl ?? '';
+  page.value = renamedPage(own.pageUrl ?? '');
   page.setAttribute('aria-label', 'Background webpage');
   page.addEventListener('change', () => set('pageUrl', page.value.trim() || undefined));
   // From the pane's page, or the window's while it has none: the one the arrows reach becomes the pane's.
@@ -223,7 +223,7 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
     imageName.classList.toggle('pane-config-own', !!own.imagePath);
     clear.disabled = !own.imagePath;
     imageArrows.show(own.imagePath ?? window.backgroundImagePath);
-    pageArrows.show(own.pageUrl ?? window.backgroundPageUrl);
+    pageArrows.show(renamedPage(own.pageUrl ?? window.backgroundPageUrl));
     const value = own.opacity ?? window.backgroundImageOpacity;
     if (document.activeElement !== opacity) opacity.value = String(value);
     opacityLabel.textContent = own.opacity === undefined ? `${WINDOWS} (${value}%)` : `${value}%`;
@@ -232,7 +232,7 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
     rows.page.hidden = type !== 'webpage';
     rows.network.hidden = type !== 'webpage';
     options.element.hidden = type !== 'webpage';
-    options.show(type === 'webpage' ? own.pageUrl ?? window.backgroundPageUrl : '');
+    options.show(type === 'webpage' ? renamedPage(own.pageUrl ?? window.backgroundPageUrl) : '');
     rows.opacity.hidden = type === 'none';
     rows.screen.hidden = type === 'none';
   }

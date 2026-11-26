@@ -1,4 +1,4 @@
-import { parsePageOptionsMap, type PageOptions } from './background-options';
+import { parsePageOptionsMap, renamedOptions, renamedPage, type PageOptions } from './background-options';
 import { invoke } from './invoke';
 import type { ITheme } from '@xterm/xterm';
 import { stableStringify } from './layout';
@@ -237,7 +237,10 @@ export function parseSettings(raw: string): Settings {
   // Restoring turned off before the launch window was (`restoreSession`): Termpaper started in a new
   // window, as it does with the launch window off. Once: what is saved has the new key only.
   if (!('showLaunchWindow' in parsed) && (parsed as Record<string, unknown>).restoreSession === false) merged.showLaunchWindow = false;
-  merged.backgroundPageOptions = parsePageOptionsMap((parsed as Record<string, unknown>).backgroundPageOptions);
+  // Pages installed with Termpaper that were replaced: their addresses, and what was saved for them,
+  // carried to their replacements.
+  merged.backgroundPageOptions = renamedOptions(parsePageOptionsMap((parsed as Record<string, unknown>).backgroundPageOptions));
+  merged.backgroundPageUrl = renamedPage(merged.backgroundPageUrl);
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   if (merged.backgroundType !== 'webpage') merged.backgroundType = 'image';
   // The tabs' sizes, within Settings' ranges (tab-look.ts).

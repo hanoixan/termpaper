@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-import { DEFAULT_QUALITY, forgetManifest, mergePageOptions, optionsOf, PageOptionsArea, parseManifest, parsePageOptionsMap, SCREEN_SPACE_SEED, seedOf, withOptions, type PageOptions } from '../src/background-options';
+import { DEFAULT_QUALITY, forgetManifest, mergePageOptions, optionsOf, PageOptionsArea, parseManifest, parsePageOptionsMap, renamedOptions, renamedPage, SCREEN_SPACE_SEED, seedOf, withOptions, type PageOptions } from '../src/background-options';
 import { BACKGROUND_FRAME_ID, BackgroundPage, paramsFor } from '../src/background-page';
 import { parseSettings, type Settings } from '../src/settings';
 import { paneSettings } from '../src/pane-backdrop';
@@ -156,5 +156,25 @@ describe('a page\'s params', () => {
     expect(opens()).toHaveLength(2);
     expect((opens()[1]![1] as { boot: { values: Record<string, number> } }).boot.values).toEqual({ lat: 3 });
     bg.apply(settings({ backgroundType: 'image' }));
+  });
+});
+
+describe("the installed pages that were replaced", () => {
+  const dir = 'file:///C:/Program%20Files/Termpaper/backgrounds/';
+  it("names an old address as its replacement's, its query kept, and nothing else", () => {
+    expect(renamedPage(`${dir}fractal-forest.html?season=autumn`)).toBe(`${dir}topologica.html?season=autumn`);
+    expect(renamedPage(`${dir}growing-garden.html`)).toBe(`${dir}plant.html`);
+    expect(renamedPage('/usr/lib/Termpaper/backgrounds/kelp-reef.html#x')).toBe('/usr/lib/Termpaper/backgrounds/aquarium.html#x');
+    expect(renamedPage(`${dir}gyroid.html`)).toBe(`${dir}gyroid.html`);
+    expect(renamedPage('file:///C:/mine/kelp-reef.html')).toBe('file:///C:/mine/kelp-reef.html');
+  });
+  it("moves what was saved for an old address to its replacement's, unless the replacement has its own", () => {
+    const moved = renamedOptions({ [`${dir}kelp-reef.html`]: { quality: 0.3 }, [`${dir}growing-garden.html`]: { quality: 0.2 }, [`${dir}plant.html`]: { quality: 0.9 } });
+    expect(moved).toEqual({ [`${dir}aquarium.html`]: { quality: 0.3 }, [`${dir}plant.html`]: { quality: 0.9 } });
+  });
+  it("is carried out as the settings are read", () => {
+    const s = parseSettings(JSON.stringify({ backgroundPageUrl: `${dir}fractal-forest.html`, backgroundPageOptions: { [`${dir}fractal-forest.html`]: { quality: 0.7 } } }));
+    expect(s.backgroundPageUrl).toBe(`${dir}topologica.html`);
+    expect(s.backgroundPageOptions).toEqual({ [`${dir}topologica.html`]: { quality: 0.7 } });
   });
 });

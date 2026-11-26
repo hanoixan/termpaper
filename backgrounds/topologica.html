@@ -3,17 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fractal forest</title>
-<meta name="description" content="A slow flight over rolling hills of branching fractal trees, on a great loop worked out from the time, with the trees grown from the seed. A low onset in the sound startles birds up from a tree, to settle again within seconds, onsets rock the canopy, and kept-up loudness brings the season's leaves, petals or snow falling. Settings: speed, tree density, season, bird count, terrain roughness, sound strength.">
+<title>Topologica</title>
+<meta name="description" content="A slow flight over a land of rolling ground and mesas, drawn as a topographic map in glowing vector lines: contours a fixed height apart, every fifth heavier, the focus racking from the near land to the far so detail swims into and out of the lens's blur. The land repeats exactly and the flight is worked out from the seed and the time. An onset in the sound sends a survey ring spreading over the land (low near, high far, placed by the balance), onsets push the flight on, and kept-up loudness brings in the contours between. Settings: speed, contour spacing, terrain roughness, mesas, line colour, depth of field, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#c9b79a}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
-{"id": "speed", "label": "Speed (metres a second)", "type": "range", "min": 0, "max": 60, "step": 1, "live": true, "default": 5},
-{"id": "trees", "label": "Tree density", "type": "range", "min": 0.1, "max": 1, "step": 0.05, "live": true, "default": 0.8},
-{"id": "season", "label": "Season", "type": "choice", "options": [{"value": "spring", "label": "Spring"}, {"value": "summer", "label": "Summer"}, {"value": "autumn", "label": "Autumn"}, {"value": "winter", "label": "Winter"}], "default": "summer", "live": true},
-{"id": "birds", "label": "Birds", "type": "range", "min": 0, "max": 384, "step": 8, "live": true, "default": 160},
-{"id": "rough", "label": "Terrain roughness", "type": "range", "min": 0, "max": 3, "step": 0.1, "live": true, "default": 1},
+{"id": "speed", "label": "Speed (metres a second)", "type": "range", "min": 0, "max": 200, "step": 1, "live": true, "default": 30},
+{"id": "spacing", "label": "Contour spacing (metres)", "type": "range", "min": 2, "max": 30, "step": 1, "live": true, "default": 8},
+{"id": "rough", "label": "Terrain roughness", "type": "range", "min": 0.3, "max": 2, "step": 0.05, "live": true, "default": 1},
+{"id": "mesas", "label": "Mesas", "type": "range", "min": 0, "max": 1, "step": 0.05, "live": true, "default": 0.6},
+{"id": "colour", "label": "Line colour", "type": "choice", "options": [{"value": "cyan", "label": "Cyan"}, {"value": "amber", "label": "Amber"}, {"value": "green", "label": "Green"}, {"value": "blueprint", "label": "Blueprint"}], "default": "cyan", "live": true},
+{"id": "dof", "label": "Depth of field", "type": "range", "min": 0, "max": 1, "step": 0.05, "live": true, "default": 0.6},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
 </script>
@@ -900,428 +901,258 @@ vec3 curl(vec3 p) {
 })();
 // ---- end of the kit ----
 
-const GRID = 150;
-const STEP = 1.6;
-const TREE_CELL = 5.5;
-const TREES_X = 44, TREES_Z = 44;
-const TEMPLATES = 4;
-const SEGS = 40;
-/** The flight: round a circle this many metres across, so the place is exact from the clock alone. */
-const LOOP_RADIUS = 800;
-/** The birds a low onset startles from a tree, and how long they are up. */
-const STARTLED = 24, UP = 8;
+// The land: a heightfield PERIOD metres a side that repeats exactly, so the flight's place is exact
+// modulo it; rolling ground cut by mesas (flat tops, sheer sides) and strata. Drawn as a topographic map
+// is: contour lines a constant spacing apart in height, every fifth heavier, glowing on the dark.
+const PERIOD = 2048;
 
-const COMMON = `
+const LAND = `
 ${Kit.glsl.noise}
-uniform float uRough;
-float terrain(vec2 p) { return 22.0 * fbm2(p * 0.009) + 5.0 * uRough * fbm2(p * 0.045 + 7.0) - 14.0; }
-const vec3 SUN = normalize(vec3(-0.55, 0.42, -0.72));
-vec3 hazed(vec3 col, float dist, float y) {
-  vec3 sky = mix(vec3(0.85, 0.72, 0.55), vec3(0.55, 0.65, 0.8), clamp(y, 0.0, 1.0));
-  return mix(sky, col, exp(-dist * 0.0062));
+const float PERIOD = ${PERIOD.toFixed(1)};
+uniform float uRough, uMesa, uSeed;
+// Value noise over cells of size \`cell\`, wrapping every PERIOD (so the land repeats).
+float wnoise(vec2 p, float cell) {
+  float n = PERIOD / cell;
+  vec2 q = p / cell, i = floor(q), f = fract(q);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  vec2 a = mod(i, n), b = mod(i + 1.0, n);
+  return mix(mix(hash12(a + uSeed), hash12(vec2(b.x, a.y) + uSeed), u.x), mix(hash12(vec2(a.x, b.y) + uSeed), hash12(b + uSeed), u.x), u.y);
+}
+float ground(vec2 p, int octaves) {
+  float h = 0.0, amp = 0.5, cell = 512.0;
+  for (int i = 0; i < 7; i++) {
+    if (i >= octaves) break;
+    h += amp * wnoise(p, cell);
+    amp *= 0.5 * uRough + (i == 0 ? 0.0 : 0.0);
+    cell *= 0.5;
+  }
+  return h;
+}
+float height(vec2 p, int octaves) {
+  float base = ground(p, octaves);
+  // Mesas: where a broad field rises past its edge, a flat top with a little rubble, sheer sides.
+  float field = wnoise(p + 300.0, 256.0) * 0.7 + wnoise(p, 128.0) * 0.3;
+  float edge = 0.58 - 0.12 * uMesa;
+  float mesa = smoothstep(edge - 0.008, edge + 0.008, field) * uMesa;
+  float top = 0.62 + 0.03 * wnoise(p, 32.0);
+  float h = mix(base, top, mesa);
+  // Strata: soft steps in the rolling ground.
+  float steps = h * 14.0;
+  h = mix(h, (floor(steps) + smoothstep(0.35, 0.65, fract(steps))) / 14.0, 0.35 * (1.0 - mesa));
+  return h * 320.0;
 }`;
 
-const SKY_FS = `
+const TOPO_FS = `
 in vec2 vUv;
 out vec4 o;
-uniform vec3 uF, uR, uU;
+uniform vec3 uEye, uF, uR, uU;
 uniform vec2 uTan;
-${COMMON}
-void main() {
-  vec2 p = vUv * 2.0 - 1.0;
-  vec3 d = normalize(uF + p.x * uTan.x * uR + p.y * uTan.y * uU);
-  vec3 col = mix(vec3(0.92, 0.76, 0.56), vec3(0.42, 0.56, 0.78), smoothstep(-0.05, 0.5, d.y));
-  float s = max(dot(d, SUN), 0.0);
-  col += vec3(1.0, 0.8, 0.5) * (pow(s, 300.0) * 2.0 + pow(s, 12.0) * 0.35);
-  o = vec4(col, 1.0);
-}`;
-
-// The ground's grid, laid out ahead of the camera along its heading.
-const GROUND_VS = `
-in vec2 aGrid;
-uniform mat4 uView, uProj;
+uniform float uSpacing, uMinor, uPx;
+uniform int uSteps, uOctaves;
+uniform vec3 uInk, uPaper;
+uniform vec4 uPing[4];
+uniform vec3 uPingCol[4];
 uniform vec2 uOrigin;
-uniform vec4 uAxes;
-out vec3 vW;
-${COMMON}
+${LAND}
 void main() {
-  vec2 xz = uOrigin + aGrid.x * uAxes.xy - aGrid.y * uAxes.zw;
-  vW = vec3(xz.x, terrain(xz), xz.y);
-  gl_Position = uProj * uView * vec4(vW, 1.0);
-}`;
-const GROUND_FS = `
-in vec3 vW;
-out vec4 o;
-uniform vec3 uEye, uGround;
-${COMMON}
-void main() {
-  vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
-  if (n.y < 0.0) n = -n;
-  float lit = max(dot(n, SUN), 0.0);
-  vec3 col = mix(uGround, vec3(0.32, 0.28, 0.16), noise2(vW.xz * 0.2)) * (0.35 + 0.8 * lit);
-  o = vec4(hazed(col, length(vW - uEye), 0.1), 1.0);
-}`;
-
-const TREE = `
-uniform vec2 uCell0;
-uniform float uDensity;
-uniform sampler2D uTrees;
-bool tree(int i, out vec2 xz, out vec3 h, out float kind, out float size, out mat2 r) {
-  vec2 cell = uCell0 + vec2(float(i % ${TREES_X}), float(i / ${TREES_X}));
-  h = hash33(vec3(cell * 1.37, 4.0));
-  kind = floor(h.z * ${TEMPLATES.toFixed(1)});
-  xz = (cell + 0.2 + 0.6 * h.xy) * ${TREE_CELL.toFixed(1)};
-  size = 0.9 + 0.7 * fract(h.x * 13.0);
-  float turn = h.y * 6.2831;
-  r = mat2(cos(turn), -sin(turn), sin(turn), cos(turn));
-  return fract(h.y * 31.7) < uDensity;
-}`;
-
-// A branch: one of a tree's segments (from its template's row of the data texture), drawn as a
-// quad facing the camera.
-const BRANCH_VS = `
-uniform mat4 uView, uProj;
-uniform vec3 uEye;
-out vec3 vCol;
-out float vDist;
-${COMMON}
-${TREE}
-void main() {
-  int i = gl_InstanceID / ${SEGS};
-  int seg = gl_InstanceID - i * ${SEGS};
-  vec2 xz; vec3 h; float kind, size; mat2 r;
-  bool here = tree(i, xz, h, kind, size, r);
-  vec4 a = texelFetch(uTrees, ivec2(seg * 2, int(kind)), 0);
-  vec4 b = texelFetch(uTrees, ivec2(seg * 2 + 1, int(kind)), 0);
-  vDist = 0.0;
-  vCol = vec3(0.0);
-  if (!here || (a.w <= 0.0 && b.w <= 0.0)) {
-    gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
-    return;
+  vec2 q = vUv * 2.0 - 1.0;
+  vec3 d = normalize(uF + q.x * uTan.x * uR + q.y * uTan.y * uU);
+  // March down to the land: each step as far as the height above it allows.
+  float t = 1.0;
+  float hit = 0.0;
+  for (int i = 0; i < 200; i++) {
+    if (i >= uSteps) break;
+    vec3 p = uEye + d * t;
+    float above = p.y - height(p.xz + uOrigin, uOctaves);
+    if (above < 0.05 * t * 0.01 + 0.05) { hit = 1.0; break; }
+    t += max(above * 0.55, 0.4 + t * 0.002);
+    if (t > 2600.0) break;
   }
-  vec2 ra = r * a.xz, rb = r * b.xz;
-  vec3 root = vec3(xz.x, terrain(xz) - 0.3, xz.y);
-  vec3 A = root + vec3(ra.x, a.y, ra.y) * size, B = root + vec3(rb.x, b.y, rb.y) * size;
-  float along = float(gl_VertexID >> 1);
-  float side = float(gl_VertexID & 1) * 2.0 - 1.0;
-  vec3 across = normalize(cross(B - A, uEye - A) + vec3(1e-5));
-  float width = mix(a.w, b.w, along) * size;
-  vec3 p = mix(A, B, along) + across * side * max(width, 0.0);
-  vec4 e = uView * vec4(p, 1.0);
-  gl_Position = uProj * e;
-  vDist = -e.z;
-  vCol = vec3(0.24, 0.17, 0.1) * (0.6 + 0.4 * side * dot(across, SUN));
-}`;
-const BRANCH_FS = `
-in vec3 vCol;
-in float vDist;
-out vec4 o;
-${COMMON}
-void main() { o = vec4(hazed(vCol, vDist, 0.1), 1.0); }`;
-
-// The leaves: soft clumps at each tree's twig tips, in the season's colours, swaying.
-const LEAF_VS = `
-uniform mat4 uView, uProj;
-uniform float uPx, uSway, uPush;
-uniform vec3 uLeafA, uLeafB;
-uniform vec2 uWind;
-out vec3 vCol;
-out float vDist;
-${COMMON}
-${TREE}
-void main() {
-  int i = gl_VertexID / ${SEGS};
-  int seg = gl_VertexID - i * ${SEGS};
-  vec2 xz; vec3 h; float kind, size; mat2 r;
-  bool here = tree(i, xz, h, kind, size, r);
-  vec4 b = texelFetch(uTrees, ivec2(seg * 2 + 1, int(kind)), 0);
-  vDist = 0.0;
-  vCol = vec3(0.0);
-  gl_PointSize = 1.0;
-  // Only at the tips (the thinnest twigs).
-  if (!here || b.w <= 0.0 || b.w >= 0.05) {
-    gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
-    return;
-  }
-  vec2 bxz = r * b.xz;
-  vec3 p = vec3(xz.x, terrain(xz) - 0.3, xz.y) + vec3(bxz.x, b.y, bxz.y) * size;
-  float sway = sin(uSway + p.z * 0.2 + p.x * 0.13) * 0.08 + uPush * 0.35 * (0.6 + 0.4 * sin(p.x * 0.3));
-  p.xz += uWind * sway;
-  vec4 e = uView * vec4(p, 1.0);
-  gl_Position = uProj * e;
-  gl_PointSize = clamp(uPx * 620.0 * size / -e.z, 2.0, 24.0);
-  vDist = -e.z;
-  vec3 tint = mix(uLeafA, uLeafB, fract(h.x * 7.0 + float(seg) * 0.13));
-  vCol = tint * (0.75 + 0.5 * fract(float(seg) * 0.618));
-}`;
-const LEAF_FS = `
-in vec3 vCol;
-in float vDist;
-out vec4 o;
-${COMMON}
-void main() {
-  vec2 c = gl_PointCoord * 2.0 - 1.0;
-  float r = dot(c, c);
-  if (r > 1.0) discard;
-  float lit = 0.55 + 0.45 * clamp(dot(normalize(vec3(c.x, -c.y, sqrt(1.0 - r))), normalize(vec3(-0.5, 0.6, 0.6))), 0.0, 1.0);
-  o = vec4(hazed(vCol * lit, vDist, 0.1), 1.0);
-}`;
-
-// A bird: in the flock wheeling ahead (from its id and the time), or one of those a low onset startles
-// from a tree, out and up and back in again within its time up.
-const BIRD_VS = `
-in vec2 aWing;
-uniform mat4 uView, uProj;
-uniform float uFlap, uSpin, uFlock;
-uniform vec3 uCentre, uAhead;
-uniform vec4 uStartle[2];
-uniform float uStartleAge[2];
-out float vDist;
-${COMMON}
-void main() {
-  float id = float(gl_InstanceID);
-  vec3 p, f;
-  if (id < uFlock) {
-    vec3 home = (hash33(vec3(id * 0.37, id * 0.11, 8.0)) - 0.5) * vec3(26.0, 6.0, 20.0);
-    float a = uSpin + home.y * 0.05;
-    mat2 r = mat2(cos(a), -sin(a), sin(a), cos(a));
-    vec2 hz = r * home.xz;
-    p = uCentre + vec3(hz.x, home.y, hz.y);
-    p += 0.6 * vec3(sin(uFlap * 0.05 + id), sin(uFlap * 0.07 + id * 1.3), cos(uFlap * 0.04 + id));
-    f = normalize(vec3(-hz.y, 0.0, hz.x) + uAhead * 4.0);
-  } else {
-    int g = int((id - uFlock) / ${STARTLED.toFixed(1)});
-    float s = uStartleAge[g] / ${UP.toFixed(1)};
-    if (s <= 0.0 || s >= 1.0) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); vDist = 0.0; return; }
-    vec3 hb = hash33(vec3(id * 0.53, uStartle[g].w, 2.0)) - 0.5;
-    vec3 dir = normalize(vec3(hb.x, 0.0, hb.z) + 1e-3);
-    vec3 top = vec3(uStartle[g].x, terrain(uStartle[g].xz) + 6.0 + hb.y * 3.0, uStartle[g].z);
-    float arc = sin(3.14159 * s);
-    p = top + dir * 12.0 * arc + vec3(0.0, 16.0 * arc * (0.7 + hb.y), 0.0);
-    f = normalize(dir * cos(3.14159 * s) + vec3(0.0, 0.8 * cos(3.14159 * s), 0.0) + 1e-3);
-  }
-  vec3 side = normalize(cross(f, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
-  float flap = sin(uFlap + id * 50.0);
-  p += (side * aWing.x + vec3(0.0, abs(aWing.x) * flap * 0.5, 0.0) - f * abs(aWing.x) * 0.4 + f * aWing.y) * 0.32;
-  vec4 e = uView * vec4(p, 1.0);
-  gl_Position = uProj * e;
-  vDist = -e.z;
-}`;
-const BIRD_FS = `
-in float vDist;
-out vec4 o;
-${COMMON}
-void main() { o = vec4(hazed(vec3(0.06, 0.05, 0.05), vDist, 0.3), 1.0); }`;
-
-// Kept-up loudness: leaves, petals or snow falling round the camera.
-const FALL_VS = `
-uniform mat4 uView, uProj;
-uniform vec3 uEye;
-uniform vec4 uAxes;
-uniform float uFall, uSway, uPx;
-out float vDist;
-${Kit.glsl.noise}
-void main() {
-  float id = float(gl_VertexID);
-  vec3 h = hash33(vec3(id * 0.71, id * 0.29, 6.0));
-  vec2 local = vec2((h.x - 0.5) * 50.0, 4.0 + h.y * 40.0);
-  vec3 p = vec3(uEye.x + local.x * uAxes.x + local.y * uAxes.z, uEye.y + 4.0 - fract(h.z + uFall) * 30.0, uEye.z + local.x * uAxes.y + local.y * uAxes.w);
-  p.x += sin(uSway + id) * 0.8;
-  p.z += cos(uSway * 0.7 + id) * 0.8;
-  vec4 e = uView * vec4(p, 1.0);
-  gl_Position = uProj * e;
-  vDist = -e.z;
-  gl_PointSize = clamp(uPx * 30.0 / -e.z, 1.0, 5.0);
-}`;
-const FALL_FS = `
-in float vDist;
-out vec4 o;
-uniform vec3 uColour;
-uniform float uShow;
-void main() {
-  vec2 c = gl_PointCoord * 2.0 - 1.0;
-  if (dot(c, c) > 1.0) discard;
-  o = vec4(uColour * uShow, uShow);
-}`;
-
-const SEASONS = {
-  spring: { leaves: [[0.32, 0.5, 0.2], [0.95, 0.75, 0.82]], ground: [0.18, 0.26, 0.1], fall: [1.0, 0.8, 0.86] },
-  summer: { leaves: [[0.12, 0.26, 0.08], [0.26, 0.38, 0.1]], ground: [0.16, 0.2, 0.08], fall: [0.35, 0.5, 0.18] },
-  autumn: { leaves: [[0.65, 0.3, 0.06], [0.85, 0.6, 0.12]], ground: [0.28, 0.2, 0.08], fall: [0.85, 0.45, 0.1] },
-  winter: { leaves: [[0.82, 0.84, 0.88], [0.6, 0.62, 0.66]], ground: [0.62, 0.64, 0.68], fall: [0.95, 0.97, 1.0] },
-};
-
-/** A tree's branches, recursively: segments (start, radius; end, radius) in metres, root at 0. */
-function template(seed, kind) {
-  const r = Kit.stream(seed);
-  const segs = [];
-  const branch = (p, dir, len, rad, depth) => {
-    if (segs.length >= SEGS) return;
-    const q = [p[0] + dir[0] * len, p[1] + dir[1] * len, p[2] + dir[2] * len];
-    const end = depth === 0 ? 0.03 : rad * 0.7;
-    segs.push([...p, rad, ...q, end]);
-    if (depth === 0) return;
-    const kids = kind === 1 ? 3 : 2;
-    for (let i = 0; i < kids; i++) {
-      const spread = kind === 2 ? 0.35 : 0.65;
-      const ang = r() * Math.PI * 2;
-      let d = [dir[0] + Math.cos(ang) * spread, dir[1] + (kind === 2 ? 0.25 : 0.05), dir[2] + Math.sin(ang) * spread];
-      const l = Math.hypot(...d);
-      d = d.map((v) => v / l);
-      branch(q, d, len * (0.62 + r() * 0.16), end, depth - 1);
+  vec3 col = uPaper;
+  float dist = 3000.0;
+  if (hit > 0.5) {
+    // A few steps back and forth to the surface.
+    float lo = t * 0.9, hi = t;
+    for (int i = 0; i < 6; i++) {
+      float mid = (lo + hi) * 0.5;
+      vec3 p = uEye + d * mid;
+      if (p.y - height(p.xz + uOrigin, uOctaves) < 0.0) hi = mid; else lo = mid;
     }
-  };
-  branch([0, 0, 0], [0, 1, 0], kind === 2 ? 4.5 : 3.2, kind === 2 ? 0.28 : 0.35, kind === 1 ? 3 : 4);
-  const out = new Float32Array(SEGS * 8);
-  segs.forEach((s, i) => out.set(s, i * 8));
-  return out;
-}
+    t = hi;
+    dist = t;
+    vec3 w = uEye + d * t;
+    vec2 g = w.xz + uOrigin;
+    float h = w.y;
+    // The contour lines, each a constant width on the screen, every fifth heavier; and, as loudness is
+    // kept up, the intermediate ones between them.
+    float level = h / uSpacing;
+    float fw = max(fwidth(level), 1e-4);
+    float near = abs(fract(level + 0.5) - 0.5) / fw;
+    float line = 1.0 - smoothstep(0.5, 1.4, near);
+    float major = 1.0 - smoothstep(0.8, 2.0, abs(fract(level / 5.0 + 0.1) - 0.1) * 5.0 / fw);
+    float half_ = 1.0 - smoothstep(0.4, 1.1, abs(fract(level + 0.0) - 0.5) / fw);
+    float ink = max(line * 0.55, major * 1.2) + half_ * 0.3 * uMinor;
+    // Where the lines crowd closer than pixels, their average glow instead of their aliasing.
+    float crowd = smoothstep(0.18, 0.55, fw);
+    ink = mix(ink, 0.32 + 0.1 * uMinor, crowd);
+    // The map's grid every 256 m, faint.
+    float gridW = max(fwidth(g.x / 256.0), fwidth(g.y / 256.0));
+    float grid = 1.0 - smoothstep(0.5, 1.2, min(abs(fract(g.x / 256.0 + 0.5) - 0.5), abs(fract(g.y / 256.0 + 0.5) - 0.5)) / max(gridW, 1e-4));
+    col = uPaper + uInk * ink * 2.2 + uInk * grid * 0.12;
+    // Survey pings: rings spreading over the land from where an onset put them.
+    for (int i = 0; i < 4; i++) {
+      if (uPing[i].w <= 0.0) continue;
+      float r = length(g - uPing[i].xy);
+      float ring = 1.0 - smoothstep(0.0, 6.0 + t * 0.004, abs(r - uPing[i].z));
+      col += uPingCol[i] * ring * uPing[i].w * 3.0;
+    }
+    // Fading into the dark with distance, as a map's lines would under haze.
+    col = mix(uPaper, col, exp(-t * 0.0009));
+  }
+  o = vec4(col, dist);
+}`;
+
+// The lens, as the night city's: each pixel gathers a disc of samples, each counted where its own blur
+// reaches; the lines' bright points spread into discs.
+const LENS_FS = `
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uScene;
+uniform vec2 uTexel;
+uniform float uFocus, uAperture, uMaxBlur;
+uniform int uSamples;
+float coc(float dist) { return clamp(abs(1.0 - uFocus / max(dist, 0.1)) * uAperture, 0.0, uMaxBlur); }
+void main() {
+  vec4 c0 = texture(uScene, vUv);
+  float r0 = coc(c0.a);
+  vec3 sum = c0.rgb;
+  float wsum = 1.0;
+  for (int i = 1; i < 64; i++) {
+    if (i >= uSamples) break;
+    float fi = float(i);
+    float rad = sqrt(fi / float(uSamples)) * uMaxBlur;
+    vec2 off = vec2(cos(fi * 2.39996), sin(fi * 2.39996)) * rad;
+    vec4 s = texture(uScene, vUv + off * uTexel);
+    float rs = coc(s.a);
+    float w = smoothstep(rad - 1.0, rad + 0.5, s.a < c0.a ? rs : max(rs, r0));
+    w *= 1.0 + 3.0 * smoothstep(0.4, 1.5, dot(s.rgb, vec3(0.3, 0.5, 0.2)));
+    sum += s.rgb * w;
+    wsum += w;
+  }
+  vec3 col = sum / wsum;
+  col = col / (1.0 + col * 0.6);
+  o = vec4(pow(col, vec3(1.0 / 1.8)), 1.0);
+}`;
+
+/** Ink and paper: the lines' colour and the dark they glow on. */
+const COLOURS = {
+  cyan: [[0.25, 0.85, 1.0], [0.004, 0.012, 0.02]],
+  amber: [[1.0, 0.62, 0.2], [0.018, 0.01, 0.004]],
+  green: [[0.35, 1.0, 0.5], [0.004, 0.016, 0.008]],
+  blueprint: [[0.85, 0.92, 1.0], [0.02, 0.06, 0.16]],
+};
+const mod = (a, n) => ((a % n) + n) % n;
 
 Kit.start({
-  name: 'fractal-forest',
+  name: 'topologica',
   fps: 30,
-  pixels: 640 * 360,
-  depth: true,
-  still: 'linear-gradient(#6f8fbd, #e0c49c 55%, #4b5a2a 56%, #2c3518)',
+  still: 'radial-gradient(#0a2230, #010306 70%)',
   setup(k) {
     const gl = k.gl;
-    const sky = k.program(Kit.glsl.screen, SKY_FS);
-    const ground = k.program(GROUND_VS, GROUND_FS);
-    const branch = k.program(BRANCH_VS, BRANCH_FS);
-    const leaf = k.program(LEAF_VS, LEAF_FS);
-    const bird = k.program(BIRD_VS, BIRD_FS);
-    const fall = k.program(FALL_VS, FALL_FS);
-    // The templates in a float texture, from the seed: one row each, two texels a segment.
-    const tex = gl.createTexture();
-    const rows = new Float32Array(TEMPLATES * SEGS * 8);
-    for (let i = 0; i < TEMPLATES; i++) rows.set(template((k.seed * 4 + i) >>> 0, i), i * SEGS * 8);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SEGS * 2, TEMPLATES, 0, gl.RGBA, gl.FLOAT, rows);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    // The ground's grid: triangles over GRID x GRID points, STEP apart, ahead of the camera.
-    const tris = [];
-    const at = (i, j) => [(i - GRID / 2) * STEP, -(j - 8) * STEP];
-    for (let j = 0; j < GRID - 1; j++) for (let i = 0; i < GRID - 1; i++) {
-      tris.push(...at(i, j), ...at(i + 1, j), ...at(i, j + 1), ...at(i + 1, j), ...at(i + 1, j + 1), ...at(i, j + 1));
-    }
-    const grid = k.mesh(ground, [{ buffer: k.buffer(new Float32Array(tris)), layout: [['aGrid', 2]] }]);
-    const gridCount = tris.length / 2;
-    const wing = new Float32Array([-1, 0, 0, 0.35, 0, -0.1, 0, -0.1, 0, 0.35, 1, 0]);
-    const wings = k.mesh(bird, [{ buffer: k.buffer(wing), layout: [['aWing', 2]] }]);
+    const floatTarget = !!gl.getExtension('EXT_color_buffer_float');
+    const topo = k.program(Kit.glsl.screen, TOPO_FS);
+    const lens = k.program(Kit.glsl.screen, LENS_FS);
+    let scene = null;
+    const make = (w, h) => {
+      if (scene) { gl.deleteTexture(scene.tex); gl.deleteFramebuffer(scene.fbo); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, floatTarget ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, floatTarget ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      scene = { tex, fbo, w, h };
+    };
+    make(k.width, k.height);
     let shown = {};
     k.info(() => shown);
     return {
+      resize(w, h) { make(w, h); },
       draw(t) {
-        const speed = k.num('speed', 5, 0, 60);
-        const density = k.num('trees', 0.8, 0.1, 1);
-        const birds = Math.round(k.num('birds', 160, 0, 384));
-        const rough = k.num('rough', 1, 0, 3);
-        const season = SEASONS[String(k.param('season', 'summer'))] || SEASONS.summer;
-        // Round the loop: the angle exact from the clock.
-        const a = speed > 0 ? 2 * Math.PI * k.loop(2 * Math.PI * LOOP_RADIUS / speed) : 0;
-        const fw = [-Math.sin(a), Math.cos(a)];
-        const right = [-fw[1], fw[0]];
-        const weave = Math.sin(k.phase(157)) * 10;
-        const eye = [Math.cos(a) * LOOP_RADIUS + right[0] * weave, 34 + Math.sin(k.phase(125.7)) * 5, Math.sin(a) * LOOP_RADIUS + right[1] * weave];
-        const ahead = (d, side) => [eye[0] + fw[0] * d + right[0] * side, eye[2] + fw[1] * d + right[1] * side];
-        const lk = ahead(70, Math.sin(k.phase(157) + 0.5) * 6 - weave);
-        const look = [lk[0], 6, lk[1]];
+        const speed = k.num('speed', 30, 0, 200);
+        const [ink, paper] = COLOURS[String(k.param('colour', 'cyan'))] || COLOURS.cyan;
+        // Along x round the land's period, exact; weaving across it on the seed's path; onsets push the
+        // flight on (slowly back).
+        const x = mod(t * speed + 60 * k.pushes({ rise: 0.3, life: 9 }), PERIOD);
+        const weave = k.path(k.seed, 'weave', t, { size: [0, 0, 240], period: 180 })[2];
+        const lean = k.path(k.seed, 'weave', t + 2, { size: [0, 0, 240], period: 180 })[2] - weave;
+        // The camera's own frame: the land's origin moves under it (precision kept small).
+        const origin = [x, 700 + weave];
+        const alt = 380 + 50 * Math.sin(k.phase(97));
+        const eye = [0, alt, 0];
+        const pitch = 0.38 + 0.08 * Math.sin(k.phase(61));
+        const yaw = Math.atan2(lean, speed * 2 + 1);
+        const F = [Math.cos(pitch) * Math.cos(yaw), -Math.sin(pitch), Math.cos(pitch) * Math.sin(yaw)];
+        let R = [-F[2], 0, F[0]];
+        { const l = Math.hypot(...R); R = R.map((v) => v / l); }
+        const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
         const aspect = k.width / k.height;
         const fovy = 0.95;
-        const view = Kit.m4.lookAt(eye, look, [0, 1, 0]);
-        const proj = Kit.m4.perspective(fovy, aspect, 0.5, 400);
-        const F = [look[0] - eye[0], look[1] - eye[1], look[2] - eye[2]];
-        const fl = Math.hypot(...F);
-        const f = F.map((v) => v / fl);
-        let R = [-f[2], 0, f[0]];
-        const rl = Math.hypot(...R);
-        R = R.map((v) => v / rl);
-        const U = [R[1] * f[2] - R[2] * f[1], R[2] * f[0] - R[0] * f[2], R[0] * f[1] - R[1] * f[0]];
-        const axes = [right[0], right[1], fw[0], fw[1]];
-        // The trees' cells: a square block centred ahead.
-        const mid = ahead(110, 0);
-        const cell0 = [Math.floor(mid[0] / TREE_CELL) - TREES_X / 2, Math.floor(mid[1] / TREE_CELL) - TREES_Z / 2];
-        // Low onsets startle birds up from a tree ahead (the balance picks which side); every onset rocks
-        // the canopy, which swings back.
-        const startle = new Float32Array(8), startleAge = new Float32Array(2);
+        // Onsets: a survey ping spreading over the land, placed ahead by the balance, low ones near,
+        // high ones far, each its band's colour.
+        const pings = new Float32Array(16), pingCol = new Float32Array(12);
         let n = 0;
         for (const e of k.events().reverse()) {
-          if (e.group !== 'low' || n >= 2 || e.age >= UP) continue;
-          const c = ahead(45 + 30 * k.rand(k.seed, Math.round(e.t), 'd'), e.pan * 30);
-          startle.set([(Math.floor(c[0] / TREE_CELL) + 0.5) * TREE_CELL, 0, (Math.floor(c[1] / TREE_CELL) + 0.5) * TREE_CELL, (Math.round(e.t) % 997) * 0.37], n * 4);
-          startleAge[n++] = e.age;
+          if (n >= 4) break;
+          const g = Kit.GROUPS.indexOf(e.group);
+          const ahead = 300 + 350 * g + 100 * k.rand(k.seed, Math.round(e.t), 'd');
+          const side = (e.pan + (k.rand(k.seed, Math.round(e.t), 's') - 0.5) * 0.4) * 400;
+          const px = origin[0] + F[0] / Math.cos(pitch) * ahead + R[0] * side, pz = origin[1] + F[2] / Math.cos(pitch) * ahead + R[2] * side;
+          pings.set([px, pz, e.age * 160, e.strength * k.env.flash(e.age, 1.2, 6)], n * 4);
+          pingCol.set(g === 0 ? [1.0, 0.55, 0.3] : g === 1 ? [1.0, 1.0, 0.95] : [0.4, 0.9, 1.0], n * 3);
+          n++;
         }
-        const push = k.pushes({ rise: 0.12, life: 3, rock: 1.6 });
-        const falling = k.gate('all', 0.45);
-        shown = { metres: Math.round(a * LOOP_RADIUS), trees: TREES_X * TREES_Z, startled: n, falling: +falling.toFixed(2) };
-        gl.viewport(0, 0, k.width, k.height);
-        gl.disable(gl.DEPTH_TEST);
-        gl.disable(gl.BLEND);
-        gl.useProgram(sky);
-        gl.uniform3fv(sky.u.uF, f); gl.uniform3fv(sky.u.uR, R); gl.uniform3fv(sky.u.uU, U);
-        gl.uniform2f(sky.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
+        const minor = k.gate('all', 0.45);
+        shown = { x: Math.round(x), pings: n, minor: +minor.toFixed(2) };
+        gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
+        gl.viewport(0, 0, scene.w, scene.h);
+        gl.useProgram(topo);
+        gl.uniform3fv(topo.u.uEye, eye);
+        gl.uniform3fv(topo.u.uF, F); gl.uniform3fv(topo.u.uR, R); gl.uniform3fv(topo.u.uU, U);
+        gl.uniform2f(topo.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
+        gl.uniform2fv(topo.u.uOrigin, origin);
+        gl.uniform1f(topo.u.uSpacing, k.num('spacing', 8, 2, 30));
+        gl.uniform1f(topo.u.uMinor, minor);
+        gl.uniform1f(topo.u.uRough, k.num('rough', 1, 0.3, 2));
+        gl.uniform1f(topo.u.uMesa, k.num('mesas', 0.6, 0, 1));
+        gl.uniform1f(topo.u.uSeed, (k.seed % 9973) * 0.731);
+        gl.uniform1i(topo.u.uSteps, k.tiered(70, 110, 150, 200));
+        gl.uniform1i(topo.u.uOctaves, k.tiered(4, 5, 6, 7));
+        gl.uniform3fv(topo.u.uInk, ink);
+        gl.uniform3fv(topo.u.uPaper, paper);
+        gl.uniform4fv(topo.u.uPing, pings);
+        gl.uniform3fv(topo.u.uPingCol, pingCol);
         k.fullscreen();
-        gl.enable(gl.DEPTH_TEST);
-        gl.clear(gl.DEPTH_BUFFER_BIT);
-        const common = (prog) => {
-          gl.useProgram(prog);
-          gl.uniformMatrix4fv(prog.u.uView, false, view);
-          gl.uniformMatrix4fv(prog.u.uProj, false, proj);
-          if (prog.u.uRough) gl.uniform1f(prog.u.uRough, rough);
-        };
-        common(ground);
-        gl.uniform2f(ground.u.uOrigin, Math.round(eye[0] / STEP) * STEP, Math.round(eye[2] / STEP) * STEP);
-        gl.uniform4fv(ground.u.uAxes, axes);
-        gl.uniform3fv(ground.u.uEye, eye);
-        gl.uniform3fv(ground.u.uGround, season.ground);
-        gl.bindVertexArray(grid);
-        gl.drawArrays(gl.TRIANGLES, 0, gridCount);
-        gl.bindVertexArray(null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, k.width, k.height);
+        gl.useProgram(lens);
         gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        common(branch);
-        gl.uniform3fv(branch.u.uEye, eye);
-        gl.uniform2fv(branch.u.uCell0, cell0);
-        gl.uniform1f(branch.u.uDensity, density);
-        gl.uniform1i(branch.u.uTrees, 0);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, TREES_X * TREES_Z * SEGS);
-        common(leaf);
-        gl.uniform2fv(leaf.u.uCell0, cell0);
-        gl.uniform1f(leaf.u.uDensity, density);
-        gl.uniform1i(leaf.u.uTrees, 0);
-        gl.uniform1f(leaf.u.uPx, k.height / 360);
-        gl.uniform1f(leaf.u.uSway, k.phase(4.83));
-        gl.uniform1f(leaf.u.uPush, push);
-        gl.uniform2fv(leaf.u.uWind, right);
-        gl.uniform3fv(leaf.u.uLeafA, season.leaves[0]);
-        gl.uniform3fv(leaf.u.uLeafB, season.leaves[1]);
-        gl.drawArrays(gl.POINTS, 0, TREES_X * TREES_Z * SEGS);
-        if (birds + n > 0) {
-          common(bird);
-          const c = ahead(95, Math.sin(k.phase(57.1)) * 30);
-          gl.uniform3f(bird.u.uCentre, c[0], 22 + Math.sin(k.phase(37)) * 6, c[1]);
-          gl.uniform3f(bird.u.uAhead, fw[0], 0, fw[1]);
-          gl.uniform1f(bird.u.uSpin, k.phase(20.9));
-          gl.uniform1f(bird.u.uFlap, k.phase(0.571));
-          gl.uniform1f(bird.u.uFlock, birds);
-          gl.uniform4fv(bird.u.uStartle, startle);
-          gl.uniform1fv(bird.u.uStartleAge, startleAge);
-          gl.bindVertexArray(wings);
-          gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, birds + n * STARTLED);
-          gl.bindVertexArray(null);
-        }
-        if (falling > 0.01) {
-          common(fall);
-          gl.uniform3fv(fall.u.uEye, eye);
-          gl.uniform4fv(fall.u.uAxes, axes);
-          gl.uniform1f(fall.u.uFall, k.loop(season === SEASONS.winter ? 15 : 10));
-          gl.uniform1f(fall.u.uSway, k.phase(3.7));
-          gl.uniform1f(fall.u.uPx, k.height / 360);
-          gl.uniform3fv(fall.u.uColour, season.fall);
-          gl.uniform1f(fall.u.uShow, falling);
-          gl.drawArrays(gl.POINTS, 0, 3000);
-        }
+        gl.bindTexture(gl.TEXTURE_2D, scene.tex);
+        gl.uniform1i(lens.u.uScene, 0);
+        gl.uniform2f(lens.u.uTexel, 1 / scene.w, 1 / scene.h);
+        // The focus racks slowly from the near land to the far and back.
+        const blur = k.num('dof', 0.6, 0, 1);
+        const focus = alt / Math.sin(pitch) * (0.55 + 0.9 * (0.5 + 0.5 * Math.sin(k.phase(29))));
+        gl.uniform1f(lens.u.uFocus, focus);
+        gl.uniform1f(lens.u.uAperture, 16 * blur * scene.h / 540);
+        gl.uniform1f(lens.u.uMaxBlur, Math.max(1, 14 * blur * scene.h / 540));
+        gl.uniform1i(lens.u.uSamples, blur > 0 ? k.tiered(12, 24, 36, 56) : 1);
+        k.fullscreen();
       },
     };
   },
