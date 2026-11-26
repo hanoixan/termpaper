@@ -2620,6 +2620,7 @@ Kit.start({
     };
     let shown = {};
     k.info(() => shown);
+    let partsMemo = { key: undefined, standing: 0, rising: 0, landmarks: 0, wallsUp: 0, nb: 0, nrd: 0 };
     return {
       resize(w, h) { make(w, h); },
       draw() {
@@ -2709,105 +2710,112 @@ Kit.start({
           a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = rot; a[o + 4] = w; a[o + 5] = h; a[o + 6] = d; a[o + 7] = roofH;
           a[o + 8] = ridge; a[o + 9] = mat; a[o + 10] = prog; a[o + 11] = sd; a[o + 12] = lit; a[o + 13] = taper; a[o + 14] = variant; a[o + 15] = 0;
         };
-        let standing = 0, rising = 0;
-        const gens = S.gens;
         const litShare = night * [0.25, 0.25, 0.22, 0.2, 0.22, 0.2, 0.22, 0.26, 0.3, 0.34, 0.38][era] * (localHour > 1 && localHour < 5 && lightMode === 'clock' ? 0.45 : 1);
-        for (const lot of S.lots) {
-          let g = -1;
-          for (let i = lot.g0; i < lot.g0 + lot.gn; i++) if (gens.start[i] <= year && gens.end[i] > year) { g = i; break; }
-          if (g < 0) continue;
-          const style = gens.style[g], st = STYLE[style];
-          const prog = clamp((year - gens.start[g]) / Math.max(0.01, gens.built[g] - gens.start[g]), 0, 1);
-          const h = gens.h[g];
-          const v = gens.v[g];
-          const [pl] = pulses.length ? pulseAt(lot.x, lot.z) : [0];
-          standing++;
-          if (prog < 1) rising++;
-          const hNow = Math.max(1.5, h * prog);
-          const roofNow = (st.roof || 0) * smooth(0.85, 1, prog);
-          if (st.round) {
-            const dia = style === 'future' ? Math.sqrt(lot.w * lot.d) * 1.1 : Math.min(lot.w, lot.d) * 0.9;
-            part(rndList, lot.x, lot.y, lot.z, lot.rot, dia, hNow, dia, (st.roof || 0) * smooth(0.85, 1, prog) * (h / 100 + 0.5), st.cap, st.mat, prog, lot.seed, pl, st.taper ? st.taper[0] + (st.taper[1] - st.taper[0]) * v : 1, v);
-          } else {
-            const fw = lot.w * (style === 'suburban' ? 0.6 : style === 'office' ? 0.85 : 0.97), fd = lot.d * (style === 'suburban' ? 0.55 : style === 'office' ? 0.85 : 0.94);
-            part(boxList, lot.x, lot.y, lot.z, lot.rot, fw, hNow, fd, roofNow * (fw / 10), st.ridge, st.mat, prog, lot.seed, pl, 1, v);
-            if (st.setback && h > 70 && prog > 0.7) {
-              const sh2 = h * 0.22 * smooth(0.7, 1, prog);
-              part(boxList, lot.x, lot.y + hNow, lot.z, lot.rot, fw * 0.62, sh2, fd * 0.62, 0, 0, st.mat, prog, lot.seed + 0.5, pl, 1, v);
+        // The parts are a function of the date (and a sound's pulse): built again only when either moves, as
+        // a time held at an era, a forced moment or a slow time scale between frames leaves them.
+        const partsKey = pulses.length ? null : `${k.seed}|${loop}|${year}`;
+        let standing = partsMemo.standing, rising = partsMemo.rising, landmarks = partsMemo.landmarks, wallsUp = partsMemo.wallsUp;
+        const rebuilt = !partsKey || partsKey !== partsMemo.key;
+        if (rebuilt) {
+          standing = 0; rising = 0; landmarks = 0; wallsUp = 0;
+          const gens = S.gens;
+          for (const lot of S.lots) {
+            let g = -1;
+            for (let i = lot.g0; i < lot.g0 + lot.gn; i++) if (gens.start[i] <= year && gens.end[i] > year) { g = i; break; }
+            if (g < 0) continue;
+            const style = gens.style[g], st = STYLE[style];
+            const prog = clamp((year - gens.start[g]) / Math.max(0.01, gens.built[g] - gens.start[g]), 0, 1);
+            const h = gens.h[g];
+            const v = gens.v[g];
+            const [pl] = pulses.length ? pulseAt(lot.x, lot.z) : [0];
+            standing++;
+            if (prog < 1) rising++;
+            const hNow = Math.max(1.5, h * prog);
+            const roofNow = (st.roof || 0) * smooth(0.85, 1, prog);
+            if (st.round) {
+              const dia = style === 'future' ? Math.sqrt(lot.w * lot.d) * 1.1 : Math.min(lot.w, lot.d) * 0.9;
+              part(rndList, lot.x, lot.y, lot.z, lot.rot, dia, hNow, dia, (st.roof || 0) * smooth(0.85, 1, prog) * (h / 100 + 0.5), st.cap, st.mat, prog, lot.seed, pl, st.taper ? st.taper[0] + (st.taper[1] - st.taper[0]) * v : 1, v);
+            } else {
+              const fw = lot.w * (style === 'suburban' ? 0.6 : style === 'office' ? 0.85 : 0.97), fd = lot.d * (style === 'suburban' ? 0.55 : style === 'office' ? 0.85 : 0.94);
+              part(boxList, lot.x, lot.y, lot.z, lot.rot, fw, hNow, fd, roofNow * (fw / 10), st.ridge, st.mat, prog, lot.seed, pl, 1, v);
+              if (st.setback && h > 70 && prog > 0.7) {
+                const sh2 = h * 0.22 * smooth(0.7, 1, prog);
+                part(boxList, lot.x, lot.y + hNow, lot.z, lot.rot, fw * 0.62, sh2, fd * 0.62, 0, 0, st.mat, prog, lot.seed + 0.5, pl, 1, v);
+              }
+              if (st.chimney && prog > 0.5) part(rndList, lot.x + Math.cos(lot.rot) * fw * 0.35, lot.y, lot.z + Math.sin(lot.rot) * fw * 0.35, 0, 3.2, 28 + 20 * v, 3.2, 0, -1, 22, 1, lot.seed, 0, 0.75, v);
+              if (style === 'eco') part(boxList, lot.x, lot.y + hNow, lot.z, lot.rot, fw * 0.7, 2.5, fd * 0.7, 0, 0, 20, prog, lot.seed, 0, 1, v);
             }
-            if (st.chimney && prog > 0.5) part(rndList, lot.x + Math.cos(lot.rot) * fw * 0.35, lot.y, lot.z + Math.sin(lot.rot) * fw * 0.35, 0, 3.2, 28 + 20 * v, 3.2, 0, -1, 22, 1, lot.seed, 0, 0.75, v);
-            if (style === 'eco') part(boxList, lot.x, lot.y + hNow, lot.z, lot.rot, fw * 0.7, 2.5, fd * 0.7, 0, 0, 20, prog, lot.seed, 0, 1, v);
+            // A crane over a tall building being built.
+            if (prog < 0.95 && h > 25 && era >= 7) {
+              const cx = lot.x + Math.cos(lot.rot + 1.2) * lot.w * 0.6, cz = lot.z + Math.sin(lot.rot + 1.2) * lot.w * 0.6;
+              const top = h * 1.1 + 10;
+              part(boxList, cx, lot.y, cz, lot.rot, 2, top, 2, 0, 0, 24, 1, 0, 0, 1, 0);
+              const jib = lot.rot + 0.6 * (lot.seed - 0.5);
+              part(boxList, cx + Math.cos(jib) * 14, lot.y + top - 2, cz + Math.sin(jib) * 14, jib, 40, 1.6, 1.6, 0, 0, 24, 1, 0, 0, 1, 0);
+            }
           }
-          // A crane over a tall building being built.
-          if (prog < 0.95 && h > 25 && era >= 7) {
-            const cx = lot.x + Math.cos(lot.rot + 1.2) * lot.w * 0.6, cz = lot.z + Math.sin(lot.rot + 1.2) * lot.w * 0.6;
-            const top = h * 1.1 + 10;
-            part(boxList, cx, lot.y, cz, lot.rot, 2, top, 2, 0, 0, 24, 1, 0, 0, 1, 0);
-            const jib = lot.rot + 0.15 * Math.sin(T * 0.05 + lot.seed * 10);
-            part(boxList, cx + Math.cos(jib) * 14, lot.y + top - 2, cz + Math.sin(jib) * 14, jib, 40, 1.6, 1.6, 0, 0, 24, 1, 0, 0, 1, 0);
+          // The camp's tents, the huts, the longhouses.
+          for (const hu of S.huts) {
+            if (year < hu.from || year >= hu.to) continue;
+            const e2 = ERAS[era].id;
+            standing++;
+            if (e2 === 'ice') part(rndList, hu.x, hu.y, hu.z, hu.rot, 4.5 + hu.seed * 1.5, 0.3, 4.5 + hu.seed * 1.5, 3.2, 0, 0, 1, hu.seed, 0, 1, hu.seed);
+            else if (e2 === 'mesolithic') part(rndList, hu.x, hu.y, hu.z, hu.rot, 5.5 + hu.seed * 2, 1.4, 5.5 + hu.seed * 2, 3, 0, 1, 1, hu.seed, 0, 1, hu.seed);
+            else if (hu.seed < 0.55) part(boxList, hu.x, hu.y, hu.z, hu.rot, 7, 2.4, 18 + 10 * hu.seed, 4.4, 0.85, 2, 1, hu.seed, 0, 1, hu.seed);
+            else part(rndList, hu.x, hu.y, hu.z, hu.rot, 6.5, 1.8, 6.5, 3.2, 0, 1, 1, hu.seed, 0, 1, hu.seed);
           }
-        }
-        // The camp's tents, the huts, the longhouses.
-        for (const hu of S.huts) {
-          if (year < hu.from || year >= hu.to) continue;
-          const e2 = ERAS[era].id;
-          standing++;
-          if (e2 === 'ice') part(rndList, hu.x, hu.y, hu.z, hu.rot, 4.5 + hu.seed * 1.5, 0.3, 4.5 + hu.seed * 1.5, 3.2, 0, 0, 1, hu.seed, 0, 1, hu.seed);
-          else if (e2 === 'mesolithic') part(rndList, hu.x, hu.y, hu.z, hu.rot, 5.5 + hu.seed * 2, 1.4, 5.5 + hu.seed * 2, 3, 0, 1, 1, hu.seed, 0, 1, hu.seed);
-          else if (hu.seed < 0.55) part(boxList, hu.x, hu.y, hu.z, hu.rot, 7, 2.4, 18 + 10 * hu.seed, 4.4, 0.85, 2, 1, hu.seed, 0, 1, hu.seed);
-          else part(rndList, hu.x, hu.y, hu.z, hu.rot, 6.5, 1.8, 6.5, 3.2, 0, 1, 1, hu.seed, 0, 1, hu.seed);
-        }
-        // Landmarks.
-        let landmarks = 0;
-        for (const lm of S.landmarks) {
-          const g = lm.gens.find((q) => q.start <= year && q.end > year);
-          if (!g) continue;
-          landmarks++;
-          const prog = clamp((year - g.start) / g.build, 0, 1);
-          const y0 = S.H(lm.x, lm.z);
-          const cs = Math.cos(lm.rot), sn = Math.sin(lm.rot);
-          const at = (u, v2) => [lm.x + cs * u - sn * v2, lm.z + sn * u + cs * v2];
-          const [pl] = pulses.length ? pulseAt(lm.x, lm.z) : [0];
-          if (g.kind === 'ziggurat') {
-            for (let t = 0; t < 4; t++) { const s2 = 1 - t * 0.22; const p2 = clamp(prog * 4 - t, 0, 1); if (p2 > 0) part(boxList, lm.x, y0 + t * 6, lm.z, lm.rot, lm.w * s2, 6 * p2, lm.d * s2 * 0.8, 0, 0, 25, 1, 0.3, pl, 1, 0.2); }
-          } else if (g.kind === 'temple') {
-            part(boxList, lm.x, y0, lm.z, lm.rot, lm.w * 0.6, 3, lm.d * 0.8, 0, 0, 15, 1, 0.2, pl, 1, 0.3);
-            part(boxList, lm.x, y0 + 3, lm.z, lm.rot, lm.w * 0.55, 11 * prog, lm.d * 0.75, 5 * smooth(0.9, 1, prog), 1, 15, prog, 0.2, pl, 1, 0.3);
-          } else if (g.kind === 'cathedral') {
-            // The nave rises over the decades, the tower and its spire last.
-            const nave = smooth(0, 0.7, prog), tower = smooth(0.4, 1, prog);
-            part(boxList, lm.x, y0, lm.z, lm.rot + Math.PI / 2, lm.d * 0.95, Math.max(2, 30 * nave), lm.w * 0.42, 14 * smooth(0.6, 0.75, prog), 1, 16, nave, 0.4, pl, 1, 0.5);
-            const [tx, tz] = at(0, lm.d * 0.42);
-            part(boxList, tx, y0, tz, lm.rot, 12, Math.max(2, 58 * tower), 12, 46 * smooth(0.92, 1, prog), 0, 16, tower, 0.6, pl, 1, 0.5);
-            const [px2, pz2] = at(0, -lm.d * 0.1);
-            part(boxList, px2, y0, pz2, lm.rot, lm.w * 0.95, Math.max(2, 22 * nave), 12, 10 * smooth(0.6, 0.75, prog), 1, 16, nave, 0.45, pl, 1, 0.5);
-          } else if (g.kind === 'castle') {
-            part(boxList, lm.x, y0, lm.z, lm.rot, lm.w, 12 * prog + 1, lm.d, 0, 0, 17, prog, 0.1, pl, 1, 0.2);
-            part(boxList, lm.x, y0, lm.z, lm.rot, 18, 30 * prog + 1, 18, 0, 0, 17, prog, 0.15, pl, 1, 0.2);
-            for (const [u, v2] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const [x2, z2] = at(u * lm.w / 2, v2 * lm.d / 2); part(rndList, x2, y0, z2, 0, 9, 18 * prog + 1, 9, 5 * smooth(0.9, 1, prog), 0, 17, prog, 0.2, pl, 1, 0.2); }
-          } else if (g.kind === 'palace') {
-            part(boxList, lm.x, y0, lm.z, lm.rot, lm.w, 16 * prog + 1, lm.d * 0.6, 6, 0.8, 7, prog, 0.7, pl, 1, 0.1);
-          } else if (g.kind === 'dome') {
-            part(boxList, lm.x, y0, lm.z, lm.rot, lm.w * 0.9, 22 * prog + 1, lm.d * 0.9, 0, 0, 6, prog, 0.5, pl, 1, 0.6);
-            if (prog > 0.6) part(rndList, lm.x, y0 + 22 * prog + 1, lm.z, 0, lm.w * 0.6, 8, lm.w * 0.6, 18 * smooth(0.6, 1, prog), 1, 18, prog, 0.5, pl, 1, 0.6);
-          } else if (g.kind === 'station') {
-            part(boxList, lm.x, y0, lm.z, lm.rot, lm.w, 14 * prog + 1, lm.d, 9 * smooth(0.8, 1, prog), 1, 19, prog, 0.5, pl, 1, 0.4);
-          } else if (g.kind === 'stadium') {
-            part(rndList, lm.x, y0, lm.z, 0, lm.w * 0.95, 28 * prog + 1, lm.d * 0.75, 0, -1, 20, prog, 0.5, pl, 1, 0.5);
-          } else if (g.kind === 'arcology') {
-            part(rndList, lm.x, y0, lm.z, 0, lm.w, Math.max(4, 640 * prog), lm.d, 80 * smooth(0.9, 1, prog), 1, 21, prog, 0.5, pl, 0.32, 0.5);
+          // Landmarks.
+          for (const lm of S.landmarks) {
+            const g = lm.gens.find((q) => q.start <= year && q.end > year);
+            if (!g) continue;
+            landmarks++;
+            const prog = clamp((year - g.start) / g.build, 0, 1);
+            const y0 = S.H(lm.x, lm.z);
+            const cs = Math.cos(lm.rot), sn = Math.sin(lm.rot);
+            const at = (u, v2) => [lm.x + cs * u - sn * v2, lm.z + sn * u + cs * v2];
+            const [pl] = pulses.length ? pulseAt(lm.x, lm.z) : [0];
+            if (g.kind === 'ziggurat') {
+              for (let t = 0; t < 4; t++) { const s2 = 1 - t * 0.22; const p2 = clamp(prog * 4 - t, 0, 1); if (p2 > 0) part(boxList, lm.x, y0 + t * 6, lm.z, lm.rot, lm.w * s2, 6 * p2, lm.d * s2 * 0.8, 0, 0, 25, 1, 0.3, pl, 1, 0.2); }
+            } else if (g.kind === 'temple') {
+              part(boxList, lm.x, y0, lm.z, lm.rot, lm.w * 0.6, 3, lm.d * 0.8, 0, 0, 15, 1, 0.2, pl, 1, 0.3);
+              part(boxList, lm.x, y0 + 3, lm.z, lm.rot, lm.w * 0.55, 11 * prog, lm.d * 0.75, 5 * smooth(0.9, 1, prog), 1, 15, prog, 0.2, pl, 1, 0.3);
+            } else if (g.kind === 'cathedral') {
+              // The nave rises over the decades, the tower and its spire last.
+              const nave = smooth(0, 0.7, prog), tower = smooth(0.4, 1, prog);
+              part(boxList, lm.x, y0, lm.z, lm.rot + Math.PI / 2, lm.d * 0.95, Math.max(2, 30 * nave), lm.w * 0.42, 14 * smooth(0.6, 0.75, prog), 1, 16, nave, 0.4, pl, 1, 0.5);
+              const [tx, tz] = at(0, lm.d * 0.42);
+              part(boxList, tx, y0, tz, lm.rot, 12, Math.max(2, 58 * tower), 12, 46 * smooth(0.92, 1, prog), 0, 16, tower, 0.6, pl, 1, 0.5);
+              const [px2, pz2] = at(0, -lm.d * 0.1);
+              part(boxList, px2, y0, pz2, lm.rot, lm.w * 0.95, Math.max(2, 22 * nave), 12, 10 * smooth(0.6, 0.75, prog), 1, 16, nave, 0.45, pl, 1, 0.5);
+            } else if (g.kind === 'castle') {
+              part(boxList, lm.x, y0, lm.z, lm.rot, lm.w, 12 * prog + 1, lm.d, 0, 0, 17, prog, 0.1, pl, 1, 0.2);
+              part(boxList, lm.x, y0, lm.z, lm.rot, 18, 30 * prog + 1, 18, 0, 0, 17, prog, 0.15, pl, 1, 0.2);
+              for (const [u, v2] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const [x2, z2] = at(u * lm.w / 2, v2 * lm.d / 2); part(rndList, x2, y0, z2, 0, 9, 18 * prog + 1, 9, 5 * smooth(0.9, 1, prog), 0, 17, prog, 0.2, pl, 1, 0.2); }
+            } else if (g.kind === 'palace') {
+              part(boxList, lm.x, y0, lm.z, lm.rot, lm.w, 16 * prog + 1, lm.d * 0.6, 6, 0.8, 7, prog, 0.7, pl, 1, 0.1);
+            } else if (g.kind === 'dome') {
+              part(boxList, lm.x, y0, lm.z, lm.rot, lm.w * 0.9, 22 * prog + 1, lm.d * 0.9, 0, 0, 6, prog, 0.5, pl, 1, 0.6);
+              if (prog > 0.6) part(rndList, lm.x, y0 + 22 * prog + 1, lm.z, 0, lm.w * 0.6, 8, lm.w * 0.6, 18 * smooth(0.6, 1, prog), 1, 18, prog, 0.5, pl, 1, 0.6);
+            } else if (g.kind === 'station') {
+              part(boxList, lm.x, y0, lm.z, lm.rot, lm.w, 14 * prog + 1, lm.d, 9 * smooth(0.8, 1, prog), 1, 19, prog, 0.5, pl, 1, 0.4);
+            } else if (g.kind === 'stadium') {
+              part(rndList, lm.x, y0, lm.z, 0, lm.w * 0.95, 28 * prog + 1, lm.d * 0.75, 0, -1, 20, prog, 0.5, pl, 1, 0.5);
+            } else if (g.kind === 'arcology') {
+              part(rndList, lm.x, y0, lm.z, 0, lm.w, Math.max(4, 640 * prog), lm.d, 80 * smooth(0.9, 1, prog), 1, 21, prog, 0.5, pl, 0.32, 0.5);
+            }
           }
+          // The walls, and their towers.
+          for (const wl of S.walls) {
+            if (year < wl.from || year >= wl.to) continue;
+            const prog = clamp((year - wl.from) / 12, 0, 1);
+            wallsUp++;
+            const wh = wl.stone ? 9 : 6;
+            part(boxList, wl.x, wl.y, wl.z, wl.rot, wl.len, Math.max(1, wh * prog), 3, 0, 0, wl.stone ? 17 : 3, prog, 0.37, 0, 1, 0.3);
+            if (wl.tower) part(rndList, wl.x, wl.y, wl.z, 0, 9, Math.max(1, (wh + 5) * prog), 9, era >= 5 ? 5 * smooth(0.9, 1, prog) : 0, era >= 5 ? 0 : -1, wl.stone ? 17 : 3, prog, 0.41, 0, 1, 0.3);
+          }
+          partsMemo = { key: partsKey, standing, rising, landmarks, wallsUp, nb: boxList.n, nrd: rndList.n };
         }
-        // The walls, and their towers.
-        let wallsUp = 0;
-        for (const wl of S.walls) {
-          if (year < wl.from || year >= wl.to) continue;
-          const prog = clamp((year - wl.from) / 12, 0, 1);
-          wallsUp++;
-          const wh = wl.stone ? 9 : 6;
-          part(boxList, wl.x, wl.y, wl.z, wl.rot, wl.len, Math.max(1, wh * prog), 3, 0, 0, wl.stone ? 17 : 3, prog, 0.37, 0, 1, 0.3);
-          if (wl.tower) part(rndList, wl.x, wl.y, wl.z, 0, 9, Math.max(1, (wh + 5) * prog), 9, era >= 5 ? 5 * smooth(0.9, 1, prog) : 0, era >= 5 ? 0 : -1, wl.stone ? 17 : 3, prog, 0.41, 0, 1, 0.3);
-        }
+        boxList.n = partsMemo.nb; rndList.n = partsMemo.nrd;
         const nb = boxList.n, nrd = rndList.n;
         np = nb; nr = nrd;
         // ---- Movers now: each slot's kind by its era, along its way at its pace (onsets push those in a
@@ -3011,10 +3019,12 @@ Kit.start({
         }
 
         // ---- Upload what changed this frame.
-        gl.bindBuffer(gl.ARRAY_BUFFER, boxParts);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, boxData, 0, nb * 16);
-        gl.bindBuffer(gl.ARRAY_BUFFER, rndParts);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, rndData, 0, nrd * 16);
+        if (rebuilt) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, boxParts);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, boxData, 0, nb * 16);
+          gl.bindBuffer(gl.ARRAY_BUFFER, rndParts);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, rndData, 0, nrd * 16);
+        }
         const nm = movers.length;
         for (let i = 0; i < nm; i++) moverData.set(movers[i], i * 12);
         gl.bindBuffer(gl.ARRAY_BUFFER, moverBuf);
