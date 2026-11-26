@@ -400,6 +400,10 @@ html.tp-tab-no-shell .tab-shell-row { display: none; }
 /* A tab's panes shown over the active tab's while the mouse is on its tab (Settings' View tab on hover):
    laid over them at their size, so neither tab's panes are resized. */
 .tab-content.tab-content-viewed { position: absolute; inset: 0; z-index: 1; }
+/* The selected tab's view while another's shows over it (tab-manager.ts revealWhenDrawn): unseen, so nothing
+   of it shows through the view's transparent panes (a webpage background, opacity below 100 %), yet laid out
+   and drawn as ever, its pane keeping the keyboard (opacity, not visibility or display, which would take it). */
+.tab-content.tab-content-under-view { opacity: 0; }
 
 /* An update is available (updates.ts): a dot on the gear. */
 #titlebar-settings.tp-has-update { position: relative; }
