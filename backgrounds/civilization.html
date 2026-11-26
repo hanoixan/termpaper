@@ -1571,6 +1571,48 @@ function makeSite(seed, loop) {
   const steps = Math.ceil(SPAN / 20) + 1;
   const lots = [];
   const gens = { start: [], built: [], end: [], style: [], h: [], v: [] };
+  /** A lot, its buildings in turn from `fromYear` (when the town reaches it), each of its date's style. */
+  const makeLot = (cx, cz, lw, ld, lrot, fromYear) => {
+    const zone = Math.min(1, toC(cx, cz)[0] / (CORE * gm));
+    const [d, a] = toC(cx, cz);
+    const far = bankOf(cx, cz) === 0;
+    const [rdist] = riverDist(cx, cz);
+    const waterside = rdist < 160 || coastCoord(cx, cz) > -200;
+    const railside = rails.some((pts) => pts.some((q) => Math.hypot(q[0] - cx, q[1] - cz) < 140));
+    const lot = { x: cx, z: cz, rot: lrot, w: lw, d: ld, y: H(cx, cz), dist: d, ang: a, far, zone: Math.min(1, zone), g0: gens.start.length, gn: 0, seed: R() };
+    // Its buildings in turn, from when the town reaches it.
+    let y = Math.max(fromYear, -3300 + r(0, 300));
+    const cover = (yy) => radiusAt(yy, a, far) * 1.02 >= d;
+    let guard = 0;
+    while (y < Y1 && guard++ < 60) {
+      if (!cover(y)) { let yy = y; while (yy < Y1 && !cover(yy)) yy += 20; y = yy + r(0, 30); continue; }
+      const era = eraOf(y);
+      let style = styleFor(era, zone, R(), waterside, railside);
+      // A tower needs ground enough under it: on a narrow lot it is flats, or a green block.
+      if ((style === 'office' || style === 'future') && lw * ld < 380) style = era >= 9 ? 'eco' : 'flats';
+      const st = STYLE[style];
+      let h = st.h[0] + (st.h[1] - st.h[0]) * Math.pow(R(), 1.6);
+      if (style === 'office' || style === 'future') h = st.h[0] + (st.h[1] - st.h[0]) * Math.pow(R(), 2.6) * (1 - smooth(0.05, 0.4, zone) * 0.75);
+      const [b, life] = spanOf(style, h, R(), R());
+      let end = y + b + life;
+      // Shrinking city: abandoned when it no longer reaches here.
+      for (let yy = y + b + 20; yy < end; yy += 20) if (!cover(yy)) { end = yy; break; }
+      for (const ds of disasters) if (ds.year > y && ds.year < end && Math.hypot(cx - ds.x, cz - ds.z) < ds.rad) end = ds.year;
+      gens.start.push(y); gens.built.push(y + b); gens.end.push(end); gens.style.push(style); gens.h.push(h); gens.v.push(R());
+      lot.gn++;
+      y = end + r(0.3, 3);
+    }
+    lots.push(lot);
+  };
+  // Sites for towers in the centre, blocks claimed whole (in earlier eras a big house or a block).
+  for (let t = 0, made = 0; t < 400 && made < 26; t++) {
+    const a = R() * TAU, rr = Math.sqrt(R()) * 0.3 * CORE * gm;
+    const x = C[0] + Math.cos(a) * rr, z = C[1] + Math.sin(a) * rr, w = r(26, 40), d = r(26, 40), rot = R() * Math.PI;
+    if (!freeAt(x, z, w, d, rot)) continue;
+    claim(x, z, w, d, rot);
+    makeLot(x, z, w, d, rot, -3300);
+    made++;
+  }
   const roadPieces = pieces.filter((p) => (p.kind === 1 || p.kind === 2 || (p.kind === 0 && Math.hypot(p.ax - C[0], p.az - C[1]) < CORE)) && !p.bridge);
   // In the order of when they are made, so the old town claims its ground first.
   roadPieces.sort((a, b) => a.year - b.year);
@@ -1595,35 +1637,7 @@ function makeSite(seed, loop) {
         if (Math.hypot(cx - C[0], cz - C[1]) > CORE * 1.08) continue;
         if (!freeAt(cx, cz, front * 0.9, depth * 0.9, rot)) continue;
         claim(cx, cz, front * 0.92, depth * 0.92, rot);
-        const [d, a] = toC(cx, cz);
-        const far = bankOf(cx, cz) === 0;
-        const [rdist] = riverDist(cx, cz);
-        const waterside = rdist < 160 || coastCoord(cx, cz) > -200;
-        const railside = rails.some((pts) => pts.some((q) => Math.hypot(q[0] - cx, q[1] - cz) < 140));
-        const lot = { x: cx, z: cz, rot: rot + (sideS > 0 ? 0 : Math.PI), w: front * 0.92, d: depth * 0.92, y: H(cx, cz), dist: d, ang: a, far, zone: Math.min(1, zone), g0: gens.start.length, gn: 0, seed: R() };
-        // Its buildings in turn, from when the town reaches it.
-        let y = Math.max(p.year, -3300 + r(0, 300));
-        const cover = (yy) => radiusAt(yy, a, far) * 1.02 >= d;
-        let guard = 0;
-        while (y < Y1 && guard++ < 60) {
-          if (!cover(y)) { let yy = y; while (yy < Y1 && !cover(yy)) yy += 20; y = yy + r(0, 30); continue; }
-          const era = eraOf(y);
-          let style = styleFor(era, zone, R(), waterside, railside);
-          // A tower needs ground enough under it: on a narrow lot it is flats, or a green block.
-          if ((style === 'office' || style === 'future') && front * depth < 380) style = era >= 9 ? 'eco' : 'flats';
-          const st = STYLE[style];
-          let h = st.h[0] + (st.h[1] - st.h[0]) * Math.pow(R(), 1.6);
-          if (style === 'office' || style === 'future') h = st.h[0] + (st.h[1] - st.h[0]) * Math.pow(R(), 2.6) * (1 - smooth(0.05, 0.4, zone) * 0.75);
-          const [b, life] = spanOf(style, h, R(), R());
-          let end = y + b + life;
-          // Shrinking city: abandoned when it no longer reaches here.
-          for (let yy = y + b + 20; yy < end; yy += 20) if (!cover(yy)) { end = yy; break; }
-          for (const ds of disasters) if (ds.year > y && ds.year < end && Math.hypot(cx - ds.x, cz - ds.z) < ds.rad) end = ds.year;
-          gens.start.push(y); gens.built.push(y + b); gens.end.push(end); gens.style.push(style); gens.h.push(h); gens.v.push(R());
-          lot.gn++;
-          y = end + r(0.3, 3);
-        }
-        lots.push(lot);
+        makeLot(cx, cz, front * 0.92, depth * 0.92, rot + (sideS > 0 ? 0 : Math.PI), p.year);
         if (lots.length >= 11000) break;
       }
     }
@@ -1690,7 +1704,7 @@ function makeSite(seed, loop) {
   for (let i = 0; i < 40; i++) movers.push({ cls: 'river', poly: riverPoly, phase: R(), lane: r(-0.25, 0.25), speed: R(), seed: R() });
   for (const pts of rails) { const poly = polyOf(pts); for (let i = 0; i < 3; i++) movers.push({ cls: 'rail', poly, phase: R(), seed: R(), speed: R() }); }
   for (let i = 0; i < 16; i++) {
-    const a = R() * TAU, rr = r(600, 1700);
+    const a = R() * TAU, rr = i < 3 ? r(130, 320) : r(600, 1700);
     const pts = [];
     for (let k = 0; k < 12; k++) { const b = a + k * 0.09; const w = rr + 160 * Math.sin(k * 0.7 + i); pts.push([C[0] + Math.cos(b) * w, C[1] + Math.sin(b) * w]); }
     movers.push({ cls: 'herd', poly: polyOf(pts), phase: R(), seed: R(), speed: R(), size: 6 + Math.floor(R() * 10) });
@@ -1742,7 +1756,7 @@ vec3 fogged(vec3 col, vec3 w) {
   float hf = exp(-max(w.y, 0.0) / uFogH);
   float f = 1.0 - exp(-d * uFogK * (0.35 + 0.65 * hf));
   vec3 v = normalize(w - uEye);
-  vec3 fc = uFogCol + uSunCol * 0.25 * pow(max(dot(v, uSunDir), 0.0), 8.0) * (1.0 - uNight);
+  vec3 fc = uFogCol + uSunCol * 0.12 * pow(max(dot(v, uSunDir), 0.0), 8.0) * (1.0 - uNight);
   return mix(col, fc, f);
 }`;
 const SHADOW = `
@@ -1811,13 +1825,18 @@ vec3 canopy(vec2 p, vec3 base, out float crown) {
   return mix(base * 0.25, col, crown);
 }
 void main() {
-  vec3 n = normalize(vN);
   vec2 xz = vW.xz;
+  // The ground's small relief, on the grid's own slope: two scales of bumps (turned, so no lattice shows).
+  mat2 turn = mat2(0.8, -0.6, 0.6, 0.8);
+  vec2 rz = turn * xz;
+  float b1 = fbm2(rz / 22.0), b2 = noise2(turn * rz / 4.0);
+  vec2 g = vec2(fbm2((rz + vec2(1.5, 0.0)) / 22.0) - b1, fbm2((rz + vec2(0.0, 1.5)) / 22.0) - b1) * 2.2;
+  vec3 n = normalize(normalize(vN) + vec3(-g.x, 0.0, -g.y) * 0.55);
   vec4 s = site(xz);
   float dC = length(xz - uC);
   float level = s.a;
-  float rnd = fbm2(xz / 90.0);
-  float detail = noise2(xz / 6.0);
+  float rnd = fbm2(turn * xz / 90.0 + 3.0);
+  float detail = mix(b2, noise2(rz / 1.3), 0.4);
   // The ground's own cover: meadow, steppe in the cold, rock on steep ground, sand by the water.
   vec3 grass = mix(vec3(0.16, 0.23, 0.08), vec3(0.27, 0.3, 0.13), rnd);
   grass = mix(grass, vec3(0.42, 0.33, 0.17), uAutumn * 0.6);
@@ -1896,7 +1915,7 @@ void main() {
     }
   }
   // Snow: the ice age's, the high ground's, and winter's.
-  float snow = max(uIce * smoothstep(0.5, 0.75, fbm2(xz / 160.0) + 0.25 * detail) * 0.9, uSnow);
+  float snow = max(uIce * smoothstep(0.52, 0.72, fbm2(turn * xz / 160.0 + 9.0) + 0.18 * (b1 - 0.5) + 0.1 * (detail - 0.5)) * 0.9, uSnow);
   snow = max(snow, smoothstep(330.0 - 220.0 * uIce, 420.0 - 200.0 * uIce, vW.y));
   snow *= 0.6 + 0.4 * n.y;
   col = mix(col, vec3(0.86, 0.88, 0.92), clamp(snow, 0.0, 1.0) * (1.0 - 0.6 * steep));
@@ -1905,7 +1924,7 @@ void main() {
   float sun = max(dot(n, uSunDir), 0.0) * sh;
   vec3 lit = col * (uSunCol * sun + uSkyCol * (0.55 + 0.45 * n.y));
   // District pulses (onsets): a glow on the ground round the district's lit streets.
-  for (int i = 0; i < 4; i++) { vec4 pu = uPulse[i]; if (pu.w <= 0.0) continue; float dd = length(xz - pu.xy); lit += pu.w * vec3(1.0, 0.62, 0.3) * 0.3 * smoothstep(pu.z, pu.z * 0.3, dd) * (0.25 + uNight); }
+  for (int i = 0; i < 4; i++) { vec4 pu = uPulse[i]; if (pu.w <= 0.0) continue; float dd = length(xz - pu.xy); lit += pu.w * vec3(1.0, 0.62, 0.3) * 0.05 * smoothstep(pu.z, pu.z * 0.3, dd) * (0.25 + uNight) * col / max(dot(col, vec3(0.33)), 0.05); }
   o = vec4(fogged(lit, vW), length(vW - uEye));
 }`;
 // Water: the sea and the river, reflecting the sky and the sun, rippled.
@@ -1980,7 +1999,9 @@ in vec3 vW;
 in vec2 vUV;
 flat in vec4 vB;
 out vec4 o;
-uniform float uEra;
+uniform float uEra, uLampOn, uR;
+uniform vec3 uLampCol;
+uniform vec2 uC;
 ${COMMON}
 ${SHADOW}
 ${Kit.glsl.noise}
@@ -2025,6 +2046,12 @@ void main() {
   vec3 nrm = vec3(0.0, 1.0, 0.0);
   float sh = shadowAt(vW, nrm);
   vec3 lit = col * (uSunCol * max(uSunDir.y, 0.0) * sh + uSkyCol);
+  // By night, the street lamps' pools of light along the streets of the town.
+  if (kind > 0.5 && kind < 3.5 && uLampOn > 0.0 && length(vW.xz - uC) < uR) {
+    float f = fract(vUV.x / 34.0) - 0.5;
+    float pool = 0.3 + 0.7 * exp(-f * f * 34.0 * 34.0 / 40.0);
+    lit += uLampCol * uLampOn * pool * 0.09 * col / max(dot(col, vec3(0.33)), 0.05) * 0.5;
+  }
   o = vec4(fogged(lit, vW), length(vW - uEye));
 }`;
 // Buildings: each part a box with a roof (flat, gabled, hipped or a pyramid) or a round one (a tent's
@@ -2170,7 +2197,7 @@ void main() {
       vec3 lampC = mix(vec3(1.0, 0.55, 0.22), vec3(0.85, 0.9, 1.0), uWarmth);
       emit = on * (uNight * 1.0 + vP3.x * 1.4) * (0.35 + 0.9 * hash13(vec3(floor(u / bay), fl, seed + 3.0)));
       lampC = mix(lampC, vec3(1.0, 0.72, 0.45), step(0.6, hash13(vec3(floor(u / bay), fl, seed + 5.0))) * uWarmth);
-      glow = lampC * emit * 1.1;
+      glow = lampC * emit * 0.6;
       // Floor lines, cornices.
       col *= 1.0 - 0.15 * smoothstep(0.15, 0.0, fv) * (1.0 - glassy);
     }
@@ -2246,10 +2273,13 @@ ${COMMON}
 ${SHADOW}
 ${Kit.glsl.noise}
 void main() {
-  vec3 n = normalize(vN + 0.5 * vec3(noise2(vW.xz * 1.3) - 0.5, 0.0, noise2(vW.zx * 1.3 + 4.0) - 0.5));
-  vec3 col = vKind > 0.5 ? vec3(0.06, 0.12, 0.07) : mix(vec3(0.12, 0.2, 0.06), vec3(0.2, 0.26, 0.08), vSeed);
-  if (vKind < 0.5) col = mix(col, mix(vec3(0.5, 0.25, 0.06), vec3(0.6, 0.45, 0.1), vSeed), uAutumn * 0.85);
-  col *= 0.7 + 0.5 * noise2(vW.xz * 2.0 + vW.y);
+  // Clumps of leaves: the crown's normal bent by lumps, darker in the hollows between them.
+  vec3 q = vW * 0.9 + vSeed * 40.0;
+  float lump = noise3(q), lump2 = noise3(q * 2.7);
+  vec3 n = normalize(vN + 0.9 * vec3(noise3(q + 11.0) - 0.5, noise3(q + 23.0) - 0.5, noise3(q + 37.0) - 0.5));
+  vec3 col = vKind > 0.5 ? vec3(0.035, 0.07, 0.04) : mix(vec3(0.06, 0.11, 0.03), vec3(0.11, 0.15, 0.04), vSeed);
+  if (vKind < 0.5) col = mix(col, mix(vec3(0.42, 0.2, 0.05), vec3(0.5, 0.36, 0.08), vSeed), uAutumn * 0.85);
+  col *= 0.55 + 0.6 * lump * (0.7 + 0.5 * lump2);
   col = mix(col, vec3(0.8, 0.82, 0.86), uIce * 0.5 * smoothstep(0.2, 0.8, n.y));
   float sh = shadowAt(vW, n);
   vec3 lit = col * (uSunCol * max(dot(n, uSunDir), 0.0) * sh + uSkyCol * (0.5 + 0.5 * n.y));
@@ -2595,7 +2625,7 @@ Kit.start({
         const sunCol = [1.55 * sunPow + 0.03 * night, (1.42 - 0.55 * dusk) * sunPow + 0.04 * night, (1.25 - 0.85 * dusk) * sunPow + 0.06 * night];
         const skyCol = [0.11 * sunPow + 0.007 + 0.04 * dusk, 0.14 * sunPow + 0.01 + 0.015 * dusk, 0.2 * sunPow + 0.02, 0];
         // Haze: the era's smoke (thickest in the industrial city), the setting.
-        const haze = k.num('haze', 1, 0.2, 2) * (1 + 0.6 * (ERAS[era].id === 'industrial' ? 1 : ERAS[era].id === 'modern' ? 0.2 : 0));
+        const haze = k.num('haze', 1, 0.2, 2) * (1 + 0.35 * (ERAS[era].id === 'industrial' ? 1 : ERAS[era].id === 'modern' ? 0.15 : 0));
         const fogCol = [0.36 * sunPow + 0.01 + 0.2 * dusk, 0.42 * sunPow + 0.014 + 0.08 * dusk, 0.52 * sunPow + 0.026, 0];
         if (ERAS[era].id === 'industrial') { fogCol[0] *= 0.95; fogCol[1] *= 0.88; fogCol[2] *= 0.75; }
         // Seasons, where the time scale is slow enough to show them.
@@ -2931,18 +2961,18 @@ Kit.start({
               glows.push([cx, S.H(cx, cz) + 3, cz, 14, 3 * fl * festival, 1.3 * fl * festival, 0.3 * fl * festival, 0]);
               continue;
             }
-            const cy = S.H(cx, cz) + 120 + Kit.rand(seed, 'fwy', b) * 120;
+            const cy = S.H(cx, cz) + 160 + Kit.rand(seed, 'fwy', b) * 160;
             const hue = Kit.rand(seed, 'fwc', b);
             const col = hue < 0.25 ? [3, 0.6, 0.4] : hue < 0.5 ? [2.6, 2.2, 0.6] : hue < 0.75 ? [0.6, 2.2, 3] : [2.4, 0.8, 2.6];
             const fade = Math.exp(-age * 1.3) * festival * (0.4 + night);
             for (let sp = 0; sp < 48; sp++) {
               const u = Kit.rand(seed, 'fu', b, sp) * 2 - 1, th = Kit.rand(seed, 'fth', b, sp) * TAU;
               const rr2 = Math.sqrt(1 - u * u);
-              const v0 = 38;
-              const x = cx + rr2 * Math.cos(th) * v0 * (1 - Math.exp(-age * 2)) / 2 * 2;
+              const v0 = 75;
+              const x = cx + rr2 * Math.cos(th) * v0 * (1 - Math.exp(-age * 2));
               const y = cy + u * v0 * (1 - Math.exp(-age * 2)) - 9.8 * age * age * 0.5;
               const z = cz + rr2 * Math.sin(th) * v0 * (1 - Math.exp(-age * 2));
-              glows.push([x, y, z, 4.5, col[0] * fade, col[1] * fade, col[2] * fade, 0]);
+              glows.push([x, y, z, 10, col[0] * fade, col[1] * fade, col[2] * fade, 0]);
             }
           }
         }
@@ -3052,6 +3082,10 @@ Kit.start({
         common(road);
         gl.uniform1f(road.u.uYear, year);
         gl.uniform1f(road.u.uEra, era);
+        gl.uniform1f(road.u.uLampOn, year < 1690 ? 0 : lampOn * (year < 1820 ? 0.35 : 1));
+        gl.uniform3fv(road.u.uLampCol, lampCol);
+        gl.uniform2f(road.u.uC, S.C[0], S.C[1]);
+        gl.uniform1f(road.u.uR, Math.min(rr, CORE * 1.3));
         gl.bindVertexArray(roadVao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, S.pieceCount);
         gl.disable(gl.POLYGON_OFFSET_FILL);
