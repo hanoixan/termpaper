@@ -1,7 +1,7 @@
 {
   "name": "shift-enter",
   "title": "Shift+Enter for Claude Code: the keyboard protocols and the capability queries",
-  "description": "Claude Code takes Shift+Enter for a new line when it comes with its modifier: as CSI 13;2u under the kitty keyboard protocol it turns on once the terminal answers the kitty query (CSI ? u), or as CSI 27;2;13~ under modifyOtherKeys. harness/checks/assets/shift_enter_probe.py asks the queries Claude Code asks, turns on each mode, and prints what Shift+Enter, Ctrl+Enter and Alt+Enter bring; on Windows it reads VT input through ConPTY, as Claude Code's runtime does. The automatic steps press keys through the pane's own input (pane.key), with no window focused (run with -AutoOnly); one runs claude --version where Claude Code is installed. The manual steps are Claude Code itself.",
+  "description": "Claude Code takes Shift+Enter, Alt+Enter and Ctrl+J for a new line (Termpaper sends Ctrl+Enter as Ctrl+J, LF, in every mode) when it comes with its modifier: as CSI 13;2u under the kitty keyboard protocol it turns on once the terminal answers the kitty query (CSI ? u), or as CSI 27;2;13~ under modifyOtherKeys. harness/checks/assets/shift_enter_probe.py asks the queries Claude Code asks, turns on each mode, and prints what Shift+Enter, Ctrl+Enter and Alt+Enter bring; on Windows it reads VT input through ConPTY, as Claude Code's runtime does. The automatic steps press keys through the pane's own input (pane.key), with no window focused (run with -AutoOnly); one runs claude --version where Claude Code is installed. The manual steps are Claude Code itself.",
   "steps": [
     {
       "id": "start",
@@ -69,7 +69,7 @@
       "title": "The capability queries answered; no mode asked, the keys as before",
       "kind": "auto",
       "required": "Claude Code's start asks these; its Shift+Enter rests on the kitty query's answer",
-      "text": "shift_enter_probe.py asks what Claude Code asks at its start (on Windows after DECRST 9001, reading VT input as Claude Code's runtime does, through ConPTY): XTVERSION names Termpaper and its version, the kitty flags are 0, modifyOtherKeys 0, and the device attributes are xterm's (DA2 0;276;0, DA1 1;2). With no mode asked, Shift+Enter is a bare CR, Alt+Enter ESC CR; Ctrl+Enter is LF on Windows (ConPTY's), CR elsewhere (xterm's).",
+      "text": "shift_enter_probe.py asks what Claude Code asks at its start (on Windows after DECRST 9001, reading VT input as Claude Code's runtime does, through ConPTY): XTVERSION names Termpaper and its version, the kitty flags are 0, modifyOtherKeys 0, and the device attributes are xterm's (DA2 0;276;0, DA1 1;2). With no mode asked, Shift+Enter is a bare CR, Alt+Enter ESC CR; Ctrl+Enter is LF: Termpaper sends it as Ctrl+J in every mode (src/keys/default-bindings.ts; on Windows as Ctrl+Enter's record, whose character is LF).",
       "run": [
         {
           "method": "pane.send",
@@ -240,10 +240,7 @@
           "params": {
             "pattern": "^S0 read \\\\x0a$",
             "timeoutMs": 8000
-          },
-          "platforms": [
-            "windows"
-          ]
+          }
         },
         {
           "method": "pane.waitFor",
@@ -284,7 +281,7 @@
       "title": "The kitty keyboard protocol (flags 5, Claude Code's): Enter with Shift, Ctrl and Alt as CSI u",
       "kind": "auto",
       "required": "Claude Code reads Shift+Enter as CSI 13;2u under the flags it pushes",
-      "text": "The probe pushes kitty flags 5 and asks for them: the terminal answers CSI ? 5 u (on Windows through ConPTY, which passes the push and the query on). Shift+Enter then comes as CSI 13;2u, Ctrl+Enter as CSI 13;5u and Alt+Enter as CSI 13;3u, on Windows too (Termpaper types them as those bytes, not key records, which ConPTY would make a bare CR).",
+      "text": "The probe pushes kitty flags 5 and asks for them: the terminal answers CSI ? 5 u (on Windows through ConPTY, which passes the push and the query on). Shift+Enter then comes as CSI 13;2u, Alt+Enter as CSI 13;3u and Ctrl+Enter, Termpaper's Ctrl+J, as LF, on Windows too (Termpaper types them as those bytes, not key records, which ConPTY would make a bare CR).",
       "run": [
         {
           "method": "pane.send",
@@ -406,7 +403,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "^S1 read \\\\e\\[13;5u$",
+            "pattern": "^S1 read \\\\x0a$",
             "timeoutMs": 8000
           }
         },
@@ -448,7 +445,7 @@
       "id": "mok",
       "title": "modifyOtherKeys 2: Enter with Shift, Ctrl and Alt as CSI 27 ; mods ; 13 ~",
       "kind": "auto",
-      "text": "The probe sets modifyOtherKeys 2 and asks for it (XTQMODKEYS): the terminal answers CSI > 4 ; 2 m. Shift+Enter then comes as CSI 27;2;13~, Ctrl+Enter as CSI 27;5;13~, Alt+Enter as CSI 27;3;13~ (on the Mac, with Option as Meta off, ESC CR), on Windows too.",
+      "text": "The probe sets modifyOtherKeys 2 and asks for it (XTQMODKEYS): the terminal answers CSI > 4 ; 2 m. Shift+Enter then comes as CSI 27;2;13~, Alt+Enter as CSI 27;3;13~, Ctrl+Enter as LF (on the Mac, with Option as Meta off, ESC CR), on Windows too.",
       "run": [
         {
           "method": "pane.send",
@@ -570,7 +567,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "^S2 read \\\\e\\[27;5;13~$",
+            "pattern": "^S2 read \\\\x0a$",
             "timeoutMs": 8000
           }
         },
@@ -627,7 +624,7 @@
       "id": "claude-modes",
       "title": "Both, as Claude Code sets them: kitty first",
       "kind": "auto",
-      "text": "The probe does what Claude Code does once the kitty query is answered: pops, pushes flags 5, sets modifyOtherKeys 2. The kitty forms win: Shift+Enter is CSI 13;2u.",
+      "text": "The probe does what Claude Code does once the kitty query is answered: pops, pushes flags 5, sets modifyOtherKeys 2. The kitty forms win: Shift+Enter is CSI 13;2u; Ctrl+Enter is LF.",
       "run": [
         {
           "method": "pane.send",
@@ -749,7 +746,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "^S3 read \\\\e\\[13;5u$",
+            "pattern": "^S3 read \\\\x0a$",
             "timeoutMs": 8000
           }
         },
@@ -829,16 +826,16 @@
     },
     {
       "id": "claude-newline",
-      "title": "Claude Code: Shift+Enter starts a new line",
+      "title": "Claude Code: Shift+Enter, Alt+Enter and Ctrl+Enter start a new line",
       "kind": "manual",
-      "text": "Where Claude Code is installed: click the pane, start it (claude) and wait for its prompt. Type a word, press Shift+Enter, type a word, press Alt+Enter (Option+Enter on the Mac only with Option as Meta), type a word. Each key should start a new line in the prompt without sending it, on Windows as on Linux and macOS. Then clear the prompt (Escape twice) and leave with Ctrl+C twice, sending nothing.",
+      "text": "Where Claude Code is installed: click the pane, start it (claude) and wait for its prompt. Type a word, press Shift+Enter, type a word, press Alt+Enter (Option+Enter on the Mac), type a word, press Ctrl+Enter, type a word. Each key should start a new line in the prompt without sending it, on Windows as on Linux and macOS. Then clear the prompt (Escape twice) and leave with Ctrl+C twice, sending nothing.",
       "answer": {
         "type": "choice",
-        "prompt": "Did Shift+Enter and Alt+Enter each start a new line, without sending?",
+        "prompt": "Did Shift+Enter, Alt+Enter and Ctrl+Enter each start a new line, without sending?",
         "options": [
-          "Both did",
-          "Only Alt+Enter",
-          "Neither"
+          "All three did",
+          "Some did (say which in a note)",
+          "None did"
         ]
       }
     },

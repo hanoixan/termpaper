@@ -6,6 +6,9 @@
  * modifyOtherKeys sequences through to a program reading VT input, where a key record would reach it with its
  * modifiers lost (Shift+Enter as CR). A program that reads key records asks for neither, and gets records.
  *
+ * Before any of that, a key Termpaper binds to another (default-bindings.ts: Ctrl+Enter as Ctrl+J) is sent as
+ * that one, in every mode and with none.
+ *
  * It runs where a key is about to go to the pane's process: in the terminal's key handler (terminal.ts,
  * mini-split.ts), after Termpaper's own shortcuts (the accelerators, the mini split's keys, Ctrl+C's copy)
  * have had it and left it. What it encodes goes the way xterm's typed keys go (RFC 7.4,
@@ -21,6 +24,7 @@
  */
 import { evaluateKeyboardEvent } from 'common/input/Keyboard';
 import type { TypedExtra, TypedTicket } from '../protocol/page-input';
+import { defaultBinding, type KeyAction } from './default-bindings';
 import { encodeKitty, LEGACY, type KittyOptions } from './kitty';
 import type { KeyModesView } from './modes';
 import { encodeModifyOtherKeys } from './modify-other-keys';
@@ -63,7 +67,7 @@ interface Down {
 }
 
 /** How a press went out (its release follows it the same way): see PaneKeys.handle. */
-type Encoding = 'win32' | 'kitty' | 'mok';
+type Encoding = 'win32' | 'kitty' | 'none';
 
 interface PaneKeysIO {
   /** The pane's modes (its own terminal's, whichever terminal has the key). */
@@ -132,6 +136,9 @@ export class PaneKeys {
     if (e.type !== 'keydown' && e.type !== 'keyup') return false;
     this.sides.note(e);
     const modes = this.io.modes();
+    // A key bound to another (default-bindings.ts), in every mode, none included.
+    const action = e.type === 'keydown' && !e.isComposing ? defaultBinding(e) : null;
+    if (action) return this.bound(e, action, modes.win32, via);
     // The program's own protocol first; ConPTY's win32-input-mode for what it leaves to the legacy encoding.
     const protocol = modes.kitty ? 'kitty' : modes.modifyOtherKeys ? 'mok' : null;
     if (!protocol && !modes.win32) {
@@ -166,13 +173,25 @@ export class PaneKeys {
       }
     } else if (protocol === 'mok') {
       const data = encodeModifyOtherKeys(e, modes.modifyOtherKeys, this.options(), (k) => this.legacy(k));
-      if (data !== LEGACY) return this.press(e, data, data, 'mok', via);
+      if (data !== LEGACY) return this.press(e, data, data, 'none', via);
     }
     // What the program's protocol leaves to the legacy encoding (or every key, with none): on Windows a key
     // record, as ConPTY asked, which it makes into the same VT bytes for a program reading VT input.
     if (!modes.win32) return false;
     const record = this.record(e);
     return record ? this.press(e, record, () => this.legacy(e), 'win32', via) : false;
+  }
+
+  /**
+   * A bound key's press. `newline`: LF. Under win32-input-mode Ctrl+Enter's own record already carries it (its
+   * character is LF, which ConPTY gives a program reading VT input; a console program reading records keeps its
+   * Ctrl+Enter), elsewhere the byte, whatever the program's protocol (no release: a control character has none).
+   */
+  private bound(e: KeyboardEvent, action: KeyAction, win32: boolean, via: TypedVia): boolean {
+    if (action !== 'newline') return false;
+    const record = win32 ? encodeWin32(e, this.sides) : null;
+    if (record) return this.press(e, record, '\n', 'win32', via);
+    return this.press(e, '\n', '\n', 'none', via);
   }
 
   /** `e` as win32-input-mode records, or null for a key typed through xterm instead. */
