@@ -485,11 +485,15 @@ const field = (value: unknown, path: string): unknown => path.split('.').reduce<
  * (2000) as its runtime counted them, against the cap its kit says (`fps`, `underCap`, `holdsCap`), the contexts its
  * canvases made (`webgl2`), the frames its kit drew (`drawn`, `moving`), the sound frames it was handed
  * (`heard`), and what its `termpaperInfo` says (`info`); with `changes`, fields read at the sample's start and
- * end, and whether any of them moved (`changedAny`). With `page`, first waits (up to `timeoutMs`) for
+ * end, and whether any of them moved (`changedAny`); with `remember`, the answer kept under a name, and with
+ * `sameAs` (`{ name, fields, near }`), fields against a kept answer's (`sameAsKept`, `sameAsWorst`). With `page`, first waits (up to `timeoutMs`) for
  * that page to answer, shown. With `hidden`, the window is first taken for minimised or shown again, as
  * main.ts does at a resize (background-page.ts `setMinimized`). `want`: the fields (dotted paths) and the
  * values they must have, as background.state's.
  */
+/** Answers kept by name (`remember`), for a later one to be compared with (`sameAs`). */
+const remembered = new Map<string, Record<string, unknown>>();
+
 export async function backgroundStats(params: Record<string, unknown>) {
   const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 20_000;
   const sample = typeof params.sampleMs === 'number' ? params.sampleMs : 2000;
@@ -544,6 +548,26 @@ export async function backgroundStats(params: Record<string, unknown>) {
     : null;
   result.fixedGrid = fixedGrid;
   if (dragged) Object.assign(result, dragged);
+  // `remember`: the answer kept under a name; `sameAs`: fields of this answer against those of a kept one
+  // (`{ name, fields, near }`: each a list of numbers within `near` of the kept one's, or equal).
+  if (typeof params.remember === 'string') remembered.set(params.remember, result);
+  if (params.sameAs && typeof params.sameAs === 'object') {
+    const ask = params.sameAs as { name?: unknown; fields?: unknown; near?: unknown };
+    const kept = typeof ask.name === 'string' ? remembered.get(ask.name) : undefined;
+    const near = typeof ask.near === 'number' ? ask.near : 0;
+    const fields = Array.isArray(ask.fields) ? ask.fields.filter((f): f is string => typeof f === 'string') : [];
+    let worst = 0;
+    const same = !!kept && fields.length > 0 && fields.every((f) => {
+      const a = field(kept, f), b = field(result, f);
+      if (Array.isArray(a) && Array.isArray(b)) {
+        if (a.length !== b.length || !a.length) return false;
+        return a.every((v, i) => { const d = Math.abs(Number(v) - Number(b[i])); worst = Math.max(worst, d); return Number.isFinite(d) && d <= near; });
+      }
+      return a !== undefined && JSON.stringify(a) === JSON.stringify(b);
+    });
+    result.sameAsKept = same;
+    result.sameAsWorst = Math.round(worst * 100) / 100;
+  }
   // `changes`: fields (dotted paths) read at the sample's start and end, and whether any of them moved.
   if (Array.isArray(params.changes)) {
     const changes: Record<string, [unknown, unknown]> = {};

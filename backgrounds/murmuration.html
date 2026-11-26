@@ -103,7 +103,7 @@ const Kit = (() => {
     // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
     // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
     full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, slices: 1, sliced: false, starsInTurn: null, starsHeard: null,
-    pixels: null, pixelsCoarse: null, pixelsSig: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null, continuity: null,
+    pixels: null, pixelsCoarse: null, pixelsSig: null, pixelsEdge: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null, continuity: null,
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -411,11 +411,21 @@ const Kit = (() => {
      */
     noise: `
 uniform vec3 kSeed;
-float hash11(float p) { p = fract((p + kSeed.x) * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
-float hash12(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float hash13(vec3 p) { p = fract((p + kSeed) * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-vec2 hash22(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
-vec3 hash33(vec3 p) { p = fract((p + kSeed) * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+// Integer hashes: a float hash (a fract of products) can come out differently where its coordinates are
+// large if the shader is compiled another way (fused multiply-adds, reordering: two windows, or two visits
+// in one window, drew the scene's edges a couple of steps of 255 apart), and integers do not. A coordinate
+// counts to 1/256; the seed's shift (kSeed) is hashed in.
+uint kHashU(uint x) { x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+uint kSeedU() { return uint(floor(kSeed.x * 1000.0 + 0.5)) * 7919u ^ uint(floor(kSeed.y * 1000.0 + 0.5)) * 104729u ^ uint(floor(kSeed.z * 1000.0 + 0.5)) * 1299709u; }
+uint kKey(float v) { return uint(int(floor(v * 256.0))); }
+float kU01(uint h) { return float(h >> 8u) / 16777216.0; }
+uint kH2(vec2 p) { return kHashU(kKey(p.x) ^ kHashU(kKey(p.y) ^ kHashU(kSeedU()))); }
+uint kH3(vec3 p) { return kHashU(kKey(p.x) ^ kHashU(kKey(p.y) ^ kHashU(kKey(p.z) ^ kHashU(kSeedU())))); }
+float hash11(float p) { return kU01(kHashU(kKey(p) ^ kHashU(kSeedU() + 17u))); }
+float hash12(vec2 p) { return kU01(kH2(p)); }
+float hash13(vec3 p) { return kU01(kH3(p)); }
+vec2 hash22(vec2 p) { uint h = kH2(p); return vec2(kU01(h), kU01(kHashU(h))); }
+vec3 hash33(vec3 p) { uint h = kH3(p), g = kHashU(h); return vec3(kU01(h), kU01(g), kU01(kHashU(g))); }
 float noise2(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
@@ -850,6 +860,21 @@ vec3 curl(vec3 p) {
       }
       return sig;
     };
+    /**
+     * The scene's edges' light, finely: the mean of 8-pixel-deep blocks along each side (32 along the top
+     * and bottom, 18 down each side), to a hundredth: where a shader compiled another way first shows.
+     */
+    const edgeSignature = (px, w, h) => {
+      const out = [];
+      const block = (x0, y0, x1, y1) => {
+        let sum = 0, n = 0;
+        for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) { const q = (y * w + x) * 4; sum += 0.3 * px[q] + 0.59 * px[q + 1] + 0.11 * px[q + 2]; n++; }
+        out.push(n ? Math.round(sum / n * 100) / 100 : 0);
+      };
+      for (let i = 0; i < 32; i++) { const x0 = Math.floor(i * w / 32), x1 = Math.floor((i + 1) * w / 32); block(x0, 0, x1, 8); block(x0, h - 8, x1, h); }
+      for (let j = 0; j < 18; j++) { const y0 = Math.floor(j * h / 18), y1 = Math.floor((j + 1) * h / 18); block(0, y0, 8, y1); block(w - 8, y0, w, y1); }
+      return out;
+    };
     /** The signature of what the canvas holds now. */
     const canvasSig = () => {
       const w = canvas.width, h = canvas.height;
@@ -915,6 +940,7 @@ vec3 curl(vec3 p) {
         // And a signature: 32 x 18 blocks' mean light, 0 to 255 (the harness compares windows' within a
         // tolerance: a GPU may draw the same frame twice a few last bits apart).
         state.pixelsSig = signature(whole, fw, fh);
+        state.pixelsEdge = edgeSignature(whole, fw, fh);
       }
       let same = 0, n = 0;
       const [ox, oy] = origin;

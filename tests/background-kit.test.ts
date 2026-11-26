@@ -153,7 +153,7 @@ describe('a frame', () => {
     expect(a![0]).toBeCloseTo(a![2]!, 9);
     expect(a![0]).not.toBeCloseTo(a![1]!, 3);
     for (const v of a!) expect(v >= 0 && v < 1).toBe(true);
-    expect((load('') as unknown as { glsl: { noise: string } }).glsl.noise).toMatch(/uniform vec3 kSeed;[\s\S]*float hash11\(float p\) \{ p = fract\(\(p \+ kSeed\.x\)/);
+    expect((load('') as unknown as { glsl: { noise: string } }).glsl.noise).toMatch(/uniform vec3 kSeed;[\s\S]*uint kSeedU\(\)[\s\S]*float hash12\(vec2 p\) \{ return kU01\(kH2\(p\)\); \}/);
   });
 
   it('counts a cycle (lap) exactly as its loop goes back to 0', () => {

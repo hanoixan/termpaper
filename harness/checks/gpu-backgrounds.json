@@ -5170,6 +5170,1875 @@
       "verify": "One window again, the last page behind its pane."
     },
     {
+      "id": "revisit",
+      "title": "Every page draws the same pixels again on a second visit in the same window, to its scene's edges",
+      "text": "Each page in turn at one forced moment (the determinism step's), visited, left for another page, and visited again in the same window, its shaders compiled again: the scene's edges (the light of 8-pixel-deep blocks along each side, to a hundredth) and its signature are within half a step of 255 of the first visit's. The shaders' hashes are integers, so a shader compiled another way (fused multiply-adds, reordering) cannot draw its edges differently, as the kit's float hashes once did by up to 2.2 of 255.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "sky-through-the-screen.html?t=2026-06-21T22:30:00Z&lat=51.5&lon=0&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "sky-through-the-screen",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-sky-through-the-screen"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "sky-through-the-screen.html?t=2026-06-21T22:30:00Z&lat=51.5&lon=0&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "sky-through-the-screen",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-sky-through-the-screen",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-murmuration"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-murmuration",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "night-city-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "night-city-flight",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-night-city-flight"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "night-city-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "night-city-flight",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-night-city-flight",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "fractal-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "fractal-flight",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-fractal-flight"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "fractal-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "fractal-flight",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-fractal-flight",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gyroid.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-gyroid"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gyroid.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-gyroid",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-plant"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-plant",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aquarium.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aquarium",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-aquarium"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aquarium.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aquarium",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-aquarium",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "firefly-meadow",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-firefly-meadow"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "firefly-meadow",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-firefly-meadow",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aurora-field.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aurora-field",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-aurora-field"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aurora-field.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aurora-field",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-aurora-field",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "topologica.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "topologica",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-topologica"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "topologica.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "topologica",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-topologica",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "swarm-surface.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "swarm-surface",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-swarm-surface"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "swarm-surface.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "swarm-surface",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-swarm-surface",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "phosphor-tunnel.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "phosphor-tunnel",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-phosphor-tunnel"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "phosphor-tunnel.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "phosphor-tunnel",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-phosphor-tunnel",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "oscilloscope.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "oscilloscope",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-oscilloscope"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "oscilloscope.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "oscilloscope",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-oscilloscope",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "brick-breaker.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "brick-breaker",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-brick-breaker"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "brick-breaker.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "brick-breaker",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-brick-breaker",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "vector-shooter.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "vector-shooter",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-vector-shooter"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "vector-shooter.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "vector-shooter",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-vector-shooter",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "storm-behind-the-trees.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "storm-behind-the-trees",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-storm-behind-the-trees"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "storm-behind-the-trees.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "storm-behind-the-trees",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-storm-behind-the-trees",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "paper-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "paper-flight",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-paper-flight"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "paper-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "paper-flight",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-paper-flight",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html?t=2026-06-21T22:30:00Z&pixelhash=1&age=0.45"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-ant-farm"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html?t=2026-06-21T22:30:00Z&pixelhash=1&age=0.45"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-ant-farm",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-06-21T22:30:00Z&pixelhash=1&year=1890"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-civilization"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-06-21T22:30:00Z&pixelhash=1&year=1890"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-civilization",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "remember": "first-gradient"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?kind=linear"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 1500,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "first-gradient",
+              "fields": [
+                "info.pixelsEdge",
+                "info.pixelsSig"
+              ],
+              "near": 0.5
+            },
+            "want": {
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The last page behind the pane."
+    },
+    {
       "id": "seeds-apart",
       "title": "Every page draws a picture of its own in each window (each window's seed), at the same moment",
       "text": "A second window, the background not in screen space, so each window's page has its own seed. Each page in turn at one forced moment (the sky's at dusk, when which way it looks shows) with the same settings in both: the two windows' pictures are clearly different (of their signatures' 576 blocks, at least 12 differ by more than 8 of 255, four times the tolerance the determinism step allows the same picture), as every seeded choice (layout, paths, kinds, routes, the shaders' hashes, the motions' starting points) comes from the seed. The seeds step checks that screen space gives every window 413 and the same picture.",
