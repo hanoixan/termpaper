@@ -1278,7 +1278,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "plant.html?gputime=1&probe=1&t=2026-12-21T23:36:00Z"
+            "path": "plant.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z&age=0.45"
           }
         },
         {
@@ -1352,7 +1352,7 @@
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "Behind the pane: one plant in a terracotta pot in a studio, at the stage of its growth the time says.",
+      "verify": "Behind the pane: one plant in a pot on a surface in a dark studio, lit by the sun where it is now, at the stage of its life the time says.",
       "shots": {
         "windows": "main"
       }
@@ -5714,14 +5714,14 @@
     },
     {
       "id": "plant-structure",
-      "title": "The plant's stems carry their load: thin at every tip, thickening toward the foot, each ending in a leaf or a flower",
-      "text": "The plant at three moments of different cycles (different plants) and early in one: every stem tip, as planned, ends in a leaf or a flower; no stem is thicker at its tip than at its foot, nor thicker than the stem it grows from (the pipe model: a stem's cross-section the sum of the leaves' and flowers' beyond it); every grown tip is thinner than 0.012 (the plant about a unit tall) and than the plant's foot.",
+      "title": "The plant's stems carry their load, every stem ends in an organ, and nothing pops in plant time",
+      "text": "The plant (the window's species) at five stages of its life, from young to dying back: every stem tip, as planned, ends in a leaf or a flower; no stem is thicker at its tip than at its foot, nor thicker than the stem it grows from (the pipe model: a stem's cross-section the sum of the leaves' and flowers' beyond it); every grown tip is thinner than 0.012 (the plant about a unit tall) and no thicker than the plant's foot. Then its jumps reading: round every moment a part starts, grows in, opens, fades, dies or falls in its life, and 200 more, the plant a plant-minute either side: nothing pops in or jumps in plant time (no change across it 3 or more times those of the plant-minutes before and after). At a fast rate frames may sample plant time far apart, as a time-lapse does; that is allowed.",
       "kind": "auto",
       "run": [
         {
           "method": "dialog.answer",
           "params": {
-            "path": "plant.html?t=2026-12-21T23:36:00Z"
+            "path": "plant.html?t=2026-12-21T23:00:00Z&age=0.12"
           }
         },
         {
@@ -5752,7 +5752,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "plant.html?t=2026-12-22T02:36:00Z"
+            "path": "plant.html?t=2026-12-21T23:00:00Z&age=0.3"
           }
         },
         {
@@ -5783,7 +5783,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "plant.html?t=2026-12-22T05:20:00Z"
+            "path": "plant.html?t=2026-12-21T23:00:00Z&age=0.45"
           }
         },
         {
@@ -5814,7 +5814,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "plant.html?t=2026-12-21T23:05:00Z"
+            "path": "plant.html?t=2026-12-21T23:00:00Z&age=0.7"
           }
         },
         {
@@ -5835,9 +5835,71 @@
             "page": "plant",
             "sampleMs": 300,
             "want": {
-              "info.extra.structure.ok": true
+              "info.extra.structure.ok": true,
+              "info.extra.structure.monotone": true
             },
             "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-21T23:00:00Z&age=0.9"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "want": {
+              "info.extra.structure.ok": true,
+              "info.extra.structure.monotone": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-21T23:00:00Z&jumps=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 40000,
+            "want": {
+              "info.extra.jumps.ok": true
+            }
           },
           "expect": "\"matches\":true"
         }
