@@ -3,16 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Growing garden</title>
-<meta name="description" content="Procedural plants that grow through the day by the local clock (or through each hour), sway in a wind of drifting seeds, and start over at dawn. Each onset in the sound blooms a flower on a plant its band picks (the low band's on the left, the high's on the right) and rocks the plants; kept-up highs bring butterflies. Settings: plant kinds, growth period, wind, palette, sound strength.">
+<title>Plant</title>
+<meta name="description" content="One plant in a terracotta pot, lit as in a studio and shaded by the physics of light: it sprouts, grows its leaves, buds, blooms, wilts and drops its petals over and over, each time a new individual of the species the seed chose (a daisy, a tulip, a flowering shrub, an orchid, a lily, a succulent, a sunflower or a fern), with its own leaves, petals and colours. While its growth is quick enough to show it, low onsets in the sound spur its leaves on, middle ones open its buds further and high ones hurry its oldest petals off, each a passing envelope; every onset sways it. Settings: growth period, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#79a6d2}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
-{"id": "kinds", "label": "Plant kinds", "type": "choice", "options": [{"value": "mixed", "label": "Mixed"}, {"value": "flowers", "label": "Flowers"}, {"value": "grasses", "label": "Grasses"}, {"value": "shrubs", "label": "Shrubs"}], "default": "mixed", "live": true},
-{"id": "period", "label": "Growth period", "type": "choice", "options": [{"value": "day", "label": "A day"}, {"value": "hour", "label": "An hour"}], "default": "day", "live": true},
-{"id": "wind", "label": "Wind", "type": "range", "min": 0, "max": 2, "step": 0.05, "live": true, "default": 1},
-{"id": "palette", "label": "Palette", "type": "choice", "options": [{"value": "meadow", "label": "Meadow"}, {"value": "pastel", "label": "Pastel"}, {"value": "sunset", "label": "Sunset"}], "default": "meadow", "live": true},
+{"id": "growth", "label": "Growth period", "type": "choice", "options": [{"value": "minutes", "label": "Three minutes"}, {"value": "ten", "label": "Ten minutes"}, {"value": "hour", "label": "An hour"}, {"value": "day", "label": "A day"}], "default": "minutes", "live": true},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
 </script>
@@ -899,372 +896,590 @@ vec3 curl(vec3 p) {
 })();
 // ---- end of the kit ----
 
-const GROUND = 0.12;
-/**
- * The garden's time of day, from the exact local clock: hours (0..24), and which garden it is (a new one
- * each dawn). With the growth period an hour, a whole day passes each hour.
- */
-function clock(now, period) {
-  const day = 86400000, hour = 3600000;
-  if (period === 'hour') {
-    const h = (((now % hour) + hour) % hour) / hour * 24;
-    return { hour: h, day: Math.floor(now / hour) - (h < 6 ? 1 : 0) };
+// One plant, grown and died back over and over, each time a new one of the seed's species. Its parts
+// (stem segments, leaves, petals, flower centres, buds) each have a birth, a time to grow and a death in
+// the plant's cycle; at each frame the page works out every part's pose, size, opening and wilting from
+// the time alone and hands them to the shader in a float texture, five texels a part.
+const MAX_PARTS = 640;
+
+// ---- The parts' shapes, each in its own frame (y along it, x across, z its face's normal) ----
+/** A grid of (u, v) over [0,1] x [-1,1], its points from f(u, v) -> [x, y, z]; normals by differences. */
+function sheet(f, nu, nv, kind, part, out) {
+  const at = (u, v) => f(u, v);
+  const pts = [];
+  for (let a = 0; a <= nu; a++) for (let b = 0; b <= nv; b++) {
+    const u = a / nu, v = b / nv * 2 - 1;
+    const p = at(u, v);
+    const ua = at(Math.max(0, u - 0.01), v), ub = at(Math.min(1, u + 0.01), v), va = at(u, Math.max(-1, v - 0.01)), vb = at(u, Math.min(1, v + 0.01));
+    const eu = ub.map((x, i) => x - ua[i]), ev = vb.map((x, i) => x - va[i]);
+    let n = [eu[1] * ev[2] - eu[2] * ev[1], eu[2] * ev[0] - eu[0] * ev[2], eu[0] * ev[1] - eu[1] * ev[0]];
+    const l = Math.hypot(...n);
+    n = l > 1e-9 ? n.map((x) => x / l) : [0, 0, 1];
+    pts.push([p, n, [u, v]]);
   }
-  const h = (((now % day) + day) % day) / hour;
-  return { hour: h, day: Math.floor(now / day) - (h < 6 ? 1 : 0) };
+  const put = (q) => out.push(...q[0], ...q[1], ...q[2], part, kind);
+  for (let a = 0; a < nu; a++) for (let b = 0; b < nv; b++) {
+    const i0 = a * (nv + 1) + b, i1 = i0 + nv + 1;
+    put(pts[i0]); put(pts[i1]); put(pts[i1 + 1]);
+    put(pts[i0]); put(pts[i1 + 1]); put(pts[i0 + 1]);
+  }
 }
-/** How grown the day's plants are: none at dawn (6), full by evening (18), kept through the night. */
-const growthAt = (h) => {
-  const x = Math.max(0, Math.min(1, ((h - 6 + 24) % 24) / 12));
-  return x * x * (3 - 2 * x);
+/** A tube along y from 0 to 1, radius r0 at its foot to r1 at its tip. */
+function tube(r0, r1, sides, kind, part, out) {
+  const ring = (y, r) => Array.from({ length: sides + 1 }, (_, k) => { const a = k / sides * Math.PI * 2; return [[Math.cos(a) * r, y, Math.sin(a) * r], [Math.cos(a), 0, Math.sin(a)], [k / sides, y]]; });
+  const a = ring(0, r0), b = ring(1, r1);
+  const put = (q) => out.push(...q[0], ...q[1], ...q[2], part, kind);
+  for (let k = 0; k < sides; k++) { put(a[k]); put(b[k]); put(b[k + 1]); put(a[k]); put(b[k + 1]); put(a[k + 1]); }
+}
+/** A dome (a flower's centre, a bud) of radius 1, height h, z up. */
+function dome(h, kind, part, out) {
+  sheet((u, v) => { const a = (v * 0.5 + 0.5) * Math.PI * 2, r = 1 - u; return [Math.cos(a) * r, Math.sqrt(Math.max(0, 1 - r * r)) * h, Math.sin(a) * r]; }, 6, 12, kind, part, out);
+}
+/** A leaf's half-width along it (u from foot to tip), for each shape. */
+const LEAF = {
+  lance: (u) => Math.sin(Math.PI * Math.pow(u, 0.75)) * 0.22,
+  oval: (u) => Math.sin(Math.PI * Math.pow(u, 0.9)) * 0.38,
+  heart: (u) => Math.sin(Math.PI * Math.pow(u, 1.25)) * 0.42 + (u < 0.12 ? 0.12 * Math.sin(u / 0.12 * Math.PI) : 0),
+  strap: (u) => 0.09 * Math.min(1, u * 8) * (1 - Math.pow(u, 6)),
+  fleshy: (u) => Math.sin(Math.PI * Math.pow(u, 0.7)) * 0.3,
+  lobed: (u, v) => (0.3 + 0.14 * Math.cos(u * 18)) * Math.sin(Math.PI * Math.pow(u, 0.8)),
 };
-/** The bloom colours of each palette, and its greens' tint. */
-const PALETTES = {
-  meadow: [[[0.95, 0.35, 0.45], [1.0, 0.8, 0.25], [0.65, 0.45, 0.95], [1.0, 0.55, 0.2], [0.95, 0.95, 1.0], [0.4, 0.55, 1.0]], [1, 1, 1]],
-  pastel: [[[1.0, 0.7, 0.8], [0.8, 0.75, 1.0], [0.7, 0.9, 1.0], [1.0, 0.92, 0.7], [0.85, 1.0, 0.85]], [0.95, 1.05, 1.0]],
-  sunset: [[[1.0, 0.4, 0.2], [0.95, 0.25, 0.35], [1.0, 0.65, 0.15], [0.8, 0.2, 0.5], [1.0, 0.85, 0.4]], [1.1, 0.95, 0.8]],
+/** A petal's half-width along it, for each shape (the edge's own detail added in the shader). */
+const PETAL = {
+  round: (u) => Math.sin(Math.PI * Math.pow(u, 0.6)) * 0.45,
+  pointed: (u) => Math.sin(Math.PI * Math.pow(u, 0.8)) * 0.3 * (1 - 0.3 * u),
+  notched: (u) => Math.sin(Math.PI * Math.pow(u, 0.55)) * 0.42,
+  fringed: (u) => Math.sin(Math.PI * Math.pow(u, 0.6)) * 0.36,
+  strap: (u) => 0.12 * Math.min(1, u * 5) * (1 - Math.pow(u, 8)),
 };
-/** A day's garden as segments: start, end, widths, when it grows (0..1 of the day's growth), colour, kind. */
-function garden(seed, width, kinds, palette) {
-  // A sequence from the garden's own seed: the garden is worked out whole from it, the same each time.
-  const r = Kit.stream(seed);
-  const out = [];
-  const xs = [];
-  let plant = 0;
-  const seg = (a, b, w0, w1, b0, b1, col, kind) => out.push(a[0], a[1], b[0], b[1], w0, w1, b0, b1, col[0], col[1], col[2], kind, plant);
-  const hue = r();
-  const [blooms, tint] = PALETTES[palette] || PALETTES.meadow;
-  const bloomOf = () => blooms[Math.floor((hue * blooms.length + r() * 3)) % blooms.length];
-  const green = () => [(0.2 + 0.15 * r()) * tint[0], (0.45 + 0.2 * r()) * tint[1], (0.18 + 0.1 * r()) * tint[2]];
-  const flower = (x, tall, start) => {
-    const n = 6;
-    let p = [x, GROUND];
-    let ang = Math.PI / 2 + (r() - 0.5) * 0.3;
-    const len = tall / n;
-    const stem = green();
-    for (let i = 0; i < n; i++) {
-      ang += (r() - 0.5) * 0.25;
-      const q = [p[0] + Math.cos(ang) * len, p[1] + Math.sin(ang) * len];
-      const b0 = start + (i / n) * 0.45, b1 = start + ((i + 1) / n) * 0.45;
-      seg(p, q, 0.012 * (1 - i / n * 0.5), 0.012 * (1 - (i + 1) / n * 0.5), b0, b1, stem, 0);
-      if (i > 0 && i < n - 1 && r() < 0.7) {
-        const side = i % 2 ? 1 : -1;
-        const la = ang + side * (0.8 + r() * 0.5);
-        const ll = 0.05 + r() * 0.05;
-        seg(p, [p[0] + Math.cos(la) * ll, p[1] + Math.sin(la) * ll], 0.03, 0.03, b1, b1 + 0.12, green(), 1);
-      }
-      p = q;
-    }
-    const col = bloomOf();
-    const petals = 6 + Math.floor(r() * 5);
-    const size = 0.035 + r() * 0.03;
-    const open = start + 0.5;
-    for (let i = 0; i < petals; i++) {
-      const a = (i / petals) * Math.PI * 2 + r() * 0.2;
-      seg(p, [p[0] + Math.cos(a) * size, p[1] + Math.sin(a) * size], size * 0.7, size * 0.7, open + 0.1, open + 0.3, col, 2);
-    }
-    seg([p[0] - size * 0.25, p[1]], [p[0] + size * 0.25, p[1]], size * 0.5, size * 0.5, open + 0.15, open + 0.3, [0.35, 0.22, 0.1], 2);
+
+/** The species from the seed: its form, its leaves, its flowers and their colours. */
+function species(seed) {
+  const r = (k) => Kit.rand(seed, 'species', k);
+  const forms = ['daisy', 'tulip', 'shrub', 'orchid', 'lily', 'succulent', 'sunflower', 'fern'];
+  const form = forms[Math.floor(r('form') * forms.length)];
+  const leafOf = { daisy: 'lance', tulip: 'strap', shrub: r('l') < 0.5 ? 'oval' : 'lobed', orchid: 'oval', lily: 'lance', succulent: 'fleshy', sunflower: 'heart', fern: 'lance' };
+  const petalOf = { daisy: r('p') < 0.5 ? 'strap' : 'notched', tulip: 'round', shrub: r('p') < 0.5 ? 'round' : 'fringed', orchid: 'round', lily: 'pointed', succulent: 'pointed', sunflower: 'strap', fern: 'round' };
+  const hues = [[0.95, 0.25, 0.35], [1.0, 0.78, 0.18], [0.62, 0.32, 0.9], [1.0, 0.5, 0.15], [0.98, 0.94, 0.9], [0.95, 0.45, 0.7], [0.3, 0.45, 0.95], [0.9, 0.1, 0.15]];
+  const tip = form === 'sunflower' ? [1.0, 0.76, 0.12] : hues[Math.floor(r('hue') * hues.length)];
+  const base = form === 'sunflower' ? [0.95, 0.55, 0.08] : r('two') < 0.45 ? hues[Math.floor(r('hue2') * hues.length)] : tip.map((v) => v * 0.8 + 0.2);
+  const leaf = [[0.16, 0.36, 0.1], [0.12, 0.3, 0.14], [0.22, 0.38, 0.12], [0.3, 0.42, 0.28]][Math.floor(r('green') * 4)];
+  return {
+    form, leaf: form === 'succulent' ? 'fleshy' : leafOf[form], petal: petalOf[form],
+    tip, base, centre: form === 'sunflower' || form === 'daisy' ? [0.22, 0.12, 0.04] : [1.0, 0.85, 0.3],
+    green: form === 'succulent' ? [0.36, 0.48, 0.38] : leaf,
+    petals: form === 'lily' ? 6 : form === 'tulip' ? 6 : form === 'orchid' ? 5 : form === 'daisy' ? 16 + Math.floor(r('n') * 12) : form === 'sunflower' ? 28 : 5,
   };
-  const tuft = (x, start) => {
-    const blades = 5 + Math.floor(r() * 5);
-    for (let b = 0; b < blades; b++) {
-      let p = [x + (r() - 0.5) * 0.02, GROUND];
-      let ang = Math.PI / 2 + (r() - 0.5) * 0.9;
-      const h = 0.04 + r() * 0.08;
-      const col = green();
-      for (let i = 0; i < 3; i++) {
-        ang += (ang > Math.PI / 2 ? 1 : -1) * 0.15;
-        const q = [p[0] + Math.cos(ang) * h / 3, p[1] + Math.sin(ang) * h / 3];
-        seg(p, q, 0.008 * (1 - i / 3), 0.008 * (1 - (i + 1) / 3) + 0.001, start + i * 0.1, start + (i + 1) * 0.1, col, 0);
-        p = q;
-      }
-    }
-  };
-  const shrub = (x, start) => {
-    const col = green();
-    const branch = (p, ang, len, depth, b0) => {
-      const q = [p[0] + Math.cos(ang) * len, p[1] + Math.sin(ang) * len];
-      const b1 = b0 + 0.12;
-      seg(p, q, 0.004 * depth + 0.003, 0.004 * (depth - 1) + 0.003, b0, b1, [0.35, 0.25, 0.15], 0);
-      if (depth <= 1) {
-        for (let i = 0; i < 3; i++) {
-          const la = ang + (r() - 0.5) * 2;
-          seg(q, [q[0] + Math.cos(la) * 0.03, q[1] + Math.sin(la) * 0.03], 0.022, 0.022, b1, b1 + 0.1, col, 1);
-        }
-        if (r() < 0.35) seg(q, [q[0] + 0.012, q[1] + 0.004], 0.014, 0.014, b1 + 0.2, b1 + 0.3, bloomOf(), 2);
-        return;
-      }
-      const k = 2 + (r() < 0.4 ? 1 : 0);
-      for (let i = 0; i < k; i++) branch(q, ang + (i - (k - 1) / 2) * 0.6 + (r() - 0.5) * 0.3, len * (0.68 + r() * 0.12), depth - 1, b1);
-    };
-    branch([x, GROUND], Math.PI / 2 + (r() - 0.5) * 0.2, 0.07 + r() * 0.04, 4, start);
-  };
-  const giant = (x, start) => {
-    const n = 8;
-    let p = [x, GROUND];
-    let ang = Math.PI / 2 + (r() - 0.5) * 0.1;
-    const tall = 0.55 + r() * 0.2;
-    for (let i = 0; i < n; i++) {
-      ang += (r() - 0.5) * 0.1;
-      const q = [p[0] + Math.cos(ang) * tall / n, p[1] + Math.sin(ang) * tall / n];
-      seg(p, q, 0.02, 0.018, start + i * 0.07, start + (i + 1) * 0.07, [0.3, 0.5, 0.18], 0);
-      if (i % 2 === 1) {
-        const side = (i / 2) % 2 ? 1 : -1;
-        const la = ang + side * 1.1;
-        seg(p, [p[0] + Math.cos(la) * 0.08, p[1] + Math.sin(la) * 0.08], 0.06, 0.06, start + (i + 1) * 0.07, start + (i + 1) * 0.07 + 0.1, [0.25, 0.48, 0.15], 1);
-      }
-      p = q;
-    }
-    const open = start + n * 0.07;
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      seg(p, [p[0] + Math.cos(a) * 0.075, p[1] + Math.sin(a) * 0.075], 0.04, 0.04, open, open + 0.25, [1.0, 0.78, 0.12], 2);
-    }
-    seg([p[0] - 0.02, p[1]], [p[0] + 0.02, p[1]], 0.05, 0.05, open + 0.05, open + 0.25, [0.3, 0.17, 0.06], 2);
-  };
-  let x = 0.02;
-  while (x < width) {
-    const k = kinds === 'flowers' ? r() * 0.4 : kinds === 'grasses' ? 0.5 : kinds === 'shrubs' ? 0.7 : r();
-    const start = r() * 0.25;
-    xs.push(x);
-    if (k < 0.4) flower(x, 0.22 + r() * 0.3, start);
-    else if (k < 0.65) tuft(x, start * 0.5);
-    else if (k < 0.88) shrub(x, start);
-    else giant(x, start * 0.6);
-    plant++;
-    x += 0.035 + r() * 0.06;
-  }
-  return { data: new Float32Array(out), xs };
 }
 
-const SKY_FS = `
-in vec2 vUv;
-out vec4 o;
-uniform float uHour, uAspect, uStar;
-${Kit.glsl.noise}
-void main() {
-  vec2 p = vUv;
-  float h = uHour;
-  float day = smoothstep(5.0, 8.0, h) * (1.0 - smoothstep(17.5, 20.5, h));
-  float am = (h - 6.5) / 1.3, pm = (h - 19.0) / 1.3;
-  float glowAm = exp(-am * am), glowPm = exp(-pm * pm);
-  vec3 night = mix(vec3(0.03, 0.05, 0.12), vec3(0.01, 0.015, 0.05), p.y);
-  vec3 noon = mix(vec3(0.62, 0.8, 0.95), vec3(0.25, 0.5, 0.88), p.y);
-  vec3 col = mix(night, noon, day);
-  col = mix(col, mix(vec3(1.0, 0.62, 0.45), vec3(0.45, 0.4, 0.65), p.y), (glowAm + glowPm) * 0.75);
-  // The sun's and the moon's arcs, east to west.
-  float sa = (h - 6.0) / 12.0;
-  vec2 sun = vec2(mix(-0.1, 1.1, sa) * uAspect, 0.12 + 0.75 * sin(3.14159 * clamp(sa, 0.0, 1.0)));
-  vec2 q = vec2(p.x * uAspect, p.y);
-  col += vec3(1.0, 0.9, 0.6) * (smoothstep(0.05, 0.035, length(q - sun)) + 0.25 * exp(-length(q - sun) * 6.0)) * step(0.0, sa) * step(sa, 1.0);
-  float ma = mod(h - 18.0, 24.0) / 12.0;
-  vec2 moon = vec2(mix(-0.1, 1.1, ma) * uAspect, 0.12 + 0.7 * sin(3.14159 * clamp(ma, 0.0, 1.0)));
-  col += vec3(0.85, 0.88, 1.0) * smoothstep(0.035, 0.025, length(q - moon)) * step(ma, 1.0) * (1.0 - day);
-  float star = step(0.997, hash12(floor(q * 220.0))) * (1.0 - day) * smoothstep(0.2, 0.5, p.y);
-  col += star * 0.8 * (0.6 + 0.4 * sin(uStar + hash12(floor(q * 220.0)) * 40.0));
-  // Far hills, then the soil and its grass.
-  float hill = 0.16 + 0.07 * fbm2(vec2(q.x * 1.5, 2.0));
-  if (p.y < hill) col = mix(col, mix(vec3(0.03, 0.05, 0.05), vec3(0.3, 0.45, 0.32), day * 0.8 + 0.1), 0.85);
-  float soil = ${GROUND.toFixed(3)} + 0.006 * noise2(vec2(q.x * 120.0, 0.0));
-  if (p.y < soil) col = mix(vec3(0.03, 0.025, 0.02), vec3(0.32, 0.22, 0.13), day * 0.85 + 0.1) * (0.8 + 0.2 * noise2(q * 90.0));
-  o = vec4(col, 1.0);
-}`;
+/**
+ * The individual of cycle `n`: its parts, parents first. Each part: its kind, parent, where on the
+ * parent (u along it), its rest turn from the parent (a 3 x 3, rows), its size (length, width), its
+ * birth and growing time and death (fractions of the cycle), and its colours.
+ */
+function individual(seed, n, sp) {
+  const r = Kit.stream((seed ^ Math.imul(n + 1, 0x9e3779b1)) >>> 0);
+  const parts = [];
+  const rot = (ax, ay, az) => {
+    const cx = Math.cos(ax), sx = Math.sin(ax), cy = Math.cos(ay), sy = Math.sin(ay), cz = Math.cos(az), sz = Math.sin(az);
+    // Ry * Rx * Rz
+    const Rz = [cz, -sz, 0, sz, cz, 0, 0, 0, 1], Rx = [1, 0, 0, 0, cx, -sx, 0, sx, cx], Ry = [cy, 0, sy, 0, 1, 0, -sy, 0, cy];
+    const mul = (a, b) => { const o = new Array(9); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]; return o; };
+    return mul(Ry, mul(Rx, Rz));
+  };
+  const add = (q) => { if (parts.length < MAX_PARTS) { parts.push(q); return parts.length - 1; } return -1; };
+  // A stem: segments from `parent` at u, bending a little each, `count` of them `len` long.
+  const stem = (parent, u, turn, count, len, rad, birth, dur, bend) => {
+    let at = parent, ids = [];
+    for (let i = 0; i < count; i++) {
+      const id = add({ kind: 0, parent: at, u: i ? 1 : u, rest: i ? rot(bend[0] * (0.6 + 0.8 * r()), (r() - 0.5) * 0.3, bend[1] * (0.6 + 0.8 * r())) : turn, size: [len, rad * (1 - 0.55 * i / count)], birth: birth + dur * i / count, dur: dur / count * 1.6, death: 0.97, colour: sp.green.map((v) => v * 0.85) });
+      if (id < 0) break;
+      ids.push(id);
+      at = id;
+    }
+    return ids;
+  };
+  const leaf = (parent, u, az, tilt, len, birth) => add({ kind: 1, parent, u, rest: rot(tilt, az, 0), size: [len, len], birth, dur: 0.07, death: 0.88 + 0.06 * r(), colour: sp.green.map((v) => v * (0.85 + 0.3 * r())), shape: sp.leaf, droop: 0.4 + 0.5 * r() });
+  const flower = (parent, birth, size, facing) => {
+    // A bud first, opening; its petals in a whorl (two for the larger), its centre.
+    const head = add({ kind: 3, parent, u: 1, rest: facing, size: [size * 0.28, size * 0.28], birth, dur: 0.06, death: 0.93, colour: sp.centre });
+    const whorls = sp.petals > 10 ? 2 : 1;
+    for (let w = 0; w < whorls; w++) for (let k = 0; k < sp.petals; k++) {
+      const az = (k + w * 0.5) / sp.petals * Math.PI * 2 + r() * 0.08;
+      add({ kind: 2, parent: head, u: 0, rest: rot(0, az, 0), size: [size * (sp.form === 'daisy' || sp.form === 'sunflower' ? 1.1 : 0.9) * (1 - 0.15 * w), size * (0.9 - 0.2 * w)], birth: birth + 0.02, dur: 0.12, death: 0.82 + 0.08 * r(), colour: sp.tip, colour2: sp.base, shape: sp.petal, open: sp.form === 'tulip' ? 0.35 : sp.form === 'lily' ? 1.25 : 1.0 + 0.1 * w });
+    }
+    return head;
+  };
+  const up = rot(0, 0, 0);
+  const root = add({ kind: 0, parent: -1, u: 0, rest: up, size: [0.02, 0.05], birth: 0, dur: 0.02, death: 0.98, colour: sp.green });
+  const f = sp.form;
+  if (f === 'daisy' || f === 'succulent' || f === 'tulip' || f === 'orchid') {
+    // A rosette of leaves at the foot, round the golden angle; flower stalks from its middle.
+    const count = f === 'succulent' ? 28 : f === 'tulip' ? 4 : f === 'orchid' ? 5 : 12;
+    for (let i = 0; i < count; i++) {
+      const tilt = f === 'succulent' ? 0.25 + 0.9 * i / count : f === 'tulip' ? 0.35 + 0.2 * r() : 0.9 + 0.4 * r();
+      leaf(root, 1, i * 2.39996, tilt, (f === 'succulent' ? 0.35 + 0.25 * (i / count) : f === 'tulip' ? 1.1 : f === 'orchid' ? 0.8 : 0.7) * (0.85 + 0.3 * r()), 0.03 + 0.4 * i / count);
+    }
+    const stalks = f === 'daisy' ? 2 + Math.floor(r() * 3) : 1;
+    for (let s2 = 0; s2 < (f === 'succulent' ? (r() < 0.6 ? 1 : 0) : stalks); s2++) {
+      const tall = f === 'orchid' ? 7 : f === 'tulip' ? 6 : 8;
+      const ids = stem(root, 1, rot((r() - 0.5) * 0.5, r() * 6.28, (r() - 0.5) * 0.5), tall, f === 'orchid' ? 0.2 : 0.22, 0.03, 0.25 + 0.05 * s2, 0.25, f === 'orchid' ? [0.18, 0.06] : [0.05, 0.05]);
+      if (f === 'orchid') {
+        for (let k2 = 3; k2 < ids.length; k2++) flower(ids[k2], 0.45 + 0.03 * k2, 0.32, rot(1.2, (k2 % 2 ? 1 : -1) * 1.2, 0));
+      } else flower(ids[ids.length - 1], 0.45 + 0.04 * s2, f === 'tulip' ? 0.4 : 0.5, rot(0.15, 0, 0));
+    }
+  } else if (f === 'shrub' || f === 'fern') {
+    // Branching stems, leaves along them (alternate), clusters of small flowers at their tips.
+    const branch = (parent, u, turn, depth, birth) => {
+      const ids = stem(parent, u, turn, 4, 0.28 - depth * 0.05, 0.035 - depth * 0.008, birth, 0.18, [0.12, 0.08]);
+      ids.forEach((id, k2) => {
+        if (f === 'fern') {
+          for (const side of [-1, 1]) leaf(id, 0.6, side * 1.57, 1.1, 0.22 * (1 - k2 / 5), birth + 0.04 * k2);
+        } else leaf(id, 0.7, k2 * 2.4 + r(), 1.0, 0.36, birth + 0.05 * k2);
+      });
+      if (depth < 2) for (let c = 0; c < 2; c++) branch(ids[1 + c], 0.8, rot(0.6 + 0.3 * r(), r() * 6.28, 0), depth + 1, birth + 0.08);
+      if (f === 'shrub') for (let c = 0; c < 3; c++) flower(ids[ids.length - 1], 0.5 + 0.06 * r(), 0.16, rot(0.4 * (r() - 0.5) + 0.6 * c - 0.6, r() * 6.28, 0));
+    };
+    for (let b = 0; b < 3; b++) branch(root, 1, rot(0.3 + 0.2 * r(), b * 2.1 + r(), 0), 0, 0.02 + 0.04 * b);
+  } else {
+    // A single tall stem, leaves up it, one head (the sunflower) or several star flowers (the lily).
+    const ids = stem(root, 1, up, f === 'sunflower' ? 10 : 9, 0.26, f === 'sunflower' ? 0.06 : 0.035, 0.03, 0.4, [0.04, 0.03]);
+    ids.forEach((id, k2) => {
+      if (k2 > 0 && k2 < ids.length - 1) for (let q = 0; q < (f === 'lily' ? 3 : 1); q++) leaf(id, 0.5, k2 * 2.4 + q * 2.09, f === 'lily' ? 1.0 : 1.2, f === 'sunflower' ? 0.55 : 0.4, 0.05 + 0.35 * k2 / ids.length);
+    });
+    if (f === 'sunflower') flower(ids[ids.length - 1], 0.45, 0.75, rot(-1.2, 0, 0));
+    else for (let q = 0; q < 3; q++) {
+      const ped = stem(ids[ids.length - 2 + (q ? 0 : 1)], 0.8, rot(0.7, q * 2.09, 0), 2, 0.12, 0.012, 0.42, 0.06, [0.2, 0]);
+      flower(ped[ped.length - 1], 0.47 + 0.04 * q, 0.42, rot(-0.6, 0, 0));
+    }
+  }
+  return parts;
+}
+
+/** The meshes for an individual's parts, all in one buffer: each vertex its part's own frame. */
+function meshOf(parts) {
+  const out = [];
+  parts.forEach((q, id) => {
+    if (q.kind === 0) tube(1, 0.92, 9, 0, id, out);
+    else if (q.kind === 1) {
+      const w = LEAF[q.shape] || LEAF.oval;
+      const fleshy = q.shape === 'fleshy';
+      sheet((u, v) => {
+        const half = w(u, v);
+        const x = v * half;
+        // Curling down along it, cupped across it.
+        const z = -q.droop * u * u * 0.4 + (fleshy ? 0.12 * (1 - v * v) * Math.sin(Math.PI * u) : 0.06 * v * v);
+        return [x, u, z];
+      }, 12, 6, 1, id, out);
+      if (fleshy) sheet((u, v) => { const half = w(u, v); return [v * half, u, -q.droop * u * u * 0.4 - 0.1 * (1 - v * v) * Math.sin(Math.PI * u)]; }, 8, 4, 1, id, out);
+    } else if (q.kind === 2) {
+      const w = PETAL[q.shape] || PETAL.round;
+      sheet((u, v) => [v * w(u), u, 0.08 * v * v - 0.05 * u * u], 10, 6, 2, id, out);
+    } else if (q.kind === 3) dome(0.5, 3, id, out);
+  });
+  // The pot (its part the last), and the soil.
+  const pot = MAX_PARTS - 1;
+  const lathe = (prof, kind) => {
+    const sides = 40;
+    for (let k = 0; k < sides; k++) for (let i = 0; i < prof.length - 1; i++) {
+      const a0 = k / sides * Math.PI * 2, a1 = (k + 1) / sides * Math.PI * 2;
+      const [r0, y0] = prof[i], [r1, y1] = prof[i + 1];
+      const n = [y1 - y0, -(r1 - r0)];
+      const nl = Math.hypot(...n) || 1;
+      const P = (r, y, a) => [Math.cos(a) * r, y, Math.sin(a) * r];
+      const N = (a) => [Math.cos(a) * n[0] / nl, n[1] / nl, Math.sin(a) * n[0] / nl];
+      const put = (p0, nn, u, v) => out.push(...p0, ...nn, u, v, pot, kind);
+      put(P(r0, y0, a0), N(a0), k / sides, i); put(P(r1, y1, a0), N(a0), k / sides, i + 1); put(P(r1, y1, a1), N(a1), (k + 1) / sides, i + 1);
+      put(P(r0, y0, a0), N(a0), k / sides, i); put(P(r1, y1, a1), N(a1), (k + 1) / sides, i + 1); put(P(r0, y0, a1), N(a1), (k + 1) / sides, i);
+    }
+  };
+  const K = 1.6;
+  lathe([[0.2, -0.38], [0.27, -0.06], [0.3, -0.06], [0.3, 0.02], [0.27, 0.02], [0.26, -0.03]].map(([rr, y]) => [rr * K, y * K]), 4);
+  lathe([[0.26, -0.03], [0.0, -0.025]].map(([rr, y]) => [rr * K, y * K]), 5);
+  return new Float32Array(out);
+}
 
 const PLANT_VS = `
-in vec4 aAB;
-in vec4 aWB;
-in vec4 aCK;
-in float aPlant;
-uniform float uGrow, uWind, uAspect, uLight;
-// The wind's phases (exact time, wrapped), and the plants blooming at an onset: id (x), amount (y).
-uniform vec3 uWindPh;
-uniform vec2 uBloom[6];
-out vec2 vL;
-out vec3 vCol;
+in vec3 aPos;
+in vec3 aNrm;
+in vec2 aUv;
+in vec2 aPart;
+uniform sampler2D uParts;
+uniform mat4 uView, uProj, uLight;
+out vec3 vW, vN;
+out vec2 vUv;
+out vec4 vShadow;
+flat out vec4 vCol, vCol2;
 flat out float vKind;
-${Kit.glsl.noise}
-vec2 sway(vec2 p) {
-  float up = max(p.y - ${GROUND.toFixed(3)}, 0.0);
-  float w = uWind * (sin(uWindPh.x + p.x * 9.0) * 0.6 + sin(uWindPh.y + p.x * 17.0) * 0.25 + (noise2(vec2(p.x * 3.0 + 6.7 * cos(uWindPh.z), 1.0 + 6.7 * sin(uWindPh.z))) - 0.5) * 0.8);
-  vec2 d = vec2(w * pow(up, 1.35) * 0.35, 0.0);
-  d.y = -abs(d.x) * 0.25;
-  return d;
-}
+vec4 part(int i, int k) { return texelFetch(uParts, ivec2(k, i), 0); }
 void main() {
-  vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1) * 2.0 - 1.0);
-  float kind = aCK.w;
-  float g = clamp((uGrow - aWB.z) / max(aWB.w - aWB.z, 1e-4), 0.0, 1.0);
-  // A plant an onset picked blooms: it shoots up whole, its flowers open and swell, for a few seconds.
-  float bloom = 0.0;
-  for (int i = 0; i < 6; i++) if (abs(uBloom[i].x - aPlant) < 0.5) bloom = max(bloom, uBloom[i].y);
-  g = max(g, bloom);
-  vec2 a = aAB.xy;
-  vec2 b = a + (aAB.zw - a) * g;
-  vec2 sa = a + sway(a), sb = b + sway(b);
-  vec2 dir = sb - sa;
-  float len = length(dir);
-  dir = len > 1e-6 ? dir / len : vec2(0.0, 1.0);
-  vec2 n = vec2(-dir.y, dir.x);
-  float w = mix(aWB.x, aWB.y, c.x) * (kind > 0.5 ? g : mix(0.4, 1.0, g)) * (kind > 1.5 ? 1.0 + 0.7 * bloom : 1.0);
-  vec2 p = mix(sa, sb, c.x) + n * c.y * w * 0.5;
-  vL = c;
-  vKind = kind;
-  vCol = aCK.rgb * uLight * (kind > 1.5 ? 1.0 + 0.6 * bloom : 1.0);
-  gl_Position = g > 0.0 ? vec4(p.x / uAspect * 2.0 - 1.0, p.y * 2.0 - 1.0, 0.0, 1.0) : vec4(2.0, 2.0, 0.0, 1.0);
+  int i = int(aPart.x + 0.5);
+  vec4 a = part(i, 0), bx = part(i, 1), by = part(i, 2), bz = part(i, 3);
+  mat3 m = mat3(bx.xyz, by.xyz, bz.xyz);
+  vec3 local = aPos * vec3(a.w * bx.w, a.w * by.w, a.w * bx.w);
+  vec3 w = a.xyz + m * local;
+  vW = w;
+  vN = normalize(m * (aNrm / vec3(max(bx.w, 1e-3), max(by.w, 1e-3), max(bx.w, 1e-3))));
+  vUv = aUv;
+  vCol = part(i, 4);
+  vCol2 = part(i, 5);
+  vKind = aPart.y;
+  vShadow = uLight * vec4(w, 1.0);
+  gl_Position = (a.w <= 0.0) ? vec4(2.0, 2.0, 2.0, 1.0) : uProj * uView * vec4(w, 1.0);
 }`;
+const DEPTH_VS = `
+in vec3 aPos;
+in vec2 aPart;
+uniform sampler2D uParts;
+uniform mat4 uLight;
+vec4 part(int i, int k) { return texelFetch(uParts, ivec2(k, i), 0); }
+void main() {
+  int i = int(aPart.x + 0.5);
+  vec4 a = part(i, 0), bx = part(i, 1), by = part(i, 2), bz = part(i, 3);
+  vec3 w = a.xyz + mat3(bx.xyz, by.xyz, bz.xyz) * (aPos * vec3(a.w * bx.w, a.w * by.w, a.w * bx.w));
+  gl_Position = (a.w <= 0.0) ? vec4(2.0, 2.0, 2.0, 1.0) : uLight * vec4(w, 1.0);
+}`;
+const DEPTH_FS = `out vec4 o;\nvoid main() { o = vec4(1.0); }`;
+
+// Shading by physics, as near as a page allows: GGX highlights and Lambert light from a warm key with
+// its shadow, a cool fill and a rim behind; light through the thin leaves and petals; veins, the petals'
+// colours from their foot to their edge, the pot's clay and the soil.
 const PLANT_FS = `
-in vec2 vL;
-in vec3 vCol;
+in vec3 vW, vN;
+in vec2 vUv;
+in vec4 vShadow;
+flat in vec4 vCol, vCol2;
 flat in float vKind;
 out vec4 o;
-void main() {
-  vec3 col = vCol;
-  if (vKind > 0.5) {
-    // A leaf's or a petal's outline: widest a little past its middle.
-    float shape = pow(sin(3.14159 * clamp(vL.x, 0.0, 1.0)), 0.7) * (vKind > 1.5 ? 1.0 : 0.85);
-    if (abs(vL.y) > shape) discard;
-    col *= 0.85 + 0.25 * (1.0 - abs(vL.y)) - 0.15 * step(abs(vL.y), 0.08) * step(vKind, 1.5);
-  } else {
-    col *= 0.8 + 0.3 * (1.0 - abs(vL.y));
+uniform vec3 uEye, uKey, uFill, uRim;
+uniform sampler2D uShadowMap;
+uniform int uTaps;
+uniform float uWilt;
+${Kit.glsl.noise}
+const float PI = 3.14159265;
+float ggx(float nh, float a) { float a2 = a * a; float d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (PI * d * d); }
+float smith(float nv, float nl, float a) { float k = a * 0.5; return nv / (nv * (1.0 - k) + k) * nl / (nl * (1.0 - k) + k); }
+float shadowed(vec4 s) {
+  vec3 p = s.xyz / s.w * 0.5 + 0.5;
+  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 1.0;
+  vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));
+  float lit = 0.0, n = 0.0;
+  int r = uTaps;
+  for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
+    if (abs(x) > r || abs(y) > r) continue;
+    float d = texture(uShadowMap, p.xy + vec2(float(x), float(y)) * texel * 1.5).r;
+    lit += step(p.z - 0.0025, d);
+    n += 1.0;
   }
+  return lit / n;
+}
+void main() {
+  vec3 n = normalize(vN);
+  vec3 v = normalize(uEye - vW);
+  int kind = int(vKind + 0.5);
+  if (dot(n, v) < 0.0 && kind <= 3) n = -n;
+  vec3 albedo = vCol.rgb;
+  float rough = 0.55, thin = 0.0;
+  vec3 through = vec3(0.0);
+  if (kind == 1) {
+    // A leaf: its midrib and veins, lighter; waxy, and light passing through it greener.
+    float mid = exp(-abs(vUv.y) * 40.0);
+    float veins = exp(-abs(fract(vUv.x * 7.0 - abs(vUv.y) * 2.2) - 0.5) * 18.0) * smoothstep(0.0, 0.2, abs(vUv.y));
+    albedo *= 0.85 + 0.25 * noise2(vUv * vec2(30.0, 12.0));
+    albedo = mix(albedo, albedo * 1.6 + 0.05, mid * 0.6 + veins * 0.25);
+    n = normalize(n + 0.12 * (veins - mid) * normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-3));
+    rough = 0.42; thin = 1.0;
+    through = albedo * vec3(1.1, 1.5, 0.6);
+  } else if (kind == 2) {
+    // A petal: from its foot's colour to its tip's, fine streaks, darker at its very edge.
+    float u = vUv.x;
+    vec3 tip = vCol.rgb, foot = vCol2.rgb;
+    albedo = mix(foot, tip, smoothstep(0.0, 0.6, u));
+    albedo *= 0.9 + 0.12 * sin(vUv.y * 60.0 + noise2(vUv * 20.0) * 3.0);
+    albedo *= 1.0 - 0.25 * smoothstep(0.85, 1.0, abs(vUv.y));
+    rough = 0.6; thin = 1.0;
+    through = albedo * 1.3;
+  } else if (kind == 3) {
+    // A centre: tight florets in a spiral.
+    float a = atan(vW.z, vW.x);
+    float floret = 0.6 + 0.4 * sin(length(vUv) * 80.0 + a * 13.0);
+    albedo *= floret;
+    rough = 0.8;
+  } else if (kind == 4) {
+    albedo = vec3(0.62, 0.3, 0.17) * (0.85 + 0.15 * noise2(vUv * vec2(80.0, 6.0)));
+    rough = 0.75;
+  } else if (kind == 5) {
+    albedo = vec3(0.12, 0.08, 0.05) * (0.6 + 0.8 * hash12(floor(vW.xz * 300.0)));
+    rough = 0.95;
+  }
+  // Light: key (with its shadow), fill, rim; and a soft sky above and the warm floor below.
+  vec3 col = vec3(0.0);
+  float shade = shadowed(vShadow);
+  vec3 lights[3] = vec3[3](uKey, uFill, uRim);
+  vec3 tints[3] = vec3[3](vec3(3.2, 2.9, 2.5) * shade, vec3(0.5, 0.62, 0.8), vec3(1.6, 1.6, 1.8));
+  for (int i = 0; i < 3; i++) {
+    vec3 l = normalize(lights[i]);
+    float nl = max(dot(n, l), 0.0), nv = max(dot(n, v), 1e-3);
+    vec3 h = normalize(l + v);
+    float nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);
+    float a = rough * rough;
+    float F = 0.04 + 0.96 * pow(1.0 - vh, 5.0);
+    float spec = ggx(nh, a) * smith(nv, nl, a) * F / max(4.0 * nv * nl, 1e-3);
+    col += tints[i] * (albedo / PI * nl * (1.0 - F) + spec * nl);
+    if (thin > 0.0) col += tints[i] * through * pow(max(dot(-n, l), 0.0), 1.5) * 0.18;
+  }
+  col += albedo * mix(vec3(0.08, 0.06, 0.05), vec3(0.12, 0.14, 0.18), 0.5 + 0.5 * n.y);
+  o = vec4(col, 1.0);
+}`;
+// The backdrop: a studio's sweep, lighter behind the plant, the pot's shadow on the floor.
+const BACK_FS = `
+in vec2 vUv;
+out vec4 o;
+uniform vec3 uTone;
+void main() {
+  vec2 c = vUv - vec2(0.5, 0.42);
+  vec3 col = uTone * (1.0 - 0.75 * smoothstep(0.1, 0.85, length(c * vec2(1.2, 1.0))));
+  col *= mix(0.75, 1.0, smoothstep(0.0, 0.35, vUv.y));
+  o = vec4(col, 1.0);
+}`;
+const POST_FS = `
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uScene;
+${Kit.glsl.noise}
+${Kit.glsl.frag}
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+void main() {
+  vec3 col = texture(uScene, vUv).rgb;
+  col = aces(col * 0.9);
+  col = pow(col, vec3(1.0 / 2.2));
+  // A grain finer than a pixel's step of light, so gradients do not band.
+  col += (hash12(fragPx()) - 0.5) / 255.0;
   o = vec4(col, 1.0);
 }`;
 
-const SEED_VS = `
-uniform float uSeedLoop, uWind, uAspect, uLight;
-uniform vec2 uBob;
-out float vA;
-${Kit.glsl.noise}
-void main() {
-  float id = float(gl_VertexID);
-  vec3 h = hash33(vec3(id, id * 0.37, 2.0));
-  // Drifting across, a whole number of times each loop (no jump when it wraps), bobbing as it goes.
-  float x = fract(h.x + uSeedLoop * floor(1.0 + 3.0 * h.y)) * (uAspect + 0.2) - 0.1;
-  float y = 0.14 + 0.7 * h.z + 0.04 * sin((h.y > 0.5 ? uBob.x : uBob.y) + id) + 0.02 * noise2(vec2(x * 4.0, h.z * 9.0));
-  vA = (0.15 + 0.3 * h.y) * (0.5 + 0.5 * uLight);
-  gl_PointSize = 1.2 + 1.6 * h.y;
-  gl_Position = vec4(x / uAspect * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
-}`;
-// Butterflies, while highs are kept up: each a pair of wings flapping along its own looping path.
-const FLY_VS = `
-uniform float uAspect, uLoop, uFlap, uShow;
-out vec3 vCol;
-${Kit.glsl.noise}
-void main() {
-  float id = float(gl_InstanceID);
-  vec3 h = hash33(vec3(id * 1.3, 4.0, id));
-  float a = 6.2831853 * (uLoop * floor(1.0 + 2.0 * h.x) + h.y);
-  vec2 at = vec2(fract(h.z + uLoop * (h.x > 0.5 ? 1.0 : -1.0)) * uAspect, 0.3 + 0.35 * h.y + 0.08 * sin(2.0 * a) + 0.04 * sin(5.0 * a));
-  int v = gl_VertexID;
-  float side = v < 3 ? -1.0 : 1.0;
-  int c = v % 3;
-  float flap = 0.35 + 0.65 * abs(sin(uFlap + id * 1.7));
-  vec2 wing = c == 0 ? vec2(0.0) : c == 1 ? vec2(side * 0.018 * flap, 0.012) : vec2(side * 0.014 * flap, -0.01);
-  vec2 p = at + wing * uShow;
-  vCol = mix(vec3(1.0, 0.55, 0.15), vec3(0.55, 0.7, 1.0), step(0.5, h.x));
-  gl_Position = vec4(p.x / uAspect * 2.0 - 1.0, p.y * 2.0 - 1.0, 0.0, 1.0);
-}`;
-const FLY_FS = `
-in vec3 vCol;
-out vec4 o;
-void main() { o = vec4(vCol, 1.0); }`;
-const SEED_FS = `
-in float vA;
-out vec4 o;
-void main() {
-  vec2 c = gl_PointCoord * 2.0 - 1.0;
-  float a = smoothstep(1.0, 0.0, dot(c, c)) * vA;
-  o = vec4(vec3(1.0, 0.98, 0.9) * a, a);
-}`;
+const PERIODS = { minutes: 180, ten: 600, hour: 3600, day: 86400 };
 
 Kit.start({
-  name: 'growing-garden',
+  name: 'plant',
   fps: 30,
-  pixels: 640 * 360,
-  still: 'linear-gradient(#3f7fc6, #a6cbe8 75%, #4a3a26 88%)',
+  depth: true,
+  still: 'radial-gradient(#6a6258, #1e1b18 75%)',
   setup(k) {
     const gl = k.gl;
-    const sky = k.program(Kit.glsl.screen, SKY_FS);
-    const plant = k.program(PLANT_VS, PLANT_FS);
-    const seeds = k.program(SEED_VS, SEED_FS);
-    const flies = k.program(FLY_VS, FLY_FS);
-    // The garden of the day, worked out once for its key (a cache of a pure function, not a state).
-    let made = null, buf = null, vao = null, count = 0, xs = [];
-    const plantFor = (key, seed, aspect, kinds, palette) => {
-      if (made === key) return;
-      made = key;
-      const g = garden(seed, aspect, kinds, palette);
-      xs = g.xs;
-      count = g.data.length / 13;
-      if (buf) gl.deleteBuffer(buf);
-      if (vao) gl.deleteVertexArray(vao);
-      buf = k.buffer(g.data);
-      vao = k.mesh(plant, [{ buffer: buf, layout: [['aAB', 4], ['aWB', 4], ['aCK', 4], ['aPlant', 1]], divisor: 1 }]);
+    const floatTarget = !!gl.getExtension('EXT_color_buffer_float');
+    const prog = k.program(PLANT_VS, PLANT_FS);
+    const depthProg = k.program(DEPTH_VS, DEPTH_FS);
+    const back = k.program(Kit.glsl.screen, BACK_FS);
+    const post = k.program(Kit.glsl.screen, POST_FS);
+    const partTex = gl.createTexture();
+    const partData = new Float32Array(MAX_PARTS * 6 * 4);
+    // The shadow map from the key light.
+    const SHADOW = k.tiered(1024, 2048, 2048, 4096);
+    const shadowTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW, SHADOW, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const shadowFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // The scene, multisampled (by the tier), resolved into a texture for the last pass.
+    let target = null;
+    const make = (w, h) => {
+      if (target) { gl.deleteRenderbuffer(target.colour); gl.deleteRenderbuffer(target.depth); gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex); gl.deleteFramebuffer(target.out); }
+      const samples = Math.min(gl.getParameter(gl.MAX_SAMPLES), k.tiered(1, 4, 4, 8));
+      const fmt = floatTarget ? gl.RGBA16F : gl.RGBA8;
+      const colour = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, colour);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, fmt, w, h);
+      const depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colour);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, fmt, w, h, 0, gl.RGBA, floatTarget ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      const out = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, out);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      target = { colour, depth, fbo, tex, out, w, h };
     };
-    let state = { hour: 0, day: 0, grow: 0, blooms: 0, butterflies: 0 };
-    k.info(() => ({ hour: +state.hour.toFixed(2), day: state.day, grown: +state.grow.toFixed(2), segments: count, blooms: state.blooms, butterflies: +state.butterflies.toFixed(2) }));
+    make(k.width, k.height);
+    // The individual of the cycle and its mesh: a memo of the last, made again when the cycle turns.
+    let grown = null;
+    const plantFor = (n) => {
+      if (grown && grown.n === n && grown.seed === k.seed) return grown;
+      const sp = species(k.seed);
+      const parts = individual(k.seed, n, sp);
+      const mesh = meshOf(parts);
+      if (grown) { gl.deleteBuffer(grown.buf); gl.deleteVertexArray(grown.vao); gl.deleteVertexArray(grown.dvao); }
+      const buf = k.buffer(mesh);
+      const layout = [['aPos', 3], ['aNrm', 3], ['aUv', 2], ['aPart', 2]];
+      // Its height grown: the stems' lengths up the tallest line of them, and a flower's size.
+      const up = new Array(parts.length).fill(0);
+      let tall = 0.5;
+      parts.forEach((q, i) => { up[i] = (q.parent >= 0 ? up[q.parent] : 0) + (q.kind === 0 ? q.size[0] * 0.95 : 0); tall = Math.max(tall, up[i] + (q.kind === 2 ? q.size[0] * 0.6 : q.kind === 1 ? q.size[0] * 0.5 : 0)); });
+      grown = { tall, n, seed: k.seed, sp, parts, buf, count: mesh.length / 10, vao: k.mesh(prog, [{ buffer: buf, layout }]), dvao: k.mesh(depthProg, [{ buffer: buf, layout }]) };
+      return grown;
+    };
+    let shown = {};
+    k.info(() => shown);
+    const mul3 = (a, b) => { const o = new Array(9); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]; return o; };
+    const rotX = (a) => [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)];
+    const rotZ = (a) => [Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1];
     return {
+      resize(w, h) { make(w, h); },
       draw() {
-        const aspect = k.width / k.height;
-        const period = String(k.param('period', 'day'));
-        const kinds = String(k.param('kinds', 'mixed'));
-        const palette = String(k.param('palette', 'meadow'));
-        const c = clock(k.now(), period);
-        const grow = growthAt(c.hour);
-        const seed = (k.seed ^ Math.imul(c.day, 2654435761)) >>> 0;
-        plantFor(`${seed} ${aspect.toFixed(2)} ${kinds} ${palette}`, seed, aspect, kinds, palette);
-        const light = 0.25 + 0.75 * Math.max(0, Math.min(1, (c.hour < 12 ? c.hour - 5 : 20.5 - c.hour) / 3));
-        // The wind: its own slow rise and fall, and each onset rocking the plants.
-        const wind = k.num('wind', 1, 0, 2) * (0.35 + 0.3 * Math.sin(k.phase(125.7)) + 0.25 * Math.max(0, Math.sin(k.phase(29.9))) ** 4)
-          + 0.5 * k.pushes({ rise: 0.08, life: 2.5, rock: 2 });
-        // An onset blooms a plant its band picks: the low band's from the left third, the high's the right.
-        const bloom = new Float32Array(12).fill(-1);
-        let blooms = 0;
-        k.events().slice(-6).forEach((e, i) => {
-          const third = e.group === 'low' ? 0 : e.group === 'mid' ? 1 : 2;
-          const pick = xs.map((x, j) => [x, j]).filter(([x]) => Math.floor(x / aspect * 3) === third);
-          if (!pick.length) return;
-          const id = pick[Math.floor(k.rand(k.seed, Math.round(e.t), 'plant') * pick.length)][1];
-          bloom[i * 2] = id;
-          bloom[i * 2 + 1] = e.strength * k.env.push(e.age, { rise: 0.15, life: 7 });
-          blooms++;
-        });
-        const butterflies = k.gate('high', 0.35);
-        state = { hour: c.hour, day: c.day, grow, blooms, butterflies };
-        gl.viewport(0, 0, k.width, k.height);
-        gl.disable(gl.BLEND);
-        gl.useProgram(sky);
-        gl.uniform1f(sky.u.uHour, c.hour);
-        gl.uniform1f(sky.u.uAspect, aspect);
-        gl.uniform1f(sky.u.uStar, k.phase(2.09));
-        k.fullscreen();
-        gl.useProgram(plant);
-        gl.uniform1f(plant.u.uGrow, grow * 1.05);
-        gl.uniform3f(plant.u.uWindPh, k.phase(4.488), k.phase(2.732), k.phase(60));
-        gl.uniform1f(plant.u.uWind, wind);
-        gl.uniform1f(plant.u.uAspect, aspect);
-        gl.uniform1f(plant.u.uLight, light);
-        gl.uniform2fv(plant.u.uBloom, bloom);
-        gl.bindVertexArray(vao);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
-        gl.bindVertexArray(null);
-        if (butterflies > 0.01) {
-          gl.useProgram(flies);
-          gl.uniform1f(flies.u.uAspect, aspect);
-          gl.uniform1f(flies.u.uLoop, k.loop(90));
-          gl.uniform1f(flies.u.uFlap, k.phase(0.25));
-          gl.uniform1f(flies.u.uShow, butterflies);
-          gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 6);
+        const period = PERIODS[String(k.param('growth', 'minutes'))] || 180;
+        const cycleT = k.loop(period);
+        const n = Math.floor(k.now() / 1000 / period);
+        const g = plantFor(n);
+        // Sound, while the growth is quick enough to show it: low onsets spur the leaves on, middle ones
+        // open the buds further, high ones hurry the oldest petals off; each an envelope that recedes.
+        const quick = period <= 600;
+        let spur = 0, open = 0, drop = 0, sway = 0;
+        for (const e of k.events()) {
+          const env = e.strength * k.env.push(e.age, { rise: 0.4, life: 8 });
+          if (quick && e.group === 'low') spur += env;
+          if (quick && e.group === 'mid') open += env;
+          if (quick && e.group === 'high') drop += env;
+          sway += e.strength * k.env.push(e.age, { rise: 0.12, life: 4, rock: 1.5 });
         }
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        gl.useProgram(seeds);
-        gl.uniform1f(seeds.u.uSeedLoop, k.loop(240));
-        gl.uniform2f(seeds.u.uBob, k.phase(9.0), k.phase(13.7));
-        gl.uniform1f(seeds.u.uWind, wind);
-        gl.uniform1f(seeds.u.uAspect, aspect);
-        gl.uniform1f(seeds.u.uLight, light);
-        gl.drawArrays(gl.POINTS, 0, 180);
+        // Each part's pose, parents first: its parent's frame carried to where it grows on its parent.
+        const P = g.parts;
+        const world = new Array(P.length);
+        let alive = 0;
+        P.forEach((q, i) => {
+          const tBoost = q.kind === 1 ? 0.03 * spur : q.kind === 2 ? 0.04 * open : 0;
+          const grow = Math.max(0, Math.min(1, (cycleT + tBoost - q.birth) / q.dur));
+          const grownEase = grow * grow * (3 - 2 * grow);
+          const deathAt = q.death - (q.kind === 2 ? 0.05 * drop : 0);
+          const wilt = Math.max(0, Math.min(1, (cycleT - deathAt) / 0.05));
+          const gone = cycleT > deathAt + 0.06 || (cycleT > 0.985);
+          const parent = q.parent >= 0 ? world[q.parent] : null;
+          const base = parent ? parent.basis : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+          let pivot;
+          if (!parent) pivot = [0, -0.03, 0];
+          else {
+            const pl = parent.len * q.u;
+            pivot = [parent.pivot[0] + base[1] * pl, parent.pivot[1] + base[4] * pl, parent.pivot[2] + base[7] * pl];
+          }
+          let rest = q.rest;
+          // A leaf opening out as it grows, drooping as it wilts; a petal opening from the bud.
+          if (q.kind === 1) rest = mul3(rest, rotX(-0.9 * (1 - grownEase) + 0.7 * wilt));
+          if (q.kind === 2) {
+            const bloom = Math.max(0, Math.min(1, (cycleT + 0.04 * open - q.birth - 0.06) / 0.1));
+            rest = mul3(rest, rotX((q.open || 1) * (0.15 + 1.25 * bloom * bloom * (3 - 2 * bloom)) + 0.6 * wilt));
+          }
+          // The plant sways a little, and more when an onset knocks it.
+          if (q.kind === 0) rest = mul3(rest, rotZ(0.02 * Math.sin(k.phase(5.7) + i) + 0.04 * sway));
+          const basis = mul3(base, rest);
+          const scale = gone || grow <= 0 ? 0 : (q.kind === 0 ? 1 : 0.15 + 0.85 * grownEase) * (1 - 0.3 * wilt);
+          const len = q.size[0] * (q.kind === 0 ? grownEase : 1);
+          world[i] = { pivot, basis, len };
+          if (scale > 0) alive++;
+          // Its colours: browning as it wilts.
+          const brown = [0.35, 0.22, 0.1];
+          const c = q.colour.map((v, j) => v + (brown[j] - v) * wilt * 0.8);
+          const c2 = (q.colour2 || q.colour);
+          // texel 0: pivot, scale; 1-3: the basis's columns, with the x, y sizes in 1 and 2; 4, 5: colours.
+          const o = i * 24;
+          partData.set([pivot[0], pivot[1], pivot[2], scale], o);
+          const sx = q.kind === 0 ? q.size[1] : q.size[1], sy = q.kind === 0 ? len : q.size[0];
+          partData.set([basis[0], basis[3], basis[6], sx], o + 4);
+          partData.set([basis[1], basis[4], basis[7], sy], o + 8);
+          partData.set([basis[2], basis[5], basis[8], 0], o + 12);
+          partData.set([c[0], c[1], c[2], wilt], o + 16);
+          partData.set([c2[0], c2[1], c2[2], 0], o + 20);
+        });
+        // The pot.
+        { const o = (MAX_PARTS - 1) * 24; partData.set([0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 0.6, 0.3, 0.17, 0, 0.6, 0.3, 0.17, 0], o); }
+        gl.bindTexture(gl.TEXTURE_2D, partTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 6, MAX_PARTS, 0, gl.RGBA, gl.FLOAT, partData);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        shown = { form: g.sp.form, cycle: n, at: +cycleT.toFixed(3), parts: P.length, alive, quick, spur: +spur.toFixed(2), open: +open.toFixed(2), drop: +drop.toFixed(2) };
+        // The camera: turning slowly round the plant, framing it.
+        const height = Math.max(0.9, g.tall + 0.35);
+        const a = k.phase(240) * 0.35 + 0.6;
+        const dist = (height * 0.5 + 0.35) / Math.tan(0.31) + 0.4;
+        const eye = [Math.sin(a) * dist, height * 0.5, Math.cos(a) * dist];
+        const aspect = k.width / k.height;
+        const view = Kit.m4.lookAt(eye, [0, height * 0.4 - 0.12, 0], [0, 1, 0]);
+        const proj = Kit.m4.perspective(0.62, aspect, 0.1, 60);
+        const key = [-0.55, 0.8, 0.45];
+        const kl = Math.hypot(...key);
+        const keyDir = key.map((v) => v / kl);
+        const lightView = Kit.m4.lookAt(keyDir.map((v) => v * 6), [0, 0.7, 0], [0, 1, 0]);
+        // An orthographic box round the plant: x, y within the plant's height, depth 1 to 11.
+        const box = Math.max(1.2, g.tall * 0.75);
+        const lightProj = new Float32Array([1 / box, 0, 0, 0, 0, 1 / box, 0, 0, 0, 0, -2 / 10, 0, 0, 0, -(11 + 1) / 10, 1]);
+        const lightVP = Kit.m4.multiply(lightProj, lightView);
+        // Shadow pass.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+        gl.viewport(0, 0, SHADOW, SHADOW);
+        gl.enable(gl.DEPTH_TEST);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.colorMask(false, false, false, false);
+        gl.useProgram(depthProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, partTex);
+        gl.uniform1i(depthProg.u.uParts, 0);
+        gl.uniformMatrix4fv(depthProg.u.uLight, false, lightVP);
+        gl.bindVertexArray(g.dvao);
+        gl.drawArrays(gl.TRIANGLES, 0, g.count);
+        gl.colorMask(true, true, true, true);
+        // The scene.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+        gl.viewport(0, 0, target.w, target.h);
+        gl.disable(gl.DEPTH_TEST);
+        gl.useProgram(back);
+        gl.uniform3fv(back.u.uTone, [0.32, 0.29, 0.26]);
+        gl.bindVertexArray(null);
+        k.fullscreen();
+        gl.enable(gl.DEPTH_TEST);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.useProgram(prog);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, partTex);
+        gl.uniform1i(prog.u.uParts, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+        gl.uniform1i(prog.u.uShadowMap, 1);
+        gl.uniform1i(prog.u.uTaps, k.tiered(0, 1, 2, 3));
+        gl.uniformMatrix4fv(prog.u.uView, false, view);
+        gl.uniformMatrix4fv(prog.u.uProj, false, proj);
+        gl.uniformMatrix4fv(prog.u.uLight, false, lightVP);
+        gl.uniform3fv(prog.u.uEye, eye);
+        gl.uniform3fv(prog.u.uKey, key);
+        gl.uniform3fv(prog.u.uFill, [0.7, 0.3, 0.6]);
+        gl.uniform3fv(prog.u.uRim, [0.2, 0.5, -0.9]);
+        gl.bindVertexArray(g.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, g.count);
+        gl.bindVertexArray(null);
+        gl.disable(gl.DEPTH_TEST);
+        // Resolve the samples, then light to the screen.
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target.out);
+        gl.blitFramebuffer(0, 0, target.w, target.h, 0, 0, target.w, target.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, k.width, k.height);
+        gl.useProgram(post);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, target.tex);
+        gl.uniform1i(post.u.uScene, 0);
+        k.fullscreen();
       },
     };
   },
