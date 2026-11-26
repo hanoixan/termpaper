@@ -1,0 +1,3130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Civilization</title>
+<meta name="description" content="One place on a river, seen from the air as a slow drifting three-quarter view with depth of field, from the end of the ice age to the far future, then another place: a hunters' camp of hide tents by the river among mammoths and snow; huts as the forest returns; a farming village of longhouses among its fields and cattle; a walled town of mud brick round its temple; a city of tiled roofs and paved roads; a medieval town of timber-framed houses round its cathedral, built over decades, and its castle; the domes and townhouses that follow; factories, chimneys, railways and terraces; towers, highways and suburbs; then greener, taller towers and craft in the air. Everything at any date is worked out from the seed, the loop and the date: the ground, the river and the coast, the sea's rise, the city's growth, each lot's buildings in turn (each built over months or decades, and fires that clear districts), roads, then railways, then vehicles, people and boats as a snapshot, the fields and the forest, and lights at night by era. The time scale runs from a day a second to ten years a second. Onsets in the sound light a district or send a surge of traffic through it; kept-up loudness brings festival lanterns and fireworks over the city. Settings: time scale, time of day, hold at an era, camera distance, depth of field, haze, seasons, sound strength.">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#8a9aa8}</style>
+<!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
+<script type="application/termpaper-params">
+[
+{"id": "pace", "label": "Time scale (days a second)", "type": "range", "min": 1, "max": 3650, "step": 1, "default": 365, "scale": "log", "stops": [1, 7, 30, 365, 3650], "clock": true, "live": true},
+{"id": "light", "label": "Time of day", "type": "choice", "options": [{"value": "clock", "label": "The real clock"}, {"value": "day", "label": "Midday"}, {"value": "golden", "label": "Golden hour"}, {"value": "night", "label": "Night"}], "default": "clock", "live": true},
+{"id": "hold", "label": "Era", "type": "choice", "options": [{"value": "timeline", "label": "The whole timeline"}, {"value": "ice", "label": "Hold at the ice age"}, {"value": "mesolithic", "label": "Hold at the middle stone age"}, {"value": "neolithic", "label": "Hold at the first farmers"}, {"value": "bronze", "label": "Hold at the bronze age"}, {"value": "classical", "label": "Hold at the classical city"}, {"value": "medieval", "label": "Hold at the middle ages"}, {"value": "earlymodern", "label": "Hold at the early modern city"}, {"value": "industrial", "label": "Hold at the industrial city"}, {"value": "modern", "label": "Hold at the modern city"}, {"value": "nearfuture", "label": "Hold at the near future"}, {"value": "farfuture", "label": "Hold at the far future"}], "default": "timeline", "live": true},
+{"id": "distance", "label": "Camera distance", "type": "range", "min": 0.5, "max": 2, "step": 0.05, "default": 1, "live": true},
+{"id": "dof", "label": "Depth of field", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 0.5, "live": true},
+{"id": "haze", "label": "Haze", "type": "range", "min": 0.2, "max": 2, "step": 0.05, "default": 1, "live": true},
+{"id": "seasons", "label": "Seasons (snow, autumn) at slow time scales", "type": "switch", "default": true, "live": true},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
+</script>
+</head>
+<body>
+<script>
+// ---- Termpaper background kit: the same in every page of backgrounds/ (scripts/backgrounds/kit.js;
+// node scripts/backgrounds/sync-kit.mjs puts it in each). One WebGL2 context, drawn at a capped frame
+// rate into a render target the quality scales against the window's own device pixels (1: one to one,
+// 0.5: half each way), remade only once a resize has ended; in screen space only the window's own part
+// of the desktop-sized scene is drawn. Paused while hidden, and a still picture where WebGL2 is missing
+// or lost.
+//
+// The rule for a page: its frame is a pure function of (seed, exact local time, settings, quality, size,
+// and the sound's events). No state carried from one frame to the next, no Math.random, no counting
+// frames, no time summed frame by frame, no seeding from the clock: time is `now()` (the exact local
+// clock, or the `t` the page was given), randomness is `rand(seed, ...keys)`, and the same inputs draw the
+// same picture in every window. The one memory is the record of the sound heard in the last 10 s, from
+// which the events and gates are derived, never simulation state. Raw loudness only opens slow gates;
+// events come from a band group's rise against the others; each event's effect is a fixed envelope that
+// ends within 10 s. Shaders are given time as phases (`loop`, `phase`), never as a large number. ----
+const Kit = (() => {
+  'use strict';
+  const query = new URLSearchParams(location.search);
+  // What Termpaper hands the page through its runtime: its quality, its settings' values (saved per page
+  // address; over the query's and the page's own defaults) and its seed, and their changes.
+  const host = window.termpaperParams && typeof window.termpaperParams.get === 'function' ? window.termpaperParams : null;
+  let given = host ? host.get() : null;
+  const changed = new Set();
+  if (host) host.onChange((p) => { given = p; for (const f of changed) f(); });
+  /** The page's own settings and their defaults (its `application/termpaper-params` block). */
+  const declared = (() => {
+    try {
+      const block = document.querySelector('script[type="application/termpaper-params"]');
+      return block ? JSON.parse(block.textContent || '[]') : [];
+    } catch (e) { return []; }
+  })();
+  /** Setting `name`: Termpaper's saved value, else the query's, else the page's declared default, else `fallback`. */
+  const param = (name, fallback) => {
+    const saved = given && given.values ? given.values[name] : undefined;
+    if (saved !== undefined) return saved;
+    if (query.has(name)) return query.get(name);
+    const own = declared.find((d) => d && d.id === name);
+    return own && own.default !== undefined ? own.default : fallback;
+  };
+  /** Switch `name`: on for true, 1, 'true' or 'on'. */
+  const flag = (name, fallback = false) => {
+    const v = param(name, fallback);
+    return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
+  };
+  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const colour = (name, fallback = '#ffffff') => {
+    const v = String(param(name, fallback));
+    const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  };
+  /** Whether setting `name` is given (saved, or in the query), not left to the page. */
+  const has = (name) => (given && given.values && given.values[name] !== undefined) || query.has(name);
+  /** Setting `name` as a number within lo..hi, or `fallback` when it is not given. */
+  const num = (name, fallback, lo = -Infinity, hi = Infinity) => {
+    const v = parseFloat(String(param(name, '')));
+    return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+  };
+  /**
+   * The quality, 0 to 1: Termpaper's, or the `quality` parameter (0.5 by default). It is the render
+   * target's scale against the window's device pixels, and picks the page's tier of work (`tier`).
+   */
+  const quality = () => Math.min(1, Math.max(0, given && Number.isFinite(given.quality) ? given.quality : num('quality', 0.5, 0, 1)));
+  /** The tier of work the quality asks for: 0 (under 30%), 1 (to 55%, the default's), 2 (to 80%), 3. */
+  const tier = () => { const q = quality(); return q < 0.3 ? 0 : q < 0.55 ? 1 : q < 0.8 ? 2 : 3; };
+  /** The page's seed: its window's (Termpaper's), or the `seed` parameter, or 413. */
+  const seed = () => (given && Number.isFinite(given.seed) ? given.seed >>> 0 : num('seed', 413) >>> 0);
+  /** The forced time (`t`: an ISO date or milliseconds since the epoch), as the local clock reads it then. */
+  const forced = (() => {
+    const t = query.get('t');
+    if (!t) return null;
+    const utc = /^-?\d+$/.test(t) ? Number(t) : Date.parse(t);
+    return Number.isFinite(utc) ? utc - new Date(utc).getTimezoneOffset() * 60000 : null;
+  })();
+  /** The exact local time, in milliseconds since the epoch plus the local offset (or the forced time). */
+  const now = () => (forced !== null ? forced
+    : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
+  const html = document.documentElement;
+  /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
+  const state = {
+    page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, tier: 0, seed: 0,
+    // The render target: the whole scene's size (`full`), the canvas's (`width`, `height`), the part of
+    // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
+    // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
+    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, slices: 1, sliced: false, starsInTurn: null, starsHeard: null,
+    pixels: null, pixelsCoarse: null, pixelsSig: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null, continuity: null,
+  };
+  let more = () => null;
+  window.termpaperInfo = () => ({ ...state, extra: more() });
+
+  /**
+   * A number 0..1 from a seed and any keys (numbers or text), the same for the same ones each time: the
+   * page's randomness (rand(seed, star, 'x')).
+   */
+  const rand = (s, ...keys) => {
+    let h = (s >>> 0) ^ 0x9e3779b9;
+    for (const k of keys) {
+      const text = String(k);
+      for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+      h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+      h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+      h ^= h >>> 16;
+    }
+    h = Math.imul(h ^ (h >>> 15), h | 1);
+    h ^= h + Math.imul(h ^ (h >>> 7), h | 61);
+    return ((h ^ (h >>> 14)) >>> 0) / 4294967296;
+  };
+
+  /**
+   * A seeded sequence of numbers 0..1, each call the next: for a computation run from a fixed start each
+   * time (a game round's plan, from the seed and the round), never carried from frame to frame.
+   */
+  const stream = (seed) => {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  // ---- Sound, by the rules: a band group counts only against the mean of the others, an onset is a
+  // sudden rise of that balance, raw loudness only opens slow gates, and every effect of an event is a
+  // fixed envelope from its onset time, its group, its strength and the seed, over at most 10 s.
+  //
+  // The one memory a page keeps is the record of what it heard: the frames of the last 10 s (from
+  // Termpaper, stamped with when they were heard, the same for every window). The events and the gates
+  // are pure functions of that record and the time, so every window hearing the same sound finds the same
+  // onsets, give or take a frame. ----
+  const BANDS = 32;
+  const GROUPS = ['low', 'mid', 'high'];
+  /** The bands of each group: under 150 Hz, to 1.5 kHz, above. */
+  const RANGES = [[0, 8], [8, 20], [20, 32]];
+  /** The record holds 20 s: an onset's place in the stars' round counts the onsets of the 10 s before it. */
+  const RECORD_MS = 20500;
+  const LIFE_MS = 10000;
+  /**
+   * An onset: the balance up by RISE (the low group's higher: its few bins swing more by chance) over its
+   * lowest of the last LOOKBACK ms, the group itself up by RAW. Each frame's groups are the mean of its
+   * own and the frame before's, so a one-frame swing counts for half.
+   */
+  const ONSET = { rise: [0.16, 0.12, 0.12], raw: 0.06, floor: 0.1, lookback: 300, refractory: 160 };
+  const record = [];
+  let recordVersion = 0;
+  const groupsOf = (bands) => RANGES.map(([a, b]) => {
+    let s = 0;
+    for (let i = a; i < b; i++) s += bands[i] || 0;
+    return s / (b - a);
+  });
+  const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
+  /** Local milliseconds of a UTC time, as now() counts. */
+  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
+  const keep = (frame) => {
+    const at = localOf(frame.at || Date.now());
+    if (record.length && at <= record[record.length - 1].at) return;
+    const bands = Float32Array.from(frame.bands || []);
+    const raw = groupsOf(bands);
+    const before = record[record.length - 1];
+    const g = before ? raw.map((v, i) => (v + before.raw[i]) / 2) : raw;
+    record.push({ at, bands, raw, g, level: frame.level || 0 });
+    while (record.length && record[0].at < at - RECORD_MS) record.shift();
+    recordVersion++;
+  };
+  /**
+   * The onsets in `frames` (sorted by time): for each group, the first frame of a run in which its balance
+   * rose sharply over its lowest of the lookback, the group itself rose too, and it is not faint. A frame
+   * without a full lookback before it in the record is not judged (a window that joins late agrees from
+   * then on).
+   */
+  const detect = (frames) => {
+    const found = [];
+    const start = frames.length ? frames[0].at : 0;
+    const hit = frames.map(() => [false, false, false]);
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (f.at - ONSET.lookback < start) continue;
+      const bal = balanceOf(f.g);
+      for (let x = 0; x < 3; x++) {
+        let lowBal = Infinity, lowRaw = Infinity;
+        for (let j = i - 1; j >= 0 && frames[j].at >= f.at - ONSET.lookback; j--) {
+          lowBal = Math.min(lowBal, balanceOf(frames[j].g)[x]);
+          lowRaw = Math.min(lowRaw, frames[j].g[x]);
+        }
+        if (lowBal === Infinity) continue;
+        const rise = bal[x] - lowBal;
+        hit[i][x] = rise > ONSET.rise[x] && f.g[x] - lowRaw > ONSET.raw && f.g[x] > ONSET.floor;
+        if (!hit[i][x]) continue;
+        let first = true;
+        for (let j = i - 1; j >= 0 && frames[j].at > f.at - ONSET.refractory; j--) if (hit[j][x]) first = false;
+        if (first) {
+          found.push({
+            t: f.at, group: GROUPS[x], strength: Math.min(1, 0.3 + 0.7 * (rise - ONSET.rise[x]) / 0.3),
+            pan: Math.max(-1, Math.min(1, bal[2] - bal[0])),
+          });
+        }
+      }
+    }
+    return found;
+  };
+  let detected = { version: -1, events: [] };
+  /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
+  const forcedEvents = (() => {
+    const text = query.get('events');
+    if (text === null) return null;
+    return text.split(',').filter(Boolean).map((e) => {
+      const [group, ago, strength, pan] = e.split(':');
+      return { group, ago: parseFloat(ago) || 0, strength: parseFloat(strength ?? '1'), pan: parseFloat(pan ?? '0') || 0 };
+    }).filter((e) => GROUPS.includes(e.group));
+  })();
+  const forcedGates = (() => {
+    const text = query.get('gates');
+    if (text === null) return null;
+    return Object.fromEntries(text.split(',').filter(Boolean).map((g) => {
+      const [name, v] = g.split(':');
+      return [name, Math.max(0, Math.min(1, parseFloat(v ?? '1')))];
+    }));
+  })();
+  /** The harness's probe: what a frame is drawn with in place of sound, while it measures the page. */
+  let probe = null;
+  /** Sound strength: the page's setting `sound`, 0 to 1 (0, no sound for this page). */
+  const strength = () => num('sound', 1, 0, 1);
+  /** The events of the last 10 s at `at` (local ms), oldest first, their strength by the page's. */
+  const eventsAt = (at) => {
+    const s = strength();
+    if (s <= 0) return [];
+    let list;
+    if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else if (forcedEvents) list = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else {
+      if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+      list = detected.events;
+    }
+    return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+  };
+  /**
+   * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
+   * over a second, at any time in the last two (so it holds about 2 s), against `over`.
+   */
+  const gateAt = (at, name, over = 0.4) => {
+    if (strength() <= 0) return 0;
+    if (probe) return probe.gates[name] ?? 0;
+    if (forcedGates) return forcedGates[name] ?? 0;
+    const x = GROUPS.indexOf(name);
+    let most = 0;
+    for (let end = at; end >= at - 2000; end -= 250) {
+      let sum = 0, n = 0;
+      for (let i = record.length - 1; i >= 0 && record[i].at > end - 1000; i--) {
+        if (record[i].at > end) continue;
+        sum += x < 0 ? record[i].level : record[i].g[x];
+        n++;
+      }
+      // A second needs most of its frames heard to count.
+      if (n >= 20) most = Math.max(most, sum / n);
+    }
+    const v = Math.max(0, Math.min(1, (most - over + 0.05) / 0.1));
+    return v * v * (3 - 2 * v);
+  };
+  /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
+  const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
+  /**
+   * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Without sound (Sound
+   * strength 0, or nothing heard for 2 s) each group holds a steady brightness of its own from the seed.
+   * With sound, each onset (of any band group) triggers the next group in turn (its place in the round is
+   * the count of the onsets in the 10 s before it), its flash lifting the group toward full brightness.
+   */
+  const starsAt = (at, s) => {
+    const base = [0, 1, 2, 3].map((g) => 0.42 + 0.3 * rand(s, 'starGroup', g));
+    const out = [0, 0, 0, 0];
+    const strengthNow = strength();
+    const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
+    if (heard) {
+      let all;
+      if (probe) all = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+      else if (forcedEvents) all = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+      else {
+        if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+        all = detected.events;
+      }
+      all = all.filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
+      for (let i = 0; i < all.length; i++) {
+        const e = all[i];
+        const age = (at - e.t) / 1000;
+        if (age >= 6) continue;
+        let rank = 0;
+        for (let j = i - 1; j >= 0 && all[j].t >= e.t - LIFE_MS; j--) rank++;
+        out[rank % 4] += e.strength * strengthNow * env.flash(age, 0.7, 6);
+      }
+    }
+    const v = out.map((x, g) => base[g] + (1 - base[g]) * Math.min(1.4, x));
+    // How far each group is lifted by its triggers, 0 to 1.4 (the harness reads the turn from it).
+    v.lift = out.map((x) => Math.min(1.4, x));
+    v.heard = !!heard;
+    return v;
+  };
+  let unlisten = null;
+  const followListening = () => {
+    const want = strength() > 0;
+    const s = window.termpaperSound;
+    if (want && !unlisten && s && typeof s.listen === 'function') unlisten = s.listen(keep);
+    else if (!want && unlisten) {
+      unlisten();
+      unlisten = null;
+      record.length = 0;
+      recordVersion++;
+    }
+    state.sound = want ? (unlisten ? 'listening' : 'none') : 'off';
+  };
+
+  /** The envelopes an event's effect follows, from its age in seconds; each is 0 from its life on (at most 10 s). */
+  const env = {
+    /**
+     * A push: up quickly (over about `rise` s), then back to 0 by `life`: smoothly, never faster than it
+     * came, or with `rock`, swinging back past 0 that many times as it settles (a sway).
+     */
+    push(age, { rise = 0.12, life = 8, rock = 0 } = {}) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const up = 1 - Math.exp(-age / rise);
+      const x = age / end;
+      const down = rock ? Math.cos(Math.PI * 2 * rock * x) * (1 - x) * (1 - x) : 1 - x * x * (3 - 2 * x);
+      return up * down;
+    },
+    /** A flash: at once, then fading (by half every `half` s), to 0 by `life`. */
+    flash(age, half = 0.3, life = 3) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const x = age / end;
+      return Math.pow(0.5, age / half) * (1 - x * x);
+    },
+    /** A ripple: the radius it has reached at `speed` a second, and how strong it still is (a flash). */
+    ripple(age, speed = 1, half = 0.6, life = 4) {
+      return { radius: Math.max(0, age) * speed, strength: env.flash(age, half, life) };
+    },
+  };
+
+  /**
+   * A deterministic path: a point at path time `s` for the seed and a key, a sum of slow sines (`size` each
+   * way, `period` the slowest's in seconds). Add pushes to `s` to move a thing along it.
+   */
+  const path = (seed, key, s, { size = [1, 1, 1], period = 60, parts = 3 } = {}) => size.map((amp, axis) => {
+    let v = 0;
+    for (let i = 0; i < parts; i++) {
+      const f = (1 + i + rand(seed, key, axis, i, 'f')) / period;
+      v += amp * Math.sin(2 * Math.PI * (f * s + rand(seed, key, axis, i, 'p'))) / (1 + i);
+    }
+    return v / 1.6;
+  });
+
+  // Column-major 4x4 matrices.
+  const m4 = {
+    perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+    },
+    lookAt(eye, at, up) {
+      let zx = eye[0] - at[0], zy = eye[1] - at[1], zz = eye[2] - at[2];
+      let l = Math.hypot(zx, zy, zz) || 1;
+      zx /= l; zy /= l; zz /= l;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      l = Math.hypot(xx, xy, xz) || 1;
+      xx /= l; xy /= l; xz /= l;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]), -(yx * eye[0] + yy * eye[1] + yz * eye[2]), -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1,
+      ]);
+    },
+    multiply(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        let s = 0;
+        for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+        o[c * 4 + r] = s;
+      }
+      return o;
+    },
+  };
+
+  const glsl = {
+    /** A full-screen triangle with no attributes: vUv 0..1 over the screen. */
+    screen: 'out vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n',
+    /** The pixel's place in the whole scene (gl_FragCoord is the canvas's, which may hold only a part). */
+    frag: 'uniform vec2 kOrigin;\nvec2 fragPx() { return gl_FragCoord.xy + kOrigin; }\n',
+    /**
+     * Hashes, value noise, fbm and curl noise. Every hash is the seed's own (`kSeed`, set by the kit from
+     * the page's seed as each program is used), so whatever a page scatters or shapes with them differs
+     * from window to window, and is the same for the same seed.
+     */
+    noise: `
+uniform vec3 kSeed;
+float hash11(float p) { p = fract((p + kSeed.x) * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float hash12(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hash13(vec3 p) { p = fract((p + kSeed) * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec2 hash22(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 hash33(vec3 p) { p = fract((p + kSeed) * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float noise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
+    mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y),
+    u.z);
+}
+float fbm2(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * noise2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+float fbm3(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * noise3(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+vec3 noise3v(vec3 p) { return vec3(noise3(p), noise3(p + vec3(31.4, 7.1, 3.3)), noise3(p + vec3(-5.2, 17.8, -11.4))) * 2.0 - 1.0; }
+vec3 curl(vec3 p) {
+  const float e = 0.1;
+  vec3 x0 = noise3v(p - vec3(e, 0, 0)), x1 = noise3v(p + vec3(e, 0, 0));
+  vec3 y0 = noise3v(p - vec3(0, e, 0)), y1 = noise3v(p + vec3(0, e, 0));
+  vec3 z0 = noise3v(p - vec3(0, 0, e)), z1 = noise3v(p + vec3(0, 0, e));
+  return vec3((y1.z - y0.z) - (z1.y - z0.y), (z1.x - z0.x) - (x1.z - x0.z), (x1.y - x0.y) - (y1.x - y0.x)) / (2.0 * e);
+}
+`,
+  };
+
+  const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
+
+  /**
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
+   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
+   * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
+   * draws within one display frame: a target larger than that is drawn a band of rows at a time, up to 16 bands),
+   * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
+   * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
+   */
+  function start(o) {
+    state.page = o.name;
+    const cap = Math.max(1, o.fps || 30);
+    const fps = Math.min(cap, num('fps', cap, 1, cap));
+    state.fps = fps;
+    const scale = num('scale', 1, 0.1, 1);
+    // The render size by quality: a page's own size (`pixels`, 640 x 360 by default) at 0.6, from a
+    // sixteenth of it at 0 (160 x 90) to 2.25 times it at 1 (960 x 540), its sides growing evenly. A page
+    // drawn on a fixed grid of its own (`lines` and `pixelated`) keeps it.
+    let gl = null;
+    let app = null;
+    /** The time of the frame being drawn (local ms). */
+    let frameAt = now();
+    let running = false;
+    let told = false;
+    let timer = 0;
+    let raf = 0;
+    let due = 0;
+    const stop = () => {
+      running = false;
+      clearTimeout(timer);
+      if (raf) cancelAnimationFrame(raf);
+      timer = 0;
+      raf = 0;
+    };
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;display:block'
+      + (o.pixelated ? ';image-rendering:crisp-edges;image-rendering:pixelated' : '');
+    /** The part of the page this window shows (Termpaper's word, in screen space), in CSS px; null: all. */
+    let part = null;
+    /** Drawn round the part, for what bleeds over its edge (glow, bokeh), in CSS px. */
+    const MARGIN = 24;
+    /** The whole scene's size and the canvas's corner in it (from the bottom, as GL counts), in target px. */
+    let full = [1, 1];
+    let origin = [0, 0];
+    document.body.appendChild(canvas);
+    const still = (why, kind) => {
+      stop();
+      state.gl = kind;
+      state.error = why;
+      canvas.style.display = 'none';
+      html.style.background = o.still || '#000';
+      html.dataset.background = kind;
+      if (why) html.dataset.error = why;
+    };
+    followListening();
+    try {
+      gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
+    } catch (e) { gl = null; }
+    if (!gl) return still('no WebGL2', 'none');
+    /** The target's pixels a CSS px: the device's by the quality (a page on a fixed grid: the grid's). */
+    const ratio = () => (o.lines && o.pixelated
+      ? o.lines * Math.sqrt(scale) / Math.max(1, innerHeight)
+      : (window.devicePixelRatio || 1) * Math.max(0.05, quality()) * scale);
+    /** The layout for now: the whole scene's size, and the canvas's rect in it (from the top). */
+    const layout = () => {
+      const r = ratio();
+      const fw = Math.max(1, Math.round(innerWidth * r)), fh = Math.max(1, Math.round(innerHeight * r));
+      let x0 = 0, y0 = 0, x1 = fw, y1 = fh;
+      if (part) {
+        const clamp = (v, hi) => Math.max(0, Math.min(hi, v));
+        x0 = clamp(Math.floor((part.x - MARGIN) * r), fw);
+        y0 = clamp(Math.floor((part.y - MARGIN) * r), fh);
+        x1 = Math.max(x0 + 1, clamp(Math.ceil((part.x + part.w + MARGIN) * r), fw));
+        y1 = Math.max(y0 + 1, clamp(Math.ceil((part.y + part.h + MARGIN) * r), fh));
+      }
+      return { r, fw, fh, x0, y0, x1, y1 };
+    };
+    /** Set once the viewport is the kit's: the screen's viewport shifted again for a moved corner. */
+    let afterLayout = () => {};
+    /** Set once the harness's hashing is set up: a new layout is hashed afresh at the next frame. */
+    let relaid = () => {};
+    const apply = (l) => {
+      const cw = l.x1 - l.x0, ch = l.y1 - l.y0;
+      const grew = l.fw !== full[0] || l.fh !== full[1];
+      full = [l.fw, l.fh];
+      origin = [l.x0, l.fh - l.y1];
+      if (part) {
+        Object.assign(canvas.style, { left: `${l.x0 / l.r}px`, top: `${l.y0 / l.r}px`, width: `${cw / l.r}px`, height: `${ch / l.r}px` });
+      } else Object.assign(canvas.style, { left: '0px', top: '0px', width: '100%', height: '100%' });
+      state.full = [l.fw, l.fh];
+      state.part = part ? [part.x, part.y, part.w, part.h] : null;
+      state.dpr = window.devicePixelRatio || 1;
+      state.ratio = Math.round(l.r * 10000) / 10000;
+      if (cw !== canvas.width || ch !== canvas.height || !state.width) {
+        canvas.width = cw;
+        canvas.height = ch;
+        state.remakes++;
+      }
+      state.width = cw;
+      state.height = ch;
+      if (grew && app && app.resize) app.resize(l.fw, l.fh);
+      afterLayout();
+      relaid();
+    };
+    // A resize remakes the target only once it has ended (no resize for SETTLE ms): meanwhile the last one
+    // is stretched. A move of the part alone (a window moved in screen space) is drawn at once.
+    const SETTLE = 300;
+    let settle = 0;
+    const size = (now) => {
+      const l = layout();
+      const same = l.x1 - l.x0 === canvas.width && l.y1 - l.y0 === canvas.height && l.fw === full[0] && l.fh === full[1];
+      clearTimeout(settle);
+      if (now || same || !state.width) apply(l);
+      else settle = setTimeout(() => apply(layout()), SETTLE);
+    };
+    size(true);
+
+    const vao = gl.createVertexArray();
+    // The page draws the whole scene's coordinates (`width`, `height`, and its viewports in them); on the
+    // screen the kit shifts each viewport by the canvas's corner, so only the part's pixels are drawn, and
+    // a program that declares `kOrigin` (glsl.frag's fragPx) is told the shift for its own pixel patterns.
+    // While the whole scene is captured (`capture`), the screen is a target of the whole scene's size.
+    let capture = null;
+    let onScreen = true;
+    const rawBind = gl.bindFramebuffer.bind(gl), rawViewport = gl.viewport.bind(gl), rawUse = gl.useProgram.bind(gl);
+    // The viewport last asked for, set again (shifted or not) whenever the target changes.
+    let asked = [0, 0, 1, 1];
+    const setViewport = () => (onScreen && !capture
+      ? rawViewport(asked[0] - origin[0], asked[1] - origin[1], asked[2], asked[3])
+      : rawViewport(asked[0], asked[1], asked[2], asked[3]));
+    gl.bindFramebuffer = (target, fb) => {
+      if (target === gl.READ_FRAMEBUFFER) return rawBind(target, fb);
+      onScreen = fb === null;
+      rawBind(target, fb === null ? (capture ? capture.fbo : slicing ? kept.fbo : null) : fb);
+      setViewport();
+      if (slicing) { if (onScreen) scissorScreen(); else gl.disable(gl.SCISSOR_TEST); }
+    };
+    gl.viewport = (x, y, w, h) => { asked = [x, y, w, h]; setViewport(); };
+    afterLayout = () => { setViewport(); whole = true; };
+    // Progressive drawing, for a costly page whose target holds more pixels than it draws in a display
+    // frame (`o.slicePixels`): it is drawn into a kept picture (`kept`) a band of rows at a time, round
+    // `slices` bands, and the whole kept picture is shown each frame, so the display keeps its rate and a
+    // full-quality picture completes over a few frames. The page's own passes at the whole scene's size
+    // are cut to the same band where it says so (`slice`). A new layout, a capture and a probe draw whole.
+    let slices = 1, band = 0, kept = null, slicing = false, whole = true;
+    const keptFor = () => {
+      const w = canvas.width, h = canvas.height;
+      if (kept && kept.w === w && kept.h === h) return kept;
+      if (kept) { gl.deleteTexture(kept.tex); gl.deleteFramebuffer(kept.fbo); if (kept.depth) gl.deleteRenderbuffer(kept.depth); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer();
+      rawBind(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      let depth = null;
+      if (o.depth) {
+        depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      }
+      rawBind(gl.FRAMEBUFFER, null);
+      kept = { tex, fbo, depth, w, h };
+      return kept;
+    };
+    /** This frame's band, as rows of the canvas [y0, y1) from the bottom. */
+    const bandRows = () => {
+      const h = canvas.height;
+      return [Math.floor(band * h / slices), Math.floor((band + 1) * h / slices)];
+    };
+    const scissorScreen = () => {
+      const [y0, y1] = bandRows();
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, y0, canvas.width, y1 - y0);
+    };
+    gl.useProgram = (p) => {
+      rawUse(p);
+      const at = p && p.u ? p.u.kOrigin : null;
+      if (at) gl.uniform2f(at, capture ? 0 : origin[0], capture ? 0 : origin[1]);
+      const own = p && p.u ? p.u.kSeed : null;
+      if (own) gl.uniform3fv(own, seedShift());
+    };
+    // The seed's shift of the shaders' hashes (glsl.noise): three numbers 0 to 97, kept per seed.
+    let shiftFor = null, shift = null;
+    const seedShift = () => {
+      const s = seed();
+      if (shiftFor !== s) { shiftFor = s; shift = [0, 1, 2].map((i) => Math.round(rand(s, 'kSeed', i) * 97 * 1000) / 1000); }
+      return shift;
+    };
+    const program = (vs, fs, varyings) => {
+      const shader = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, HEAD + src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+          throw new Error(`${type === gl.VERTEX_SHADER ? 'vertex' : 'fragment'} shader: ${gl.getShaderInfoLog(s)}`);
+        }
+        return s;
+      };
+      const p = gl.createProgram();
+      gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs || 'out vec4 o;\nvoid main() { o = vec4(0.0); }\n'));
+      if (varyings) gl.transformFeedbackVaryings(p, varyings, gl.INTERLEAVED_ATTRIBS);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`link: ${gl.getProgramInfoLog(p)}`);
+      const found = new Map();
+      p.u = new Proxy({}, {
+        get: (_, name) => {
+          if (!found.has(name)) found.set(name, gl.getUniformLocation(p, name));
+          return found.get(name);
+        },
+      });
+      return p;
+    };
+    const buffer = (data, usage) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return b;
+    };
+    /** A vertex array for `prog` from parts: { buffer, layout: [[name, floats]...], divisor }. */
+    const mesh = (prog, parts) => {
+      const v = gl.createVertexArray();
+      gl.bindVertexArray(v);
+      for (const part of parts) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
+        const stride = part.layout.reduce((s, [, n]) => s + n, 0) * 4;
+        let off = 0;
+        for (const [name, n] of part.layout) {
+          const loc = gl.getAttribLocation(prog, name);
+          if (loc >= 0) {
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, n, gl.FLOAT, false, stride, off);
+            gl.vertexAttribDivisor(loc, part.divisor || 0);
+          }
+          off += n * 4;
+        }
+      }
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return v;
+    };
+    // A cycle's start for the seed: a fraction of its period (per period), the same for `loop`, `phase`
+    // and `lap`, so a count of cycles turns over exactly when its loop does.
+    const cycleStart = (period) => rand(seed(), 'cycle', Math.round(period * 1e4));
+    // The periods the page's cycles were asked for (the continuity reading checks each one's wrap).
+    const periodsAsked = new Set();
+    const cycleAt = (period) => {
+      periodsAsked.add(period);
+      const ms = period * 1000;
+      return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
+    };
+    const api = {
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      /** The time of the frame being drawn (local ms). */
+      now: () => frameAt,
+      /**
+       * The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock, and
+       * started at a point of its own for the seed and the period (so two windows' motions are not in step).
+       */
+      loop: (period) => cycleAt(period),
+      /** The same as an angle, 0 to 2 pi. */
+      phase: (period) => 2 * Math.PI * cycleAt(period),
+      /**
+       * A clock running at the rate setting `id` (a range the manifest marks `clock`), in seconds: kept
+       * where it was at each change of rate (Termpaper saves the change's real time, `<id>-t0`, and the
+       * clock's time then, `<id>-c0`), so it never jumps; `now x rate` before any change.
+       */
+      clock: (id, rate) => {
+        const r = num(id, rate);
+        const utc = frameAt + new Date(frameAt).getTimezoneOffset() * 60000;
+        return num(`${id}-c0`, 0) + (utc - num(`${id}-t0`, 0)) / 1000 * r;
+      },
+      /**
+       * How many cycles of `period` seconds have begun: it steps up exactly as `loop(period)` goes back to
+       * 0 (a page that counts cycles itself would step at another moment than its loop's: a jump).
+       */
+      lap: (period) => { periodsAsked.add(period); return Math.floor(frameAt / (period * 1000) + cycleStart(period)); },
+      /** The sound's events of the last 10 s at the frame's time, each { t, group, strength, pan }, with its `age` in s. */
+      events: () => eventsAt(frameAt).map((e) => ({ ...e, age: (frameAt - e.t) / 1000 })),
+      /** A slow gate (see gateAt), 0 to 1, for the frame's time. */
+      gate: (name, over) => gateAt(frameAt, name, over),
+      /** The sum of pushes (env.push with `shape`) of the events `pick` keeps, each by its strength. */
+      pushes(shape, pick = () => true) {
+        let sum = 0;
+        for (const e of eventsAt(frameAt)) if (pick(e)) sum += e.strength * env.push((frameAt - e.t) / 1000, shape);
+        return sum;
+      },
+      /** The frames heard in the last `ms` (the live trace's). */
+      frames: (ms) => framesAt(frameAt, ms),
+      /** Sound strength, 0 to 1. */
+      get strength() { return strength(); },
+      get seed() { return seed(); },
+      get quality() { return quality(); },
+      /** The whole scene's size in target pixels (the canvas may hold only a part of it). */
+      get width() { return full[0]; },
+      get height() { return full[1]; },
+      /** The tier of work (0 to 3) the quality asks for, and the value of a list for it (`tiered(a, b, c, d)`). */
+      get tier() { return tier(); },
+      tiered: (...v) => v[Math.min(v.length - 1, tier())],
+      /** The four star groups' brightness at the frame's time (see starsAt), each 0.45 to about 1. */
+      stars: () => {
+        const v = starsAt(frameAt, seed());
+        state.stars = v.map((x) => Math.round(x * 100) / 100);
+        state.starsHeard = v.heard;
+        // With made-up onsets (the harness's), whether they lit the groups in turn: the latest's group
+        // brightest, each earlier one's dimmer.
+        if (forcedEvents && forcedEvents.length) {
+          const n = forcedEvents.filter((e) => e.ago < 6).length;
+          let inTurn = n > 0;
+          for (let i = 1; i < Math.min(n, 4); i++) if (!(v.lift[(n - i) % 4] > v.lift[(n - i - 1) % 4])) inTurn = false;
+          state.starsInTurn = inTurn;
+        }
+        return v;
+      },
+      /**
+       * While drawing progressively, cuts the page's own pass into the frame's band (for a target of the
+       * whole scene's size, bound now); `unslice` lifts the cut. Nothing otherwise.
+       */
+      slice() {
+        if (!slicing) return;
+        const [y0, y1] = bandRows();
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, y0 + origin[1], full[0], y1 - y0);
+      },
+      unslice() { if (slicing) gl.disable(gl.SCISSOR_TEST); },
+      /** What `termpaperInfo` adds of the page's own (`extra`). */
+      info(f) { more = f; },
+      /** Draws the full-screen triangle (glsl.screen) with the program in use. */
+      fullscreen() {
+        gl.bindVertexArray(vao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      },
+    };
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      still('the WebGL context was lost', 'lost');
+    });
+    try {
+      app = o.setup(api);
+    } catch (e) {
+      return still(String((e && e.message) || e), 'failed');
+    }
+    state.gl = 'webgl2';
+    html.dataset.background = 'running';
+    // With the gputime parameter, each frame's GPU time where the engine can tell it (a timer query).
+    const gpuTimer = num('gputime', 0) ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
+    const timing = [];
+    const timed = (draw) => {
+      if (!gpuTimer) return draw();
+      const q = gl.createQuery();
+      gl.beginQuery(gpuTimer.TIME_ELAPSED_EXT, q);
+      try { draw(); } finally { gl.endQuery(gpuTimer.TIME_ELAPSED_EXT); }
+      timing.push(q);
+      while (timing.length && gl.getQueryParameter(timing[0], gl.QUERY_RESULT_AVAILABLE)) {
+        const done = timing.shift();
+        if (!gl.getParameter(gpuTimer.GPU_DISJOINT_EXT)) {
+          const ms = gl.getQueryParameter(done, gl.QUERY_RESULT) / 1e6;
+          state.gpuMs = state.gpuMs === null ? ms : Math.round((state.gpuMs * 0.9 + ms * 0.1) * 1000) / 1000;
+        }
+        gl.deleteQuery(done);
+      }
+      if (timing.length > 8) gl.deleteQuery(timing.shift());
+    };
+    // A resize, heard or found at a frame (an engine may hold its event back): each restarts the wait.
+    let seen = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+    const resized = () => {
+      const now = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+      if (now.every((v, i) => v === seen[i])) return;
+      seen = now;
+      if (state.gl === 'webgl2') size(false);
+    };
+    addEventListener('resize', resized);
+    // Termpaper's word of the part this window shows (screen space), or null for the whole page.
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !e.data || e.data.termpaperBackground !== 'part') return;
+      const v = e.data.part;
+      const next = v && [v.x, v.y, v.w, v.h].every(Number.isFinite) && v.w > 0 && v.h > 0 ? { x: v.x, y: v.y, w: v.w, h: v.h } : null;
+      if (JSON.stringify(next) === JSON.stringify(part)) return;
+      part = next;
+      if (state.gl === 'webgl2') size(false);
+    });
+
+    // With the pixelhash parameter, a hash of the whole scene the frame drew (the harness compares
+    // windows' with it), drawn again off screen at the whole scene's size every half second; and how
+    // much of the canvas matches that scene where it lies in it (`partMatch`: its parts line up).
+    const hashing = num('pixelhash', 0) > 0;
+    let readBack = new Uint8Array(0);
+    const hashOf = (px) => {
+      let hash = 0x811c9dc5;
+      for (let i = 0; i < px.length; i += 4) hash = Math.imul(hash ^ (px[i] | (px[i + 1] << 8) | (px[i + 2] << 16)), 0x01000193);
+      return (hash >>> 0).toString(16);
+    };
+    /** The canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
+    /** 32 x 18 blocks' mean light, 0 to 255, of pixels `px` (`w` x `h`, RGBA). */
+    const signature = (px, w, h) => {
+      const sig = [];
+      for (let j = 0; j < 18; j++) for (let i = 0; i < 32; i++) {
+        const x0 = Math.floor(i * w / 32), x1 = Math.floor((i + 1) * w / 32), y0 = Math.floor(j * h / 18), y1 = Math.floor((j + 1) * h / 18);
+        let sum = 0, n = 0;
+        for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) { const q = (y * w + x) * 4; sum += 0.3 * px[q] + 0.59 * px[q + 1] + 0.11 * px[q + 2]; n++; }
+        sig.push(n ? Math.round(sum / n * 10) / 10 : 0);
+      }
+      return sig;
+    };
+    /** The signature of what the canvas holds now. */
+    const canvasSig = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return signature(readBack, w, h);
+    };
+    const pixelHash = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return hashOf(readBack);
+    };
+    let capturedAt = -Infinity;
+    relaid = () => { capturedAt = -Infinity; };
+    const captureWhole = (at) => {
+      const [fw, fh] = full;
+      const fbo = gl.createFramebuffer();
+      const tex = gl.createRenderbuffer();
+      rawBind(gl.FRAMEBUFFER, fbo);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, tex);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, fw, fh);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, tex);
+      let depth = null;
+      if (o.depth) {
+        depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, fw, fh);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      }
+      const whole = new Uint8Array(fw * fh * 4);
+      const mine = new Uint8Array(canvas.width * canvas.height * 4);
+      try {
+        rawBind(gl.FRAMEBUFFER, null);
+        gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, mine);
+        capture = { fbo };
+        rawBind(gl.FRAMEBUFFER, fbo);
+        onScreen = true;
+        rawViewport(0, 0, fw, fh);
+        gl.clear(gl.COLOR_BUFFER_BIT | (o.depth ? gl.DEPTH_BUFFER_BIT : 0));
+        drawAt(at);
+        rawBind(gl.FRAMEBUFFER, fbo);
+        gl.readPixels(0, 0, fw, fh, gl.RGBA, gl.UNSIGNED_BYTE, whole);
+      } finally {
+        capture = null;
+        rawBind(gl.FRAMEBUFFER, null);
+        onScreen = true;
+        setViewport();
+        gl.deleteFramebuffer(fbo);
+        gl.deleteRenderbuffer(tex);
+        if (depth) gl.deleteRenderbuffer(depth);
+      }
+      state.pixels = hashOf(whole);
+      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      {
+        let hc = 0x811c9dc5;
+        for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
+          let r = 0, g = 0, b = 0, n = 0;
+          for (let y = by; y < Math.min(fh, by + 16); y++) for (let x = bx; x < Math.min(fw, bx + 16); x++) { const i = (y * fw + x) * 4; r += whole[i]; g += whole[i + 1]; b += whole[i + 2]; n++; }
+          hc = Math.imul(hc ^ (((r / n) >> 3) | (((g / n) >> 3) << 5) | (((b / n) >> 3) << 10)), 0x01000193);
+        }
+        state.pixelsCoarse = (hc >>> 0).toString(16);
+        // And a signature: 32 x 18 blocks' mean light, 0 to 255 (the harness compares windows' within a
+        // tolerance: a GPU may draw the same frame twice a few last bits apart).
+        state.pixelsSig = signature(whole, fw, fh);
+      }
+      let same = 0, n = 0;
+      const [ox, oy] = origin;
+      for (let y = 0; y < canvas.height; y += 2) for (let x = 0; x < canvas.width; x += 2) {
+        const a = (y * canvas.width + x) * 4, b = ((y + oy) * fw + x + ox) * 4;
+        n++;
+        if (Math.abs(mine[a] - whole[b]) <= 3 && Math.abs(mine[a + 1] - whole[b + 1]) <= 3 && Math.abs(mine[a + 2] - whole[b + 2]) <= 3) same++;
+      }
+      state.partMatch = n ? Math.round(same / n * 1000) / 1000 : null;
+      state.partLinesUp = state.partMatch !== null && state.partMatch >= 0.995;
+    };
+    /** A frame drawn for local time `at` (ms): the page's draw, with the time and sound of that moment. */
+    const drawAt = (at) => {
+      frameAt = at;
+      const events = eventsAt(at);
+      const counts = { low: 0, mid: 0, high: 0 };
+      for (const e of events) counts[e.group]++;
+      state.events = counts;
+      app.draw(at / 1000);
+    };
+    // With the probe parameter (the harness's), the page measured once: its picture with no sound, with an
+    // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
+    const probing = num('probe', 0) > 0;
+    const measure = () => {
+      const at = Kit.now();
+      const one = (events) => {
+        probe = { events, gates: {} };
+        drawAt(at);
+        return pixelHash();
+      };
+      const result = {};
+      try {
+        result.none = one([]);
+        for (const g of GROUPS) result[g] = one([{ group: g, ago: 0.05, strength: 1, pan: 0 }]);
+        result.old = one(GROUPS.map((g) => ({ group: g, ago: 10.5, strength: 1, pan: 0 })));
+        // The verdicts: each group's onset changes the picture within 100 ms, and 10 s after the last
+        // event the picture is the no-sound one again.
+        result.reacts = Object.fromEntries(GROUPS.map((g) => [g, result[g] !== result.none]));
+        result.settles = result.old === result.none;
+      } finally {
+        probe = null;
+      }
+      drawAt(at);
+      state.probe = result;
+    };
+    // With the continuity parameter (the harness's), the page drawn without sound at its own frame steps
+    // over 4 s from now, and how much its picture changes from each frame to the next (the mean of its
+    // signature's blocks' changes): a frame changing far more than the frames round it is a jump (a
+    // cycle counted apart from its loop, a value re-picked, a wrap), where a motion speeding up changes
+    // each frame a little more than the last. `continuity` says how it went: the median and largest
+    // change, the largest spike (a change over the mean of the two before and the two after it, counted
+    // only where it changes the picture at all: more than 0.08 of 255) and where it is (ms from the
+    // start); then each cycle the page asked for (`loop`, `phase`, `lap`) across its next wrap, a spike
+    // there (`wraps`); and `smooth`: no spike of 3 or more.
+    const continuing = num('continuity', 0) > 0;
+    const measureContinuity = () => {
+      const at = Kit.now(), step = 1000 / fps, n = Math.round(4000 / step);
+      const changes = [];
+      let last = null;
+      try {
+        probe = { events: [], gates: {} };
+        for (let i = 0; i <= n; i++) {
+          drawAt(at + i * step);
+          const sig = canvasSig();
+          if (last) changes.push(sig.reduce((sum, v, j) => sum + Math.abs(v - last[j]), 0) / sig.length);
+          last = sig;
+        }
+      } finally {
+        probe = null;
+      }
+      // Each cycle the page asked for, across its next wrap (a phase scaled by a fraction, or counted
+      // apart from its loop, steps there): the change over the wrap against the changes either side.
+      const wraps = [];
+      const spikeOf = (c, round) => {
+        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+        return c > 0.08 ? c / Math.max(near, 0.02) : 0;
+      };
+      try {
+        probe = { events: [], gates: {} };
+        for (const period of [...periodsAsked].filter((v) => v * 1000 > step * 4).sort((a, b) => a - b).slice(0, 24)) {
+          const ms = period * 1000;
+          const from = ((((at % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
+          const wrapAt = at + Math.ceil((1 - from) * ms) ;
+          const sigs = [-2, -1, 0, 1].map((i) => { drawAt(wrapAt + i * step); return canvasSig(); });
+          const ch = [1, 2, 3].map((i) => sigs[i].reduce((sum, v, j) => sum + Math.abs(v - sigs[i - 1][j]), 0) / sigs[i].length);
+          wraps.push({ period, spike: +spikeOf(ch[1], [ch[0], ch[2]]).toFixed(1) });
+        }
+      } finally {
+        probe = null;
+      }
+      drawAt(at);
+      const sorted = [...changes].sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
+      const largest = sorted[sorted.length - 1];
+      let spike = 0, spikeAt = -1;
+      changes.forEach((c, i) => {
+        const round = [changes[i - 2], changes[i - 1], changes[i + 1], changes[i + 2]].filter((v) => v !== undefined);
+        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+        const r = c > 0.08 ? c / Math.max(near, 0.02) : 0;
+        if (r > spike) { spike = r; spikeAt = i; }
+      });
+      state.continuity = {
+        frames: changes.length, stepMs: +step.toFixed(1),
+        median: +median.toFixed(3), largest: +largest.toFixed(3),
+        spike: +spike.toFixed(1), atMs: spikeAt < 0 ? null : Math.round((spikeAt + 1) * step),
+        wraps, smooth: spike < 3 && wraps.every((w) => w.spike < 3),
+        changes: changes.map((c) => +c.toFixed(2)),
+      };
+    };
+    // A change of quality or settings: the size follows, listening follows Sound strength; the page hears
+    // it (`onParams`).
+    changed.add(() => {
+      followListening();
+      state.quality = quality();
+      state.tier = tier();
+      state.seed = seed();
+      if (state.gl === 'webgl2') size(true);
+    });
+    state.quality = quality();
+    state.tier = tier();
+    state.seed = seed();
+    const interval = 1000 / fps;
+    const plan = () => {
+      timer = setTimeout(() => {
+        timer = 0;
+        raf = requestAnimationFrame(frame);
+      }, Math.max(0, due - performance.now() - 4));
+    };
+    const frame = (now) => {
+      raf = 0;
+      if (!running) return;
+      resized();
+      try {
+        const at = Kit.now();
+        // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
+        // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
+        const per = num('slicepixels', o.slicePixels || 0, 0);
+        slices = per > 0 ? Math.max(1, Math.min(16, Math.ceil(canvas.width * canvas.height / per))) : 1;
+        state.slices = slices;
+        state.sliced = slices > 1;
+        if (slices > 1) {
+          keptFor();
+          slicing = !whole;
+          band = state.drawn % slices;
+          if (!slicing) { slicing = true; band = 0; slices = 1; }
+          rawBind(gl.FRAMEBUFFER, kept.fbo);
+          onScreen = true;
+          setViewport();
+          if (slices > 1) scissorScreen(); else gl.disable(gl.SCISSOR_TEST);
+          try { timed(() => drawAt(at)); } finally {
+            gl.disable(gl.SCISSOR_TEST);
+            slicing = false;
+            whole = false;
+            // The whole kept picture onto the screen.
+            rawBind(gl.READ_FRAMEBUFFER, kept.fbo);
+            rawBind(gl.DRAW_FRAMEBUFFER, null);
+            gl.blitFramebuffer(0, 0, kept.w, kept.h, 0, 0, kept.w, kept.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            rawBind(gl.READ_FRAMEBUFFER, null);
+            rawBind(gl.FRAMEBUFFER, null);
+            onScreen = true;
+            setViewport();
+          }
+        } else timed(() => drawAt(at));
+        if (hashing && performance.now() - capturedAt > 500) {
+          capturedAt = performance.now();
+          captureWhole(at);
+        }
+        if (probing && !state.probe) measure();
+        if (continuing && !state.continuity) measureContinuity();
+      } catch (e) {
+        return still(String((e && e.message) || e), 'failed');
+      }
+      state.drawn++;
+      due = Math.max(due + interval, now + interval * 0.5);
+      plan();
+    };
+    // Paused while the page is hidden, or Termpaper says its window is (hide and show).
+    const follow = () => {
+      if (told || document.visibilityState === 'hidden') {
+        stop();
+        state.paused = true;
+      } else if (!running && state.gl === 'webgl2') {
+        running = true;
+        state.paused = false;
+        due = performance.now();
+        plan();
+      }
+    };
+    document.addEventListener('visibilitychange', follow);
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !e.data) return;
+      const what = e.data.termpaperBackground;
+      if (what !== 'hide' && what !== 'show') return;
+      told = what === 'hide';
+      follow();
+    });
+    follow();
+  }
+
+  /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
+  const onParams = (f) => { changed.add(f); return () => changed.delete(f); };
+
+  /** The onsets in raw frames ({ at: local ms, bands }), as a page finds them in its record. */
+  const onsets = (frames) => detect(frames.map((f, i) => {
+    const raw = groupsOf(f.bands);
+    const before = i > 0 ? groupsOf(frames[i - 1].bands) : raw;
+    return { at: f.at, g: raw.map((v, x) => (v + before[x]) / 2) };
+  }));
+
+  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, starsAt, get seed() { return seed(); }, get quality() { return quality(); } };
+})();
+// ---- end of the kit ----
+// Civilization: one site from the end of the ice age to the far future, then the next (the seed and the
+// loop's number pick it), seen from the air. A loop runs from 11000 BCE to 2400 CE in the time scale's
+// clock (kept across a change of scale), the date at any moment a function of the seed and the time.
+//
+// Each loop's site is planned once, as the plant's life is: the ground (hills, mountains on one side, a
+// river's valley and, for an estuary, the sea beyond a coast whose line moves as the sea rises after the
+// ice), the settlement's growth (its radius by date, wider one way than another, slower across the river
+// until it is bridged, shrinking after the classical city), its roads (tracks, the old town's crooked
+// streets, ring roads where its walls were, planned grids, railways, highways, elevated lines), each with
+// the year it is made, and its lots along them, each with its buildings in turn: built in the style of the
+// date it is begun, taking months or (a cathedral) decades to build, standing its span, cleared by a great
+// fire or a war, then built again. The camp's tents and the villages' huts come before the town's lots.
+// What stands at a date, and how far each building has risen, is read from that plan; vehicles, people,
+// boats and herds are a snapshot of the era's kinds moving at their own pace along roads and the river.
+const Y0 = -11000, Y1 = 2400, SPAN = Y1 - Y0;
+/** The site: 10 km a side; its heights sampled every 26 m. */
+const MAP = 5000, HN = 385, CELL = 2 * MAP / (HN - 1);
+/** The city's lots are planned within this of its centre; beyond it the city is the ground's own fabric. */
+const CORE = 1500;
+/** The site's map (river, sea, forest) sampled. */
+const SN = 512;
+const MAX_PARTS = 26000, MAX_TREES = 7000, MAX_MOVERS = 6000, MAX_GLOWS = 8000, MAX_PIECES = 16000;
+const TAU = Math.PI * 2, RAD = Math.PI / 180;
+const ERAS = [
+  { id: 'ice', from: -11000, hold: -10500 },
+  { id: 'mesolithic', from: -9700, hold: -8000 },
+  { id: 'neolithic', from: -7000, hold: -4500 },
+  { id: 'bronze', from: -3300, hold: -2000 },
+  { id: 'classical', from: -1100, hold: 150 },
+  { id: 'medieval', from: 500, hold: 1350 },
+  { id: 'earlymodern', from: 1450, hold: 1720 },
+  { id: 'industrial', from: 1780, hold: 1895 },
+  { id: 'modern', from: 1914, hold: 2022 },
+  { id: 'nearfuture', from: 2030, hold: 2110 },
+  { id: 'farfuture', from: 2150, hold: 2360 },
+];
+const eraOf = (y) => { let i = 0; while (i < ERAS.length - 1 && y >= ERAS[i + 1].from) i++; return i; };
+/** The settlement's radius (m) by year, before the site's own scale. */
+const GROWTH = [[-11000, 34], [-9700, 48], [-7000, 100], [-5000, 170], [-3300, 250], [-2000, 360], [-1100, 400], [-500, 560], [100, 880], [400, 840], [650, 480], [1000, 600], [1300, 920], [1450, 860], [1650, 1080], [1800, 1280], [1880, 2100], [1950, 2900], [2030, 3600], [2150, 4000], [2400, 4200]];
+/** The sea's level (m, today's 0) by year: low at the ice's end, rising, then again in the future. */
+const SEA = [[-11000, -58], [-9500, -42], [-8000, -24], [-6500, -9], [-5000, -3], [-3000, -1], [1900, 0], [2030, 0.2], [2150, 0.9], [2400, 2.2]];
+const curve = (table, y) => {
+  if (y <= table[0][0]) return table[0][1];
+  for (let i = 1; i < table.length; i++) if (y <= table[i][0]) { const [a, va] = table[i - 1], [b, vb] = table[i]; return va + (vb - va) * (y - a) / (b - a); }
+  return table[table.length - 1][1];
+};
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+// A fast hash for the site's noise (the kit's rand is for choices; this for the many samples of the ground).
+const ihash = (x, y, s) => {
+  let h = Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul((y | 0) + 0x3c6ef372, 0x165667b1) ^ Math.imul(s | 0, 0x9e3779b9);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+const vnoise = (x, y, s) => {
+  const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  const a = ihash(ix, iy, s), b = ihash(ix + 1, iy, s), c = ihash(ix, iy + 1, s), d = ihash(ix + 1, iy + 1, s);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+};
+const fbm = (x, y, s, o = 5) => { let v = 0, a = 0.5; for (let i = 0; i < o; i++) { v += a * vnoise(x, y, s + i * 101); x = x * 2.03 + 17.1; y = y * 2.03 + 5.3; a *= 0.5; } return v; };
+const segDist = (px, pz, ax, az, bx, bz) => {
+  const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+  const t = l2 > 0 ? clamp(((px - ax) * dx + (pz - az) * dz) / l2, 0, 1) : 0;
+  return Math.hypot(px - ax - dx * t, pz - az - dz * t);
+};
+
+// ---- The building styles: the shape of each (box with a roof, or round), its storeys, its material.
+// Materials (the shader's): 0 hide, 1 thatched hut, 2 longhouse, 3 mud brick, 4 classical, 5 timber frame,
+// 6 stone, 7 townhouse, 8 brick works, 9 interwar, 10 glass tower, 11 concrete flats, 12 suburban, 13 metal
+// shed, 14 future, 15 marble, 16 cathedral stone, 17 castle, 18 copper dome, 19 station, 20 stadium,
+// 21 arcology, 22 chimney brick, 23 scaffold, 24 crane, 25 ziggurat.
+const STYLE = {
+  tent: { mat: 0, round: true, h: [2.6, 3.6], cap: 0, roof: 1, dia: [4, 6] },
+  hut: { mat: 1, round: true, h: [1.5, 2], cap: 0, roof: 2.6, dia: [5, 7.5] },
+  longhouse: { mat: 2, h: [2.2, 2.8], roof: 3.8, ridge: 0.8, w: [6, 7.5], d: [16, 28] },
+  mudbrick: { mat: 3, h: [3, 6.5], roof: 0, ridge: 0 },
+  classical: { mat: 4, h: [5, 10], roof: 2, ridge: 0.5 },
+  timber: { mat: 5, h: [7, 12], roof: 5.5, ridge: 1 },
+  stone: { mat: 6, h: [8, 14], roof: 5, ridge: 1 },
+  townhouse: { mat: 7, h: [12, 19], roof: 4, ridge: 0.7 },
+  works: { mat: 8, h: [8, 14], roof: 2.5, ridge: 1, chimney: true },
+  terrace: { mat: 8, h: [10, 18], roof: 3.5, ridge: 1 },
+  interwar: { mat: 9, h: [16, 36], roof: 0, ridge: 0 },
+  office: { mat: 10, h: [40, 210], roof: 0, ridge: 0, setback: true },
+  flats: { mat: 11, h: [15, 48], roof: 0, ridge: 0 },
+  suburban: { mat: 12, h: [5, 7.5], roof: 2.6, ridge: 0.4 },
+  shed: { mat: 13, h: [7, 13], roof: 1.2, ridge: 1 },
+  future: { mat: 14, round: true, h: [60, 400], cap: 1, roof: 18, taper: [0.6, 0.9] },
+  eco: { mat: 14, h: [22, 70], roof: 0, ridge: 0, terraces: true },
+  arcology: { mat: 21, round: true, h: [260, 760], cap: 1, roof: 60, taper: [0.25, 0.45] },
+};
+/** The style a lot's building has, begun in `era` in its zone (0 old centre .. 1 edge), with a number 0..1. */
+function styleFor(era, zone, r, waterside, railside) {
+  const id = ERAS[era].id;
+  if (id === 'bronze') return 'mudbrick';
+  if (id === 'classical') return 'classical';
+  if (id === 'medieval') return r < 0.6 + 0.3 * (1 - zone) ? 'timber' : 'stone';
+  if (id === 'earlymodern') return zone < 0.6 ? (r < 0.75 ? 'townhouse' : 'stone') : (r < 0.5 ? 'timber' : 'townhouse');
+  if (id === 'industrial') return (waterside || railside) && r < 0.6 ? 'works' : zone < 0.35 && r < 0.5 ? 'townhouse' : 'terrace';
+  if (id === 'modern') {
+    if (zone < 0.18) return r < 0.55 ? 'office' : r < 0.85 ? 'interwar' : 'flats';
+    if (zone < 0.35) return r < 0.2 ? 'office' : r < 0.6 ? 'interwar' : 'flats';
+    if (zone < 0.65) return r < 0.5 ? 'flats' : r < 0.7 ? 'interwar' : (waterside || railside) ? 'shed' : 'flats';
+    return r < 0.6 ? 'suburban' : r < 0.8 ? 'flats' : 'shed';
+  }
+  if (id === 'nearfuture') return zone < 0.3 ? (r < 0.22 ? 'future' : r < 0.55 ? 'office' : 'eco') : zone < 0.7 ? (r < 0.6 ? 'eco' : 'flats') : (r < 0.6 ? 'suburban' : 'eco');
+  return zone < 0.35 ? (r < 0.3 ? 'future' : 'eco') : r < 0.85 ? 'eco' : 'future';
+}
+/** How long a style's building takes to build (years) and stands (years), with numbers 0..1. */
+const spanOf = (style, h, r1, r2) => {
+  const build = style === 'tent' ? 0.02 : style === 'hut' ? 0.15 : style === 'longhouse' ? 0.4 : h > 100 ? 3 + 3 * r1 : h > 30 ? 1.5 + r1 : 0.5 + r1;
+  const life = { tent: 3, hut: 25, longhouse: 40, mudbrick: 60, classical: 160, timber: 120, stone: 260, townhouse: 190, works: 90, terrace: 110, interwar: 90, office: 70, flats: 70, suburban: 70, shed: 50, future: 140, eco: 120, arcology: 400 }[style];
+  return [build, life * (0.6 + 0.8 * r2)];
+};
+
+/**
+ * A loop's site, from the seed and the loop: the ground's heights, the river, the coast, the forest, the
+ * settlement's centre and growth, its roads, lots (each with its buildings in turn), landmarks, trees, the
+ * movers' places, the lamps.
+ */
+function makeSite(seed, loop) {
+  const s0 = Math.floor(Kit.rand(seed, 'site', loop) * 2147483647);
+  const R = Kit.stream(s0);
+  const r = (a, b) => a + (b - a) * R();
+  const estuary = R() < 0.55;
+  const flow = R() * TAU;
+  const fx = Math.cos(flow), fz = Math.sin(flow);
+  const px = -fz, pz = fx;
+  // The river: across the site through near its middle, meandering; wider downstream.
+  const river = [];
+  const off = r(-250, 250), ph1 = R() * TAU, ph2 = R() * TAU;
+  for (let i = 0; i <= 90; i++) {
+    const s = -MAP * 1.15 + 2.3 * MAP * i / 90;
+    const lat = off + 420 * Math.sin(s / 1350 + ph1) + 160 * Math.sin(s / 470 + ph2) + 70 * (vnoise(s / 300, 0, s0) - 0.5);
+    river.push([fx * s + px * lat, fz * s + pz * lat, 70 + 50 * (i / 90) + 20 * vnoise(i / 6, 3, s0)]);
+  }
+  const coastAt = estuary ? r(1300, 2600) : Infinity;
+  const coastCoord = (x, z) => (estuary ? x * fx + z * fz - coastAt + 220 * (fbm(x / 1600, z / 1600, s0 + 7, 3) - 0.5) : -1e4);
+  // The river's distance: exact from the segments near a point (a 250 m bucket lists those within
+  // 700 m of it); farther off, interpolated between the buckets' centres' distances.
+  const BK = 250, BN = Math.ceil(2.4 * MAP / BK) + 1, B0 = -1.2 * MAP;
+  const buckets = Array.from({ length: BN * BN }, () => []);
+  for (let i = 1; i < river.length; i++) {
+    const [ax, az] = river[i - 1], [bx, bz] = river[i];
+    const x0 = Math.floor((Math.min(ax, bx) - 700 - B0) / BK), x1 = Math.floor((Math.max(ax, bx) + 700 - B0) / BK);
+    const z0 = Math.floor((Math.min(az, bz) - 700 - B0) / BK), z1 = Math.floor((Math.max(az, bz) + 700 - B0) / BK);
+    for (let zz = Math.max(0, z0); zz <= Math.min(BN - 1, z1); zz++) for (let xx = Math.max(0, x0); xx <= Math.min(BN - 1, x1); xx++) buckets[zz * BN + xx].push(i);
+  }
+  const exact = (x, z, list) => {
+    let best = 1e9, w = 80;
+    for (const i of list) { const d = segDist(x, z, river[i - 1][0], river[i - 1][1], river[i][0], river[i][1]); if (d < best) { best = d; w = river[i][2]; } }
+    return [best, w];
+  };
+  const all = river.map((q, i) => i).slice(1);
+  const coarse = new Float64Array(BN * BN), coarseW = new Float64Array(BN * BN);
+  for (let j = 0; j < BN; j++) for (let i = 0; i < BN; i++) { const [d, w] = exact(B0 + (i + 0.5) * BK, B0 + (j + 0.5) * BK, all); coarse[j * BN + i] = d; coarseW[j * BN + i] = w; }
+  const riverDist = (x, z) => {
+    const bi = Math.floor((x - B0) / BK), bj = Math.floor((z - B0) / BK);
+    const list = bi >= 0 && bj >= 0 && bi < BN && bj < BN ? buckets[bj * BN + bi] : null;
+    if (list && list.length) return exact(x, z, list);
+    const u = clamp((x - B0) / BK - 0.5, 0, BN - 1.001), v = clamp((z - B0) / BK - 0.5, 0, BN - 1.001);
+    const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
+    const at = (a, b) => coarse[b * BN + a];
+    return [at(i, j) * (1 - fu) * (1 - fv) + at(i + 1, j) * fu * (1 - fv) + at(i, j + 1) * (1 - fu) * fv + at(i + 1, j + 1) * fu * fv, coarseW[j * BN + i]];
+  };
+  // The centre: on a bank near the middle.
+  let ci = 45, cbest = 1e9;
+  for (let i = 30; i <= 60; i++) { const d = Math.hypot(river[i][0], river[i][1]); if (d < cbest) { cbest = d; ci = i; } }
+  const side = R() < 0.5 ? -1 : 1;
+  const rdx = river[ci + 1][0] - river[ci - 1][0], rdz = river[ci + 1][1] - river[ci - 1][1], rl = Math.hypot(rdx, rdz);
+  const C = [river[ci][0] - rdz / rl * side * (river[ci][2] / 2 + r(70, 140)), river[ci][1] + rdx / rl * side * (river[ci][2] / 2 + r(70, 140))];
+  /** Which bank a point is on: the centre's (1) or the far one (0). */
+  const bankOf = (x, z) => {
+    let bi = 0, bd = 1e18;
+    for (let i = 1; i < river.length; i++) { const d = (x - river[i][0]) ** 2 + (z - river[i][1]) ** 2; if (d < bd) { bd = d; bi = i; } }
+    const a = river[Math.max(0, bi - 1)], b = river[Math.min(river.length - 1, bi + 1)];
+    const cr = (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]);
+    const cc = (b[0] - a[0]) * (C[1] - a[1]) - (b[1] - a[1]) * (C[0] - a[0]);
+    return Math.sign(cr) === Math.sign(cc) ? 1 : 0;
+  };
+  // The mountains' side.
+  const mAng = flow + (R() < 0.5 ? 1 : -1) * Math.PI / 2 + r(-0.5, 0.5);
+  const mx = Math.cos(mAng), mz = Math.sin(mAng);
+  const hC = r(9, 16);
+  const heightAt = (x, z) => {
+    let h = 9 + 16 * fbm(x / 900, z / 900, s0 + 1, 4);
+    const dc = Math.hypot(x - C[0], z - C[1]);
+    h += 70 * fbm(x / 2400, z / 2400, s0 + 2, 3) ** 2 * smooth(600, 3200, dc);
+    const ridge = 1 - Math.abs(2 * fbm(x / 1700, z / 1700, s0 + 3, 5) - 1);
+    h += 520 * ridge * ridge * smooth(1800, 4600, x * mx + z * mz);
+    // The valley floor and the channel.
+    const [d, w] = riverDist(x, z);
+    h = h + (5 + 0.004 * d - h) * Math.exp(-d / 520) * 0.85;
+    h = h + (-4 - h) * (1 - smooth(w * 0.32, w * 0.62, d));
+    // The city's own plain.
+    h = h + (hC - h) * Math.exp(-(dc * dc) / (900 * 900)) * 0.55 * smooth(w * 0.7, w * 1.6, d);
+    // The coast: the shelf going down under the sea.
+    const c = coastCoord(x, z);
+    if (c > -400) h -= Math.max(0, c + 400) * 0.03 + 6 * smooth(-300, 0, c);
+    return h;
+  };
+  const heights = new Float32Array(HN * HN);
+  for (let j = 0; j < HN; j++) for (let i = 0; i < HN; i++) heights[j * HN + i] = heightAt(-MAP + i * CELL, -MAP + j * CELL);
+  const H = (x, z) => {
+    const u = clamp((x + MAP) / CELL, 0, HN - 1.001), v = clamp((z + MAP) / CELL, 0, HN - 1.001);
+    const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
+    const a = heights[j * HN + i], b = heights[j * HN + i + 1], c = heights[(j + 1) * HN + i], d = heights[(j + 1) * HN + i + 1];
+    return a + (b - a) * fu + (c - a) * fv + (a - b - c + d) * fu * fv;
+  };
+  // The site's map for the ground's shader: R the river's edge distance (m, below 0 in the water), G the
+  // coast coordinate (m, above 0 seaward), B the forest's own noise, A the slope's flatness.
+  const map = new Float32Array(SN * SN * 4);
+  for (let j = 0; j < SN; j++) for (let i = 0; i < SN; i++) {
+    const x = -MAP + (i + 0.5) / SN * 2 * MAP, z = -MAP + (j + 0.5) / SN * 2 * MAP;
+    const [d, w] = riverDist(x, z);
+    const o = (j * SN + i) * 4;
+    map[o] = clamp(d - w / 2, -200, 2000);
+    map[o + 1] = clamp(coastCoord(x, z), -4000, 4000);
+    map[o + 2] = fbm(x / 700, z / 700, s0 + 9, 4);
+    const sl = Math.hypot(H(x + 20, z) - H(x - 20, z), H(x, z + 20) - H(x, z - 20)) / 40;
+    map[o + 3] = 1 - smooth(0.05, 0.2, sl);
+  }
+  const wet = (x, z, margin = 0) => { const [d, w] = riverDist(x, z); return d < w / 2 + margin || coastCoord(x, z) > -margin - 20; };
+  // Growth: the site's scale, wider one way than another, slower across the river until it is bridged.
+  const gm = r(0.8, 1.15);
+  const aniso = Array.from({ length: 8 }, () => r(0.7, 1.3));
+  const anisoAt = (a) => { const u = ((a / TAU) % 1 + 1) % 1 * 8, i = Math.floor(u), f = u - i, s = f * f * (3 - 2 * f); return aniso[i % 8] * (1 - s) + aniso[(i + 1) % 8] * s; };
+  const bridgeYear = R() < 0.6 ? r(-150, 250) : r(1050, 1250);
+  const radiusAt = (y, a, far) => curve(GROWTH, y) * gm * anisoAt(a) * (far ? (y < bridgeYear ? 0.22 : 0.85) : 1);
+  // The radius every 20 years (and across the river), for the plan's many questions of when.
+  const NSTEP = Math.floor(SPAN / 20) + 1;
+  const near20 = new Float64Array(NSTEP), far20 = new Float64Array(NSTEP);
+  for (let i = 0; i < NSTEP; i++) { const y = Y0 + i * 20; near20[i] = radiusAt(y, 0, false) / anisoAt(0); far20[i] = radiusAt(y, 0, true) / anisoAt(0); }
+  /** The first year from `from` the settlement reaches distance d at angle a (Infinity if never). */
+  const reachYear = (d, a, far, from = Y0) => {
+    const t = far ? far20 : near20, need = d / anisoAt(a);
+    for (let i = Math.max(0, Math.ceil((from - Y0) / 20)); i < NSTEP; i++) if (t[i] >= need) return Y0 + i * 20;
+    return Infinity;
+  };
+  const toC = (x, z) => [Math.hypot(x - C[0], z - C[1]), Math.atan2(z - C[1], x - C[0])];
+
+  // ---- Roads: polylines with a width, a kind (0 track, 1 street, 2 avenue, 3 highway, 4 railway, 5
+  // elevated line) and the year each piece is made (a bridge's when the river is bridged).
+  const roads = [];
+  const addRoad = (pts, width, kind, year, endYear = Infinity) => { if (pts.length >= 2) roads.push({ pts, width, kind, year, endYear }); };
+  const nRad = 6 + Math.floor(R() * 4);
+  const rad0 = R() * TAU;
+  const radials = [];
+  for (let i = 0; i < nRad; i++) {
+    let a = rad0 + i * TAU / nRad + r(-0.25, 0.25);
+    let x = C[0], z = C[1];
+    const pts = [[x, z]];
+    for (let k = 0; k < 200; k++) {
+      a += (vnoise(k / 8, i * 7, s0 + 31) - 0.5) * 0.25;
+      x += Math.cos(a) * 45; z += Math.sin(a) * 45;
+      if (Math.abs(x) > MAP * 0.96 || Math.abs(z) > MAP * 0.96 || coastCoord(x, z) > -10) break;
+      pts.push([x, z]);
+    }
+    radials.push({ pts, angle: a });
+    addRoad(pts, 9, 0, r(-5600, -4200));
+  }
+  // The old town's reach.
+  const RO = 0.45 * CORE * gm;
+  const sortedRad = radials.map((q) => Math.atan2(q.pts[Math.min(8, q.pts.length - 1)][1] - C[1], q.pts[Math.min(8, q.pts.length - 1)][0] - C[0])).sort((a, b) => a - b);
+  // The station's place, between two radials.
+  const stAng = sortedRad[0] + (sortedRad[1] - sortedRad[0]) / 2;
+  const station = [C[0] + Math.cos(stAng) * RO * 0.95, C[1] + Math.sin(stAng) * RO * 0.95];
+  // The core's ground, in 4 m cells: what roads (1), landmarks and lots (2) take.
+  const G = 4, GN = Math.ceil((CORE * 1.15 * 2) / G);
+  const grid = new Uint8Array(GN * GN);
+  const gi = (x, z) => { const i = Math.floor((x - C[0] + CORE * 1.15) / G), j = Math.floor((z - C[1] + CORE * 1.15) / G); return i < 0 || j < 0 || i >= GN || j >= GN ? -1 : j * GN + i; };
+  // Landmarks first: the sacred site by the centre, the castle on the highest ground near it, a domed
+  // church, the station, a stadium, and the far future's arcology.
+  const landmarks = [];
+  const claim = (x, z, w, d, rot) => {
+    const cs = Math.cos(rot), sn = Math.sin(rot);
+    for (let v = -d / 2 + 1; v <= d / 2 - 1; v += 2) for (let u = -w / 2 + 1; u <= w / 2 - 1; u += 2) { const c = gi(x + cs * u - sn * v, z + sn * u + cs * v); if (c >= 0) grid[c] = 2; }
+  };
+  const freeAt = (x, z, w, d, rot) => {
+    const cs = Math.cos(rot), sn = Math.sin(rot);
+    for (let v = -d * 0.42; v <= d * 0.43; v += d * 0.28) for (let u = -w * 0.42; u <= w * 0.43; u += w * 0.28) { const xx = x + cs * u - sn * v, zz = z + sn * u + cs * v; const c = gi(xx, zz); if (c < 0 || grid[c] || wet(xx, zz, 4)) return false; }
+    return true;
+  };
+  const findSpot = (near, rad, w, d, key) => {
+    for (let t = 0; t < 120; t++) {
+      const a = R() * TAU, rr = rad * Math.sqrt(R());
+      const x = near[0] + Math.cos(a) * rr, z = near[1] + Math.sin(a) * rr, rot = R() * Math.PI;
+      if (freeAt(x, z, w, d, rot)) { claim(x, z, w, d, rot); return [x, z, rot]; }
+    }
+    return null;
+  };
+  const addLandmark = (spot, w, d, gens) => { if (spot) landmarks.push({ x: spot[0], z: spot[1], rot: spot[2], w, d, gens: gens.filter((g) => g.start < Y1) }); };
+  addLandmark(findSpot(C, 90, 46, 70, 'sacred'), 46, 70, [
+    { kind: 'ziggurat', start: r(-2900, -2500), build: 30, end: r(-900, -700) },
+    { kind: 'temple', start: r(-560, -420), build: 25, end: r(380, 520) },
+    { kind: 'cathedral', start: r(1120, 1200), build: r(70, 160), end: Infinity },
+  ]);
+  {
+    let best = null, bh = -1e9;
+    for (let t = 0; t < 60; t++) { const a = R() * TAU, rr = r(150, 420); const x = C[0] + Math.cos(a) * rr, z = C[1] + Math.sin(a) * rr; const h = H(x, z); if (h > bh && freeAt(x, z, 50, 50, 0)) { bh = h; best = [x, z]; } }
+    if (best) { claim(best[0], best[1], 50, 50, 0.3); addLandmark([best[0], best[1], 0.3], 50, 50, [{ kind: 'castle', start: r(980, 1080), build: 25, end: r(1640, 1720) }, { kind: 'palace', start: r(1730, 1790), build: 12, end: Infinity }]); }
+  }
+  addLandmark(findSpot(C, 320, 40, 40, 'dome'), 40, 40, [{ kind: 'dome', start: r(1560, 1690), build: r(20, 40), end: Infinity }]);
+  if (freeAt(station[0], station[1], 60, 140, stAng)) { claim(station[0], station[1], 60, 140, stAng); addLandmark([station[0], station[1], stAng], 60, 140, [{ kind: 'station', start: 1845 + r(0, 20), build: 4, end: Infinity }]); }
+  addLandmark(findSpot([C[0] + Math.cos(rad0 + 1) * CORE * 0.78, C[1] + Math.sin(rad0 + 1) * CORE * 0.78], 200, 200, 200, 'stadium'), 200, 200, [{ kind: 'stadium', start: r(1925, 1975), build: 3, end: Infinity }]);
+  addLandmark(findSpot(C, 360, 120, 120, 'arcology'), 120, 120, [{ kind: 'arcology', start: r(2170, 2230), build: 14, end: Infinity }]);
+  // Rings, where the walls were, as the city passes them.
+  const rings = [0.13, 0.27, 0.45, 0.7, 0.95].map((f) => f * CORE * gm);
+  // A ring is first a wall (from the bronze age to the early modern city, as the town reaches it), its
+  // towers every fourth stretch, then a boulevard where the wall was; or a boulevard as the city passes it.
+  const walls = [];
+  for (const rr of rings) {
+    const pts = [];
+    for (let k = 0; k <= 160; k++) {
+      const a = k / 160 * TAU;
+      const w = rr * (1 + 0.08 * (vnoise(k / 10, rr, s0 + 41) - 0.5));
+      pts.push([C[0] + Math.cos(a) * w, C[1] + Math.sin(a) * w]);
+    }
+    const wallFrom = reachYear(rr * 0.9, 0, false);
+    let roadYear = Math.max(1700, reachYear(rr * 1.08, 0, false));
+    if (wallFrom >= -2800 && wallFrom < 1650) {
+      const wallTo = Math.max(wallFrom + 250, r(1790, 1880));
+      roadYear = wallTo + r(1, 15);
+      for (let k = 0; k < 160; k += 1) {
+        const [ax, az] = pts[k], [bx, bz] = pts[k + 1];
+        const mxw = (ax + bx) / 2, mzw = (az + bz) / 2;
+        if (wet(mxw, mzw, 8)) continue;
+        const len = Math.hypot(bx - ax, bz - az);
+        walls.push({ x: mxw, z: mzw, y: Math.min(H(ax, az), H(bx, bz)), rot: Math.atan2(bz - az, bx - ax), len: len + 0.6, from: wallFrom + r(0, 30), to: wallTo, tower: k % 4 === 0, stone: wallFrom > -1200 });
+        claim(mxw, mzw, len + 2, 8, Math.atan2(bz - az, bx - ax));
+      }
+    }
+    if (roadYear < Y1) addRoad(pts, rr > CORE * 0.6 ? 16 : 12, 2, roadYear);
+  }
+  // The old town's crooked streets: a jittered lattice, its edges kept now and then.
+  const SP = 52;
+  const lat = new Map();
+  const n = Math.ceil(RO / SP);
+  for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {
+    const x = C[0] + i * SP + r(-14, 14), z = C[1] + j * SP + r(-14, 14);
+    if (Math.hypot(x - C[0], z - C[1]) > RO || wet(x, z, 8)) continue;
+    lat.set(`${i},${j}`, [x, z]);
+  }
+  for (const [key, p] of lat) {
+    const [i, j] = key.split(',').map(Number);
+    for (const [di, dj, pr] of [[1, 0, 0.72], [0, 1, 0.72], [1, 1, 0.12], [1, -1, 0.12]]) {
+      const q = lat.get(`${i + di},${j + dj}`);
+      if (!q || R() > pr) continue;
+      const mid = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+      if (wet(mid[0], mid[1], 6) || grid[gi(mid[0], mid[1])] === 2 || grid[gi(p[0], p[1])] === 2 || grid[gi(q[0], q[1])] === 2) continue;
+      const [d, a] = toC(mid[0], mid[1]);
+      addRoad([p, q], 7, 1, Math.max(-3100, reachYear(d * 1.05, a, bankOf(mid[0], mid[1]) === 0)) + r(0, 40));
+    }
+  }
+  // Planned grids beyond it, a sector between radials each, as the city reaches them.
+  for (let si = 0; si < sortedRad.length; si++) {
+    const a0 = sortedRad[si], a1 = si + 1 < sortedRad.length ? sortedRad[si + 1] : sortedRad[0] + TAU;
+    const mid = (a0 + a1) / 2;
+    const or = mid + r(-0.4, 0.4), cs = Math.cos(or), sn = Math.sin(or);
+    const sp = r(80, 120);
+    const inSector = (x, z) => { const [d, a] = toC(x, z); let u = a; while (u < a0) u += TAU; while (u >= a0 + TAU) u -= TAU; return d > RO * 0.92 && d < CORE * 1.02 && u > a0 + 0.04 && u < a1 - 0.04; };
+    const m = Math.ceil(CORE * 1.1 / sp);
+    for (let j = -m; j <= m; j++) for (let i = -m; i <= m; i++) {
+      for (const [di, dj] of [[1, 0], [0, 1]]) {
+        const ax = C[0] + (i * cs - j * sn) * sp, az = C[1] + (i * sn + j * cs) * sp;
+        const bx = C[0] + ((i + di) * cs - (j + dj) * sn) * sp, bz = C[1] + ((i + di) * sn + (j + dj) * cs) * sp;
+        const mx2 = (ax + bx) / 2, mz2 = (az + bz) / 2;
+        if (!inSector(mx2, mz2) || wet(mx2, mz2, 6) || grid[gi(mx2, mz2)] === 2) continue;
+        const [d, a] = toC(mx2, mz2);
+        const y = Math.max(1450, reachYear(d, a, bankOf(mx2, mz2) === 0));
+        if (y < Y1) addRoad([[ax, az], [bx, bz]], 10, 1, y + r(0, 30));
+      }
+    }
+  }
+  // Railways: two lines in from the site's edge to the station.
+  const rails = [];
+  for (let l = 0; l < 2; l++) {
+    let a = stAng + (l ? 0.5 : -0.5) + r(-0.2, 0.2);
+    let x = station[0], z = station[1];
+    const pts = [[x, z]];
+    for (let k = 0; k < 140; k++) {
+      a += (vnoise(k / 12, l * 9, s0 + 51) - 0.5) * 0.08;
+      x += Math.cos(a) * 60; z += Math.sin(a) * 60;
+      if (Math.abs(x) > MAP * 0.97 || Math.abs(z) > MAP * 0.97 || coastCoord(x, z) > -10) break;
+      pts.push([x, z]);
+    }
+    rails.push(pts);
+    addRoad(pts, 12, 4, r(1836, 1862));
+  }
+  // Highways: a ring round the old city and two spurs out; and later the elevated lines.
+  {
+    const pts = [];
+    const rr = CORE * 0.98;
+    for (let k = 0; k <= 180; k++) { const a = k / 180 * TAU; const w = rr * (1 + 0.06 * Math.sin(a * 3 + rad0)); pts.push([C[0] + Math.cos(a) * w, C[1] + Math.sin(a) * w]); }
+    addRoad(pts, 26, 3, r(1958, 1972));
+    for (const q of radials.slice(0, 2)) addRoad(q.pts.filter((p) => Math.hypot(p[0] - C[0], p[1] - C[1]) > rr * 0.95), 26, 3, r(1962, 1978));
+    for (let l = 0; l < 2; l++) {
+      const a = rad0 + l * Math.PI / 2 + 0.3;
+      const line = [];
+      for (let k = -40; k <= 40; k++) line.push([C[0] + Math.cos(a) * k * 45, C[1] + Math.sin(a) * k * 45]);
+      addRoad(line, 10, 5, r(2075, 2110));
+    }
+  }
+  // Pieces to draw, 30 m at most; those over water are bridges, made when the river is bridged (rails and
+  // highways cross at once).
+  const pieces = [];
+  for (const rd of roads) {
+    for (let i = 1; i < rd.pts.length; i++) {
+      const [ax, az] = rd.pts[i - 1], [bx, bz] = rd.pts[i];
+      const len = Math.hypot(bx - ax, bz - az);
+      const m2 = Math.max(1, Math.ceil(len / 30));
+      for (let k = 0; k < m2; k++) {
+        const x0 = ax + (bx - ax) * k / m2, z0 = az + (bz - az) * k / m2, x1 = ax + (bx - ax) * (k + 1) / m2, z1 = az + (bz - az) * (k + 1) / m2;
+        const mxp = (x0 + x1) / 2, mzp = (z0 + z1) / 2;
+        if (coastCoord(mxp, mzp) > 0) continue;
+        const overWater = wet(mxp, mzp, 4);
+        let year = rd.year;
+        if (overWater) year = Math.max(year, rd.kind >= 3 ? rd.year : rd.kind === 2 || rd.kind === 1 ? Math.max(bridgeYear, rd.year) : bridgeYear + 200);
+        pieces.push({ ax: x0, az: z0, bx: x1, bz: z1, w: rd.width, kind: rd.kind, year, end: rd.endYear, bridge: overWater ? 1 : 0, road: rd });
+      }
+    }
+  }
+  // ---- Lots, along the streets within the core, on ground no road or water takes.
+  for (const p of pieces) {
+    if (p.kind === 0 && Math.hypot(p.ax - C[0], p.az - C[1]) > CORE * 1.1) continue;
+    const len = Math.hypot(p.bx - p.ax, p.bz - p.az), steps = Math.ceil(len / 4);
+    for (let k = 0; k <= steps; k++) {
+      const x = p.ax + (p.bx - p.ax) * k / steps, z = p.az + (p.bz - p.az) * k / steps;
+      const rr = p.w / 2;
+      for (let dz = -rr; dz <= rr; dz += 3) for (let dx = -rr; dx <= rr; dx += 3) { if (dx * dx + dz * dz > rr * rr) continue; const c = gi(x + dx, z + dz); if (c >= 0 && !grid[c]) grid[c] = 1; }
+    }
+  }
+  // Great fires and wars, each clearing a district at its year.
+  const disasters = [{ year: r(1150, 1720), x: C[0] + r(-300, 300), z: C[1] + r(-300, 300), rad: r(200, 420) }];
+  if (R() < 0.45) disasters.push({ year: r(1939, 1945), x: C[0] + r(-500, 500), z: C[1] + r(-500, 500), rad: r(300, 650) });
+  if (R() < 0.5) disasters.push({ year: r(-700, 300), x: C[0] + r(-200, 200), z: C[1] + r(-200, 200), rad: r(150, 300) });
+  // The settlement's radius by 20-year step (for the lots' growth and decline).
+  const steps = Math.ceil(SPAN / 20) + 1;
+  const lots = [];
+  const gens = { start: [], built: [], end: [], style: [], h: [], v: [] };
+  const roadPieces = pieces.filter((p) => (p.kind === 1 || p.kind === 2 || (p.kind === 0 && Math.hypot(p.ax - C[0], p.az - C[1]) < CORE)) && !p.bridge);
+  // In the order of when they are made, so the old town claims its ground first.
+  roadPieces.sort((a, b) => a.year - b.year);
+  for (const p of roadPieces) {
+    if (lots.length >= 11000) break;
+    const dx = p.bx - p.ax, dz = p.bz - p.az, len = Math.hypot(dx, dz);
+    if (len < 4) continue;
+    const ux = dx / len, uz = dz / len;
+    const rot = Math.atan2(uz, ux);
+    for (const sideS of [-1, 1]) {
+      let t = r(0, 6);
+      while (t < len - 4) {
+        const mx2 = p.ax + ux * t, mz2 = p.az + uz * t;
+        const [d0] = toC(mx2, mz2);
+        const zone = d0 / (CORE * gm);
+        const front = d0 < RO ? r(8, 13) : d0 < CORE * 0.75 ? r(13, 22) : r(16, 30);
+        const depth = d0 < RO ? r(12, 22) : r(16, 30);
+        const set = d0 < RO ? r(0.5, 1.5) : r(1.5, 5);
+        const off2 = p.w / 2 + set + depth / 2;
+        const cx = mx2 + ux * front / 2 - uz * sideS * off2, cz = mz2 + uz * front / 2 + ux * sideS * off2;
+        t += front + (d0 < RO ? 0.3 : r(1, 5));
+        if (Math.hypot(cx - C[0], cz - C[1]) > CORE * 1.08) continue;
+        if (!freeAt(cx, cz, front * 0.9, depth * 0.9, rot)) continue;
+        claim(cx, cz, front * 0.92, depth * 0.92, rot);
+        const [d, a] = toC(cx, cz);
+        const far = bankOf(cx, cz) === 0;
+        const [rdist] = riverDist(cx, cz);
+        const waterside = rdist < 160 || coastCoord(cx, cz) > -200;
+        const railside = rails.some((pts) => pts.some((q) => Math.hypot(q[0] - cx, q[1] - cz) < 140));
+        const lot = { x: cx, z: cz, rot: rot + (sideS > 0 ? 0 : Math.PI), w: front * 0.92, d: depth * 0.92, y: H(cx, cz), dist: d, ang: a, far, zone: Math.min(1, zone), g0: gens.start.length, gn: 0, seed: R() };
+        // Its buildings in turn, from when the town reaches it.
+        let y = Math.max(p.year, -3300 + r(0, 300));
+        const cover = (yy) => radiusAt(yy, a, far) * 1.02 >= d;
+        let guard = 0;
+        while (y < Y1 && guard++ < 60) {
+          if (!cover(y)) { let yy = y; while (yy < Y1 && !cover(yy)) yy += 20; y = yy + r(0, 30); continue; }
+          const era = eraOf(y);
+          let style = styleFor(era, zone, R(), waterside, railside);
+          // A tower needs ground enough under it: on a narrow lot it is flats, or a green block.
+          if ((style === 'office' || style === 'future') && front * depth < 380) style = era >= 9 ? 'eco' : 'flats';
+          const st = STYLE[style];
+          let h = st.h[0] + (st.h[1] - st.h[0]) * Math.pow(R(), 1.6);
+          if (style === 'office' || style === 'future') h = st.h[0] + (st.h[1] - st.h[0]) * Math.pow(R(), 2.6) * (1 - smooth(0.05, 0.4, zone) * 0.75);
+          const [b, life] = spanOf(style, h, R(), R());
+          let end = y + b + life;
+          // Shrinking city: abandoned when it no longer reaches here.
+          for (let yy = y + b + 20; yy < end; yy += 20) if (!cover(yy)) { end = yy; break; }
+          for (const ds of disasters) if (ds.year > y && ds.year < end && Math.hypot(cx - ds.x, cz - ds.z) < ds.rad) end = ds.year;
+          gens.start.push(y); gens.built.push(y + b); gens.end.push(end); gens.style.push(style); gens.h.push(h); gens.v.push(R());
+          lot.gn++;
+          y = end + r(0.3, 3);
+        }
+        lots.push(lot);
+        if (lots.length >= 11000) break;
+      }
+    }
+  }
+  // Garden trees behind the houses outside the old town, from when each lot is first built.
+  const gardenTrees = [];
+  for (const lot of lots) {
+    if (lot.dist < RO * 0.8 || R() > 0.45 || gardenTrees.length > 1600) continue;
+    const back = lot.d / 2 + r(2, 6);
+    const x = lot.x - Math.sin(lot.rot) * back * 0 + Math.cos(lot.rot + Math.PI / 2) * back, z = lot.z + Math.sin(lot.rot + Math.PI / 2) * back;
+    const c = grid[gi(x, z)];
+    if (c === 1 || wet(x, z, 4)) continue;
+    gardenTrees.push([x, H(x, z), z, r(2.2, 4.2), r(7, 13), R() < 0.15 ? 1 : 0, gens.start[lot.g0] + r(5, 40), Y1 + 1, R()]);
+  }
+  // The camp and the villages before the town: tents, huts, longhouses on a rough disc by the river.
+  const huts = [];
+  for (let i = 0; i < 80; i++) {
+    const a = i * 2.39996 + r(-0.3, 0.3), rr = 13 * Math.sqrt(i + 0.6) + r(-4, 4);
+    const x = C[0] + Math.cos(a) * rr, z = C[1] + Math.sin(a) * rr;
+    if (wet(x, z, 6)) continue;
+    const from = Math.max(Y0, reachYear(rr * 1.25, a, false)) + r(0, 50);
+    const to = -3300 + r(-100, 250);
+    if (from < to) huts.push({ x, z, y: H(x, z), rot: R() * Math.PI, from, to, seed: R(), fire: i % 5 === 0 });
+  }
+  // Trees: woods near the settlement (felled as the fields and the town reach them), and later those
+  // planted along avenues and in parks.
+  const trees = [];
+  for (const g of gardenTrees) trees.push(g);
+  for (let t = 0; t < MAX_TREES * 3 && trees.length < MAX_TREES - 900; t++) {
+    const a = R() * TAU, rr = 60 + 2400 * Math.pow(R(), 0.8);
+    const x = C[0] + Math.cos(a) * rr, z = C[1] + Math.sin(a) * rr;
+    if (Math.abs(x) > MAP * 0.95 || Math.abs(z) > MAP * 0.95 || wet(x, z, 10)) continue;
+    const fn = fbm(x / 700, z / 700, s0 + 9, 4);
+    if (fn < 0.42) continue;
+    const c = grid[gi(x, z)] || 0;
+    if (c && rr < CORE) continue;
+    // Woods come back as the ice goes; felled when the fields (three times the town) or the town reach them.
+    const born = -9800 + r(0, 900) + (fn < 0.5 ? 1200 : 0);
+    const felled = Math.min(reachYear(rr / 3.1, a, bankOf(x, z) === 0, -6500) + r(0, 300), reachYear(rr * 1.02, a, bankOf(x, z) === 0));
+    const conifer = H(x, z) > 140 || R() < 0.25;
+    trees.push([x, H(x, z), z, conifer ? r(2.2, 3.6) : r(3, 6), conifer ? r(10, 20) : r(8, 16), conifer ? 1 : 0, born, felled, R()]);
+  }
+  for (const p of pieces) {
+    if (p.kind !== 2 || p.bridge || trees.length >= MAX_TREES) continue;
+    if (R() > 0.7) continue;
+    const nx = -(p.bz - p.az), nz = p.bx - p.ax, l = Math.hypot(nx, nz) || 1;
+    for (const sd of [-1, 1]) {
+      const x = (p.ax + p.bx) / 2 + nx / l * sd * (p.w / 2 - 1.5), z = (p.az + p.bz) / 2 + nz / l * sd * (p.w / 2 - 1.5);
+      trees.push([x, H(x, z), z, r(2.5, 4), r(9, 14), 0, Math.max(p.year, 1840) + r(0, 30), Y1 + 1, R()]);
+    }
+  }
+  // Movers' places: slots along the roads (vehicles and people), on the river, on the railways, in the
+  // fields (herds), in the air.
+  const movers = [];
+  const polyOf = (pts) => { const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return { pts, cum, len: cum[cum.length - 1] }; };
+  for (const rd of roads) {
+    if (rd.kind === 4 || rd.kind === 5) continue;
+    const poly = polyOf(rd.pts.filter((q) => Math.hypot(q[0] - C[0], q[1] - C[1]) < CORE * 1.6));
+    if (poly.len < 30) continue;
+    const count = Math.min(60, Math.floor(poly.len / (rd.kind === 3 ? 40 : 55)));
+    for (let i = 0; i < count; i++) movers.push({ cls: 'road', poly, year: rd.year, kind: rd.kind, w: rd.width, phase: R(), lane: R() < 0.5 ? -1 : 1, speed: R(), seed: R() });
+  }
+  const riverPoly = polyOf(river.map((q) => [q[0], q[1]]).filter((q) => Math.hypot(q[0] - C[0], q[1] - C[1]) < 3200));
+  for (let i = 0; i < 40; i++) movers.push({ cls: 'river', poly: riverPoly, phase: R(), lane: r(-0.25, 0.25), speed: R(), seed: R() });
+  for (const pts of rails) { const poly = polyOf(pts); for (let i = 0; i < 3; i++) movers.push({ cls: 'rail', poly, phase: R(), seed: R(), speed: R() }); }
+  for (let i = 0; i < 16; i++) {
+    const a = R() * TAU, rr = r(600, 1700);
+    const pts = [];
+    for (let k = 0; k < 12; k++) { const b = a + k * 0.09; const w = rr + 160 * Math.sin(k * 0.7 + i); pts.push([C[0] + Math.cos(b) * w, C[1] + Math.sin(b) * w]); }
+    movers.push({ cls: 'herd', poly: polyOf(pts), phase: R(), seed: R(), speed: R(), size: 6 + Math.floor(R() * 10) });
+  }
+  // Camp paths: short ways round the camp and village, for its people.
+  for (let i = 0; i < 26; i++) {
+    const a = R() * TAU, rr = r(10, 90);
+    const pts = [[C[0] + Math.cos(a) * rr, C[1] + Math.sin(a) * rr]];
+    for (let k = 0; k < 4; k++) { const b = a + r(-1.2, 1.2); const w = r(10, 110); pts.push([C[0] + Math.cos(b) * w, C[1] + Math.sin(b) * w]); }
+    movers.push({ cls: 'camp', poly: polyOf(pts.filter((q) => !wet(q[0], q[1], 3))), phase: R(), seed: R(), speed: R() });
+  }
+  for (let i = 0; i < 70; i++) {
+    const a = R() * TAU, b = a + r(1.5, 4);
+    const ra = r(200, 1400), rb = r(200, 1400);
+    movers.push({ cls: 'air', poly: polyOf([[C[0] + Math.cos(a) * ra, C[1] + Math.sin(a) * ra], [C[0] + Math.cos(b) * rb, C[1] + Math.sin(b) * rb]]), alt: r(70, 260), phase: R(), seed: R(), speed: R() });
+  }
+  if (estuary) {
+    const mouth = river.find((q) => coastCoord(q[0], q[1]) > 0) || river[river.length - 1];
+    for (let i = 0; i < 14; i++) {
+      const a = flow + r(-0.9, 0.9);
+      movers.push({ cls: 'sea', poly: polyOf([[mouth[0], mouth[1]], [mouth[0] + Math.cos(a) * 3000, mouth[1] + Math.sin(a) * 3000]]), phase: R(), seed: R(), speed: R() });
+    }
+  }
+  // Street lamps: every 34 m along the streets in the core.
+  const lamps = [];
+  for (const p of pieces) {
+    if ((p.kind !== 1 && p.kind !== 2 && p.kind !== 3) || lamps.length > 9000) continue;
+    if (Math.hypot(p.ax - C[0], p.az - C[1]) > CORE * 1.2) continue;
+    const len = Math.hypot(p.bx - p.ax, p.bz - p.az);
+    if (R() > len / 34) continue;
+    const nx = -(p.bz - p.az) / len, nz = (p.bx - p.ax) / len, sd = R() < 0.5 ? -1 : 1;
+    const x = (p.ax + p.bx) / 2 + nx * sd * (p.w / 2 + 0.5), z = (p.az + p.bz) / 2 + nz * sd * (p.w / 2 + 0.5);
+    lamps.push([x, H(x, z) + (p.bridge ? 8 : 0), z, Math.max(p.year, 1690 + r(0, 60)), R(), p.kind]);
+  }
+  // Each mover's own numbers (its kind's roll, colour, direction, size), fixed for the loop.
+  for (const m of movers) m.rn = [R(), R(), R(), R(), R(), R(), R()];
+  return {
+    seed, loop, estuary, flow, river, coastAt, C, H, heights, map, gm, walls, radiusAt, bridgeYear, roads, pieces, lots, gens, huts, landmarks, trees, movers, lamps, disasters, rails, station, bankOf, wet, toC, hC,
+  };
+}
+
+// ---- Shaders.
+const COMMON = `
+uniform vec3 uSunDir, uSunCol, uSkyCol, uFogCol;
+uniform float uNight, uFogK, uFogH;
+uniform vec3 uEye;
+vec3 fogged(vec3 col, vec3 w) {
+  float d = length(w - uEye);
+  float hf = exp(-max(w.y, 0.0) / uFogH);
+  float f = 1.0 - exp(-d * uFogK * (0.35 + 0.65 * hf));
+  vec3 v = normalize(w - uEye);
+  vec3 fc = uFogCol + uSunCol * 0.25 * pow(max(dot(v, uSunDir), 0.0), 8.0) * (1.0 - uNight);
+  return mix(col, fc, f);
+}`;
+const SHADOW = `
+uniform highp sampler2DShadow uShadow;
+uniform mat4 uLightVP;
+uniform float uShadowTexel;
+float shadowAt(vec3 w, vec3 n) {
+  vec4 l = uLightVP * vec4(w + n * 0.6, 1.0);
+  vec3 p = l.xyz / l.w * 0.5 + 0.5;
+  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
+  float s = 0.0;
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) s += texture(uShadow, vec3(p.xy + vec2(i, j) * uShadowTexel, p.z - 0.0015));
+  return s / 9.0;
+}`;
+// The ground: a grid read from the heights, carried out to the horizon at its edge.
+const TERRAIN_VS = `
+in vec2 aGrid;
+uniform highp sampler2D uHeights;
+uniform mat4 uVP;
+out vec3 vW;
+out vec3 vN;
+void main() {
+  ivec2 g = ivec2(aGrid);
+  ivec2 c = clamp(g, ivec2(0), ivec2(${HN - 1}));
+  float h = texelFetch(uHeights, c, 0).r;
+  float hx = texelFetch(uHeights, clamp(c + ivec2(1, 0), ivec2(0), ivec2(${HN - 1})), 0).r - texelFetch(uHeights, clamp(c - ivec2(1, 0), ivec2(0), ivec2(${HN - 1})), 0).r;
+  float hz = texelFetch(uHeights, clamp(c + ivec2(0, 1), ivec2(0), ivec2(${HN - 1})), 0).r - texelFetch(uHeights, clamp(c - ivec2(0, 1), ivec2(0), ivec2(${HN - 1})), 0).r;
+  vec2 xz = -${MAP.toFixed(1)} + vec2(g) * ${CELL.toFixed(6)};
+  // Beyond the edge, rings far out at the edge's height.
+  vec2 over = max(vec2(0.0), max(-vec2(g), vec2(g) - ${(HN - 1).toFixed(1)}));
+  vec2 sgn = sign(vec2(g) - ${((HN - 1) / 2).toFixed(1)});
+  xz = mix(xz, sgn * (${MAP.toFixed(1)} + over * over * 2500.0), step(0.5, over));
+  if (over.x + over.y > 0.5) { h = min(h, 30.0) ; hx = 0.0; hz = 0.0; }
+  vW = vec3(xz.x, h, xz.y);
+  vN = normalize(vec3(-hx, 2.0 * ${CELL.toFixed(4)}, -hz));
+  gl_Position = uVP * vec4(vW, 1.0);
+}`;
+const TERRAIN_FS = `
+in vec3 vW;
+in vec3 vN;
+out vec4 o;
+uniform sampler2D uMap;
+uniform vec2 uC;
+uniform float uR, uRF, uYear, uIce, uSnow, uAutumn, uSea, uForest, uFarm, uEra;
+uniform vec4 uPulse[4];
+${COMMON}
+${SHADOW}
+${Kit.glsl.noise}
+vec4 site(vec2 xz) { return texture(uMap, (xz + ${MAP.toFixed(1)}) / ${(2 * MAP).toFixed(1)}); }
+// Tree crowns seen from above: cells of crowns, each a dome lit by the sun, dark gaps between.
+vec3 canopy(vec2 p, vec3 base, out float crown) {
+  vec2 c = p / 7.0;
+  vec2 i = floor(c), f = fract(c);
+  float d1 = 9.0; vec2 best = vec2(0.0); float id = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(x, y);
+    vec2 r = g + hash22(i + g) - f;
+    float d = dot(r, r);
+    if (d < d1) { d1 = d; best = r; id = hash12(i + g); }
+  }
+  float rr = 0.55 + 0.25 * id;
+  crown = smoothstep(rr, rr * 0.6, sqrt(d1));
+  vec3 n = normalize(vec3(-best.x, 0.9, -best.y));
+  float lit = max(dot(n, uSunDir), 0.0);
+  vec3 col = base * (0.75 + 0.5 * id) * (0.45 + 0.75 * lit);
+  return mix(base * 0.25, col, crown);
+}
+void main() {
+  vec3 n = normalize(vN);
+  vec2 xz = vW.xz;
+  vec4 s = site(xz);
+  float dC = length(xz - uC);
+  float level = s.a;
+  float rnd = fbm2(xz / 90.0);
+  float detail = noise2(xz / 6.0);
+  // The ground's own cover: meadow, steppe in the cold, rock on steep ground, sand by the water.
+  vec3 grass = mix(vec3(0.16, 0.23, 0.08), vec3(0.27, 0.3, 0.13), rnd);
+  grass = mix(grass, vec3(0.42, 0.33, 0.17), uAutumn * 0.6);
+  vec3 tundra = mix(vec3(0.24, 0.25, 0.16), vec3(0.36, 0.34, 0.24), rnd) * (0.8 + 0.35 * noise2(xz / 14.0));
+  tundra = mix(tundra, vec3(0.3, 0.26, 0.2), smoothstep(0.6, 0.8, noise2(xz / 60.0)) * 0.5);
+  vec3 col = mix(grass, tundra, uIce);
+  col *= 0.85 + 0.3 * detail;
+  float steep = 1.0 - smoothstep(0.6, 0.85, n.y);
+  vec3 rock = mix(vec3(0.38, 0.36, 0.33), vec3(0.5, 0.48, 0.45), noise2(xz / 25.0));
+  col = mix(col, rock, steep);
+  float shore = smoothstep(12.0, 0.0, s.r) + smoothstep(-60.0, -5.0, s.g) * (1.0 - smoothstep(-5.0, 10.0, s.g));
+  col = mix(col, vec3(0.62, 0.56, 0.42), clamp(shore * 0.7, 0.0, 1.0) * (1.0 - steep));
+  float altHigh = smoothstep(90.0, 260.0, vW.y);
+  // Woods: where the forest's noise is high, gone where fields and town have cleared them, thinner high up.
+  float wood = smoothstep(uForest, uForest + 0.06, s.b) * (1.0 - steep * 0.7) * (1.0 - smoothstep(10.0, -5.0, s.r));
+  wood *= smoothstep(uRF * 0.85, uRF * 1.05, dC);
+  wood *= 1.0 - smoothstep(0.3, 1.0, uIce);
+  float crown;
+  vec3 woodCol = mix(vec3(0.07, 0.13, 0.05), vec3(0.16, 0.2, 0.07), noise2(xz / 140.0));
+  woodCol = mix(woodCol, vec3(0.45, 0.26, 0.08), uAutumn * (1.0 - altHigh) * 0.7);
+  woodCol = mix(woodCol, vec3(0.05, 0.1, 0.06), altHigh);
+  vec3 forest = canopy(xz, woodCol, crown);
+  col = mix(col, forest, wood);
+  // Fields: from the first farmers, a ring round the settlement, parcelled by the era's way.
+  float farm = uFarm * (1.0 - smoothstep(uRF * 0.9, uRF * 1.08, dC)) * smoothstep(uR * 0.9, uR * 1.1, dC) * level * (1.0 - wood) * smoothstep(4.0, 20.0, s.r);
+  if (farm > 0.0) {
+    float ang = atan(xz.y - uC.y, xz.x - uC.x);
+    float sector = floor((ang + 3.1416) / 6.2832 * 14.0);
+    float rot = hash11(sector) * 3.14;
+    vec2 q = mat2(cos(rot), -sin(rot), sin(rot), cos(rot)) * (xz - uC);
+    vec2 cell = uEra < 5.5 ? vec2(70.0, 55.0) : uEra < 7.5 ? vec2(28.0, 170.0) : vec2(240.0, 320.0);
+    vec2 ci = floor(q / cell);
+    vec2 cf = fract(q / cell);
+    float h = hash12(ci + sector * 17.0);
+    vec3 crop = h < 0.25 ? vec3(0.5, 0.44, 0.24) : h < 0.5 ? vec3(0.22, 0.31, 0.11) : h < 0.65 ? vec3(0.33, 0.25, 0.17) : h < 0.82 ? vec3(0.37, 0.37, 0.19) : vec3(0.27, 0.34, 0.13);
+    crop *= 0.8 + 0.25 * noise2(q / 18.0 + h * 13.0);
+    crop = mix(crop, vec3(0.38, 0.3, 0.2), uAutumn * step(0.3, h) * 0.6);
+    crop *= 0.9 + 0.15 * noise2(q / vec2(3.0, 40.0) + ci * 7.0);
+    crop *= 0.92 + 0.08 * sin(q.x / 1.6 + h * 9.0);
+    float edge = min(min(cf.x, 1.0 - cf.x) * cell.x, min(cf.y, 1.0 - cf.y) * cell.y);
+    vec3 hedge = uEra > 5.5 && uEra < 8.5 ? vec3(0.08, 0.13, 0.05) : vec3(0.36, 0.33, 0.24);
+    crop = mix(hedge, crop, smoothstep(0.8, 2.5, edge));
+    col = mix(col, crop, farm);
+  }
+  // The town's ground: trodden earth and yards, then paving; beyond the planned core, the city's fabric
+  // of blocks and roofs to the edge of its growth.
+  float edgeN = 0.75 + 0.5 * fbm2(vec2(atan(xz.y - uC.y, xz.x - uC.x) * 3.0, 0.5) + dC / 400.0);
+  float town = 1.0 - smoothstep(uR * 0.85 * edgeN, uR * 1.02 * edgeN, dC);
+  if (town > 0.0) {
+    vec3 yard = uEra < 2.5 ? vec3(0.3, 0.27, 0.19) : uEra < 4.5 ? vec3(0.34, 0.29, 0.21) : uEra < 7.5 ? vec3(0.3, 0.28, 0.22) : vec3(0.27, 0.27, 0.26);
+    float garden = smoothstep(0.35, 0.65, noise2(xz / 35.0)) * (uEra < 7.5 ? 0.55 : 0.35);
+    yard = mix(yard, grass * 0.85, garden);
+    col = mix(col, yard * (0.85 + 0.25 * detail), town * (uEra < 2.5 ? 0.5 : 0.85) * (1.0 - steep));
+    float fabric = smoothstep(${CORE.toFixed(1)} * 1.0, ${CORE.toFixed(1)} * 1.12, dC) * town * smoothstep(-5.0, 10.0, s.r);
+    if (fabric > 0.0) {
+      float ang = atan(xz.y - uC.y, xz.x - uC.x);
+      float sector = floor((ang + 3.1416) / 6.2832 * 9.0);
+      float rot = hash11(sector + 40.0) * 1.57;
+      vec2 q = mat2(cos(rot), -sin(rot), sin(rot), cos(rot)) * (xz - uC);
+      vec2 b = q / 95.0;
+      vec2 bf = fract(b);
+      float street = smoothstep(0.06, 0.1, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y)));
+      vec2 lot = floor(q / vec2(14.0, 18.0));
+      float lh = hash12(lot);
+      vec3 roof = uEra < 7.5 ? mix(vec3(0.45, 0.24, 0.16), vec3(0.3, 0.3, 0.32), step(0.5, lh)) : mix(vec3(0.4, 0.4, 0.42), vec3(0.24, 0.24, 0.26), lh);
+      if (uEra > 8.5) roof = mix(roof, vec3(0.2, 0.36, 0.18), step(0.6, lh));
+      vec2 lf = fract(q / vec2(14.0, 18.0));
+      roof *= 0.75 + 0.35 * smoothstep(0.0, 0.3, lf.x) * smoothstep(1.0, 0.7, lf.y);
+      vec3 asphalt = uEra < 7.5 ? vec3(0.34, 0.31, 0.27) : vec3(0.2, 0.2, 0.21);
+      vec3 fab = mix(asphalt, roof, street);
+      // Lights in the fabric by night.
+      float lit = step(0.72, hash12(floor(q / 6.0))) * street * uNight * smoothstep(5.0, 7.5, uEra);
+      col = mix(col, fab, fabric);
+      col += lit * fabric * vec3(1.0, 0.7, 0.35) * 1.6;
+      col += (1.0 - street) * fabric * uNight * vec3(1.0, 0.62, 0.3) * 0.5 * smoothstep(6.5, 8.0, uEra);
+    }
+  }
+  // Snow: the ice age's, the high ground's, and winter's.
+  float snow = max(uIce * smoothstep(0.5, 0.75, fbm2(xz / 160.0) + 0.25 * detail) * 0.9, uSnow);
+  snow = max(snow, smoothstep(330.0 - 220.0 * uIce, 420.0 - 200.0 * uIce, vW.y));
+  snow *= 0.6 + 0.4 * n.y;
+  col = mix(col, vec3(0.86, 0.88, 0.92), clamp(snow, 0.0, 1.0) * (1.0 - 0.6 * steep));
+  // Light: the sun with its shadows, the sky's.
+  float sh = shadowAt(vW, n);
+  float sun = max(dot(n, uSunDir), 0.0) * sh;
+  vec3 lit = col * (uSunCol * sun + uSkyCol * (0.55 + 0.45 * n.y));
+  // District pulses (onsets): a glow on the ground round the district's lit streets.
+  for (int i = 0; i < 4; i++) { vec4 pu = uPulse[i]; if (pu.w <= 0.0) continue; float dd = length(xz - pu.xy); lit += pu.w * vec3(1.0, 0.62, 0.3) * 0.3 * smoothstep(pu.z, pu.z * 0.3, dd) * (0.25 + uNight); }
+  o = vec4(fogged(lit, vW), length(vW - uEye));
+}`;
+// Water: the sea and the river, reflecting the sky and the sun, rippled.
+const WATER_VS = `
+in vec3 aPos;
+uniform mat4 uVP;
+uniform float uSea;
+out vec3 vW;
+void main() {
+  vec3 p = aPos;
+  if (p.y < -9000.0) p.y = uSea;
+  vW = p;
+  gl_Position = uVP * vec4(p, 1.0);
+}`;
+const WATER_FS = `
+in vec3 vW;
+out vec4 o;
+uniform vec4 uWave;
+uniform float uIce, uRiverMode;
+uniform sampler2D uMap;
+${COMMON}
+${SHADOW}
+${Kit.glsl.noise}
+void main() {
+  vec2 xz = vW.xz;
+  vec4 s = texture(uMap, (xz + ${MAP.toFixed(1)}) / ${(2 * MAP).toFixed(1)});
+  // The sea plane shows only beyond the coast; the river's ribbon only in its channel.
+  if (uRiverMode < 0.5 && s.g < -40.0) discard;
+  // The ripples drift round circles in their own cycles (so nothing jumps where a cycle ends).
+  vec2 t1 = uWave.xy, t2 = uWave.zw;
+  vec2 w = vec2(noise2(xz / 9.0 + t1) - 0.5, noise2(xz / 9.0 + t2 + 7.0) - 0.5) + 0.5 * vec2(noise2(xz / 3.0 - t2 * 1.7) - 0.5, noise2(xz / 3.0 + t1 * 1.3 + 3.0) - 0.5);
+  vec3 n = normalize(vec3(w.x * 0.18, 1.0, w.y * 0.18));
+  vec3 v = normalize(vW - uEye);
+  vec3 r = reflect(v, n);
+  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
+  vec3 sky = mix(uFogCol, uSkyCol * 1.6, smoothstep(0.0, 0.6, r.y));
+  float sh = shadowAt(vW, vec3(0.0, 1.0, 0.0));
+  vec3 deep = uRiverMode > 0.5 ? vec3(0.05, 0.08, 0.07) : vec3(0.02, 0.06, 0.09);
+  deep = mix(deep, vec3(0.12, 0.13, 0.12), smoothstep(-5.0, 2.0, -abs(s.g)) * (1.0 - uRiverMode) * 0.5);
+  vec3 col = mix(deep * (uSunCol * 0.4 + uSkyCol), sky, fres);
+  col += uSunCol * pow(max(dot(r, uSunDir), 0.0), 220.0) * 18.0 * sh;
+  col = mix(col, vec3(0.75, 0.8, 0.85) * (uSunCol * 0.5 + uSkyCol), uIce * 0.4 * smoothstep(0.55, 0.8, fbm2(xz / 70.0)));
+  o = vec4(fogged(col, vW), length(vW - uEye));
+}`;
+// Roads: each piece a flat strip on the ground (a deck on piers where it bridges the river), its
+// surface the era's: earth, paving, cobbles, asphalt with its lines; railways with ballast and rails.
+const ROAD_VS = `
+in vec4 aA; // a.x, a.z, b.x, b.z
+in vec4 aB; // width, kind, year, bridge
+in vec4 aC; // height at a, at b, end year, _
+in vec2 aCorner;
+uniform mat4 uVP;
+uniform float uYear;
+out vec3 vW;
+out vec2 vUV;
+flat out vec4 vB;
+void main() {
+  vB = aB;
+  if (uYear < aB.z || uYear >= aC.z) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec2 a = aA.xy, b = aA.zw;
+  vec2 dir = normalize(b - a);
+  vec2 nrm = vec2(-dir.y, dir.x);
+  float ext = aB.x * 0.5;
+  vec2 p = mix(a - dir * ext * 0.3, b + dir * ext * 0.3, aCorner.x) + nrm * (aCorner.y - 0.5) * aB.x;
+  float y = mix(aC.x, aC.y, aCorner.x) + (aB.y > 4.5 ? 14.0 : 0.25);
+  vW = vec3(p.x, y, p.y);
+  vUV = vec2(dot(p - a, dir), (aCorner.y - 0.5) * aB.x);
+  gl_Position = uVP * vec4(vW, 1.0);
+}`;
+const ROAD_FS = `
+in vec3 vW;
+in vec2 vUV;
+flat in vec4 vB;
+out vec4 o;
+uniform float uEra;
+${COMMON}
+${SHADOW}
+${Kit.glsl.noise}
+void main() {
+  float kind = vB.y, w = vB.x;
+  float across = vUV.y / w + 0.5;
+  vec3 col;
+  float n = noise2(vW.xz / 3.0);
+  if (kind > 3.5 && kind < 4.5) {
+    // Railway: ballast, sleepers, two pairs of rails.
+    col = vec3(0.32, 0.3, 0.28) * (0.8 + 0.3 * n);
+    float tr = abs(fract(across * 2.0) - 0.5);
+    float sleeper = step(0.5, fract(vUV.x / 0.65)) * smoothstep(0.32, 0.28, tr);
+    col = mix(col, vec3(0.22, 0.17, 0.12), sleeper * 0.8);
+    float rail = smoothstep(0.03, 0.0, abs(tr - 0.12));
+    col = mix(col, vec3(0.55, 0.55, 0.56), rail);
+  } else if (uEra < 3.5 || kind < 0.5 && uEra < 7.5) {
+    col = mix(vec3(0.36, 0.3, 0.22), vec3(0.28, 0.24, 0.18), n);
+    col *= 0.85 + 0.2 * smoothstep(0.1, 0.4, abs(across - 0.5));
+  } else if (uEra < 4.5) {
+    // Paved, with kerbs of stone.
+    vec2 st = vec2(vUV.x / 1.1, vUV.y / 0.8);
+    col = vec3(0.34, 0.32, 0.29) * (0.82 + 0.25 * hash12(floor(st)));
+  } else if (uEra < 7.5) {
+    vec2 st = vec2(vUV.x / 0.35, vUV.y / 0.3);
+    col = mix(vec3(0.3, 0.28, 0.26), vec3(0.38, 0.36, 0.33), hash12(floor(st)));
+    col *= 0.8 + 0.2 * smoothstep(0.1, 0.4, length(fract(st) - 0.5));
+  } else {
+    col = vec3(0.17, 0.17, 0.18) * (0.85 + 0.3 * n);
+    if (uEra > 9.5) col = vec3(0.3, 0.31, 0.32) * (0.9 + 0.15 * n);
+    // Lane lines and the kerbs' pavements.
+    float dash = step(0.5, fract(vUV.x / 9.0));
+    float centre = smoothstep(0.12, 0.05, abs(vUV.y)) * (kind > 2.5 ? 1.0 : dash);
+    col = mix(col, vec3(0.75, 0.72, 0.6), centre * step(8.5, w) * 0.8);
+    float side = smoothstep(w * 0.5 - 2.2, w * 0.5 - 1.9, abs(vUV.y));
+    col = mix(col, vec3(0.45, 0.44, 0.42), side * step(kind, 2.5));
+  }
+  if (vB.w > 0.5) {
+    // A bridge's deck and its parapets.
+    col = mix(col, uEra < 7.5 ? vec3(0.5, 0.47, 0.42) : vec3(0.42, 0.42, 0.44), smoothstep(w * 0.5 - 0.8, w * 0.5 - 0.5, abs(vUV.y)));
+  }
+  vec3 nrm = vec3(0.0, 1.0, 0.0);
+  float sh = shadowAt(vW, nrm);
+  vec3 lit = col * (uSunCol * max(uSunDir.y, 0.0) * sh + uSkyCol);
+  o = vec4(fogged(lit, vW), length(vW - uEye));
+}`;
+// Buildings: each part a box with a roof (flat, gabled, hipped or a pyramid) or a round one (a tent's
+// cone, a hut's, a tower's dome or a tapered future tower), its walls with storeys, windows, doors and
+// the era's materials; under construction, scaffolding up to where it has reached.
+const BUILD_VS = `
+in vec4 aT; // template: x, y-level, z, kind (box: 0 wall, 1 roof; round: angle index, ring)
+in vec4 aP0; // centre x, base y, centre z, rotation
+in vec4 aP1; // width, wall height, depth, roof height
+in vec4 aP2; // ridge (box) or cap shape (round), material, progress, seed
+in vec4 aP3; // lit, taper, variant, flags
+uniform mat4 uVP;
+uniform float uRound;
+out vec3 vW;
+out vec3 vL; // local: along the width, height from the base, along the depth (m)
+flat out vec4 vP1, vP2, vP3;
+flat out float vRoof;
+void main() {
+  vP1 = aP1; vP2 = aP2; vP3 = aP3;
+  vec3 local;
+  float roof = 0.0;
+  float wall = aP1.y;
+  if (uRound < 0.5) {
+    // Walls from below the ground (a footing on a slope) to their top; the roof's ridge along x.
+    if (aT.w < 0.5) local = vec3(aT.x * aP1.x, aT.y < 0.5 ? -5.0 : wall, aT.z * aP1.z);
+    else {
+      roof = 1.0;
+      float ridge = aP2.x;
+      if (aT.y > 1.5) local = vec3(aT.x * aP1.x * ridge, wall + aP1.w, 0.0);
+      else local = vec3(aT.x * aP1.x, wall, aT.z * aP1.z);
+    }
+  } else {
+    float ang = aT.x / 16.0 * 6.2831853;
+    float ring = aT.y;
+    float taper = aP3.y;
+    if (aT.w < 0.5) {
+      float h = ring < 0.5 ? -4.0 : wall;
+      float rr = mix(1.0, taper, max(h, 0.0) / max(wall, 0.01)) * 0.5;
+      local = vec3(cos(ang) * rr * aP1.x, h, sin(ang) * rr * aP1.z);
+    } else {
+      roof = 1.0;
+      float t = ring;
+      float rr = aP2.x > 0.5 ? cos(t * 1.5708) : 1.0 - t;
+      float hh = aP2.x > 0.5 ? sin(t * 1.5708) : t;
+      rr *= taper * 0.5;
+      local = vec3(cos(ang) * rr * aP1.x, wall + hh * aP1.w, sin(ang) * rr * aP1.z);
+    }
+  }
+  vRoof = roof;
+  vL = local + vec3(aP1.x * 0.5, 0.0, aP1.z * 0.5);
+  float cs = cos(aP0.w), sn = sin(aP0.w);
+  vec3 w = vec3(aP0.x + cs * local.x - sn * local.z, aP0.y + local.y, aP0.z + sn * local.x + cs * local.z);
+  vW = w;
+  gl_Position = uVP * vec4(w, 1.0);
+}`;
+const BUILD_FS = `
+in vec3 vW;
+in vec3 vL;
+flat in vec4 vP1, vP2, vP3;
+flat in float vRoof;
+out vec4 o;
+uniform float uLitShare, uWarmth, uHour;
+${COMMON}
+${SHADOW}
+${Kit.glsl.noise}
+void main() {
+  vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
+  if (dot(n, uEye - vW) < 0.0) n = -n;
+  float mat = vP2.y;
+  float seed = vP2.w;
+  float prog = vP2.z;
+  float wallTop = vP1.y;
+  bool roof = vRoof > 0.5 && n.y > 0.25;
+  // Along the wall (m) and up it.
+  vec3 ax = abs(n);
+  float u = ax.x > ax.z ? vL.z : vL.x;
+  float v = vL.y;
+  vec3 wallC, roofC;
+  float floorH = 3.2, winW = 1.3, winH = 1.6, bay = 3.4, glassy = 0.0, beams = 0.0;
+  float var = vP3.z;
+  // The era's materials.
+  if (mat < 0.5) { wallC = mix(vec3(0.42, 0.33, 0.22), vec3(0.55, 0.45, 0.32), var); roofC = wallC; floorH = 99.0; }
+  else if (mat < 1.5) { wallC = vec3(0.4, 0.34, 0.25); roofC = mix(vec3(0.5, 0.42, 0.24), vec3(0.38, 0.33, 0.22), var); floorH = 99.0; }
+  else if (mat < 2.5) { wallC = vec3(0.36, 0.27, 0.18); roofC = mix(vec3(0.48, 0.4, 0.24), vec3(0.36, 0.31, 0.21), var); floorH = 99.0; }
+  else if (mat < 3.5) { wallC = mix(vec3(0.72, 0.6, 0.42), vec3(0.62, 0.5, 0.36), var); roofC = wallC * 0.85; floorH = 3.0; winW = 0.8; winH = 0.9; bay = 4.5; }
+  else if (mat < 4.5) { wallC = mix(vec3(0.86, 0.82, 0.74), vec3(0.8, 0.68, 0.52), var); roofC = vec3(0.62, 0.3, 0.18); floorH = 3.6; winW = 1.0; winH = 1.4; bay = 3.6; }
+  else if (mat < 5.5) { wallC = mix(vec3(0.85, 0.8, 0.7), vec3(0.78, 0.7, 0.56), var); roofC = mix(vec3(0.5, 0.25, 0.16), vec3(0.32, 0.26, 0.22), var); beams = 1.0; floorH = 3.0; winW = 1.0; winH = 1.2; bay = 2.8; }
+  else if (mat < 6.5) { wallC = mix(vec3(0.6, 0.58, 0.54), vec3(0.55, 0.5, 0.42), var); roofC = vec3(0.27, 0.28, 0.3); floorH = 3.4; winW = 1.1; winH = 1.6; bay = 3.2; }
+  else if (mat < 7.5) { wallC = var < 0.5 ? mix(vec3(0.86, 0.8, 0.66), vec3(0.8, 0.7, 0.6), var * 2.0) : mix(vec3(0.6, 0.34, 0.26), vec3(0.5, 0.3, 0.24), var); roofC = var < 0.4 ? vec3(0.3, 0.31, 0.34) : vec3(0.58, 0.3, 0.2); floorH = 3.6; winW = 1.2; winH = 2.0; bay = 3.0; }
+  else if (mat < 8.5) { wallC = mix(vec3(0.5, 0.26, 0.19), vec3(0.42, 0.24, 0.18), var); roofC = vec3(0.24, 0.24, 0.27); floorH = 3.4; winW = 1.2; winH = 1.8; bay = 3.0; }
+  else if (mat < 9.5) { wallC = mix(vec3(0.7, 0.66, 0.58), vec3(0.55, 0.36, 0.28), var); roofC = vec3(0.35, 0.35, 0.36); floorH = 3.5; winW = 1.6; winH = 1.8; bay = 2.6; }
+  else if (mat < 10.5) { wallC = mix(vec3(0.16, 0.22, 0.27), vec3(0.3, 0.32, 0.3), var); roofC = vec3(0.32, 0.33, 0.34); floorH = 3.8; winW = 3.0; winH = 3.2; bay = 3.1; glassy = 1.0; }
+  else if (mat < 11.5) { wallC = mix(vec3(0.66, 0.65, 0.62), vec3(0.72, 0.62, 0.5), var); roofC = vec3(0.4, 0.4, 0.41); floorH = 2.9; winW = 1.8; winH = 1.5; bay = 3.2; }
+  else if (mat < 12.5) { wallC = mix(vec3(0.86, 0.84, 0.78), vec3(0.75, 0.68, 0.56), var); roofC = mix(vec3(0.25, 0.24, 0.24), vec3(0.42, 0.28, 0.22), var); floorH = 2.9; winW = 1.3; winH = 1.4; bay = 3.5; }
+  else if (mat < 13.5) { wallC = vec3(0.55, 0.56, 0.57); roofC = vec3(0.5, 0.51, 0.52); floorH = 99.0; }
+  else if (mat < 14.5) { wallC = mix(vec3(0.62, 0.72, 0.76), vec3(0.85, 0.87, 0.86), var); roofC = vec3(0.25, 0.42, 0.22); floorH = 4.0; winW = 3.4; winH = 3.4; bay = 3.6; glassy = 0.7; }
+  else if (mat < 15.5) { wallC = vec3(0.88, 0.86, 0.8); roofC = vec3(0.6, 0.32, 0.2); floorH = 99.0; }
+  else if (mat < 16.5) { wallC = vec3(0.72, 0.68, 0.6); roofC = vec3(0.3, 0.32, 0.34); floorH = 99.0; }
+  else if (mat < 17.5) { wallC = vec3(0.55, 0.53, 0.48); roofC = vec3(0.5, 0.48, 0.44); floorH = 99.0; }
+  else if (mat < 18.5) { wallC = vec3(0.8, 0.76, 0.68); roofC = vec3(0.3, 0.55, 0.45); floorH = 99.0; }
+  else if (mat < 19.5) { wallC = vec3(0.52, 0.3, 0.22); roofC = vec3(0.5, 0.58, 0.62); floorH = 99.0; glassy = 0.3; }
+  else if (mat < 20.5) { wallC = vec3(0.72, 0.72, 0.7); roofC = vec3(0.2, 0.45, 0.2); floorH = 99.0; }
+  else if (mat < 21.5) { wallC = vec3(0.9, 0.9, 0.88); roofC = vec3(0.3, 0.5, 0.3); floorH = 5.0; winW = 4.0; winH = 3.6; bay = 4.6; glassy = 0.6; }
+  else if (mat < 22.5) { wallC = vec3(0.45, 0.24, 0.18); roofC = vec3(0.08); floorH = 99.0; }
+  else if (mat < 23.5) { wallC = vec3(0.55, 0.52, 0.46); roofC = wallC; floorH = 99.0; }
+  else if (mat < 24.5) { wallC = vec3(0.85, 0.65, 0.1); roofC = wallC; floorH = 99.0; }
+  else { wallC = vec3(0.66, 0.54, 0.38); roofC = wallC; floorH = 99.0; }
+  vec3 col;
+  float emit = 0.0;
+  vec3 glow = vec3(0.0);
+  if (roof) {
+    col = roofC;
+    // Tiles, slates, thatch: rows down the slope; flat roofs' gravel and plant.
+    float slope = 1.0 - n.y;
+    if (slope > 0.05) {
+      float rows = fract(vW.y / 0.32);
+      col *= 0.82 + 0.18 * smoothstep(0.0, 0.25, rows);
+      col *= 0.9 + 0.2 * noise2(vW.xz * 0.6 + seed * 50.0);
+    } else {
+      col *= 0.85 + 0.2 * noise2(vW.xz * 0.4 + seed * 30.0);
+      float box = step(0.82, hash12(floor(vL.xz / 3.0) + seed * 9.0));
+      col = mix(col, col * 1.25, box);
+      if (mat > 13.5 && mat < 14.5) col = mix(col, vec3(0.08, 0.1, 0.2), step(0.5, hash12(floor(vL.xz / 6.0) + seed)) * 0.7);
+    }
+  } else {
+    col = wallC * (0.9 + 0.15 * noise2(vec2(u, v) * 0.7 + seed * 40.0));
+    // Storeys and windows.
+    if (floorH < 50.0 && v > 0.5) {
+      float fl = floor(v / floorH);
+      float fv = fract(v / floorH) * floorH;
+      float bu = fract(u / bay) * bay;
+      float wx = abs(bu - bay * 0.5), wy = fv - floorH * 0.45;
+      float inWin = step(wx, winW * 0.5) * step(abs(wy), winH * 0.5) * step(v, wallTop - 0.4);
+      if (glassy > 0.5) inWin = max(inWin, step(abs(fv - floorH * 0.5), floorH * 0.46) * glassy);
+      vec3 rr = reflect(normalize(vW - uEye), n);
+      vec3 glass = mix(vec3(0.06, 0.08, 0.1), mix(uFogCol, uSkyCol * 1.5, smoothstep(-0.1, 0.5, rr.y)), 0.35 + 0.4 * glassy);
+      glass += uSunCol * pow(max(dot(rr, uSunDir), 0.0), 60.0) * 2.0 * glassy;
+      col = mix(col, glass, inWin);
+      // Lit windows at night (the era's light: firelight, gas, electric, LED), and a district's onset.
+      float cell = hash13(vec3(floor(u / bay), fl, seed * 97.0));
+      float share = uLitShare + vP3.x * 0.6;
+      float on = step(cell, share) * inWin;
+      vec3 lampC = mix(vec3(1.0, 0.55, 0.22), vec3(0.85, 0.9, 1.0), uWarmth);
+      emit = on * (uNight * 1.0 + vP3.x * 1.4) * (0.35 + 0.9 * hash13(vec3(floor(u / bay), fl, seed + 3.0)));
+      lampC = mix(lampC, vec3(1.0, 0.72, 0.45), step(0.6, hash13(vec3(floor(u / bay), fl, seed + 5.0))) * uWarmth);
+      glow = lampC * emit * 1.1;
+      // Floor lines, cornices.
+      col *= 1.0 - 0.15 * smoothstep(0.15, 0.0, fv) * (1.0 - glassy);
+    }
+    if (beams > 0.5) {
+      float bx = smoothstep(0.12, 0.0, abs(fract(u / 1.6) - 0.5) - 0.42);
+      float by = smoothstep(0.1, 0.0, abs(fract(v / 3.0) - 0.5) - 0.44);
+      col = mix(col, vec3(0.18, 0.12, 0.08), max(bx, by) * 0.85);
+    }
+    // Columns of a temple, the courses of stone, the mud's wash.
+    if (mat > 14.5 && mat < 15.5) col *= 0.7 + 0.3 * smoothstep(0.2, 0.5, abs(fract(u / 2.4) - 0.5) * 2.0);
+    if (mat > 15.5 && mat < 17.5) { col *= 0.88 + 0.12 * step(0.5, fract(v / 0.6)) ; col = mix(col, vec3(0.1, 0.1, 0.12), step(abs(fract(u / 5.0) - 0.5), 0.07) * step(abs(fract(v / 9.0) - 0.5), 0.3) * step(4.0, v)); }
+    // A doorway at the foot; darker near the ground.
+    col *= 0.7 + 0.3 * smoothstep(0.0, 2.5, v);
+    // Scaffolding over what is being built.
+    if (prog < 0.999) {
+      float sc = max(step(abs(fract(u / 2.0) - 0.5), 0.06), step(abs(fract(v / 2.0) - 0.5), 0.05));
+      col = mix(col * 0.6, vec3(0.45, 0.4, 0.32), sc * 0.9);
+    }
+  }
+  if (mat > 22.5 && mat < 23.5) col = vec3(0.4, 0.37, 0.3);
+  // Light: the sun with its shadows, the sky, a little bounce from the ground.
+  float sh = shadowAt(vW, n);
+  float sun = max(dot(n, uSunDir), 0.0) * sh;
+  float ao = 0.55 + 0.45 * smoothstep(-1.0, 6.0, v);
+  vec3 lit = col * (uSunCol * sun + uSkyCol * (0.6 + 0.4 * n.y) * ao + vec3(0.06, 0.05, 0.04) * (1.0 - n.y) * (1.0 - uNight));
+  lit += glow;
+  // The tower's crown light, the future's glow by night.
+  if (mat > 13.5 && mat < 14.5 || mat > 20.5 && mat < 21.5) lit += vec3(0.3, 0.8, 1.0) * uNight * 0.5 * smoothstep(wallTop - 6.0, wallTop, v) * (1.0 - float(roof));
+  o = vec4(fogged(lit, vW), length(vW - uEye));
+}`;
+// Trees: a crown (a dome, or a cone for a conifer) on a short trunk.
+const TREE_VS = `
+in vec4 aT;
+in vec4 aA; // x, y, z, crown radius
+in vec4 aB; // height, conifer, born, felled
+in float aS;
+uniform mat4 uVP;
+uniform float uYear, uLeaf;
+out vec3 vW;
+out vec3 vN;
+flat out float vKind;
+flat out float vSeed;
+void main() {
+  if (uYear < aB.z || uYear >= aB.w) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float grow = clamp((uYear - aB.z) / 40.0, 0.3, 1.0);
+  float ang = aT.x / 16.0 * 6.2831853;
+  float t = aT.y;
+  float r = aA.w * grow, h = aB.x * grow;
+  vec3 p, n;
+  if (aB.y > 0.5) {
+    float rr = (1.0 - t) * r;
+    p = vec3(cos(ang) * rr, h * 0.15 + t * h * 0.85, sin(ang) * rr);
+    n = normalize(vec3(cos(ang), 0.5, sin(ang)));
+  } else {
+    float e = t * 1.5708;
+    p = vec3(cos(ang) * cos(e - 0.5) * r, h * 0.55 + sin(e - 0.5) * r * 0.9 + r * 0.4, sin(ang) * cos(e - 0.5) * r);
+    n = normalize(vec3(cos(ang) * cos(e), sin(e) + 0.3, sin(ang) * cos(e)));
+  }
+  vN = n;
+  vKind = aB.y;
+  vSeed = aS;
+  vW = aA.xyz + p;
+  gl_Position = uVP * vec4(vW, 1.0);
+}`;
+const TREE_FS = `
+in vec3 vW;
+in vec3 vN;
+flat in float vKind;
+flat in float vSeed;
+out vec4 o;
+uniform float uLeaf, uAutumn, uIce;
+${COMMON}
+${SHADOW}
+${Kit.glsl.noise}
+void main() {
+  vec3 n = normalize(vN + 0.5 * vec3(noise2(vW.xz * 1.3) - 0.5, 0.0, noise2(vW.zx * 1.3 + 4.0) - 0.5));
+  vec3 col = vKind > 0.5 ? vec3(0.06, 0.12, 0.07) : mix(vec3(0.12, 0.2, 0.06), vec3(0.2, 0.26, 0.08), vSeed);
+  if (vKind < 0.5) col = mix(col, mix(vec3(0.5, 0.25, 0.06), vec3(0.6, 0.45, 0.1), vSeed), uAutumn * 0.85);
+  col *= 0.7 + 0.5 * noise2(vW.xz * 2.0 + vW.y);
+  col = mix(col, vec3(0.8, 0.82, 0.86), uIce * 0.5 * smoothstep(0.2, 0.8, n.y));
+  float sh = shadowAt(vW, n);
+  vec3 lit = col * (uSunCol * max(dot(n, uSunDir), 0.0) * sh + uSkyCol * (0.5 + 0.5 * n.y));
+  o = vec4(fogged(lit, vW), length(vW - uEye));
+}`;
+// Movers: people, carts, cars, buses, trams and trucks, trains, boats and ships, craft in the air, herds:
+// each a small box of its kind, its colour, its lights by night.
+const MOVER_VS = `
+in vec3 aPos;
+in vec4 aA; // x, y, z, heading
+in vec4 aB; // length, width, height, kind
+in vec4 aC; // r, g, b, lights
+uniform mat4 uVP;
+out vec3 vW;
+out vec3 vL;
+flat out vec4 vB, vC;
+void main() {
+  float cs = cos(aA.w), sn = sin(aA.w);
+  vec3 l = aPos * vec3(aB.x, aB.z, aB.y);
+  vL = aPos;
+  vW = aA.xyz + vec3(cs * l.x - sn * l.z, l.y, sn * l.x + cs * l.z);
+  vB = aB; vC = aC;
+  gl_Position = uVP * vec4(vW, 1.0);
+}`;
+const MOVER_FS = `
+in vec3 vW;
+in vec3 vL;
+flat in vec4 vB, vC;
+out vec4 o;
+${COMMON}
+${SHADOW}
+void main() {
+  vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
+  if (dot(n, uEye - vW) < 0.0) n = -n;
+  vec3 col = vC.rgb;
+  float kind = vB.w;
+  // A car's glass band; a train's windows.
+  if (kind > 1.5 && kind < 5.5) col = mix(col, vec3(0.05, 0.06, 0.07), step(0.55, vL.y) * step(vL.y, 0.85) * 0.8);
+  float sh = shadowAt(vW, n);
+  vec3 lit = col * (uSunCol * max(dot(n, uSunDir), 0.0) * sh + uSkyCol * (0.6 + 0.4 * n.y));
+  lit += vC.a * uNight * vec3(1.0, 0.9, 0.7) * step(0.45, vL.x) * 3.0;
+  lit += vC.a * uNight * vec3(1.0, 0.1, 0.05) * step(vL.x, -0.45) * 2.0;
+  if (kind > 6.5 && kind < 7.5) lit += vec3(0.4, 0.9, 1.0) * (0.3 + uNight) * 1.5;
+  o = vec4(fogged(lit, vW), length(vW - uEye));
+}`;
+// Glows: lamps, fires, headlights, lanterns and fireworks, each a soft disc of light added.
+const GLOW_VS = `
+in vec4 aA; // x, y, z, size (m)
+in vec4 aB; // r, g, b, _
+uniform mat4 uVP;
+uniform float uPx;
+out vec3 vCol;
+void main() {
+  vec4 c = uVP * vec4(aA.xyz, 1.0);
+  gl_Position = c;
+  gl_PointSize = clamp(aA.w * uPx / max(c.w, 1.0), 1.5, 64.0);
+  vCol = aB.rgb * min(1.0, gl_PointSize / 2.0);
+}`;
+const GLOW_FS = `
+in vec3 vCol;
+out vec4 o;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0;
+  float d = dot(q, q);
+  float a = exp(-d * 4.0) + 0.6 * exp(-d * 30.0);
+  o = vec4(vCol * a, 0.0);
+}`;
+// The lens: depth of field, a bloom of the brightest lights, the film's tone.
+const LENS_FS = `
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uScene;
+uniform vec2 uTexel;
+uniform float uFocus, uAperture, uMaxBlur, uBloom;
+uniform int uSamples;
+float coc(float dist) { return clamp(abs(1.0 - uFocus / max(dist, 0.1)) * uAperture, 0.0, uMaxBlur); }
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+void main() {
+  vec4 c0 = texture(uScene, vUv);
+  float r0 = coc(c0.a);
+  vec3 sum = c0.rgb;
+  float wsum = 1.0;
+  float golden = 2.39996;
+  for (int i = 1; i < 64; i++) {
+    if (i >= uSamples) break;
+    float fi = float(i);
+    float rad = sqrt(fi / float(uSamples)) * uMaxBlur;
+    vec2 off = vec2(cos(fi * golden), sin(fi * golden)) * rad;
+    vec4 s = texture(uScene, vUv + off * uTexel);
+    float rs = coc(s.a);
+    float w = smoothstep(rad - 1.0, rad + 0.5, s.a < c0.a ? rs : max(rs, r0));
+    w *= 1.0 + 2.0 * smoothstep(1.0, 4.0, dot(s.rgb, vec3(0.3, 0.5, 0.2)));
+    sum += s.rgb * w;
+    wsum += w;
+  }
+  vec3 col = sum / wsum;
+  // Bloom: the scene's light, blurred, above a threshold.
+  vec3 b = vec3(0.0);
+  for (int i = 0; i < 8; i++) { float a = float(i) * 0.785; b += max(texture(uScene, vUv + vec2(cos(a), sin(a)) * uTexel * 6.0).rgb - 1.0, 0.0); b += max(texture(uScene, vUv + vec2(cos(a + 0.4), sin(a + 0.4)) * uTexel * 16.0).rgb - 1.0, 0.0) * 0.6; }
+  col += b * uBloom * 0.06;
+  vec2 vq = vUv - 0.5;
+  col *= 1.0 - 0.3 * dot(vq, vq);
+  // A little more colour and contrast, as a photograph's.
+  float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = max(mix(vec3(l), col, 1.15), 0.0);
+  vec3 c = pow(aces(col * 1.05), vec3(1.0 / 2.2));
+  c = mix(c, c * c * (3.0 - 2.0 * c), 0.25);
+  o = vec4(c, 1.0);
+}`;
+
+// ---- Meshes: a box with a hipped roof's template, a round part's template, a unit box.
+function boxTemplate() {
+  const v = [];
+  const W = (a, b, c) => v.push(a[0], a[1], a[2], 0, b[0], b[1], b[2], 0, c[0], c[1], c[2], 0);
+  const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+  for (let i = 0; i < 4; i++) {
+    const [x0, z0] = corners[i], [x1, z1] = corners[(i + 1) % 4];
+    W([x0, 0, z0], [x1, 0, z1], [x1, 1, z1]);
+    W([x0, 0, z0], [x1, 1, z1], [x0, 1, z0]);
+  }
+  const R = (a, b, c) => v.push(a[0], a[1], a[2], 1, b[0], b[1], b[2], 1, c[0], c[1], c[2], 1);
+  // Eaves at level 1, the ridge's ends at level 2 (x = -0.5 and 0.5, scaled by the ridge's share).
+  const ridgeA = [-0.5, 2, 0], ridgeB = [0.5, 2, 0];
+  R([-0.5, 1, -0.5], [0.5, 1, -0.5], ridgeB); R([-0.5, 1, -0.5], ridgeB, ridgeA);
+  R([0.5, 1, 0.5], [-0.5, 1, 0.5], ridgeA); R([0.5, 1, 0.5], ridgeA, ridgeB);
+  R([0.5, 1, -0.5], [0.5, 1, 0.5], ridgeB);
+  R([-0.5, 1, 0.5], [-0.5, 1, -0.5], ridgeA);
+  return new Float32Array(v);
+}
+function roundTemplate() {
+  const v = [];
+  const P = (a, ring, kind) => v.push(a, ring, 0, kind);
+  for (let i = 0; i < 16; i++) {
+    const j = i + 1;
+    P(i, 0, 0); P(j, 0, 0); P(j, 1, 0);
+    P(i, 0, 0); P(j, 1, 0); P(i, 1, 0);
+    const rings = [0, 0.34, 0.67, 1];
+    for (let k = 0; k < 3; k++) {
+      P(i, rings[k], 1); P(j, rings[k], 1); P(j, rings[k + 1], 1);
+      P(i, rings[k], 1); P(j, rings[k + 1], 1); P(i, rings[k + 1], 1);
+    }
+  }
+  return new Float32Array(v);
+}
+function unitBox() {
+  const v = [];
+  const f = [[[0.5, 0, -0.5], [0.5, 0, 0.5], [0.5, 1, 0.5], [0.5, 1, -0.5]], [[-0.5, 0, 0.5], [-0.5, 0, -0.5], [-0.5, 1, -0.5], [-0.5, 1, 0.5]], [[-0.5, 1, -0.5], [0.5, 1, -0.5], [0.5, 1, 0.5], [-0.5, 1, 0.5]], [[-0.5, 0, 0.5], [0.5, 0, 0.5], [0.5, 1, 0.5], [-0.5, 1, 0.5]], [[0.5, 0, -0.5], [-0.5, 0, -0.5], [-0.5, 1, -0.5], [0.5, 1, -0.5]]];
+  for (const q of f) for (const k of [0, 1, 2, 0, 2, 3]) v.push(...q[k]);
+  return new Float32Array(v);
+}
+
+Kit.start({
+  name: 'civilization',
+  // The pixels it draws within a display frame: a larger target is drawn a band at a time.
+  slicePixels: 2_200_000,
+  fps: 30,
+  depth: true,
+  still: 'linear-gradient(#9fb2c2 0%, #8a9aa8 30%, #6f7a6a 32%, #59604e 70%, #3f4436 100%)',
+  setup(k) {
+    const gl = k.gl;
+    const floatTarget = !!gl.getExtension('EXT_color_buffer_float');
+    const terrain = k.program(TERRAIN_VS, TERRAIN_FS);
+    const water = k.program(WATER_VS, WATER_FS);
+    const road = k.program(ROAD_VS, ROAD_FS);
+    const build = k.program(BUILD_VS, BUILD_FS);
+    const buildDepth = k.program(BUILD_VS);
+    const tree = k.program(TREE_VS, TREE_FS);
+    const treeDepth = k.program(TREE_VS);
+    const mover = k.program(MOVER_VS, MOVER_FS);
+    const glow = k.program(GLOW_VS, GLOW_FS);
+    const lens = k.program(Kit.glsl.screen, LENS_FS);
+    // The ground's grid, with rings past its edge.
+    const GX = HN + 8;
+    const grid = new Float32Array(GX * GX * 2);
+    for (let j = 0; j < GX; j++) for (let i = 0; i < GX; i++) { grid[(j * GX + i) * 2] = i - 4; grid[(j * GX + i) * 2 + 1] = j - 4; }
+    const idx = new Uint32Array((GX - 1) * (GX - 1) * 6);
+    { let q = 0; for (let j = 0; j < GX - 1; j++) for (let i = 0; i < GX - 1; i++) { const a = j * GX + i; idx.set([a, a + 1, a + GX + 1, a, a + GX + 1, a + GX], q); q += 6; } }
+    const terrainVao = k.mesh(terrain, [{ buffer: k.buffer(grid), layout: [['aGrid', 2]] }]);
+    gl.bindVertexArray(terrainVao);
+    const ibuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    const box = boxTemplate(), rnd = roundTemplate(), ubox = unitBox();
+    const boxBuf = k.buffer(box), rndBuf = k.buffer(rnd), uboxBuf = k.buffer(ubox);
+    const boxData = new Float32Array(MAX_PARTS * 16), rndData = new Float32Array(MAX_PARTS * 16);
+    const boxParts = k.buffer(boxData, gl.DYNAMIC_DRAW), rndParts = k.buffer(rndData, gl.DYNAMIC_DRAW);
+    const partLayout = [['aP0', 4], ['aP1', 4], ['aP2', 4], ['aP3', 4]];
+    const boxVao = k.mesh(build, [{ buffer: boxBuf, layout: [['aT', 4]] }, { buffer: boxParts, layout: partLayout, divisor: 1 }]);
+    const rndVao = k.mesh(build, [{ buffer: rndBuf, layout: [['aT', 4]] }, { buffer: rndParts, layout: partLayout, divisor: 1 }]);
+    const boxDVao = k.mesh(buildDepth, [{ buffer: boxBuf, layout: [['aT', 4]] }, { buffer: boxParts, layout: partLayout, divisor: 1 }]);
+    const rndDVao = k.mesh(buildDepth, [{ buffer: rndBuf, layout: [['aT', 4]] }, { buffer: rndParts, layout: partLayout, divisor: 1 }]);
+    const treeBuf = k.buffer(new Float32Array(MAX_TREES * 9), gl.DYNAMIC_DRAW);
+    const treeVao = k.mesh(tree, [{ buffer: rndBuf, layout: [['aT', 4]] }, { buffer: treeBuf, layout: [['aA', 4], ['aB', 4], ['aS', 1]], divisor: 1 }]);
+    const treeDVao = k.mesh(treeDepth, [{ buffer: rndBuf, layout: [['aT', 4]] }, { buffer: treeBuf, layout: [['aA', 4], ['aB', 4], ['aS', 1]], divisor: 1 }]);
+    const moverData = new Float32Array(MAX_MOVERS * 12);
+    const moverBuf = k.buffer(moverData, gl.DYNAMIC_DRAW);
+    const moverVao = k.mesh(mover, [{ buffer: uboxBuf, layout: [['aPos', 3]] }, { buffer: moverBuf, layout: [['aA', 4], ['aB', 4], ['aC', 4]], divisor: 1 }]);
+    const glowData = new Float32Array(MAX_GLOWS * 8);
+    const glowBuf = k.buffer(glowData, gl.DYNAMIC_DRAW);
+    const glowVao = k.mesh(glow, [{ buffer: glowBuf, layout: [['aA', 4], ['aB', 4]] }]);
+    const corners = k.buffer(new Float32Array([0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1]));
+    const pieceBuf = k.buffer(new Float32Array(MAX_PIECES * 12), gl.DYNAMIC_DRAW);
+    const roadVao = k.mesh(road, [{ buffer: corners, layout: [['aCorner', 2]] }, { buffer: pieceBuf, layout: [['aA', 4], ['aB', 4], ['aC', 4]], divisor: 1 }]);
+    // Water: a sea plane far out, and the river's ribbon.
+    const seaBuf = k.buffer(new Float32Array([-60000, -10000, -60000, 60000, -10000, -60000, 60000, -10000, 60000, -60000, -10000, -60000, 60000, -10000, 60000, -60000, -10000, 60000]));
+    const seaVao = k.mesh(water, [{ buffer: seaBuf, layout: [['aPos', 3]] }]);
+    const ribbonBuf = k.buffer(new Float32Array(200 * 18), gl.DYNAMIC_DRAW);
+    const ribbonVao = k.mesh(water, [{ buffer: ribbonBuf, layout: [['aPos', 3]] }]);
+    let ribbonCount = 0;
+    // Textures: the heights, the site's map, the shadow map.
+    const heightTex = gl.createTexture();
+    const mapTex = gl.createTexture();
+    const SHADOW = k.tiered(1024, 1536, 2048, 2048);
+    const shadowTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOW, SHADOW);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const shadowFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // The scene's own picture (light, and each pixel's distance in alpha), with depth, for the lens.
+    let scene = null;
+    const make = (w, h) => {
+      if (scene) { gl.deleteTexture(scene.tex); gl.deleteRenderbuffer(scene.depth); gl.deleteFramebuffer(scene.fbo); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, floatTarget ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, floatTarget ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      scene = { tex, depth, fbo, w, h };
+    };
+    make(k.width, k.height);
+
+    // The site of each loop, and its textures and static buffers, while it is the one shown.
+    let site = null;
+    const siteFor = (loop) => {
+      if (site && site.seed === k.seed && site.loop === loop) return site;
+      site = makeSite(k.seed, loop);
+      gl.bindTexture(gl.TEXTURE_2D, heightTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, HN, HN, 0, gl.RED, gl.FLOAT, site.heights);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.bindTexture(gl.TEXTURE_2D, mapTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, SN, SN, 0, gl.RGBA, gl.FLOAT, site.map);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      // Trees.
+      const td = new Float32Array(MAX_TREES * 9);
+      site.trees.slice(0, MAX_TREES).forEach((t, i) => td.set(t, i * 9));
+      gl.bindBuffer(gl.ARRAY_BUFFER, treeBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, td, gl.STATIC_DRAW);
+      // Road pieces: heights at their ends (a bridge's deck level with its banks).
+      const pd = new Float32Array(MAX_PIECES * 12);
+      const ps = site.pieces.slice(0, MAX_PIECES);
+      ps.forEach((p, i) => {
+        let ya = site.H(p.ax, p.az), yb = site.H(p.bx, p.bz);
+        if (p.bridge) { const deck = Math.max(site.hC, 6) + 4; ya = deck; yb = deck; }
+        pd.set([p.ax, p.az, p.bx, p.bz, p.w, p.kind, p.year, p.bridge, ya, yb, p.end, 0], i * 12);
+      });
+      gl.bindBuffer(gl.ARRAY_BUFFER, pieceBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, pd, gl.STATIC_DRAW);
+      site.pieceCount = ps.length;
+      const years = site.pieces.map((p) => p.year).sort((a, b) => a - b);
+      site.roadsAt = (y) => { let lo = 0, hi = years.length; while (lo < hi) { const m = (lo + hi) >> 1; if (years[m] <= y) lo = m + 1; else hi = m; } return lo; };
+      // The river's ribbon, on its channel's floor plus its depth.
+      const rib = [];
+      const rv = site.river;
+      for (let i = 1; i < rv.length; i++) {
+        const [ax, az, aw] = rv[i - 1], [bx, bz, bw] = rv[i];
+        const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz);
+        const nx = -dz / l, nz = dx / l;
+        const ya = Math.max(site.H(ax, az), -6) + 3.2, yb = Math.max(site.H(bx, bz), -6) + 3.2;
+        const A = [ax + nx * aw * 0.6, ya, az + nz * aw * 0.6], B = [ax - nx * aw * 0.6, ya, az - nz * aw * 0.6];
+        const Cc = [bx + nx * bw * 0.6, yb, bz + nz * bw * 0.6], D = [bx - nx * bw * 0.6, yb, bz - nz * bw * 0.6];
+        rib.push(...A, ...B, ...D, ...A, ...D, ...Cc);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, ribbonBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rib), gl.STATIC_DRAW);
+      ribbonCount = rib.length / 3;
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      // What it says of its growth: buildings standing at dates through the loop.
+      const at = [-9000, -4000, -1000, 500, 1500, 1850, 1950, 2020];
+      const counts = at.map((y) => { let c = 0; for (const lot of site.lots) for (let g = lot.g0; g < lot.g0 + lot.gn; g++) if (site.gens.start[g] <= y && site.gens.end[g] > y) { c++; break; } return c + site.huts.filter((h) => h.from <= y && h.to > y).length; });
+      site.growth = { years: at, buildings: counts, ok: counts.slice(1).every((c, i) => c >= counts[i] * 0.95) && counts[counts.length - 1] > counts[1] * 4 };
+      return site;
+    };
+    let shown = {};
+    k.info(() => shown);
+    return {
+      resize(w, h) { make(w, h); },
+      draw() {
+        const seed = k.seed;
+        const pace = k.num('pace', 365, 1, 3650);
+        // The date: the time scale's clock (kept across a change of scale), from the seed's own start.
+        const totalYears = k.clock('pace', 365) / 365.2425 + Kit.rand(seed, 'start') * SPAN;
+        const loop = Math.floor(totalYears / SPAN);
+        const hold = String(k.param('hold', 'timeline'));
+        const held = ERAS.find((e) => e.id === hold);
+        const forcedYear = k.num('year', NaN, Y0, Y1 - 0.001);
+        const year = Number.isFinite(forcedYear) ? forcedYear : held ? held.hold : Y0 + (totalYears - loop * SPAN);
+        const era = eraOf(year);
+        const S = siteFor(loop);
+        const T = (k.now() + new Date(k.now()).getTimezoneOffset() * 60000) / 1000;
+        // The light: the sun at the real clock's hour (or the chosen time of day), at a temperate latitude.
+        const lightMode = String(k.param('light', 'clock'));
+        const localHour = ((k.now() / 3600000) % 24 + 24) % 24;
+        const dayOfYear = ((k.now() / 86400000) % 365.2425 + 365.2425) % 365.2425;
+        let sunAlt, sunAz;
+        if (lightMode === 'day') { sunAlt = 52; sunAz = 200; }
+        else if (lightMode === 'golden') { sunAlt = 6.5; sunAz = 290; }
+        else if (lightMode === 'night') { sunAlt = -30; sunAz = 0; }
+        else {
+          const lat = 45 * RAD, decl = -23.44 * RAD * Math.cos(TAU * (dayOfYear + 10) / 365.2425);
+          const ha = (localHour - 12) * 15 * RAD;
+          const alt = Math.asin(Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(ha));
+          const az = Math.atan2(Math.sin(ha), Math.cos(ha) * Math.sin(lat) - Math.tan(decl) * Math.cos(lat)) + Math.PI;
+          sunAlt = alt / RAD; sunAz = az / RAD;
+        }
+        const night = smooth(4, -8, sunAlt);
+        const dusk = smooth(-6, 2, sunAlt) * (1 - smooth(4, 18, sunAlt));
+        const sa = Math.max(sunAlt, 3) * RAD, sz = sunAz * RAD;
+        const sunDir = night > 0.98 ? [0.4, 0.7, 0.3] : [Math.sin(sz) * Math.cos(sa), Math.sin(sa), -Math.cos(sz) * Math.cos(sa)];
+        const sunPow = smooth(-4, 6, sunAlt);
+        const sunCol = [1.55 * sunPow + 0.03 * night, (1.42 - 0.55 * dusk) * sunPow + 0.04 * night, (1.25 - 0.85 * dusk) * sunPow + 0.06 * night];
+        const skyCol = [0.11 * sunPow + 0.007 + 0.04 * dusk, 0.14 * sunPow + 0.01 + 0.015 * dusk, 0.2 * sunPow + 0.02, 0];
+        // Haze: the era's smoke (thickest in the industrial city), the setting.
+        const haze = k.num('haze', 1, 0.2, 2) * (1 + 0.6 * (ERAS[era].id === 'industrial' ? 1 : ERAS[era].id === 'modern' ? 0.2 : 0));
+        const fogCol = [0.36 * sunPow + 0.01 + 0.2 * dusk, 0.42 * sunPow + 0.014 + 0.08 * dusk, 0.52 * sunPow + 0.026, 0];
+        if (ERAS[era].id === 'industrial') { fogCol[0] *= 0.95; fogCol[1] *= 0.88; fogCol[2] *= 0.75; }
+        // Seasons, where the time scale is slow enough to show them.
+        const seasonsOn = k.flag('seasons', true);
+        const seasonAmp = seasonsOn ? 1 - smooth(10, 40, pace) : 0;
+        const yf = ((year % 1) + 1) % 1;
+        const winter = Math.max(0, Math.cos(TAU * (yf - 0.04)));
+        const autumn = smooth(0.6, 0.75, yf) * (1 - smooth(0.85, 0.92, yf)) * seasonAmp;
+        const ice = 1 - smooth(-10400, -9500, year);
+        const snow = clamp(winter * winter * seasonAmp * 0.85 + ice * 0.2, 0, 1);
+        const sea = curve(SEA, year);
+        // The city's size, and the camera: a slow drift round it, framed for its size.
+        const rr = S.radiusAt(year, 0, false);
+        const farm = year > -6500 ? smooth(-6500, -5800, year) : 0;
+        const rf = Math.max(rr * 3.1, rr + 500) * farm;
+        const forestLine = 0.42 + 0.2 * ice + 0.06 * smooth(1700, 1950, year);
+        const dist = clamp(0.8 * Math.min(rr, CORE) + 150, 170, 1500) * k.num('distance', 1, 0.5, 2);
+        const azim = Kit.rand(seed, 'azim', loop) * TAU + k.phase(1500) + 0.25 * k.pushes({ rise: 0.6, life: 9 }) / Math.max(1, dist / 400);
+        const elev = (31 + 5 * Math.sin(k.phase(700))) * RAD;
+        const drift = k.path(seed, 'drift', k.now() / 1000, { size: [0.12 * dist, 0, 0.12 * dist], period: 900 });
+        const target = [S.C[0] + drift[0], 0, S.C[1] + drift[2]];
+        target[1] = S.H(target[0], target[2]) + 0.04 * dist;
+        const eye = [target[0] + Math.cos(azim) * Math.cos(elev) * dist, target[1] + Math.sin(elev) * dist, target[2] + Math.sin(azim) * Math.cos(elev) * dist];
+        eye[1] = Math.max(eye[1], S.H(eye[0], eye[2]) + 40);
+        const aspect = k.width / k.height;
+        const fovy = 38 * RAD;
+        const view = Kit.m4.lookAt(eye, target, [0, 1, 0]);
+        const proj = Kit.m4.perspective(fovy, aspect, Math.max(2, dist * 0.02), 90000);
+        const vp = Kit.m4.multiply(proj, view);
+        // The sound: onsets light a district (by the balance of the bands) and send a surge of traffic
+        // through it; kept-up loudness brings lanterns and fireworks.
+        const pulses = [];
+        for (const e of k.events()) {
+          const a = (e.pan * 0.5 + 0.5) * TAU + Kit.rand(seed, Math.round(e.t), 'a') * 1.2;
+          const rad2 = Math.min(rr, CORE) * (e.group === 'low' ? 0.35 : e.group === 'mid' ? 0.6 : 0.85);
+          const cx = S.C[0] + Math.cos(a) * rad2 * 0.6, cz = S.C[1] + Math.sin(a) * rad2 * 0.6;
+          pulses.push({ x: cx, z: cz, r: Math.max(60, rad2 * 0.6), light: e.strength * k.env.flash(e.age, 0.9, 7) * (e.group === 'low' ? 0.6 : 1), surge: e.strength * k.env.push(e.age, { rise: 0.25, life: 8 }) * (e.group === 'low' ? 1 : 0.5), group: e.group });
+        }
+        const pulseAt = (x, z) => { let l = 0, s = 0; for (const p of pulses) { const d = Math.hypot(x - p.x, z - p.z); if (d < p.r) { const w = 1 - d / p.r; l += p.light * w; s += p.surge * w; } } return [l, s]; };
+        const festival = k.gate('all', 0.4);
+
+        // ---- The buildings standing now: each lot's building of this date, how far it has risen.
+        let np = 0, nr = 0;
+        const boxList = { data: boxData, n: 0 }, rndList = { data: rndData, n: 0 };
+        const part = (list, x, y, z, rot, w, h, d, roofH, ridge, mat, prog, sd, lit, taper, variant) => {
+          if (list.n >= MAX_PARTS) return;
+          const o = list.n++ * 16, a = list.data;
+          a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = rot; a[o + 4] = w; a[o + 5] = h; a[o + 6] = d; a[o + 7] = roofH;
+          a[o + 8] = ridge; a[o + 9] = mat; a[o + 10] = prog; a[o + 11] = sd; a[o + 12] = lit; a[o + 13] = taper; a[o + 14] = variant; a[o + 15] = 0;
+        };
+        let standing = 0, rising = 0;
+        const gens = S.gens;
+        const litShare = night * [0.25, 0.25, 0.22, 0.2, 0.22, 0.2, 0.22, 0.26, 0.3, 0.34, 0.38][era] * (localHour > 1 && localHour < 5 && lightMode === 'clock' ? 0.45 : 1);
+        for (const lot of S.lots) {
+          let g = -1;
+          for (let i = lot.g0; i < lot.g0 + lot.gn; i++) if (gens.start[i] <= year && gens.end[i] > year) { g = i; break; }
+          if (g < 0) continue;
+          const style = gens.style[g], st = STYLE[style];
+          const prog = clamp((year - gens.start[g]) / Math.max(0.01, gens.built[g] - gens.start[g]), 0, 1);
+          const h = gens.h[g];
+          const v = gens.v[g];
+          const [pl] = pulses.length ? pulseAt(lot.x, lot.z) : [0];
+          standing++;
+          if (prog < 1) rising++;
+          const hNow = Math.max(1.5, h * prog);
+          const roofNow = (st.roof || 0) * smooth(0.85, 1, prog);
+          if (st.round) {
+            const dia = style === 'future' ? Math.sqrt(lot.w * lot.d) * 1.1 : Math.min(lot.w, lot.d) * 0.9;
+            part(rndList, lot.x, lot.y, lot.z, lot.rot, dia, hNow, dia, (st.roof || 0) * smooth(0.85, 1, prog) * (h / 100 + 0.5), st.cap, st.mat, prog, lot.seed, pl, st.taper ? st.taper[0] + (st.taper[1] - st.taper[0]) * v : 1, v);
+          } else {
+            const fw = lot.w * (style === 'suburban' ? 0.6 : style === 'office' ? 0.85 : 0.97), fd = lot.d * (style === 'suburban' ? 0.55 : style === 'office' ? 0.85 : 0.94);
+            part(boxList, lot.x, lot.y, lot.z, lot.rot, fw, hNow, fd, roofNow * (fw / 10), st.ridge, st.mat, prog, lot.seed, pl, 1, v);
+            if (st.setback && h > 70 && prog > 0.7) {
+              const sh2 = h * 0.22 * smooth(0.7, 1, prog);
+              part(boxList, lot.x, lot.y + hNow, lot.z, lot.rot, fw * 0.62, sh2, fd * 0.62, 0, 0, st.mat, prog, lot.seed + 0.5, pl, 1, v);
+            }
+            if (st.chimney && prog > 0.5) part(rndList, lot.x + Math.cos(lot.rot) * fw * 0.35, lot.y, lot.z + Math.sin(lot.rot) * fw * 0.35, 0, 3.2, 28 + 20 * v, 3.2, 0, -1, 22, 1, lot.seed, 0, 0.75, v);
+            if (style === 'eco') part(boxList, lot.x, lot.y + hNow, lot.z, lot.rot, fw * 0.7, 2.5, fd * 0.7, 0, 0, 20, prog, lot.seed, 0, 1, v);
+          }
+          // A crane over a tall building being built.
+          if (prog < 0.95 && h > 25 && era >= 7) {
+            const cx = lot.x + Math.cos(lot.rot + 1.2) * lot.w * 0.6, cz = lot.z + Math.sin(lot.rot + 1.2) * lot.w * 0.6;
+            const top = h * 1.1 + 10;
+            part(boxList, cx, lot.y, cz, lot.rot, 2, top, 2, 0, 0, 24, 1, 0, 0, 1, 0);
+            const jib = lot.rot + 0.15 * Math.sin(T * 0.05 + lot.seed * 10);
+            part(boxList, cx + Math.cos(jib) * 14, lot.y + top - 2, cz + Math.sin(jib) * 14, jib, 40, 1.6, 1.6, 0, 0, 24, 1, 0, 0, 1, 0);
+          }
+        }
+        // The camp's tents, the huts, the longhouses.
+        for (const hu of S.huts) {
+          if (year < hu.from || year >= hu.to) continue;
+          const e2 = ERAS[era].id;
+          standing++;
+          if (e2 === 'ice') part(rndList, hu.x, hu.y, hu.z, hu.rot, 4.5 + hu.seed * 1.5, 0.3, 4.5 + hu.seed * 1.5, 3.2, 0, 0, 1, hu.seed, 0, 1, hu.seed);
+          else if (e2 === 'mesolithic') part(rndList, hu.x, hu.y, hu.z, hu.rot, 5.5 + hu.seed * 2, 1.4, 5.5 + hu.seed * 2, 3, 0, 1, 1, hu.seed, 0, 1, hu.seed);
+          else if (hu.seed < 0.55) part(boxList, hu.x, hu.y, hu.z, hu.rot, 7, 2.4, 18 + 10 * hu.seed, 4.4, 0.85, 2, 1, hu.seed, 0, 1, hu.seed);
+          else part(rndList, hu.x, hu.y, hu.z, hu.rot, 6.5, 1.8, 6.5, 3.2, 0, 1, 1, hu.seed, 0, 1, hu.seed);
+        }
+        // Landmarks.
+        let landmarks = 0;
+        for (const lm of S.landmarks) {
+          const g = lm.gens.find((q) => q.start <= year && q.end > year);
+          if (!g) continue;
+          landmarks++;
+          const prog = clamp((year - g.start) / g.build, 0, 1);
+          const y0 = S.H(lm.x, lm.z);
+          const cs = Math.cos(lm.rot), sn = Math.sin(lm.rot);
+          const at = (u, v2) => [lm.x + cs * u - sn * v2, lm.z + sn * u + cs * v2];
+          const [pl] = pulses.length ? pulseAt(lm.x, lm.z) : [0];
+          if (g.kind === 'ziggurat') {
+            for (let t = 0; t < 4; t++) { const s2 = 1 - t * 0.22; const p2 = clamp(prog * 4 - t, 0, 1); if (p2 > 0) part(boxList, lm.x, y0 + t * 6, lm.z, lm.rot, lm.w * s2, 6 * p2, lm.d * s2 * 0.8, 0, 0, 25, 1, 0.3, pl, 1, 0.2); }
+          } else if (g.kind === 'temple') {
+            part(boxList, lm.x, y0, lm.z, lm.rot, lm.w * 0.6, 3, lm.d * 0.8, 0, 0, 15, 1, 0.2, pl, 1, 0.3);
+            part(boxList, lm.x, y0 + 3, lm.z, lm.rot, lm.w * 0.55, 11 * prog, lm.d * 0.75, 5 * smooth(0.9, 1, prog), 1, 15, prog, 0.2, pl, 1, 0.3);
+          } else if (g.kind === 'cathedral') {
+            // The nave rises over the decades, the tower and its spire last.
+            const nave = smooth(0, 0.7, prog), tower = smooth(0.4, 1, prog);
+            part(boxList, lm.x, y0, lm.z, lm.rot + Math.PI / 2, lm.d * 0.95, Math.max(2, 30 * nave), lm.w * 0.42, 14 * smooth(0.6, 0.75, prog), 1, 16, nave, 0.4, pl, 1, 0.5);
+            const [tx, tz] = at(0, lm.d * 0.42);
+            part(boxList, tx, y0, tz, lm.rot, 12, Math.max(2, 58 * tower), 12, 46 * smooth(0.92, 1, prog), 0, 16, tower, 0.6, pl, 1, 0.5);
+            const [px2, pz2] = at(0, -lm.d * 0.1);
+            part(boxList, px2, y0, pz2, lm.rot, lm.w * 0.95, Math.max(2, 22 * nave), 12, 10 * smooth(0.6, 0.75, prog), 1, 16, nave, 0.45, pl, 1, 0.5);
+          } else if (g.kind === 'castle') {
+            part(boxList, lm.x, y0, lm.z, lm.rot, lm.w, 12 * prog + 1, lm.d, 0, 0, 17, prog, 0.1, pl, 1, 0.2);
+            part(boxList, lm.x, y0, lm.z, lm.rot, 18, 30 * prog + 1, 18, 0, 0, 17, prog, 0.15, pl, 1, 0.2);
+            for (const [u, v2] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const [x2, z2] = at(u * lm.w / 2, v2 * lm.d / 2); part(rndList, x2, y0, z2, 0, 9, 18 * prog + 1, 9, 5 * smooth(0.9, 1, prog), 0, 17, prog, 0.2, pl, 1, 0.2); }
+          } else if (g.kind === 'palace') {
+            part(boxList, lm.x, y0, lm.z, lm.rot, lm.w, 16 * prog + 1, lm.d * 0.6, 6, 0.8, 7, prog, 0.7, pl, 1, 0.1);
+          } else if (g.kind === 'dome') {
+            part(boxList, lm.x, y0, lm.z, lm.rot, lm.w * 0.9, 22 * prog + 1, lm.d * 0.9, 0, 0, 6, prog, 0.5, pl, 1, 0.6);
+            if (prog > 0.6) part(rndList, lm.x, y0 + 22 * prog + 1, lm.z, 0, lm.w * 0.6, 8, lm.w * 0.6, 18 * smooth(0.6, 1, prog), 1, 18, prog, 0.5, pl, 1, 0.6);
+          } else if (g.kind === 'station') {
+            part(boxList, lm.x, y0, lm.z, lm.rot, lm.w, 14 * prog + 1, lm.d, 9 * smooth(0.8, 1, prog), 1, 19, prog, 0.5, pl, 1, 0.4);
+          } else if (g.kind === 'stadium') {
+            part(rndList, lm.x, y0, lm.z, 0, lm.w * 0.95, 28 * prog + 1, lm.d * 0.75, 0, -1, 20, prog, 0.5, pl, 1, 0.5);
+          } else if (g.kind === 'arcology') {
+            part(rndList, lm.x, y0, lm.z, 0, lm.w, Math.max(4, 640 * prog), lm.d, 80 * smooth(0.9, 1, prog), 1, 21, prog, 0.5, pl, 0.32, 0.5);
+          }
+        }
+        // The walls, and their towers.
+        let wallsUp = 0;
+        for (const wl of S.walls) {
+          if (year < wl.from || year >= wl.to) continue;
+          const prog = clamp((year - wl.from) / 12, 0, 1);
+          wallsUp++;
+          const wh = wl.stone ? 9 : 6;
+          part(boxList, wl.x, wl.y, wl.z, wl.rot, wl.len, Math.max(1, wh * prog), 3, 0, 0, wl.stone ? 17 : 3, prog, 0.37, 0, 1, 0.3);
+          if (wl.tower) part(rndList, wl.x, wl.y, wl.z, 0, 9, Math.max(1, (wh + 5) * prog), 9, era >= 5 ? 5 * smooth(0.9, 1, prog) : 0, era >= 5 ? 0 : -1, wl.stone ? 17 : 3, prog, 0.41, 0, 1, 0.3);
+        }
+        const nb = boxList.n, nrd = rndList.n;
+        np = nb; nr = nrd;
+        // ---- Movers now: each slot's kind by its era, along its way at its pace (onsets push those in a
+        // district on: a surge), lit by night.
+        const movers = [];
+        const glows = [];
+        const pushMover = (x, y, z, hd, l, w, h, kind, c, lights) => { if (movers.length < MAX_MOVERS) movers.push([x, y, z, hd, l, w, h, kind, c[0], c[1], c[2], lights]); };
+        const along = (poly, s) => {
+          const L = poly.len;
+          s = ((s % L) + L) % L;
+          let lo = 0, hi = poly.cum.length - 1;
+          while (hi - lo > 1) { const m = (lo + hi) >> 1; if (poly.cum[m] <= s) lo = m; else hi = m; }
+          const a = poly.pts[lo], b = poly.pts[hi];
+          const f = (s - poly.cum[lo]) / Math.max(1e-6, poly.cum[hi] - poly.cum[lo]);
+          return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, Math.atan2(b[1] - a[1], b[0] - a[0])];
+        };
+        const eid = ERAS[era].id;
+        const traffic = (lightMode === 'clock' ? (0.35 + 0.65 * smooth(5, 8, localHour) * (1 - smooth(21, 24, localHour))) : night > 0.5 ? 0.4 : 1);
+        const paints = [[0.6, 0.08, 0.06], [0.08, 0.15, 0.35], [0.8, 0.8, 0.78], [0.1, 0.1, 0.11], [0.45, 0.47, 0.5], [0.2, 0.32, 0.18], [0.75, 0.6, 0.1]];
+        const clothes = [[0.35, 0.22, 0.15], [0.2, 0.2, 0.3], [0.55, 0.5, 0.42], [0.45, 0.12, 0.1], [0.15, 0.25, 0.2], [0.7, 0.7, 0.68]];
+        let carsNow = 0, peopleNow = 0, boatsNow = 0, trainsNow = 0, flyersNow = 0, herdsNow = 0;
+        for (const m of S.movers) {
+          if (movers.length >= MAX_MOVERS - 20) break;
+          const RK = { k: 0, c: 1, t: 2, p: 3, cl: 4, d: 5, b: 6 };
+          const rs = (key) => m.rn[RK[key]];
+          if (m.cls === 'road') {
+            if (year < m.year) continue;
+            // Who is on the road in this era.
+            const roll = rs('k');
+            let kind, l, w, h, spd, col, lights = 0;
+            if (era < 3) { if (roll > 0.15 * traffic) continue; kind = 0; }
+            else if (era < 7 || (era === 7 && roll < 0.5)) {
+              if (roll > (era < 5 ? 0.35 : 0.6) * traffic) continue;
+              kind = rs('c') < 0.35 && era >= 3 ? 1 : 0;
+            } else if (era === 7) { if (roll > 0.8 * traffic) continue; kind = rs('c') < 0.5 ? 1 : rs('t') < 0.3 ? 3 : 0; }
+            else { if (roll > (0.85 + 0.15 * (m.kind === 3 ? 1 : 0)) * traffic) continue; const c2 = rs('c'); kind = c2 < 0.12 ? 0 : c2 < 0.85 ? 2 : c2 < 0.92 ? 4 : 3; }
+            if (m.kind === 3 && kind < 2) kind = 2;
+            if (kind === 0) { l = 0.5; w = 0.5; h = 1.75; spd = 1.3; col = clothes[Math.floor(rs('cl') * clothes.length)]; peopleNow++; }
+            else if (kind === 1) { l = 5; w = 1.8; h = 2; spd = 2.4; col = [0.32, 0.22, 0.12]; }
+            else if (kind === 2) { l = 4.5; w = 1.85; h = era >= 9 ? 1.6 : 1.5; spd = m.kind === 3 ? 26 : 11; col = paints[Math.floor(rs('p') * paints.length)]; lights = 1; carsNow++; }
+            else if (kind === 3) { l = 12; w = 2.5; h = 3.2; spd = 9; col = era === 7 ? [0.5, 0.15, 0.1] : [0.85, 0.75, 0.2]; lights = 1; }
+            else { l = 8; w = 2.5; h = 3.3; spd = 13; col = [0.8, 0.8, 0.82]; lights = 1; }
+            spd *= 0.8 + 0.4 * m.speed;
+            let s = m.phase * m.poly.len + (kind === 0 ? 1 : m.lane) * spd * T;
+            const pos0 = along(m.poly, s);
+            const [, surge] = pulses.length ? pulseAt(pos0[0], pos0[1]) : [0, 0];
+            s += (kind === 0 ? 1 : m.lane) * surge * 45;
+            const [x, z, hd] = along(m.poly, s);
+            const off = kind === 0 ? (m.lane * (m.w / 2 + 0.8)) : m.lane * (m.kind === 3 ? 5 : 2.2);
+            const nx = -Math.sin(hd), nz = Math.cos(hd);
+            const px2 = x + nx * off, pz2 = z + nz * off;
+            pushMover(px2, S.H(px2, pz2) + 0.25, pz2, hd + (m.lane < 0 && kind > 0 ? Math.PI : 0), l, w, h, kind, col, lights);
+            if (lights && night > 0.05) {
+              const fwd = m.lane < 0 && kind > 0 ? -1 : 1;
+              glows.push([px2 + Math.cos(hd) * fwd * l * 0.55, S.H(px2, pz2) + 0.8, pz2 + Math.sin(hd) * fwd * l * 0.55, 3.2, 2.2 * night, 2 * night, 1.6 * night, 0]);
+              glows.push([px2 - Math.cos(hd) * fwd * l * 0.55, S.H(px2, pz2) + 0.8, pz2 - Math.sin(hd) * fwd * l * 0.55, 2.4, 1.4 * night, 0.08 * night, 0.05 * night, 0]);
+            }
+          } else if (m.cls === 'camp') {
+            if (era > 2 || m.poly.len < 5) continue;
+            if (rs('k') > (era === 0 ? 0.7 : 0.9)) continue;
+            const s = m.phase * m.poly.len + 1.1 * (0.6 + 0.6 * m.speed) * T;
+            const [x, z, hd] = along({ ...m.poly }, s);
+            pushMover(x, S.H(x, z), z, hd, 0.5, 0.5, 1.7, 0, clothes[Math.floor(rs('cl') * 3)], 0);
+            peopleNow++;
+          } else if (m.cls === 'river') {
+            if (era < 1 || rs('k') > (era < 4 ? 0.35 : 0.7)) continue;
+            const spd = era < 7 ? 1.6 : 4;
+            const s = m.phase * m.poly.len + spd * (0.6 + 0.8 * m.speed) * T * (rs('d') < 0.5 ? 1 : -1);
+            const [x, z, hd] = along(m.poly, s);
+            const [d2, w2] = [0, 90];
+            const ox = -Math.sin(hd) * m.lane * w2 * 0.5, oz = Math.cos(hd) * m.lane * w2 * 0.5;
+            if (S.wet(x + ox, z + oz) === false) continue;
+            const wy = Math.max(S.H(x, z), -6) + 3.2;
+            const big = era >= 7 ? 1 : 0;
+            const len = era < 3 ? 6 : era < 7 ? 12 : 26 + 30 * rs('b');
+            pushMover(x + ox, wy - 0.4, z + oz, hd, len, len * (era < 3 ? 0.16 : 0.24), era < 3 ? 0.7 : 2.4, 6, big ? [0.25, 0.25, 0.28] : [0.35, 0.24, 0.14], big ? 1 : 0);
+            if (era >= 3 && era < 7) pushMover(x + ox, wy + 1.5, z + oz, hd, 0.4, len * 0.6, len * 0.7, 6, [0.85, 0.8, 0.7], 0);
+            boatsNow++;
+            void d2;
+          } else if (m.cls === 'sea') {
+            if (era < 3 || rs('k') > 0.6) continue;
+            const spd = era < 7 ? 3 : 7;
+            const s = m.phase * m.poly.len + spd * T;
+            const [x, z, hd] = along(m.poly, s);
+            if (S.toC(x, z)[0] > 4200) continue;
+            const len = era < 7 ? 25 : 90 + 120 * rs('b');
+            pushMover(x, sea - 1, z, hd, len, len * 0.16, era < 7 ? 3 : 14, 6, era < 7 ? [0.32, 0.22, 0.12] : [0.3, 0.32, 0.36], era >= 7 ? 1 : 0);
+            if (era < 7) pushMover(x, sea + 2, z, hd, 0.5, len * 0.4, len * 0.8, 6, [0.88, 0.84, 0.74], 0);
+            boatsNow++;
+          } else if (m.cls === 'rail') {
+            if (year < 1840) continue;
+            const spd = era < 8 ? 14 : era < 9 ? 22 : 40;
+            const cars = 6 + Math.floor(m.speed * 6);
+            const s0 = m.phase * m.poly.len + spd * T * (rs('d') < 0.5 ? 1 : -1);
+            for (let c = 0; c < cars; c++) {
+              const [x, z, hd] = along(m.poly, s0 - c * 21);
+              const col = era < 8 ? (c === 0 ? [0.08, 0.08, 0.08] : [0.35, 0.18, 0.1]) : era < 9 ? [0.3, 0.38, 0.3] : [0.85, 0.86, 0.88];
+              pushMover(x, S.H(x, z) + 0.6, z, hd, 20, 3, 3.8, 5, col, 1);
+            }
+            trainsNow++;
+          } else if (m.cls === 'herd') {
+            // Mammoths and reindeer in the cold; later cattle and sheep in the fields.
+            const herd = era === 0 ? (m.seed < 0.5 ? 'mammoth' : 'reindeer') : era === 1 ? 'deer' : era >= 2 && era < 9 ? (m.seed < 0.5 ? 'cattle' : 'sheep') : null;
+            if (!herd) continue;
+            const spd = 0.25 + 0.3 * m.speed;
+            const s = m.phase * m.poly.len + spd * T;
+            const [x, z, hd] = along(m.poly, s);
+            const size = herd === 'mammoth' ? [4.6, 2.2, 3.4, [0.3, 0.2, 0.13]] : herd === 'reindeer' || herd === 'deer' ? [1.9, 0.6, 1.3, [0.45, 0.38, 0.3]] : herd === 'cattle' ? [2.3, 0.85, 1.5, [0.4, 0.28, 0.18]] : [1.3, 0.55, 0.9, [0.85, 0.83, 0.78]];
+            for (let a2 = 0; a2 < m.size; a2++) {
+              const ox = (Kit.rand(seed, 'hx', m.seed * 1e6, a2) - 0.5) * 30, oz = (Kit.rand(seed, 'hz', m.seed * 1e6, a2) - 0.5) * 30;
+              if (S.wet(x + ox, z + oz, 4)) continue;
+              pushMover(x + ox, S.H(x + ox, z + oz), z + oz, hd + (Kit.rand(seed, 'hh', m.seed * 1e6, a2) - 0.5) * 1.5, size[0], size[1], size[2], 8, size[3], 0);
+            }
+            herdsNow++;
+          } else if (m.cls === 'air') {
+            if (year < 2075 || rs('k') > smooth(2075, 2250, year) * 0.9 + 0.1) continue;
+            const s = m.phase * m.poly.len + 18 * (0.6 + 0.8 * m.speed) * T * (rs('d') < 0.5 ? 1 : -1);
+            const pl = ((s % m.poly.len) + m.poly.len) % m.poly.len;
+            const bounce = Math.min(pl, m.poly.len - pl) < 60 ? Math.min(pl, m.poly.len - pl) / 60 : 1;
+            const [x, z, hd] = along(m.poly, s);
+            const y = S.H(x, z) + 20 + m.alt * bounce;
+            pushMover(x, y, z, hd, 5, 2.4, 1.4, 7, [0.85, 0.87, 0.9], 1);
+            glows.push([x, y + 0.5, z, 4, 0.6, 1.6, 2.2, 0]);
+            flyersNow++;
+          }
+        }
+        // ---- Lights: lamps along the streets (oil, gas, electric, sodium, LED), the camp's fires, a
+        // district's onset; lanterns and fireworks while the sound is kept up.
+        const lampCol = year < 1820 ? [2.2, 1.1, 0.35] : year < 1890 ? [2.2, 1.8, 0.95] : year < 1960 ? [2.4, 1.8, 1.0] : year < 2015 ? [2.6, 1.3, 0.35] : year < 2150 ? [2.2, 2.2, 2.1] : [1.4, 2.2, 2.5];
+        const lampOn = Math.max(night, dusk * 0.4);
+        if (lampOn > 0.02) {
+          for (const lp of S.lamps) {
+            if (glows.length >= MAX_GLOWS - 600) break;
+            if (year < lp[3] || Math.hypot(lp[0] - S.C[0], lp[2] - S.C[1]) > rr * 1.02) continue;
+            const [pl] = pulses.length ? pulseAt(lp[0], lp[2]) : [0];
+            const b = lampOn * (0.7 + 0.3 * lp[4]) + pl * 1.5;
+            glows.push([lp[0], lp[1] + 6, lp[2], year < 1890 ? 4 : 7, lampCol[0] * b, lampCol[1] * b, lampCol[2] * b, 0]);
+          }
+        }
+        for (const hu of S.huts) {
+          if (!hu.fire || year < hu.from || year >= hu.to) continue;
+          const [pl] = pulses.length ? pulseAt(hu.x, hu.z) : [0];
+          const fl = 0.75 + 0.25 * Math.sin(T * 9 + hu.seed * 40) * Math.sin(T * 5.3 + hu.seed * 9);
+          const b = (0.25 + night * 1.6 + pl * 2.2) * fl;
+          glows.push([hu.x + 6, hu.y + 0.6, hu.z + 3, 3.5, 2.6 * b, 1.1 * b, 0.25 * b, 0]);
+        }
+        // Onsets also light whole windows' worth of a district by day: a glow over its streets.
+        for (const p of pulses) if (p.light > 0.01) {
+          for (let i = 0; i < 18; i++) {
+            const a = Kit.rand(seed, 'pg', i) * TAU, d = Math.sqrt(Kit.rand(seed, 'pd', i)) * p.r;
+            const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+            const b = p.light * 1.2;
+            glows.push([x, S.H(x, z) + 8, z, 9, 2.4 * b, 1.6 * b, 0.7 * b, 0]);
+          }
+        }
+        let fireworks = 0, lanternsLit = 0;
+        if (festival > 0.01) {
+          // Lanterns along the main streets, in colours.
+          let li = 0;
+          lanternsLit = 0;
+          for (const p of S.pieces) {
+            if (p.kind !== 2 && p.kind !== 0) continue;
+            if (Math.hypot(p.ax - S.C[0], p.az - S.C[1]) > Math.min(rr, CORE) * 0.7 || year < p.year || li > 700) continue;
+            li++;
+            const hue = Kit.rand(seed, 'lan', li);
+            const c = hue < 0.33 ? [2.4, 0.5, 0.3] : hue < 0.66 ? [2.4, 1.6, 0.3] : [0.6, 1.4, 2.4];
+            const b = festival * (0.5 + night);
+            glows.push([p.ax, S.H(p.ax, p.az) + 5, p.az, 2.2, c[0] * b, c[1] * b, c[2] * b, 0]);
+            lanternsLit++;
+          }
+          // Fireworks (from the age of gunpowder; bonfires before): bursts on a seeded schedule above the
+          // city, each a sphere of sparks falling and fading.
+          const slot = 0.7;
+          const now = k.now() / 1000;
+          for (let b = Math.floor(now / slot) - 5; b <= Math.floor(now / slot); b++) {
+            if (Kit.rand(seed, 'fw', b) > festival) continue;
+            const age = now - b * slot - Kit.rand(seed, 'fwt', b) * slot;
+            if (age < 0 || age > 3.2) continue;
+            fireworks++;
+            const a = Kit.rand(seed, 'fwa', b) * TAU, d = Kit.rand(seed, 'fwd', b) * Math.min(rr, CORE) * 0.5;
+            const cx = S.C[0] + Math.cos(a) * d, cz = S.C[1] + Math.sin(a) * d;
+            if (year < 1200) {
+              const fl = 0.8 + 0.2 * Math.sin(T * 7 + b);
+              glows.push([cx, S.H(cx, cz) + 3, cz, 14, 3 * fl * festival, 1.3 * fl * festival, 0.3 * fl * festival, 0]);
+              continue;
+            }
+            const cy = S.H(cx, cz) + 120 + Kit.rand(seed, 'fwy', b) * 120;
+            const hue = Kit.rand(seed, 'fwc', b);
+            const col = hue < 0.25 ? [3, 0.6, 0.4] : hue < 0.5 ? [2.6, 2.2, 0.6] : hue < 0.75 ? [0.6, 2.2, 3] : [2.4, 0.8, 2.6];
+            const fade = Math.exp(-age * 1.3) * festival * (0.4 + night);
+            for (let sp = 0; sp < 48; sp++) {
+              const u = Kit.rand(seed, 'fu', b, sp) * 2 - 1, th = Kit.rand(seed, 'fth', b, sp) * TAU;
+              const rr2 = Math.sqrt(1 - u * u);
+              const v0 = 38;
+              const x = cx + rr2 * Math.cos(th) * v0 * (1 - Math.exp(-age * 2)) / 2 * 2;
+              const y = cy + u * v0 * (1 - Math.exp(-age * 2)) - 9.8 * age * age * 0.5;
+              const z = cz + rr2 * Math.sin(th) * v0 * (1 - Math.exp(-age * 2));
+              glows.push([x, y, z, 4.5, col[0] * fade, col[1] * fade, col[2] * fade, 0]);
+            }
+          }
+        }
+
+        // ---- Upload what changed this frame.
+        gl.bindBuffer(gl.ARRAY_BUFFER, boxParts);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, boxData, 0, nb * 16);
+        gl.bindBuffer(gl.ARRAY_BUFFER, rndParts);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, rndData, 0, nrd * 16);
+        const nm = movers.length;
+        for (let i = 0; i < nm; i++) moverData.set(movers[i], i * 12);
+        gl.bindBuffer(gl.ARRAY_BUFFER, moverBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, moverData, 0, nm * 12);
+        const ng = Math.min(MAX_GLOWS, glows.length);
+        for (let i = 0; i < ng; i++) glowData.set(glows[i], i * 8);
+        gl.bindBuffer(gl.ARRAY_BUFFER, glowBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, glowData, 0, ng * 8);
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+        // What it says of itself.
+        shown = {
+          site: S.estuary ? 'estuary' : 'river', loop, year: Math.round(year * 10) / 10, era: ERAS[era].id, pace, hold,
+          radius: Math.round(rr), lots: S.lots.length, buildings: standing, rising, landmarks, walls: wallsUp, parts: nb + nrd,
+          roads: S.roadsAt(year), cars: carsNow, people: peopleNow, boats: boatsNow, trains: trainsNow, flyers: flyersNow, herds: herdsNow,
+          glows: ng, sea: +sea.toFixed(1), sun: +sunAlt.toFixed(1), night: +night.toFixed(2), festival: +festival.toFixed(2), fireworks,
+          pulses: pulses.length, camera: Math.round(dist), plan: S.growth,
+          // Whether the sound's events and gate reach the city (the harness's reading, with made-up sound).
+          reacting: { district: pulses.some((p) => p.light > 0.01), surge: pulses.some((p) => p.surge > 0.01), festival: festival > 0.01 && (fireworks > 0 || lanternsLit > 0) },
+        };
+
+        // ---- The shadow map, from the sun, round what the camera looks at.
+        const box2 = dist * 1.3 + 200;
+        const ldir = sunDir;
+        const lightView = Kit.m4.lookAt([target[0] + ldir[0] * 3000, target[1] + ldir[1] * 3000, target[2] + ldir[2] * 3000], target, Math.abs(ldir[1]) > 0.98 ? [0, 0, 1] : [0, 1, 0]);
+        const lightProj = new Float32Array([1 / box2, 0, 0, 0, 0, 1 / box2, 0, 0, 0, 0, -2 / 6000, 0, 0, 0, -1, 1]);
+        const lightVP = Kit.m4.multiply(lightProj, lightView);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+        gl.viewport(0, 0, SHADOW, SHADOW);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LESS);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.colorMask(false, false, false, false);
+        gl.useProgram(buildDepth);
+        gl.uniformMatrix4fv(buildDepth.u.uVP, false, lightVP);
+        gl.uniform1f(buildDepth.u.uRound, 0);
+        gl.bindVertexArray(boxDVao);
+        if (nb) gl.drawArraysInstanced(gl.TRIANGLES, 0, box.length / 4, nb);
+        gl.uniform1f(buildDepth.u.uRound, 1);
+        gl.bindVertexArray(rndDVao);
+        if (nrd) gl.drawArraysInstanced(gl.TRIANGLES, 0, rnd.length / 4, nrd);
+        gl.useProgram(treeDepth);
+        gl.uniformMatrix4fv(treeDepth.u.uVP, false, lightVP);
+        gl.uniform1f(treeDepth.u.uYear, year);
+        gl.bindVertexArray(treeDVao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, rnd.length / 4, Math.min(MAX_TREES, S.trees.length));
+        gl.colorMask(true, true, true, true);
+
+        // ---- The scene.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
+        gl.viewport(0, 0, scene.w, scene.h);
+        k.slice();
+        gl.clearColor(fogCol[0], fogCol[1], fogCol[2], 1e5);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const common = (p) => {
+          gl.useProgram(p);
+          gl.uniformMatrix4fv(p.u.uVP, false, vp);
+          gl.uniform3fv(p.u.uSunDir, sunDir);
+          gl.uniform3fv(p.u.uSunCol, sunCol);
+          gl.uniform3fv(p.u.uSkyCol, skyCol.slice(0, 3));
+          gl.uniform3fv(p.u.uFogCol, fogCol.slice(0, 3));
+          gl.uniform1f(p.u.uNight, night);
+          gl.uniform1f(p.u.uFogK, 0.000085 * haze);
+          gl.uniform1f(p.u.uFogH, 380);
+          gl.uniform3fv(p.u.uEye, eye);
+          gl.uniformMatrix4fv(p.u.uLightVP, false, lightVP);
+          gl.uniform1f(p.u.uShadowTexel, 1 / SHADOW);
+          gl.activeTexture(gl.TEXTURE3);
+          gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+          gl.uniform1i(p.u.uShadow, 3);
+        };
+        const pulseArr = new Float32Array(16);
+        pulses.slice(-4).forEach((p, i) => pulseArr.set([p.x, p.z, p.r, p.light], i * 4));
+        common(terrain);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, heightTex);
+        gl.uniform1i(terrain.u.uHeights, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, mapTex);
+        gl.uniform1i(terrain.u.uMap, 1);
+        gl.uniform2f(terrain.u.uC, S.C[0], S.C[1]);
+        gl.uniform1f(terrain.u.uR, rr);
+        gl.uniform1f(terrain.u.uRF, rf);
+        gl.uniform1f(terrain.u.uYear, year);
+        gl.uniform1f(terrain.u.uIce, ice);
+        gl.uniform1f(terrain.u.uSnow, snow * (1 - ice));
+        gl.uniform1f(terrain.u.uAutumn, autumn);
+        gl.uniform1f(terrain.u.uSea, sea);
+        gl.uniform1f(terrain.u.uForest, forestLine);
+        gl.uniform1f(terrain.u.uFarm, farm);
+        gl.uniform1f(terrain.u.uEra, era);
+        gl.uniform4fv(terrain.u.uPulse, pulseArr);
+        gl.bindVertexArray(terrainVao);
+        gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_INT, 0);
+        // Roads.
+        gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.polygonOffset(-2, -4);
+        common(road);
+        gl.uniform1f(road.u.uYear, year);
+        gl.uniform1f(road.u.uEra, era);
+        gl.bindVertexArray(roadVao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, S.pieceCount);
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+        // Buildings, trees, movers.
+        common(build);
+        gl.uniform1f(build.u.uLitShare, litShare);
+        gl.uniform1f(build.u.uWarmth, year < 1960 ? 0 : year < 2030 ? 0.45 : 0.85);
+        gl.uniform1f(build.u.uRound, 0);
+        gl.bindVertexArray(boxVao);
+        if (nb) gl.drawArraysInstanced(gl.TRIANGLES, 0, box.length / 4, nb);
+        gl.uniform1f(build.u.uRound, 1);
+        gl.bindVertexArray(rndVao);
+        if (nrd) gl.drawArraysInstanced(gl.TRIANGLES, 0, rnd.length / 4, nrd);
+        common(tree);
+        gl.uniform1f(tree.u.uYear, year);
+        gl.uniform1f(tree.u.uAutumn, autumn);
+        gl.uniform1f(tree.u.uIce, Math.max(ice, snow * 0.8));
+        gl.bindVertexArray(treeVao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, rnd.length / 4, Math.min(MAX_TREES, S.trees.length));
+        if (nm) {
+          common(mover);
+          gl.bindVertexArray(moverVao);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, ubox.length / 3, nm);
+        }
+        // Water last of the solids: the sea beyond the coast, the river in its channel.
+        common(water);
+        gl.uniform1f(water.u.uSea, sea);
+        const w1 = k.phase(97), w2 = k.phase(113);
+        gl.uniform4f(water.u.uWave, 3 * Math.cos(w1), 3 * Math.sin(w1), 2.4 * Math.cos(w2), 2.4 * Math.sin(w2));
+        gl.uniform1f(water.u.uIce, ice);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, mapTex);
+        gl.uniform1i(water.u.uMap, 1);
+        if (S.estuary) { gl.uniform1f(water.u.uRiverMode, 0); gl.bindVertexArray(seaVao); gl.drawArrays(gl.TRIANGLES, 0, 6); }
+        gl.uniform1f(water.u.uRiverMode, 1);
+        gl.bindVertexArray(ribbonVao);
+        gl.drawArrays(gl.TRIANGLES, 0, ribbonCount);
+        // Glows, added.
+        if (ng) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE);
+          gl.depthMask(false);
+          gl.useProgram(glow);
+          gl.uniformMatrix4fv(glow.u.uVP, false, vp);
+          gl.uniform1f(glow.u.uPx, scene.h / (2 * Math.tan(fovy / 2)));
+          gl.bindVertexArray(glowVao);
+          gl.drawArrays(gl.POINTS, 0, ng);
+          gl.depthMask(true);
+          gl.disable(gl.BLEND);
+        }
+        gl.bindVertexArray(null);
+        gl.disable(gl.DEPTH_TEST);
+        k.unslice();
+        // Through the lens onto the screen.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, k.width, k.height);
+        gl.useProgram(lens);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, scene.tex);
+        gl.uniform1i(lens.u.uScene, 0);
+        gl.uniform2f(lens.u.uTexel, 1 / scene.w, 1 / scene.h);
+        const blur = k.num('dof', 0.5, 0, 1);
+        const focus = Math.hypot(eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]);
+        gl.uniform1f(lens.u.uFocus, focus);
+        gl.uniform1f(lens.u.uAperture, 9 * blur * scene.h / 540);
+        gl.uniform1f(lens.u.uMaxBlur, Math.max(1, 8 * blur * scene.h / 540));
+        gl.uniform1i(lens.u.uSamples, blur > 0 ? k.tiered(10, 20, 32, 48) : 1);
+        gl.uniform1f(lens.u.uBloom, 1);
+        k.fullscreen();
+      },
+    };
+  },
+});
+</script>
+</body>
+</html>

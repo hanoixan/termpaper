@@ -1,7 +1,7 @@
 {
   "name": "gpu-backgrounds",
   "title": "GPU webpage backgrounds: each page runs, cheaply, and sound only when asked",
-  "description": "The seventeen pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; and white noise at any level sets off no onsets; the quality scales the render target against the window's device pixels and a resize drag remakes it only once it ends; each star group lights in turn on onsets, the fireflies' sync rises during an onset's envelope, and the murmuration's birds never change in number; each page holds its frame rate cap on WebGL2 at the default quality with its target the window's size by the device's pixels and the quality, answers an onset of each band group within 100 ms and is back to its no-sound look 10 s after, and draws nothing while hidden, with a shot of each; and every page draws the same pixels in two windows at a forced moment, without sound and with the same sound events, each window drawing only its own part, which lines up with the whole. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
+  "description": "The nineteen pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; and white noise at any level sets off no onsets; the quality scales the render target against the window's device pixels and a resize drag remakes it only once it ends; each star group lights in turn on onsets, the fireflies' sync rises during an onset's envelope, and the murmuration's birds never change in number; each page holds its frame rate cap on WebGL2 at the default quality with its target the window's size by the device's pixels and the quality, answers an onset of each band group within 100 ms and is back to its no-sound look 10 s after, and draws nothing while hidden, with a shot of each; and every page draws the same pixels in two windows at a forced moment, without sound and with the same sound events, each window drawing only its own part, which lines up with the whole. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
   "steps": [
     {
       "id": "start",
@@ -353,7 +353,7 @@
     {
       "id": "noise",
       "title": "White noise, at any level, sets off no onsets",
-      "text": "The made-up sound becomes white noise stepping through five levels (5%, 40%, 100%, 15%, 70%, 1.5 s each): every band rises and falls together, so no group of bands stands out from the others and the page finds no onsets (each group's events in its last 10 s: none), though it hears every frame.",
+      "text": "The made-up sound becomes white noise stepping through five levels (5%, 40%, 100%, 15%, 70%, 1.5 s each): every band rises and falls together, so no group of bands stands out from the others and the page finds no onsets (each group's events in its last 10 s: none), though it hears every frame. The ant farm and civilization hear it the same way, 9 s each, and find none either; then the murmuration again.",
       "kind": "auto",
       "run": [
         {
@@ -387,6 +387,90 @@
             "timeoutMs": 15000
           },
           "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 9000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 1500,
+            "want": {
+              "heardSome": true,
+              "info.events.low": 0,
+              "info.events.mid": 0,
+              "info.events.high": 0
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 9000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 1500,
+            "want": {
+              "heardSome": true,
+              "info.events.low": 0,
+              "info.events.mid": 0,
+              "info.events.high": 0
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
         },
         {
           "method": "background.sound",
@@ -2319,6 +2403,182 @@
         }
       ],
       "verify": "Behind the pane: coloured paper planes or cranes over a dithered coast and mountains, in 256-colour pixel art, jerkily.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "page-ant-farm",
+      "title": "Ant farm: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z&age=0.45"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 2000,
+            "want": {
+              "webgl2": true,
+              "underCap": true,
+              "holdsCap": true,
+              "moving": true,
+              "info.gl": "webgl2",
+              "info.error": null,
+              "targetMatches": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "hidden": true,
+            "sampleMs": 1200,
+            "want": {
+              "drawn": 0,
+              "info.paused": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "hidden": false,
+            "sampleMs": 800,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "Behind the pane: a glass ant farm on a desk, its soil dug into tunnels and chambers, ants in them and on the surface.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "page-civilization",
+      "title": "Civilization: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z&year=1890"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 2000,
+            "want": {
+              "webgl2": true,
+              "underCap": true,
+              "holdsCap": true,
+              "moving": true,
+              "info.gl": "webgl2",
+              "info.error": null,
+              "targetMatches": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "hidden": true,
+            "sampleMs": 1200,
+            "want": {
+              "drawn": 0,
+              "info.paused": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "hidden": false,
+            "sampleMs": 800,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "Behind the pane: a city by a river seen from the air, of the era the date gives.",
       "shots": {
         "windows": "main"
       }
@@ -4431,6 +4691,266 @@
           "expect": "\"matches\":true"
         },
         {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html?t=2026-06-21T22:30:00Z&pixelhash=1&age=0.45"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.full",
+              "info.pixelsSig"
+            ],
+            "near": {
+              "info.pixelsSig": 2
+            },
+            "want": true,
+            "page": "ant-farm",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 300,
+            "want": {
+              "info.seed": 413
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "window": "{{newestWindow}}",
+            "page": "ant-farm",
+            "sampleMs": 300,
+            "want": {
+              "info.seed": 413
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5,all:0.7&age=0.45"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.full",
+              "info.pixelsSig"
+            ],
+            "near": {
+              "info.pixelsSig": 2
+            },
+            "want": true,
+            "page": "ant-farm",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 600,
+            "want": {
+              "info.partLinesUp": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "window": "{{newestWindow}}",
+            "page": "ant-farm",
+            "sampleMs": 600,
+            "want": {
+              "info.partLinesUp": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-06-21T22:30:00Z&pixelhash=1&year=1890"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.full",
+              "info.pixelsSig"
+            ],
+            "near": {
+              "info.pixelsSig": 2
+            },
+            "want": true,
+            "page": "civilization",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 300,
+            "want": {
+              "info.seed": 413
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "window": "{{newestWindow}}",
+            "page": "civilization",
+            "sampleMs": 300,
+            "want": {
+              "info.seed": 413
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5,all:0.7&year=1890"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.full",
+              "info.pixelsSig"
+            ],
+            "near": {
+              "info.pixelsSig": 2
+            },
+            "want": true,
+            "page": "civilization",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 600,
+            "want": {
+              "info.partLinesUp": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "window": "{{newestWindow}}",
+            "page": "civilization",
+            "sampleMs": 600,
+            "want": {
+              "info.partLinesUp": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
           "method": "settings.set",
           "params": {
             "key": "backgroundScreenSpace",
@@ -5179,6 +5699,86 @@
           "expect": "\"matches\":true"
         },
         {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html?t=2026-06-21T22:30:00Z&pixelhash=1&age=0.45"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "ant-farm",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-06-21T22:30:00Z&pixelhash=1&year=1890"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "civilization",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
           "method": "window.close",
           "params": {
             "window": "{{newestWindow}}"
@@ -5708,6 +6308,66 @@
             "timeoutMs": 15000
           },
           "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html?t=2026-06-21T22:30:00Z&continuity=1&age=0.45"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-06-21T22:30:00Z&continuity=1&year=1890"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
         }
       ],
       "verify": "The last page behind the pane."
@@ -5983,9 +6643,276 @@
       "verify": "The plant, growing."
     },
     {
+      "id": "ant-farm-colony",
+      "title": "The ant farm's colony grows with its age, and the sound reaches its ants",
+      "text": "The ant farm at a forced moment, its colony held at 45% of its life (`age`): its plan says that through its life, from 12% to 50% of it, the tunnels dug grow longer and the workers more (`plan.ok`), and its queen lives. Then with made-up sound (a low onset, a middle one and a high one, and the loudness gate open): a low onset scatters the ants round a point of a tunnel, the high and middle ones send a relay of ants on, and the gate brings a swarm of workers out of the entrance onto the surface.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html?t=2026-12-21T23:00:00Z&age=0.45"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 400,
+            "want": {
+              "info.extra.plan.ok": true,
+              "info.extra.queen": true,
+              "info.error": null
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html?t=2026-12-21T23:00:00Z&age=0.45&events=low:0.3:1,mid:1:1:0.4,high:2:1:-0.3&gates=all:1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 400,
+            "want": {
+              "info.extra.reacting.scatter": true,
+              "info.extra.reacting.relay": true,
+              "info.extra.reacting.swarm": true
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The ant farm behind the pane."
+    },
+    {
+      "id": "civilization-timeline",
+      "title": "Civilization's era follows the date, its buildings grow in number over time, and the sound reaches the city",
+      "text": "Civilization at a forced moment and a forced date (`year`): at 10500 BCE the ice age, at 1350 the middle ages, at 1890 the industrial city, at 2300 the far future; and held at an era by its Era setting (`hold=medieval`), the middle ages. Its plan says the buildings standing grow in number from 4000 BCE to 2020 and are many times more at the end than at the start (`plan.ok`). Then at night with made-up sound (onsets of each group, the loudness gate open): an onset lights a district and sends a surge of traffic through it, and the gate brings festival lanterns and fireworks.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-12-21T23:00:00Z&year=-10500"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 400,
+            "want": {
+              "info.extra.era": "ice",
+              "info.extra.plan.ok": true,
+              "info.error": null
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-12-21T23:00:00Z&year=1350"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 400,
+            "want": {
+              "info.extra.era": "medieval"
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-12-21T23:00:00Z&year=1890"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 400,
+            "want": {
+              "info.extra.era": "industrial"
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-12-21T23:00:00Z&year=2300"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 400,
+            "want": {
+              "info.extra.era": "farfuture"
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-12-21T23:00:00Z&hold=medieval"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 400,
+            "want": {
+              "info.extra.era": "medieval",
+              "info.extra.hold": "medieval"
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-12-21T23:00:00Z&year=1890&light=night&events=low:0.3:1,mid:1:1:0.4,high:2:1:-0.3&gates=all:1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 400,
+            "want": {
+              "info.extra.reacting.district": true,
+              "info.extra.reacting.surge": true,
+              "info.extra.reacting.festival": true
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The city behind the pane, by night, with fireworks."
+    },
+    {
       "id": "by-hand-look",
       "title": "By hand: how they look",
-      "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes, and open its Page settings and move each one. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams, jumps or flicker (none on the hour either), and reads as its name says: the sky, the plant, the aquarium and the city as near photographs as a page gets, the paper flight as a screen saver of around 1990; resize the window by dragging its edge: the picture stretches during the drag and sharpens once it ends; at 100% quality it is one to one with the screen; each setting does what its label says, and the page follows it without loading again. The vintage ones look like their era but copy no real product. The plant is shown first, at its own address with no forced time (the automatic steps leave pages at a forced moment, where nothing moves on): at its Growth rate's top, 1000 times, a life takes about 1.6 to 2.9 hours, so a minute shows about 1% of it (the stems lengthening, leaves unfolding); at 60 times a life takes a day or two.",
+      "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes, and open its Page settings and move each one. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams, jumps or flicker (none on the hour either), and reads as its name says: the sky, the plant, the aquarium, the city, the ant farm and civilization as near photographs as a page gets, the paper flight as a screen saver of around 1990; resize the window by dragging its edge: the picture stretches during the drag and sharpens once it ends; at 100% quality it is one to one with the screen; each setting does what its label says, and the page follows it without loading again. The vintage ones look like their era but copy no real product. The plant is shown first, at its own address with no forced time (the automatic steps leave pages at a forced moment, where nothing moves on): at its Growth rate's top, 1000 times, a life takes about 1.6 to 2.9 hours, so a minute shows about 1% of it (the stems lengthening, leaves unfolding); at 60 times a life takes a day or two. The ant farm: a glass formicarium on a desk, its tunnels and chambers dug into the soil, the queen among her brood, workers resting, tending, digging and carrying soil up to the mound, foragers going to the food on the surface; each ant walks with its legs in a tripod gait and its antennae moving; its Colony growth rate (a logarithmic slider, 1 to 100 000 times, 60 by default) speeds the colony up from where it is, and its Soil and Glass tint change the look. Civilization: a city by a river seen from the air, drifting slowly round it, in the era its date gives (ice-age tents, huts, a village of longhouses among fields, a walled town, a classical city, a medieval town with its cathedral rising over decades, domes, factories and railways, towers and highways, green towers and craft in the air); its Time scale (a logarithmic slider, a day to ten years a second) moves the date on from where it is, buildings rising as they are built; Time of day, Era (hold at one), Camera distance, Depth of field, Haze and Seasons do what they say.",
       "kind": "manual",
       "run": [
         {
@@ -6014,12 +6941,12 @@
           }
         }
       ],
-      "verify": "All seventeen look right."
+      "verify": "All nineteen look right."
     },
     {
       "id": "by-hand-sound",
       "title": "By hand: the sound-reactive pages follow the system's own sound",
-      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the low, middle or high bands against the others) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. The fireflies flash together on the beat and drift apart after it; the murmuration splits in two on a long bass passage and comes together again, never losing a bird; each star group lights in turn on the beats. Set a page's Sound strength to 0: it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
+      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the low, middle or high bands against the others) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. The fireflies flash together on the beat and drift apart after it; the murmuration splits in two on a long bass passage and comes together again, never losing a bird; each star group lights in turn on the beats. In the ant farm a kick scatters the ants of a tunnel, which gather again, and a hi-hat sends a relay of foragers on; a long loud passage brings a swarm of workers out onto the surface, going back in as it ends. In civilization a beat lights a district and sends a surge of traffic through it; a long loud passage brings lanterns and fireworks over the city (bonfires before the age of gunpowder). Set a page's Sound strength to 0: it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
       "kind": "manual",
       "run": [
         {
@@ -6070,7 +6997,7 @@
     {
       "id": "by-hand-cost",
       "title": "By hand: the cost feels low",
-      "text": "With a page behind the panes, open Task Manager (Windows; termpaper.exe and msedgewebview2.exe, and the GPU column), top or the System Monitor (Linux), or Activity Monitor (Mac). Each page takes a few percent of a core and little of the GPU; the plant, the aquarium, the city and the fractal flight the most, the games a moment's more as a round starts; at 50% quality each holds its frame rate. Typing in the pane stays as quick as without a background. Minimise the window: the cost goes to nothing.",
+      "text": "With a page behind the panes, open Task Manager (Windows; termpaper.exe and msedgewebview2.exe, and the GPU column), top or the System Monitor (Linux), or Activity Monitor (Mac). Each page takes a few percent of a core and little of the GPU; the plant, the aquarium, the city, civilization and the fractal flight the most, the games a moment's more as a round starts; at 50% quality each holds its frame rate. Typing in the pane stays as quick as without a background. Minimise the window: the cost goes to nothing.",
       "kind": "manual",
       "run": [],
       "verify": "The cost is low, and nothing while minimised."

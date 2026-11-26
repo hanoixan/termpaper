@@ -1,0 +1,2755 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ant farm</title>
+<meta name="description" content="A side view through the glass of a formicarium on a desk: a thin slab of soil between two panes, the colony's tunnels and chambers dug into it, the queen among her eggs, larvae and pupae, workers resting, tending the brood, digging and carrying soil to the mound, and foragers going up to the food on the surface and back. The colony grows by its own clock (60 times real time by default): founded by one queen, its first small workers after about eight weeks, then hundreds, its nest dug wider as it grows; when its queen dies it dwindles and a new colony is founded. Its history is planned from the seed and the colony's age, and every ant walks a path along that plan at an ant's pace, its legs in a tripod gait. Low onsets in the sound make the ants of a tunnel scatter and regroup, high ones set off a relay of foragers, middle ones a relay through the nest, and kept-up loudness brings a swarm of workers out onto the surface. Settings: colony growth rate, soil, glass tint, sound strength.">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#2a2119}</style>
+<!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
+<script type="application/termpaper-params">
+[
+{"id": "rate", "label": "Colony growth rate (times real time)", "type": "range", "min": 1, "max": 100000, "step": 1, "default": 60, "scale": "log", "stops": [1, 10, 60, 300, 1000, 10000, 100000], "clock": true, "live": true},
+{"id": "soil", "label": "Soil", "type": "choice", "options": [{"value": "loam", "label": "Garden loam"}, {"value": "sand", "label": "Desert sand"}, {"value": "clay", "label": "Red clay"}, {"value": "layers", "label": "Layered sand"}, {"value": "peat", "label": "Black earth"}], "default": "loam", "live": true},
+{"id": "glass", "label": "Glass tint", "type": "choice", "options": [{"value": "clear", "label": "Clear"}, {"value": "green", "label": "Green glass"}, {"value": "blue", "label": "Blue"}, {"value": "red", "label": "Red film (ants see no red)"}, {"value": "smoke", "label": "Smoked"}], "default": "clear", "live": true},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
+</script>
+</head>
+<body>
+<script>
+// ---- Termpaper background kit: the same in every page of backgrounds/ (scripts/backgrounds/kit.js;
+// node scripts/backgrounds/sync-kit.mjs puts it in each). One WebGL2 context, drawn at a capped frame
+// rate into a render target the quality scales against the window's own device pixels (1: one to one,
+// 0.5: half each way), remade only once a resize has ended; in screen space only the window's own part
+// of the desktop-sized scene is drawn. Paused while hidden, and a still picture where WebGL2 is missing
+// or lost.
+//
+// The rule for a page: its frame is a pure function of (seed, exact local time, settings, quality, size,
+// and the sound's events). No state carried from one frame to the next, no Math.random, no counting
+// frames, no time summed frame by frame, no seeding from the clock: time is `now()` (the exact local
+// clock, or the `t` the page was given), randomness is `rand(seed, ...keys)`, and the same inputs draw the
+// same picture in every window. The one memory is the record of the sound heard in the last 10 s, from
+// which the events and gates are derived, never simulation state. Raw loudness only opens slow gates;
+// events come from a band group's rise against the others; each event's effect is a fixed envelope that
+// ends within 10 s. Shaders are given time as phases (`loop`, `phase`), never as a large number. ----
+const Kit = (() => {
+  'use strict';
+  const query = new URLSearchParams(location.search);
+  // What Termpaper hands the page through its runtime: its quality, its settings' values (saved per page
+  // address; over the query's and the page's own defaults) and its seed, and their changes.
+  const host = window.termpaperParams && typeof window.termpaperParams.get === 'function' ? window.termpaperParams : null;
+  let given = host ? host.get() : null;
+  const changed = new Set();
+  if (host) host.onChange((p) => { given = p; for (const f of changed) f(); });
+  /** The page's own settings and their defaults (its `application/termpaper-params` block). */
+  const declared = (() => {
+    try {
+      const block = document.querySelector('script[type="application/termpaper-params"]');
+      return block ? JSON.parse(block.textContent || '[]') : [];
+    } catch (e) { return []; }
+  })();
+  /** Setting `name`: Termpaper's saved value, else the query's, else the page's declared default, else `fallback`. */
+  const param = (name, fallback) => {
+    const saved = given && given.values ? given.values[name] : undefined;
+    if (saved !== undefined) return saved;
+    if (query.has(name)) return query.get(name);
+    const own = declared.find((d) => d && d.id === name);
+    return own && own.default !== undefined ? own.default : fallback;
+  };
+  /** Switch `name`: on for true, 1, 'true' or 'on'. */
+  const flag = (name, fallback = false) => {
+    const v = param(name, fallback);
+    return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
+  };
+  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const colour = (name, fallback = '#ffffff') => {
+    const v = String(param(name, fallback));
+    const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  };
+  /** Whether setting `name` is given (saved, or in the query), not left to the page. */
+  const has = (name) => (given && given.values && given.values[name] !== undefined) || query.has(name);
+  /** Setting `name` as a number within lo..hi, or `fallback` when it is not given. */
+  const num = (name, fallback, lo = -Infinity, hi = Infinity) => {
+    const v = parseFloat(String(param(name, '')));
+    return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+  };
+  /**
+   * The quality, 0 to 1: Termpaper's, or the `quality` parameter (0.5 by default). It is the render
+   * target's scale against the window's device pixels, and picks the page's tier of work (`tier`).
+   */
+  const quality = () => Math.min(1, Math.max(0, given && Number.isFinite(given.quality) ? given.quality : num('quality', 0.5, 0, 1)));
+  /** The tier of work the quality asks for: 0 (under 30%), 1 (to 55%, the default's), 2 (to 80%), 3. */
+  const tier = () => { const q = quality(); return q < 0.3 ? 0 : q < 0.55 ? 1 : q < 0.8 ? 2 : 3; };
+  /** The page's seed: its window's (Termpaper's), or the `seed` parameter, or 413. */
+  const seed = () => (given && Number.isFinite(given.seed) ? given.seed >>> 0 : num('seed', 413) >>> 0);
+  /** The forced time (`t`: an ISO date or milliseconds since the epoch), as the local clock reads it then. */
+  const forced = (() => {
+    const t = query.get('t');
+    if (!t) return null;
+    const utc = /^-?\d+$/.test(t) ? Number(t) : Date.parse(t);
+    return Number.isFinite(utc) ? utc - new Date(utc).getTimezoneOffset() * 60000 : null;
+  })();
+  /** The exact local time, in milliseconds since the epoch plus the local offset (or the forced time). */
+  const now = () => (forced !== null ? forced
+    : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
+  const html = document.documentElement;
+  /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
+  const state = {
+    page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, tier: 0, seed: 0,
+    // The render target: the whole scene's size (`full`), the canvas's (`width`, `height`), the part of
+    // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
+    // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
+    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, slices: 1, sliced: false, starsInTurn: null, starsHeard: null,
+    pixels: null, pixelsCoarse: null, pixelsSig: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null, continuity: null,
+  };
+  let more = () => null;
+  window.termpaperInfo = () => ({ ...state, extra: more() });
+
+  /**
+   * A number 0..1 from a seed and any keys (numbers or text), the same for the same ones each time: the
+   * page's randomness (rand(seed, star, 'x')).
+   */
+  const rand = (s, ...keys) => {
+    let h = (s >>> 0) ^ 0x9e3779b9;
+    for (const k of keys) {
+      const text = String(k);
+      for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+      h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+      h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+      h ^= h >>> 16;
+    }
+    h = Math.imul(h ^ (h >>> 15), h | 1);
+    h ^= h + Math.imul(h ^ (h >>> 7), h | 61);
+    return ((h ^ (h >>> 14)) >>> 0) / 4294967296;
+  };
+
+  /**
+   * A seeded sequence of numbers 0..1, each call the next: for a computation run from a fixed start each
+   * time (a game round's plan, from the seed and the round), never carried from frame to frame.
+   */
+  const stream = (seed) => {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  // ---- Sound, by the rules: a band group counts only against the mean of the others, an onset is a
+  // sudden rise of that balance, raw loudness only opens slow gates, and every effect of an event is a
+  // fixed envelope from its onset time, its group, its strength and the seed, over at most 10 s.
+  //
+  // The one memory a page keeps is the record of what it heard: the frames of the last 10 s (from
+  // Termpaper, stamped with when they were heard, the same for every window). The events and the gates
+  // are pure functions of that record and the time, so every window hearing the same sound finds the same
+  // onsets, give or take a frame. ----
+  const BANDS = 32;
+  const GROUPS = ['low', 'mid', 'high'];
+  /** The bands of each group: under 150 Hz, to 1.5 kHz, above. */
+  const RANGES = [[0, 8], [8, 20], [20, 32]];
+  /** The record holds 20 s: an onset's place in the stars' round counts the onsets of the 10 s before it. */
+  const RECORD_MS = 20500;
+  const LIFE_MS = 10000;
+  /**
+   * An onset: the balance up by RISE (the low group's higher: its few bins swing more by chance) over its
+   * lowest of the last LOOKBACK ms, the group itself up by RAW. Each frame's groups are the mean of its
+   * own and the frame before's, so a one-frame swing counts for half.
+   */
+  const ONSET = { rise: [0.16, 0.12, 0.12], raw: 0.06, floor: 0.1, lookback: 300, refractory: 160 };
+  const record = [];
+  let recordVersion = 0;
+  const groupsOf = (bands) => RANGES.map(([a, b]) => {
+    let s = 0;
+    for (let i = a; i < b; i++) s += bands[i] || 0;
+    return s / (b - a);
+  });
+  const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
+  /** Local milliseconds of a UTC time, as now() counts. */
+  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
+  const keep = (frame) => {
+    const at = localOf(frame.at || Date.now());
+    if (record.length && at <= record[record.length - 1].at) return;
+    const bands = Float32Array.from(frame.bands || []);
+    const raw = groupsOf(bands);
+    const before = record[record.length - 1];
+    const g = before ? raw.map((v, i) => (v + before.raw[i]) / 2) : raw;
+    record.push({ at, bands, raw, g, level: frame.level || 0 });
+    while (record.length && record[0].at < at - RECORD_MS) record.shift();
+    recordVersion++;
+  };
+  /**
+   * The onsets in `frames` (sorted by time): for each group, the first frame of a run in which its balance
+   * rose sharply over its lowest of the lookback, the group itself rose too, and it is not faint. A frame
+   * without a full lookback before it in the record is not judged (a window that joins late agrees from
+   * then on).
+   */
+  const detect = (frames) => {
+    const found = [];
+    const start = frames.length ? frames[0].at : 0;
+    const hit = frames.map(() => [false, false, false]);
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (f.at - ONSET.lookback < start) continue;
+      const bal = balanceOf(f.g);
+      for (let x = 0; x < 3; x++) {
+        let lowBal = Infinity, lowRaw = Infinity;
+        for (let j = i - 1; j >= 0 && frames[j].at >= f.at - ONSET.lookback; j--) {
+          lowBal = Math.min(lowBal, balanceOf(frames[j].g)[x]);
+          lowRaw = Math.min(lowRaw, frames[j].g[x]);
+        }
+        if (lowBal === Infinity) continue;
+        const rise = bal[x] - lowBal;
+        hit[i][x] = rise > ONSET.rise[x] && f.g[x] - lowRaw > ONSET.raw && f.g[x] > ONSET.floor;
+        if (!hit[i][x]) continue;
+        let first = true;
+        for (let j = i - 1; j >= 0 && frames[j].at > f.at - ONSET.refractory; j--) if (hit[j][x]) first = false;
+        if (first) {
+          found.push({
+            t: f.at, group: GROUPS[x], strength: Math.min(1, 0.3 + 0.7 * (rise - ONSET.rise[x]) / 0.3),
+            pan: Math.max(-1, Math.min(1, bal[2] - bal[0])),
+          });
+        }
+      }
+    }
+    return found;
+  };
+  let detected = { version: -1, events: [] };
+  /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
+  const forcedEvents = (() => {
+    const text = query.get('events');
+    if (text === null) return null;
+    return text.split(',').filter(Boolean).map((e) => {
+      const [group, ago, strength, pan] = e.split(':');
+      return { group, ago: parseFloat(ago) || 0, strength: parseFloat(strength ?? '1'), pan: parseFloat(pan ?? '0') || 0 };
+    }).filter((e) => GROUPS.includes(e.group));
+  })();
+  const forcedGates = (() => {
+    const text = query.get('gates');
+    if (text === null) return null;
+    return Object.fromEntries(text.split(',').filter(Boolean).map((g) => {
+      const [name, v] = g.split(':');
+      return [name, Math.max(0, Math.min(1, parseFloat(v ?? '1')))];
+    }));
+  })();
+  /** The harness's probe: what a frame is drawn with in place of sound, while it measures the page. */
+  let probe = null;
+  /** Sound strength: the page's setting `sound`, 0 to 1 (0, no sound for this page). */
+  const strength = () => num('sound', 1, 0, 1);
+  /** The events of the last 10 s at `at` (local ms), oldest first, their strength by the page's. */
+  const eventsAt = (at) => {
+    const s = strength();
+    if (s <= 0) return [];
+    let list;
+    if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else if (forcedEvents) list = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else {
+      if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+      list = detected.events;
+    }
+    return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+  };
+  /**
+   * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
+   * over a second, at any time in the last two (so it holds about 2 s), against `over`.
+   */
+  const gateAt = (at, name, over = 0.4) => {
+    if (strength() <= 0) return 0;
+    if (probe) return probe.gates[name] ?? 0;
+    if (forcedGates) return forcedGates[name] ?? 0;
+    const x = GROUPS.indexOf(name);
+    let most = 0;
+    for (let end = at; end >= at - 2000; end -= 250) {
+      let sum = 0, n = 0;
+      for (let i = record.length - 1; i >= 0 && record[i].at > end - 1000; i--) {
+        if (record[i].at > end) continue;
+        sum += x < 0 ? record[i].level : record[i].g[x];
+        n++;
+      }
+      // A second needs most of its frames heard to count.
+      if (n >= 20) most = Math.max(most, sum / n);
+    }
+    const v = Math.max(0, Math.min(1, (most - over + 0.05) / 0.1));
+    return v * v * (3 - 2 * v);
+  };
+  /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
+  const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
+  /**
+   * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Without sound (Sound
+   * strength 0, or nothing heard for 2 s) each group holds a steady brightness of its own from the seed.
+   * With sound, each onset (of any band group) triggers the next group in turn (its place in the round is
+   * the count of the onsets in the 10 s before it), its flash lifting the group toward full brightness.
+   */
+  const starsAt = (at, s) => {
+    const base = [0, 1, 2, 3].map((g) => 0.42 + 0.3 * rand(s, 'starGroup', g));
+    const out = [0, 0, 0, 0];
+    const strengthNow = strength();
+    const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
+    if (heard) {
+      let all;
+      if (probe) all = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+      else if (forcedEvents) all = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+      else {
+        if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+        all = detected.events;
+      }
+      all = all.filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
+      for (let i = 0; i < all.length; i++) {
+        const e = all[i];
+        const age = (at - e.t) / 1000;
+        if (age >= 6) continue;
+        let rank = 0;
+        for (let j = i - 1; j >= 0 && all[j].t >= e.t - LIFE_MS; j--) rank++;
+        out[rank % 4] += e.strength * strengthNow * env.flash(age, 0.7, 6);
+      }
+    }
+    const v = out.map((x, g) => base[g] + (1 - base[g]) * Math.min(1.4, x));
+    // How far each group is lifted by its triggers, 0 to 1.4 (the harness reads the turn from it).
+    v.lift = out.map((x) => Math.min(1.4, x));
+    v.heard = !!heard;
+    return v;
+  };
+  let unlisten = null;
+  const followListening = () => {
+    const want = strength() > 0;
+    const s = window.termpaperSound;
+    if (want && !unlisten && s && typeof s.listen === 'function') unlisten = s.listen(keep);
+    else if (!want && unlisten) {
+      unlisten();
+      unlisten = null;
+      record.length = 0;
+      recordVersion++;
+    }
+    state.sound = want ? (unlisten ? 'listening' : 'none') : 'off';
+  };
+
+  /** The envelopes an event's effect follows, from its age in seconds; each is 0 from its life on (at most 10 s). */
+  const env = {
+    /**
+     * A push: up quickly (over about `rise` s), then back to 0 by `life`: smoothly, never faster than it
+     * came, or with `rock`, swinging back past 0 that many times as it settles (a sway).
+     */
+    push(age, { rise = 0.12, life = 8, rock = 0 } = {}) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const up = 1 - Math.exp(-age / rise);
+      const x = age / end;
+      const down = rock ? Math.cos(Math.PI * 2 * rock * x) * (1 - x) * (1 - x) : 1 - x * x * (3 - 2 * x);
+      return up * down;
+    },
+    /** A flash: at once, then fading (by half every `half` s), to 0 by `life`. */
+    flash(age, half = 0.3, life = 3) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const x = age / end;
+      return Math.pow(0.5, age / half) * (1 - x * x);
+    },
+    /** A ripple: the radius it has reached at `speed` a second, and how strong it still is (a flash). */
+    ripple(age, speed = 1, half = 0.6, life = 4) {
+      return { radius: Math.max(0, age) * speed, strength: env.flash(age, half, life) };
+    },
+  };
+
+  /**
+   * A deterministic path: a point at path time `s` for the seed and a key, a sum of slow sines (`size` each
+   * way, `period` the slowest's in seconds). Add pushes to `s` to move a thing along it.
+   */
+  const path = (seed, key, s, { size = [1, 1, 1], period = 60, parts = 3 } = {}) => size.map((amp, axis) => {
+    let v = 0;
+    for (let i = 0; i < parts; i++) {
+      const f = (1 + i + rand(seed, key, axis, i, 'f')) / period;
+      v += amp * Math.sin(2 * Math.PI * (f * s + rand(seed, key, axis, i, 'p'))) / (1 + i);
+    }
+    return v / 1.6;
+  });
+
+  // Column-major 4x4 matrices.
+  const m4 = {
+    perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+    },
+    lookAt(eye, at, up) {
+      let zx = eye[0] - at[0], zy = eye[1] - at[1], zz = eye[2] - at[2];
+      let l = Math.hypot(zx, zy, zz) || 1;
+      zx /= l; zy /= l; zz /= l;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      l = Math.hypot(xx, xy, xz) || 1;
+      xx /= l; xy /= l; xz /= l;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]), -(yx * eye[0] + yy * eye[1] + yz * eye[2]), -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1,
+      ]);
+    },
+    multiply(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        let s = 0;
+        for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+        o[c * 4 + r] = s;
+      }
+      return o;
+    },
+  };
+
+  const glsl = {
+    /** A full-screen triangle with no attributes: vUv 0..1 over the screen. */
+    screen: 'out vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n',
+    /** The pixel's place in the whole scene (gl_FragCoord is the canvas's, which may hold only a part). */
+    frag: 'uniform vec2 kOrigin;\nvec2 fragPx() { return gl_FragCoord.xy + kOrigin; }\n',
+    /**
+     * Hashes, value noise, fbm and curl noise. Every hash is the seed's own (`kSeed`, set by the kit from
+     * the page's seed as each program is used), so whatever a page scatters or shapes with them differs
+     * from window to window, and is the same for the same seed.
+     */
+    noise: `
+uniform vec3 kSeed;
+float hash11(float p) { p = fract((p + kSeed.x) * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float hash12(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hash13(vec3 p) { p = fract((p + kSeed) * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec2 hash22(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 hash33(vec3 p) { p = fract((p + kSeed) * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float noise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
+    mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y),
+    u.z);
+}
+float fbm2(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * noise2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+float fbm3(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * noise3(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+vec3 noise3v(vec3 p) { return vec3(noise3(p), noise3(p + vec3(31.4, 7.1, 3.3)), noise3(p + vec3(-5.2, 17.8, -11.4))) * 2.0 - 1.0; }
+vec3 curl(vec3 p) {
+  const float e = 0.1;
+  vec3 x0 = noise3v(p - vec3(e, 0, 0)), x1 = noise3v(p + vec3(e, 0, 0));
+  vec3 y0 = noise3v(p - vec3(0, e, 0)), y1 = noise3v(p + vec3(0, e, 0));
+  vec3 z0 = noise3v(p - vec3(0, 0, e)), z1 = noise3v(p + vec3(0, 0, e));
+  return vec3((y1.z - y0.z) - (z1.y - z0.y), (z1.x - z0.x) - (x1.z - x0.z), (x1.y - x0.y) - (y1.x - y0.x)) / (2.0 * e);
+}
+`,
+  };
+
+  const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
+
+  /**
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
+   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
+   * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
+   * draws within one display frame: a target larger than that is drawn a band of rows at a time, up to 16 bands),
+   * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
+   * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
+   */
+  function start(o) {
+    state.page = o.name;
+    const cap = Math.max(1, o.fps || 30);
+    const fps = Math.min(cap, num('fps', cap, 1, cap));
+    state.fps = fps;
+    const scale = num('scale', 1, 0.1, 1);
+    // The render size by quality: a page's own size (`pixels`, 640 x 360 by default) at 0.6, from a
+    // sixteenth of it at 0 (160 x 90) to 2.25 times it at 1 (960 x 540), its sides growing evenly. A page
+    // drawn on a fixed grid of its own (`lines` and `pixelated`) keeps it.
+    let gl = null;
+    let app = null;
+    /** The time of the frame being drawn (local ms). */
+    let frameAt = now();
+    let running = false;
+    let told = false;
+    let timer = 0;
+    let raf = 0;
+    let due = 0;
+    const stop = () => {
+      running = false;
+      clearTimeout(timer);
+      if (raf) cancelAnimationFrame(raf);
+      timer = 0;
+      raf = 0;
+    };
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;display:block'
+      + (o.pixelated ? ';image-rendering:crisp-edges;image-rendering:pixelated' : '');
+    /** The part of the page this window shows (Termpaper's word, in screen space), in CSS px; null: all. */
+    let part = null;
+    /** Drawn round the part, for what bleeds over its edge (glow, bokeh), in CSS px. */
+    const MARGIN = 24;
+    /** The whole scene's size and the canvas's corner in it (from the bottom, as GL counts), in target px. */
+    let full = [1, 1];
+    let origin = [0, 0];
+    document.body.appendChild(canvas);
+    const still = (why, kind) => {
+      stop();
+      state.gl = kind;
+      state.error = why;
+      canvas.style.display = 'none';
+      html.style.background = o.still || '#000';
+      html.dataset.background = kind;
+      if (why) html.dataset.error = why;
+    };
+    followListening();
+    try {
+      gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
+    } catch (e) { gl = null; }
+    if (!gl) return still('no WebGL2', 'none');
+    /** The target's pixels a CSS px: the device's by the quality (a page on a fixed grid: the grid's). */
+    const ratio = () => (o.lines && o.pixelated
+      ? o.lines * Math.sqrt(scale) / Math.max(1, innerHeight)
+      : (window.devicePixelRatio || 1) * Math.max(0.05, quality()) * scale);
+    /** The layout for now: the whole scene's size, and the canvas's rect in it (from the top). */
+    const layout = () => {
+      const r = ratio();
+      const fw = Math.max(1, Math.round(innerWidth * r)), fh = Math.max(1, Math.round(innerHeight * r));
+      let x0 = 0, y0 = 0, x1 = fw, y1 = fh;
+      if (part) {
+        const clamp = (v, hi) => Math.max(0, Math.min(hi, v));
+        x0 = clamp(Math.floor((part.x - MARGIN) * r), fw);
+        y0 = clamp(Math.floor((part.y - MARGIN) * r), fh);
+        x1 = Math.max(x0 + 1, clamp(Math.ceil((part.x + part.w + MARGIN) * r), fw));
+        y1 = Math.max(y0 + 1, clamp(Math.ceil((part.y + part.h + MARGIN) * r), fh));
+      }
+      return { r, fw, fh, x0, y0, x1, y1 };
+    };
+    /** Set once the viewport is the kit's: the screen's viewport shifted again for a moved corner. */
+    let afterLayout = () => {};
+    /** Set once the harness's hashing is set up: a new layout is hashed afresh at the next frame. */
+    let relaid = () => {};
+    const apply = (l) => {
+      const cw = l.x1 - l.x0, ch = l.y1 - l.y0;
+      const grew = l.fw !== full[0] || l.fh !== full[1];
+      full = [l.fw, l.fh];
+      origin = [l.x0, l.fh - l.y1];
+      if (part) {
+        Object.assign(canvas.style, { left: `${l.x0 / l.r}px`, top: `${l.y0 / l.r}px`, width: `${cw / l.r}px`, height: `${ch / l.r}px` });
+      } else Object.assign(canvas.style, { left: '0px', top: '0px', width: '100%', height: '100%' });
+      state.full = [l.fw, l.fh];
+      state.part = part ? [part.x, part.y, part.w, part.h] : null;
+      state.dpr = window.devicePixelRatio || 1;
+      state.ratio = Math.round(l.r * 10000) / 10000;
+      if (cw !== canvas.width || ch !== canvas.height || !state.width) {
+        canvas.width = cw;
+        canvas.height = ch;
+        state.remakes++;
+      }
+      state.width = cw;
+      state.height = ch;
+      if (grew && app && app.resize) app.resize(l.fw, l.fh);
+      afterLayout();
+      relaid();
+    };
+    // A resize remakes the target only once it has ended (no resize for SETTLE ms): meanwhile the last one
+    // is stretched. A move of the part alone (a window moved in screen space) is drawn at once.
+    const SETTLE = 300;
+    let settle = 0;
+    const size = (now) => {
+      const l = layout();
+      const same = l.x1 - l.x0 === canvas.width && l.y1 - l.y0 === canvas.height && l.fw === full[0] && l.fh === full[1];
+      clearTimeout(settle);
+      if (now || same || !state.width) apply(l);
+      else settle = setTimeout(() => apply(layout()), SETTLE);
+    };
+    size(true);
+
+    const vao = gl.createVertexArray();
+    // The page draws the whole scene's coordinates (`width`, `height`, and its viewports in them); on the
+    // screen the kit shifts each viewport by the canvas's corner, so only the part's pixels are drawn, and
+    // a program that declares `kOrigin` (glsl.frag's fragPx) is told the shift for its own pixel patterns.
+    // While the whole scene is captured (`capture`), the screen is a target of the whole scene's size.
+    let capture = null;
+    let onScreen = true;
+    const rawBind = gl.bindFramebuffer.bind(gl), rawViewport = gl.viewport.bind(gl), rawUse = gl.useProgram.bind(gl);
+    // The viewport last asked for, set again (shifted or not) whenever the target changes.
+    let asked = [0, 0, 1, 1];
+    const setViewport = () => (onScreen && !capture
+      ? rawViewport(asked[0] - origin[0], asked[1] - origin[1], asked[2], asked[3])
+      : rawViewport(asked[0], asked[1], asked[2], asked[3]));
+    gl.bindFramebuffer = (target, fb) => {
+      if (target === gl.READ_FRAMEBUFFER) return rawBind(target, fb);
+      onScreen = fb === null;
+      rawBind(target, fb === null ? (capture ? capture.fbo : slicing ? kept.fbo : null) : fb);
+      setViewport();
+      if (slicing) { if (onScreen) scissorScreen(); else gl.disable(gl.SCISSOR_TEST); }
+    };
+    gl.viewport = (x, y, w, h) => { asked = [x, y, w, h]; setViewport(); };
+    afterLayout = () => { setViewport(); whole = true; };
+    // Progressive drawing, for a costly page whose target holds more pixels than it draws in a display
+    // frame (`o.slicePixels`): it is drawn into a kept picture (`kept`) a band of rows at a time, round
+    // `slices` bands, and the whole kept picture is shown each frame, so the display keeps its rate and a
+    // full-quality picture completes over a few frames. The page's own passes at the whole scene's size
+    // are cut to the same band where it says so (`slice`). A new layout, a capture and a probe draw whole.
+    let slices = 1, band = 0, kept = null, slicing = false, whole = true;
+    const keptFor = () => {
+      const w = canvas.width, h = canvas.height;
+      if (kept && kept.w === w && kept.h === h) return kept;
+      if (kept) { gl.deleteTexture(kept.tex); gl.deleteFramebuffer(kept.fbo); if (kept.depth) gl.deleteRenderbuffer(kept.depth); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer();
+      rawBind(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      let depth = null;
+      if (o.depth) {
+        depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      }
+      rawBind(gl.FRAMEBUFFER, null);
+      kept = { tex, fbo, depth, w, h };
+      return kept;
+    };
+    /** This frame's band, as rows of the canvas [y0, y1) from the bottom. */
+    const bandRows = () => {
+      const h = canvas.height;
+      return [Math.floor(band * h / slices), Math.floor((band + 1) * h / slices)];
+    };
+    const scissorScreen = () => {
+      const [y0, y1] = bandRows();
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, y0, canvas.width, y1 - y0);
+    };
+    gl.useProgram = (p) => {
+      rawUse(p);
+      const at = p && p.u ? p.u.kOrigin : null;
+      if (at) gl.uniform2f(at, capture ? 0 : origin[0], capture ? 0 : origin[1]);
+      const own = p && p.u ? p.u.kSeed : null;
+      if (own) gl.uniform3fv(own, seedShift());
+    };
+    // The seed's shift of the shaders' hashes (glsl.noise): three numbers 0 to 97, kept per seed.
+    let shiftFor = null, shift = null;
+    const seedShift = () => {
+      const s = seed();
+      if (shiftFor !== s) { shiftFor = s; shift = [0, 1, 2].map((i) => Math.round(rand(s, 'kSeed', i) * 97 * 1000) / 1000); }
+      return shift;
+    };
+    const program = (vs, fs, varyings) => {
+      const shader = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, HEAD + src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+          throw new Error(`${type === gl.VERTEX_SHADER ? 'vertex' : 'fragment'} shader: ${gl.getShaderInfoLog(s)}`);
+        }
+        return s;
+      };
+      const p = gl.createProgram();
+      gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs || 'out vec4 o;\nvoid main() { o = vec4(0.0); }\n'));
+      if (varyings) gl.transformFeedbackVaryings(p, varyings, gl.INTERLEAVED_ATTRIBS);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`link: ${gl.getProgramInfoLog(p)}`);
+      const found = new Map();
+      p.u = new Proxy({}, {
+        get: (_, name) => {
+          if (!found.has(name)) found.set(name, gl.getUniformLocation(p, name));
+          return found.get(name);
+        },
+      });
+      return p;
+    };
+    const buffer = (data, usage) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return b;
+    };
+    /** A vertex array for `prog` from parts: { buffer, layout: [[name, floats]...], divisor }. */
+    const mesh = (prog, parts) => {
+      const v = gl.createVertexArray();
+      gl.bindVertexArray(v);
+      for (const part of parts) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
+        const stride = part.layout.reduce((s, [, n]) => s + n, 0) * 4;
+        let off = 0;
+        for (const [name, n] of part.layout) {
+          const loc = gl.getAttribLocation(prog, name);
+          if (loc >= 0) {
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, n, gl.FLOAT, false, stride, off);
+            gl.vertexAttribDivisor(loc, part.divisor || 0);
+          }
+          off += n * 4;
+        }
+      }
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return v;
+    };
+    // A cycle's start for the seed: a fraction of its period (per period), the same for `loop`, `phase`
+    // and `lap`, so a count of cycles turns over exactly when its loop does.
+    const cycleStart = (period) => rand(seed(), 'cycle', Math.round(period * 1e4));
+    // The periods the page's cycles were asked for (the continuity reading checks each one's wrap).
+    const periodsAsked = new Set();
+    const cycleAt = (period) => {
+      periodsAsked.add(period);
+      const ms = period * 1000;
+      return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
+    };
+    const api = {
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      /** The time of the frame being drawn (local ms). */
+      now: () => frameAt,
+      /**
+       * The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock, and
+       * started at a point of its own for the seed and the period (so two windows' motions are not in step).
+       */
+      loop: (period) => cycleAt(period),
+      /** The same as an angle, 0 to 2 pi. */
+      phase: (period) => 2 * Math.PI * cycleAt(period),
+      /**
+       * A clock running at the rate setting `id` (a range the manifest marks `clock`), in seconds: kept
+       * where it was at each change of rate (Termpaper saves the change's real time, `<id>-t0`, and the
+       * clock's time then, `<id>-c0`), so it never jumps; `now x rate` before any change.
+       */
+      clock: (id, rate) => {
+        const r = num(id, rate);
+        const utc = frameAt + new Date(frameAt).getTimezoneOffset() * 60000;
+        return num(`${id}-c0`, 0) + (utc - num(`${id}-t0`, 0)) / 1000 * r;
+      },
+      /**
+       * How many cycles of `period` seconds have begun: it steps up exactly as `loop(period)` goes back to
+       * 0 (a page that counts cycles itself would step at another moment than its loop's: a jump).
+       */
+      lap: (period) => { periodsAsked.add(period); return Math.floor(frameAt / (period * 1000) + cycleStart(period)); },
+      /** The sound's events of the last 10 s at the frame's time, each { t, group, strength, pan }, with its `age` in s. */
+      events: () => eventsAt(frameAt).map((e) => ({ ...e, age: (frameAt - e.t) / 1000 })),
+      /** A slow gate (see gateAt), 0 to 1, for the frame's time. */
+      gate: (name, over) => gateAt(frameAt, name, over),
+      /** The sum of pushes (env.push with `shape`) of the events `pick` keeps, each by its strength. */
+      pushes(shape, pick = () => true) {
+        let sum = 0;
+        for (const e of eventsAt(frameAt)) if (pick(e)) sum += e.strength * env.push((frameAt - e.t) / 1000, shape);
+        return sum;
+      },
+      /** The frames heard in the last `ms` (the live trace's). */
+      frames: (ms) => framesAt(frameAt, ms),
+      /** Sound strength, 0 to 1. */
+      get strength() { return strength(); },
+      get seed() { return seed(); },
+      get quality() { return quality(); },
+      /** The whole scene's size in target pixels (the canvas may hold only a part of it). */
+      get width() { return full[0]; },
+      get height() { return full[1]; },
+      /** The tier of work (0 to 3) the quality asks for, and the value of a list for it (`tiered(a, b, c, d)`). */
+      get tier() { return tier(); },
+      tiered: (...v) => v[Math.min(v.length - 1, tier())],
+      /** The four star groups' brightness at the frame's time (see starsAt), each 0.45 to about 1. */
+      stars: () => {
+        const v = starsAt(frameAt, seed());
+        state.stars = v.map((x) => Math.round(x * 100) / 100);
+        state.starsHeard = v.heard;
+        // With made-up onsets (the harness's), whether they lit the groups in turn: the latest's group
+        // brightest, each earlier one's dimmer.
+        if (forcedEvents && forcedEvents.length) {
+          const n = forcedEvents.filter((e) => e.ago < 6).length;
+          let inTurn = n > 0;
+          for (let i = 1; i < Math.min(n, 4); i++) if (!(v.lift[(n - i) % 4] > v.lift[(n - i - 1) % 4])) inTurn = false;
+          state.starsInTurn = inTurn;
+        }
+        return v;
+      },
+      /**
+       * While drawing progressively, cuts the page's own pass into the frame's band (for a target of the
+       * whole scene's size, bound now); `unslice` lifts the cut. Nothing otherwise.
+       */
+      slice() {
+        if (!slicing) return;
+        const [y0, y1] = bandRows();
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, y0 + origin[1], full[0], y1 - y0);
+      },
+      unslice() { if (slicing) gl.disable(gl.SCISSOR_TEST); },
+      /** What `termpaperInfo` adds of the page's own (`extra`). */
+      info(f) { more = f; },
+      /** Draws the full-screen triangle (glsl.screen) with the program in use. */
+      fullscreen() {
+        gl.bindVertexArray(vao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      },
+    };
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      still('the WebGL context was lost', 'lost');
+    });
+    try {
+      app = o.setup(api);
+    } catch (e) {
+      return still(String((e && e.message) || e), 'failed');
+    }
+    state.gl = 'webgl2';
+    html.dataset.background = 'running';
+    // With the gputime parameter, each frame's GPU time where the engine can tell it (a timer query).
+    const gpuTimer = num('gputime', 0) ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
+    const timing = [];
+    const timed = (draw) => {
+      if (!gpuTimer) return draw();
+      const q = gl.createQuery();
+      gl.beginQuery(gpuTimer.TIME_ELAPSED_EXT, q);
+      try { draw(); } finally { gl.endQuery(gpuTimer.TIME_ELAPSED_EXT); }
+      timing.push(q);
+      while (timing.length && gl.getQueryParameter(timing[0], gl.QUERY_RESULT_AVAILABLE)) {
+        const done = timing.shift();
+        if (!gl.getParameter(gpuTimer.GPU_DISJOINT_EXT)) {
+          const ms = gl.getQueryParameter(done, gl.QUERY_RESULT) / 1e6;
+          state.gpuMs = state.gpuMs === null ? ms : Math.round((state.gpuMs * 0.9 + ms * 0.1) * 1000) / 1000;
+        }
+        gl.deleteQuery(done);
+      }
+      if (timing.length > 8) gl.deleteQuery(timing.shift());
+    };
+    // A resize, heard or found at a frame (an engine may hold its event back): each restarts the wait.
+    let seen = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+    const resized = () => {
+      const now = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+      if (now.every((v, i) => v === seen[i])) return;
+      seen = now;
+      if (state.gl === 'webgl2') size(false);
+    };
+    addEventListener('resize', resized);
+    // Termpaper's word of the part this window shows (screen space), or null for the whole page.
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !e.data || e.data.termpaperBackground !== 'part') return;
+      const v = e.data.part;
+      const next = v && [v.x, v.y, v.w, v.h].every(Number.isFinite) && v.w > 0 && v.h > 0 ? { x: v.x, y: v.y, w: v.w, h: v.h } : null;
+      if (JSON.stringify(next) === JSON.stringify(part)) return;
+      part = next;
+      if (state.gl === 'webgl2') size(false);
+    });
+
+    // With the pixelhash parameter, a hash of the whole scene the frame drew (the harness compares
+    // windows' with it), drawn again off screen at the whole scene's size every half second; and how
+    // much of the canvas matches that scene where it lies in it (`partMatch`: its parts line up).
+    const hashing = num('pixelhash', 0) > 0;
+    let readBack = new Uint8Array(0);
+    const hashOf = (px) => {
+      let hash = 0x811c9dc5;
+      for (let i = 0; i < px.length; i += 4) hash = Math.imul(hash ^ (px[i] | (px[i + 1] << 8) | (px[i + 2] << 16)), 0x01000193);
+      return (hash >>> 0).toString(16);
+    };
+    /** The canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
+    /** 32 x 18 blocks' mean light, 0 to 255, of pixels `px` (`w` x `h`, RGBA). */
+    const signature = (px, w, h) => {
+      const sig = [];
+      for (let j = 0; j < 18; j++) for (let i = 0; i < 32; i++) {
+        const x0 = Math.floor(i * w / 32), x1 = Math.floor((i + 1) * w / 32), y0 = Math.floor(j * h / 18), y1 = Math.floor((j + 1) * h / 18);
+        let sum = 0, n = 0;
+        for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) { const q = (y * w + x) * 4; sum += 0.3 * px[q] + 0.59 * px[q + 1] + 0.11 * px[q + 2]; n++; }
+        sig.push(n ? Math.round(sum / n * 10) / 10 : 0);
+      }
+      return sig;
+    };
+    /** The signature of what the canvas holds now. */
+    const canvasSig = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return signature(readBack, w, h);
+    };
+    const pixelHash = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return hashOf(readBack);
+    };
+    let capturedAt = -Infinity;
+    relaid = () => { capturedAt = -Infinity; };
+    const captureWhole = (at) => {
+      const [fw, fh] = full;
+      const fbo = gl.createFramebuffer();
+      const tex = gl.createRenderbuffer();
+      rawBind(gl.FRAMEBUFFER, fbo);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, tex);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, fw, fh);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, tex);
+      let depth = null;
+      if (o.depth) {
+        depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, fw, fh);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      }
+      const whole = new Uint8Array(fw * fh * 4);
+      const mine = new Uint8Array(canvas.width * canvas.height * 4);
+      try {
+        rawBind(gl.FRAMEBUFFER, null);
+        gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, mine);
+        capture = { fbo };
+        rawBind(gl.FRAMEBUFFER, fbo);
+        onScreen = true;
+        rawViewport(0, 0, fw, fh);
+        gl.clear(gl.COLOR_BUFFER_BIT | (o.depth ? gl.DEPTH_BUFFER_BIT : 0));
+        drawAt(at);
+        rawBind(gl.FRAMEBUFFER, fbo);
+        gl.readPixels(0, 0, fw, fh, gl.RGBA, gl.UNSIGNED_BYTE, whole);
+      } finally {
+        capture = null;
+        rawBind(gl.FRAMEBUFFER, null);
+        onScreen = true;
+        setViewport();
+        gl.deleteFramebuffer(fbo);
+        gl.deleteRenderbuffer(tex);
+        if (depth) gl.deleteRenderbuffer(depth);
+      }
+      state.pixels = hashOf(whole);
+      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      {
+        let hc = 0x811c9dc5;
+        for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
+          let r = 0, g = 0, b = 0, n = 0;
+          for (let y = by; y < Math.min(fh, by + 16); y++) for (let x = bx; x < Math.min(fw, bx + 16); x++) { const i = (y * fw + x) * 4; r += whole[i]; g += whole[i + 1]; b += whole[i + 2]; n++; }
+          hc = Math.imul(hc ^ (((r / n) >> 3) | (((g / n) >> 3) << 5) | (((b / n) >> 3) << 10)), 0x01000193);
+        }
+        state.pixelsCoarse = (hc >>> 0).toString(16);
+        // And a signature: 32 x 18 blocks' mean light, 0 to 255 (the harness compares windows' within a
+        // tolerance: a GPU may draw the same frame twice a few last bits apart).
+        state.pixelsSig = signature(whole, fw, fh);
+      }
+      let same = 0, n = 0;
+      const [ox, oy] = origin;
+      for (let y = 0; y < canvas.height; y += 2) for (let x = 0; x < canvas.width; x += 2) {
+        const a = (y * canvas.width + x) * 4, b = ((y + oy) * fw + x + ox) * 4;
+        n++;
+        if (Math.abs(mine[a] - whole[b]) <= 3 && Math.abs(mine[a + 1] - whole[b + 1]) <= 3 && Math.abs(mine[a + 2] - whole[b + 2]) <= 3) same++;
+      }
+      state.partMatch = n ? Math.round(same / n * 1000) / 1000 : null;
+      state.partLinesUp = state.partMatch !== null && state.partMatch >= 0.995;
+    };
+    /** A frame drawn for local time `at` (ms): the page's draw, with the time and sound of that moment. */
+    const drawAt = (at) => {
+      frameAt = at;
+      const events = eventsAt(at);
+      const counts = { low: 0, mid: 0, high: 0 };
+      for (const e of events) counts[e.group]++;
+      state.events = counts;
+      app.draw(at / 1000);
+    };
+    // With the probe parameter (the harness's), the page measured once: its picture with no sound, with an
+    // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
+    const probing = num('probe', 0) > 0;
+    const measure = () => {
+      const at = Kit.now();
+      const one = (events) => {
+        probe = { events, gates: {} };
+        drawAt(at);
+        return pixelHash();
+      };
+      const result = {};
+      try {
+        result.none = one([]);
+        for (const g of GROUPS) result[g] = one([{ group: g, ago: 0.05, strength: 1, pan: 0 }]);
+        result.old = one(GROUPS.map((g) => ({ group: g, ago: 10.5, strength: 1, pan: 0 })));
+        // The verdicts: each group's onset changes the picture within 100 ms, and 10 s after the last
+        // event the picture is the no-sound one again.
+        result.reacts = Object.fromEntries(GROUPS.map((g) => [g, result[g] !== result.none]));
+        result.settles = result.old === result.none;
+      } finally {
+        probe = null;
+      }
+      drawAt(at);
+      state.probe = result;
+    };
+    // With the continuity parameter (the harness's), the page drawn without sound at its own frame steps
+    // over 4 s from now, and how much its picture changes from each frame to the next (the mean of its
+    // signature's blocks' changes): a frame changing far more than the frames round it is a jump (a
+    // cycle counted apart from its loop, a value re-picked, a wrap), where a motion speeding up changes
+    // each frame a little more than the last. `continuity` says how it went: the median and largest
+    // change, the largest spike (a change over the mean of the two before and the two after it, counted
+    // only where it changes the picture at all: more than 0.08 of 255) and where it is (ms from the
+    // start); then each cycle the page asked for (`loop`, `phase`, `lap`) across its next wrap, a spike
+    // there (`wraps`); and `smooth`: no spike of 3 or more.
+    const continuing = num('continuity', 0) > 0;
+    const measureContinuity = () => {
+      const at = Kit.now(), step = 1000 / fps, n = Math.round(4000 / step);
+      const changes = [];
+      let last = null;
+      try {
+        probe = { events: [], gates: {} };
+        for (let i = 0; i <= n; i++) {
+          drawAt(at + i * step);
+          const sig = canvasSig();
+          if (last) changes.push(sig.reduce((sum, v, j) => sum + Math.abs(v - last[j]), 0) / sig.length);
+          last = sig;
+        }
+      } finally {
+        probe = null;
+      }
+      // Each cycle the page asked for, across its next wrap (a phase scaled by a fraction, or counted
+      // apart from its loop, steps there): the change over the wrap against the changes either side.
+      const wraps = [];
+      const spikeOf = (c, round) => {
+        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+        return c > 0.08 ? c / Math.max(near, 0.02) : 0;
+      };
+      try {
+        probe = { events: [], gates: {} };
+        for (const period of [...periodsAsked].filter((v) => v * 1000 > step * 4).sort((a, b) => a - b).slice(0, 24)) {
+          const ms = period * 1000;
+          const from = ((((at % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
+          const wrapAt = at + Math.ceil((1 - from) * ms) ;
+          const sigs = [-2, -1, 0, 1].map((i) => { drawAt(wrapAt + i * step); return canvasSig(); });
+          const ch = [1, 2, 3].map((i) => sigs[i].reduce((sum, v, j) => sum + Math.abs(v - sigs[i - 1][j]), 0) / sigs[i].length);
+          wraps.push({ period, spike: +spikeOf(ch[1], [ch[0], ch[2]]).toFixed(1) });
+        }
+      } finally {
+        probe = null;
+      }
+      drawAt(at);
+      const sorted = [...changes].sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
+      const largest = sorted[sorted.length - 1];
+      let spike = 0, spikeAt = -1;
+      changes.forEach((c, i) => {
+        const round = [changes[i - 2], changes[i - 1], changes[i + 1], changes[i + 2]].filter((v) => v !== undefined);
+        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+        const r = c > 0.08 ? c / Math.max(near, 0.02) : 0;
+        if (r > spike) { spike = r; spikeAt = i; }
+      });
+      state.continuity = {
+        frames: changes.length, stepMs: +step.toFixed(1),
+        median: +median.toFixed(3), largest: +largest.toFixed(3),
+        spike: +spike.toFixed(1), atMs: spikeAt < 0 ? null : Math.round((spikeAt + 1) * step),
+        wraps, smooth: spike < 3 && wraps.every((w) => w.spike < 3),
+        changes: changes.map((c) => +c.toFixed(2)),
+      };
+    };
+    // A change of quality or settings: the size follows, listening follows Sound strength; the page hears
+    // it (`onParams`).
+    changed.add(() => {
+      followListening();
+      state.quality = quality();
+      state.tier = tier();
+      state.seed = seed();
+      if (state.gl === 'webgl2') size(true);
+    });
+    state.quality = quality();
+    state.tier = tier();
+    state.seed = seed();
+    const interval = 1000 / fps;
+    const plan = () => {
+      timer = setTimeout(() => {
+        timer = 0;
+        raf = requestAnimationFrame(frame);
+      }, Math.max(0, due - performance.now() - 4));
+    };
+    const frame = (now) => {
+      raf = 0;
+      if (!running) return;
+      resized();
+      try {
+        const at = Kit.now();
+        // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
+        // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
+        const per = num('slicepixels', o.slicePixels || 0, 0);
+        slices = per > 0 ? Math.max(1, Math.min(16, Math.ceil(canvas.width * canvas.height / per))) : 1;
+        state.slices = slices;
+        state.sliced = slices > 1;
+        if (slices > 1) {
+          keptFor();
+          slicing = !whole;
+          band = state.drawn % slices;
+          if (!slicing) { slicing = true; band = 0; slices = 1; }
+          rawBind(gl.FRAMEBUFFER, kept.fbo);
+          onScreen = true;
+          setViewport();
+          if (slices > 1) scissorScreen(); else gl.disable(gl.SCISSOR_TEST);
+          try { timed(() => drawAt(at)); } finally {
+            gl.disable(gl.SCISSOR_TEST);
+            slicing = false;
+            whole = false;
+            // The whole kept picture onto the screen.
+            rawBind(gl.READ_FRAMEBUFFER, kept.fbo);
+            rawBind(gl.DRAW_FRAMEBUFFER, null);
+            gl.blitFramebuffer(0, 0, kept.w, kept.h, 0, 0, kept.w, kept.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            rawBind(gl.READ_FRAMEBUFFER, null);
+            rawBind(gl.FRAMEBUFFER, null);
+            onScreen = true;
+            setViewport();
+          }
+        } else timed(() => drawAt(at));
+        if (hashing && performance.now() - capturedAt > 500) {
+          capturedAt = performance.now();
+          captureWhole(at);
+        }
+        if (probing && !state.probe) measure();
+        if (continuing && !state.continuity) measureContinuity();
+      } catch (e) {
+        return still(String((e && e.message) || e), 'failed');
+      }
+      state.drawn++;
+      due = Math.max(due + interval, now + interval * 0.5);
+      plan();
+    };
+    // Paused while the page is hidden, or Termpaper says its window is (hide and show).
+    const follow = () => {
+      if (told || document.visibilityState === 'hidden') {
+        stop();
+        state.paused = true;
+      } else if (!running && state.gl === 'webgl2') {
+        running = true;
+        state.paused = false;
+        due = performance.now();
+        plan();
+      }
+    };
+    document.addEventListener('visibilitychange', follow);
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !e.data) return;
+      const what = e.data.termpaperBackground;
+      if (what !== 'hide' && what !== 'show') return;
+      told = what === 'hide';
+      follow();
+    });
+    follow();
+  }
+
+  /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
+  const onParams = (f) => { changed.add(f); return () => changed.delete(f); };
+
+  /** The onsets in raw frames ({ at: local ms, bands }), as a page finds them in its record. */
+  const onsets = (frames) => detect(frames.map((f, i) => {
+    const raw = groupsOf(f.bands);
+    const before = i > 0 ? groupsOf(frames[i - 1].bands) : raw;
+    return { at: f.at, g: raw.map((v, x) => (v + before[x]) / 2) };
+  }));
+
+  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, starsAt, get seed() { return seed(); }, get quality() { return quality(); } };
+})();
+// ---- end of the kit ----
+// An ant farm: a formicarium of two panes of glass a few millimetres apart with soil between, on a desk,
+// seen side on. Everything is in centimetres: the glass's inside is 24 wide, its soil about 11.5 deep.
+//
+// The colony is planned from the seed and its number (a new one each time one dies out), as the plant's
+// life is: a founding queen digs a shaft and a chamber and lays her first eggs; each egg's day is the
+// inverse of the colony's laying curve (a founding batch, then a rate rising with the colony to the
+// species' most, stopping when the queen dies); each egg becomes a larva, a pupa and a worker after its own
+// times, or dies as brood; each worker lives its own span. The nest is dug as the colony needs room: its
+// tunnels and chambers, planned in the order they are dug, each come in as the area dug (a function of the
+// workers alive, kept up by their digging rate) reaches them; what is dug is carried up to the mound round
+// the entrance and spread over the surface. The keeper feeds the colony on a seeded schedule. The colony's
+// age is the growth rate's clock, so all of it is a closed-form function of its age.
+//
+// Each ant lives its days in slots of real time (half a minute to two of its own): in each it rests, or
+// walks from where it rested to a task (the brood, the dig front, the food on the surface, a chamber) and
+// on to where it rests next, along the tunnels as they stand, at an ant's pace, its legs in a tripod gait
+// from the distance it has walked. A slot's walk ends where the next one's begins, so nothing jumps.
+const W = 24, HALF = 12, SOIL = 11.5, TOP = 16.2;
+/** The view: the glass with its frame, and the part of it that must show (the soil and the air above it). */
+const VIEW_W = 25.9, VIEW_Y0 = -0.95, VIEW_Y1 = 14.6;
+/** The tunnels' mask: the soil's rectangle (and the mound's room above it), in texels. */
+const MASK_W = 1024, MASK_H = 640, MASK_TOP = 15;
+/** The surface's profile, sampled across the glass. */
+const SURF_N = 256;
+/** The most sprites (ants, brood, seeds, the dead) and mask pieces drawn. */
+const MAX_SPRITES = 2600, MAX_PIECES = 3000;
+/** The colony's days in the plan's tables. */
+const DT = 0.25;
+
+// The species: their workers' length (cm), the queen's, how polymorphic, their colours (head, mesosoma,
+// gaster, legs: albedo), their pupae (in cocoons or naked), their diet, their laying rate (eggs a day at
+// most) and their pace (cm a second).
+const SPECIES = [
+  { name: 'Lasius niger', len: 0.44, queen: 0.92, poly: 0, head: [0.06, 0.05, 0.045], meso: [0.075, 0.06, 0.05], gaster: [0.05, 0.045, 0.045], legs: [0.16, 0.12, 0.09], pupa: 'cocoon', diet: 'sweet', rmax: [3.2, 4.4], speed: 1.3 },
+  { name: 'Camponotus', len: 0.6, queen: 1.28, poly: 0.45, head: [0.045, 0.035, 0.03], meso: [0.3, 0.1, 0.06], gaster: [0.04, 0.032, 0.03], legs: [0.33, 0.13, 0.07], pupa: 'cocoon', diet: 'sweet', rmax: [2.2, 3], speed: 1.5 },
+  { name: 'Messor', len: 0.55, queen: 1.15, poly: 0.6, head: [0.05, 0.035, 0.03], meso: [0.05, 0.04, 0.035], gaster: [0.04, 0.035, 0.032], legs: [0.12, 0.08, 0.06], major: [0.36, 0.08, 0.04], pupa: 'naked', diet: 'seeds', rmax: [2.6, 3.6], speed: 1.2 },
+  { name: 'Formica', len: 0.58, queen: 1.02, poly: 0.12, head: [0.42, 0.14, 0.07], meso: [0.5, 0.18, 0.08], gaster: [0.045, 0.038, 0.036], legs: [0.28, 0.11, 0.06], pupa: 'cocoon', diet: 'insects', rmax: [2.6, 3.6], speed: 1.7 },
+  { name: 'Pogonomyrmex', len: 0.55, queen: 0.98, poly: 0.08, head: [0.42, 0.13, 0.05], meso: [0.44, 0.14, 0.055], gaster: [0.38, 0.12, 0.05], legs: [0.4, 0.15, 0.07], pupa: 'naked', diet: 'seeds', rmax: [2.4, 3.4], speed: 1.25 },
+];
+const SOILS = {
+  // Three colours (the soil's body, its dark minerals and its light ones), its grain size (cm), how many
+  // pebbles, how much organic matter (roots, fibres).
+  loam: { a: [0.3, 0.21, 0.14], b: [0.14, 0.1, 0.07], c: [0.52, 0.43, 0.33], grain: 0.055, pebbles: 0.11, organic: 0.6 },
+  sand: { a: [0.74, 0.6, 0.42], b: [0.5, 0.38, 0.25], c: [0.93, 0.87, 0.75], grain: 0.045, pebbles: 0.05, organic: 0 },
+  clay: { a: [0.6, 0.3, 0.17], b: [0.4, 0.18, 0.1], c: [0.76, 0.48, 0.32], grain: 0.03, pebbles: 0.06, organic: 0.1 },
+  layers: { a: [0.72, 0.6, 0.44], b: [0.5, 0.4, 0.3], c: [0.92, 0.88, 0.8], grain: 0.045, pebbles: 0.03, organic: 0 },
+  peat: { a: [0.11, 0.08, 0.06], b: [0.05, 0.035, 0.03], c: [0.26, 0.2, 0.15], grain: 0.06, pebbles: 0.05, organic: 1 },
+};
+const SOIL_KINDS = ['loam', 'sand', 'clay', 'layers', 'peat'];
+const TINTS = { clear: [0.95, 0.97, 0.96], green: [0.8, 0.93, 0.86], blue: [0.8, 0.88, 1.0], red: [1.0, 0.36, 0.3], smoke: [0.66, 0.66, 0.68] };
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const TAU = Math.PI * 2;
+const speciesOf = (seed) => SPECIES[Math.floor(Kit.rand(seed, 'species') * SPECIES.length)];
+/** A colony's life in its own days, the seed's. */
+const lifeOf = (seed) => 560 + Math.round(320 * Kit.rand(seed, 'life'));
+/** Value noise along a line, from the keys. */
+const noise1 = (keys, x) => {
+  const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
+  return Kit.rand(...keys, i) * (1 - u) + Kit.rand(...keys, i + 1) * u;
+};
+/** A profile across the glass (SURF_N samples) at x, linearly (as the shader reads it). */
+const across = (arr, x) => {
+  const u = clamp((x + HALF) / W * (SURF_N - 1), 0, SURF_N - 1);
+  const i = Math.min(SURF_N - 2, Math.floor(u)), f = u - i;
+  return arr[i] * (1 - f) + arr[i + 1] * f;
+};
+/** The first table time at which `table` reaches `v` (it never falls), as a day; Infinity if never. */
+const dayOfValue = (table, v) => {
+  if (table[table.length - 1] < v) return Infinity;
+  let lo = 0, hi = table.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (table[m] >= v) hi = m; else lo = m + 1; }
+  if (lo === 0) return 0;
+  const a = table[lo - 1], b = table[lo];
+  return (lo - 1 + (b > a ? (v - a) / (b - a) : 1)) * DT;
+};
+const atDay = (table, d) => {
+  const u = clamp(d / DT, 0, table.length - 1), i = Math.min(table.length - 2, Math.floor(u)), f = u - i;
+  return table[i] * (1 - f) + table[i + 1] * f;
+};
+const bez = (a, c, b, t) => [(1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * c.x + t * t * b.x, (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * c.y + t * t * b.y];
+
+/**
+ * A colony's plan, from the seed and its number: its brood and workers (every egg's day, stages, fate),
+ * the area dug by each day, the tunnels and chambers in the order they are dug (each with the days it is
+ * begun and finished), the ground, the keeper's feedings and the seeds stored.
+ */
+function makePlan(seed, loop) {
+  const sp = speciesOf(seed), life = lifeOf(seed);
+  const R = Kit.stream(Math.floor(Kit.rand(seed, 'plan', loop) * 4294967296));
+  const r = (a, b) => a + (b - a) * R();
+  // The ground: the soil's top across the glass, the base before anything is dug.
+  const base = new Float64Array(SURF_N);
+  for (let i = 0; i < SURF_N; i++) {
+    const x = -HALF + i / (SURF_N - 1) * W;
+    base[i] = SOIL + 0.34 * (noise1([seed, 'g1', loop], x / 3.4) - 0.5) + 0.1 * (noise1([seed, 'g2', loop], x / 0.9) - 0.5);
+  }
+  // Laying: the founding batch over the first days, then a rate rising with the colony to the most,
+  // until the queen dies.
+  const rmax = r(sp.rmax[0], sp.rmax[1]);
+  const found = Math.floor(r(14, 24));
+  const queenDies = life - r(150, 190);
+  const dm = r(110, 160), gw = r(28, 40);
+  const soft = (x) => (x > 30 ? x : Math.log1p(Math.exp(x)));
+  const C = (d) => found * clamp((d - 1.5) / 8, 0, 1) + (d > 40 ? rmax * gw * (soft((Math.min(d, queenDies) - dm) / gw) - soft((40 - dm) / gw)) : 0);
+  const n = Math.floor(C(life));
+  const lay = new Float64Array(n), eggEnd = new Float64Array(n), larvaEnd = new Float64Array(n), born = new Float64Array(n), dies = new Float64Array(n);
+  const size = new Float32Array(n), major = new Uint8Array(n), survive = new Uint8Array(n);
+  for (let j = 0; j < n; j++) {
+    let lo = 0, hi = life;
+    for (let it = 0; it < 36; it++) { const m = (lo + hi) / 2; if (C(m) < j + 0.5) lo = m; else hi = m; }
+    lay[j] = lo;
+    const nanitic = j < found, slow = nanitic ? 1.3 : 1;
+    eggEnd[j] = lay[j] + 12 * slow * r(0.85, 1.15);
+    larvaEnd[j] = eggEnd[j] + 17 * slow * r(0.85, 1.2);
+    born[j] = larvaEnd[j] + 15 * slow * r(0.85, 1.15);
+    survive[j] = R() < (nanitic ? 0.92 : 0.82) ? 1 : 0;
+    const cap = queenDies + 45 + (life - 2 - queenDies - 45) * R();
+    dies[j] = survive[j] ? Math.min(born[j] + r(80, 320) * (nanitic ? 0.6 : 1), cap) : lay[j] + R() * (born[j] - lay[j]);
+    major[j] = !nanitic && j > 140 && R() < sp.poly * 0.35 ? 1 : 0;
+    size[j] = (nanitic ? 0.8 : 1) * r(0.93, 1.07) * (major[j] ? 1.32 : 1);
+  }
+  // Workers alive through the life (a table by DT), and the area dug: what the colony needs, kept up by
+  // its digging.
+  const NT = Math.ceil(life / DT) + 2;
+  const workers = new Float32Array(NT);
+  {
+    const ev = [];
+    for (let j = 0; j < n; j++) if (survive[j] && dies[j] > born[j]) { ev.push([born[j], 1]); ev.push([dies[j], -1]); }
+    ev.sort((a, b) => a[0] - b[0]);
+    let alive = 0, e = 0;
+    for (let i = 0; i < NT; i++) { while (e < ev.length && ev[e][0] <= i * DT) alive += ev[e++][1]; workers[i] = alive; }
+  }
+  let wmax = 1;
+  for (let i = 0; i < NT; i++) wmax = Math.max(wmax, workers[i]);
+  const AREA = r(56, 72) * Math.pow(sp.len / 0.44, 0.7);
+  const dug = new Float32Array(NT);
+  {
+    let P = 0;
+    for (let i = 0; i < NT; i++) {
+      const d = i * DT;
+      const target = d < 2 ? 3.4 * clamp(d / 1.6, 0, 1) : 3.4 + AREA * Math.pow(workers[i] / wmax, 0.75);
+      const pace = (d < 2 ? 2.4 : 0.4) + 0.08 * workers[i];
+      P = Math.max(P, Math.min(target, P + DT * pace));
+      dug[i] = P;
+    }
+  }
+  const dugMost = dug[NT - 1];
+  // The nest, in the order it is dug.
+  const width = 0.92 * sp.len + 0.1;
+  const nodes = [], elems = [], occ = [];
+  const baseAt = (x) => across(base, x);
+  const addNode = (x, y, entrance = false) => { nodes.push({ x, y, deg: 0, room: -1, entrance, adj: [] }); return nodes.length - 1; };
+  const pieces = (a, c, b, m) => Array.from({ length: m + 1 }, (_, i) => bez(a, c, b, i / m));
+  const addSeg = (ia, ib, bend, w) => {
+    const a = nodes[ia], b = nodes[ib];
+    const dx = b.x - a.x, dy = b.y - a.y, l0 = Math.hypot(dx, dy) || 1;
+    const c = { x: (a.x + b.x) / 2 - dy / l0 * bend, y: (a.y + b.y) / 2 + dx / l0 * bend };
+    const pts = pieces(a, c, b, 8);
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    const e = { kind: 0, a: ia, b: ib, c, w, len, area: len * w, pts };
+    elems.push(e);
+    const id = elems.length - 1;
+    a.deg++; b.deg++;
+    a.adj.push([ib, id]); b.adj.push([ia, id]);
+    for (let i = 0; i <= 12; i++) { const p = bez(a, c, b, i / 12); occ.push({ x: p[0], y: p[1], r: w / 2, owner: id }); }
+    return id;
+  };
+  const addRoom = (ic, rx, ry, tilt) => {
+    const e = { kind: 1, node: ic, rx, ry, tilt, area: Math.PI * rx * ry * 0.82 };
+    elems.push(e);
+    const id = elems.length - 1;
+    nodes[ic].room = id;
+    for (let i = 0; i < 16; i++) { const a = i / 16 * TAU; occ.push({ x: nodes[ic].x + Math.cos(a) * rx * 0.8, y: nodes[ic].y + Math.sin(a) * ry * 0.8, r: Math.min(rx, ry) * 0.5, owner: id }); }
+    occ.push({ x: nodes[ic].x, y: nodes[ic].y, r: Math.min(rx, ry), owner: id });
+    return id;
+  };
+  /** Whether points keep clear of the nest (bar what is within `near` of `from`), and of the glass's edges. */
+  const clear = (pts, rad, from, near = 1.1, top = 1.0) => {
+    for (const [x, y] of pts) {
+      if (x < -HALF + 0.8 || x > HALF - 0.8 || y < 0.65 || y > baseAt(x) - top) return false;
+      for (const o of occ) {
+        if (Math.hypot(x - o.x, y - o.y) >= rad + o.r) continue;
+        if (from && Math.hypot(o.x - from.x, o.y - from.y) < near) continue;
+        return false;
+      }
+    }
+    return true;
+  };
+  let area = 0;
+  const total = () => elems.reduce((s, e) => s + e.area, 0);
+  // The founding: a shaft from the entrance, by the queen, to her chamber.
+  const ex = r(-6, 6);
+  const entrance = addNode(ex, baseAt(ex) - 0.05, true);
+  let cur = entrance;
+  const shaftDepth = r(3, 4.4);
+  let ang = -Math.PI / 2 + r(-0.3, 0.3);
+  while (baseAt(nodes[cur].x) - nodes[cur].y < shaftDepth) {
+    const l = r(1.0, 1.4);
+    const nx = nodes[cur].x + Math.cos(ang) * l, ny = nodes[cur].y + Math.sin(ang) * l;
+    const nn = addNode(nx, ny);
+    addSeg(cur, nn, r(-0.2, 0.2), width * 1.12);
+    cur = nn;
+    ang = -Math.PI / 2 + r(-0.55, 0.55);
+  }
+  addRoom(cur, r(0.85, 1.05) * width / 0.5, r(0.42, 0.5) * width / 0.5, r(-0.1, 0.1));
+  area = total();
+  // Then as the workers dig: tunnels on from their ends, branches, chambers, and now and then a second way
+  // up to the surface; downward while the nest is shallow, spreading as it deepens.
+  let tries = 0;
+  const tips = () => nodes.map((q, i) => i).filter((i) => nodes[i].deg === 1 && !nodes[i].entrance && nodes[i].room < 0);
+  const lastDir = (i) => {
+    for (let k = elems.length - 1; k >= 0; k--) {
+      const e = elems[k];
+      if (e.kind !== 0 || (e.b !== i && e.a !== i)) continue;
+      const other = e.b === i ? e.a : e.b;
+      return Math.atan2(nodes[i].y - e.c.y, nodes[i].x - e.c.x) || Math.atan2(nodes[i].y - nodes[other].y, nodes[i].x - nodes[other].x);
+    }
+    return -Math.PI / 2;
+  };
+  let exits = 1;
+  while (area < dugMost + 0.5 && tries < 3000) {
+    tries++;
+    const share = area / AREA;
+    const goal = 3.5 + 8.5 * Math.min(1, share * 1.4);
+    // A chamber is due every 6 cm or so of tunnel.
+    const tunnels = elems.reduce((s2, e) => s2 + (e.kind === 0 ? e.len : 0), 0), roomsNow = elems.filter((e) => e.kind === 1).length;
+    const roll = roomsNow * 6 < tunnels && R() < 0.6 ? 0.9 : R();
+    const ends = tips();
+    if (roll < 0.04 && exits < 3 && share > 0.3) {
+      // A second way up: from a node near the surface, up to it.
+      const near = nodes.map((q, i) => i).filter((i) => !nodes[i].entrance && baseAt(nodes[i].x) - nodes[i].y < 4.2 && Math.abs(nodes[i].x - nodes[entrance].x) > 5);
+      if (!near.length) continue;
+      let at = near[Math.floor(R() * near.length)];
+      let ok = true;
+      while (baseAt(nodes[at].x) - nodes[at].y > 1.3) {
+        const a = Math.PI / 2 + r(-0.5, 0.5);
+        const nx = nodes[at].x + Math.cos(a) * 1.1, ny = Math.min(baseAt(nodes[at].x + Math.cos(a) * 1.1) - 1.0, nodes[at].y + Math.sin(a) * 1.1);
+        if (!clear(pieces(nodes[at], { x: (nodes[at].x + nx) / 2, y: (nodes[at].y + ny) / 2 }, { x: nx, y: ny }, 4).slice(1), width / 2 + 0.25, nodes[at], 1.0, 0.5)) { ok = false; break; }
+        const nn = addNode(nx, ny);
+        addSeg(at, nn, r(-0.15, 0.15), width);
+        at = nn;
+      }
+      area = total();
+      if (!ok) continue;
+      const top = addNode(nodes[at].x, baseAt(nodes[at].x) - 0.05, true);
+      addSeg(at, top, 0, width);
+      exits++;
+      area = total();
+      continue;
+    }
+    let from, dir;
+    if (roll < 0.5 && ends.length) {
+      from = ends[Math.floor(R() * ends.length)];
+      dir = lastDir(from) + r(-0.7, 0.7);
+    } else if (roll < 0.78) {
+      const can = nodes.map((q, i) => i).filter((i) => !nodes[i].entrance && nodes[i].deg <= 3);
+      from = can[Math.floor(R() * can.length)];
+      dir = R() * TAU;
+    } else {
+      // A chamber: at an end, or at the end of a short side tunnel.
+      const can = ends.length ? ends : nodes.map((q, i) => i).filter((i) => !nodes[i].entrance && nodes[i].room < 0);
+      if (!can.length) continue;
+      const at = can[Math.floor(R() * can.length)];
+      const rx = r(0.95, 1.9) * width / 0.5, ry = rx * r(0.32, 0.5);
+      const q = nodes[at];
+      const ring = Array.from({ length: 14 }, (_, i) => [q.x + Math.cos(i / 14 * TAU) * rx, q.y + Math.sin(i / 14 * TAU) * ry]);
+      if (q.room < 0 && clear(ring, 0.22, q, Math.max(rx, ry) * 0.9, 1.3)) { addRoom(at, rx, ry, r(-0.12, 0.12)); area = total(); continue; }
+      // Else off to the side, a short tunnel and the chamber at its end.
+      const sa = (R() < 0.5 ? 0 : Math.PI) + r(-0.5, 0.3);
+      const l = r(0.9, 1.4) + rx * 0.6;
+      const cx = q.x + Math.cos(sa) * l, cy = q.y + Math.sin(sa) * l;
+      const ring2 = Array.from({ length: 14 }, (_, i) => [cx + Math.cos(i / 14 * TAU) * rx, cy + Math.sin(i / 14 * TAU) * ry]);
+      const stem = pieces(q, { x: (q.x + cx) / 2, y: (q.y + cy) / 2 }, { x: cx, y: cy }, 5).slice(2, 4);
+      if (clear(ring2.concat(stem), 0.22, q, 1.0, 1.3)) {
+        const nn = addNode(cx, cy);
+        addSeg(at, nn, r(-0.15, 0.15), width);
+        addRoom(nn, rx, ry, r(-0.12, 0.12));
+        area = total();
+      }
+      continue;
+    }
+    if (from === undefined) continue;
+    const q = nodes[from];
+    const depth = baseAt(q.x) - q.y;
+    // Down while shallower than the goal; away from the glass's sides.
+    let dx = Math.cos(dir), dy = Math.sin(dir);
+    if (depth < goal) dy -= 0.65;
+    if (depth > goal + 1.5) dy += 0.3;
+    dx -= 0.6 * smooth(HALF - 3, HALF - 0.8, q.x) - 0.6 * smooth(HALF - 3, HALF - 0.8, -q.x);
+    if (q.y < 2) dy += 0.6;
+    // Out toward where the nest is not yet.
+    if (depth > 2.5) { const cx = nodes.reduce((m, p) => m + p.x, 0) / nodes.length; dx += 0.45 * Math.sign(q.x - cx || 1) * smooth(0, 4, Math.abs(q.x - cx) + 1); }
+    const a = Math.atan2(dy, dx);
+    const l = r(1.0, 1.8);
+    const nx = q.x + Math.cos(a) * l, ny = q.y + Math.sin(a) * l;
+    const bend = r(-0.25, 0.25);
+    const cand = pieces(q, { x: (q.x + nx) / 2 - Math.sin(a) * bend, y: (q.y + ny) / 2 + Math.cos(a) * bend }, { x: nx, y: ny }, 6).slice(2);
+    // Joining a tunnel near its end now and then (the nest's loops).
+    const joinTo = nodes.findIndex((p, i) => i !== from && !p.entrance && Math.hypot(p.x - nx, p.y - ny) < 0.9 && !q.adj.some(([j]) => j === i));
+    if (joinTo >= 0 && R() < 0.4 && clear(cand.slice(0, -2), width / 2 + 0.2, q, 1.1)) {
+      addSeg(from, joinTo, bend, width);
+      area = total();
+      continue;
+    }
+    if (!clear(cand, width / 2 + 0.3, q, 1.15)) continue;
+    const nn = addNode(nx, ny);
+    addSeg(from, nn, bend, width * r(0.92, 1.06));
+    area = total();
+  }
+  // When each piece is begun and finished, from the area dug before it.
+  let A = 0;
+  for (const e of elems) {
+    e.A0 = A;
+    A += e.area;
+    e.start = dayOfValue(dug, e.A0);
+    e.done = dayOfValue(dug, e.A0 + e.area);
+  }
+  const rooms = elems.map((e, i) => i).filter((i) => elems[i].kind === 1);
+  // The keeper's feedings: every few days from the first workers; each eaten in a few days, faster for a
+  // larger colony. Seeds (for the harvesters), a drop of honey water, a piece of an insect, apple.
+  const firstFood = born.reduce((m, b, j) => (survive[j] ? Math.min(m, b) : m), Infinity) + 2;
+  const every = r(2.6, 4.2);
+  const kinds = sp.diet === 'seeds' ? [0, 0, 0, 2, 3] : sp.diet === 'insects' ? [2, 2, 1, 3, 0] : [1, 1, 2, 3, 0];
+  const feeds = [];
+  for (let m = 0; ; m++) {
+    const at = firstFood + m * every + r(-0.6, 0.6);
+    if (at > queenDies + 40) break;
+    const w = atDay(workers, at);
+    let x = r(-10.4, 10.4);
+    if (Math.abs(x - nodes[entrance].x) < 2) x = clamp(x + (x < nodes[entrance].x ? -2.5 : 2.5), -10.4, 10.4);
+    feeds.push({ at, x, kind: kinds[Math.floor(R() * kinds.length)], lasts: clamp(6.5 - w / 70, 1.2, 6.5), turn: R(), look: R() });
+  }
+  // Seeds stored (the harvesters'): carried in as the seed feedings are eaten, eaten from the store.
+  const stored = new Float32Array(NT);
+  if (sp.diet === 'seeds') {
+    let s = 0;
+    for (let i = 1; i < NT; i++) {
+      const d = i * DT;
+      let gain = 0;
+      for (const f of feeds) if (f.kind === 0 && d > f.at && d - DT < f.at + f.lasts) gain += 14 * DT / f.lasts;
+      s = Math.max(0, s + gain - DT * 0.012 * workers[i]);
+      stored[i] = s;
+    }
+  }
+  return { seed, loop, sp, life, base, n, lay, eggEnd, larvaEnd, born, dies, size, major, survive, found, queenDies, workers, wmax, dug, nodes, elems, rooms, entrance, feeds, stored, width, R0: Kit.rand(seed, 'plan', loop) };
+}
+
+/** How the plan stands at a day: what is dug (each piece's share), the rooms and their roles, the ground. */
+function standing(plan, day) {
+  const dugNow = atDay(plan.dug, day);
+  let done = 0;
+  while (done < plan.elems.length && plan.elems[done].A0 + plan.elems[done].area <= dugNow) done++;
+  const active = done < plan.elems.length && plan.elems[done].A0 < dugNow ? done : -1;
+  const share = active >= 0 ? (dugNow - plan.elems[active].A0) / plan.elems[active].area : 0;
+  return { dugNow, done, active, share };
+}
+
+/** The rooms finished by element `done`, with their roles (the queen's, the eggs', larvae's, pupae's, store, midden). */
+function rolesOf(plan, done) {
+  const rooms = plan.rooms.filter((i) => i < done);
+  const at = (i) => plan.nodes[plan.elems[i].node];
+  const roles = { queen: -1, eggs: -1, larvae: -1, pupae: -1, store: -1, midden: -1, rest: [] };
+  if (!rooms.length) return roles;
+  const ent = plan.nodes[plan.entrance];
+  roles.queen = rooms.length < 5 ? rooms[0] : rooms.slice(0, 5).reduce((m, i) => (at(i).y < at(m).y ? i : m), rooms[0]);
+  roles.eggs = roles.queen;
+  const others = rooms.filter((i) => i !== roles.queen);
+  const q = at(roles.queen);
+  const nearest = (list, p) => list.reduce((m, i) => (m < 0 || Math.hypot(at(i).x - p.x, at(i).y - p.y) < Math.hypot(at(m).x - p.x, at(m).y - p.y) ? i : m), -1);
+  roles.larvae = others.length ? nearest(others, q) : roles.queen;
+  const rest2 = others.filter((i) => i !== roles.larvae);
+  roles.pupae = rest2.length ? rest2.reduce((m, i) => (at(i).y > at(m).y ? i : m), rest2[0]) : roles.larvae;
+  const rest3 = rest2.filter((i) => i !== roles.pupae);
+  roles.store = rest3.length ? nearest(rest3, ent) : -1;
+  const rest4 = rest3.filter((i) => i !== roles.store);
+  roles.midden = rest4.length ? rest4.reduce((m, i) => (Math.hypot(at(i).x - q.x, at(i).y - q.y) > Math.hypot(at(m).x - q.x, at(m).y - q.y) ? i : m), rest4[0]) : -1;
+  roles.rest = rooms;
+  return roles;
+}
+
+/** The nest's paths as it stands with `done` pieces dug: a tree of shortest ways from the entrance. */
+function treeOf(plan, done) {
+  const N = plan.nodes.length;
+  const dist = new Float64Array(N).fill(Infinity), parent = new Int32Array(N).fill(-1), via = new Int32Array(N).fill(-1), depth = new Int32Array(N);
+  dist[plan.entrance] = 0;
+  const open = [plan.entrance];
+  while (open.length) {
+    let bi = 0;
+    for (let i = 1; i < open.length; i++) if (dist[open[i]] < dist[open[bi]]) bi = i;
+    const u = open.splice(bi, 1)[0];
+    for (const [v, e] of plan.nodes[u].adj) {
+      if (e >= done) continue;
+      const d = dist[u] + plan.elems[e].len;
+      if (d < dist[v]) { if (dist[v] === Infinity) open.push(v); dist[v] = d; parent[v] = u; via[v] = e; depth[v] = depth[u] + 1; }
+    }
+  }
+  return { dist, parent, via, depth };
+}
+
+/** The points along the nest from node u to node v (through the tree's common ancestor). */
+function routeNodes(plan, tree, u, v) {
+  if (tree.dist[u] === Infinity || tree.dist[v] === Infinity) return null;
+  const up = [], down = [];
+  let a = u, b = v;
+  while (a !== b) {
+    if (tree.depth[a] >= tree.depth[b]) { up.push([a, tree.via[a], tree.parent[a]]); a = tree.parent[a]; }
+    else { down.push([tree.parent[b], tree.via[b], b]); b = tree.parent[b]; }
+    if (a < 0 || b < 0) return null;
+  }
+  const pts = [[plan.nodes[u].x, plan.nodes[u].y]];
+  const walk = (from, e, to) => {
+    const el = plan.elems[e];
+    const fwd = el.a === from;
+    for (let i = 1; i <= 8; i++) pts.push(el.pts[fwd ? i : 8 - i]);
+  };
+  for (const s of up) walk(s[0], s[1], s[2]);
+  for (let i = down.length - 1; i >= 0; i--) walk(down[i][0], down[i][1], down[i][2]);
+  return pts;
+}
+
+const ANT_COMMON = `
+uniform vec2 uFull;
+uniform vec3 uOrigin; // the world's origin in scene px, and px a cm
+vec2 toClip(vec2 cm) { return (uOrigin.xy + cm * uOrigin.z) / uFull * 2.0 - 1.0; }`;
+
+// The tunnels' mask: each piece of the nest (a capsule, or a chamber's ellipse with a flat floor) as a
+// soft field, 0.5 at its wall; the most of all. R: inside; G: a chamber's; B: fresh-dug.
+const MASK_VS = `
+in vec4 aA; // a.xy, b.xy (capsule) or centre.xy, radii.xy (chamber)
+in vec4 aB; // radius, kind (0 capsule, 1 chamber), fresh, tilt
+out vec2 vP;
+flat out vec4 vA, vB;
+void main() {
+  vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+  vec2 lo, hi;
+  if (aB.y < 0.5) { lo = min(aA.xy, aA.zw) - aB.x - 0.4; hi = max(aA.xy, aA.zw) + aB.x + 0.4; }
+  else { lo = aA.xy - aA.zw - 0.4; hi = aA.xy + aA.zw + 0.4; }
+  vP = mix(lo, hi, c);
+  vA = aA; vB = aB;
+  gl_Position = vec4(vec2(vP.x / ${HALF.toFixed(1)}, vP.y / ${MASK_TOP.toFixed(1)} * 2.0 - 1.0), 0.0, 1.0);
+}`;
+const MASK_FS = `
+in vec2 vP;
+flat in vec4 vA, vB;
+out vec4 o;
+void main() {
+  float d;
+  if (vB.y < 0.5) {
+    vec2 pa = vP - vA.xy, ba = vA.zw - vA.xy;
+    float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+    d = length(pa - ba * h) - vB.x;
+  } else {
+    vec2 q = vP - vA.xy;
+    float cs = cos(vB.w), sn = sin(vB.w);
+    q = vec2(cs * q.x + sn * q.y, -sn * q.x + cs * q.y);
+    d = (length(q / vA.zw) - 1.0) * min(vA.z, vA.w);
+    d = max(d, -vA.w * 0.62 - q.y);
+  }
+  float v = clamp(0.5 - d / 0.5, 0.0, 1.0);
+  o = vec4(v, vB.y > 0.5 ? v : 0.0, v * vB.z, 1.0);
+}`;
+
+// The scene: the room and desk behind and below, the frame, the soil with its tunnels, the surface and
+// the keeper's food on it.
+const SCENE_FS = `
+out vec4 o;
+uniform vec2 uFull;
+uniform vec3 uOrigin;
+uniform vec4 uSurf[${SURF_N / 4}];
+uniform sampler2D uMask;
+uniform vec3 uSoilA, uSoilB, uSoilC;
+uniform vec4 uSoilK; // grain size, pebbles, organic, layered
+uniform vec3 uLamp, uSky;
+uniform float uDay;
+uniform vec4 uFood[8];
+uniform vec4 uFoodLook[8];
+uniform int uFoods;
+uniform vec4 uMound[3];
+uniform int uTier;
+${Kit.glsl.frag}
+${Kit.glsl.noise}
+float sv(int i) { vec4 v = uSurf[i / 4]; int c = i - (i / 4) * 4; return c == 0 ? v.x : c == 1 ? v.y : c == 2 ? v.z : v.w; }
+float surfY(float x) {
+  float u = clamp((x + ${HALF.toFixed(1)}) / ${W.toFixed(1)} * ${(SURF_N - 1).toFixed(1)}, 0.0, ${(SURF_N - 1).toFixed(1)});
+  int i = min(${SURF_N - 2}, int(floor(u)));
+  return mix(sv(i), sv(i + 1), u - float(i));
+}
+vec4 maskAt(vec2 p, float lod) { return textureLod(uMask, vec2(p.x / ${W.toFixed(1)} + 0.5, p.y / ${MASK_TOP.toFixed(1)}), lod); }
+// Grains: the nearest of a jittered lattice, its id, and the gap to the next (the crevices between).
+vec4 grains(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  float d1 = 9.0, d2 = 9.0, id = 0.0; vec2 best = vec2(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(x, y);
+    vec2 r = g + hash22(i + g) - f;
+    float d = dot(r, r);
+    if (d < d1) { d2 = d1; d1 = d; id = hash12(i + g + 0.37); best = r; } else if (d < d2) d2 = d;
+  }
+  return vec4(sqrt(d2) - sqrt(d1), id, best);
+}
+vec3 soilColour(vec2 p, float px) {
+  float g = uSoilK.x;
+  float big = fbm2(p * vec2(0.35, 0.9));
+  float mid = noise2(p * 2.3);
+  vec3 col = mix(uSoilA, uSoilB, smoothstep(0.35, 0.75, big) * 0.6);
+  // Layered sand: bands of coloured sand with wavy edges.
+  if (uSoilK.w > 0.5) {
+    float band = p.y * 0.55 + 0.6 * fbm2(vec2(p.x * 0.18, p.y * 0.1)) + 0.15 * sin(p.x * 0.4);
+    float k = floor(band);
+    float h = hash11(k * 7.13);
+    vec3 c1 = h < 0.2 ? vec3(0.86, 0.8, 0.68) : h < 0.4 ? vec3(0.62, 0.36, 0.22) : h < 0.6 ? vec3(0.78, 0.66, 0.42) : h < 0.8 ? vec3(0.45, 0.42, 0.38) : vec3(0.88, 0.72, 0.5);
+    col = mix(col, c1, 0.85);
+    col *= 1.0 - 0.18 * smoothstep(0.92, 1.0, fract(band));
+  }
+  col *= 0.85 + 0.3 * mid;
+  // Grains, where they are big enough to see; their crevices dark, each its own colour, lit from above.
+  vec4 gr = grains(p / g);
+  float seen = smoothstep(0.6, 2.2, g / px);
+  vec3 gc = gr.y < 0.6 ? col * (0.9 + 0.2 * hash11(gr.y * 91.0)) : gr.y < 0.86 ? mix(col, uSoilB, 0.6) : gr.y < 0.97 ? mix(col, uSoilC, 0.45) : mix(uSoilC, vec3(0.86, 0.83, 0.78), 0.35);
+  float lit = clamp(0.75 + 0.9 * dot(normalize(vec3(-gr.zw, 0.7)), normalize(vec3(-0.35, 0.65, 0.65))) - 0.6, 0.55, 1.25);
+  vec3 grained = gc * lit * mix(0.55, 1.0, smoothstep(0.0, 0.35, gr.x));
+  col = mix(col * 0.92, grained, seen);
+  // Quartz glints.
+  col += seen * step(0.992, gr.y) * smoothstep(0.25, 0.0, length(gr.zw)) * 0.16 * uLamp;
+  // Organic: dark fibres and roots.
+  if (uSoilK.z > 0.0) {
+    float f = abs(noise2(p * vec2(1.1, 2.6) + 3.0) - 0.5);
+    float root = smoothstep(0.018, 0.004, f) * smoothstep(0.55, 0.75, noise2(p * 0.4 + 11.0));
+    col = mix(col, vec3(0.06, 0.04, 0.03), root * 0.6 * uSoilK.z);
+    col = mix(col, uSoilB * 0.6, smoothstep(0.75, 0.9, noise2(p * 7.0)) * 0.4 * uSoilK.z);
+  }
+  // Pebbles: a few, rounded, each with its own stone and a shadow under it.
+  if (uTier > 0 || uSoilK.y > 0.08) {
+    vec2 c = p / 0.75;
+    vec2 ci = floor(c);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 cell = ci + vec2(x, y);
+      if (hash12(cell + 5.1) > uSoilK.y) continue;
+      vec2 ctr = (cell + 0.2 + 0.6 * hash22(cell + 9.3)) * 0.75;
+      float rr = 0.07 + 0.2 * hash12(cell + 2.2);
+      float an = hash12(cell + 4.4) * 6.283;
+      vec2 q = p - ctr;
+      q = vec2(cos(an) * q.x + sin(an) * q.y, -sin(an) * q.x + cos(an) * q.y) / vec2(rr, rr * (0.6 + 0.35 * hash12(cell + 7.7)));
+      float d = length(q) * (1.0 + 0.22 * (noise2(q * 1.7 + cell * 3.0) - 0.5) + 0.08 * (noise2(q * 5.0 + cell) - 0.5));
+      float sh = smoothstep(1.5, 0.9, length(q + vec2(0.25, 0.35)));
+      col *= 1.0 - 0.35 * sh * step(1.0, d);
+      if (d < 1.0) {
+        float h = hash12(cell + 1.9);
+        vec3 stone = h < 0.4 ? vec3(0.36, 0.33, 0.3) : h < 0.7 ? vec3(0.46, 0.37, 0.28) : h < 0.88 ? vec3(0.6, 0.56, 0.5) : vec3(0.26, 0.22, 0.19);
+        stone = mix(stone, col, 0.25) * (0.75 + 0.4 * noise2(q * 4.0 + cell)) * (0.9 + 0.2 * noise2(q * 14.0));
+        vec3 n = normalize(vec3(q * 0.9, sqrt(max(0.0, 1.0 - d * d))));
+        float l = max(0.0, dot(n, normalize(vec3(-0.4, 0.6, 0.7))));
+        float sp = pow(max(0.0, dot(n, normalize(vec3(-0.2, 0.35, 1.0)))), 30.0);
+        col = mix(col, stone * (0.3 + 0.75 * l) + sp * 0.05, smoothstep(1.0, 0.88, d));
+      }
+    }
+  }
+  return col;
+}
+// The room behind, out of focus: a wall, a window's light (by day), a lamp's warm glow, a few soft lights.
+vec3 room(vec2 p) {
+  float y = p.y;
+  vec3 wall = mix(vec3(0.16, 0.13, 0.1), vec3(0.3, 0.25, 0.2), smoothstep(-6.0, 22.0, y)) * uLamp * 0.9;
+  vec2 w = (p - vec2(-11.0, 19.0)) / vec2(9.0, 7.0);
+  float win = smoothstep(1.3, 0.55, max(abs(w.x), abs(w.y)));
+  wall += uSky * win * 0.9 * uDay;
+  wall += vec3(0.4, 0.26, 0.12) * 0.35 * exp(-dot(p - vec2(17.0, 15.0), p - vec2(17.0, 15.0)) / 60.0) * (1.0 - 0.6 * uDay);
+  for (int i = 0; i < 6; i++) {
+    vec2 c = vec2(-14.0 + 6.2 * float(i) + 3.0 * hash11(float(i) + 2.0), 17.0 + 4.0 * hash11(float(i) + 9.0));
+    float b = smoothstep(1.6, 1.3, length(p - c));
+    wall += b * vec3(0.5, 0.38, 0.22) * 0.12 * (1.0 - 0.7 * uDay);
+  }
+  return wall;
+}
+// The keeper's food on the surface: seeds, honey water on a foil cap, a piece of an insect, apple.
+vec4 food(vec2 p) {
+  vec4 acc = vec4(0.0);
+  for (int i = 0; i < 8; i++) {
+    if (i >= uFoods) break;
+    vec4 f = uFood[i];
+    vec4 look = uFoodLook[i];
+    float x = f.x, sz = f.y, kind = f.z, left = f.w;
+    vec2 q = p - vec2(x, surfY(x));
+    if (abs(q.x) > 1.4 || q.y > 1.4 || q.y < -0.3) continue;
+    vec3 col = vec3(0.0); float a = 0.0;
+    if (kind < 0.5) {
+      // Seeds: a little heap, fewer as they are carried off.
+      for (int s = 0; s < 14; s++) {
+        if (float(s) >= left * 14.0) break;
+        float fs = float(s);
+        vec2 c = vec2((hash11(fs + look.x * 31.0) - 0.5) * 0.9, 0.06 + 0.05 * floor(fs / 5.0) + 0.04 * hash11(fs * 3.1));
+        float an = hash11(fs * 1.7 + look.y) * 3.14;
+        vec2 r = q - c;
+        r = vec2(cos(an) * r.x + sin(an) * r.y, -sin(an) * r.x + cos(an) * r.y);
+        float d = length(r / vec2(0.11, 0.065));
+        if (d < 1.0) { vec3 sc = mix(vec3(0.55, 0.4, 0.2), vec3(0.75, 0.6, 0.35), hash11(fs)); col = sc * (0.6 + 0.5 * (1.0 - d) + 0.3 * r.y / 0.065); a = 1.0; }
+      }
+    } else if (kind < 1.5) {
+      // A foil bottle cap, and a drop of honey water in it, smaller as it is drunk.
+      float cap = max(abs(q.x) - 0.55, abs(q.y - 0.06) - 0.06);
+      if (cap < 0.0) { col = vec3(0.62, 0.62, 0.6) * (0.7 + 0.5 * smoothstep(-0.3, 0.5, q.x) * step(0.1, q.y)) + 0.3 * step(abs(q.y - 0.1), 0.012); a = 1.0; }
+      vec2 dq = (q - vec2(0.0, 0.12)) / vec2(0.42 * sqrt(left) + 0.02, 0.16 * sqrt(left) + 0.01);
+      float dd = length(dq);
+      if (dd < 1.0 && dq.y > 0.0) { col = mix(vec3(0.75, 0.42, 0.08), vec3(0.95, 0.7, 0.25), dq.y) * 0.9 + pow(max(0.0, 1.0 - length(dq - vec2(-0.35, 0.55))), 6.0) * 0.8; a = 0.92; }
+    } else if (kind < 2.5) {
+      // A piece of a cricket: a segmented abdomen and a hind leg, worn away as it is eaten.
+      vec2 r = q - vec2(0.0, 0.12);
+      float an = (look.x - 0.5) * 0.5;
+      r = vec2(cos(an) * r.x + sin(an) * r.y, -sin(an) * r.x + cos(an) * r.y);
+      float body = length(r / vec2(0.48 * (0.4 + 0.6 * left), 0.14)) - 1.0;
+      float seg = 0.5 + 0.5 * sin(r.x * 40.0);
+      if (body < 0.0) { col = mix(vec3(0.22, 0.14, 0.07), vec3(0.42, 0.3, 0.16), seg * 0.5 + r.y * 2.0); a = 1.0; }
+      vec2 la = vec2(0.3, 0.05), lb = vec2(0.9, 0.42);
+      vec2 pa = r - la, ba = lb - la; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+      if (length(pa - ba * h) < 0.045 - 0.02 * h && left > 0.3) { col = vec3(0.3, 0.2, 0.1) * (0.8 + 0.4 * h); a = 1.0; }
+    } else {
+      // A wedge of apple, browning as it ages.
+      vec2 r = q - vec2(0.0, 0.0);
+      float s = 0.4 + 0.6 * left;
+      float wedge = max(length(r - vec2(0.0, -0.6 * s)) - 0.95 * s, -r.y);
+      if (wedge < 0.0) {
+        float skin = smoothstep(-0.07 * s, -0.02 * s, wedge);
+        vec3 flesh = mix(vec3(0.93, 0.88, 0.7), vec3(0.6, 0.42, 0.2), (1.0 - left) * 0.8);
+        col = mix(flesh, vec3(0.6, 0.08, 0.06), skin) * (0.75 + 0.35 * smoothstep(0.0, 0.3, r.y));
+        a = 1.0;
+      }
+    }
+    if (a > 0.0) acc = vec4(col, a);
+  }
+  return acc;
+}
+void main() {
+  vec2 px = fragPx();
+  vec2 p = (px - uOrigin.xy) / uOrigin.z;
+  float pxCm = 1.0 / uOrigin.z;
+  vec3 col;
+  float inX = step(abs(p.x), ${HALF.toFixed(1)});
+  float sy = surfY(p.x);
+  // Lighting: the room's lamp, and the day through the window.
+  vec3 light = uLamp;
+  if (p.y < -0.95) {
+    // The desk: its top seen nearly edge on, then its front; the tank's shadow on it.
+    float top = smoothstep(-0.95, -1.05, p.y) * smoothstep(-1.9, -1.6, p.y);
+    float grain = fbm2(vec2(p.x * 0.25, p.y * 6.0)) * 0.6 + 0.4 * noise2(vec2(p.x * 0.05, p.y * 30.0));
+    vec3 wood = mix(vec3(0.24, 0.14, 0.08), vec3(0.42, 0.27, 0.15), grain);
+    float shadow = smoothstep(13.6, 12.0, abs(p.x)) * smoothstep(-2.0, -1.0, p.y);
+    col = wood * light * (0.55 + 0.35 * top) * (1.0 - 0.45 * shadow);
+    col += top * uSky * 0.08 * uDay;
+  } else if (abs(p.x) > ${HALF.toFixed(1)} + 0.95 || p.y > ${TOP.toFixed(1)} + 0.6) {
+    col = room(p);
+  } else if (abs(p.x) > ${HALF.toFixed(1)} || p.y < 0.0 || p.y > ${TOP.toFixed(1)}) {
+    // The frame: oak, its grain along it, a bevel catching the light.
+    bool side = abs(p.x) > ${HALF.toFixed(1)};
+    float along = side ? p.y : p.x;
+    float across = side ? (abs(p.x) - ${HALF.toFixed(1)}) / 0.95 : p.y < 0.0 ? -p.y / 0.95 : (p.y - ${TOP.toFixed(1)}) / 0.6;
+    float grain = fbm2(vec2(along * 0.6, across * 9.0 + along * 0.05)) + 0.3 * noise2(vec2(along * 3.0, across * 40.0));
+    vec3 wood = mix(vec3(0.36, 0.22, 0.11), vec3(0.62, 0.43, 0.25), grain);
+    float bevel = smoothstep(0.0, 0.12, across) * smoothstep(1.0, 0.85, across);
+    float lit = side ? (p.x < 0.0 ? 1.08 : 0.82) : p.y < 0.0 ? 0.95 : 1.1;
+    col = wood * light * lit * (0.65 + 0.35 * bevel);
+    col += light * 0.12 * smoothstep(0.08, 0.0, abs(across - 0.06));
+    col *= 1.0 - 0.35 * smoothstep(0.12, 0.0, across);
+  } else if (p.y > sy + 0.02 * (noise2(vec2(p.x * 9.0, 1.0)) - 0.5)) {
+    // The air in the farm: the room seen through it, dimmer by the glass, a soft shadow above the soil.
+    col = room(p * 1.15 + vec2(0.0, 3.0)) * 0.85;
+    col *= 0.75 + 0.25 * smoothstep(sy, sy + 1.6, p.y);
+    vec4 f = food(p);
+    col = mix(col, f.rgb * light, f.a);
+  } else {
+    // The soil, and the nest dug in it.
+    vec3 soil = soilColour(p, pxCm) * light;
+    // Damp patches against the glass, and the surface's own crumbs.
+    float damp = smoothstep(0.55, 0.8, fbm2(p * 0.22 + 4.0));
+    soil *= 1.0 - 0.28 * damp;
+    soil *= 0.82 + 0.18 * smoothstep(sy - 0.6, sy - 0.05, p.y);
+    vec4 m = maskAt(p, 0.0);
+    float inside = smoothstep(0.44, 0.56, m.r);
+    // The soil round a tunnel packed and darker; freshly dug walls darker still.
+    soil *= 1.0 - 0.1 * smoothstep(0.25, 0.5, m.r) - 0.12 * m.b;
+    if (inside > 0.0) {
+      // Inside a tunnel: the back wall, a little further off, in the shade of its upper lip; light
+      // reaching it from the front; loose crumbs on the floor.
+      float lipShade = 1.0 - smoothstep(0.3, 0.75, maskAt(p + vec2(0.06, 0.2), 0.0).r);
+      float open = maskAt(p, 3.0).r;
+      vec3 back = mix(soilColour(p * 1.3 + 13.0, pxCm * 1.3), uSoilA * (0.85 + 0.3 * noise2(p * 3.0)), 0.45) * light;
+      back *= 0.2 + 0.16 * smoothstep(0.55, 0.95, open) + 0.06 * noise2(p * 1.5);
+      back *= 1.0 - 0.6 * lipShade;
+      float floorC = 1.0 - smoothstep(0.3, 0.75, maskAt(p - vec2(0.0, 0.14), 0.0).r);
+      vec4 gr = grains(p / 0.07 + 41.0);
+      back = mix(back, soil * 0.8, floorC * step(0.55, gr.y) * smoothstep(0.0, 0.2, gr.x) * 0.7);
+      back *= 1.0 - 0.25 * m.b;
+      col = mix(soil, back, inside);
+      // The wall's edge where the soil meets the glass, catching the light on the lower side.
+      float edge = smoothstep(0.38, 0.5, m.r) * smoothstep(0.62, 0.5, m.r);
+      float lower = clamp((maskAt(p + vec2(0.0, 0.05), 0.0).r - maskAt(p - vec2(0.0, 0.05), 0.0).r) * 3.0, -1.0, 1.0);
+      col += edge * light * uSoilC * 0.35 * max(0.0, lower);
+      col *= 1.0 - edge * 0.25 * max(0.0, -lower);
+    } else col = soil;
+    // The mound's fresh spoil: darker, crumbly pellets.
+    float fresh = 0.0;
+    for (int i = 0; i < 3; i++) { vec4 md = uMound[i]; if (md.z <= 0.0) continue; fresh = max(fresh, md.w * exp(-pow((p.x - md.x) / md.y, 2.0)) * smoothstep(sy - md.z * 0.9 - 0.3, sy - 0.1, p.y)); }
+    if (fresh > 0.0) {
+      vec4 pel = grains(p / 0.09 + 77.0);
+      col *= 1.0 - fresh * (0.25 + 0.3 * smoothstep(0.1, 0.0, pel.x));
+    }
+    // The top edge: a thin rim of light on the crumbs.
+    col += light * 0.08 * smoothstep(0.08, 0.0, sy - p.y);
+  }
+  o = vec4(col, 1.0);
+}`;
+
+// Ants, their brood, the seeds and the dead: each a sprite drawn in its own frame, seen from above
+// through the glass (in a thin farm they walk the panes), lit by the room.
+const SPRITE_VS = `
+in vec4 aA; // x, y (cm), heading, length (cm)
+in vec4 aB; // kind, carry, gait (0..1), antennae
+in vec4 aC; // tone, growth, opacity, variant
+out vec2 vQ;
+out float vPx;
+flat out vec4 vA, vB, vC;
+${ANT_COMMON}
+void main() {
+  vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+  vec2 q = mix(vec2(-0.62, -0.52), vec2(0.78, 0.52), c);
+  vQ = q;
+  float cs = cos(aA.z), sn = sin(aA.z);
+  vec2 w = aA.xy + vec2(cs * q.x - sn * q.y, sn * q.x + cs * q.y) * aA.w;
+  vPx = 1.0 / (aA.w * uOrigin.z);
+  vA = aA; vB = aB; vC = aC;
+  gl_Position = vec4(toClip(w), 0.0, 1.0);
+}`;
+const SPRITE_FS = `
+in vec2 vQ;
+in float vPx;
+flat in vec4 vA, vB, vC;
+out vec4 o;
+uniform vec3 uHead, uMeso, uGaster, uLegs, uMajor;
+uniform vec3 uLamp;
+uniform vec3 uSoilA;
+${Kit.glsl.noise}
+const vec3 LDIR = normalize(vec3(-0.35, 0.55, 0.76));
+// The nearest surface so far: its depth above the glass (z), its normal, albedo and gloss.
+float bz; vec3 bn; vec3 balb; float bgl; float bcov;
+void part(float d, float z, vec3 n, vec3 alb, float gl) {
+  float cov = clamp(0.5 - d / vPx, 0.0, 1.0);
+  if (cov <= 0.0) return;
+  if (z >= bz || bcov < 0.5) { bz = z; bn = n; balb = alb; bgl = gl; }
+  bcov = max(bcov, cov);
+}
+float ell(vec2 p, vec2 c, vec2 r, out vec3 n, out float z) {
+  vec2 q = (p - c) / r;
+  float l = length(q);
+  float h = sqrt(max(0.0, 1.0 - l * l));
+  n = normalize(vec3(q / r * min(r.x, r.y), h + 0.05));
+  z = h * min(r.x, r.y);
+  return (l - 1.0) * min(r.x, r.y);
+}
+float seg(vec2 p, vec2 a, vec2 b, float r, out vec3 n, out float z) {
+  vec2 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
+  vec2 d = pa - ba * h;
+  float l = length(d);
+  float k = clamp(l / r, 0.0, 1.0);
+  n = normalize(vec3(d / max(l, 1e-5) * k, sqrt(1.0 - k * k) + 0.05));
+  z = sqrt(1.0 - k * k) * r;
+  return l - r;
+}
+void limb(vec2 p, vec2 a, vec2 b, float r, vec3 alb, float lift) {
+  vec3 n; float z;
+  float d = seg(p, a, b, max(r, 0.25 * vPx), n, z);
+  // A limb thinner than a pixel shows as faint as it is thin.
+  float thin = clamp(2.0 * r / vPx, 0.25, 1.0);
+  float cov = clamp(0.5 - d / vPx, 0.0, 1.0) * thin;
+  if (cov <= 0.0) return;
+  if (bcov < 0.5 || z + lift >= bz) { bz = z + lift; bn = n; balb = alb; bgl = 0.4; }
+  bcov = max(bcov, cov);
+}
+vec2 ik(vec2 hip, vec2 foot, float a, float b, float side) {
+  vec2 d = foot - hip;
+  float l = clamp(length(d), 0.001, a + b - 0.001);
+  float c = clamp((a * a + l * l - b * b) / (2.0 * a * l), -1.0, 1.0);
+  float ang = atan(d.y, d.x) + side * acos(c);
+  return hip + a * vec2(cos(ang), sin(ang));
+}
+vec3 light(vec3 alb, vec3 n, float gl) {
+  float dif = max(dot(n, LDIR), 0.0);
+  vec3 h = normalize(LDIR + vec3(0.0, 0.0, 1.0));
+  float sp = pow(max(dot(n, h), 0.0), 48.0) * gl + pow(max(dot(n, h), 0.0), 8.0) * gl * 0.08;
+  return alb * (0.3 + 0.85 * dif) * uLamp + sp * uLamp * 0.85;
+}
+void ant(vec2 p, float kind, float carry, float gait, float anim, float tone, float grow) {
+  bool queen = kind > 0.5 && kind < 1.5;
+  bool major = kind > 1.5 && kind < 2.5;
+  bool callow = kind > 2.5 && kind < 3.5;
+  bool dead = kind > 3.5 && kind < 4.5;
+  bool pupa = kind > 7.5;
+  vec3 head = major ? uMajor : uHead, meso = uMeso, gaster = uGaster, legs = uLegs;
+  if (callow) { head = mix(head, vec3(0.42, 0.34, 0.26), 0.6); meso = mix(meso, vec3(0.45, 0.36, 0.28), 0.6); gaster = mix(gaster, vec3(0.38, 0.32, 0.26), 0.55); legs = mix(legs, vec3(0.55, 0.45, 0.35), 0.6); }
+  if (pupa) { float m = grow; vec3 w = vec3(0.86, 0.83, 0.76); head = mix(w, head, m * 0.8); meso = mix(w, meso, m * 0.7); gaster = mix(w, gaster, m * 0.6); legs = mix(w, legs, m * 0.6); }
+  vec3 tint = vec3(1.0 + 0.1 * tone, 1.0, 1.0 - 0.06 * tone);
+  head *= tint; meso *= tint; gaster *= tint;
+  // Its legs: three pairs from the mesosoma, the alternate tripods (front and hind of one side with the
+  // middle of the other) swinging forward while the others push back; feet planted.
+  float st = queen ? 0.07 : 0.085;
+  for (int i = 0; i < 6; i++) {
+    float side = i < 3 ? 1.0 : -1.0;
+    int pair = i - (i < 3 ? 0 : 3);
+    vec2 hip = pair == 0 ? vec2(0.13, 0.04) : pair == 1 ? vec2(0.07, 0.045) : vec2(0.0, 0.04);
+    vec2 foot = pair == 0 ? vec2(0.27, 0.25) : pair == 1 ? vec2(0.05, 0.31) : vec2(-0.2, 0.29);
+    vec2 lens = pair == 0 ? vec2(0.15, 0.16) : pair == 1 ? vec2(0.16, 0.18) : vec2(0.19, 0.22);
+    if (queen) { hip *= vec2(1.0, 1.25); foot *= vec2(0.95, 0.85); lens *= 0.85; }
+    float ph = fract(gait + ((pair == 1) == (side > 0.0) ? 0.5 : 0.0));
+    float dx = ph < 0.5 ? st * (1.0 - 4.0 * ph) : -st + 2.0 * st * smoothstep(0.0, 1.0, (ph - 0.5) * 2.0);
+    float dy = ph < 0.5 ? 0.0 : 0.025 * sin(3.14159 * (ph - 0.5) * 2.0);
+    foot += vec2(dx, dy);
+    if (dead || pupa) foot = hip + vec2(pair == 0 ? 0.05 : pair == 1 ? -0.02 : -0.08, 0.07);
+    hip.y *= side; foot.y *= side;
+    vec2 knee = ik(hip, foot, lens.x, lens.y, side * (pair == 0 ? -1.0 : 1.0));
+    vec2 tars = foot + normalize(foot - knee) * 0.07;
+    limb(p, hip, knee, 0.019, legs * 0.9, 0.0);
+    limb(p, knee, foot, 0.013, legs, 0.0);
+    limb(p, foot, tars, 0.008, legs * 1.1, 0.0);
+  }
+  // The antennae: elbowed, the scape out to the side, the funiculus forward, feeling about.
+  for (int i = 0; i < 2; i++) {
+    float side = i == 0 ? 1.0 : -1.0;
+    float w1 = side > 0.0 ? anim : -anim * 0.8 + 0.1;
+    vec2 base = vec2(queen ? 0.33 : 0.33, 0.035 * side);
+    float a1 = side * (1.05 + 0.25 * w1);
+    vec2 elbow = base + 0.13 * vec2(cos(a1), sin(a1));
+    float a2 = side * (0.3 - 0.35 * w1);
+    vec2 tip = elbow + 0.18 * vec2(cos(a2), sin(a2));
+    if (dead || pupa) { elbow = base + vec2(-0.02, 0.08 * side); tip = elbow + vec2(-0.12, 0.02 * side); }
+    limb(p, base, elbow, 0.011, legs * 0.8, 0.02);
+    limb(p, elbow, mix(elbow, tip, 0.75), 0.009, legs * 0.8, 0.02);
+    limb(p, mix(elbow, tip, 0.75), tip, 0.013, legs * 0.7, 0.02);
+  }
+  vec3 n; float z; float d;
+  // The body: gaster, petiole, mesosoma, head; the gaster banded at its segments' rims and faintly hairy.
+  vec2 gc = queen ? vec2(-0.34, 0.0) : vec2(-0.27, 0.0);
+  vec2 gr = queen ? vec2(0.31, 0.2) : vec2(0.185, 0.125);
+  if (dead) gc += vec2(0.04, 0.03);
+  if (carry > 2.5 && carry < 3.5) gr *= vec2(1.12, 1.18);
+  d = ell(p, gc, gr, n, z);
+  float band = smoothstep(0.82, 0.97, fract((p.x - gc.x) / (gr.x * 0.45) + 0.3));
+  vec3 galb = gaster * (1.0 + 0.9 * band) + 0.012 * noise2(p * 90.0);
+  if (carry > 2.5 && carry < 3.5) galb = mix(galb, vec3(0.5, 0.34, 0.12), 0.35 * (1.0 - band));
+  part(d, z + 0.02, n, galb, queen ? 0.9 : 0.75);
+  d = ell(p, vec2(-0.075, 0.0), vec2(0.032, 0.036), n, z);
+  part(d, z + 0.03, n, meso, 0.5);
+  vec2 ms = queen ? vec2(1.3, 1.35) : vec2(1.0);
+  d = ell(p, vec2(-0.015, 0.0), vec2(0.05, 0.036) * ms, n, z); part(d, z + 0.04, n, meso, 0.5);
+  d = ell(p, vec2(0.06, 0.0), vec2(0.055, 0.042) * ms, n, z); part(d, z + 0.045, n, meso * (queen ? 1.0 : 1.05), 0.55);
+  d = ell(p, vec2(0.13, 0.0), vec2(0.05, 0.052) * ms, n, z); part(d, z + 0.045, n, meso, 0.55);
+  // The neck, narrow, then the head.
+  d = ell(p, vec2(0.185, 0.0), vec2(0.03, 0.022), n, z); part(d, z + 0.03, n, meso * 0.8, 0.4);
+  vec2 hc = major ? vec2(0.3, 0.0) : vec2(0.275, 0.0);
+  vec2 hr = major ? vec2(0.125, 0.122) : queen ? vec2(0.09, 0.095) : vec2(0.092, 0.087);
+  d = ell(p, hc, hr, n, z);
+  part(d, z + 0.04, n, head, 0.5);
+  // Eyes, and the mandibles.
+  for (int i = 0; i < 2; i++) {
+    float side = i == 0 ? 1.0 : -1.0;
+    d = ell(p, hc + vec2(0.015, side * hr.y * 0.8), vec2(0.022, 0.016), n, z);
+    part(d, z + 0.08, n, vec3(0.02), 1.0);
+    d = seg(p, hc + vec2(hr.x * 0.85, side * hr.y * 0.55), hc + vec2(hr.x * 1.45, side * hr.y * 0.12), 0.013 * (major ? 1.6 : 1.0), n, z);
+    part(d, z + 0.03, n, head * 1.4, 0.5);
+  }
+  // What it carries in its mandibles: a pellet of soil, a seed, a larva or a cocoon.
+  if (carry > 0.5 && (carry < 2.5 || carry > 3.5)) {
+    vec2 cc = hc + vec2(hr.x * 1.7, 0.0);
+    vec3 calb; vec2 cr;
+    if (carry < 1.5) { cr = vec2(0.07, 0.06) * (1.0 + 0.4 * noise2(p * 40.0)); calb = uSoilA * 0.8; }
+    else if (carry < 2.5) { cr = vec2(0.12, 0.07); calb = vec3(0.6, 0.45, 0.24); }
+    else if (carry < 4.5) { cr = vec2(0.14, 0.07); calb = vec3(0.9, 0.88, 0.8); }
+    else if (carry < 5.5) { cr = vec2(0.3, 0.13); calb = vec3(0.78, 0.66, 0.48); cc.x += 0.12; }
+    else { cr = vec2(0.09, 0.07) * (1.0 + 0.3 * noise2(p * 30.0)); calb = vec3(0.55, 0.38, 0.2); }
+    d = ell(p, cc, cr, n, z);
+    part(d, z + 0.1, n, calb, 0.2);
+  }
+  // A queen's wing scars.
+  if (queen) { d = ell(p, vec2(0.08, 0.05), vec2(0.018, 0.012), n, z); part(d, z + 0.12, n, meso * 1.8, 0.4); d = ell(p, vec2(0.08, -0.05), vec2(0.018, 0.012), n, z); part(d, z + 0.12, n, meso * 1.8, 0.4); }
+}
+void main() {
+  float kind = vB.x;
+  vec2 p = vQ;
+  bz = -1.0; bcov = 0.0; bn = vec3(0.0, 0.0, 1.0); balb = vec3(0.0); bgl = 0.0;
+  float shade = 0.0;
+  if (kind > 8.5) {
+    // A stored seed: glossy, with its line.
+    vec3 n; float z;
+    float d = ell(p, vec2(0.0), vec2(0.5, 0.3), n, z);
+    vec3 alb = mix(vec3(0.5, 0.36, 0.18), vec3(0.72, 0.58, 0.34), 0.5 + vC.x) * (1.0 - 0.3 * smoothstep(0.04, 0.0, abs(p.y + 0.02 * p.x)));
+    part(d, z, n, alb, 0.6);
+    shade = 0.3 * smoothstep(1.3, 0.8, length((p - vec2(0.08, -0.1)) / vec2(0.5, 0.3)));
+  } else if (kind < 4.5 || kind > 7.5) {
+    ant(p, kind, vB.y, vB.z, vB.w, vC.x, vC.y);
+    // A soft shadow on the soil behind.
+    vec2 sp = p - vec2(0.04, -0.07);
+    float body = min(min(length((sp - vec2(-0.28, 0.0)) / vec2(0.22, 0.16)), length((sp - vec2(0.06, 0.0)) / vec2(0.16, 0.07))), length((sp - vec2(0.27, 0.0)) / vec2(0.1, 0.1)));
+    shade = 0.42 * smoothstep(1.35, 0.7, body);
+  } else if (kind < 5.5) {
+    // An egg: a tiny glossy white oval.
+    vec3 n; float z;
+    float d = ell(p, vec2(0.0), vec2(0.5, 0.34), n, z);
+    part(d, z, n, vec3(0.92, 0.9, 0.84), 0.9);
+    shade = 0.3 * smoothstep(1.4, 0.8, length((p - vec2(0.08, -0.1)) / vec2(0.5, 0.34)));
+  } else if (kind < 6.5) {
+    // A larva: a curled, segmented, translucent grub with its gut showing.
+    for (int i = 0; i < 7; i++) {
+      float t = float(i) / 6.0;
+      float a = 3.6 * t - 1.8;
+      vec2 c = vec2(sin(a), -cos(a)) * 0.28;
+      float r = mix(0.1, 0.22, smoothstep(0.0, 0.8, t));
+      vec3 n; float z;
+      float d = ell(p, c, vec2(r), n, z);
+      float ring = 0.5 + 0.5 * sin(length(p - c) * 3.0 + t * 40.0);
+      vec3 alb = mix(vec3(0.95, 0.92, 0.84), vec3(0.8, 0.76, 0.66), ring * 0.35);
+      alb = mix(alb, vec3(0.55, 0.45, 0.3), smoothstep(0.6, 0.0, length(p - vec2(0.0, -0.08)) / 0.25) * 0.5 * vC.y);
+      part(d, z + t * 0.01, n, alb, 0.55);
+    }
+    shade = 0.3 * smoothstep(1.3, 0.8, length((p - vec2(0.06, -0.1)) / vec2(0.42, 0.38)));
+  } else {
+    // A cocoon: a papery case with the dark spot at its end.
+    vec3 n; float z;
+    float d = ell(p, vec2(0.0), vec2(0.48, 0.2), n, z);
+    vec3 alb = mix(vec3(0.82, 0.7, 0.52), vec3(0.72, 0.6, 0.42), noise2(p * 30.0 + vC.w * 10.0));
+    alb = mix(alb, vec3(0.2, 0.14, 0.1), smoothstep(0.12, 0.05, length(p - vec2(-0.4, 0.0))));
+    part(d, z, n, alb, 0.15);
+    shade = 0.35 * smoothstep(1.3, 0.8, length((p - vec2(0.06, -0.09)) / vec2(0.5, 0.24)));
+  }
+  float a = bcov * vC.z;
+  vec3 col = light(balb, bn, bgl);
+  float sa = shade * (1.0 - bcov) * vC.z;
+  o = vec4(col * a, a + sa);
+}`;
+
+// The glass, over the farm: its reflections, dust, a smudge or two, condensation in the air above the
+// soil, and its edges; its tint the blend's (the constant colour).
+const GLASS_VS = `
+out vec2 vP;
+uniform vec4 uRect; // x0, y0, x1, y1 (cm)
+${ANT_COMMON}
+void main() {
+  vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+  vP = mix(uRect.xy, uRect.zw, c);
+  gl_Position = vec4(toClip(vP), 0.0, 1.0);
+}`;
+const GLASS_FS = `
+in vec2 vP;
+out vec4 o;
+uniform vec3 uLamp, uSky;
+uniform float uDay, uSurfMean;
+${Kit.glsl.noise}
+void main() {
+  vec2 p = vP;
+  vec3 r = vec3(0.0);
+  // A window's reflection, soft and tilted, and a broad sheen.
+  vec2 w = (p - vec2(7.0, 10.5));
+  w = vec2(w.x + w.y * 0.25, w.y);
+  float win = smoothstep(4.5, 3.2, abs(w.x)) * smoothstep(5.5, 3.5, abs(w.y));
+  float bars = 1.0 - 0.6 * smoothstep(0.12, 0.05, abs(w.x)) - 0.6 * smoothstep(0.12, 0.05, abs(w.y - 0.5));
+  r += uSky * win * bars * 0.07 * (0.25 + 0.75 * uDay);
+  r += uLamp * 0.025 * smoothstep(9.0, 0.0, length(p - vec2(-6.0, 12.0)));
+  float streak = smoothstep(0.9, 0.0, abs(p.x * 0.8 + p.y * 0.6 - 4.0)) * 0.03 + smoothstep(0.4, 0.0, abs(p.x * 0.8 + p.y * 0.6 - 5.4)) * 0.02;
+  r += uLamp * streak;
+  // Smudges, where the light catches them; dust specks.
+  float smudge = smoothstep(0.62, 0.8, fbm2(p * 0.5 + 9.0)) * smoothstep(0.4, 0.7, noise2(p * 6.0));
+  r += uLamp * smudge * 0.025;
+  vec2 dc = floor(p * 6.0);
+  vec2 dp = fract(p * 6.0) - 0.5 - (hash22(dc) - 0.5) * 0.7;
+  r += uLamp * step(0.985, hash12(dc + 3.0)) * smoothstep(0.05, 0.0, length(dp)) * 0.08;
+  // Condensation: droplets in the damp air above the soil.
+  float band = smoothstep(uSurfMean + 2.2, uSurfMean + 0.6, p.y) * step(uSurfMean - 0.2, p.y) * 0.6;
+  if (band > 0.0) {
+    vec2 c = p / 0.22;
+    vec2 ci = floor(c);
+    vec2 f = fract(c) - 0.5 - (hash22(ci + 7.0) - 0.5) * 0.6;
+    float rr = 0.12 + 0.3 * hash12(ci + 1.0);
+    float on = step(1.0 - 0.55 * band, hash12(ci + 5.0));
+    float d = length(f) / rr;
+    if (on > 0.0 && d < 1.0) {
+      r += uLamp * 0.1 * smoothstep(0.35, 0.0, length(f / rr - vec2(-0.35, 0.4)));
+      r -= vec3(0.015) * smoothstep(0.7, 1.0, d);
+    }
+  }
+  // The pane's edges, seen into: greener and darker.
+  float edge = min(min(p.x - ${(-HALF).toFixed(1)}, ${HALF.toFixed(1)} - p.x), min(p.y, ${TOP.toFixed(1)} - p.y));
+  r -= vec3(0.03, 0.02, 0.03) * smoothstep(0.25, 0.0, edge);
+  o = vec4(r, 1.0);
+}`;
+
+Kit.start({
+  name: 'ant-farm',
+  // The pixels it draws within a display frame: a larger target is drawn a band at a time.
+  slicePixels: 3_000_000,
+  fps: 30,
+  still: 'linear-gradient(#2a2119 0%, #3a2c20 18%, #4a3726 18%, #3b2b1d 70%, #24180f 100%)',
+  setup(k) {
+    const gl = k.gl;
+    const maskProg = k.program(MASK_VS, MASK_FS);
+    const scene = k.program(Kit.glsl.screen, SCENE_FS);
+    const sprite = k.program(SPRITE_VS, SPRITE_FS);
+    const glass = k.program(GLASS_VS, GLASS_FS);
+    const pieceData = new Float32Array(MAX_PIECES * 8);
+    const pieceBuf = k.buffer(pieceData, gl.DYNAMIC_DRAW);
+    const pieceVao = k.mesh(maskProg, [{ buffer: pieceBuf, layout: [['aA', 4], ['aB', 4]], divisor: 1 }]);
+    const spriteData = new Float32Array(MAX_SPRITES * 12);
+    const spriteBuf = k.buffer(spriteData, gl.DYNAMIC_DRAW);
+    const spriteVao = k.mesh(sprite, [{ buffer: spriteBuf, layout: [['aA', 4], ['aB', 4], ['aC', 4]], divisor: 1 }]);
+    const emptyVao = gl.createVertexArray();
+    // The mask's target.
+    const maskTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, maskTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 4, gl.RGBA8, MASK_W, MASK_H);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const maskFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, maskFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, maskTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    // The plan of each colony, kept while it is the one shown (and the one before, for a slot that began in it).
+    const plans = new Map();
+    const planFor = (loop) => {
+      const key = `${k.seed}|${loop}`;
+      if (!plans.has(key)) {
+        if (plans.size > 3) plans.clear();
+        plans.set(key, makePlan(k.seed, loop));
+      }
+      return plans.get(key);
+    };
+    const trees = new Map();
+    const treeFor = (plan, done) => {
+      const key = `${plan.seed}|${plan.loop}|${done}`;
+      if (!trees.has(key)) { if (trees.size > 64) trees.clear(); trees.set(key, treeOf(plan, done)); }
+      return trees.get(key);
+    };
+    const roleCache = new Map();
+    const rolesFor = (plan, done) => {
+      const key = `${plan.seed}|${plan.loop}|${done}`;
+      if (!roleCache.has(key)) { if (roleCache.size > 64) roleCache.clear(); roleCache.set(key, rolesOf(plan, done)); }
+      return roleCache.get(key);
+    };
+    /** The ground at a day: the base, raised by the spoil spread over it, and the mounds round the entrances. */
+    const groundAt = (plan, st) => {
+      const exits = plan.nodes.map((q, i) => i).filter((i) => plan.nodes[i].entrance && (i === plan.entrance || plan.elems.findIndex((e) => e.kind === 0 && (e.b === i || e.a === i)) < st.done));
+      const spoil = st.dugNow;
+      const rise = 0.5 * spoil / W * 0.4;
+      const mounds = exits.map((i) => {
+        const a = 0.13 * spoil / exits.length;
+        const w = 1.7 + 0.16 * a;
+        return { x: plan.nodes[i].x, w, h: a / (w * 1.772), node: i };
+      });
+      const surf = new Float64Array(SURF_N);
+      for (let i = 0; i < SURF_N; i++) {
+        const x = -HALF + i / (SURF_N - 1) * W;
+        let y = plan.base[i] + rise;
+        for (const m of mounds) { const u = (x - m.x) / m.w; y += m.h * Math.exp(-u * u) * (1 - 0.45 * Math.exp(-(((x - m.x) / 0.5) ** 2))); }
+        surf[i] = y;
+      }
+      return { surf, mounds, exits };
+    };
+    /** A point in a room: its floor's half, by two numbers 0..1. */
+    const spotIn = (plan, room, u, v, inset = 0.72) => {
+      const e = plan.elems[room], c = plan.nodes[e.node];
+      const a = (u - 0.5) * 2 * e.rx * inset;
+      const lim = Math.sqrt(Math.max(0, 1 - (a / e.rx) ** 2)) * e.ry;
+      const y = -e.ry * 0.5 + v * Math.max(0.05, Math.min(lim, e.ry * 1.1) * 0.95);
+      const cs = Math.cos(e.tilt), sn = Math.sin(e.tilt);
+      return [c.x + cs * a - sn * y, c.y + sn * a + cs * y];
+    };
+    let shown = {};
+    k.info(() => shown);
+    const tripCache = new Map();
+
+    return {
+      draw() {
+        const seed = k.seed;
+        const sp = speciesOf(seed), life = lifeOf(seed);
+        const rate = k.num('rate', 60, 1, 100000);
+        // The colony's age: the rate's clock (kept across a change of rate), from a start of the seed's own.
+        const utcMs = k.now() + new Date(k.now()).getTimezoneOffset() * 60000;
+        const T = utcMs / 1000;
+        const forcedAge = k.num('age', -1, -1, 0.999);
+        const clockDays = k.clock('rate', 60) / 86400 + Kit.rand(seed, 'start') * life;
+        const loop = Math.floor(clockDays / life);
+        const day = forcedAge >= 0 ? forcedAge * life : clockDays - loop * life;
+        // A colony day for any real time: the clock's (frozen at a forced age).
+        const dayAt = (ts) => (forcedAge >= 0 ? day : Math.max(0, day + (ts - T) * rate / 86400));
+        const plan = planFor(loop);
+        const st = standing(plan, day);
+        const ground = groundAt(plan, st);
+        const surfAt = (x) => across(ground.surf, x);
+        const roles = rolesFor(plan, st.done);
+        const tier = k.tier;
+        const cap = [140, 300, 560, MAX_SPRITES][tier];
+
+        // ---- The nest's pieces into the mask.
+        let np = 0;
+        const putPiece = (a, b, c, d, r, kind, fresh, tilt) => { if (np >= MAX_PIECES) return; pieceData.set([a, b, c, d, r, kind, fresh, tilt], np * 8); np++; };
+        let tunnelLength = 0, chambers = 0;
+        for (let i = 0; i <= Math.min(plan.elems.length - 1, st.active >= 0 ? st.active : st.done - 1); i++) {
+          const e = plan.elems[i];
+          const f = i < st.done ? 1 : st.share;
+          if (f <= 0) continue;
+          const fresh = clamp(1 - (day - (i < st.done ? e.done : day)) / 18, 0, 1);
+          if (e.kind === 0) {
+            tunnelLength += e.len * f;
+            const m = 8 * f;
+            for (let s = 0; s < Math.ceil(m); s++) {
+              const t0 = s / 8, t1 = Math.min(f, (s + 1) / 8);
+              const p0 = bez(plan.nodes[e.a], e.c, plan.nodes[e.b], t0), p1 = bez(plan.nodes[e.a], e.c, plan.nodes[e.b], t1);
+              putPiece(p0[0], p0[1], p1[0], p1[1], e.w / 2, 0, fresh, 0);
+            }
+          } else {
+            if (f >= 1) chambers++;
+            const g = Math.sqrt(f);
+            const c = plan.nodes[e.node];
+            putPiece(c.x, c.y, Math.max(0.12, e.rx * g), Math.max(0.1, e.ry * g), 0, 1, fresh, e.tilt);
+          }
+        }
+        // Each open entrance up through the mound to the surface.
+        for (const i of ground.exits) { const q = plan.nodes[i]; putPiece(q.x, q.y - 0.3, q.x, surfAt(q.x) + 0.15, plan.width / 2, 0, 0, 0); }
+
+        // ---- The ants. Each worker alive, in its slot.
+        const sprites = [];
+        const put = (x, y, heading, len, kind, carry, gait, anim, tone, grow, alpha, variant) => sprites.push([x, y, heading, len, kind, carry, gait, anim, tone, grow, alpha, variant]);
+        const ent = plan.nodes[plan.entrance];
+        const nearestExit = (x) => ground.exits.reduce((m, i) => (Math.abs(plan.nodes[i].x - x) < Math.abs(plan.nodes[m].x - x) ? i : m), ground.exits[0]);
+        const feedsAt = (d) => plan.feeds.filter((f) => d >= f.at && d < f.at + f.lasts);
+        // The ants on the way up the entrance and over the surface to x (from the exit nearest it).
+        const surfacePath = (exitNode, x) => {
+          const q = plan.nodes[exitNode];
+          const pts = [[q.x, surfAt(q.x) + 0.1]];
+          const steps = Math.ceil(Math.abs(x - q.x) / 0.35);
+          for (let s = 1; s <= steps; s++) { const xx = q.x + (x - q.x) * s / steps; pts.push([xx, surfAt(xx) + 0.12]); }
+          return pts;
+        };
+        /** Where ant j rests in slot k (its home), and the trip from there through the tasks to where it rests next. */
+        const restOf = (j, kk, d, role, done) => {
+          const rl = rolesFor(plan, done);
+          const epoch = Math.floor(kk / 5);
+          const rs = rl.rest;
+          if (!rs.length) return { node: plan.entrance, at: [ent.x, ent.y - 0.3], path: [[ent.x, ent.y - 0.3]] };
+          // Many rest in the tunnels, along a wall: a point of a tunnel dug by then.
+          const inTunnel = Kit.rand(seed, 'rt', j, epoch) < (role === 'nurse' ? 0.15 : role === 'forager' ? 0.4 : 0.55);
+          if (inTunnel) {
+            let e = -1;
+            for (let tries = 0; tries < 6 && e < 0; tries++) {
+              const i = Math.floor(Kit.rand(seed, 'rs', j, epoch, tries) * done);
+              if (plan.elems[i] && plan.elems[i].kind === 0 && !plan.nodes[plan.elems[i].b].entrance) e = i;
+            }
+            if (e >= 0) {
+              const el = plan.elems[e];
+              const t = 0.15 + 0.7 * Kit.rand(seed, 'rp', j, epoch);
+              const path = [];
+              for (let i = 1; i <= 8 && i / 8 < t; i++) path.push(el.pts[i]);
+              const at = bez(plan.nodes[el.a], el.c, plan.nodes[el.b], t);
+              path.push(at);
+              return { node: el.a, at, path };
+            }
+          }
+          let room;
+          if (role === 'nurse') room = [rl.eggs, rl.larvae, rl.pupae][Math.floor(Kit.rand(seed, 'nr', j, epoch) * 3)];
+          else if (role === 'forager') room = rl.store >= 0 && Kit.rand(seed, 'fr', j, epoch) < 0.5 ? rl.store : rs.reduce((m, i) => (Math.hypot(plan.nodes[plan.elems[i].node].x - ent.x, plan.nodes[plan.elems[i].node].y - ent.y) < Math.hypot(plan.nodes[plan.elems[m].node].x - ent.x, plan.nodes[plan.elems[m].node].y - ent.y) ? i : m), rs[0]);
+          else room = rs[Math.floor(Kit.rand(seed, 'dr', j, epoch) * rs.length)];
+          if (room < 0) room = rs[0];
+          const at = spotIn(plan, room, Kit.rand(seed, 'su', j, epoch), Kit.rand(seed, 'sv', j, epoch));
+          return { node: plan.elems[room].node, at, path: [at], room };
+        };
+        const roleOf = (j, d, workersNow) => {
+          const age = d - plan.born[j];
+          if (workersNow < 6) return Kit.rand(seed, 'early', j) < 0.5 ? 'forager' : 'domestic';
+          if (age < 22) return 'nurse';
+          if (age > 48 && Kit.rand(seed, 'fo', j) < 0.75) return 'forager';
+          return 'domestic';
+        };
+        /** Ant j's trip in slot kk: a path (points), stops along it (arc length, dwell, carry after), its slot's start and length. */
+        const tripOf = (j, kk, S, phi) => {
+          const key = `${seed}|${loop}|${j}|${kk}|${rate}|${forcedAge}`;
+          if (tripCache.has(key)) return tripCache.get(key);
+          if (tripCache.size > 24000) tripCache.clear();
+          const ts = kk * S - phi, te = ts + S;
+          const d0 = dayAt(ts), d1 = dayAt(te);
+          const st1 = standing(plan, d1);
+          const tree = treeFor(plan, Math.max(1, st1.done));
+          const w0 = atDay(plan.workers, d0);
+          const role = roleOf(j, d0, w0);
+          const st0 = standing(plan, d0);
+          const born0 = plan.born[j] > d0;
+          // Where it begins: its rest (or, newly out of its cocoon, the pupae's room).
+          const A = born0 ? (() => {
+            const rl = rolesFor(plan, st0.done);
+            const room = rl.pupae >= 0 ? rl.pupae : rl.queen;
+            const at = room >= 0 ? spotIn(plan, room, Kit.rand(seed, 'bu', j), Kit.rand(seed, 'bv', j)) : [ent.x, ent.y - 0.3];
+            return { node: room >= 0 ? plan.elems[room].node : plan.entrance, at, path: [at] };
+          })() : restOf(j, kk, d0, role, st0.done);
+          const B = restOf(j, kk + 1, d1, roleOf(j, d1, atDay(plan.workers, d1)), st1.done);
+          const pts = A.path.slice().reverse();
+          const stops = [];
+          const len = () => { let s = 0; for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return s; };
+          const via = (node, extra) => {
+            const last = pts.length ? pts[pts.length - 1] : null;
+            const from = pts.lastNode !== undefined ? pts.lastNode : A.node;
+            const route = routeNodes(plan, tree, from, node);
+            if (route) { if (last) pts.push(route[0]); for (const p of route.slice(1)) pts.push(p); }
+            for (const p of extra || []) pts.push(p);
+            pts.lastNode = node;
+          };
+          pts.lastNode = A.node;
+          const roll = Kit.rand(seed, 'task', j, kk);
+          let kind = 'rest';
+          if (!born0) {
+            if (role === 'forager' && roll < 0.65) {
+              const feeds = feedsAt(d0);
+              const f = feeds.length ? feeds[Math.floor(Kit.rand(seed, 'which', j, kk) * feeds.length)] : null;
+              const fx = f ? f.x + (Kit.rand(seed, 'fx', j, kk) - 0.5) * 0.7 : clamp(ent.x + (Kit.rand(seed, 'wx', j, kk) - 0.5) * 16, -11, 11);
+              const ex = nearestExit(fx);
+              via(ex, surfacePath(ex, fx));
+              stops.push({ s: len(), dwell: f ? 6 : 2, carry: f ? (f.kind === 0 ? 2 : f.kind === 1 ? 3 : 6) : 0 });
+              const back = surfacePath(ex, fx).reverse();
+              for (const p of back) pts.push(p);
+              pts.push([plan.nodes[ex].x, plan.nodes[ex].y]);
+              pts.lastNode = ex;
+              kind = f ? 'forage' : 'scout';
+            } else if (role === 'domestic' && roll < 0.38 && st0.active >= 0) {
+              const e = plan.elems[st0.active];
+              if (e.kind === 0) {
+                const tip = bez(plan.nodes[e.a], e.c, plan.nodes[e.b], st0.share);
+                via(e.a, [tip]);
+              } else {
+                via(e.node, [spotIn(plan, st0.active, Kit.rand(seed, 'du', j, kk), 0.3, 0.6 * Math.sqrt(Math.max(0.05, st0.share)))]);
+              }
+              stops.push({ s: len(), dwell: 5, carry: 1 });
+              // Up with its pellet to the mound.
+              const ex = nearestExit(plan.nodes[e.kind === 0 ? e.a : e.node].x);
+              const mx = plan.nodes[ex].x + (Kit.rand(seed, 'mx', j, kk) - 0.5) * 2.2;
+              via(ex, surfacePath(ex, mx));
+              stops.push({ s: len(), dwell: 1, carry: 0 });
+              for (const p of surfacePath(ex, mx).reverse()) pts.push(p);
+              pts.push([plan.nodes[ex].x, plan.nodes[ex].y]);
+              pts.lastNode = ex;
+              kind = 'dig';
+            } else if (role === 'nurse' && roll < 0.35) {
+              const rl = rolesFor(plan, st0.done);
+              const to = [rl.queen, rl.larvae, rl.pupae][Math.floor(Kit.rand(seed, 'nt', j, kk) * 3)];
+              if (to >= 0) {
+                // Now and then carrying a larva or a pupa from where it was to the other pile.
+                if (Kit.rand(seed, 'nc', j, kk) < 0.4) stops.push({ s: 0, dwell: 0, carry: Kit.rand(seed, 'nk', j, kk) < 0.5 ? 4 : sp.pupa === 'cocoon' ? 5 : 4 });
+                via(plan.elems[to].node, [spotIn(plan, to, Kit.rand(seed, 'nu', j, kk), Kit.rand(seed, 'nv', j, kk))]);
+                stops.push({ s: len(), dwell: 4, carry: 0 });
+                pts.push([plan.nodes[plan.elems[to].node].x, plan.nodes[plan.elems[to].node].y]);
+                pts.lastNode = plan.elems[to].node;
+                kind = 'tend';
+              }
+            } else if (roll < 0.12) {
+              const rs = rolesFor(plan, st0.done).rest;
+              if (rs.length) {
+                const to = rs[Math.floor(Kit.rand(seed, 'pt', j, kk) * rs.length)];
+                via(plan.elems[to].node, []);
+                stops.push({ s: len(), dwell: 2, carry: 0 });
+                kind = 'patrol';
+              }
+            }
+          }
+          // On to where it rests next.
+          if (Math.hypot(B.at[0] - pts[pts.length - 1][0], B.at[1] - pts[pts.length - 1][1]) > 1e-6 || stops.length) {
+            if (pts.lastNode !== B.node || stops.length || B.path.length > 1 || A.path.length > 1) via(B.node, B.path); else pts.push(B.at);
+          }
+          // Arc lengths.
+          const arc = [0];
+          for (let i = 1; i < pts.length; i++) arc.push(arc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+          const total = arc[arc.length - 1];
+          let speed = sp.speed * (0.8 + 0.4 * Kit.rand(seed, 'v', j));
+          let dwell = stops.reduce((s, x) => s + x.dwell, 0);
+          let walk = total / speed;
+          if (walk + dwell > S * 0.95) {
+            const room = S * 0.95 - walk;
+            if (room > 0) stops.forEach((x) => { x.dwell *= room / dwell; });
+            else { stops.forEach((x) => { x.dwell = 0; }); speed = total / (S * 0.95); }
+            dwell = stops.reduce((s, x) => s + x.dwell, 0);
+            walk = total / speed;
+          }
+          // Its stride: a whole number of steps over the trip, so its legs end it as they began.
+          const len0 = sp.len * plan.size[j];
+          const steps = total > 0 ? Math.max(1, Math.round(total / (len0 * 0.34))) : 1;
+          const trip = { pts, arc, total, stops, speed, start: S - walk - dwell, ts, slot: S, kind, role, born0, stride: total > 0 ? total / steps : len0 * 0.34 };
+          tripCache.set(key, trip);
+          return trip;
+        };
+        /** Where along its trip (arc length) an ant is at time tau into its slot, and what it carries. */
+        // `still`: how long it has stood and will stand yet (the lesser, in s; 0 while it walks), so what
+        // it does standing (turning about, its antennae slower) comes and goes smoothly.
+        const along = (trip, tau) => {
+          let t = tau - trip.start;
+          const walkEnd = trip.total <= 0 ? 0 : Infinity;
+          if (t <= 0) return { s: 0, carry: 0, moving: false, still: trip.total <= 0 ? Math.min(tau, trip.slot - tau) : Math.min(tau, -t) };
+          let s = 0, carry = 0;
+          for (const stop of trip.stops) {
+            const reach = (stop.s - s) / trip.speed;
+            if (t < reach) return { s: s + t * trip.speed, carry, moving: true, still: 0 };
+            t -= reach;
+            s = stop.s;
+            if (t < stop.dwell) return { s, carry, moving: false, still: Math.min(t, stop.dwell - t) };
+            t -= stop.dwell;
+            carry = stop.carry;
+          }
+          const at = Math.min(trip.total, s + t * trip.speed);
+          return { s: at, carry, moving: at < trip.total, still: at < trip.total ? 0 : Math.min(walkEnd, 0) };
+        };
+        const pointAt = (trip, s) => {
+          const a = trip.arc;
+          if (trip.pts.length < 2 || trip.total <= 0) return { p: trip.pts[0], dir: null };
+          s = clamp(s, 0, trip.total);
+          let lo = 0, hi = a.length - 1;
+          while (hi - lo > 1) { const m = (lo + hi) >> 1; if (a[m] <= s) lo = m; else hi = m; }
+          const f = a[hi] > a[lo] ? (s - a[lo]) / (a[hi] - a[lo]) : 0;
+          const p0 = trip.pts[lo], p1 = trip.pts[hi];
+          const at = [p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f];
+          return { p: at, dir: [p1[0] - p0[0], p1[1] - p0[1]] };
+        };
+        const heading = (trip, s) => {
+          const a = pointAt(trip, s - 0.12), b = pointAt(trip, s + 0.12);
+          const dx = b.p[0] - a.p[0], dy = b.p[1] - a.p[1];
+          return Math.hypot(dx, dy) > 1e-4 ? Math.atan2(dy, dx) : null;
+        };
+
+        /** The way ant j faced on arriving where it stands at the start of slot kk: the end of the last trip that went anywhere. */
+        const arrival = (j, kk, S, phi) => {
+          for (let m = 1; m <= 6; m++) {
+            const prev = tripOf(j, kk - m, S, phi);
+            if (prev.total > 0.05) { const h = heading(prev, prev.total); if (h !== null) return h; }
+          }
+          return Kit.rand(seed, 'face', j, Math.floor((kk - 6) / 6)) * TAU;
+        };
+        // The sound: low onsets scatter the ants round a point of a tunnel; high ones send a relay of
+        // foragers on (one after another), middle ones a relay through the nest from the brood; each a
+        // push that eases back.
+        const events = k.events();
+        const scatters = [], relays = [];
+        for (const e of events) {
+          const rr = (key) => k.rand(seed, Math.round(e.t), key);
+          if (e.group === 'low') {
+            const cand = plan.nodes.filter((q, i) => i < plan.nodes.length && (q.deg > 0));
+            const q = cand.length ? cand[Math.floor(clamp((e.pan + 1) / 2 * 0.5 + rr('n') * 0.5, 0, 0.999) * cand.length)] : ent;
+            scatters.push({ x: q.x, y: q.y, push: e.strength * k.env.push(e.age, { rise: 0.15, life: 5 }), t: e.t });
+          } else relays.push({ group: e.group, age: e.age, strength: e.strength, t: e.t });
+        }
+        // The workers alive now, those shown (a share of them where the quality asks for fewer).
+        const alive = [];
+        for (let j = 0; j < plan.n; j++) if (plan.survive[j] && plan.born[j] <= day && plan.dies[j] > day) alive.push(j);
+        const showShare = Math.min(1, cap / Math.max(1, alive.length));
+        const ants = [];
+        for (const j of alive) {
+          if (showShare < 1 && Kit.rand(seed, 'show', j) >= showShare) continue;
+          const S = 35 + 70 * Kit.rand(seed, 'slot', j), phi = Kit.rand(seed, 'phi', j) * S;
+          const kk = Math.floor((T + phi) / S);
+          const trip = tripOf(j, kk, S, phi);
+          const tau = T + phi - kk * S;
+          const at = along(trip, tau);
+          ants.push({ j, trip, at, tau, kk, S, phi });
+        }
+        // Relays: the ants nearest the entrance (high) or the brood (middle), in turn.
+        const relayPush = new Map();
+        for (const rl of relays) {
+          const target = rl.group === 'high' ? [ent.x, surfAt(ent.x)] : (() => { const room = roles.larvae >= 0 ? roles.larvae : roles.queen; return room >= 0 ? [plan.nodes[plan.elems[room].node].x, plan.nodes[plan.elems[room].node].y] : [ent.x, ent.y]; })();
+          const ranked = ants.map((a) => { const p = pointAt(a.trip, a.at.s).p; return { a, d: Math.hypot(p[0] - target[0], p[1] - target[1]) + (rl.group === 'high' && a.trip.role !== 'forager' ? 4 : 0) }; }).sort((x, y) => x.d - y.d).slice(0, 10);
+          ranked.forEach((r, i) => {
+            const v = rl.strength * k.env.push(rl.age - i * 0.22, { rise: 0.1, life: Math.min(9.5, 5 + i * 0.22) });
+            relayPush.set(r.a.j, (relayPush.get(r.a.j) || 0) + v);
+          });
+        }
+        let scattered = 0, relayed = relayPush.size;
+        for (const a of ants) {
+          const j = a.j;
+          let s = a.at.s;
+          const rp = relayPush.get(j) || 0;
+          s += 1.6 * rp;
+          let pos = pointAt(a.trip, s).p.slice();
+          let dir = heading(a.trip, s);
+          // Scatter: away along its path, or (resting) away from the point; then back.
+          for (const sc of scatters) {
+            const dd = Math.hypot(pos[0] - sc.x, pos[1] - sc.y);
+            if (dd > 3.2 || sc.push <= 0) continue;
+            const w = sc.push * (1 - dd / 3.2);
+            const sign = k.rand(seed, j, Math.round(sc.t), 'way') < 0.5 ? -1 : 1;
+            if (a.trip.total > 1) { s = clamp(s + sign * 1.5 * w, 0, a.trip.total); pos = pointAt(a.trip, s).p.slice(); dir = heading(a.trip, s); }
+            else { const ux = (pos[0] - sc.x) / (dd || 1), uy = (pos[1] - sc.y) / (dd || 1); pos[0] += ux * 0.55 * w; pos[1] += uy * 0.55 * w; if (dd > 0.01) dir = Math.atan2(uy, ux); }
+            scattered++;
+          }
+          const moving = a.at.moving || rp > 0.02;
+          // Heading: along its way; standing, the way it came in (the last trip that went anywhere), turning
+          // toward its way as it sets off; and standing a while, turning about a little.
+          const came = arrival(j, a.kk, a.S, a.phi);
+          const ahead = a.trip.total > 0 ? heading(a.trip, Math.max(s, 0.12)) : null;
+          let h = came;
+          if (ahead !== null) {
+            const blend = smooth(0, 0.35, s);
+            const dd = Math.atan2(Math.sin(ahead - came), Math.cos(ahead - came));
+            h = came + dd * blend;
+            if (dir !== null && s > 0.35) h = dir;
+          }
+          const idle = smooth(0, 1.5, a.at.still);
+          h += idle * (0.35 * Math.sin(T * 0.21 + j) + 0.15 * Math.sin(T * 0.53 + j * 1.7));
+          const lane = (Kit.rand(seed, 'lane', j) - 0.5) * plan.width * 0.36;
+          pos[0] += -Math.sin(h) * lane; pos[1] += Math.cos(h) * lane;
+          const len = sp.len * plan.size[j];
+          const age = day - plan.born[j];
+          const kind = age < 2.5 ? 3 : plan.major[j] ? 2 : 0;
+          const anim = Math.sin(T * 1.7 + j * 1.3) * 0.45 + 0.25 * Math.sin(T * 2.3 + j) + (1 - idle) * 0.3 * Math.sin(T * 6.1 + j * 0.7);
+          put(pos[0], pos[1], h, len, kind, a.at.carry, s / a.trip.stride, anim, Kit.rand(seed, 'tone', j) - 0.5, 0, 1, 0);
+        }
+        // A swarm: kept-up loudness brings workers out of the entrance and over the surface, back as it fades.
+        const swarm = k.gate('all', 0.35);
+        let swarming = 0;
+        if (swarm > 0.01 && alive.length) {
+          const count = Math.min(36, alive.length);
+          for (let i = 0; i < count; i++) {
+            const ex = ground.exits[i % ground.exits.length];
+            const q = plan.nodes[ex];
+            const dirx = Kit.rand(seed, 'swd', i) < 0.5 ? -1 : 1;
+            const reach = 0.6 + 6 * Kit.rand(seed, 'swr', i);
+            const s = swarm * (reach + 3.5) - 3.5 + 0.35 * Math.sin(T * 0.7 + i);
+            if (s <= -0.1) continue;
+            let x, y, h;
+            if (s < 0) { x = q.x; y = surfAt(q.x) + s; h = Math.PI / 2; }
+            else { x = clamp(q.x + dirx * s, -11.6, 11.6); y = surfAt(x) + 0.12; h = dirx > 0 ? Math.atan2(surfAt(x + 0.1) - surfAt(x - 0.1), 0.2) : Math.PI + Math.atan2(-(surfAt(x + 0.1) - surfAt(x - 0.1)), 0.2); }
+            const len = sp.len * (0.95 + 0.1 * Kit.rand(seed, 'sws', i));
+            put(x, y, h, len, 0, 0, (s + 3.5) / (len * 0.34), Math.sin(T * 6 + i), Kit.rand(seed, 'swt', i) - 0.5, 0, 1, 0);
+            swarming++;
+          }
+        }
+        // The queen, in her chamber among her eggs, while she lives.
+        const queenAlive = day < plan.queenDies;
+        const qroom = roles.queen;
+        let queenAt = null;
+        if (queenAlive) {
+          const qp = qroom >= 0 ? spotIn(plan, qroom, 0.5 + 0.08 * Math.sin(T * 0.013 + 1), 0.25) : [ent.x, ent.y - 1];
+          let qx = qp[0], qy = qp[1];
+          let qh = (Kit.rand(seed, 'qh', loop) < 0.5 ? 0 : Math.PI) + 0.25 * Math.sin(T * 0.05);
+          for (const sc of scatters) { const dd = Math.hypot(qx - sc.x, qy - sc.y); if (dd < 4) { qx += (qx - sc.x) / (dd || 1) * 0.3 * sc.push; qh += 0.6 * sc.push; } }
+          for (const rl of relays) qh += 0.5 * rl.strength * k.env.push(rl.age, { rise: 0.1, life: 4 }) * (rl.group === 'high' ? 1 : -1);
+          queenAt = [qx, qy];
+          put(qx, qy, qh, sp.queen, 1, 0, 0, Math.sin(T * 0.9) * 0.4, 0, 0, 1, 0);
+        }
+        // The brood, in piles: eggs by the queen, larvae and pupae in their rooms.
+        const brood = { eggs: 0, larvae: 0, pupae: 0 };
+        const pile = (room, j, stage, total) => {
+          const e = plan.elems[room], c = plan.nodes[e.node];
+          const spread = Math.min(1, Math.sqrt(total) * 0.08 + 0.12);
+          const u = 0.5 + (Kit.rand(seed, 'pu', j) - 0.5) * spread * (stage === 0 ? 0.6 : 1);
+          const v = Math.pow(Kit.rand(seed, 'pv', j), 1.6) * Math.min(1, spread * 1.6);
+          return spotIn(plan, room, u, v, 0.8);
+        };
+        const lo = Math.max(0, Math.floor(plan.n * 0)); // every egg laid
+        const stageOf = (j) => (day < plan.eggEnd[j] ? 0 : day < plan.larvaEnd[j] ? 1 : 2);
+        const present = [];
+        for (let j = lo; j < plan.n; j++) {
+          if (plan.lay[j] > day) break;
+          if (plan.born[j] <= day || plan.dies[j] <= day) continue;
+          const stg = stageOf(j);
+          present.push([j, stg]);
+          if (stg === 0) brood.eggs++; else if (stg === 1) brood.larvae++; else brood.pupae++;
+        }
+        for (const [j, stg] of present) {
+          const room = stg === 0 ? roles.eggs : stg === 1 ? roles.larvae : roles.pupae;
+          if (room < 0) continue;
+          const pos = pile(room, j, stg, stg === 0 ? brood.eggs : stg === 1 ? brood.larvae : brood.pupae);
+          const h = Kit.rand(seed, 'bh', j) * TAU;
+          if (stg === 0) put(pos[0], pos[1], h, 0.055, 5, 0, 0, 0, 0, 0, 1, 0);
+          else if (stg === 1) { const g = (day - plan.eggEnd[j]) / (plan.larvaEnd[j] - plan.eggEnd[j]); put(pos[0], pos[1], h, 0.07 + 0.26 * g * sp.len / 0.44, 6, 0, 0, 0, 0, g, 1, 0); }
+          else if (sp.pupa === 'cocoon') put(pos[0], pos[1], h, sp.len * plan.size[j] * 0.95, 7, 0, 0, 0, 0, 0, 1, Kit.rand(seed, 'cv', j));
+          else put(pos[0], pos[1], h, sp.len * plan.size[j] * 0.92, 8, 0, 0, 0, 0, (day - plan.larvaEnd[j]) / (plan.born[j] - plan.larvaEnd[j]), 1, 0);
+        }
+        // The seeds stored (the harvesters').
+        const storedNow = Math.floor(atDay(plan.stored, day));
+        if (storedNow > 0) {
+          const room = roles.store >= 0 ? roles.store : roles.larvae;
+          if (room >= 0) for (let i = 0; i < Math.min(70, storedNow); i++) {
+            const pos = spotIn(plan, room, 0.5 + (Kit.rand(seed, 'ss', i, loop) - 0.5) * Math.min(1, 0.2 + i * 0.012), Math.pow(Kit.rand(seed, 'st', i, loop), 1.5) * Math.min(1, 0.2 + i * 0.015), 0.8);
+            put(pos[0], pos[1], Kit.rand(seed, 'sh', i) * TAU, 0.11, 9, 0, 0, 0, Kit.rand(seed, 'sc', i) - 0.5, 0, 1, 0);
+          }
+        }
+        // The dead: workers of the last 40 days in the midden (or a corner of the surface), and the queen.
+        let dead = 0;
+        for (let j = 0; j < plan.n && dead < 50; j++) {
+          if (!plan.survive[j] || plan.dies[j] > day || plan.dies[j] < day - 40 || plan.dies[j] <= plan.born[j]) continue;
+          let pos;
+          if (roles.midden >= 0) pos = spotIn(plan, roles.midden, Kit.rand(seed, 'mu', j), Math.pow(Kit.rand(seed, 'mv', j), 2) * 0.5, 0.8);
+          else { const x = (ent.x > 0 ? -1 : 1) * (10.6 - 1.2 * Kit.rand(seed, 'mx', j)); pos = [x, surfAt(x) + 0.08]; }
+          put(pos[0], pos[1], Kit.rand(seed, 'dh', j) * TAU, sp.len * plan.size[j], 4, 0, 0, 0, Kit.rand(seed, 'tone', j) - 0.5, 0, 1, 0);
+          dead++;
+        }
+        if (!queenAlive && day < plan.queenDies + 40) {
+          const room = roles.midden >= 0 ? roles.midden : roles.queen;
+          if (room >= 0) { const pos = spotIn(plan, room, 0.4, 0.1); put(pos[0], pos[1], 1.2, sp.queen, 4, 0, 0, 0, 0, 0, 1, 0); }
+        }
+        // Drawn brood first, then the dead and the stored seeds, then the queen, then the workers on top.
+        const order = { 5: 0, 6: 0, 7: 0, 8: 0, 9: 1, 4: 1, 1: 2, 0: 3, 2: 3, 3: 3 };
+        sprites.sort((a, b) => order[a[4]] - order[b[4]]);
+        const ns = Math.min(MAX_SPRITES, sprites.length);
+        for (let i = 0; i < ns; i++) spriteData.set(sprites[i], i * 12);
+
+        // ---- What it says of itself.
+        const lengthAt = (d) => { const s = standing(plan, d); let L = 0; for (let i = 0; i < plan.elems.length; i++) { const e = plan.elems[i]; if (e.kind !== 0) continue; if (i < s.done) L += e.len; else if (i === s.active) L += e.len * s.share; } return L; };
+        if (!plan.grows) {
+          const ds = [0.12, 0.2, 0.3, 0.4, 0.5].map((f) => f * life);
+          const lens = ds.map(lengthAt), ws = ds.map((d) => atDay(plan.workers, d));
+          plan.grows = { days: ds.map((d) => Math.round(d)), tunnel: lens.map((v) => +v.toFixed(1)), workers: ws.map((v) => Math.round(v)), ok: lens.every((v, i) => i === 0 || v >= lens[i - 1]) && lens[4] > lens[0] + 5 && ws.every((v, i) => i === 0 || v >= ws[i - 1]) && ws[4] > ws[0] + 20 };
+        }
+        shown = {
+          species: sp.name, loop, day: +day.toFixed(2), life, share: +(day / life).toFixed(4), rate,
+          queen: queenAlive, workers: alive.length, drawn: ants.length, brood, eaten: plan.feeds.filter((f) => f.at + f.lasts <= day).length,
+          food: feedsAt(day).length, tunnel: +tunnelLength.toFixed(1), chambers, pieces: st.done, exits: ground.exits.length, stored: storedNow, dead,
+          scattered, relayed, swarm: +swarm.toFixed(2), swarming, sprites: ns, plan: plan.grows,
+          // Whether the sound's events and gate reach the ants (the harness's reading, with made-up sound).
+          reacting: { scatter: scattered > 0, relay: relayed > 0, swarm: swarming > 0 },
+        };
+
+        // ---- The mask.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, maskFbo);
+        gl.viewport(0, 0, MASK_W, MASK_H);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.BLEND);
+        gl.blendEquation(gl.MAX);
+        gl.useProgram(maskProg);
+        gl.bindBuffer(gl.ARRAY_BUFFER, pieceBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, pieceData, 0, np * 8);
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
+        gl.bindVertexArray(pieceVao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, np);
+        gl.blendEquation(gl.FUNC_ADD);
+        gl.disable(gl.BLEND);
+        gl.bindTexture(gl.TEXTURE_2D, maskTex);
+        gl.generateMipmap(gl.TEXTURE_2D);
+
+        // ---- The view: the glass and its frame filling the width, or the soil and the air above it the
+        // height, whichever is less; centred on what must show.
+        const scale = Math.min(k.width / VIEW_W, k.height / (VIEW_Y1 - VIEW_Y0));
+        const origin = [k.width / 2, k.height / 2 - (VIEW_Y0 + VIEW_Y1) / 2 * scale];
+        // The light: the lamp's warm, the day's through the window by the local hour.
+        const hour = ((k.now() / 3600000) % 24 + 24) % 24;
+        const dayLight = smooth(6, 8.5, hour) * (1 - smooth(17.5, 20, hour));
+        const lamp = [1.08 + 0.05 * dayLight, 0.96 + 0.06 * dayLight, 0.82 + 0.16 * dayLight];
+        const sky = [0.75, 0.85, 1.0];
+        const soil = SOILS[String(k.param('soil', 'loam'))] || SOILS.loam;
+        const tint = TINTS[String(k.param('glass', 'clear'))] || TINTS.clear;
+        const surf4 = new Float32Array(SURF_N);
+        for (let i = 0; i < SURF_N; i++) surf4[i] = ground.surf[i];
+        const foods = feedsAt(day).slice(0, 8);
+        const foodArr = new Float32Array(32), lookArr = new Float32Array(32);
+        foods.forEach((f, i) => { foodArr.set([f.x, 1, f.kind, clamp(1 - (day - f.at) / f.lasts, 0, 1)], i * 4); lookArr.set([f.turn, f.look, 0, 0], i * 4); });
+        const moundArr = new Float32Array(12);
+        ground.mounds.slice(0, 3).forEach((m, i) => moundArr.set([m.x, m.w, m.h, 0.6], i * 4));
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, k.width, k.height);
+        gl.useProgram(scene);
+        gl.uniform2f(scene.u.uFull, k.width, k.height);
+        gl.uniform3f(scene.u.uOrigin, origin[0], origin[1], scale);
+        gl.uniform4fv(scene.u.uSurf, surf4);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, maskTex);
+        gl.uniform1i(scene.u.uMask, 0);
+        gl.uniform3fv(scene.u.uSoilA, soil.a);
+        gl.uniform3fv(scene.u.uSoilB, soil.b);
+        gl.uniform3fv(scene.u.uSoilC, soil.c);
+        gl.uniform4f(scene.u.uSoilK, soil.grain, soil.pebbles, soil.organic, soil === SOILS.layers ? 1 : 0);
+        gl.uniform3fv(scene.u.uLamp, lamp);
+        gl.uniform3fv(scene.u.uSky, sky);
+        gl.uniform1f(scene.u.uDay, dayLight);
+        gl.uniform4fv(scene.u.uFood, foodArr);
+        gl.uniform4fv(scene.u.uFoodLook, lookArr);
+        gl.uniform1i(scene.u.uFoods, foods.length);
+        gl.uniform4fv(scene.u.uMound, moundArr);
+        gl.uniform1i(scene.u.uTier, tier);
+        k.fullscreen();
+        // The sprites, over the soil.
+        if (ns) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, spriteBuf);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, spriteData, 0, ns * 12);
+          gl.bindBuffer(gl.ARRAY_BUFFER, null);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          gl.useProgram(sprite);
+          gl.uniform2f(sprite.u.uFull, k.width, k.height);
+          gl.uniform3f(sprite.u.uOrigin, origin[0], origin[1], scale);
+          gl.uniform3fv(sprite.u.uHead, sp.head);
+          gl.uniform3fv(sprite.u.uMeso, sp.meso);
+          gl.uniform3fv(sprite.u.uGaster, sp.gaster);
+          gl.uniform3fv(sprite.u.uLegs, sp.legs);
+          gl.uniform3fv(sprite.u.uMajor, sp.major || sp.head);
+          gl.uniform3fv(sprite.u.uLamp, lamp);
+          gl.uniform3fv(sprite.u.uSoilA, soil.a);
+          gl.bindVertexArray(spriteVao);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ns);
+        }
+        // The glass over all of it: its reflections added, the farm seen through its tint.
+        gl.enable(gl.BLEND);
+        gl.blendColor(tint[0], tint[1], tint[2], 1);
+        gl.blendFunc(gl.ONE, gl.CONSTANT_COLOR);
+        gl.useProgram(glass);
+        gl.uniform2f(glass.u.uFull, k.width, k.height);
+        gl.uniform3f(glass.u.uOrigin, origin[0], origin[1], scale);
+        gl.uniform4f(glass.u.uRect, -HALF, 0, HALF, TOP);
+        gl.uniform3fv(glass.u.uLamp, lamp);
+        gl.uniform3fv(glass.u.uSky, sky);
+        gl.uniform1f(glass.u.uDay, dayLight);
+        gl.uniform1f(glass.u.uSurfMean, across(ground.surf, 0));
+        gl.bindVertexArray(emptyVao);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disable(gl.BLEND);
+        gl.bindVertexArray(null);
+      },
+    };
+  },
+});
+</script>
+</body>
+</html>
