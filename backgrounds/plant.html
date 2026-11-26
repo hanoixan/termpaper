@@ -2155,6 +2155,7 @@ Kit.start({
       const world = new Array(P.length);
       const radii = new Array(P.length);
       const scales = new Float64Array(P.length);
+      let organs = 0, length = 0;
       let alive = 0, fallen = 0, fruits = 0;
       let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
       const leanAxis = opts.lean ? [opts.lean[2], 0, -opts.lean[0]] : null;
@@ -2234,6 +2235,9 @@ Kit.start({
         const len = q.kind === 0 ? sy : q.kind === 3 ? q.size[1] * scale : q.size[0] * scale;
         world[i] = { pivot, basis, len };
         scales[i] = scale * Math.max(sx, sy);
+        // How much plant there is: its organs grown in (a share of their size), and the length of its
+        // stems and the size of its leaves and petals.
+        if (scale > 0) { organs += Math.min(1, growth[i]) >= 0.5 ? 1 : 0; length += q.kind === 0 ? sy : (q.kind === 3 ? 0 : scale * sy); }
         if (scale > 0) {
           alive++;
           for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], pivot[j] - len * 0.6); hi[j] = Math.max(hi[j], pivot[j] + len * 0.6); }
@@ -2261,7 +2265,7 @@ Kit.start({
         partData.set([c[0], c[1], c[2], Math.max(dying, fade)], o + 16);
         partData.set([c2[0], c2[1], c2[2], code], o + 20);
       });
-      return { world, radii, growth, scales, alive, fallen, fruits, lo, hi };
+      return { world, radii, growth, scales, organs, length, alive, fallen, fruits, lo, hi };
     };
 
     // The species (the window's), and each life's plan, mesh and framing: a memo of the last.
@@ -2318,6 +2322,7 @@ Kit.start({
     // plant a plant-minute either side, and the change across it (how far any part's foot moved, how
     // much its length and size changed) against the changes over the plant-minutes before and after.
     let jumps = null;
+    let loadedAt = null;
     const measureJumps = (g, lifespan) => {
       const P = g.life.parts;
       const dt = 1 / (lifespan * 1440);
@@ -2359,7 +2364,11 @@ Kit.start({
         const n = Math.floor(plantDays / lifespan);
         // (The `age` parameter holds the life at a share of its span: a look at a stage, for a check.)
         const forced = k.num('age', -1, -1, 0.999);
-        const age = forced >= 0 ? forced : (plantDays - n * lifespan) / lifespan;
+        // (`agefrom`, for a check: the life starts at that share of its span as the page loads, and runs
+        // on at the rate from there.)
+        const from = k.num('agefrom', -1, -1, 0.999);
+        if (from >= 0 && loadedAt === null) loadedAt = k.now();
+        const age = forced >= 0 ? forced : from >= 0 ? Math.min(0.999, from + (k.now() - loadedAt) * rate / (lifespan * 86400000)) : (plantDays - n * lifespan) / lifespan;
         const g = lifeFor(n);
         // Sound, while the growth is quick enough to show it: low onsets spur the leaves on, middle ones
         // open the buds, high ones hurry the petals off; every onset knocks the plant.
@@ -2422,8 +2431,12 @@ Kit.start({
         const low = 1 - smooth01(sun.alt / 25);
         const keyCol = [3.3, 2.95 - 0.6 * low, 2.5 - 1.1 * low].map((v, j) => v * day + [0.35, 0.42, 0.6][j] * (1 - day));
         if (k.num('jumps', 0) > 0 && (!jumps || jumps.life !== n)) { measureJumps(g, lifespan); jumps.life = n; }
+        // Its pace: the share of a life a real minute takes, and how much it grows in the next 10 real
+        // seconds at this rate (organs grown in, length gained), worked out from the plan.
+        const ahead = poseAll(g.life, Math.min(0.999, age + 10 * rate / (lifespan * 86400)), { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor, fill: false });
+        const pace = { lifeAMinute: +(60 * rate / (lifespan * 86400)).toFixed(6), realLife: +(lifespan * 86400 / rate / 3600).toFixed(2), organsIn10s: ahead.organs - now.organs, lengthIn10s: +(ahead.length - now.length).toFixed(4) };
         shown = {
-          jumps,
+          jumps, pace, organs: now.organs, length: +now.length.toFixed(4),
           archetype: g.genome.name, life: n, age: +age.toFixed(4), plantDay: +(age * lifespan).toFixed(2), lifespan, rate, mutations: g.genome.mutations,
           parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure, energy: g.life.energy,
           sun: { alt: +sun.alt.toFixed(1), az: +sun.az.toFixed(1) }, lean: +leanH.toFixed(3), lat: +lat.toFixed(2), lon: +lon.toFixed(2), facing,

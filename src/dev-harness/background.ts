@@ -484,7 +484,8 @@ const field = (value: unknown, path: string): unknown => path.split('.').reduce<
  * The GPU backgrounds' check (harness/checks/gpu-backgrounds.json): the page's frames over `sampleMs`
  * (2000) as its runtime counted them, against the cap its kit says (`fps`, `underCap`, `holdsCap`), the contexts its
  * canvases made (`webgl2`), the frames its kit drew (`drawn`, `moving`), the sound frames it was handed
- * (`heard`), and what its `termpaperInfo` says (`info`). With `page`, first waits (up to `timeoutMs`) for
+ * (`heard`), and what its `termpaperInfo` says (`info`); with `changes`, fields read at the sample's start and
+ * end, and whether any of them moved (`changedAny`). With `page`, first waits (up to `timeoutMs`) for
  * that page to answer, shown. With `hidden`, the window is first taken for minimised or shown again, as
  * main.ts does at a resize (background-page.ts `setMinimized`). `want`: the fields (dotted paths) and the
  * values they must have, as background.state's.
@@ -543,6 +544,13 @@ export async function backgroundStats(params: Record<string, unknown>) {
     : null;
   result.fixedGrid = fixedGrid;
   if (dragged) Object.assign(result, dragged);
+  // `changes`: fields (dotted paths) read at the sample's start and end, and whether any of them moved.
+  if (Array.isArray(params.changes)) {
+    const changes: Record<string, [unknown, unknown]> = {};
+    for (const path of params.changes.filter((p): p is string => typeof p === 'string')) changes[path] = [field({ info: first.info }, path), field({ info: second.info }, path)];
+    result.changes = changes;
+    result.changedAny = Object.values(changes).some(([a, b]) => typeof a === 'number' && typeof b === 'number' && Math.abs(b - a) > 1e-6);
+  }
   const want = params.want && typeof params.want === 'object' ? params.want as Record<string, unknown> : {};
   const mismatched = Object.entries(want).filter(([k, v]) => JSON.stringify(field(result, k)) !== JSON.stringify(v))
     .map(([k, v]) => `${k}: ${JSON.stringify(field(result, k))}, not ${JSON.stringify(v)}`);
