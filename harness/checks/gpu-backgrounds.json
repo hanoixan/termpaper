@@ -5713,6 +5713,138 @@
       "verify": "The last page behind the pane."
     },
     {
+      "id": "plant-structure",
+      "title": "The plant's stems carry their load: thin at every tip, thickening toward the foot, each ending in a leaf or a flower",
+      "text": "The plant at three moments of different cycles (different plants) and early in one: every stem tip, as planned, ends in a leaf or a flower; no stem is thicker at its tip than at its foot, nor thicker than the stem it grows from (the pipe model: a stem's cross-section the sum of the leaves' and flowers' beyond it); every grown tip is thinner than 0.012 (the plant about a unit tall) and than the plant's foot.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-21T23:36:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "want": {
+              "info.extra.structure.ok": true,
+              "info.extra.structure.monotone": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-22T02:36:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "want": {
+              "info.extra.structure.ok": true,
+              "info.extra.structure.monotone": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-22T05:20:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "want": {
+              "info.extra.structure.ok": true,
+              "info.extra.structure.monotone": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-21T23:05:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "want": {
+              "info.extra.structure.ok": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The plant behind the pane."
+    },
+    {
       "id": "by-hand-look",
       "title": "By hand: how they look",
       "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes, and open its Page settings and move each one. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams, jumps or flicker (none on the hour either), and reads as its name says: the sky, the plant, the aquarium and the city as near photographs as a page gets, the paper flight as a screen saver of around 1990; resize the window by dragging its edge: the picture stretches during the drag and sharpens once it ends; at 100% quality it is one to one with the screen; each setting does what its label says, and the page follows it without loading again. The vintage ones look like their era but copy no real product.",
