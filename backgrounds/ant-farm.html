@@ -2648,6 +2648,8 @@ Kit.start({
           queen: queenAlive, workers: alive.length, drawn: ants.length, brood, eaten: plan.feeds.filter((f) => f.at + f.lasts <= day).length,
           food: feedsAt(day).length, tunnel: +tunnelLength.toFixed(1), chambers, pieces: st.done, exits: ground.exits.length, stored: storedNow, dead,
           scattered, relayed, swarm: +swarm.toFixed(2), swarming, sprites: ns, plan: plan.grows,
+          // A digest of what is drawn (the sprites' and the mask's numbers), to tell two windows' apart.
+          digest: (() => { let h = 0x811c9dc5; const f = (arr, n) => { for (let i = 0; i < n; i++) h = Math.imul(h ^ Math.round(arr[i] * 1000), 0x01000193); }; f(spriteData, ns * 12); f(pieceData, np * 8); return (h >>> 0).toString(16); })(),
           // Whether the sound's events and gate reach the ants (the harness's reading, with made-up sound).
           reacting: { scatter: scattered > 0, relay: relayed > 0, swarm: swarming > 0 },
         };
