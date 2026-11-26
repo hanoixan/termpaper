@@ -160,6 +160,14 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   ignore: ['allow'],
   deny: ['allow'],
   always: ['allow'],
+  // Settings > Keyboard: its rows are the actions; any of these finds them all.
+  shortcut: ['keyboard'],
+  hotkey: ['keyboard'],
+  binding: ['keyboard'],
+  keybinding: ['keyboard'],
+  accelerator: ['keyboard'],
+  rebind: ['keyboard'],
+  chord: ['keyboard'],
 };
 
 /** Words that find nothing alone. */

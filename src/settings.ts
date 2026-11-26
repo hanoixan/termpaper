@@ -1,3 +1,4 @@
+import { parseKeyBindings, type KeyBindings } from './keys/bindings';
 import { contentModeOf, DEFAULT_CONTENT_MODE, type ContentMode } from './protocol/content-mode';
 import { parsePageOptionsMap, withoutRemoved, type PageOptions } from './background-options';
 import { invoke } from './invoke';
@@ -101,6 +102,8 @@ export interface Settings {
    * replaced "Always allow content from programs" (alwaysAllowContent), whose saved value is dropped.
    */
   allowPageContent: ContentMode;
+  /** Settings > Keyboard: Termpaper's own key bindings the user changed (keys/bindings.ts); the rest are the defaults. */
+  keyBindings: KeyBindings;
   /** How ended line feed content is frozen to a still: page render (default) or screen capture (spec 2.6). */
   frozenContentCapture: CaptureMethod;
   /**
@@ -197,6 +200,7 @@ const DEFAULTS: Readonly<Settings> = {
   unfocusedCursor: 'faintBar',
   paneShowsTimeModified: false,
   allowPageContent: DEFAULT_CONTENT_MODE,
+  keyBindings: {},
   windowFrame: 'system',
   windowMica: false,
   hideBarWhenMaximized: false,
@@ -253,6 +257,7 @@ export function parseSettings(raw: string): Settings {
   // Settings' least pane bar height: one saved lower when it went to 1 px (a bare line) is taken as it.
   if (merged.paneHeaderHeight < PANE_BAR_MIN_PX) merged.paneHeaderHeight = PANE_BAR_MIN_PX;
   merged.allowPageContent = contentModeOf(merged.allowPageContent);
+  merged.keyBindings = parseKeyBindings((parsed as Record<string, unknown>).keyBindings);
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
   merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.

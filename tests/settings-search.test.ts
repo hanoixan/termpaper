@@ -106,7 +106,8 @@ describe('Settings\' search', () => {
     // Color override's heading found: all of it.
     expect(view(p)).toEqual(['Window chrome color', '|', 'Default text color', 'Background color', 'Color override', 'Temperature', 'Saturation', 'Brightness', 'Contrast']);
     type(p, 'font');
-    expect(view(p)).toEqual(['Font', 'Font size']);
+    // The font's keys too, in Settings > Keyboard (its heading shown with them).
+    expect(view(p)).toEqual(['Font', 'Font size', '|', 'Keyboard', 'Font bigger', 'Font smaller', 'Font size from Settings']);
     type(p, 'opacity mute');
     expect(view(p)).toEqual(['Mute at window start', '|', 'Window opacity', '|', 'Background opacity']);
     type(p, '');
@@ -179,5 +180,11 @@ describe('Settings\' search', () => {
 describe('Allow Page Content found by its words and its choices', () => {
   it.each(['allow', 'page content', 'consent', 'ask', 'ignore', 'graphics', 'inline', 'canvas', 'prompt'])('"%s" finds it', (phrase) => {
     expect(finds(phrase, 'Allow Page Content')).toBe(true);
+  });
+});
+
+describe('Settings > Keyboard found by its words', () => {
+  it.each(['keyboard', 'keys', 'shortcut', 'hotkey', 'binding', 'rebind'])('"%s" finds it', (phrase) => {
+    expect(finds(phrase, 'Keyboard')).toBe(true);
   });
 });

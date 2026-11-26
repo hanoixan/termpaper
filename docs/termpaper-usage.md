@@ -264,6 +264,7 @@ The search field right of the **Settings** title shows only the settings whose l
 | Hide scroll bar | Checkbox | On / Off | The system's |
 | Scroll bar width | Slider | 2px -- 16px | 12px |
 | Remember previous commands | Checkbox | On / Off | Off |
+| Keyboard | Section | Each of Termpaper's actions: its keys, Change, Unbind, Default; Reset all keys | The default keys (see Keyboard Shortcuts) |
 | Frozen Content Capture | Dropdown | Page render / Screen capture | Page render |
 
 - **Mute at window start**: each new window starts with its sound muted; use **Mute Window Audio** in the pane menu to unmute it.
@@ -485,14 +486,36 @@ The files are written with sorted keys and fixed indentation, so the same state 
 
 ## Keyboard Shortcuts
 
+Everything in Termpaper can be done from the keyboard. **Tab** and **Shift+Tab** move through Settings, Pane Settings, the launch window, Window Sets and every dialog; the arrows move in lists, menus and sliders; **Enter** or **Space** chooses; **Escape** backs out of a menu, a question, Pane Settings, Settings or a dialog. Wherever the keyboard is, a blue ring shows it.
+
+The keys below are the defaults. Each of Termpaper's own keys can be changed in **Settings > Keyboard** (below).
+
 ### Global
 
-These shortcuts work regardless of which element is focused.
+These shortcuts work wherever the keyboard is: a pane, a page in it, the tab strip, Settings.
 
 | Shortcut | Action |
 |----------|--------|
+| `Ctrl+,` (Mac: `Cmd+,`) | Open or close Settings |
+| `Ctrl+Shift+,` (Mac: `Cmd+Shift+,`) | Open the focused pane's Pane Settings |
+| `Ctrl+Shift+O` (Mac: `Cmd+Shift+O`) | Open Window Sets |
+| `Ctrl+Shift+T` (Mac: `Cmd+T`) | New tab in the default shell |
+| `Ctrl+Shift+W` (Mac: `Cmd+W`) | Close the tab |
+| `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next tab, previous tab |
+| `Ctrl+Shift+N` (Mac: `Cmd+N`) | New window in the default shell |
 | `Alt+F11` | Toggle maximize / restore |
 | `Escape` | Close settings panel |
+
+### Settings > Keyboard
+
+Settings' **Keyboard** section lists each of Termpaper's own actions with its keys: opening Settings, Pane Settings and Window Sets, the pane menu, the font size keys, copy and paste, selecting with the keyboard, tabs and windows, maximizing, splitting, closing, moving between and growing panes. For each:
+
+- **Change** takes the next key you press (with its modifiers); **Escape** leaves it as it was.
+- **Unbind** leaves the action without a key; **Default** puts its default keys back. **Reset all keys** puts every action back.
+- A key another of Termpaper's actions already has is a clash: Settings names that action and offers to unbind it there; a key does one thing, so either it is unbound there or nothing changes.
+- A key programs commonly use (Ctrl+C, Ctrl+D, Ctrl+R, Ctrl+W, Tab, the arrows, a key that types a character, a function key, ...) asks first, saying what programs do with it: once kept, no program in a pane gets that key.
+
+The keys you change are saved in `settings.json` as `keyBindings` (only the actions you changed; an empty list for one you unbound). While an action keeps its defaults, they work as they always have (Ctrl+C copies only while text is selected, the number pad's + makes the font bigger, Shift+Alt with two opposite arrows splits); once changed, only the keys you gave it do. A page in a pane with the keyboard leaves Termpaper's keys to it, except copy, paste, the font size keys and selecting, which a page keeps for its own fields.
 
 ---
 
@@ -604,7 +627,7 @@ Enter this mode with `` Alt+` `` while a terminal is focused. A yellow cursor bo
 
 ### Tab Focus Mode
 
-This mode is entered when `Alt+Up` is pressed from the top-most pane (edge navigation). The tab bar receives keyboard focus, indicated by a dotted outline on the active tab.
+This mode is entered when `Alt+Up` is pressed from the top-most pane (edge navigation). The tab bar receives keyboard focus, indicated by a dotted outline on the active tab. The plain arrows work in it as Alt's do, and `Escape` leaves it as `Alt+Down` does.
 
 #### Tab Navigation
 

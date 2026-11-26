@@ -1,3 +1,4 @@
+import { KeyboardSettings } from './settings-keys';
 import { CONTENT_MODES } from './protocol/content-mode';
 import { invoke } from './invoke';
 import type { Settings } from './settings';
@@ -80,6 +81,8 @@ const offOrPercent = (v: number) => (v === 0 ? 'Off' : `${v}%`);
 export class SettingsPanel {
   private el: HTMLElement;
   private onChanged: SettingChanged;
+  /** Settings > Keyboard. */
+  private keyboard: KeyboardSettings | null = null;
   /** The checkboxes, sliders and colour pickers, by setting. */
   private controls: Partial<Record<keyof Settings, HTMLInputElement>> = {};
   /** The drop-down lists, by setting. */
@@ -277,6 +280,9 @@ export class SettingsPanel {
     this.addHint(body, 'On: a program may put text on the clipboard (OSC 52), as tmux and Neovim do. It may never read it.');
     this.addCheckbox(body, 'rememberCommands', 'Remember previous commands', false);
     this.addHint(body, "On: each pane keeps its last 16 commands, from its shell's prompt marks (OSC 133), in the pane menu. Off: none are kept.");
+
+    // Termpaper's own key bindings (settings-keys.ts).
+    this.keyboard = new KeyboardSettings(this.addSection(body, 'Keyboard'), (keyBindings) => this.onChanged('keyBindings', keyBindings));
 
     this.addSeparator(body);
 
@@ -973,6 +979,7 @@ export class SettingsPanel {
   }
 
   loadValues(settings: Settings): void {
+    this.keyboard?.load(settings.keyBindings);
     // Checkboxes
     for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
@@ -1133,7 +1140,8 @@ export class SettingsPanel {
       // An Esc that ends an input method's composition (in the search) is the composition's; one with a
       // field's menu open closes the menu alone (context-menu.ts hides it).
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (fieldMenuShown()) {
+      if (fieldMenuShown() || this.keyboard?.escape()) {
+        // A field's menu, or Settings > Keyboard's question or a Change waiting for its key: Esc is theirs.
         hideFieldMenu();
         e.preventDefault();
         e.stopImmediatePropagation();

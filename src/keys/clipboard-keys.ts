@@ -11,6 +11,7 @@
  * the pane's key page is offered it first (reference/designs/focus-model.md): the key acts only when no page
  * claims it.
  */
+import type { Bindings } from './bindings';
 import type { KeyLike } from './win32-input';
 
 /** What a copy or paste key does. */
@@ -44,6 +45,8 @@ export interface ClipboardKeyState {
   hasSelection: boolean | (() => boolean);
   /** No paste key acts (a pane's selection cursor mode, which takes the keys): they go on as any key. */
   noPaste?: boolean;
+  /** Settings > Keyboard's bindings (bindings.ts): Copy's and Paste's keys, where the user changed them. */
+  bindings?: Pick<Bindings, 'matches'>;
 }
 
 /**
@@ -64,8 +67,18 @@ function letterOf(e: Pick<KeyLike, 'key' | 'code'>): string | null {
  * @internal Exported for its tests.
  */
 export function clipboardKeyOf(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>, state: ClipboardKeyState): ClipboardAction | null {
-  const action = keyAction(e, state);
+  const action = boundAction(e, state);
   return action === 'paste' && state.noPaste ? null : action;
+}
+
+/** The action under the bindings: Copy's and Paste's keys as bound, else as they always were (keyAction). */
+function boundAction(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>, state: ClipboardKeyState): ClipboardAction | null {
+  const b = state.bindings;
+  if (!b) return keyAction(e, state);
+  const builtin = keyAction(e, state);
+  if (b.matches('copy', e, () => builtin === 'copy')) return 'copy';
+  if (b.matches('paste', e, () => builtin === 'paste')) return 'paste';
+  return builtin === 'selectAll' ? 'selectAll' : null;
 }
 
 function keyAction(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>, state: ClipboardKeyState): ClipboardAction | null {

@@ -81,9 +81,12 @@ describe('tab focus mode', () => {
     key('ArrowLeft', true);
     expect(tabs.activeTab).toBe(second);
     expect(focused()).toEqual([second]);
-    // Without Alt, the arrows are not the mode's.
+    // The plain arrows move too (the keyboard is the mode's: no pane has it).
     key('ArrowLeft');
-    expect(tabs.activeTab).toBe(second);
+    expect(tabs.activeTab).toBe(first);
+    // With Ctrl, they are not the mode's.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(tabs.activeTab).toBe(first);
   });
 
   it('opens a button\'s shell list on Enter, and chooses in it', () => {

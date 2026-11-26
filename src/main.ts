@@ -7,6 +7,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
+import { bindings, tellPagesKeys } from './key-bindings';
+import { APP_ACTION_EVENT, runAppAction } from './app-actions';
+import type { ActionId } from './keys/bindings';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
 import { BackgroundPage, hearSound, setBackgroundWindowLabel, type SoundFrame } from './background-page';
 import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
@@ -267,7 +270,13 @@ async function main() {
   let onFullScreenSetting: (on: boolean) => void = () => {};
   /** Whether the strip's height has been told to the frame (window_set_strip_height) in this window. */
   let stripSent = false;
+  let keysTold: unknown = getSettings().keyBindings;
   setOnSettingsChanged((settings) => {
+    // Settings > Keyboard changed: the pages are told which keys are Termpaper's now.
+    if (settings.keyBindings !== keysTold) {
+      keysTold = settings.keyBindings;
+      tellPagesKeys();
+    }
     applyMica(settings.windowMica);
     onFullScreenSetting(settings.hideBarWhenMaximized);
     const theme = computeTerminalTheme();
@@ -441,12 +450,46 @@ async function main() {
     win.close().catch(warnWith('window', 'close failed:'));
   });
 
-  // Alt+F11: toggle maximized
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'F11' && e.altKey) {
-      e.preventDefault();
-      toggleMaximized().catch(warnWith('window', 'maximize failed:'));
+  // Termpaper's own actions that are the window's or the app's (Settings > Keyboard, app-actions.ts): asked
+  // for by a key in a pane or a page, or pressed anywhere else in the window (below).
+  const runAction = async (action: ActionId): Promise<void> => {
+    const shell = async () => {
+      const s = defaultShellOf(await listShells(), getSettings().defaultShell);
+      return { path: s?.path ?? null, name: s?.name ?? 'Terminal' };
+    };
+    const ids = tabManager.tabIds();
+    const at = tabManager.activeTab !== null ? ids.indexOf(tabManager.activeTab) : -1;
+    switch (action) {
+      case 'openSettings': settingsPanel.toggle(); break;
+      case 'openWindowSets': setManager.toggle(); break;
+      case 'newTab': { const { path, name } = await shell(); await tabManager.createTab(path, name); break; }
+      case 'newWindow': { const { path, name } = await shell(); if (path !== null) await tabManager.createWindow(path, name); break; }
+      case 'closeTab': if (tabManager.activeTab !== null) await tabManager.closeTab(tabManager.activeTab); break;
+      case 'nextTab': case 'previousTab':
+        if (ids.length > 1 && at >= 0) tabManager.switchTab(ids[(at + (action === 'nextTab' ? 1 : ids.length - 1)) % ids.length]!);
+        break;
+      case 'toggleMaximized': await toggleMaximized(); break;
+      default: break;
     }
+  };
+  document.addEventListener(APP_ACTION_EVENT, (e) => {
+    runAction((e as CustomEvent<ActionId>).detail).catch(warnWith('keys', "Could not do a bound key's action:"));
+  });
+  // A bound key pressed outside a pane (the tab strip, Settings, a dialog): a pane's own keys are its own
+  // (split-view.ts handleKeyAccelerator), which asks for the action itself; Maximize is done here for both.
+  document.addEventListener('keydown', (e) => {
+    const inPane = e.target instanceof HTMLTextAreaElement && e.target.classList.contains('xterm-helper-textarea');
+    const keys = bindings();
+    if (keys.matches('toggleMaximized', e)) {
+      e.preventDefault();
+      if (!e.repeat) runAppAction('toggleMaximized');
+      return;
+    }
+    if (inPane || e.defaultPrevented) return;
+    const action = keys.actionOf(e, ['openSettings', 'openWindowSets', 'newTab', 'closeTab', 'nextTab', 'previousTab', 'newWindow']);
+    if (!action) return;
+    e.preventDefault();
+    if (!e.repeat) runAppAction(action);
   });
 
   // Shell dropdown shared by + (new tab) and [+] (new window)

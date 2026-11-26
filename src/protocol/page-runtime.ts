@@ -88,10 +88,44 @@ window.termpaper = (() => {
     }
   }
 
+  // Termpaper's own key bindings a page leaves to it (Settings > Keyboard, keys/bindings.ts): the terminal
+  // sends their chords when asked (below) and when they change. Until then, Alt's pane keys and Alt+F11.
+  let boundKeys = null;
+  const KEY_PLACES = { Comma: 'Comma', Period: 'Period', Slash: 'Slash', Semicolon: 'Semicolon', Quote: 'Quote',
+    BracketLeft: 'BracketLeft', BracketRight: 'BracketRight', Backslash: 'Backslash', Minus: 'Minus', Equal: 'Equal',
+    Backquote: 'Backquote', Space: 'Space', NumpadAdd: 'NumpadAdd', NumpadSubtract: 'NumpadSubtract' };
+  const BARE_KEYS = ['Control', 'Alt', 'Shift', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock', 'OS', 'Fn'];
+  // As keys/bindings.ts chordOf: letters and digits by their place, then punctuation, then the key's name.
+  function chordOf(event) {
+    const code = event.code || '';
+    const key = event.key || '';
+    if (BARE_KEYS.includes(key)) return null;
+    let name = null;
+    if (code.length === 4 && code.startsWith('Key')) name = code.slice(3);
+    else if (code.length === 6 && code.startsWith('Digit')) name = code.slice(5);
+    else if (KEY_PLACES[code]) name = KEY_PLACES[code];
+    else if (key === ' ') name = 'Space';
+    else if ([...key].length === 1) name = key.toUpperCase();
+    else if (key && key !== 'Unidentified' && key !== 'Dead') name = key;
+    if (name === null) return null;
+    const mods = [];
+    if (event.ctrlKey) mods.push('Ctrl');
+    if (event.altKey) mods.push('Alt');
+    if (event.shiftKey) mods.push('Shift');
+    if (event.metaKey) mods.push('Cmd');
+    mods.push(name);
+    return mods.join('+');
+  }
+  window.parent.postMessage({ type: 'termpaper', name: '_keys_please' }, '*');
+
   window.addEventListener('message', (event) => {
     // Only the terminal speaks to the page; another page could post here too.
     if (event.source !== window.parent) return;
     const { name, data } = event.data || {};
+    if (name === '_keys') {
+      boundKeys = Array.isArray(data) ? new Set(data) : null;
+      return;
+    }
     if (name === '_send_error') {
       // A message this page sent did not reach its program (too large, or the program has ended).
       (runtime['send-error'] || []).slice().forEach((cb) => cb(data));
@@ -114,6 +148,15 @@ window.termpaper = (() => {
     }
     if (releaseOnEscape && event.key === 'Escape') {
       window.parent.postMessage({ type: 'termpaper', name: '_focus_release' }, '*');
+    }
+    if (boundKeys) {
+      // A key bound to one of Termpaper's actions: the terminal's, not the page's.
+      const chord = chordOf(event);
+      if (chord && boundKeys.has(chord)) {
+        event.preventDefault();
+        window.parent.postMessage({ type: 'termpaper', name: '_bound_key', data: { chord } }, '*');
+      }
+      return;
     }
     if (event.altKey && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)) {
       event.preventDefault();
