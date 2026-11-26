@@ -3,16 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kelp reef</title>
-<meta name="description" content="Schools of fish weaving through a kelp forest that grows, sways in the swell and drifts away to grow again, all from the seed and the time. A low onset in the sound sends a surge that turns the schools, a high one runs a glint through a school's scales, onsets push the schools on and rock the kelp, and kept-up bass brings a ray gliding past. Settings: fish count, schools, kelp density, water colour, light rays, sound strength.">
+<title>Aquarium</title>
+<meta name="description" content="An aquarium seen through its front glass: rippled sand, rocks and swaying plants under the caustics of the overhead lights, light shafts through the water, a stream of bubbles, and brightly coloured tropical fish of the kinds the seed chose, schooling and wandering, each swimming with its tail's beat. Now and then on a seeded schedule the fish are fed: flakes drift down, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A low onset in the sound startles the fish into darting away from where the balance puts it, a high one runs a glint along their scales, onsets push the schools along, and kept-up bass sets the airstone bubbling hard. Settings: fish, kinds of fish, feeding, light, plants, bubbles, light rays, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0b3a4c}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
-{"id": "fish", "label": "Fish", "type": "range", "min": 64, "max": 4096, "step": 64, "live": true, "default": 2400},
-{"id": "schools", "label": "Schools", "type": "range", "min": 1, "max": 6, "step": 1, "live": true, "default": 4},
-{"id": "kelp", "label": "Kelp density", "type": "range", "min": 10, "max": 140, "step": 1, "live": true, "default": 70},
-{"id": "water", "label": "Water colour", "type": "choice", "options": [{"value": "teal", "label": "Teal"}, {"value": "blue", "label": "Deep blue"}, {"value": "green", "label": "Green"}], "default": "teal", "live": true},
+{"id": "fish", "label": "Fish", "type": "range", "min": 4, "max": 80, "step": 1, "live": true, "default": 30},
+{"id": "kinds", "label": "Kinds of fish", "type": "range", "min": 1, "max": 8, "step": 1, "live": true, "default": 5},
+{"id": "feeding", "label": "Feeding", "type": "choice", "options": [{"value": "often", "label": "Every few minutes"}, {"value": "sometimes", "label": "Now and then"}, {"value": "rarely", "label": "Rarely"}], "default": "sometimes", "live": true},
+{"id": "light", "label": "Light", "type": "choice", "options": [{"value": "day", "label": "Daylight"}, {"value": "actinic", "label": "Blue"}, {"value": "warm", "label": "Warm"}], "default": "day", "live": true},
+{"id": "plants", "label": "Plants", "type": "switch", "default": true, "live": true},
+{"id": "bubbles", "label": "Bubbles", "type": "range", "min": 0, "max": 2, "step": 0.05, "live": true, "default": 1},
 {"id": "rays", "label": "Light rays", "type": "switch", "default": true, "live": true},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
@@ -900,331 +902,594 @@ vec3 curl(vec3 p) {
 })();
 // ---- end of the kit ----
 
-const KNOTS = 22;
+// The tank, in metres: x across (-W..W), y up from the sand's foot (0..H, the water's surface at H), z
+// from the front glass (0) back (-D). The camera looks in through the front glass.
+const W = 1.0, H = 1.0, D = 0.75;
+const MAX_FISH = 96, MAX_FLAKES = 24, BUBBLES = 160;
 
 const WATER = `
 ${Kit.glsl.noise}
-uniform vec3 uDeep, uShallow;
-vec3 water(vec3 d) {
-  return mix(uDeep, uShallow, smoothstep(-0.4, 0.6, d.y));
+const float W = ${W.toFixed(2)}, H = ${H.toFixed(2)}, D = ${D.toFixed(2)};
+uniform vec3 uLightCol;
+uniform vec4 uCaustic;
+uniform float uSeedF;
+// The overhead lights' caustics where they fall at a point: bright threads that drift and shimmer.
+float caustic(vec3 p) {
+  vec2 q = p.xz * 7.0 + p.y * 0.6;
+  float c = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    vec2 drift = 3.0 * vec2(cos(uCaustic[i] + fi), sin(uCaustic[i] + fi * 1.7));
+    c += pow(1.0 - abs(noise2(q * (1.0 + fi * 0.6) + drift) * 2.0 - 1.0), 6.0);
+  }
+  return c * 0.5;
 }
-vec3 murk(vec3 col, float dist, vec3 d) { return mix(water(d), col, exp(-dist * 0.055)); }`;
+// The water between the eye and a point: blue-green, dimmer the farther the light went.
+vec3 waterTint(vec3 col, float dist, float depthBelow) {
+  vec3 absorb = exp(-vec3(0.35, 0.09, 0.06) * (dist + depthBelow));
+  vec3 scatter = vec3(0.008, 0.035, 0.05) * uLightCol;
+  return col * absorb + scatter * (1.0 - exp(-dist * 1.4));
+}`;
 
-const BACK_FS = `
+// The tank itself, marched: the sand (rippled), seeded rocks, the back and sides, the surface seen from
+// below; each lit from above with its caustics, light shafts through the water; and its depth written.
+const TANK_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform vec3 uEye, uF, uR, uU;
 uniform vec2 uTan;
-uniform float uShaft, uCaustic, uRays;
+uniform mat4 uViewProj;
+uniform vec4 uRocks[6];
+uniform int uSteps;
+uniform float uShafts;
 ${WATER}
-float caustic(vec2 p) {
-  float c = 0.0;
-  for (int i = 0; i < 3; i++) {
-    float r = 6.9 * (1.0 + float(i) * 0.3);
-    vec2 q = p * (1.0 + float(i) * 0.7) + r * vec2(cos(uCaustic + float(i)), sin(uCaustic + float(i)));
-    c += abs(noise2(q) - 0.5);
+float sand(vec2 xz) { return 0.06 + 0.035 * fbm2(xz * 1.6 + uSeedF) + 0.006 * sin(xz.x * 30.0 + noise2(xz * 4.0) * 4.0); }
+float scene(vec3 p, out float mat) {
+  float d = p.y - sand(p.xz);
+  mat = 0.0;
+  for (int i = 0; i < 6; i++) {
+    if (uRocks[i].w <= 0.0) continue;
+    vec3 q = (p - uRocks[i].xyz) / vec3(1.3, 0.9, 1.0);
+    float r = length(q) - uRocks[i].w + 0.03 * noise3(p * 14.0) + 0.05 * noise3(p * 5.0);
+    if (r < d) { d = r; mat = 1.0; }
   }
-  return pow(1.0 - c * 0.9, 6.0);
+  return d;
+}
+vec3 normalAt(vec3 p) {
+  float m; vec2 e = vec2(0.002, 0.0);
+  return normalize(vec3(scene(p + e.xyy, m) - scene(p - e.xyy, m), scene(p + e.yxy, m) - scene(p - e.yxy, m), scene(p + e.yyx, m) - scene(p - e.yyx, m)));
 }
 void main() {
-  vec2 p = vUv * 2.0 - 1.0;
-  vec3 d = normalize(uF + p.x * uTan.x * uR + p.y * uTan.y * uU);
-  vec3 col = water(d);
-  // Light from the surface, in slanting shafts, drifting round a loop.
-  float shafts = noise2(vec2((p.x - p.y * 0.35) * 5.0 + 10.0 * cos(uShaft), 10.0 * sin(uShaft)));
-  col += vec3(0.25, 0.55, 0.55) * pow(shafts, 3.0) * smoothstep(-0.3, 0.8, d.y) * 0.5 * uRays;
-  if (d.y < 0.0) {
-    float dist = -uEye.y / d.y;
-    vec3 w = uEye + d * dist;
-    float sand = 0.75 + 0.25 * fbm2(w.xz * 0.6);
-    vec3 floorCol = vec3(0.55, 0.5, 0.36) * sand * 0.5 + vec3(0.5, 0.75, 0.6) * caustic(w.xz * 0.7) * 0.35;
-    col = murk(floorCol, dist, d);
+  vec2 q = vUv * 2.0 - 1.0;
+  vec3 d = normalize(uF + q.x * uTan.x * uR + q.y * uTan.y * uU);
+  // Through the front glass (z = 0) into the water.
+  float tIn = d.z < 0.0 ? -uEye.z / d.z : -1.0;
+  vec3 col = vec3(0.01, 0.012, 0.015);
+  float depth = 1.0;
+  if (tIn > 0.0) {
+    vec3 p0 = uEye + d * tIn;
+    if (abs(p0.x) < W && p0.y > 0.0 && p0.y < H + 0.08) {
+      // The back, the sides, the surface: whichever the ray meets first.
+      float tBack = (-D - p0.z) / d.z;
+      float tSide = d.x != 0.0 ? ((d.x > 0.0 ? W : -W) - p0.x) / d.x : 1e9;
+      float tTop = d.y > 0.0 ? (H - p0.y) / d.y : 1e9;
+      float tEnd = min(tBack, min(tSide, tTop));
+      float t = 0.0, mat = -1.0;
+      for (int i = 0; i < 128; i++) {
+        if (i >= uSteps) break;
+        vec3 p = p0 + d * t;
+        float m;
+        float h = scene(p, m);
+        if (h < 0.0008) { mat = m; break; }
+        t += h * 0.85;
+        if (t > tEnd) break;
+      }
+      vec3 hit;
+      vec3 surf;
+      if (mat >= 0.0) {
+        hit = p0 + d * t;
+        vec3 n = normalAt(hit);
+        vec3 albedo = mat < 0.5 ? vec3(0.42, 0.37, 0.28) * (0.8 + 0.25 * noise2(hit.xz * 90.0)) : vec3(0.32, 0.3, 0.28) * (0.7 + 0.4 * noise3(hit * 20.0));
+        float light = max(n.y, 0.0) * (0.35 + 1.6 * caustic(hit)) + 0.18;
+        surf = albedo * light * uLightCol;
+      } else {
+        t = tEnd;
+        hit = p0 + d * t;
+        if (t == tTop) {
+          // The surface from below: its ripples catch the lights; beyond the critical angle a silver
+          // mirror of the tank.
+          float ripple = noise2(hit.xz * 12.0 + 3.0 * vec2(cos(uCaustic.w), sin(uCaustic.w)));
+          surf = uLightCol * vec3(0.25, 0.45, 0.5) * (0.35 + 0.9 * ripple * ripple) * (d.y > 0.5 ? 1.0 : 0.6);
+        } else {
+          // The back and side glass: a dark blue backdrop, the light falling down it.
+          float fall = smoothstep(0.0, H, hit.y);
+          surf = mix(vec3(0.02, 0.06, 0.1), vec3(0.1, 0.28, 0.36), fall) * uLightCol * (0.8 + 0.5 * caustic(hit * vec3(1.0, 0.3, 1.0)));
+        }
+      }
+      col = waterTint(surf, t, max(0.0, H - hit.y) * 0.6);
+      // Light shafts: the caustics' light seen along the ray, a few samples.
+      float sh = 0.0;
+      for (int i = 0; i < 8; i++) {
+        float s = (float(i) + 0.5) / 8.0 * min(t, 1.2);
+        vec3 p = p0 + d * s;
+        sh += pow(caustic(vec3(p.x * 0.35, 0.0, p.z * 0.35 + p.y * 0.1)), 2.0) * smoothstep(0.0, H, p.y);
+      }
+      col += uLightCol * vec3(0.55, 0.85, 1.0) * sh * 0.012 * uShafts;
+      vec4 c = uViewProj * vec4(hit, 1.0);
+      depth = clamp(c.z / c.w * 0.5 + 0.5, 0.0, 0.999999);
+    }
+    // The tank's black frame round the glass, and its lights' glow along the top.
+    vec2 fr = abs(vec2(p0.x / W, (p0.y - H * 0.5) / (H * 0.5 + 0.04)));
+    if (max(fr.x, fr.y) > 1.0) { col = vec3(0.008); depth = 0.0; }
+    if (p0.y > H + 0.05 && p0.y < H + 0.1 && abs(p0.x) < W) col = uLightCol * 1.5;
   }
+  gl_FragDepth = depth;
   o = vec4(col, 1.0);
 }`;
 
-const KELP_VS = `
-uniform mat4 uView, uProj;
-uniform vec3 uEye;
-// Each strand's life in one of three cycles (4, 5 and 6 minutes), and the swell's phases.
-uniform vec3 uLife;
-uniform vec4 uSwell;
-uniform float uPush;
+// The plants: ribbons rooted in the sand, swaying in the current, rocked by onsets.
+const PLANT_VS = `
+uniform mat4 uViewProj;
+uniform vec4 uSway;
+uniform float uPush, uCount;
 out vec3 vCol;
-out float vFade, vDist, vV;
+out float vDist, vSide;
+out vec3 vW;
 ${WATER}
-void main() {
-  int strand = gl_InstanceID;
-  float id = float(strand);
-  vec3 h = hash33(vec3(id * 1.7, id * 0.3, 5.0));
-  vec3 base = vec3((h.x - 0.5) * 56.0, 0.0, -28.0 + h.y * 34.0);
-  // Its life: it grows, stands a while, breaks free and drifts off, then a new one grows.
-  int which = int(h.z * 2.999);
-  float cycle = fract((which == 0 ? uLife.x : which == 1 ? uLife.y : uLife.z) + h.x);
-  float grown = smoothstep(0.0, 0.55, cycle);
-  float loose = smoothstep(0.82, 1.0, cycle);
-  float tall = (4.0 + 8.0 * h.z) * (0.08 + 0.92 * grown);
-  int knot = gl_VertexID >> 1;
-  float s = float(knot) / ${(KNOTS - 1).toFixed(1)};
-  float side = float(gl_VertexID & 1) * 2.0 - 1.0;
-  vec3 p = base;
-  p.y = s * tall;
-  // The swell sways it, more at its top, rocked further by onsets; a wave travels up it.
-  float swell = sin(uSwell.x + base.x * 0.05) * 1.4 + sin(uSwell.y + base.z * 0.1) * 0.8 + uPush;
-  p.x += swell * pow(s, 1.5) * tall * 0.12 + sin(s * 7.0 - uSwell.z + id) * 0.25 * s;
-  p.z += cos(uSwell.w + id) * 0.3 * s * s * tall * 0.1;
-  p += vec3(loose * 9.0, loose * 6.0, loose * 2.0) * (0.6 + 0.4 * s);
-  // A blade's width: wavy-edged, broadest midway.
-  float width = (0.2 + 0.25 * sin(3.14159 * s)) * (0.85 + 0.15 * sin(s * 40.0 + id));
-  vec3 view = normalize(uEye - p);
-  vec3 across = normalize(cross(vec3(0.0, 1.0, 0.0), view));
-  p += across * side * width;
-  vec4 e = uView * vec4(p, 1.0);
-  gl_Position = uProj * e;
-  vDist = -e.z;
-  vV = side;
-  vFade = 1.0 - loose;
-  vCol = mix(vec3(0.18, 0.22, 0.06), vec3(0.55, 0.5, 0.15), s) * (0.7 + 0.3 * h.y);
-}`;
-const KELP_FS = `
-in vec3 vCol;
-in float vFade, vDist, vV;
-out vec4 o;
-uniform vec3 uEye;
-${WATER}
-void main() {
-  // Fading as it drifts off: a dither, so it needs no sorting.
-  if (hash12(gl_FragCoord.xy) > vFade) discard;
-  vec3 col = vCol * (0.75 + 0.25 * (1.0 - abs(vV)));
-  o = vec4(murk(col, vDist, vec3(0.0, 0.1, -1.0)), 1.0);
-}`;
-
-// A fish: its school's place and heading (from the page), its own place in the school (from its id), a
-// little drift of its own, and its tail's beat; a surge turns the school, a glint runs through its scales.
-const FISH_VS = `
-in vec2 aShape;
-uniform mat4 uView, uProj;
-uniform float uSchools, uBeat, uDrift;
-uniform vec3 uCentre[6], uHeading[6];
-uniform float uTurn[6], uGlint[6], uGlintAt[6];
-out vec3 vCol;
-out float vDist;
-${Kit.glsl.noise}
 void main() {
   float id = float(gl_InstanceID);
-  int i = int(mod(id, uSchools));
-  vec3 h = hash33(vec3(id * 0.31, id * 0.17, 2.0)) * 2.0 - 1.0;
-  vec3 home = normalize(h + 1e-4) * pow(hash11(id * 0.77), 0.5) * vec3(3.5, 1.2, 2.0);
-  home += 0.35 * vec3(sin(uDrift + id), sin(uDrift * 1.3 + id * 1.7), cos(uDrift * 0.7 + id * 0.3));
-  float a = uTurn[i];
-  mat2 turn = mat2(cos(a), -sin(a), sin(a), cos(a));
-  home.xz = turn * home.xz;
-  vec3 f = uHeading[i];
-  f.xz = turn * f.xz;
-  f = normalize(f + 0.15 * vec3(h.y, 0.0, h.x));
-  vec3 side = normalize(cross(f, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 0.0, 1e-4));
-  vec3 up = cross(side, f);
-  float len = 0.32 + 0.12 * hash11(id);
-  vec2 s = aShape;
-  float beat = sin(uBeat + id * 0.9) * 0.22 * smoothstep(0.0, -1.0, s.x);
-  vec3 at = uCentre[i] + home;
-  vec3 p = at + (f * s.x + up * s.y * 0.5 + side * beat) * len;
-  vec4 e = uView * vec4(p, 1.0);
-  gl_Position = uProj * e;
-  vDist = -e.z;
-  // A glint: a band of light crossing the school from its head to its tail.
-  float along = dot(home, uHeading[i]);
-  float glint = uGlint[i] * exp(-pow((along - uGlintAt[i]) * 0.8, 2.0));
-  vCol = mix(vec3(0.16, 0.24, 0.3), vec3(0.55, 0.64, 0.66), smoothstep(-0.2, 0.3, s.y)) * (0.7 + 0.3 * up.y) + vec3(0.9, 1.0, 1.0) * glint;
+  vec3 h = hash33(vec3(id * 1.7 + uSeedF, id * 0.3, 5.0));
+  float sideX = (h.x < 0.5 ? -1.0 : 1.0) * (0.35 + 0.6 * fract(h.x * 2.0)) * (W - 0.1);
+  vec3 base = vec3(sideX, 0.06, -0.3 - h.y * (D - 0.38));
+  float tall = (0.25 + 0.65 * h.z) * H;
+  int knot = gl_VertexID >> 1;
+  float s = float(knot) / 15.0;
+  float side = float(gl_VertexID & 1) * 2.0 - 1.0;
+  vec3 p = base + vec3(0.0, s * tall, 0.0);
+  float swing = sin(uSway.x + base.x * 2.0 + s * 2.5) * 0.06 + sin(uSway.y + base.z * 3.0) * 0.03 + uPush * 0.08;
+  p.x += swing * s * s * tall * 2.0;
+  p.z += cos(uSway.z + id) * 0.02 * s * tall;
+  float width = (0.012 + 0.018 * sin(3.14159 * s)) * (0.8 + 0.4 * h.x);
+  p.x += side * width * cos(id);
+  p.z += side * width * sin(id);
+  vW = p;
+  gl_Position = uViewProj * vec4(p, 1.0);
+  vSide = side;
+  vCol = mix(vec3(0.05, 0.22, 0.06), vec3(0.25, 0.55, 0.15), s) * (0.7 + 0.5 * h.y);
+}`;
+const PLANT_FS = `
+in vec3 vCol;
+in float vSide;
+in vec3 vW;
+out vec4 o;
+uniform vec3 uEye;
+${WATER}
+void main() {
+  vec3 col = vCol * (0.4 + 0.9 * caustic(vW) * smoothstep(0.0, H, vW.y)) * (0.85 + 0.15 * (1.0 - abs(vSide))) * uLightCol;
+  o = vec4(waterTint(col, length(vW - uEye) - uEye.z * 0.0 - 2.0 + 2.0, max(0.0, H - vW.y) * 0.6), 1.0);
+}`;
+
+// A fish: its body a tube of ellipses along x (nose +x), fins as sheets; bent by its tail's beat; its
+// pattern by its species.
+const FISH_VS = `
+in vec3 aPos;
+in vec3 aNrm;
+in vec3 aBody;
+in vec4 aFish;
+in vec4 aHead;
+uniform mat4 uViewProj;
+uniform float uBeat;
+out vec3 vW, vN, vBody;
+flat out vec4 vSpecies;
+flat out float vGlint;
+void main() {
+  // aFish: place xyz, size; aHead: heading (yaw), pitch, beat phase, glint.
+  vec3 p = aPos;
+  // The tail's beat: a wave down the body, growing toward the tail.
+  float back = clamp((0.5 - p.x), 0.0, 1.3);
+  float wave = sin(uBeat * (1.0 + aHead.z * 0.3) + aHead.z * 6.0 - p.x * 5.0) * 0.12 * back * back;
+  p.z += wave;
+  vec3 n = aNrm;
+  float cy = cos(aHead.x), sy = sin(aHead.x), cp = cos(aHead.y), sp = sin(aHead.y);
+  mat3 m = mat3(cy * cp, sp, -sy * cp, -cy * sp, cp, sy * sp, sy, 0.0, cy);
+  vec3 w = aFish.xyz + m * (p * aFish.w);
+  vW = w;
+  vN = normalize(m * n);
+  vBody = aBody;
+  vSpecies = vec4(aBody.z, 0.0, 0.0, 0.0);
+  vGlint = aHead.w;
+  gl_Position = uViewProj * vec4(w, 1.0);
 }`;
 const FISH_FS = `
-in vec3 vCol;
-in float vDist;
+in vec3 vW, vN, vBody;
+flat in vec4 vSpecies;
+flat in float vGlint;
 out vec4 o;
+uniform vec3 uEye;
+uniform vec3 uBase[10], uSecond[10], uFin[10];
+uniform vec4 uPattern[10];
 ${WATER}
-void main() { o = vec4(murk(vCol, vDist, vec3(0.0, 0.1, -1.0)), 1.0); }`;
-
-// A ray, while bass is kept up: a flat diamond whose wing tips beat, gliding across.
-const RAY_VS = `
-in vec2 aShape;
-uniform mat4 uView, uProj;
-uniform vec3 uAt, uDir;
-uniform float uFlap, uShow;
-out float vDist;
 void main() {
-  vec3 f = uDir, side = normalize(cross(f, vec3(0.0, 1.0, 0.0)));
-  vec2 s = aShape;
-  float lift = sin(uFlap - abs(s.y) * 1.5) * 0.35 * abs(s.y);
-  vec3 p = uAt + (f * s.x + side * s.y * uShow + vec3(0.0, lift, 0.0)) * 1.6;
-  vec4 e = uView * vec4(p, 1.0);
-  gl_Position = uProj * e;
-  vDist = -e.z;
+  // vBody: x along (0 tail .. 1 nose), y around (-1 belly .. 1 back), z species; fins have |y| > 1.5.
+  int sp = int(vBody.z + 0.5);
+  vec3 n = normalize(vN);
+  vec3 v = normalize(uEye - vW);
+  if (dot(n, v) < 0.0) n = -n;
+  vec3 base = uBase[sp], second = uSecond[sp];
+  vec4 pat = uPattern[sp];
+  float u = vBody.x, around = vBody.y;
+  bool fin = abs(around) > 1.5;
+  vec3 albedo;
+  if (fin) {
+    albedo = uFin[sp];
+  } else {
+    // Belly lighter; the species' marks: stripes across (pat.x), a line along (pat.y), spots (pat.z),
+    // a colour from front to back (pat.w).
+    albedo = mix(base, second, pat.w * smoothstep(0.35, 0.8, 1.0 - u));
+    albedo = mix(albedo, vec3(0.92, 0.9, 0.85), smoothstep(-0.2, -0.85, around) * 0.6);
+    if (pat.x > 0.0) albedo = mix(albedo, second, step(0.62, fract(u * pat.x)) * smoothstep(0.98, 0.9, u));
+    if (pat.y > 0.0) albedo = mix(albedo, second * 1.4, exp(-pow((around - 0.25) * 9.0, 2.0)) * smoothstep(0.15, 0.4, u) * pat.y);
+    if (pat.z > 0.0) albedo = mix(albedo, second, step(0.7, hash12(floor(vec2(u * 18.0, around * 6.0)))) * pat.z);
+    // The eye.
+    float eye = length(vec2((u - 0.88) * 3.0, around - 0.35));
+    if (eye < 0.07) albedo = eye < 0.035 ? vec3(0.01) : vec3(0.85, 0.8, 0.6);
+  }
+  vec3 l = normalize(vec3(0.2, 1.0, 0.3));
+  float lit = max(dot(n, l), 0.0) * (0.5 + 0.9 * caustic(vW)) + 0.3;
+  vec3 h = normalize(l + v);
+  float spec = pow(max(dot(n, h), 0.0), 60.0) * (fin ? 0.1 : 0.6);
+  // Iridescence: the scales' colour shifting with the angle; a glint running along when an onset comes.
+  float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+  vec3 irid = 0.5 + 0.5 * cos(6.2831 * (fres * 1.5 + vec3(0.0, 0.33, 0.67)));
+  vec3 col = albedo * lit * uLightCol + spec * uLightCol + irid * fres * 0.06 * (fin ? 0.0 : 1.0);
+  col += vec3(0.9, 1.0, 1.0) * vGlint * exp(-pow((u - fract(vGlint * 3.0)) * 8.0, 2.0)) * (fin ? 0.0 : 1.0);
+  col = waterTint(col, length(vW - uEye) - (-uEye.z), max(0.0, H - vW.y) * 0.6);
+  o = vec4(col, 1.0);
 }`;
-const RAY_FS = `
-in float vDist;
-out vec4 o;
-${WATER}
-void main() { o = vec4(murk(vec3(0.08, 0.1, 0.12), vDist, vec3(0.0, 0.1, -1.0)), 1.0); }`;
 
-const MOTE_VS = `
-uniform mat4 uView, uProj;
-uniform float uRise, uSway;
-out float vA;
+// Bubbles and food: points. A bubble a bright rim and a clear middle; a flake a tinted speck.
+const DOT_VS = `
+in vec4 aAt;
+in vec4 aCol;
+uniform mat4 uViewProj;
+uniform float uPx;
+out vec4 vCol;
+void main() {
+  vec4 c = uViewProj * vec4(aAt.xyz, 1.0);
+  gl_Position = c;
+  gl_PointSize = clamp(uPx * aAt.w / c.w, 1.0, 30.0);
+  vCol = aCol;
+}`;
+const DOT_FS = `
+in vec4 vCol;
+out vec4 o;
+void main() {
+  vec2 c = gl_PointCoord * 2.0 - 1.0;
+  float r = length(c);
+  if (r > 1.0) discard;
+  float a = vCol.a > 0.5 ? smoothstep(0.65, 0.95, r) * 0.8 + 0.25 * exp(-pow((c.x + 0.35) * 4.0, 2.0) - pow((c.y - 0.35) * 4.0, 2.0)) : 1.0;
+  o = vec4(vCol.rgb * a, a);
+}`;
+const POST_FS = `
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uScene;
 ${Kit.glsl.noise}
+${Kit.glsl.frag}
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
-  float id = float(gl_VertexID);
-  vec3 h = hash33(vec3(id, id * 0.13, 9.0));
-  vec3 p = vec3((h.x - 0.5) * 30.0, fract(h.y + uRise) * 9.0, -h.z * 26.0 + 6.0);
-  p.x += sin(uSway + id) * 0.5;
-  vec4 e = uView * vec4(p, 1.0);
-  gl_Position = uProj * e;
-  gl_PointSize = clamp(40.0 / -e.z, 1.0, 3.0);
-  vA = 0.25 * exp(-(-e.z) * 0.05);
+  vec3 col = texture(uScene, vUv).rgb;
+  col = pow(aces(col * 1.3), vec3(1.0 / 2.2));
+  col += (hash12(fragPx()) - 0.5) / 255.0;
+  o = vec4(col, 1.0);
 }`;
-const MOTE_FS = `
-in float vA;
-out vec4 o;
-void main() { o = vec4(vec3(0.7, 0.9, 0.85) * vA, vA); }`;
 
-const WATERS = {
-  teal: [[0.01, 0.09, 0.13], [0.08, 0.42, 0.52]],
-  blue: [[0.005, 0.03, 0.1], [0.05, 0.25, 0.55]],
-  green: [[0.02, 0.08, 0.05], [0.18, 0.42, 0.3]],
-};
+/**
+ * The fish the tank may hold: body shape (length, height, width, tail fork, fin sizes), colours and
+ * marks. Each is an original made for this page, after the look of a common aquarium fish.
+ */
+const SPECIES = [
+  { name: 'neon', len: 0.07, tall: 0.22, wide: 0.12, base: [0.65, 0.68, 0.72], second: [0.95, 0.08, 0.1], fin: [0.7, 0.75, 0.8], pat: [0, 1, 0, 0.9], school: true },
+  { name: 'angel', len: 0.14, tall: 0.75, wide: 0.08, base: [0.85, 0.82, 0.75], second: [0.12, 0.1, 0.1], fin: [0.75, 0.72, 0.7], pat: [4, 0, 0, 0], tallFins: true },
+  { name: 'clown', len: 0.09, tall: 0.42, wide: 0.18, base: [1.0, 0.42, 0.05], second: [0.98, 0.97, 0.95], fin: [1.0, 0.5, 0.1], pat: [2.6, 0, 0, 0] },
+  { name: 'tang', len: 0.15, tall: 0.55, wide: 0.12, base: [0.1, 0.3, 0.95], second: [1.0, 0.85, 0.1], fin: [1.0, 0.85, 0.15], pat: [0, 0, 0, 1] },
+  { name: 'guppy', len: 0.06, tall: 0.25, wide: 0.12, base: [0.75, 0.75, 0.65], second: [0.95, 0.35, 0.6], fin: [0.95, 0.4, 0.2], pat: [0, 0, 0.6, 0.7], bigTail: true, school: true },
+  { name: 'discus', len: 0.13, tall: 0.9, wide: 0.1, base: [0.95, 0.45, 0.15], second: [0.2, 0.75, 0.9], fin: [0.9, 0.5, 0.2], pat: [9, 0, 0, 0] },
+  { name: 'molly', len: 0.1, tall: 0.35, wide: 0.15, base: [0.05, 0.05, 0.06], second: [0.15, 0.15, 0.18], fin: [0.08, 0.08, 0.1], pat: [0, 0, 0, 0] },
+  { name: 'danio', len: 0.06, tall: 0.2, wide: 0.11, base: [0.85, 0.85, 0.6], second: [0.12, 0.15, 0.45], fin: [0.85, 0.85, 0.7], pat: [0, 1, 0, 0], school: true },
+  { name: 'rasbora', len: 0.06, tall: 0.3, wide: 0.12, base: [0.95, 0.55, 0.35], second: [0.05, 0.05, 0.05], fin: [0.95, 0.5, 0.3], pat: [0, 0, 0, 0.7], school: true },
+  { name: 'cardinal', len: 0.06, tall: 0.22, wide: 0.12, base: [0.9, 0.12, 0.1], second: [0.2, 0.6, 1.0], fin: [0.8, 0.8, 0.85], pat: [0, 1, 0, 0.2], school: true },
+];
+
+/** A fish's mesh (unit length, nose at +0.5): body rings, a tail, dorsal and anal fins, pectorals. */
+function fishMesh(sp, index) {
+  const out = [];
+  const put = (p, n, u, around) => out.push(...p, ...n, u, around, index);
+  const prof = (u) => Math.sin(Math.PI * Math.pow(Math.max(0, Math.min(1, u)), 0.75)) * (u < 0.08 ? 0.6 + 5 * u : 1);
+  const RINGS = 18, SIDES = 14;
+  const at = (a, b) => {
+    const u = a / RINGS, ang = b / SIDES * Math.PI * 2;
+    const x = u - 0.5;
+    const hh = sp.tall * 0.5 * prof(u), ww = sp.wide * 0.5 * prof(u);
+    return { p: [x, Math.cos(ang) * hh, Math.sin(ang) * ww], n: [0.0, Math.cos(ang) / Math.max(hh, 1e-3), Math.sin(ang) / Math.max(ww, 1e-3)], u, around: Math.cos(ang) };
+  };
+  for (let a = 0; a < RINGS; a++) for (let b = 0; b < SIDES; b++) {
+    const q = [at(a, b), at(a + 1, b), at(a + 1, b + 1), at(a, b + 1)];
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      const n = q[k].n, l = Math.hypot(...n) || 1;
+      put(q[k].p, n.map((v) => v / l), q[k].u, q[k].around);
+    }
+  }
+  const sheet = (pts, around) => {
+    // A fin: triangles fanned from its first point.
+    for (let i = 1; i < pts.length - 1; i++) for (const p of [pts[0], pts[i], pts[i + 1]]) put(p, [0, 0, 1], (p[0] + 0.5), around);
+  };
+  const t = sp.tall * 0.5;
+  const tail = sp.bigTail ? 0.5 : 0.28;
+  sheet([[-0.48, 0, 0], [-0.5 - tail, t * (sp.bigTail ? 1.6 : 1.1), 0], [-0.5 - tail * 0.7, 0, 0], [-0.5 - tail, -t * (sp.bigTail ? 1.6 : 1.1), 0]], 2.0);
+  sheet([[0.05, t * 0.95, 0], [-0.1, t * (sp.tallFins ? 2.6 : 1.5), 0], [-0.32, t * 0.6, 0]], 2.0);
+  sheet([[-0.05, -t * 0.9, 0], [-0.15, -t * (sp.tallFins ? 2.6 : 1.4), 0], [-0.33, -t * 0.55, 0]], -2.0);
+  sheet([[0.22, -t * 0.2, sp.wide * 0.5], [0.08, -t * 0.7, sp.wide * 1.6], [0.12, -t * 0.1, sp.wide * 0.6]], -2.0);
+  sheet([[0.22, -t * 0.2, -sp.wide * 0.5], [0.08, -t * 0.7, -sp.wide * 1.6], [0.12, -t * 0.1, -sp.wide * 0.6]], -2.0);
+  return out;
+}
+
+const LIGHTS = { day: [1.0, 0.98, 0.92], actinic: [0.55, 0.7, 1.15], warm: [1.1, 0.88, 0.7] };
+const FEEDS = { often: 180, sometimes: 420, rarely: 900 };
 
 Kit.start({
-  name: 'kelp-reef',
+  name: 'aquarium',
   fps: 30,
-  pixels: 640 * 360,
   depth: true,
-  still: 'linear-gradient(#1d7486, #0b3a4c 60%, #3c4a3a)',
+  still: 'linear-gradient(#1d6c86, #0b2f40 70%, #8a7a5a 72%)',
   setup(k) {
     const gl = k.gl;
-    const back = k.program(Kit.glsl.screen, BACK_FS);
-    const kelp = k.program(KELP_VS, KELP_FS);
-    const fish = k.program(FISH_VS, FISH_FS);
-    const ray = k.program(RAY_VS, RAY_FS);
-    const motes = k.program(MOTE_VS, MOTE_FS);
-    // A fish: a body of two triangles and a forked tail, in (along, up); a ray: a diamond in (along, side).
-    const shape = new Float32Array([1, 0, 0, 0.32, -0.6, 0, 1, 0, -0.6, 0, 0, -0.3, -0.6, 0, -1.0, 0.35, -0.8, 0, -0.6, 0, -0.8, 0, -1.0, -0.35]);
-    const fishVao = k.mesh(fish, [{ buffer: k.buffer(shape), layout: [['aShape', 2]] }]);
-    const rayShape = new Float32Array([1, 0, 0, 1, -0.6, 0, 1, 0, -0.6, 0, 0, -1, -0.6, 0, -1.6, 0.05, -1.6, -0.05]);
-    const rayVao = k.mesh(ray, [{ buffer: k.buffer(rayShape), layout: [['aShape', 2]] }]);
+    const floatTarget = !!gl.getExtension('EXT_color_buffer_float');
+    const tank = k.program(Kit.glsl.screen, TANK_FS);
+    const plants = k.program(PLANT_VS, PLANT_FS);
+    const fishProg = k.program(FISH_VS, FISH_FS);
+    const dots = k.program(DOT_VS, DOT_FS);
+    const post = k.program(Kit.glsl.screen, POST_FS);
+    // The species of this tank (from the seed), each its mesh.
+    const kinds = (() => {
+      const order = SPECIES.map((sp, i) => [Kit.rand(k.seed, 'species', i), i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+      return order;
+    })();
+    const meshes = SPECIES.map((sp, i) => {
+      const data = new Float32Array(fishMesh(sp, i));
+      return { buf: k.buffer(data), count: data.length / 9 };
+    });
+    const fishData = new Float32Array(MAX_FISH * 8);
+    const fishBuf = k.buffer(fishData, gl.DYNAMIC_DRAW);
+    const fishVaos = meshes.map((m) => k.mesh(fishProg, [{ buffer: m.buf, layout: [['aPos', 3], ['aNrm', 3], ['aBody', 3]] }, { buffer: fishBuf, layout: [['aFish', 4], ['aHead', 4]], divisor: 1 }]));
+    const dotData = new Float32Array((BUBBLES * 3 + MAX_FLAKES) * 8);
+    const dotBuf = k.buffer(dotData, gl.DYNAMIC_DRAW);
+    const dotVao = k.mesh(dots, [{ buffer: dotBuf, layout: [['aAt', 4], ['aCol', 4]] }]);
+    let target = null;
+    const make = (w, h) => {
+      if (target) { gl.deleteRenderbuffer(target.colour); gl.deleteRenderbuffer(target.depth); gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex); gl.deleteFramebuffer(target.out); }
+      const samples = Math.min(gl.getParameter(gl.MAX_SAMPLES), k.tiered(1, 4, 4, 8));
+      const fmt = floatTarget ? gl.RGBA16F : gl.RGBA8;
+      const colour = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, colour);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, fmt, w, h);
+      const depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colour);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, fmt, w, h, 0, gl.RGBA, floatTarget ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      const out = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, out);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      target = { colour, depth, fbo, tex, out, w, h };
+    };
+    make(k.width, k.height);
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     let shown = {};
     k.info(() => shown);
     return {
+      resize(w, h) { make(w, h); },
       draw(t) {
-        const count = Math.round(k.num('fish', 2400, 64, 4096));
-        const schools = Math.round(k.num('schools', 4, 1, 6));
-        const strands = Math.round(k.num('kelp', 70, 10, 140));
-        const [deep, shallow] = WATERS[String(k.param('water', 'teal'))] || WATERS.teal;
-        // Each school along its path, pushed on by onsets (slowly back).
-        const s = t + 5 * k.pushes({ rise: 0.3, life: 9 });
-        const centres = new Float32Array(18), headings = new Float32Array(18);
-        for (let i = 0; i < 6; i++) {
-          const c = (at) => {
-            const q = k.path(k.seed, `school${i}`, at, { size: [20, 1.6, 9], period: 70 });
-            return [q[0], 2.5 + i * 0.9 + q[1], -10 + q[2]];
-          };
-          const a = c(s), b = c(s + 0.5);
-          centres.set(a, i * 3);
-          const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-          const l = Math.hypot(...d) || 1;
-          headings.set(d.map((v) => v / l), i * 3);
-        }
-        // Low onsets: a surge turns the schools (and lets them come round again); high: a glint runs through.
-        const turn = new Float32Array(6), glint = new Float32Array(6), glintAt = new Float32Array(6);
+        const light = LIGHTS[String(k.param('light', 'day'))] || LIGHTS.day;
+        const count = Math.min(MAX_FISH, Math.round(k.num('fish', 30, 4, 80) * k.tiered(0.6, 1, 1, 1.2)));
+        const varieties = Math.round(k.num('kinds', 5, 1, 8));
+        const feedEvery = FEEDS[String(k.param('feeding', 'sometimes'))] || 420;
+        // Onsets: low ones startle the fish away from a point the balance places; high ones glint along
+        // their scales; every onset pushes the schools along their paths (slowly back).
+        const push = 3 * k.pushes({ rise: 0.3, life: 9 });
+        const startles = [];
+        let glint = 0;
         for (const e of k.events()) {
-          const r = (key) => k.rand(k.seed, Math.round(e.t), key);
-          if (e.group === 'low') for (let i = 0; i < 6; i++) turn[i] += (r(`d${i}`) < 0.5 ? -1 : 1) * 1.4 * e.strength * k.env.push(e.age, { rise: 0.3, life: 7, rock: 0.5 });
-          if (e.group === 'high') {
-            const i = Math.floor(r('school') * schools);
-            const g = e.strength * k.env.flash(e.age, 0.4, 2);
-            if (g > glint[i]) { glint[i] = g; glintAt[i] = 4 - 8 * Math.min(1, e.age / 1.2); }
+          if (e.group === 'low') startles.push({ at: [e.pan * 0.7, 0.3 + 0.5 * k.rand(k.seed, Math.round(e.t), 'y'), -0.35], amount: e.strength * k.env.push(e.age, { rise: 0.15, life: 4 }) });
+          if (e.group === 'high') glint = Math.max(glint, e.strength * k.env.flash(e.age, 0.5, 2.5));
+        }
+        const burst = k.gate('low', 0.5);
+        // Feeding: a seeded time in each period; flakes fall from where they are dropped, each fish but
+        // some going for its own flake, meeting it, eating it.
+        const fn = Math.floor(t / feedEvery);
+        const feeds = [];
+        for (const m of [fn - 1, fn]) {
+          const tf = (m + 0.2 + 0.6 * k.rand(k.seed, 'feed', m)) * feedEvery;
+          if (t >= tf && t < tf + 60) feeds.push({ m, tf, x: (k.rand(k.seed, 'feedx', m) - 0.5) * 1.2, z: -0.2 - 0.3 * k.rand(k.seed, 'feedz', m) });
+        }
+        const flakes = [];
+        for (const f of feeds) for (let j = 0; j < MAX_FLAKES; j++) {
+          const r = (key) => k.rand(k.seed, 'flake', f.m, j, key);
+          const age = t - f.tf - 0.05 * j;
+          if (age < 0) continue;
+          const pos = [f.x + (r('x') - 0.5) * 0.25 + 0.05 * Math.sin(age * 1.3 + j), H - 0.01 - Math.min(H - 0.08, age * (0.02 + 0.02 * r('v'))), f.z + (r('z') - 0.5) * 0.15];
+          flakes.push({ f, j, pos, age, eatenAt: Infinity });
+        }
+        // The fish: each its species, school, place on its path; going for food; startled.
+        const fish = [];
+        for (let i = 0; i < count; i++) {
+          const sp = kinds[i % varieties];
+          const spec = SPECIES[sp];
+          const r = (key) => k.rand(k.seed, 'fish', i, key);
+          const size = spec.len * (0.85 + 0.3 * r('size')) * 1.7;
+          // Its path: a school's (shared by its species) and its own place in the school, or alone.
+          const key = spec.school ? `school${sp}` : `fish${i}`;
+          const st = t * (0.5 + 0.3 * r('pace')) + push;
+          const c = k.path(k.seed, key, st, { size: [W * 0.75, H * 0.32, D * 0.32], period: 45 });
+          const own = spec.school ? k.path(k.seed, `own${i}`, st, { size: [0.12, 0.06, 0.08], period: 9 }) : [0, 0, 0];
+          let pos = [c[0] + own[0], H * 0.5 + c[1] + own[1], -D * 0.5 + c[2] + own[2]];
+          const ahead = (() => {
+            const c2 = k.path(k.seed, key, st + 0.3, { size: [W * 0.75, H * 0.32, D * 0.32], period: 45 });
+            const o2 = spec.school ? k.path(k.seed, `own${i}`, st + 0.3, { size: [0.12, 0.06, 0.08], period: 9 }) : [0, 0, 0];
+            return [c2[0] + o2[0], H * 0.5 + c2[1] + o2[1], -D * 0.5 + c2[2] + o2[2]];
+          })();
+          let dir = ahead.map((v, q) => v - pos[q]);
+          // Food: fish i goes for flake i (if there is one): turning to it, meeting it, eating it.
+          const flake = flakes.find((fl) => fl.j === i % MAX_FLAKES && i < MAX_FLAKES);
+          if (flake) {
+            const react = 1.5 + 2.5 * r('react');
+            const meet = react + 2.0 + 0.6 * (i % 7);
+            const a = flake.age;
+            const toward = clamp((a - react) / 1.5, 0, 1) * (1 - clamp((a - meet - 1.0) / 3.0, 0, 1));
+            const sm = toward * toward * (3 - 2 * toward);
+            if (a > meet) flake.eatenAt = flake.f.tf + 0.05 * flake.j + meet;
+            const goal = flake.pos;
+            pos = pos.map((v, q) => v + (goal[q] - v) * sm * (a < meet ? clamp((a - react) / (meet - react), 0, 1) : 1));
+            if (sm > 0.1 && a < meet + 0.5) dir = goal.map((v, q) => v - pos[q] + dir[q] * 0.2);
           }
+          // Startled: darting away from the point, then back to its path.
+          for (const s2 of startles) {
+            const away = pos.map((v, q) => v - s2.at[q]);
+            const dl = Math.hypot(...away) || 1;
+            pos = pos.map((v, q) => v + away[q] / dl * 0.25 * s2.amount / (0.4 + dl));
+          }
+          pos = [clamp(pos[0], -W + 0.08, W - 0.08), clamp(pos[1], 0.12, H - 0.06), clamp(pos[2], -D + 0.08, -0.08)];
+          const yaw = Math.atan2(-dir[2], dir[0]);
+          const pitch = clamp(Math.atan2(dir[1], Math.hypot(dir[0], dir[2])), -0.5, 0.5);
+          fish.push({ sp, data: [...pos, size, yaw, pitch, r('beat'), glint] });
         }
-        const rayShown = k.gate('low', 0.5);
-        shown = { fish: count, schools, kelp: strands, ray: +rayShown.toFixed(2) };
-        const eye = [Math.sin(k.phase(314)) * 8, 3.2 + Math.sin(k.phase(89.8)) * 0.6, 13];
-        const at = [Math.sin(k.phase(314) + 0.4) * 6, 4.2, -6];
+        // Bubbles from the airstone at the back corner, more of them while bass is kept up.
+        let nd = 0;
+        const dot = (p, size, col, bubble) => { if (nd < dotData.length / 8) { dotData.set([...p, size, ...col, bubble ? 1 : 0], nd * 8); nd++; } };
+        const stone = [-W * 0.7, 0.08, -D * 0.75];
+        const rate = (k.num('bubbles', 1, 0, 2)) * (1 + 2 * burst);
+        const slotLen = 0.05;
+        const slot = Math.floor(t / slotLen);
+        for (let sn = slot - Math.floor(4 / slotLen); sn <= slot; sn++) {
+          if (k.rand(k.seed, 'bubble', sn) > 0.25 * rate) continue;
+          const age = t - (sn + k.rand(k.seed, 'bubbleAt', sn)) * slotLen;
+          if (age < 0) continue;
+          const y = stone[1] + age * (0.22 + 0.05 * k.rand(k.seed, 'bv', sn));
+          if (y > H) continue;
+          const wob = 0.012 * Math.sin(age * 9 + sn);
+          dot([stone[0] + wob + (k.rand(k.seed, 'bx', sn) - 0.5) * 0.03, y, stone[2] + (k.rand(k.seed, 'bz', sn) - 0.5) * 0.03], 0.012 + 0.012 * k.rand(k.seed, 'bs', sn) + age * 0.002, [0.85, 0.95, 1.0].map((v) => v * light[0]), true);
+        }
+        let eaten = 0;
+        for (const fl of flakes) {
+          if (t >= fl.eatenAt) { eaten++; continue; }
+          if (fl.age > 50) continue;
+          dot(fl.pos, 0.012, [0.75, 0.45, 0.2].map((v, q) => v * light[q]), false);
+        }
+        shown = { fish: count, kinds: kinds.slice(0, varieties).map((x) => SPECIES[x].name), feeding: feeds.length > 0, flakes: flakes.length, eaten, startled: startles.length, burst: +burst.toFixed(2) };
+        // The camera, outside the front glass, drifting a little.
+        const eye = [0.15 * Math.sin(k.phase(70)), 0.5 + 0.04 * Math.sin(k.phase(53)), 1.85];
+        const look = [0.1 * Math.sin(k.phase(70) + 0.6), 0.5, -D * 0.5];
         const aspect = k.width / k.height;
-        const fovy = 0.95;
-        const view = Kit.m4.lookAt(eye, at, [0, 1, 0]);
-        const proj = Kit.m4.perspective(fovy, aspect, 0.3, 120);
-        const F = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]];
-        const fl = Math.hypot(...F);
-        const f = F.map((v) => v / fl);
-        let R = [-f[2], 0, f[0]];
-        const rl = Math.hypot(...R);
-        R = R.map((v) => v / rl);
-        const U = [R[1] * f[2] - R[2] * f[1], R[2] * f[0] - R[0] * f[2], R[0] * f[1] - R[1] * f[0]];
-        const setWater = (prog) => { gl.uniform3fv(prog.u.uDeep, deep); gl.uniform3fv(prog.u.uShallow, shallow); };
-        gl.viewport(0, 0, k.width, k.height);
-        gl.disable(gl.DEPTH_TEST);
-        gl.disable(gl.BLEND);
-        gl.useProgram(back);
-        setWater(back);
-        gl.uniform3fv(back.u.uEye, eye);
-        gl.uniform3fv(back.u.uF, f); gl.uniform3fv(back.u.uR, R); gl.uniform3fv(back.u.uU, U);
-        gl.uniform2f(back.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
-        gl.uniform1f(back.u.uShaft, k.phase(900));
-        gl.uniform1f(back.u.uCaustic, k.phase(120));
-        gl.uniform1f(back.u.uRays, k.flag('rays', true) ? 1 : 0);
-        k.fullscreen();
+        const fovy = 0.62;
+        const view = Kit.m4.lookAt(eye, look, [0, 1, 0]);
+        const proj = Kit.m4.perspective(fovy, aspect, 0.1, 20);
+        const vp = Kit.m4.multiply(proj, view);
+        const F = (() => { const v = look.map((x, q) => x - eye[q]); const l = Math.hypot(...v); return v.map((x) => x / l); })();
+        let R = [-F[2], 0, F[0]];
+        { const l = Math.hypot(...R); R = R.map((v) => v / l); }
+        const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
+        const caustic = [k.phase(9.7), k.phase(13.1), k.phase(17.3), k.phase(11)];
+        const seedF = (k.seed % 997) * 0.37;
+        const common = (prog) => {
+          gl.uniform3fv(prog.u.uLightCol, light);
+          gl.uniform4fv(prog.u.uCaustic, caustic);
+          gl.uniform1f(prog.u.uSeedF, seedF);
+        };
+        // The rocks, from the seed.
+        const rocks = new Float32Array(24);
+        const nRocks = 2 + Math.floor(k.rand(k.seed, 'rocks') * 4);
+        for (let q = 0; q < nRocks; q++) rocks.set([(k.rand(k.seed, 'rock', q, 'x') - 0.5) * 1.6, 0.05, -0.25 - 0.4 * k.rand(k.seed, 'rock', q, 'z'), 0.06 + 0.1 * k.rand(k.seed, 'rock', q, 'r')], q * 4);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+        gl.viewport(0, 0, target.w, target.h);
         gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.ALWAYS);
         gl.clear(gl.DEPTH_BUFFER_BIT);
-        gl.useProgram(kelp);
-        setWater(kelp);
-        gl.uniformMatrix4fv(kelp.u.uView, false, view);
-        gl.uniformMatrix4fv(kelp.u.uProj, false, proj);
-        gl.uniform3fv(kelp.u.uEye, eye);
-        gl.uniform3f(kelp.u.uLife, k.loop(240), k.loop(300), k.loop(360));
-        gl.uniform4f(kelp.u.uSwell, k.phase(10.47), k.phase(27.32), k.phase(3.927), k.phase(15.71));
-        // Onsets rock the kelp: quick, swinging back.
-        gl.uniform1f(kelp.u.uPush, 1.6 * k.pushes({ rise: 0.1, life: 3, rock: 1.5 }));
-        gl.bindVertexArray(null);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, KNOTS * 2, strands);
-        gl.useProgram(fish);
-        setWater(fish);
-        gl.uniformMatrix4fv(fish.u.uView, false, view);
-        gl.uniformMatrix4fv(fish.u.uProj, false, proj);
-        gl.uniform1f(fish.u.uSchools, schools);
-        gl.uniform1f(fish.u.uBeat, k.phase(0.698));
-        gl.uniform1f(fish.u.uDrift, k.phase(31.4));
-        gl.uniform3fv(fish.u.uCentre, centres);
-        gl.uniform3fv(fish.u.uHeading, headings);
-        gl.uniform1fv(fish.u.uTurn, turn);
-        gl.uniform1fv(fish.u.uGlint, glint);
-        gl.uniform1fv(fish.u.uGlintAt, glintAt);
-        gl.bindVertexArray(fishVao);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, 12, count);
-        if (rayShown > 0.01) {
-          // Across the reef and back each minute and a half, low over the sand.
-          const x = Math.sin(k.phase(90)) * 26;
-          const dir = [Math.cos(k.phase(90)) >= 0 ? 1 : -1, 0, 0.15];
-          const dl = Math.hypot(...dir);
-          gl.useProgram(ray);
-          setWater(ray);
-          gl.uniformMatrix4fv(ray.u.uView, false, view);
-          gl.uniformMatrix4fv(ray.u.uProj, false, proj);
-          gl.uniform3f(ray.u.uAt, x, 1.4, -4 + Math.sin(k.phase(45)) * 3);
-          gl.uniform3fv(ray.u.uDir, dir.map((v) => v / dl));
-          gl.uniform1f(ray.u.uFlap, k.phase(3));
-          gl.uniform1f(ray.u.uShow, rayShown);
-          gl.bindVertexArray(rayVao);
-          gl.drawArrays(gl.TRIANGLES, 0, 9);
+        gl.useProgram(tank);
+        common(tank);
+        gl.uniform3fv(tank.u.uEye, eye);
+        gl.uniform3fv(tank.u.uF, F); gl.uniform3fv(tank.u.uR, R); gl.uniform3fv(tank.u.uU, U);
+        gl.uniform2f(tank.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
+        gl.uniformMatrix4fv(tank.u.uViewProj, false, vp);
+        gl.uniform4fv(tank.u.uRocks, rocks);
+        gl.uniform1i(tank.u.uSteps, k.tiered(40, 64, 90, 128));
+        gl.uniform1f(tank.u.uShafts, k.flag('rays', true) ? 1 : 0);
+        k.fullscreen();
+        gl.depthFunc(gl.LESS);
+        if (k.flag('plants', true)) {
+          gl.useProgram(plants);
+          common(plants);
+          gl.uniformMatrix4fv(plants.u.uViewProj, false, vp);
+          gl.uniform3fv(plants.u.uEye, eye);
+          gl.uniform4f(plants.u.uSway, k.phase(6.3), k.phase(9.1), k.phase(4.4), 0);
+          gl.uniform1f(plants.u.uPush, k.pushes({ rise: 0.12, life: 4, rock: 1.5 }));
+          gl.bindVertexArray(null);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 32, 16);
+        }
+        gl.useProgram(fishProg);
+        common(fishProg);
+        gl.uniformMatrix4fv(fishProg.u.uViewProj, false, vp);
+        gl.uniform3fv(fishProg.u.uEye, eye);
+        gl.uniform1f(fishProg.u.uBeat, k.phase(0.55));
+        gl.uniform3fv(fishProg.u.uBase, SPECIES.flatMap((x) => x.base));
+        gl.uniform3fv(fishProg.u.uSecond, SPECIES.flatMap((x) => x.second));
+        gl.uniform3fv(fishProg.u.uFin, SPECIES.flatMap((x) => x.fin));
+        gl.uniform4fv(fishProg.u.uPattern, SPECIES.flatMap((x) => x.pat));
+        for (let sp = 0; sp < SPECIES.length; sp++) {
+          const mine = fish.filter((f) => f.sp === sp);
+          if (!mine.length) continue;
+          mine.forEach((f, q) => fishData.set(f.data, q * 8));
+          gl.bindBuffer(gl.ARRAY_BUFFER, fishBuf);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, fishData, 0, mine.length * 8);
+          gl.bindBuffer(gl.ARRAY_BUFFER, null);
+          gl.bindVertexArray(fishVaos[sp]);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, meshes[sp].count, mine.length);
+        }
+        if (nd) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, dotBuf);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, dotData, 0, nd * 8);
+          gl.bindBuffer(gl.ARRAY_BUFFER, null);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          gl.depthMask(false);
+          gl.useProgram(dots);
+          gl.uniformMatrix4fv(dots.u.uViewProj, false, vp);
+          gl.uniform1f(dots.u.uPx, k.height * 1.1);
+          gl.bindVertexArray(dotVao);
+          gl.drawArrays(gl.POINTS, 0, nd);
+          gl.depthMask(true);
+          gl.disable(gl.BLEND);
         }
         gl.bindVertexArray(null);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE);
-        gl.depthMask(false);
-        gl.useProgram(motes);
-        gl.uniformMatrix4fv(motes.u.uView, false, view);
-        gl.uniformMatrix4fv(motes.u.uProj, false, proj);
-        gl.uniform1f(motes.u.uRise, k.loop(180));
-        gl.uniform1f(motes.u.uSway, k.phase(31.4));
-        gl.drawArrays(gl.POINTS, 0, 400);
-        gl.depthMask(true);
+        gl.disable(gl.DEPTH_TEST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target.out);
+        gl.blitFramebuffer(0, 0, target.w, target.h, 0, 0, target.w, target.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, k.width, k.height);
+        gl.useProgram(post);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, target.tex);
+        gl.uniform1i(post.u.uScene, 0);
+        k.fullscreen();
       },
     };
   },
