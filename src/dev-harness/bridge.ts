@@ -54,6 +54,7 @@ import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 import { slidIn } from '../pane-config';
 import { traceBlinks } from './blink-trace';
+import { keysCapture, keyWalk, keysPress } from './keyboard';
 import { designMetrics, fieldMenu, focusStandIn, paneCursor, paneSettingsClose, settingsSearch, stripView, tabDrag, tabHover } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
@@ -1238,6 +1239,23 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     }
     case 'pane.wheel':
       return paneWheel(leafOf(tabs, params), params);
+    case 'ui.keyWalk':
+      return keyWalk(params);
+    case 'keys.capture':
+      return keysCapture(params);
+    case 'keys.press':
+      return keysPress(params);
+    case 'pane.pageContent': {
+      // Allow Page Content in a pane: its content items, the consent bar, its strip's notice, its consent.
+      const leaf = leafOf(tabs, params);
+      const notice = leaf.container.querySelector<HTMLElement>('.input-progress.input-progress-error');
+      return {
+        consent: leaf.protocol.scopes.consent,
+        consentBar: !!leaf.container.querySelector('.consent-bar'),
+        contents: leaf.container.querySelectorAll('.termpaper-content-item').length,
+        notice: notice?.textContent ?? null,
+      };
+    }
     case 'pane.input':
       return inputState(leafOf(tabs, params));
     case 'pane.rightClick':

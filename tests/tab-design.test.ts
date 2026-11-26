@@ -75,8 +75,8 @@ describe('a tab', () => {
 
 describe('the tabs\' look (titlebar.css)', () => {
   const titlebar = css('titlebar.css');
-  it('rounds each tab\'s upper right corner, 2 px from the title bar\'s edge', () => {
-    expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*border-top-right-radius: var\(--tp-tab-radius\)/);
+  it('rounds each tab\'s two upper corners, the lower ones square, 2 px from the title bar\'s edge', () => {
+    expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*border-radius: var\(--tp-tab-radius\) var\(--tp-tab-radius\) 0 0;/);
     expect(titlebar).toMatch(/--tp-tab-radius: 6px/);
     expect(titlebar).toMatch(/#titlebar-tabs \{[^}]*--tp-tab-gap: 2px[^}]*padding: var\(--tp-tab-gap\) 0 0 var\(--tp-tab-gap\)/);
   });
@@ -231,7 +231,7 @@ describe('the tabs\' outlines (titlebar.css)', () => {
     const rule = /\.titlebar-tab::before \{([^}]*)\}/.exec(titlebar)?.[1] ?? '';
     expect(rule).toMatch(/border: 1px solid var\(--tp-chrome-tab-active\);/);
     expect(rule).toMatch(/border-bottom: none;/);
-    expect(rule).toMatch(/border-top-right-radius: var\(--tp-tab-radius\);/);
+    expect(rule).toMatch(/border-radius: var\(--tp-tab-radius\) var\(--tp-tab-radius\) 0 0;/);
     expect(rule).toMatch(/inset: 0;/);
     expect(rule).toMatch(/pointer-events: none;/);
     // The selected tab's: the focused pane's line, from the same tokens (tokens.css), still open at the bottom.

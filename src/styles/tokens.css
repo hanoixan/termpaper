@@ -25,6 +25,8 @@
   --tp-faint: rgba(255, 255, 255, 0.15);
   /* The line round what is chosen: the focused pane (panes.css) and the selected tab's top and sides
      (titlebar.css) draw the same, from these alone. */
+  /* The keyboard's place on a control reached from the keyboard (context-menu.ts CHROME_CSS). */
+  --tp-focus-ring: var(--tp-blue);
   --tp-focus-line-width: 2px;
   --tp-focus-line-style: dotted;
   --tp-focus-line-color: var(--tp-faint);

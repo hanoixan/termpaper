@@ -64,7 +64,7 @@ Drag a tab away from the tab bar to tear it off into a new window. If you drop i
 
 ### Tab Titles
 
-Each tab shows its title on top, and below it, smaller, its shell's name and its bell. A tab you have not selected shows its activity glyph at its right, where its close button would be and as big; the selected tab shows its close button there and no glyph. While the mouse is over a tab you have not selected, its close button shows in the glyph's place, so any tab can be closed: a click where the glyph was closes that tab (a choice made for this change; say if the glyph should stay instead). The close button, and the glyph, are 16 px, or the shell line's height where that is less: 12.8 px at the default 8 pt; with no shell line, the tab's own height within its padding, 16 px at most (16 px with the default title alone, 5 px when neither line shows). A tab is 8 px tall at the least, as with neither line. With **Show tab activity** off there is no glyph or bell: a tab you have not selected shows nothing there until the mouse is over it. The selected tab hides its title: its pane bar, in the tab's colour, shows it. Every tab has an outline round its top and sides, following its corner and open along its bottom: the selected tab's is the focused pane's dotted line (the same width, style and colour), the others' 1 px solid in the selected tab's background colour. Tabs have a rounded upper right corner, and sit 2 px from the title bar's top (the first 2 px from its left).
+Each tab shows its title on top, and below it, smaller, its shell's name and its bell. A tab you have not selected shows its activity glyph at its right, where its close button would be and as big; the selected tab shows its close button there and no glyph. While the mouse is over a tab you have not selected, its close button shows in the glyph's place, so any tab can be closed: a click where the glyph was closes that tab (a choice made for this change; say if the glyph should stay instead). The close button, and the glyph, are 16 px, or the shell line's height where that is less: 12.8 px at the default 8 pt; with no shell line, the tab's own height within its padding, 16 px at most (16 px with the default title alone, 5 px when neither line shows). A tab is 8 px tall at the least, as with neither line. With **Show tab activity** off there is no glyph or bell: a tab you have not selected shows nothing there until the mouse is over it. The selected tab hides its title: its pane bar, in the tab's colour, shows it. Every tab has an outline round its top and sides, following its corners and open along its bottom: the selected tab's is the focused pane's dotted line (the same width, style and colour), the others' 1 px solid in the selected tab's background colour. Tabs have both upper corners rounded (6 px), and sit 2 px from the title bar's top (the first 2 px from its left).
 
 Tab titles are set automatically from the shell via OSC escape sequences (OSC 0, 1, 2). A title or shell name too long for its tab is cut in the middle to the tab's width: its start and its end show, with an ellipsis (…) between. The sizes are Settings': **Tab title size** (11 pt; 0 shows no titles), **Tab shell size** (8 pt; 0 shows no shell line, and the bell with it) and **Tab width** (128 px, 16 to 256 px; tabs used to take their text's width, 80 to 180 px). Every tab is that width, however many there are: when they do not fit, the tab bar scrolls (**Shift**+wheel over it), and fades out at an edge where tabs are scrolled out of view. The selected tab is always brought into view, whole and clear of the fades: when it is clicked, chosen from the keyboard, made, restored, or brought back from another window. A tab dragged along the bar scrolls it when held near either end, faster nearer the end, so it can be put anywhere; after the drop the moved tab shows whole. The tabs are as tall as their two lines, and the tab strip and the title bar grow and shrink with them, the tabs still 2 px below the strip's top and running into the pane bar; on Windows in the system's frame and on the Mac the strip is never lower than the system's own buttons or title bar. The close button is never taller than the shell line.
 
@@ -240,7 +240,7 @@ The search field right of the **Settings** title shows only the settings whose l
 | Mute at window start | Checkbox | On / Off | On |
 | Show launch window at start | Checkbox | On / Off | On |
 | Default shell | Drop-down | Default, or any shell listed | Default (the first listed) |
-| Always allow content from programs | Checkbox | On / Off | Off |
+| Allow Page Content | Drop-down | Ask First / Always / Ignore | Always |
 | Window opacity | Slider | 10% -- 100% | 100% |
 | Window frame | Drop-down | Termpaper / System | System |
 | Mica backdrop | Checkbox (Windows 11, System frame) | On / Off | Off |
@@ -276,12 +276,13 @@ The search field right of the **Settings** title shows only the settings whose l
 | Hide scroll bar | Checkbox | On / Off | The system's |
 | Scroll bar width | Slider | 2px -- 16px | 12px |
 | Remember previous commands | Checkbox | On / Off | Off |
+| Keyboard | Section | Each of Termpaper's actions: its keys, Change, Unbind, Default; Reset all keys | The default keys (see Keyboard Shortcuts) |
 | Frozen Content Capture | Dropdown | Page render / Screen capture | Page render |
 
 - **Mute at window start**: each new window starts with its sound muted; use **Mute Window Audio** in the pane menu to unmute it.
 - **Show launch window at start** is the [launch window](#the-launch-window)'s **Show this window at start**: off, Termpaper starts with one window in the **Default shell**. A `settings.json` saved with the old **Restore windows and panes on start** off starts with it off.
 - **Default shell** is the shell a new window or tab starts in when none is chosen: the launch window's Escape, a start with the launch window off, a second launch, and a pane saved with the default shell. **Default** is the first shell listed, Termpaper's own default. A shell set here that is no longer installed stays listed; a pane that cannot start it says so, and Enter there starts Termpaper's own default. A pane saved with the default shell (a restored window, a preset, a template) starts in the Default shell set now, not the one that was the default when it was saved.
-- **Always allow content from programs**: off by default, so the first program to show content in a pane asks first, with **Allow** or **Deny**; after **Allow**, later programs in that pane show content without asking. When on, every program's content shows without asking, including content in output you did not write (a file shown with `cat`, a remote server over SSH), which then runs scripts in sandboxed pages. A `settings.json` that contains `alwaysAllowContent` keeps its value; one without it takes the default, off.
+- **Allow Page Content**: whether programs' page content (content items, canvas pages, line feed pages) shows in a pane. **Ask First**: a program asks when it first sends page content, with **Allow** or **Deny** on a bar over the pane, once each time it runs; its later content in that run shows (or not) as you answered, and the next run asks again. **Always** (the default): every program's content shows without asking, including content in output you did not write (a file shown with `cat`, a remote server over SSH), which then runs scripts in sandboxed pages. **Ignore**: content never shows and nothing asks; the program's text still shows, and the pane's strip says "Page content ignored (Settings > Allow Page Content)" once each time a program runs. It replaced the *Always allow content from programs* checkbox: a `settings.json` that still has `alwaysAllowContent` has it dropped, and takes Always.
 - **Window opacity** controls the overall window transparency (see through to the desktop). It is offered where the window can be made see-through: Windows, macOS, and Linux with a compositor (every Wayland desktop, and X11 with a compositing manager). On an X11 desktop without one, Settings leaves it out.
 - **Window frame** is the system's frame and window buttons (the default; see [The system's frame](#the-systems-frame)), or Termpaper's own title bar. It applies at the next start: windows already open keep theirs, and so do new ones until every Termpaper window has closed and Termpaper is opened again. Until then, Settings says so under it.
 - **Mica backdrop** (Windows 11 22H2 and later, in the system's frame) puts Mica under the tab row instead of the title bar colour.
@@ -497,14 +498,36 @@ The files are written with sorted keys and fixed indentation, so the same state 
 
 ## Keyboard Shortcuts
 
+Everything in Termpaper can be done from the keyboard. **Tab** and **Shift+Tab** move through Settings, Pane Settings, the launch window, Window Sets and every dialog; the arrows move in lists, menus and sliders; **Enter** or **Space** chooses; **Escape** backs out of a menu, a question, Pane Settings, Settings or a dialog. Wherever the keyboard is, a blue ring shows it.
+
+The keys below are the defaults. Each of Termpaper's own keys can be changed in **Settings > Keyboard** (below).
+
 ### Global
 
-These shortcuts work regardless of which element is focused.
+These shortcuts work wherever the keyboard is: a pane, a page in it, the tab strip, Settings.
 
 | Shortcut | Action |
 |----------|--------|
+| `Ctrl+,` (Mac: `Cmd+,`) | Open or close Settings |
+| `Ctrl+Shift+,` (Mac: `Cmd+Shift+,`) | Open the focused pane's Pane Settings |
+| `Ctrl+Shift+O` (Mac: `Cmd+Shift+O`) | Open Window Sets |
+| `Ctrl+Shift+T` (Mac: `Cmd+T`) | New tab in the default shell |
+| `Ctrl+Shift+W` (Mac: `Cmd+W`) | Close the tab |
+| `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next tab, previous tab |
+| `Ctrl+Shift+N` (Mac: `Cmd+N`) | New window in the default shell |
 | `Alt+F11` | Toggle maximize / restore |
 | `Escape` | Close settings panel |
+
+### Settings > Keyboard
+
+Settings' **Keyboard** section lists each of Termpaper's own actions with its keys: opening Settings, Pane Settings and Window Sets, the pane menu, the font size keys, copy and paste, selecting with the keyboard, tabs and windows, maximizing, splitting, closing, moving between and growing panes. For each:
+
+- **Change** takes the next key you press (with its modifiers); **Escape** leaves it as it was.
+- **Unbind** leaves the action without a key; **Default** puts its default keys back. **Reset all keys** puts every action back.
+- A key another of Termpaper's actions already has is a clash: Settings names that action and offers to unbind it there; a key does one thing, so either it is unbound there or nothing changes.
+- A key programs commonly use (Ctrl+C, Ctrl+D, Ctrl+R, Ctrl+W, Tab, the arrows, a key that types a character, a function key, ...) asks first, saying what programs do with it: once kept, no program in a pane gets that key.
+
+The keys you change are saved in `settings.json` as `keyBindings` (only the actions you changed; an empty list for one you unbound). While an action keeps its defaults, they work as they always have (Ctrl+C copies only while text is selected, the number pad's + makes the font bigger, Shift+Alt with two opposite arrows splits); once changed, only the keys you gave it do. A page in a pane with the keyboard leaves Termpaper's keys to it, except copy, paste, the font size keys and selecting, which a page keeps for its own fields.
 
 ---
 
@@ -616,7 +639,7 @@ Enter this mode with `` Alt+` `` while a terminal is focused. A yellow cursor bo
 
 ### Tab Focus Mode
 
-This mode is entered when `Alt+Up` is pressed from the top-most pane (edge navigation). The tab bar receives keyboard focus, indicated by a dotted outline on the active tab.
+This mode is entered when `Alt+Up` is pressed from the top-most pane (edge navigation). The tab bar receives keyboard focus, indicated by a dotted outline on the active tab. The plain arrows work in it as Alt's do, and `Escape` leaves it as `Alt+Down` does.
 
 #### Tab Navigation
 

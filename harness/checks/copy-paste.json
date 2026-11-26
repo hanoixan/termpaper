@@ -19,8 +19,8 @@
         {
           "method": "settings.set",
           "params": {
-            "key": "alwaysAllowContent",
-            "value": true
+            "key": "allowPageContent",
+            "value": "always"
           },
           "expect": "true"
         },

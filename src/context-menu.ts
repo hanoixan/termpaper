@@ -55,7 +55,13 @@ const CHROME_CSS = `
 body { user-select: none; -webkit-user-select: none; }
 input, textarea, [contenteditable="true"] { user-select: text; -webkit-user-select: text; }
 img, a { -webkit-user-drag: none; }
-button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: none; }
+/* The keyboard's place, shown wherever it is (keyboard navigation): a ring on any control it reaches by Tab or the
+   arrows, over the controls' own outline: none. Not on a panel focused to take the keys (tabindex -1), a page's
+   frame (its own), or the terminal's input (the cursor shows it). */
+:focus-visible:not([tabindex="-1"]):not(.xterm-helper-textarea):not(iframe) {
+  outline: 2px solid var(--tp-focus-ring) !important;
+  outline-offset: -2px !important;
+}
 ::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-thumb { background: var(--tp-faint); border-radius: 4px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
@@ -119,9 +125,46 @@ function fieldClipboardKey(e: KeyboardEvent, field: HTMLElement, platform = keyP
 
 let fieldMenu: HTMLElement | null = null;
 
+/** The item the keyboard is on in a field's menu (as the pane menu's, pane-menu.ts). */
+const FOCUSED = 'split-menu-item-focused';
+/** While a field's menu shows: its keys (below). */
+let fieldMenuKeys: AbortController | null = null;
+
 /** Hide a text field's menu. */
 export function hideFieldMenu(): void {
   if (fieldMenu) fieldMenu.style.display = 'none';
+  fieldMenuKeys?.abort();
+  fieldMenuKeys = null;
+}
+
+/**
+ * A field's menu from the keyboard: ↓ and ↑ (Home, End) move along its items, Enter or Space chooses one,
+ * Esc closes it; the field keeps the keyboard (and its selection) throughout. Any other key closes the menu
+ * and goes to the field.
+ */
+function fieldMenuKeysOn(doc: Document, menu: HTMLElement): void {
+  fieldMenuKeys?.abort();
+  fieldMenuKeys = new AbortController();
+  doc.addEventListener('keydown', (e) => {
+    const items = [...menu.querySelectorAll<HTMLElement>('.split-menu-item')];
+    const at = items.findIndex((i) => i.classList.contains(FOCUSED));
+    const go = (i: number) => items.forEach((item, j) => item.classList.toggle(FOCUSED, j === i));
+    const own = () => { e.preventDefault(); e.stopPropagation(); };
+    switch (e.key) {
+      case 'ArrowDown': own(); go((at + 1) % items.length); break;
+      case 'ArrowUp': own(); go((at - 1 + items.length) % items.length); break;
+      case 'Home': own(); go(0); break;
+      case 'End': own(); go(items.length - 1); break;
+      case 'Enter': case ' ':
+        if (at < 0) { hideFieldMenu(); break; }
+        own();
+        items[at]!.click();
+        break;
+      case 'Escape': own(); hideFieldMenu(); break;
+      default:
+        if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) hideFieldMenu();
+    }
+  }, { capture: true, signal: fieldMenuKeys.signal });
 }
 
 /** Whether a text field's menu shows now. */
@@ -139,7 +182,7 @@ export function inFieldMenu(target: EventTarget | null): boolean {
 }
 
 /** Termpaper's menu for a text field, at (x, y). */
-function showFieldMenu(doc: Document, field: HTMLElement, x: number, y: number): void {
+function showFieldMenu(doc: Document, field: HTMLElement, x: number, y: number, keyboard = false): void {
   if (!fieldMenu || !fieldMenu.isConnected) {
     fieldMenu = doc.createElement('div');
     fieldMenu.className = 'split-context-menu termpaper-field-menu';
@@ -162,6 +205,9 @@ function showFieldMenu(doc: Document, field: HTMLElement, x: number, y: number):
     menu.appendChild(item);
   }
   Object.assign(menu.style, { display: 'block', left: `${x}px`, top: `${y}px` });
+  fieldMenuKeysOn(doc, menu);
+  // Opened from the keyboard (the menu key, Shift+F10): on its first item at once.
+  if (keyboard) menu.querySelector('.split-menu-item')?.classList.add(FOCUSED);
 }
 
 /** A field's selection (its caret where nothing is selected), to be put back (`putBack`). */
@@ -199,7 +245,11 @@ export function suppressBrowserMenus(doc: Document): () => void {
     e.preventDefault();
     if (editable(e.target)) {
       if (pressed?.field === e.target) pressed.putBack();
-      showFieldMenu(doc, e.target, e.clientX, e.clientY);
+      // From the keyboard (no right button, no Mac Control+click): at the field, on its first item.
+      const keyboard = e.button !== 2 && !e.ctrlKey;
+      const box = e.target.getBoundingClientRect();
+      if (keyboard) showFieldMenu(doc, e.target, box.left + 8, box.bottom, true);
+      else showFieldMenu(doc, e.target, e.clientX, e.clientY);
     } else hideFieldMenu();
   };
   const onButton = (e: MouseEvent) => {

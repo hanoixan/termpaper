@@ -9,6 +9,7 @@
  * (`FontKeys`), though the pane's key page is offered it first (reference/designs/focus-model.md).
  */
 import type { KeyLike } from './win32-input';
+import type { Bindings } from './bindings';
 
 /** What a font size key does: a point bigger, a point smaller, or the Settings size again. */
 type FontKey = 'bigger' | 'smaller' | 'reset';
@@ -30,6 +31,18 @@ export function fontKeyOf(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKe
   return null;
 }
 
+/**
+ * The font size key `e` is under `bindings`: each as bound, or as it always was (fontKeyOf) while unchanged.
+ * @internal Exported for its tests.
+ */
+export function fontKeyBound(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>, mac: boolean, bindings: Pick<Bindings, 'matches'>): FontKey | null {
+  const builtin = fontKeyOf(e, mac);
+  if (bindings.matches('fontBigger', e, () => builtin === 'bigger')) return 'bigger';
+  if (bindings.matches('fontSmaller', e, () => builtin === 'smaller')) return 'smaller';
+  if (bindings.matches('fontReset', e, () => builtin === 'reset')) return 'reset';
+  return null;
+}
+
 /** A pane's font offset (points relative to the Settings size) after `key`, before the limits (paneFontSize). */
 export function offsetAfter(offset: number, key: FontKey): number {
   return key === 'reset' ? 0 : offset + (key === 'bigger' ? 1 : -1);
@@ -44,8 +57,15 @@ export function offsetAfter(offset: number, key: FontKey): number {
 export class FontKeys {
   private readonly held = new Set<string>();
 
-  /** `act` hears each press taken, repeats included. */
-  constructor(private readonly mac: () => boolean, private readonly act: (key: FontKey, e: KeyboardEvent) => void) {}
+  /**
+   * `act` hears each press taken, repeats included. `bindings`: Settings > Keyboard's (bindings.ts), the font
+   * keys as the user bound them; without, as they always were.
+   */
+  constructor(
+    private readonly mac: () => boolean,
+    private readonly act: (key: FontKey, e: KeyboardEvent) => void,
+    private readonly bindings?: () => Pick<Bindings, 'matches'>,
+  ) {}
 
   /**
    * A keydown or keyup in the pane: true when it is a font size key's, taken here (its default prevented: the
@@ -60,7 +80,7 @@ export class FontKeys {
     if (e.type !== 'keydown') return false;
     // A new press: an earlier one's release is not coming.
     if (!e.repeat) this.held.delete(e.code);
-    const key = fontKeyOf(e, this.mac());
+    const key = this.bindings ? fontKeyBound(e, this.mac(), this.bindings()) : fontKeyOf(e, this.mac());
     if (!key) {
       if (!this.held.has(e.code)) return false;
       // A repeat of a taken press, Ctrl let go first: still ours, as its release will be.

@@ -5,6 +5,7 @@
  * its shell list, where the arrows and Enter choose and Escape closes it;
  * Alt+Down, or a pane taking the keyboard, goes back to the panes.
  */
+import { bindings } from './key-bindings';
 
 export type NewButtonMode = 'tab' | 'window';
 
@@ -114,14 +115,18 @@ export class TabFocusMode {
       return;
     }
 
-    // Tab/plus-button navigation (requires Alt)
-    if (!e.altKey) return;
-
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    // Along the tabs and the + buttons, and back down to the panes: the pane keys as bound (Settings >
+    // Keyboard; Alt with an arrow by default), and the plain arrows too.
+    const keys = bindings();
+    const plain = !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+    const left = keys.matches('focusLeft', e) || (plain && e.key === 'ArrowLeft');
+    const right = keys.matches('focusRight', e) || (plain && e.key === 'ArrowRight');
+    const down = keys.matches('focusDown', e) || (plain && e.key === 'ArrowDown') || e.key === 'Escape';
+    if (left || right) {
       e.preventDefault();
       e.stopPropagation();
-      this.moveAlongBar(e.key === 'ArrowRight' ? 1 : -1);
-    } else if (e.key === 'ArrowDown') {
+      this.moveAlongBar(right ? 1 : -1);
+    } else if (down) {
       e.preventDefault();
       e.stopPropagation();
       this.exit();

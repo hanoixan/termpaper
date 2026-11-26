@@ -142,7 +142,7 @@ export async function runAppSuite(tm: TabManager): Promise<void> {
       width: Math.round(MAIN_BOUNDS.width * scale), height: Math.round(MAIN_BOUNDS.height * scale),
     });
     // Content shows without the consent bar, except in the scenes about it.
-    updateSetting('alwaysAllowContent', true);
+    updateSetting('allowPageContent', 'always');
     const profile = await invoke<string>('selftest_profile');
     setRepositoryRoot(await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_ROOT' }));
     const ctx: Ctx = { tm, main: new Win(null, probe), files: `${profile}\\files` };
@@ -174,7 +174,7 @@ export async function runAppSuite(tm: TabManager): Promise<void> {
     const run = await runScenes(scenes, APP_SCENE_TIMEOUT_MS, async (name) => {
       const problem = await watch.after(name);
       await resetApp(ctx).catch((e) => log.warn('self-test', `reset after ${name} failed:`, e));
-      updateSetting('alwaysAllowContent', true);
+      updateSetting('allowPageContent', 'always');
       return problem;
     });
     const cspViolations = violations();

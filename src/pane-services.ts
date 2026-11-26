@@ -18,6 +18,7 @@ import { getSettings } from './settings';
 import { getAudioPages } from './audio/pages';
 import { paneResizer } from './pane-resize';
 import { PageInput } from './protocol/page-input';
+import { consentOf, IGNORED_NOTICE } from './protocol/content-mode';
 
 type Disposable = { dispose(): void };
 
@@ -35,6 +36,8 @@ interface ServicedPane {
   shellPath(): string | null;
   /** The user's Allow or Deny carried with the pane, if any. */
   consent?: 'y' | 'n' | null;
+  /** A one-line notice in the pane's strip (Allow Page Content's Ignore). */
+  notice?(text: string): void;
 }
 
 interface PaneServices {
@@ -74,12 +77,13 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
       metrics,
       requestFrame: (fn) => requestAnimationFrame(fn),
       promptConsent: () => showConsentBar(container, (consent) => protocol.setConsent(consent)),
+      contentIgnored: () => pane.notice?.(IGNORED_NOTICE),
       atStream: (fn) => terminal.write('', fn),
       // A pane in a hidden tab, or a minimized window, shows none of its pages (RFC 3.8).
       viewport: () => terminalViewport(terminal, () => container.isConnected && container.offsetWidth > 0 && !document.hidden),
     },
     realClock,
-    getSettings().alwaysAllowContent ? 'y' : 'p',
+    consentOf(getSettings().allowPageContent),
   );
   if (pane.consent) protocol.setConsent(pane.consent);
   // Input to the pane's pages (RFC 7.4): the protocol disposes it, as a handler of `ir`.

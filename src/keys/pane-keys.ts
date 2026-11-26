@@ -83,6 +83,8 @@ interface PaneKeysIO {
   applicationCursor(): boolean;
   readonly isMac: boolean;
   macOptionIsMeta(): boolean;
+  /** Settings > Keyboard: whether a key is bound to one of Termpaper's own actions (bindings.ts), left alone. */
+  termpaperKey?(e: KeyLike): boolean;
 }
 
 export class PaneKeys {
@@ -158,7 +160,7 @@ export class PaneKeys {
       this.dead = false;
       return false;
     }
-    if (leftAlone(e, this.io.isMac)) return false;
+    if (leftAlone(e, this.io.isMac) || this.io.termpaperKey?.(e)) return false;
 
     if (protocol === 'kitty') {
       const data = encodeKitty(e, e.repeat ? 'repeat' : 'press', modes.kitty, this.options());

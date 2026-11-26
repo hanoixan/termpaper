@@ -1,3 +1,5 @@
+import { KeyboardSettings } from './settings-keys';
+import { CONTENT_MODES } from './protocol/content-mode';
 import { invoke } from './invoke';
 import type { Settings } from './settings';
 import { optionsOf, PageOptionsArea, withOptions } from './background-options';
@@ -79,6 +81,8 @@ const offOrPercent = (v: number) => (v === 0 ? 'Off' : `${v}%`);
 export class SettingsPanel {
   private el: HTMLElement;
   private onChanged: SettingChanged;
+  /** Settings > Keyboard. */
+  private keyboard: KeyboardSettings | null = null;
   /** The checkboxes, sliders and colour pickers, by setting. */
   private controls: Partial<Record<keyof Settings, HTMLInputElement>> = {};
   /** The drop-down lists, by setting. */
@@ -170,9 +174,9 @@ export class SettingsPanel {
     this.addCheckbox(body, 'windowAudioStartsMuted', 'Mute at window start', false);
     this.addCheckbox(body, 'showLaunchWindow', 'Show launch window at start', false);
     this.addShellSelect(body);
-    this.addCheckbox(body, 'alwaysAllowContent', 'Always allow content from programs', false);
-    // RFC 11: say what turning it on lets output do.
-    this.addHint(body, 'Off: each pane asks first. On: any text output can generate content without asking.');
+    this.addSelect(body, 'allowPageContent', 'Allow Page Content', CONTENT_MODES.map(({ value, label }) => ({ value, label })));
+    // RFC 11: say what each lets output do.
+    this.addHint(body, CONTENT_MODES.map((m) => `${m.label}: ${m.note}.`).join(' '));
 
     this.addSeparator(body);
 
@@ -276,6 +280,9 @@ export class SettingsPanel {
     this.addHint(body, 'On: a program may put text on the clipboard (OSC 52), as tmux and Neovim do. It may never read it.');
     this.addCheckbox(body, 'rememberCommands', 'Remember previous commands', false);
     this.addHint(body, "On: each pane keeps its last 16 commands, from its shell's prompt marks (OSC 133), in the pane menu. Off: none are kept.");
+
+    // Termpaper's own key bindings (settings-keys.ts).
+    this.keyboard = new KeyboardSettings(this.addSection(body, 'Keyboard'), (keyBindings) => this.onChanged('keyBindings', keyBindings));
 
     this.addSeparator(body);
 
@@ -972,8 +979,9 @@ export class SettingsPanel {
   }
 
   loadValues(settings: Settings): void {
+    this.keyboard?.load(settings.keyBindings);
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {
@@ -1053,7 +1061,7 @@ export class SettingsPanel {
     this.updateBgOpacityEnabled(page ? !!settings.backgroundPageUrl.trim() : !!settings.backgroundImagePath);
 
     // Select controls
-    for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType', 'focusedCursor', 'unfocusedCursor'] as const) {
+    for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType', 'focusedCursor', 'unfocusedCursor', 'allowPageContent'] as const) {
       const select = this.selects[key];
       if (select) select.value = settings[key];
     }
@@ -1132,7 +1140,8 @@ export class SettingsPanel {
       // An Esc that ends an input method's composition (in the search) is the composition's; one with a
       // field's menu open closes the menu alone (context-menu.ts hides it).
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (fieldMenuShown()) {
+      if (fieldMenuShown() || this.keyboard?.escape()) {
+        // A field's menu, or Settings > Keyboard's question or a Change waiting for its key: Esc is theirs.
         hideFieldMenu();
         e.preventDefault();
         e.stopImmediatePropagation();

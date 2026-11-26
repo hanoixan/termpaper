@@ -1,3 +1,4 @@
+import type { ContentMode } from './content-mode';
 import { BLOB_ID, BLOB_NAME, BlobCache } from '../canvas/blob-cache';
 import { FrozenBudget } from '../canvas/frozen-budget';
 import { base62Pattern } from './base62';
@@ -31,6 +32,8 @@ export interface PaneIO {
   requestFrame(fn: () => void): void;
   /** Shows the consent bar; returns what removes it. */
   promptConsent(): (() => void) | void;
+  /** Under Allow Page Content's Ignore: a program's content was not shown (its run's first), for the pane's notice. */
+  contentIgnored?(): void;
   /**
    * Runs `fn` once the terminal has parsed everything written to it so far
    * (xterm: write('', fn)). Absent, `fn` runs at once.
@@ -72,6 +75,9 @@ export interface HandlerContext {
  * Releasing and ending (cx, tx, e) are not here: content already shown stays
  * until it ends, so a program must still be able to end it.
  */
+/** How many programs' runs a pane remembers having told of under Ignore. */
+const IGNORED_KEPT = 64;
+
 const DISPLAY = new Set(['c', 'cv', 'td', 'd', 'dr', 'bl', 'x']);
 
 /**
@@ -118,6 +124,12 @@ export class PaneProtocol implements HandlerContext {
   private removePrompt: (() => void) | null = null;
   /** The pane is y because the user pressed Allow, not only because of the setting. */
   private allowedByUser = false;
+  /** The pane is n because the user pressed Deny, not because of Ignore. */
+  private deniedByUser = false;
+  /** Settings' Allow Page Content (content-mode.ts). */
+  private mode: ContentMode;
+  /** Under Ignore, the programs' runs (their scopes' keys) whose ignored content the pane has told of. */
+  private ignoredTold = new Set<string>();
   private disposed = false;
   /** A program can send bad message after bad message: each kind of failure is logged once a minute (src/log.ts). */
   private readonly failures = new LogThrottle(FAILURE_LOG_MS);
@@ -156,6 +168,7 @@ export class PaneProtocol implements HandlerContext {
     shortIds?: ShortIdSource,
     window: WindowLivePages | null = windowLivePages,
   ) {
+    this.mode = consent === 'y' ? 'always' : consent === 'n' ? 'ignore' : 'ask';
     this.scopes = new ScopeRegistry(consent, (scope, reason) => this.scopeEnded(scope, reason), shortIds);
     this.pages = new PaneLivePages({ clock, window, viewport: () => this.io.viewport?.() ?? null });
     const now = clock.now();
@@ -391,25 +404,37 @@ export class PaneProtocol implements HandlerContext {
   /** The user's own Allow or Deny for this pane, to carry with it to another window; null if only the setting decided. */
   userConsent(): 'y' | 'n' | null {
     if (this.allowedByUser) return 'y';
-    return this.scopes.consent === 'n' ? 'n' : null;
+    return this.deniedByUser && this.scopes.consent === 'n' ? 'n' : null;
   }
 
   /** The user's choice in the consent bar (or a test's). */
   setConsent(consent: Consent): void {
     this.allowedByUser = consent === 'y';
+    this.deniedByUser = consent === 'n';
     this.applyConsent(consent);
   }
 
   /**
-   * The "Always allow content" setting, on every settings change. On makes the
-   * pane y. Off sends a y that came only from the setting back to p and shows
-   * the consent bar at once if a program has a scope open (a running program
-   * sends no new sc), else at the next sc; a y from Allow stays. Content
-   * already shown stays until it ends.
+   * Settings' Allow Page Content, at start and on every settings change (content-mode.ts). Always makes the
+   * pane y, Ignore n (a consent bar waiting goes, its held output handled as denied). Ask First sends a y or
+   * n that came only from the setting back to p, and shows the consent bar at once if a program has a scope
+   * open (a running program sends no new sc), else at the next sc; an answer from the bar stays for the
+   * program's run. Content already shown stays until it ends.
    */
-  setAlwaysAllow(on: boolean): void {
-    if (on && this.scopes.consent !== 'y') this.applyConsent('y');
-    else if (!on && this.scopes.consent === 'y' && !this.allowedByUser) this.applyConsent('p');
+  setContentMode(mode: ContentMode): void {
+    const was = this.mode;
+    this.mode = mode;
+    if (mode === 'always') {
+      if (this.scopes.consent !== 'y') this.applyConsent('y');
+    } else if (mode === 'ignore') {
+      this.allowedByUser = false;
+      this.deniedByUser = false;
+      if (this.scopes.consent !== 'n') this.applyConsent('n');
+    } else if (was !== 'ask') {
+      this.allowedByUser = false;
+      this.deniedByUser = false;
+      this.applyConsent('p');
+    }
   }
 
   private applyConsent(consent: Consent): void {
@@ -628,7 +653,10 @@ export class PaneProtocol implements HandlerContext {
     const scope = this.scopes.find(k);
     if (!scope) return;
     if (msg.cmd === 'ms') return this.subscribe(msg, scope);
-    if (DISPLAY.has(msg.cmd) && this.scopes.consent !== 'y') return;
+    if (DISPLAY.has(msg.cmd) && this.scopes.consent !== 'y') {
+      this.tellIgnored(scope);
+      return;
+    }
     const handler = this.handlers.get(dispatchKey(msg));
     if (!handler) return;
     if (msg.cmd === 'x') {
@@ -705,6 +733,9 @@ export class PaneProtocol implements HandlerContext {
     const token = handshake && bc !== undefined && BLOB_ID.test(bc) ? bc : undefined;
     const result = this.scopes.open(k, handshake, msg.body, now, token, early?.foreground);
     if (early && result.kind === 'opened') early.opened = result.scope;
+    // A handshake is a program that shows content: under Ignore it is refused, answered cs=n (and a
+    // program that heeds it sends none), so the pane says so at its sc, once for its key (its run).
+    if (handshake && result.kind === 'refused' && this.scopes.consent === 'n') this.tellIgnored(k);
     this.schedule();
     if (!handshake && result.kind === 'opened') {
       const scope = result.scope;
@@ -721,6 +752,18 @@ export class PaneProtocol implements HandlerContext {
     // Handled as ever (the scope opened, a handshake answered cs=p); what follows waits for the answer.
     if (segment) this.raisedBy = { segment, handshake };
     return true;
+  }
+
+  /**
+   * Under Ignore, the pane's notice that a program's content is not shown: once for its run, its scope's key
+   * (the last IGNORED_KEPT runs remembered).
+   */
+  private tellIgnored(key: Scope | string): void {
+    const k = typeof key === 'string' ? key : key.key;
+    if (this.mode !== 'ignore' || this.ignoredTold.has(k)) return;
+    this.ignoredTold.add(k);
+    if (this.ignoredTold.size > IGNORED_KEPT) this.ignoredTold.delete(this.ignoredTold.values().next().value!);
+    this.io.contentIgnored?.();
   }
 
   private handshakeReply(k: string, result: { kind: 'opened'; scope: Scope } | { kind: 'refused' }, token: string | undefined): void {
@@ -778,6 +821,13 @@ export class PaneProtocol implements HandlerContext {
     this.multipart.dropScope(k);
     this.subs.dropScope(k);
     for (const handler of new Set(this.handlers.values())) handler.scopeEnded(scope, reason);
+    // Ask First asks once each time a program runs: its run over (no program's scope still open), the
+    // bar's answer goes with it, and the next run's first content asks again.
+    if (this.mode === 'ask' && this.scopes.consent !== 'p' && !this.scopes.hasOpen()) {
+      this.allowedByUser = false;
+      this.deniedByUser = false;
+      this.applyConsent('p');
+    }
   }
 
   /** One timer per pane, set to the nearest deadline. */

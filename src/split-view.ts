@@ -66,6 +66,17 @@ import { edgeDirection, newPaneFirst, wireEdgePull } from './edge-split';
 import type { Edge } from './edge-split';
 import { holdDragCursor } from './drag-cursor';
 import { warnWith } from './log';
+import { bindings, pageChords } from './key-bindings';
+import { runAppAction } from './app-actions';
+import type { ActionId } from './keys/bindings';
+
+/** Termpaper's actions a pane's key may do that are the window's or the app's (app-actions.ts), and Pane Settings. */
+const APP_ACTIONS = ['openSettings', 'openPaneSettings', 'openWindowSets', 'newTab', 'closeTab', 'nextTab', 'previousTab', 'newWindow'] as const satisfies readonly ActionId[];
+/** The pane keys that move to a pane at a side, or grow the pane that way (`true`). */
+const MOVES: readonly (readonly [ActionId, NavigationDirection, boolean])[] = [
+  ['focusLeft', 'left', false], ['focusRight', 'right', false], ['focusUp', 'up', false], ['focusDown', 'down', false],
+  ['resizeLeft', 'left', true], ['resizeRight', 'right', true], ['resizeUp', 'up', true], ['resizeDown', 'down', true],
+];
 
 /**
  * A divider's thickness in px: `.split-divider`'s flex basis in the CSS (tests/divider-width.test.ts).
@@ -445,6 +456,15 @@ export class SplitViewTree {
         releaseFrameHold(); // the user's key moves the keyboard: no hold brings it back
         this.handleIframeNavKey(event.source as Window, data?.key, data?.shiftKey);
       }
+      // A page asks which keys are Termpaper's (the pages' runtime), or pressed one of them.
+      if (type === 'termpaper' && name === '_keys_please' && event.source) {
+        (event.source as Window).postMessage({ type: 'termpaper', name: '_keys', data: pageChords() }, '*');
+      }
+      if (type === 'termpaper' && name === '_bound_key' && typeof data?.chord === 'string' && focusedFrameOf(event.source)) {
+        releaseFrameHold();
+        const owner = this.getAllLeaves().map((leaf) => ({ leaf, id: leaf.segmentManager.findIframeIdByWindow(event.source as Window) })).find((o) => o.id);
+        if (owner) this.bindingFromPage(owner.leaf, owner.id, data.chord);
+      }
     }, { signal: this.listening.signal });
   }
 
@@ -525,6 +545,7 @@ export class SplitViewTree {
       writePty: send,
       shellPath: () => withLeaf((leaf) => leaf.shellPath, shellPath),
       consent: opts.consent,
+      notice: (text) => withLeaf((leaf) => leaf.input.notice(text), undefined),
     });
     const { protocol, resizer } = services;
     renderer.setTextureProvider(services.canvas.provider);
@@ -553,6 +574,8 @@ export class SplitViewTree {
       applicationCursor: () => terminal.modes.applicationCursorKeysMode,
       isMac: ON_MAC,
       macOptionIsMeta: () => !!terminal.options.macOptionIsMeta,
+      // Settings > Keyboard: a key bound to one of Termpaper's actions is its, whatever the program asked.
+      termpaperKey: (e) => bindings().actionOf(e) !== null,
     });
     const keys = paneKeys;
     input.escapeKey = () => keys.escape();
@@ -679,7 +702,7 @@ export class SplitViewTree {
       // A font size key is offered to the pane's key page first (RFC 7.4), and done in its turn if left.
       fontKeys: new FontKeys(macClicks, (key, e) => {
         services.pageInput.typed('', keyInfo(e), { typed: '', instead: () => zoomPane(leaf, offsetAfter(leaf.fontOffset, key)) });
-      }),
+      }, bindings),
       // So is a copy or paste key: it copies or pastes only when no page claims it.
       clipboardKeys: new ClipboardKeys(() => {
         const platform = keysPlatform();
@@ -687,6 +710,7 @@ export class SplitViewTree {
         return {
           platform, ctrlVPastes: ctrlVPastesSetting(getSettings().ctrlVPastes, platform), hasSelection: () => hasSelectionIn(leaf),
           noPaste: leaf.selectionCursor.active,
+          bindings: bindings(),
         };
       }, (action, e) => {
         // A copy takes the selection as it is at the press: the page's verdict may come after it changed.
@@ -1262,15 +1286,16 @@ export class SplitViewTree {
     // selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
     if (leaf.fontKeys.handle(event)) return true;
     if (leaf.clipboardKeys.handle(event)) return true;
-    if (!event.altKey && !leaf.selectionCursor.active && !isPaneMenuKey(event, macClicks())) return false;
+    if (!event.altKey && !leaf.selectionCursor.active && !isPaneMenuKey(event, macClicks()) && !bindings().actionOf(event)) return false;
     return this.handleKeyAccelerator(event, leaf);
   }
 
   handleKeyAccelerator(event: KeyboardEvent, leaf: ViewLeaf): boolean {
-    // The menu key, and Shift+F10 on Windows and Linux: the pane menu, centred in the pane, taking the keys.
-    // Here, ahead of the keyboard modes' encoder (keys/pane-keys.ts), so neither its press nor its release
-    // reaches the program (win32-input-mode and kitty's report-all-keys would encode them).
-    if (isPaneMenuKey(event, macClicks())) {
+    const keys = bindings();
+    // The menu key, and Shift+F10 on Windows and Linux (or as bound): the pane menu, centred in the pane,
+    // taking the keys. Here, ahead of the keyboard modes' encoder (keys/pane-keys.ts), so neither its press
+    // nor its release reaches the program (win32-input-mode and kitty's report-all-keys would encode them).
+    if (keys.matches('paneMenu', event, (e) => isPaneMenuKey(e, macClicks()))) {
       if (event.type === 'keydown' && !event.repeat) this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
       return true;
     }
@@ -1280,15 +1305,26 @@ export class SplitViewTree {
     if (leaf.fontKeys.handle(event)) return true;
     if (leaf.clipboardKeys.handle(event)) return true;
 
-    // Alt+`: enter selection cursor mode
-    if (event.type === 'keydown' && event.altKey && event.key === '`'
-        && !event.ctrlKey && !event.shiftKey) {
-      if (!leaf.selectionCursor.active) {
-        // Selection mode takes the keys from here on, their releases too: the program hears them let go now.
-        leaf.keys.releaseAll();
-        leaf.selectionCursor.enter();
-        return true;
+    // Termpaper's own actions bound to keys (Settings > Keyboard): Settings, Pane Settings, tabs, windows.
+    const app = keys.actionOf(event, APP_ACTIONS);
+    if (app) {
+      if (event.type === 'keydown') {
+        event.preventDefault();
+        if (!event.repeat) {
+          if (app === 'openPaneSettings') this.openPaneSettings(leaf);
+          else runAppAction(app);
+        }
       }
+      return true;
+    }
+
+    // Select with the keyboard (Alt+` by default): enter selection cursor mode
+    if (event.type === 'keydown' && !leaf.selectionCursor.active
+        && keys.matches('selectionCursor', event, (e) => e.altKey && e.key === '`' && !e.ctrlKey && !e.shiftKey)) {
+      // Selection mode takes the keys from here on, their releases too: the program hears them let go now.
+      leaf.keys.releaseAll();
+      leaf.selectionCursor.enter();
+      return true;
     }
 
     // Route non-Alt keys to selection cursor when active
@@ -1300,10 +1336,8 @@ export class SplitViewTree {
       return true;
     }
 
-    if (!event.altKey) return false;
-
-    // Alt+F11: suppress xterm processing, let it bubble to document for fullscreen toggle
-    if (event.key === 'F11') return true;
+    // Maximize or restore (Alt+F11 by default): left to bubble to the document, which does it (main.ts).
+    if (keys.matches('toggleMaximized', event)) return true;
 
     // Handle keyup: remove arrow from held set
     if (event.type === 'keyup') {
@@ -1312,38 +1346,60 @@ export class SplitViewTree {
       return false;
     }
 
-    // Shift+Alt+Delete → remove pane (or close tab if last pane)
-    if (event.shiftKey && event.key === 'Delete') {
+    // Close pane (Shift+Alt+Delete by default): the pane, or its tab with its last pane.
+    if (keys.matches('closePane', event)) {
       this.closePane(leaf);
       return true;
     }
 
-    const dir = arrowToDirection(event.key);
-    if (!dir) return false;
-
-    if (event.shiftKey) {
-      // Track held arrow for chord detection
-      this._heldArrows.add(event.key);
-
-      // Check for chord splits
-      if (this._heldArrows.has('ArrowLeft') && this._heldArrows.has('ArrowRight')) {
-        this._heldArrows.clear();
-        this.requestSplit(leaf, 'horizontal').catch(warnWith('split', 'Could not split the pane:'));
+    // Split right or down, as bound; by default Shift+Alt with ← and → (or ↑ and ↓) held together.
+    for (const [id, direction] of [['splitRight', 'horizontal'], ['splitDown', 'vertical']] as const) {
+      if (keys.changed(id) && keys.matches(id, event)) {
+        if (!event.repeat) this.requestSplit(leaf, direction).catch(warnWith('split', 'Could not split the pane:'));
         return true;
       }
-      if (this._heldArrows.has('ArrowUp') && this._heldArrows.has('ArrowDown')) {
-        this._heldArrows.clear();
-        this.requestSplit(leaf, 'vertical').catch(warnWith('split', 'Could not split the pane:'));
-        return true;
-      }
-
-      // Alt+Shift+Arrow → resize
-      this.resizeInDirection(leaf, dir);
-    } else {
-      // Alt+Arrow → navigate
-      this.navigator.move(leaf, null, dir);
     }
-    return true;
+
+    // A pane to a side, and growing the pane, as bound (Alt with an arrow, and Shift too, by default).
+    const move = MOVES.find(([id]) => keys.matches(id, event));
+    if (move) {
+      const [, dir, grow] = move;
+      if (grow && event.shiftKey && event.altKey && arrowToDirection(event.key) && !keys.changed('splitRight') && !keys.changed('splitDown')) {
+        // The default split chords: two opposite arrows held with Shift+Alt.
+        this._heldArrows.add(event.key);
+        if (this._heldArrows.has('ArrowLeft') && this._heldArrows.has('ArrowRight')) {
+          this._heldArrows.clear();
+          this.requestSplit(leaf, 'horizontal').catch(warnWith('split', 'Could not split the pane:'));
+          return true;
+        }
+        if (this._heldArrows.has('ArrowUp') && this._heldArrows.has('ArrowDown')) {
+          this._heldArrows.clear();
+          this.requestSplit(leaf, 'vertical').catch(warnWith('split', 'Could not split the pane:'));
+          return true;
+        }
+      }
+      if (grow) this.resizeInDirection(leaf, dir);
+      else this.navigator.move(leaf, null, dir);
+      return true;
+    }
+    return false;
+  }
+
+  /** A key Termpaper's bindings take from a pane's page (the pages' runtime sent it): done for `leaf`. */
+  bindingFromPage(leaf: ViewLeaf, iframeId: string | null, chord: string): void {
+    const keys = bindings();
+    const id = keys.actionOfChord(chord);
+    if (!id) return;
+    const move = MOVES.find(([m]) => m === id);
+    if (move) {
+      if (move[2]) this.resizeInDirection(leaf, move[1]);
+      else this.navigator.move(leaf, iframeId, move[1]);
+    } else if (id === 'openPaneSettings') this.openPaneSettings(leaf);
+    else if (id === 'paneMenu') this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
+    else if (id === 'closePane') this.closePane(leaf);
+    else if (id === 'splitRight' || id === 'splitDown') this.requestSplit(leaf, id === 'splitRight' ? 'horizontal' : 'vertical').catch(warnWith('split', 'Could not split the pane:'));
+    else if ((APP_ACTIONS as readonly ActionId[]).includes(id)) runAppAction(id);
+    else if (id === 'toggleMaximized') runAppAction(id);
   }
 
   private handleIframeNavKey(source: Window, key: string, shiftKey?: boolean): void {

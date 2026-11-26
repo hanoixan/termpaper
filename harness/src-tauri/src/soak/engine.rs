@@ -946,8 +946,8 @@ impl Soak {
             // The programs' content shows with no consent bar to answer, and every window starts muted:
             // their sound is played into muted windows, never heard.
             for (key, value) in [
-                ("alwaysAllowContent", true),
-                ("windowAudioStartsMuted", true),
+                ("allowPageContent", json!("always")),
+                ("windowAudioStartsMuted", json!(true)),
             ] {
                 self.call(
                     "settings.set",
@@ -969,7 +969,7 @@ impl Soak {
         }
         interrupted()?;
         // The settings it was given must have survived the restart: run 6 on WSL lost
-        // alwaysAllowContent (written after Termpaper was stopped), and every program then waited on its
+        // alwaysAllowContent (allowPageContent's old key; written after Termpaper was stopped), and every program then waited on its
         // consent prompt, every cycle of the hour failing. Said now, at the start, instead.
         let settings = self.call("settings.get", json!({}), runner::COMMAND_WAIT)?;
         let mut wanted = vec![
@@ -977,7 +977,7 @@ impl Soak {
             ("defaultShell", json!(shell)),
         ];
         if python.is_some() {
-            wanted.push(("alwaysAllowContent", json!(true)));
+            wanted.push(("allowPageContent", json!("always")));
             wanted.push(("windowAudioStartsMuted", json!(true)));
         }
         let lost: Vec<String> = wanted

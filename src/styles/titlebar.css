@@ -53,7 +53,8 @@
      sides 12 px, less in a narrow tab. */
   padding: var(--tp-tab-pad-y, 1.5px) clamp(1px, calc(var(--tp-tab-width, 128px) * 0.09375), 12px);
   box-sizing: border-box;
-  border-top-right-radius: var(--tp-tab-radius);
+  /* Both upper corners rounded, the lower ones square, running on into the pane bar. */
+  border-radius: var(--tp-tab-radius) var(--tp-tab-radius) 0 0;
   background: var(--tp-chrome-tab);
   color: var(--tp-chrome-text-dim);
   font-family: var(--tp-font-ui);
@@ -84,7 +85,7 @@
   inset: 0;
   border: 1px solid var(--tp-chrome-tab-active);
   border-bottom: none;
-  border-top-right-radius: var(--tp-tab-radius);
+  border-radius: var(--tp-tab-radius) var(--tp-tab-radius) 0 0;
   pointer-events: none;
 }
 .titlebar-tab.active::before {
