@@ -2375,11 +2375,11 @@ Kit.start({
         // on, faster or slower, from where it is), from a start of the seed's own.
         const plantDays = k.clock('rate', 60) / 86400 + k.rand(k.seed, 'start') * lifespan;
         // (A reading: at a change of rate, how far the plant's time moved then, in plant-days: the clock
-        // with the old rate and anchor against the new, at the same moment.)
+        // with the old rate and anchor against the new one's start, at the moment of the change.)
         const anchor = [rate, k.num('rate-t0', 0), k.num('rate-c0', 0)];
         if (lastRate && anchor.some((v, i) => v !== lastRate[i])) {
-          const old = lastRate[2] + (utcMs - lastRate[1]) / 1000 * lastRate[0];
-          const jumpDays = Math.abs(k.clock('rate', 60) - old) / 86400;
+          const old = lastRate[2] + (anchor[1] - lastRate[1]) / 1000 * lastRate[0];
+          const jumpDays = Math.abs(anchor[2] - old) / 86400;
           rateChange = { from: lastRate[0], to: rate, jumpDays: +jumpDays.toFixed(6), continuous: jumpDays < 0.001 };
         }
         lastRate = anchor;
