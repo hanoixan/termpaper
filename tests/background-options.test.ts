@@ -157,6 +157,30 @@ describe('a page\'s params', () => {
     expect((opens()[1]![1] as { boot: { values: Record<string, number> } }).boot.values).toEqual({ lat: 3 });
     bg.apply(settings({ backgroundType: 'image' }));
   });
+
+  it("follow a live clock's rate and its anchors without loading the page again", async () => {
+    invoke.mockReset();
+    forgetManifest('C:/bg/plant.html');
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === 'background_page_open' ? { url: 'http://tpbg.localhost/x/plant.html', served: true }
+      : cmd === 'background_page_manifest' ? [{ id: 'rate', label: 'Rate', type: 'range', min: 1, max: 100000, scale: 'log', live: true, clock: true }] : null));
+    // The manifest read (as Page settings read it).
+    const area = new PageOptionsArea(() => {}, () => ({}));
+    area.show('C:/bg/plant.html');
+    await flush();
+    await flush();
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const bg = new BackgroundPage(root, () => {});
+    const at = (values: Record<string, number>) => settings({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/plant.html', backgroundPageOptions: { 'C:/bg/plant.html': { values } } });
+    bg.apply(at({ rate: 60 }));
+    await flush();
+    const opens = () => invoke.mock.calls.filter(([c]) => c === 'background_page_open');
+    expect(opens()).toHaveLength(1);
+    bg.apply(at({ rate: 10000, 'rate-t0': 1_000_000, 'rate-c0': 60_000 }));
+    await flush();
+    expect(opens()).toHaveLength(1);
+    bg.apply(settings({ backgroundType: 'image' }));
+  });
 });
 
 describe('a logarithmic range', () => {
