@@ -38,6 +38,27 @@ fi
 for page in dist-dev-harness/index.html harness/dist/index.html; do
   [ -f "$page" ] || { echo "missing: $repo/$page (no Node here: build it on Windows, npm run build:dev-harness and npm run build:harness-ui, then copy it: scripts/harness/remote.ps1 -Action push)" >&2; exit 2; }
 done
+# Pages built elsewhere are this checkout's: their stamp's commit (scripts/stamp-pages.mjs) has the same
+# page sources as HEAD. Older pages would run this checkout's check lists against old harness code, which
+# leaves a new command's params unheard (a WSL run once read a blink with no blur sent, its pages from before
+# the blur's command).
+pages_of() {
+  local stamp="$1/source-stamp.json" commit
+  [ -f "$stamp" ] || { echo "$1 has no source stamp: build it again on Windows (npm run build:dev-harness, npm run build:harness-ui)" >&2; exit 2; }
+  commit="$(sed -n 's/.*"commit":"\([0-9a-f]*\)".*/\1/p' "$stamp")"
+  if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
+    echo "$1 was built from $commit, which this checkout does not have: build it again on Windows" >&2; exit 2
+  fi
+  if ! git diff --quiet "$commit" HEAD -- src vendor/xterm index.html vite package.json package-lock.json \
+      tsconfig.json tsconfig.build.json harness/ui harness/vite.config.ts; then
+    echo "$1 was built from ${commit:0:7}, and its sources changed since (HEAD $(git rev-parse --short HEAD)): build it again on Windows" >&2; exit 2
+  fi
+  if grep -q '"dirty":true' "$stamp"; then echo "note: $1 was built with changes not committed on ${commit:0:7}" >&2; fi
+}
+if ! native npm; then
+  pages_of dist-dev-harness
+  pages_of harness/dist
+fi
 
 TAURI_CONFIG='{"build":{"frontendDist":"../dist-dev-harness"}}' CARGO_TARGET_DIR="$target/termpaper" \
   cargo build --release --features dev-harness,tauri/custom-protocol --manifest-path "$repo/src-tauri/Cargo.toml"
