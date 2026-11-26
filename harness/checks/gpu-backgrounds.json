@@ -5907,9 +5907,85 @@
       "verify": "The plant behind the pane."
     },
     {
+      "id": "plant-rate",
+      "title": "The plant's Growth rate, set in Page settings, reaches it live, and at its top it visibly grows",
+      "text": "The plant at an early stage of its life, its clock running (agefrom: the life starts there as the page loads and runs on at the rate). Its Growth rate is set to its top, 1000 times, in Settings' Page settings as a person sets it (a live setting: the page is not loaded again). The page says the rate it runs at, and over 10 s of real time its structure changes measurably: the organs grown in, or the length of its stems and the size of its leaves and petals.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?agefrom=0.15"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "want": {
+              "info.extra.rate": 60
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": "input[data-page-option=\"rate\"]",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"rate\"]",
+            "value": 1000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 10000,
+            "timeoutMs": 30000,
+            "changes": [
+              "info.extra.organs",
+              "info.extra.length"
+            ],
+            "want": {
+              "info.extra.rate": 1000,
+              "changedAny": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The plant, growing."
+    },
+    {
       "id": "by-hand-look",
       "title": "By hand: how they look",
-      "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes, and open its Page settings and move each one. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams, jumps or flicker (none on the hour either), and reads as its name says: the sky, the plant, the aquarium and the city as near photographs as a page gets, the paper flight as a screen saver of around 1990; resize the window by dragging its edge: the picture stretches during the drag and sharpens once it ends; at 100% quality it is one to one with the screen; each setting does what its label says, and the page follows it without loading again. The vintage ones look like their era but copy no real product.",
+      "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes, and open its Page settings and move each one. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams, jumps or flicker (none on the hour either), and reads as its name says: the sky, the plant, the aquarium and the city as near photographs as a page gets, the paper flight as a screen saver of around 1990; resize the window by dragging its edge: the picture stretches during the drag and sharpens once it ends; at 100% quality it is one to one with the screen; each setting does what its label says, and the page follows it without loading again. The vintage ones look like their era but copy no real product. The plant is shown first, at its own address with no forced time (the automatic steps leave pages at a forced moment, where nothing moves on): at its Growth rate's top, 1000 times, a life takes about 1.6 to 2.9 hours, so a minute shows about 1% of it (the stems lengthening, leaves unfolding); at 60 times a life takes a day or two.",
       "kind": "manual",
       "run": [
         {
@@ -5917,6 +5993,24 @@
           "params": {
             "key": "backgroundType",
             "value": "webpage"
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
           }
         }
       ],
