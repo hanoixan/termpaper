@@ -28,7 +28,7 @@ const items = (leaf: ViewLeaf) => leaf.container.querySelectorAll('.termpaper-co
 /** A pane asked for consent: nothing of its program's content shows until Allow, and then it does, and the prompt comes back. */
 export async function consentHeldAllow(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('consentHeldAllow');
-  updateSetting('alwaysAllowContent', false);
+  updateSetting('allowPageContent', 'ask');
   await newTab(ctx);
   const leaf = leafOf(ctx);
   await ctx.main.run(0, `type "${examples()}\\hello-world.tans" & echo HELLO-DONE`);
@@ -41,14 +41,15 @@ export async function consentHeldAllow(ctx: Ctx): Promise<SceneResult> {
   await c.step('Allow shows the content', () => until(() => items(leaf) > 0 || null, 'a content item', 15000, 50));
   await c.step('the output after it shows', () => ctx.main.waitForBuffer(0, /^HELLO-DONE$/m, 10000));
   await c.step('the shell prompt comes back', () => ctx.main.prompt(0, 10000));
-  c.ok(leaf.protocol.userConsent() === 'y', `the pane's consent is ${leaf.protocol.userConsent()}`);
+  // Ask First asks once each time a program runs: the Allow went with the run, and the next one asks again.
+  c.ok(leaf.protocol.scopes.consent === 'p', `the pane's consent after the run is ${leaf.protocol.scopes.consent}`);
   return c.result();
 }
 
 /** Deny: the held text shows, the content does not, and the prompt comes back. */
 export async function consentHeldDeny(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('consentHeldDeny');
-  updateSetting('alwaysAllowContent', false);
+  updateSetting('allowPageContent', 'ask');
   await newTab(ctx);
   const leaf = leafOf(ctx);
   await ctx.main.run(0, `type "${examples()}\\hello-world.tans" & echo HELLO-DONE`);
@@ -59,7 +60,8 @@ export async function consentHeldDeny(ctx: Ctx): Promise<SceneResult> {
   await c.step('the shell prompt comes back', () => ctx.main.prompt(0, 10000));
   await sleep(SETTLE.nothingHappens);
   c.ok(items(leaf) === 0, 'content showed after Deny');
-  c.ok(leaf.protocol.userConsent() === 'n', `the pane's consent is ${leaf.protocol.userConsent()}`);
+  // Ask First asks once each time a program runs: the Deny went with the run, and the next one asks again.
+  c.ok(leaf.protocol.scopes.consent === 'p', `the pane's consent after the run is ${leaf.protocol.scopes.consent}`);
   return c.result();
 }
 
@@ -88,7 +90,7 @@ out.flush()
  */
 export async function consentHeldFlood(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('consentHeldFlood');
-  updateSetting('alwaysAllowContent', false);
+  updateSetting('allowPageContent', 'ask');
   const bytes = 3 * OUTPUT_HIGH_WATER;
   const program = await writeFile('consent_flood.py', FLOOD);
   await newTab(ctx);
@@ -117,7 +119,7 @@ export async function consentHeldFlood(ctx: Ctx): Promise<SceneResult> {
  */
 export async function consentHeldBanner(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('consentHeldBanner');
-  updateSetting('alwaysAllowContent', false);
+  updateSetting('allowPageContent', 'ask');
   await newTab(ctx);
   const leaf = leafOf(ctx);
   await ctx.main.run(0, `python "${examples()}\\banner.py" Hi & echo BANNER-DONE`);

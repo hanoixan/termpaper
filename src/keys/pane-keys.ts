@@ -1,6 +1,13 @@
 /**
- * A pane's keys, encoded as its program asked (modes.ts): win32-input-mode on Windows, the kitty keyboard
- * protocol or modifyOtherKeys elsewhere. Without any of them, every key is xterm's, as it always was.
+ * A pane's keys, encoded as its program asked (modes.ts): the kitty keyboard protocol, else modifyOtherKeys,
+ * else (Windows) win32-input-mode. Without any of them, every key is xterm's, as it always was.
+ *
+ * On Windows the program's protocol comes before ConPTY's win32-input-mode: ConPTY passes kitty and
+ * modifyOtherKeys sequences through to a program reading VT input, where a key record would reach it with its
+ * modifiers lost (Shift+Enter as CR). A program that reads key records asks for neither, and gets records.
+ *
+ * Before any of that, a key Termpaper binds to another (default-bindings.ts: Ctrl+Enter as Ctrl+J) is sent as
+ * that one, in every mode and with none.
  *
  * It runs where a key is about to go to the pane's process: in the terminal's key handler (terminal.ts,
  * mini-split.ts), after Termpaper's own shortcuts (the accelerators, the mini split's keys, Ctrl+C's copy)
@@ -12,10 +19,12 @@
  * Left to xterm whatever the mode: an input method's keys (and its text), dead keys and the key that completes
  * one (their text comes as text, which ConPTY reads too), the clipboard keys (Ctrl+Shift+C and V, Shift and
  * Ctrl+Insert), Shift+Page Up and Page Down (they scroll the pane), and on macOS Cmd's keys. Under kitty and
- * modifyOtherKeys, text typed without Ctrl or Alt is xterm's too: the protocols send it as text.
+ * modifyOtherKeys, text typed without Ctrl or Alt is xterm's too: the protocols send it as text (on Windows it
+ * goes as key records, as before, which ConPTY makes the same text).
  */
 import { evaluateKeyboardEvent } from 'common/input/Keyboard';
 import type { TypedExtra, TypedTicket } from '../protocol/page-input';
+import { defaultBinding, type KeyAction } from './default-bindings';
 import { encodeKitty, LEGACY, type KittyOptions } from './kitty';
 import type { KeyModesView } from './modes';
 import { encodeModifyOtherKeys } from './modify-other-keys';
@@ -53,7 +62,12 @@ interface Down {
   press: KeyLike;
   /** The terminal it came through: releaseAll's releases go back through it (a real release, through its own). */
   via: TypedVia;
+  /** How its release is sent: as a key record, as kitty reports it (if the flags still do), or not at all. */
+  release: Encoding;
 }
+
+/** How a press went out (its release follows it the same way): see PaneKeys.handle. */
+type Encoding = 'win32' | 'kitty' | 'none';
 
 interface PaneKeysIO {
   /** The pane's modes (its own terminal's, whichever terminal has the key). */
@@ -69,6 +83,8 @@ interface PaneKeysIO {
   applicationCursor(): boolean;
   readonly isMac: boolean;
   macOptionIsMeta(): boolean;
+  /** Settings > Keyboard: whether a key is bound to one of Termpaper's own actions (bindings.ts), left alone. */
+  termpaperKey?(e: KeyLike): boolean;
 }
 
 export class PaneKeys {
@@ -105,14 +121,14 @@ export class PaneKeys {
     const key = (type: 'keydown' | 'keyup'): KeyLike => ({
       type, key: 'Escape', code: 'Escape', keyCode: 27, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, repeat: false,
     });
-    if (modes.win32) {
-      const sides = new ModifierSides();
-      return (encodeWin32(key('keydown'), sides) ?? '') + (encodeWin32(key('keyup'), sides) ?? '');
-    }
     if (modes.kitty) {
       const press = encodeKitty(key('keydown'), 'press', modes.kitty, this.options());
       const release = encodeKitty(key('keyup'), 'release', modes.kitty, this.options());
       return (press === LEGACY ? '\x1b' : press) + (release === LEGACY ? '' : release);
+    }
+    if (modes.win32) {
+      const sides = new ModifierSides();
+      return (encodeWin32(key('keydown'), sides) ?? '') + (encodeWin32(key('keyup'), sides) ?? '');
     }
     return '\x1b';
   }
@@ -122,8 +138,12 @@ export class PaneKeys {
     if (e.type !== 'keydown' && e.type !== 'keyup') return false;
     this.sides.note(e);
     const modes = this.io.modes();
-    const mode = modes.win32 ? 'win32' : modes.kitty ? 'kitty' : modes.modifyOtherKeys ? 'mok' : null;
-    if (!mode) {
+    // A key bound to another (default-bindings.ts), in every mode, none included.
+    const action = e.type === 'keydown' && !e.isComposing ? defaultBinding(e) : null;
+    if (action) return this.bound(e, action, modes.win32, via);
+    // The program's own protocol first; ConPTY's win32-input-mode for what it leaves to the legacy encoding.
+    const protocol = modes.kitty ? 'kitty' : modes.modifyOtherKeys ? 'mok' : null;
+    if (!protocol && !modes.win32) {
       this.down.clear();
       this.dead = false;
       return false;
@@ -140,45 +160,66 @@ export class PaneKeys {
       this.dead = false;
       return false;
     }
-    if (leftAlone(e, this.io.isMac)) return false;
+    if (leftAlone(e, this.io.isMac) || this.io.termpaperKey?.(e)) return false;
 
-    if (mode === 'win32') {
-      // A key the browser gives no single character or name for (a ligature key, an OEM key it cannot name)
-      // types its text through xterm, as before: its record would carry no character.
-      if (!e.ctrlKey && !e.altKey && !isNamedOrText(e.key)) return false;
-      const data = encodeWin32(e, this.sides);
-      if (!data) return false;
-      return this.press(e, data, () => this.legacy(e), via);
-    }
-    if (mode === 'kitty') {
+    if (protocol === 'kitty') {
       const data = encodeKitty(e, e.repeat ? 'repeat' : 'press', modes.kitty, this.options());
-      if (data !== LEGACY) return this.press(e, data, data, via);
+      if (data !== LEGACY) return this.press(e, data, data, 'kitty', via);
       // A legacy key whose release is reported (an arrow under flag 2): its press goes out from here, so its
       // release can follow it.
-      if (!encodeKitty(e, 'release', modes.kitty, this.options())) return false;
-      const bytes = this.legacy(e);
-      return bytes ? this.press(e, bytes, bytes, via) : false;
+      if (encodeKitty(e, 'release', modes.kitty, this.options())) {
+        const record = modes.win32 ? this.record(e) : null;
+        if (record) return this.press(e, record, () => this.legacy(e), 'kitty', via);
+        const bytes = this.legacy(e);
+        return bytes ? this.press(e, bytes, bytes, 'kitty', via) : false;
+      }
+    } else if (protocol === 'mok') {
+      const data = encodeModifyOtherKeys(e, modes.modifyOtherKeys, this.options(), (k) => this.legacy(k));
+      if (data !== LEGACY) return this.press(e, data, data, 'none', via);
     }
-    const data = encodeModifyOtherKeys(e, modes.modifyOtherKeys, this.options(), (k) => this.legacy(k));
-    return data === LEGACY ? false : this.press(e, data, data, via);
+    // What the program's protocol leaves to the legacy encoding (or every key, with none): on Windows a key
+    // record, as ConPTY asked, which it makes into the same VT bytes for a program reading VT input.
+    if (!modes.win32) return false;
+    const record = this.record(e);
+    return record ? this.press(e, record, () => this.legacy(e), 'win32', via) : false;
   }
 
-  private press(e: KeyboardEvent, data: string, typed: string | (() => string), via: TypedVia): boolean {
+  /**
+   * A bound key's press. `newline`: LF. Under win32-input-mode Ctrl+Enter's own record already carries it (its
+   * character is LF, which ConPTY gives a program reading VT input; a console program reading records keeps its
+   * Ctrl+Enter), elsewhere the byte, whatever the program's protocol (no release: a control character has none).
+   */
+  private bound(e: KeyboardEvent, action: KeyAction, win32: boolean, via: TypedVia): boolean {
+    if (action !== 'newline') return false;
+    const record = win32 ? encodeWin32(e, this.sides) : null;
+    if (record) return this.press(e, record, '\n', 'win32', via);
+    return this.press(e, '\n', '\n', 'none', via);
+  }
+
+  /** `e` as win32-input-mode records, or null for a key typed through xterm instead. */
+  private record(e: KeyboardEvent): string | null {
+    // A key the browser gives no single character or name for (a ligature key, an OEM key it cannot name)
+    // types its text through xterm, as before: its record would carry no character.
+    if (!e.ctrlKey && !e.altKey && !isNamedOrText(e.key)) return null;
+    return encodeWin32(e, this.sides);
+  }
+
+  private press(e: KeyboardEvent, data: string, typed: string | (() => string), release: Encoding, via: TypedVia): boolean {
     e.preventDefault();
     e.stopPropagation();
     if (!data) return true;
     const types = !isModifierKey(e);
     const ticket = this.io.typed(data, types ? e : null, types ? { typed } : { textless: true }, via);
     // A repeat keeps its first press: the release follows the press the program saw first.
-    if (!e.repeat || !this.down.has(e.code)) this.down.set(e.code, { ticket, press: copyOf(e), via });
+    if (!e.repeat || !this.down.has(e.code)) this.down.set(e.code, { ticket, press: copyOf(e), via, release });
     return true;
   }
 
-  private releaseBytes(e: KeyLike): string {
-    const modes = this.io.modes();
-    if (modes.win32) return encodeWin32(e, this.sides) ?? '';
-    if (modes.kitty) {
-      const data = encodeKitty(e, 'release', modes.kitty, this.options());
+  private releaseBytes(e: KeyLike, release: Encoding): string {
+    if (release === 'win32') return encodeWin32(e, this.sides) ?? '';
+    const flags = this.io.modes().kitty;
+    if (release === 'kitty' && flags) {
+      const data = encodeKitty(e, 'release', flags, this.options());
       return data === LEGACY ? '' : data;
     }
     return '';
@@ -188,7 +229,7 @@ export class PaneKeys {
     const down = this.down.get(e.code);
     if (!down) return false;
     this.down.delete(e.code);
-    const data = this.releaseBytes(e);
+    const data = this.releaseBytes(e, down.release);
     if (!data) return false;
     e.preventDefault();
     this.io.typed(data, null, { follows: down.ticket, textless: true }, via);
@@ -205,9 +246,9 @@ export class PaneKeys {
     this.down.clear();
     this.sides.clear();
     this.dead = false;
-    for (const { ticket, press, via } of held) {
+    for (const { ticket, press, via, release } of held) {
       const up: KeyLike = { ...press, type: 'keyup', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, repeat: false };
-      const data = this.releaseBytes(up);
+      const data = this.releaseBytes(up, release);
       if (data) this.io.typed(data, null, { follows: ticket, textless: true }, via);
     }
   }

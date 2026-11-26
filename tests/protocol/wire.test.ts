@@ -78,11 +78,39 @@ describe('gunzip: decompressed size limit (RFC 3.5)', () => {
   });
 
   it('aborts a gzip bomb at the limit instead of inflating it all', async () => {
-    const data = bomb(512);
-    expect(data.length).toBeLessThan(1 * MiB);
-    const started = performance.now();
-    await expect(gunzip(data, 10 * MiB)).rejects.toThrow(/too large/);
-    expect(performance.now() - started).toBeLessThan(1500);
+    // Counted, not timed: how much the inflater gave before gunzip stopped it (a time limit failed on a
+    // loaded machine, the whole suite running).
+    const Real = globalThis.DecompressionStream;
+    let inflated = 0;
+    class Counting {
+      readonly readable: ReadableStream<Uint8Array>;
+      readonly writable: WritableStream<Uint8Array>;
+      constructor(format: CompressionFormat) {
+        const real = new Real(format);
+        this.writable = real.writable as WritableStream<Uint8Array>;
+        const reader = (real.readable as ReadableStream<Uint8Array>).getReader();
+        this.readable = new ReadableStream<Uint8Array>({
+          pull: async (controller) => {
+            const { done, value } = await reader.read();
+            if (done) return controller.close();
+            inflated += value.length;
+            controller.enqueue(value);
+          },
+          cancel: (why) => reader.cancel(why),
+        }, { highWaterMark: 0 });
+      }
+    }
+    globalThis.DecompressionStream = Counting as unknown as typeof DecompressionStream;
+    try {
+      const data = bomb(512);
+      expect(data.length).toBeLessThan(1 * MiB);
+      await expect(gunzip(data, 10 * MiB)).rejects.toThrow(/too large/);
+      // Past the limit by at most a few of the inflater's chunks, nowhere near the bomb's 512 MiB.
+      expect(inflated).toBeGreaterThan(10 * MiB);
+      expect(inflated).toBeLessThan(12 * MiB);
+    } finally {
+      globalThis.DecompressionStream = Real;
+    }
   });
 
   it('feeds the inflater in small slices and stops feeding it at the limit', async () => {

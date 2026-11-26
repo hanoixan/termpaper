@@ -1,7 +1,7 @@
 {
   "name": "gpu-backgrounds",
   "title": "GPU webpage backgrounds: each page runs, cheaply, and sound only when asked",
-  "description": "The nineteen pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; and white noise at any level sets off no onsets; the quality scales the render target against the window's device pixels and a resize drag remakes it only once it ends; each star group lights in turn on onsets, the fireflies' sync rises during an onset's envelope, and the murmuration's birds never change in number; each page holds its frame rate cap on WebGL2 at the default quality with its target the window's size by the device's pixels and the quality, answers an onset of each band group within 100 ms and is back to its no-sound look 10 s after, and draws nothing while hidden, with a shot of each; and every page draws the same pixels in two windows at a forced moment, without sound and with the same sound events, each window drawing only its own part, which lines up with the whole. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
+  "description": "The twenty pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; and white noise at any level sets off no onsets; the quality scales the render target against the window's device pixels and a resize drag remakes it only once it ends; each star group lights in turn on onsets, the fireflies' sync rises during an onset's envelope, and the murmuration's birds never change in number; each page holds its frame rate cap on WebGL2 at the default quality with its target the window's size by the device's pixels and the quality, answers an onset of each band group within 100 ms and is back to its no-sound look 10 s after, and draws nothing while hidden, with a shot of each; and every page draws the same pixels in two windows at a forced moment, without sound and with the same sound events, each window drawing only its own part, which lines up with the whole. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
   "steps": [
     {
       "id": "start",
@@ -2584,6 +2584,94 @@
       }
     },
     {
+      "id": "page-gradient",
+      "title": "Gradient: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 2000,
+            "want": {
+              "webgl2": true,
+              "underCap": true,
+              "holdsCap": true,
+              "moving": true,
+              "info.gl": "webgl2",
+              "info.error": null,
+              "targetMatches": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.low": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "hidden": true,
+            "sampleMs": 1200,
+            "want": {
+              "drawn": 0,
+              "info.paused": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "hidden": false,
+            "sampleMs": 800,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "Behind the pane: a still gradient of its window’s own kind and colours, smooth and unbanded.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
       "id": "star-turns",
       "title": "Each star group lights in turn on the sound's onsets",
       "text": "The sky at night given four made-up onsets 0.6 s apart: each lit the next of the four seeded star groups, so the latest's group is brightest and each earlier one's dimmer. Without sound the groups are lit on a seeded schedule; no star brightens by a sine or a loop.",
@@ -4955,6 +5043,111 @@
           "expect": "\"matches\":true"
         },
         {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.full",
+              "info.pixelsSig"
+            ],
+            "near": {
+              "info.pixelsSig": 2
+            },
+            "want": true,
+            "page": "gradient",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.full",
+              "info.pixelsSig"
+            ],
+            "near": {
+              "info.pixelsSig": 2
+            },
+            "want": true,
+            "page": "gradient",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 600,
+            "want": {
+              "info.partLinesUp": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "window": "{{newestWindow}}",
+            "page": "gradient",
+            "sampleMs": 600,
+            "want": {
+              "info.partLinesUp": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
           "method": "settings.set",
           "params": {
             "key": "backgroundScreenSpace",
@@ -5783,6 +5976,46 @@
           "expect": "\"matches\":true"
         },
         {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "gradient",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
           "method": "window.close",
           "params": {
             "window": "{{newestWindow}}"
@@ -6372,6 +6605,36 @@
             "timeoutMs": 15000
           },
           "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gradient.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gradient",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
         }
       ],
       "verify": "The last page behind the pane."
@@ -6572,8 +6835,8 @@
     },
     {
       "id": "plant-rate",
-      "title": "The plant's Growth rate, set in Page settings, reaches it live, and at its top it visibly grows",
-      "text": "The plant at an early stage of its life, its clock running (agefrom: the life starts there as the page loads and runs on at the rate). Its Growth rate is set to its top, 1000 times, in Settings' Page settings as a person sets it (a live setting: the page is not loaded again). The page says the rate it runs at, and over 10 s of real time its structure changes measurably: the organs grown in, or the length of its stems and the size of its leaves and petals.",
+      "title": "The plant's Growth rate, set in Page settings, reaches it live, and at 1000 times it visibly grows",
+      "text": "The plant at an early stage of its life, its clock running (agefrom: the life starts there as the page loads and runs on at the rate). Its Growth rate is set to 1000 times (the slider's fifth of seven stops, logarithmic: 1, 10, 60, 300, 1000, 10 000, 100 000) in Settings' Page settings as a person sets it (a live setting: the page is not loaded again). The page says the rate it runs at, and over 10 s of real time its structure changes measurably: the organs grown in, or the length of its stems and the size of its leaves and petals.",
       "kind": "auto",
       "run": [
         {
@@ -6617,7 +6880,7 @@
           "method": "ui.set",
           "params": {
             "selector": "input[data-page-option=\"rate\"]",
-            "value": 1000
+            "value": 667
           }
         },
         {
@@ -6645,6 +6908,240 @@
         }
       ],
       "verify": "The plant, growing."
+    },
+    {
+      "id": "plant-rate-continuous",
+      "title": "A change of the plant's Growth rate keeps the same plant, from where it is",
+      "text": "The plant at its plain address (its clock running), its Growth rate moved from 60 to 10 000 times on the logarithmic slider (its sixth stop) in Page settings: the page runs at 10 000 times, and its plant time at the change is where it was (Page settings saved the change's real time and the plant's time then with the rate), so the same plant goes on, faster: the plant's time moved by less than a thousandth of a plant-day at the change.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "want": {
+              "info.extra.rate": 60
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": "input[data-page-option=\"rate\"]",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"rate\"]",
+            "value": 833
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 500,
+            "want": {
+              "info.extra.rate": 10000,
+              "info.extra.rateChange.to": 10000,
+              "info.extra.rateChange.continuous": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"file:///[^\"]*/backgrounds/plant\\.html\":\\{\"values\":\\{[^}]*\"rate\":10000[^}]*\\}"
+        }
+      ],
+      "verify": "The plant, the same one, growing faster."
+    },
+    {
+      "id": "ant-farm-rate-continuous",
+      "title": "A change of the ant farm's Colony growth rate keeps the same colony, from where it is",
+      "text": "The ant farm at its plain address (its clock running), its Colony growth rate moved from 60 to 10 000 times on the logarithmic slider (its sixth stop) in Page settings: the page runs at 10 000 times, and the colony's age at the change is where it was (Page settings saved the change's real time and the colony's time then with the rate), so the same colony goes on, faster: its age moved by less than a thousandth of a colony day at the change.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 300,
+            "want": {
+              "info.extra.rate": 60
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": "input[data-page-option=\"rate\"]",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"rate\"]",
+            "value": 833
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 500,
+            "want": {
+              "info.extra.rate": 10000,
+              "info.extra.rateChange.to": 10000,
+              "info.extra.rateChange.continuous": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"file:///[^\"]*/backgrounds/ant-farm\\.html\":\\{\"values\":\\{[^}]*\"rate\":10000[^}]*\\}"
+        }
+      ],
+      "verify": "The ant farm, its colony growing faster."
+    },
+    {
+      "id": "civilization-pace-continuous",
+      "title": "A change of civilization's Time scale keeps the same date, from where it is",
+      "text": "Civilization at its plain address (its clock running), its Time scale moved from a year a second (365 days) to ten years a second (3650 days, the slider's top) in Page settings: the page runs at 3650 days a second, and its date at the change is where it was (Page settings saved the change's real time and the date then with the scale), so the same city goes on, faster: the date moved by less than a hundredth of a day at the change.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 300,
+            "want": {
+              "info.extra.pace": 365
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": "input[data-page-option=\"pace\"]",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"pace\"]",
+            "value": 1000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 500,
+            "want": {
+              "info.extra.pace": 3650,
+              "info.extra.paceChange.to": 3650,
+              "info.extra.paceChange.continuous": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"file:///[^\"]*/backgrounds/civilization\\.html\":\\{\"values\":\\{[^}]*\"pace\":3650[^}]*\\}"
+        }
+      ],
+      "verify": "The city, its years passing faster."
     },
     {
       "id": "ant-farm-colony",
@@ -6945,7 +7442,7 @@
           }
         }
       ],
-      "verify": "All nineteen look right."
+      "verify": "All twenty look right."
     },
     {
       "id": "by-hand-sound",
@@ -6985,7 +7482,7 @@
     {
       "id": "by-hand-browse",
       "title": "By hand: Browse...",
-      "text": "Open Settings, Background type Webpage, and click Browse... beside the address. The system's file dialog opens in the backgrounds folder installed with Termpaper, showing the seventeen pages. Pick one: the address field holds its file:// address and the page shows behind the panes. Browse... again and cancel: nothing changes.",
+      "text": "Open Settings, Background type Webpage, and click Browse... beside the address. The system's file dialog opens in the backgrounds folder installed with Termpaper, showing the eighteen pages. Pick one: the address field holds its file:// address and the page shows behind the panes. Browse... again and cancel: nothing changes.",
       "kind": "manual",
       "run": [
         {

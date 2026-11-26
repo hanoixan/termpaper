@@ -106,7 +106,8 @@ describe('Settings\' search', () => {
     // Color override's heading found: all of it.
     expect(view(p)).toEqual(['Window chrome color', '|', 'Default text color', 'Background color', 'Color override', 'Temperature', 'Saturation', 'Brightness', 'Contrast']);
     type(p, 'font');
-    expect(view(p)).toEqual(['Font', 'Font size']);
+    // The font's keys too, in Settings > Keyboard (its heading shown with them).
+    expect(view(p)).toEqual(['Font', 'Font size', '|', 'Keyboard', 'Font bigger', 'Font smaller', 'Font size from Settings']);
     type(p, 'opacity mute');
     expect(view(p)).toEqual(['Mute at window start', '|', 'Window opacity', '|', 'Background opacity']);
     type(p, '');
@@ -141,8 +142,8 @@ describe('Settings\' search', () => {
 
   it('shows a setting\'s hint with it, and says when nothing is found', () => {
     const p = panel();
-    type(p, 'always allow');
-    const hint = p.element.querySelector<HTMLElement>('[data-search-label="Always allow content from programs"] + .settings-hint')!;
+    type(p, 'page content');
+    const hint = p.element.querySelector<HTMLElement>('[data-search-label="Allow Page Content"] + .settings-hint')!;
     expect(shown(hint, p)).toBe(true);
     const empty = p.element.querySelector<HTMLElement>('.settings-search-empty')!;
     expect(empty.hidden).toBe(true);
@@ -173,5 +174,17 @@ describe('Settings\' search', () => {
     p.close();
     expect(search(p).value).toBe('');
     expect(p.element.querySelector('.settings-search-hidden')).toBeNull();
+  });
+});
+
+describe('Allow Page Content found by its words and its choices', () => {
+  it.each(['allow', 'page content', 'consent', 'ask', 'ignore', 'graphics', 'inline', 'canvas', 'prompt'])('"%s" finds it', (phrase) => {
+    expect(finds(phrase, 'Allow Page Content')).toBe(true);
+  });
+});
+
+describe('Settings > Keyboard found by its words', () => {
+  it.each(['keyboard', 'keys', 'shortcut', 'hotkey', 'binding', 'rebind'])('"%s" finds it', (phrase) => {
+    expect(finds(phrase, 'Keyboard')).toBe(true);
   });
 });

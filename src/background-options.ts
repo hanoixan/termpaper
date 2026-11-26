@@ -29,6 +29,62 @@ interface PageParam {
   default?: ParamValue;
   /** The page follows a change as it runs; otherwise it reads the value as it starts, and is loaded again. */
   live?: boolean;
+  /**
+   * A range's scale: `log`, its slider even in the logarithm of its value, through `stops` (values at even
+   * steps along the slider; min and max when none).
+   */
+  scale?: 'log';
+  stops?: number[];
+  /**
+   * A range that is a clock's rate (the plant's growth rate): a change keeps the clock where it is, its
+   * time from then on going at the new rate. The change's real time and the clock's time then are saved
+   * with the value (`<id>-t0`, ms since the epoch, and `<id>-c0`, the clock's seconds), so the page's
+   * clock is `c0 + (now - t0) / 1000 x rate` (the kit's `clock(id)`), and `now x rate` before any.
+   */
+  clock?: boolean;
+}
+
+/** The slider's positions for a logarithmic range (0 to LOG_STEPS). */
+const LOG_STEPS = 1000;
+/** A logarithmic range's stops: its own, or its min and max. */
+const stopsOf = (p: { min?: number; max?: number; stops?: number[] }): number[] => (p.stops && p.stops.length >= 2 ? p.stops : [p.min!, p.max!]);
+/**
+ * The value at slider position `pos` (0 to 1000) of a logarithmic range: even in the logarithm between
+ * each stop and the next; a stop within half a step snaps to it; else three significant figures.
+ * @internal Exported for its tests.
+ */
+export function logValueAt(p: { min?: number; max?: number; stops?: number[] }, pos: number): number {
+  const stops = stopsOf(p);
+  const seg = Math.max(0, Math.min(stops.length - 1, pos / LOG_STEPS * (stops.length - 1)));
+  const i = Math.min(stops.length - 2, Math.floor(seg));
+  const a = stops[i]!, b = stops[i + 1]!;
+  const v = a * Math.pow(b / a, seg - i);
+  const half = Math.log(b / a) / (LOG_STEPS / (stops.length - 1)) / 2;
+  for (const s of stops) if (Math.abs(Math.log(v / s)) <= half) return s;
+  const digits = Math.pow(10, Math.floor(Math.log10(v)) - 2);
+  return Math.round(v / digits) * digits;
+}
+/**
+ * The slider position (0 to 1000) of `value` in a logarithmic range.
+ * @internal Exported for its tests.
+ */
+export function logPositionOf(p: { min?: number; max?: number; stops?: number[] }, value: number): number {
+  const stops = stopsOf(p);
+  const v = Math.max(stops[0]!, Math.min(stops[stops.length - 1]!, value));
+  let i = 0;
+  while (i < stops.length - 2 && v > stops[i + 1]!) i++;
+  const a = stops[i]!, b = stops[i + 1]!;
+  return Math.round((i + Math.log(v / a) / Math.log(b / a)) / (stops.length - 1) * LOG_STEPS);
+}
+/**
+ * The values to save for a clock's rate changed from `was` to `next` at real time `at` (ms), with the
+ * anchors saved so far (`values`): the clock's time then, at the old rate, as the new anchor.
+ * @internal Exported for its tests.
+ */
+export function clockAnchor(id: string, values: Record<string, ParamValue>, was: number, at: number): Record<string, number> {
+  const t0 = typeof values[`${id}-t0`] === 'number' ? values[`${id}-t0`] as number : 0;
+  const c0 = typeof values[`${id}-c0`] === 'number' ? values[`${id}-c0`] as number : 0;
+  return { [`${id}-t0`]: at, [`${id}-c0`]: c0 + (at - t0) / 1000 * was };
 }
 
 /** What is saved for one page address. */
@@ -153,6 +209,12 @@ export function parseManifest(raw: unknown): PageParam[] {
       p.min = r.min;
       p.max = r.max;
       p.step = typeof r.step === 'number' && r.step > 0 ? r.step : (r.max - r.min) / 100;
+      if (r.scale === 'log' && r.min > 0) {
+        p.scale = 'log';
+        const stops = Array.isArray(r.stops) ? r.stops.filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0) : [];
+        if (stops.length >= 2 && stops.every((v, i) => i === 0 || v > stops[i - 1]!)) p.stops = stops.slice(0, 16);
+      }
+      if (r.clock === true) p.clock = true;
     }
     if (type === 'choice') {
       const options = Array.isArray(r.options) ? r.options.map((o) => (typeof o === 'string' ? { value: o, label: o }
@@ -292,11 +354,22 @@ export class PageOptionsArea {
       const from = set ? '' : base.values?.[p.id] !== undefined ? " (the window's)" : addressValue !== undefined ? ' (from the address)' : ' (default)';
       const put = (v: ParamValue | undefined) => {
         const values = { ...(this.current(this.address).values ?? {}) };
+        // A clock's rate: the clock kept where it is now (its time at the old rate the new start).
+        if (p.clock && typeof value === 'number') {
+          const merged = { ...(base.values ?? {}), ...values };
+          const was = typeof merged[p.id] === 'number' ? merged[p.id] as number : value;
+          Object.assign(values, clockAnchor(p.id, merged, was, Date.now()));
+        }
         if (v === undefined) delete values[p.id];
         else values[p.id] = v;
         this.put({ values });
       };
-      if (p.type === 'range') {
+      if (p.type === 'range' && p.scale === 'log') {
+        const now = typeof value === 'number' ? value : typeof p.default === 'number' ? p.default : p.min!;
+        const shown = (v: number) => (v >= 100 ? String(Math.round(v)) : String(+v.toPrecision(3)));
+        this.body.appendChild(this.slider(p.id, p.label, 0, LOG_STEPS, 1, logPositionOf(p, now), from,
+          (pos) => shown(logValueAt(p, pos)), (pos) => put(pos === undefined ? undefined : logValueAt(p, pos))));
+      } else if (p.type === 'range') {
         const fallback = typeof p.default === 'number' ? p.default : (p.min! + p.max!) / 2;
         const decimals = Math.max(0, Math.min(4, -Math.floor(Math.log10(p.step!))));
         this.body.appendChild(this.slider(p.id, p.label, p.min!, p.max!, p.step!, typeof value === 'number' ? value : fallback, from,

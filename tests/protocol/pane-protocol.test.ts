@@ -16,6 +16,18 @@ const out = (body: string) => enc(`\x1b]1338;${body}\x07`);
 /** Lets a stream released by the consent bar's answer run on (its steps are promise callbacks). */
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/**
+ * Everything fed has been handled: the protocol's own chain of stream-order steps (its private promise,
+ * which never rejects) is awaited until none is left. A compressed message is inflated in that chain, and
+ * the text after it waits there, so a test waits for the inflate itself, however long the machine takes, and
+ * not for a fixed time (vi.waitFor's second, which a loaded run of the whole suite outlasted).
+ */
+async function drained(p: PaneProtocol): Promise<void> {
+  for (let chain = (p as unknown as { chain: Promise<void> | null }).chain; chain; chain = (p as unknown as { chain: Promise<void> | null }).chain) {
+    await chain;
+  }
+}
+
 class FakeClock implements Clock {
   t = 0;
   private timers: { at: number; fn: () => void; id: number }[] = [];
@@ -171,7 +183,8 @@ describe('PaneProtocol', () => {
     const b64 = btoa(String.fromCharCode(...gz));
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${b64}\x07after`));
-    await vi.waitFor(() => expect(order).toEqual(['c:<b>z</b>', 'text:after']));
+    await drained(t.p);
+    expect(order).toEqual(['c:<b>z</b>', 'text:after']);
   });
 
   it('holds what follows the sc that raised the consent bar, prompts once, and shows it on Allow', async () => {
@@ -352,9 +365,11 @@ describe('PaneProtocol: a failing compressed message', () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${good}\x07\x1b]1338;c;k=AAAAAA;i=1;h=1;z:bm90IGd6aXA=\x07after1`));
-    await vi.waitFor(() => expect(t.text.join('')).toBe('after1'));
+    await drained(t.p);
+    expect(t.text.join('')).toBe('after1');
     t.p.feed(enc('after2'));
-    await vi.waitFor(() => expect(t.text.join('')).toBe('after1after2'));
+    await drained(t.p);
+    expect(t.text.join('')).toBe('after1after2');
     expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TypeError'); // not gzip
   });
 
@@ -366,7 +381,8 @@ describe('PaneProtocol: a failing compressed message', () => {
     let bad = '';
     for (let i = 0; i < 20; i++) bad += `]1338;c;k=AAAAAA;i=${i};h=1;z:bm90IGd6aXA=`;
     t.p.feed(enc(`${bad}after`));
-    await vi.waitFor(() => expect(t.text.join('')).toBe('after'));
+    await drained(t.p);
+    expect(t.text.join('')).toBe('after');
     expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TypeError');
   });
 });
@@ -386,13 +402,14 @@ describe('PaneProtocol: a payload that inflates past the limit (RFC 3.5)', () =>
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${big}\x07\x1b]1338;c;k=AAAAAA;i=1;h=1;z:${small}\x07after`));
-    await vi.waitFor(() => expect(t.text.join('')).toBe('after'));
+    await drained(t.p);
+    expect(t.text.join('')).toBe('after');
     expect(r.seen.map((m) => [m.keys.i, m.data])).toEqual([['1', '<b>ok</b>']]);
     expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TooLargeError');
   });
 });
 
-describe('PaneProtocol: turning "Always allow content" off', () => {
+describe('PaneProtocol: Allow Page Content turned to Ask First', () => {
   // A pane created while the setting is on starts at y because of the setting.
   it('sends a pane whose y came only from the setting back to p, and its stream waits for the answer', async () => {
     const t = pane('y');
@@ -400,7 +417,7 @@ describe('PaneProtocol: turning "Always allow content" off', () => {
     t.p.addHandler(r.h);
     t.p.feed(out('sc;k=AAAAAA;h'));
     t.replies();
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     expect(t.p.scopes.consent).toBe('p');
     t.p.feed(out('hb;k=1'));
     // Answered as it comes, while the rest waits (RFC 6.7).
@@ -420,7 +437,7 @@ describe('PaneProtocol: turning "Always allow content" off', () => {
     const t = pane('y');
     const r = recorder(['c']);
     t.p.addHandler(r.h);
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     t.p.feed(out('sc;k=BBBBBB'));
     t.p.feed(out('c;k=BBBBBB;i=0;h=2:PGI+'));
     expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
@@ -434,27 +451,27 @@ describe('PaneProtocol: turning "Always allow content" off', () => {
     const t = pane('p');
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.setConsent('y'); // Allow
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     expect(t.p.scopes.consent).toBe('y');
   });
 
   it('prompts again after the setting is turned on and off again', () => {
     const t = pane('y');
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     t.p.feed(out('sc;k=AAAAAA'));
-    t.p.setAlwaysAllow(true);
+    t.p.setContentMode('always');
     expect(t.p.scopes.consent).toBe('y');
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     t.p.feed(out('sc;k=BBBBBB'));
     expect(t.io.promptConsent).toHaveBeenCalledTimes(2);
   });
 
   it('leaves a pending or denied pane alone while the setting stays off', () => {
     const t = pane('p');
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     expect(t.p.scopes.consent).toBe('p');
     t.p.setConsent('n'); // Deny
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     expect(t.p.scopes.consent).toBe('n');
   });
 });
@@ -464,7 +481,7 @@ describe('PaneProtocol: turning the setting off under a running program', () => 
   it('prompts once, straight away, when a scope is open', () => {
     const t = pane('y');
     t.p.feed(out('sc;k=AAAAAA;h'));
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
     t.p.feed(out('hb;k=1'));
     t.p.feed(out('sc;k=BBBBBB'));
@@ -473,7 +490,7 @@ describe('PaneProtocol: turning the setting off under a running program', () => 
 
   it('does not prompt when no scope is open', () => {
     const t = pane('y');
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     expect(t.io.promptConsent).not.toHaveBeenCalled();
   });
 
@@ -482,7 +499,7 @@ describe('PaneProtocol: turning the setting off under a running program', () => 
     const r = recorder(['cx', 'tx', 'e:i', 'x:i', 'c', 'cv']);
     t.p.addHandler(r.h);
     t.p.feed(out('sc;k=AAAAAA;h'));
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     t.p.feed(out('cx;k=1;i=1'));
     t.p.feed(out('tx;k=1;i=1'));
     t.p.feed(out('e;k=1;i=1'));
@@ -543,10 +560,12 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     t.p.setConsent('n');
     await settle();
     expect(t.order).toEqual(['text:"before"', `text:${JSON.stringify(`\n\nafter${MARK}$ `)}`, 'end:AAAAAA:prompt']);
-    // n stays: a later program's output is never held.
+    // Ask First asks once each time a program runs: the Deny went with its run (ended at the prompt), so
+    // the next program asks again, its output held until answered.
+    expect(t.p.scopes.consent).toBe('p');
     t.p.feed(enc('\x1b]1338;sc;k=BBBBBB\x07next'));
-    expect(t.order[t.order.length - 1]).toBe('text:"next"');
-    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(2);
+    expect(t.order[t.order.length - 1]).toBe('end:AAAAAA:prompt');
   });
 
   it('holds later reads too, and their acknowledgements (afterFeed), until the answer', async () => {
@@ -694,7 +713,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     t.p.feed(out('sc;k=AAAAAA;h'));
     t.replies();
     t.p.feed(out('c;k=1;i=0;h=2;p:PGI+')); // assembled before the bar rises
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     t.p.feed(out('c;k=1;i=1;h=2:PGI+')); // the stream waits from here, so the part's timeout moves on by the wait
     t.clock.advance(120000);
     t.p.feed(out('sc;k=BBBBBB;h')); // answered at once, while the last part is still to come
@@ -713,7 +732,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     // Past the x rate's burst the stream waits for the bucket: the hb is queued behind it.
     for (let i = 0; i < 2001; i++) t.p.feed(out('x;k=1;i=1:aGk='));
     t.p.feed(out('hb;k=1'));
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     expect(t.replies()).toEqual([]);
     t.clock.advance(5000);
     await settle();
@@ -784,10 +803,10 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     expect(t.p.heldOutput()).toBeNull();
   });
 
-  it('releases the hold when "Always allow content" is turned on', async () => {
+  it('releases the hold when Allow Page Content is turned to Always', async () => {
     const t = heldPane();
     t.p.feed(enc(ONE_SHOT));
-    t.p.setAlwaysAllow(true);
+    t.p.setContentMode('always');
     await settle();
     expect(t.order).toContain('c:AAAAAA');
     expect(t.order[t.order.length - 1]).toBe('end:AAAAAA:prompt');
@@ -829,7 +848,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
   it('gives back what a bar raised by turning the setting off holds: the message that waits, and what follows', () => {
     const t = pane('y');
     t.p.feed(out('sc;k=AAAAAA;h'));
-    t.p.setAlwaysAllow(false);
+    t.p.setContentMode('ask');
     t.p.feed(enc('\x1b]1338;c;k=1;i=0;h=2:PGI+\x07after'));
     expect(dec(t.p.heldOutput()!)).toBe('\x1b]1338;c;k=1;i=0;h=2:PGI+\x07after');
   });

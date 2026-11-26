@@ -2620,6 +2620,7 @@ Kit.start({
     };
     let shown = {};
     k.info(() => shown);
+    let lastPace = null, paceChange = null;
     let partsMemo = { key: undefined, standing: 0, rising: 0, landmarks: 0, wallsUp: 0, nb: 0, nrd: 0 };
     return {
       resize(w, h) { make(w, h); },
@@ -2628,6 +2629,15 @@ Kit.start({
         const pace = k.num('pace', 365, 1, 3650);
         // The date: the time scale's clock (kept across a change of scale), from the seed's own start.
         const totalYears = k.clock('pace', 365) / 365.2425 + Kit.rand(seed, 'start') * SPAN;
+        // (A reading: at a change of time scale, how far the date moved then, in days: the clock with the
+        // old scale and anchor against the new one's start, at the moment of the change.)
+        const anchor = [pace, k.num('pace-t0', 0), k.num('pace-c0', 0)];
+        if (lastPace && anchor.some((v, i) => v !== lastPace[i])) {
+          const old = lastPace[2] + (anchor[1] - lastPace[1]) / 1000 * lastPace[0];
+          const jumpDays = Math.abs(anchor[2] - old);
+          paceChange = { from: lastPace[0], to: pace, jumpDays: +jumpDays.toFixed(6), continuous: jumpDays < 0.01 };
+        }
+        lastPace = anchor;
         const loop = Math.floor(totalYears / SPAN);
         const hold = String(k.param('hold', 'timeline'));
         const held = ERAS.find((e) => e.id === hold);
@@ -3037,7 +3047,7 @@ Kit.start({
 
         // What it says of itself.
         shown = {
-          site: S.estuary ? 'estuary' : 'river', loop, year: Math.round(year * 10) / 10, era: ERAS[era].id, pace, hold,
+          site: S.estuary ? 'estuary' : 'river', loop, year: Math.round(year * 10) / 10, era: ERAS[era].id, pace, paceChange, hold,
           radius: Math.round(rr), lots: S.lots.length, buildings: standing, rising, landmarks, walls: wallsUp, parts: nb + nrd,
           roads: S.roadsAt(year), cars: carsNow, people: peopleNow, boats: boatsNow, trains: trainsNow, flyers: flyersNow, herds: herdsNow,
           glows: ng, sea: +sea.toFixed(1), sun: +sunAlt.toFixed(1), night: +night.toFixed(2), festival: +festival.toFixed(2), fireworks,

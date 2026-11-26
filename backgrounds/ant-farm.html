@@ -2239,6 +2239,7 @@ Kit.start({
     let shown = {};
     k.info(() => shown);
     const tripCache = new Map();
+    let lastRate = null, rateChange = null;
 
     return {
       draw() {
@@ -2250,6 +2251,15 @@ Kit.start({
         const T = utcMs / 1000;
         const forcedAge = k.num('age', -1, -1, 0.999);
         const clockDays = k.clock('rate', 60) / 86400 + Kit.rand(seed, 'start') * life;
+        // (A reading: at a change of rate, how far the colony's age moved then, in colony days: the clock
+        // with the old rate and anchor against the new one's start, at the moment of the change.)
+        const anchor = [rate, k.num('rate-t0', 0), k.num('rate-c0', 0)];
+        if (lastRate && anchor.some((v, i) => v !== lastRate[i])) {
+          const old = lastRate[2] + (anchor[1] - lastRate[1]) / 1000 * lastRate[0];
+          const jumpDays = Math.abs(anchor[2] - old) / 86400;
+          rateChange = { from: lastRate[0], to: rate, jumpDays: +jumpDays.toFixed(6), continuous: jumpDays < 0.001 };
+        }
+        lastRate = anchor;
         const loop = Math.floor(clockDays / life);
         const day = forcedAge >= 0 ? forcedAge * life : clockDays - loop * life;
         // A colony day for any real time: the clock's (frozen at a forced age).
@@ -2681,7 +2691,7 @@ Kit.start({
           plan.grows = { days: ds.map((d) => Math.round(d)), tunnel: lens.map((v) => +v.toFixed(1)), workers: ws.map((v) => Math.round(v)), ok: lens.every((v, i) => i === 0 || v >= lens[i - 1]) && lens[4] > lens[0] + 5 && ws.every((v, i) => i === 0 || v >= ws[i - 1]) && ws[4] > ws[0] + 20 };
         }
         shown = {
-          species: sp.name, loop, day: +day.toFixed(2), life, share: +(day / life).toFixed(4), rate,
+          species: sp.name, loop, day: +day.toFixed(2), life, share: +(day / life).toFixed(4), rate, rateChange,
           queen: queenAlive, workers: alive.length, drawn: ants.length, brood, eaten: plan.feeds.filter((f) => f.at + f.lasts <= day).length,
           food: feedsAt(day).length, tunnel: +tunnelLength.toFixed(1), chambers, pieces: st.done, exits: ground.exits.length, stored: storedNow, dead,
           scattered, relayed, swarm: +swarm.toFixed(2), swarming, sprites: ns, plan: plan.grows,

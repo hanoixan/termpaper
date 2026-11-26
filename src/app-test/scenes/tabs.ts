@@ -146,36 +146,42 @@ from termpaper import Termpaper
 tp = Termpaper()
 tp.content(0, '<div style="color:#cdd6f4;font:14px monospace">consent probe %s</div>' % sys.argv[1], rows=2)
 print("CONTENT-SENT", sys.argv[1], flush=True)
+# With a second argument, a second content that many seconds on, in the same run.
+if len(sys.argv) > 2:
+    time.sleep(float(sys.argv[2]))
+    tp.content(1, '<div style="color:#cdd6f4;font:14px monospace">consent probe %s later</div>' % sys.argv[1], rows=2)
+    print("CONTENT-SENT", sys.argv[1], "later", flush=True)
 time.sleep(1)
 `;
 
-/** Allow, given in one window, goes with the tab: the next content in the other window shows without asking. */
+/**
+ * Allow, given in one window, goes with the tab for the program's run (Allow Page Content's Ask First asks
+ * once each time a program runs): the run's next content, sent once the tab is in the other window, shows
+ * there without asking.
+ */
 export async function consentCarried(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('consentCarried');
-  updateSetting('alwaysAllowContent', false);
+  updateSetting('allowPageContent', 'ask');
   const program = await writeFile('consent_probe.py', CONTENT);
   const w = await openWindow('allowed', SIDE);
   const index = await newTab(ctx);
   const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
-  await ctx.main.run(0, `python "${program}" 1`);
+  await ctx.main.run(0, `python "${program}" 1 12`);
   const bar = await c.step('the pane asks', () => until(() => leaf.container.querySelector<HTMLElement>('.consent-bar'), 'the consent bar', 15000, 50));
   if (!bar) return c.result();
   const allow = [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Allow')!;
   await ctx.main.input.click(allow);
   await c.step('Allow takes the bar away', () => until(() => !leaf.container.querySelector('.consent-bar'), 'the bar to go', 5000, 50));
   c.ok(leaf.protocol.userConsent() === 'y', `the pane's consent is ${leaf.protocol.userConsent()}`);
-  await ctx.main.prompt(0, 15000);
-  await ctx.main.run(0, `python "${program}" 2`);
   await c.step('content shows in this window', () => until(() => leaf.container.querySelectorAll('iframe').length > 0, 'a frame', 15000, 50));
+  // The program still running (its second content 12 s on): the tab to the other window.
   await dragTab(ctx, index, { x: SIDE.x + 250, y: SIDE.y + 15 });
   await c.step('the other window takes the tab', () => until(async () => (await w.tabs()).length === 2, 'two tabs there', 10000, 100));
   const tab = (await w.tabs()).findIndex((t) => t.active);
   const framesBefore = nth(await w.panes(tab), 0).frames;
-  await w.prompt(0, 10000);
-  await w.run(0, `python "${program}" 3`);
-  await c.step('the program runs there', () => w.waitForBuffer(0, /^CONTENT-SENT 3$/m, 15000));
+  await c.step('the run sends its next content there', () => w.waitForBuffer(0, /^CONTENT-SENT 1 later$/m, 20000));
   await c.step('its content shows there, not asked again', () => until(() =>
-    frameEval<boolean>('allowed', "/consent probe 3/.test(document.body && document.body.textContent || '') || null"), 'the new content', 10000, 200));
+    frameEval<boolean>('allowed', "/consent probe 1 later/.test(document.body && document.body.textContent || '') || null"), 'the new content', 10000, 200));
   const after = nth(await w.panes(tab), 0);
   c.note(`frames in the carried pane: ${framesBefore} before, ${after.frames} after`);
   c.ok(!after.consentBar, 'the other window asked again');
@@ -189,7 +195,7 @@ export async function consentCarried(ctx: Ctx): Promise<SceneResult> {
  */
 export async function consentHeldCarried(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('consentHeldCarried');
-  updateSetting('alwaysAllowContent', false);
+  updateSetting('allowPageContent', 'ask');
   const w = await openWindow('held', SIDE);
   const index = await newTab(ctx);
   const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);

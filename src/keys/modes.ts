@@ -5,17 +5,23 @@
  *
  * - **win32-input-mode**, DECSET/DECRST 9001 (Windows panes): ConPTY asks for it at the session's start. A
  *   full reset (RIS) keeps it: it is ConPTY's, not the program's, and ConPTY would not ask again.
- * - **The kitty keyboard protocol** (Linux and macOS panes): its flags, one stack for the main screen and one
- *   for the alternate screen, as the protocol says. `CSI = flags ; mode u` sets (1), adds (2) or removes (3)
- *   the current flags; `CSI > flags u` pushes; `CSI < n u` pops n (an empty stack is flags 0); `CSI ? u` is
- *   answered `CSI ? flags u`. A full reset clears both stacks.
- * - **modifyOtherKeys**, `CSI > 4 ; n m` (`CSI > 4 m`, `CSI > m` and `CSI > 4 n` turn it off), Linux and macOS panes.
+ * - **The kitty keyboard protocol**: its flags, one stack for the main screen and one for the alternate
+ *   screen, as the protocol says. `CSI = flags ; mode u` sets (1), adds (2) or removes (3) the current flags;
+ *   `CSI > flags u` pushes; `CSI < n u` pops n (an empty stack is flags 0); `CSI ? u` is answered
+ *   `CSI ? flags u`. A full reset clears both stacks.
+ * - **modifyOtherKeys**, `CSI > 4 ; n m` (`CSI > 4 m`, `CSI > m` and `CSI > 4 n` turn it off); its query,
+ *   XTQMODKEYS `CSI ? 4 m`, is answered `CSI > 4 ; n m`.
+ *
+ * Windows panes read the kitty protocol and modifyOtherKeys too: the bundled ConPTY (1.25) passes a program's
+ * `CSI > flags u`, `CSI > 4 ; n m` and their queries through to the terminal, the answers back to the program,
+ * and a key typed as `CSI 13 ; 2 u` or `CSI 27 ; 2 ; 13 ~` reaches a program reading VT input (Claude Code's
+ * runtime, Node's) as those bytes. A key typed as a win32-input-mode record reaches such a program as ConPTY
+ * makes it into VT, without its modifiers (Shift+Enter as CR), so a program that asked for either protocol
+ * gets its keys in it (pane-keys.ts), as in Windows Terminal 1.25.
  *
  * The kitty flags of the main screen and modifyOtherKeys go when the shell has the keyboard again (its prompt
  * mark, its group back in the foreground: shellHasKeyboard), so a program that crashed with them on does not
  * leave Ctrl+C an escape code in the shell. The alternate screen's stack starts afresh each time it is entered.
- *
- * Windows panes answer no kitty query: ConPTY reads the keys, and it reads win32-input-mode.
  */
 import type { IDisposable, Terminal } from '@xterm/xterm';
 
@@ -44,7 +50,7 @@ export interface KeyModesState {
 interface KeyModesOptions {
   /** Read DECSET 9001: Windows panes. */
   readonly win32: boolean;
-  /** Read the kitty protocol and modifyOtherKeys, and answer the kitty query: Linux and macOS panes. */
+  /** Read the kitty protocol and modifyOtherKeys, and answer their queries: every pane (Windows' through ConPTY). */
   readonly kitty: boolean;
   /** The answer to a query, for the pane's process. */
   reply(data: string): void;
@@ -119,6 +125,11 @@ export class KeyModes implements KeyModesView {
         if (first(params, 0) !== 4) return true;
         const value = params.length > 1 ? (Array.isArray(params[1]) ? params[1][0] ?? 0 : params[1] ?? 0) : 0;
         this.mok = Math.max(0, Math.min(2, value));
+        return true;
+      }));
+      // XTQMODKEYS: modifyOtherKeys' value asked for (the other resources are not Termpaper's to report).
+      this.handlers.push(parser.registerCsiHandler({ prefix: '?', final: 'm' }, (params) => {
+        if (params.length === 1 && first(params, 0) === 4) options.reply(`\x1b[>4;${this.mok}m`);
         return true;
       }));
       this.handlers.push(parser.registerCsiHandler({ prefix: '>', final: 'n' }, (params) => {

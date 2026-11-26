@@ -1,0 +1,1312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gradient</title>
+<meta name="description" content="A gradient of up to four colours, of many kinds: linear, reflected, radial, elliptical, conic, spiral, diamond, square, waves, four corners, four colour points, or a warped mesh; blended in a perceptual colour space and dithered, so it never bands. Still by default, or drifting slowly with Drift speed. An onset in the sound sends a soft wave through its stops, and kept-up loudness pushes the drift on. Unset, its kind and colours are the window's own (from its seed). Settings: kind, colours (up to four) and the middle stops' places, angle, centre, scale, repeat, drift speed, sound strength.">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:linear-gradient(135deg,#1d2b64,#f8cdda)}</style>
+<!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
+<script type="application/termpaper-params">
+[
+{"id": "kind", "label": "Kind (unset, the window's own)", "type": "choice", "options": [{"value": "linear", "label": "Linear"}, {"value": "reflected", "label": "Reflected"}, {"value": "radial", "label": "Radial"}, {"value": "elliptical", "label": "Elliptical"}, {"value": "conic", "label": "Conic"}, {"value": "spiral", "label": "Spiral"}, {"value": "diamond", "label": "Diamond"}, {"value": "square", "label": "Square"}, {"value": "waves", "label": "Waves"}, {"value": "corners", "label": "Four corners"}, {"value": "points", "label": "Four colour points"}, {"value": "mesh", "label": "Warped mesh"}], "live": true},
+{"id": "colours", "label": "Colours", "type": "range", "min": 2, "max": 4, "step": 1, "live": true},
+{"id": "c1", "label": "Colour 1 (unset, the window's own)", "type": "colour", "live": true},
+{"id": "c2", "label": "Colour 2", "type": "colour", "live": true},
+{"id": "c3", "label": "Colour 3", "type": "colour", "live": true},
+{"id": "c4", "label": "Colour 4", "type": "colour", "live": true},
+{"id": "stop2", "label": "Colour 2's place (of three or four)", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.4, "live": true},
+{"id": "stop3", "label": "Colour 3's place (of four)", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.7, "live": true},
+{"id": "angle", "label": "Angle (degrees)", "type": "range", "min": 0, "max": 359, "step": 1, "live": true},
+{"id": "cx", "label": "Centre across", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.5, "live": true},
+{"id": "cy", "label": "Centre up", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.5, "live": true},
+{"id": "scale", "label": "Scale", "type": "range", "min": 0.2, "max": 3, "step": 0.05, "default": 1, "live": true},
+{"id": "repeat", "label": "Beyond its ends", "type": "choice", "options": [{"value": "clamp", "label": "Hold the end colours"}, {"value": "repeat", "label": "Repeat"}, {"value": "mirror", "label": "Mirror"}], "default": "clamp", "live": true},
+{"id": "drift", "label": "Drift speed", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0, "live": true},
+{"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
+]
+</script>
+</head>
+<body>
+<script>
+// ---- Termpaper background kit: the same in every page of backgrounds/ (scripts/backgrounds/kit.js;
+// node scripts/backgrounds/sync-kit.mjs puts it in each). One WebGL2 context, drawn at a capped frame
+// rate into a render target the quality scales against the window's own device pixels (1: one to one,
+// 0.5: half each way), remade only once a resize has ended; in screen space only the window's own part
+// of the desktop-sized scene is drawn. Paused while hidden, and a still picture where WebGL2 is missing
+// or lost.
+//
+// The rule for a page: its frame is a pure function of (seed, exact local time, settings, quality, size,
+// and the sound's events). No state carried from one frame to the next, no Math.random, no counting
+// frames, no time summed frame by frame, no seeding from the clock: time is `now()` (the exact local
+// clock, or the `t` the page was given), randomness is `rand(seed, ...keys)`, and the same inputs draw the
+// same picture in every window. The one memory is the record of the sound heard in the last 10 s, from
+// which the events and gates are derived, never simulation state. Raw loudness only opens slow gates;
+// events come from a band group's rise against the others; each event's effect is a fixed envelope that
+// ends within 10 s. Shaders are given time as phases (`loop`, `phase`), never as a large number. ----
+const Kit = (() => {
+  'use strict';
+  const query = new URLSearchParams(location.search);
+  // What Termpaper hands the page through its runtime: its quality, its settings' values (saved per page
+  // address; over the query's and the page's own defaults) and its seed, and their changes.
+  const host = window.termpaperParams && typeof window.termpaperParams.get === 'function' ? window.termpaperParams : null;
+  let given = host ? host.get() : null;
+  const changed = new Set();
+  if (host) host.onChange((p) => { given = p; for (const f of changed) f(); });
+  /** The page's own settings and their defaults (its `application/termpaper-params` block). */
+  const declared = (() => {
+    try {
+      const block = document.querySelector('script[type="application/termpaper-params"]');
+      return block ? JSON.parse(block.textContent || '[]') : [];
+    } catch (e) { return []; }
+  })();
+  /** Setting `name`: Termpaper's saved value, else the query's, else the page's declared default, else `fallback`. */
+  const param = (name, fallback) => {
+    const saved = given && given.values ? given.values[name] : undefined;
+    if (saved !== undefined) return saved;
+    if (query.has(name)) return query.get(name);
+    const own = declared.find((d) => d && d.id === name);
+    return own && own.default !== undefined ? own.default : fallback;
+  };
+  /** Switch `name`: on for true, 1, 'true' or 'on'. */
+  const flag = (name, fallback = false) => {
+    const v = param(name, fallback);
+    return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
+  };
+  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const colour = (name, fallback = '#ffffff') => {
+    const v = String(param(name, fallback));
+    const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  };
+  /** Whether setting `name` is given (saved, or in the query), not left to the page. */
+  const has = (name) => (given && given.values && given.values[name] !== undefined) || query.has(name);
+  /** Setting `name` as a number within lo..hi, or `fallback` when it is not given. */
+  const num = (name, fallback, lo = -Infinity, hi = Infinity) => {
+    const v = parseFloat(String(param(name, '')));
+    return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+  };
+  /**
+   * The quality, 0 to 1: Termpaper's, or the `quality` parameter (0.5 by default). It is the render
+   * target's scale against the window's device pixels, and picks the page's tier of work (`tier`).
+   */
+  const quality = () => Math.min(1, Math.max(0, given && Number.isFinite(given.quality) ? given.quality : num('quality', 0.5, 0, 1)));
+  /** The tier of work the quality asks for: 0 (under 30%), 1 (to 55%, the default's), 2 (to 80%), 3. */
+  const tier = () => { const q = quality(); return q < 0.3 ? 0 : q < 0.55 ? 1 : q < 0.8 ? 2 : 3; };
+  /** The page's seed: its window's (Termpaper's), or the `seed` parameter, or 413. */
+  const seed = () => (given && Number.isFinite(given.seed) ? given.seed >>> 0 : num('seed', 413) >>> 0);
+  /** The forced time (`t`: an ISO date or milliseconds since the epoch), as the local clock reads it then. */
+  const forced = (() => {
+    const t = query.get('t');
+    if (!t) return null;
+    const utc = /^-?\d+$/.test(t) ? Number(t) : Date.parse(t);
+    return Number.isFinite(utc) ? utc - new Date(utc).getTimezoneOffset() * 60000 : null;
+  })();
+  /** The exact local time, in milliseconds since the epoch plus the local offset (or the forced time). */
+  const now = () => (forced !== null ? forced
+    : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
+  const html = document.documentElement;
+  /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
+  const state = {
+    page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, tier: 0, seed: 0,
+    // The render target: the whole scene's size (`full`), the canvas's (`width`, `height`), the part of
+    // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
+    // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
+    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, slices: 1, sliced: false, starsInTurn: null, starsHeard: null,
+    pixels: null, pixelsCoarse: null, pixelsSig: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null, continuity: null,
+  };
+  let more = () => null;
+  window.termpaperInfo = () => ({ ...state, extra: more() });
+
+  /**
+   * A number 0..1 from a seed and any keys (numbers or text), the same for the same ones each time: the
+   * page's randomness (rand(seed, star, 'x')).
+   */
+  const rand = (s, ...keys) => {
+    let h = (s >>> 0) ^ 0x9e3779b9;
+    for (const k of keys) {
+      const text = String(k);
+      for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+      h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+      h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+      h ^= h >>> 16;
+    }
+    h = Math.imul(h ^ (h >>> 15), h | 1);
+    h ^= h + Math.imul(h ^ (h >>> 7), h | 61);
+    return ((h ^ (h >>> 14)) >>> 0) / 4294967296;
+  };
+
+  /**
+   * A seeded sequence of numbers 0..1, each call the next: for a computation run from a fixed start each
+   * time (a game round's plan, from the seed and the round), never carried from frame to frame.
+   */
+  const stream = (seed) => {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  // ---- Sound, by the rules: a band group counts only against the mean of the others, an onset is a
+  // sudden rise of that balance, raw loudness only opens slow gates, and every effect of an event is a
+  // fixed envelope from its onset time, its group, its strength and the seed, over at most 10 s.
+  //
+  // The one memory a page keeps is the record of what it heard: the frames of the last 10 s (from
+  // Termpaper, stamped with when they were heard, the same for every window). The events and the gates
+  // are pure functions of that record and the time, so every window hearing the same sound finds the same
+  // onsets, give or take a frame. ----
+  const BANDS = 32;
+  const GROUPS = ['low', 'mid', 'high'];
+  /** The bands of each group: under 150 Hz, to 1.5 kHz, above. */
+  const RANGES = [[0, 8], [8, 20], [20, 32]];
+  /** The record holds 20 s: an onset's place in the stars' round counts the onsets of the 10 s before it. */
+  const RECORD_MS = 20500;
+  const LIFE_MS = 10000;
+  /**
+   * An onset: the balance up by RISE (the low group's higher: its few bins swing more by chance) over its
+   * lowest of the last LOOKBACK ms, the group itself up by RAW. Each frame's groups are the mean of its
+   * own and the frame before's, so a one-frame swing counts for half.
+   */
+  const ONSET = { rise: [0.16, 0.12, 0.12], raw: 0.06, floor: 0.1, lookback: 300, refractory: 160 };
+  const record = [];
+  let recordVersion = 0;
+  const groupsOf = (bands) => RANGES.map(([a, b]) => {
+    let s = 0;
+    for (let i = a; i < b; i++) s += bands[i] || 0;
+    return s / (b - a);
+  });
+  const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
+  /** Local milliseconds of a UTC time, as now() counts. */
+  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
+  const keep = (frame) => {
+    const at = localOf(frame.at || Date.now());
+    if (record.length && at <= record[record.length - 1].at) return;
+    const bands = Float32Array.from(frame.bands || []);
+    const raw = groupsOf(bands);
+    const before = record[record.length - 1];
+    const g = before ? raw.map((v, i) => (v + before.raw[i]) / 2) : raw;
+    record.push({ at, bands, raw, g, level: frame.level || 0 });
+    while (record.length && record[0].at < at - RECORD_MS) record.shift();
+    recordVersion++;
+  };
+  /**
+   * The onsets in `frames` (sorted by time): for each group, the first frame of a run in which its balance
+   * rose sharply over its lowest of the lookback, the group itself rose too, and it is not faint. A frame
+   * without a full lookback before it in the record is not judged (a window that joins late agrees from
+   * then on).
+   */
+  const detect = (frames) => {
+    const found = [];
+    const start = frames.length ? frames[0].at : 0;
+    const hit = frames.map(() => [false, false, false]);
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (f.at - ONSET.lookback < start) continue;
+      const bal = balanceOf(f.g);
+      for (let x = 0; x < 3; x++) {
+        let lowBal = Infinity, lowRaw = Infinity;
+        for (let j = i - 1; j >= 0 && frames[j].at >= f.at - ONSET.lookback; j--) {
+          lowBal = Math.min(lowBal, balanceOf(frames[j].g)[x]);
+          lowRaw = Math.min(lowRaw, frames[j].g[x]);
+        }
+        if (lowBal === Infinity) continue;
+        const rise = bal[x] - lowBal;
+        hit[i][x] = rise > ONSET.rise[x] && f.g[x] - lowRaw > ONSET.raw && f.g[x] > ONSET.floor;
+        if (!hit[i][x]) continue;
+        let first = true;
+        for (let j = i - 1; j >= 0 && frames[j].at > f.at - ONSET.refractory; j--) if (hit[j][x]) first = false;
+        if (first) {
+          found.push({
+            t: f.at, group: GROUPS[x], strength: Math.min(1, 0.3 + 0.7 * (rise - ONSET.rise[x]) / 0.3),
+            pan: Math.max(-1, Math.min(1, bal[2] - bal[0])),
+          });
+        }
+      }
+    }
+    return found;
+  };
+  let detected = { version: -1, events: [] };
+  /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
+  const forcedEvents = (() => {
+    const text = query.get('events');
+    if (text === null) return null;
+    return text.split(',').filter(Boolean).map((e) => {
+      const [group, ago, strength, pan] = e.split(':');
+      return { group, ago: parseFloat(ago) || 0, strength: parseFloat(strength ?? '1'), pan: parseFloat(pan ?? '0') || 0 };
+    }).filter((e) => GROUPS.includes(e.group));
+  })();
+  const forcedGates = (() => {
+    const text = query.get('gates');
+    if (text === null) return null;
+    return Object.fromEntries(text.split(',').filter(Boolean).map((g) => {
+      const [name, v] = g.split(':');
+      return [name, Math.max(0, Math.min(1, parseFloat(v ?? '1')))];
+    }));
+  })();
+  /** The harness's probe: what a frame is drawn with in place of sound, while it measures the page. */
+  let probe = null;
+  /** Sound strength: the page's setting `sound`, 0 to 1 (0, no sound for this page). */
+  const strength = () => num('sound', 1, 0, 1);
+  /** The events of the last 10 s at `at` (local ms), oldest first, their strength by the page's. */
+  const eventsAt = (at) => {
+    const s = strength();
+    if (s <= 0) return [];
+    let list;
+    if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else if (forcedEvents) list = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    else {
+      if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+      list = detected.events;
+    }
+    return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+  };
+  /**
+   * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
+   * over a second, at any time in the last two (so it holds about 2 s), against `over`.
+   */
+  const gateAt = (at, name, over = 0.4) => {
+    if (strength() <= 0) return 0;
+    if (probe) return probe.gates[name] ?? 0;
+    if (forcedGates) return forcedGates[name] ?? 0;
+    const x = GROUPS.indexOf(name);
+    let most = 0;
+    for (let end = at; end >= at - 2000; end -= 250) {
+      let sum = 0, n = 0;
+      for (let i = record.length - 1; i >= 0 && record[i].at > end - 1000; i--) {
+        if (record[i].at > end) continue;
+        sum += x < 0 ? record[i].level : record[i].g[x];
+        n++;
+      }
+      // A second needs most of its frames heard to count.
+      if (n >= 20) most = Math.max(most, sum / n);
+    }
+    const v = Math.max(0, Math.min(1, (most - over + 0.05) / 0.1));
+    return v * v * (3 - 2 * v);
+  };
+  /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
+  const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
+  /**
+   * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Without sound (Sound
+   * strength 0, or nothing heard for 2 s) each group holds a steady brightness of its own from the seed.
+   * With sound, each onset (of any band group) triggers the next group in turn (its place in the round is
+   * the count of the onsets in the 10 s before it), its flash lifting the group toward full brightness.
+   */
+  const starsAt = (at, s) => {
+    const base = [0, 1, 2, 3].map((g) => 0.42 + 0.3 * rand(s, 'starGroup', g));
+    const out = [0, 0, 0, 0];
+    const strengthNow = strength();
+    const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
+    if (heard) {
+      let all;
+      if (probe) all = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+      else if (forcedEvents) all = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+      else {
+        if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+        all = detected.events;
+      }
+      all = all.filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
+      for (let i = 0; i < all.length; i++) {
+        const e = all[i];
+        const age = (at - e.t) / 1000;
+        if (age >= 6) continue;
+        let rank = 0;
+        for (let j = i - 1; j >= 0 && all[j].t >= e.t - LIFE_MS; j--) rank++;
+        out[rank % 4] += e.strength * strengthNow * env.flash(age, 0.7, 6);
+      }
+    }
+    const v = out.map((x, g) => base[g] + (1 - base[g]) * Math.min(1.4, x));
+    // How far each group is lifted by its triggers, 0 to 1.4 (the harness reads the turn from it).
+    v.lift = out.map((x) => Math.min(1.4, x));
+    v.heard = !!heard;
+    return v;
+  };
+  let unlisten = null;
+  const followListening = () => {
+    const want = strength() > 0;
+    const s = window.termpaperSound;
+    if (want && !unlisten && s && typeof s.listen === 'function') unlisten = s.listen(keep);
+    else if (!want && unlisten) {
+      unlisten();
+      unlisten = null;
+      record.length = 0;
+      recordVersion++;
+    }
+    state.sound = want ? (unlisten ? 'listening' : 'none') : 'off';
+  };
+
+  /** The envelopes an event's effect follows, from its age in seconds; each is 0 from its life on (at most 10 s). */
+  const env = {
+    /**
+     * A push: up quickly (over about `rise` s), then back to 0 by `life`: smoothly, never faster than it
+     * came, or with `rock`, swinging back past 0 that many times as it settles (a sway).
+     */
+    push(age, { rise = 0.12, life = 8, rock = 0 } = {}) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const up = 1 - Math.exp(-age / rise);
+      const x = age / end;
+      const down = rock ? Math.cos(Math.PI * 2 * rock * x) * (1 - x) * (1 - x) : 1 - x * x * (3 - 2 * x);
+      return up * down;
+    },
+    /** A flash: at once, then fading (by half every `half` s), to 0 by `life`. */
+    flash(age, half = 0.3, life = 3) {
+      const end = Math.min(life, 10);
+      if (!(age >= 0) || age >= end) return 0;
+      const x = age / end;
+      return Math.pow(0.5, age / half) * (1 - x * x);
+    },
+    /** A ripple: the radius it has reached at `speed` a second, and how strong it still is (a flash). */
+    ripple(age, speed = 1, half = 0.6, life = 4) {
+      return { radius: Math.max(0, age) * speed, strength: env.flash(age, half, life) };
+    },
+  };
+
+  /**
+   * A deterministic path: a point at path time `s` for the seed and a key, a sum of slow sines (`size` each
+   * way, `period` the slowest's in seconds). Add pushes to `s` to move a thing along it.
+   */
+  const path = (seed, key, s, { size = [1, 1, 1], period = 60, parts = 3 } = {}) => size.map((amp, axis) => {
+    let v = 0;
+    for (let i = 0; i < parts; i++) {
+      const f = (1 + i + rand(seed, key, axis, i, 'f')) / period;
+      v += amp * Math.sin(2 * Math.PI * (f * s + rand(seed, key, axis, i, 'p'))) / (1 + i);
+    }
+    return v / 1.6;
+  });
+
+  // Column-major 4x4 matrices.
+  const m4 = {
+    perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+    },
+    lookAt(eye, at, up) {
+      let zx = eye[0] - at[0], zy = eye[1] - at[1], zz = eye[2] - at[2];
+      let l = Math.hypot(zx, zy, zz) || 1;
+      zx /= l; zy /= l; zz /= l;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      l = Math.hypot(xx, xy, xz) || 1;
+      xx /= l; xy /= l; xz /= l;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]), -(yx * eye[0] + yy * eye[1] + yz * eye[2]), -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1,
+      ]);
+    },
+    multiply(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        let s = 0;
+        for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+        o[c * 4 + r] = s;
+      }
+      return o;
+    },
+  };
+
+  const glsl = {
+    /** A full-screen triangle with no attributes: vUv 0..1 over the screen. */
+    screen: 'out vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n',
+    /** The pixel's place in the whole scene (gl_FragCoord is the canvas's, which may hold only a part). */
+    frag: 'uniform vec2 kOrigin;\nvec2 fragPx() { return gl_FragCoord.xy + kOrigin; }\n',
+    /**
+     * Hashes, value noise, fbm and curl noise. Every hash is the seed's own (`kSeed`, set by the kit from
+     * the page's seed as each program is used), so whatever a page scatters or shapes with them differs
+     * from window to window, and is the same for the same seed.
+     */
+    noise: `
+uniform vec3 kSeed;
+float hash11(float p) { p = fract((p + kSeed.x) * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float hash12(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hash13(vec3 p) { p = fract((p + kSeed) * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec2 hash22(vec2 p) { vec3 q = fract((vec3(p.xyx) + kSeed) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 hash33(vec3 p) { p = fract((p + kSeed) * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float noise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), u.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), u.x), u.y),
+    mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y),
+    u.z);
+}
+float fbm2(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * noise2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+float fbm3(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * noise3(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+vec3 noise3v(vec3 p) { return vec3(noise3(p), noise3(p + vec3(31.4, 7.1, 3.3)), noise3(p + vec3(-5.2, 17.8, -11.4))) * 2.0 - 1.0; }
+vec3 curl(vec3 p) {
+  const float e = 0.1;
+  vec3 x0 = noise3v(p - vec3(e, 0, 0)), x1 = noise3v(p + vec3(e, 0, 0));
+  vec3 y0 = noise3v(p - vec3(0, e, 0)), y1 = noise3v(p + vec3(0, e, 0));
+  vec3 z0 = noise3v(p - vec3(0, 0, e)), z1 = noise3v(p + vec3(0, 0, e));
+  return vec3((y1.z - y0.z) - (z1.y - z0.y), (z1.x - z0.x) - (x1.z - x0.z), (x1.y - x0.y) - (y1.x - y0.x)) / (2.0 * e);
+}
+`,
+  };
+
+  const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
+
+  /**
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
+   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
+   * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
+   * draws within one display frame: a target larger than that is drawn a band of rows at a time, up to 16 bands),
+   * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
+   * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
+   */
+  function start(o) {
+    state.page = o.name;
+    const cap = Math.max(1, o.fps || 30);
+    const fps = Math.min(cap, num('fps', cap, 1, cap));
+    state.fps = fps;
+    const scale = num('scale', 1, 0.1, 1);
+    // The render size by quality: a page's own size (`pixels`, 640 x 360 by default) at 0.6, from a
+    // sixteenth of it at 0 (160 x 90) to 2.25 times it at 1 (960 x 540), its sides growing evenly. A page
+    // drawn on a fixed grid of its own (`lines` and `pixelated`) keeps it.
+    let gl = null;
+    let app = null;
+    /** The time of the frame being drawn (local ms). */
+    let frameAt = now();
+    let running = false;
+    let told = false;
+    let timer = 0;
+    let raf = 0;
+    let due = 0;
+    const stop = () => {
+      running = false;
+      clearTimeout(timer);
+      if (raf) cancelAnimationFrame(raf);
+      timer = 0;
+      raf = 0;
+    };
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;display:block'
+      + (o.pixelated ? ';image-rendering:crisp-edges;image-rendering:pixelated' : '');
+    /** The part of the page this window shows (Termpaper's word, in screen space), in CSS px; null: all. */
+    let part = null;
+    /** Drawn round the part, for what bleeds over its edge (glow, bokeh), in CSS px. */
+    const MARGIN = 24;
+    /** The whole scene's size and the canvas's corner in it (from the bottom, as GL counts), in target px. */
+    let full = [1, 1];
+    let origin = [0, 0];
+    document.body.appendChild(canvas);
+    const still = (why, kind) => {
+      stop();
+      state.gl = kind;
+      state.error = why;
+      canvas.style.display = 'none';
+      html.style.background = o.still || '#000';
+      html.dataset.background = kind;
+      if (why) html.dataset.error = why;
+    };
+    followListening();
+    try {
+      gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
+    } catch (e) { gl = null; }
+    if (!gl) return still('no WebGL2', 'none');
+    /** The target's pixels a CSS px: the device's by the quality (a page on a fixed grid: the grid's). */
+    const ratio = () => (o.lines && o.pixelated
+      ? o.lines * Math.sqrt(scale) / Math.max(1, innerHeight)
+      : (window.devicePixelRatio || 1) * Math.max(0.05, quality()) * scale);
+    /** The layout for now: the whole scene's size, and the canvas's rect in it (from the top). */
+    const layout = () => {
+      const r = ratio();
+      const fw = Math.max(1, Math.round(innerWidth * r)), fh = Math.max(1, Math.round(innerHeight * r));
+      let x0 = 0, y0 = 0, x1 = fw, y1 = fh;
+      if (part) {
+        const clamp = (v, hi) => Math.max(0, Math.min(hi, v));
+        x0 = clamp(Math.floor((part.x - MARGIN) * r), fw);
+        y0 = clamp(Math.floor((part.y - MARGIN) * r), fh);
+        x1 = Math.max(x0 + 1, clamp(Math.ceil((part.x + part.w + MARGIN) * r), fw));
+        y1 = Math.max(y0 + 1, clamp(Math.ceil((part.y + part.h + MARGIN) * r), fh));
+      }
+      return { r, fw, fh, x0, y0, x1, y1 };
+    };
+    /** Set once the viewport is the kit's: the screen's viewport shifted again for a moved corner. */
+    let afterLayout = () => {};
+    /** Set once the harness's hashing is set up: a new layout is hashed afresh at the next frame. */
+    let relaid = () => {};
+    const apply = (l) => {
+      const cw = l.x1 - l.x0, ch = l.y1 - l.y0;
+      const grew = l.fw !== full[0] || l.fh !== full[1];
+      full = [l.fw, l.fh];
+      origin = [l.x0, l.fh - l.y1];
+      if (part) {
+        Object.assign(canvas.style, { left: `${l.x0 / l.r}px`, top: `${l.y0 / l.r}px`, width: `${cw / l.r}px`, height: `${ch / l.r}px` });
+      } else Object.assign(canvas.style, { left: '0px', top: '0px', width: '100%', height: '100%' });
+      state.full = [l.fw, l.fh];
+      state.part = part ? [part.x, part.y, part.w, part.h] : null;
+      state.dpr = window.devicePixelRatio || 1;
+      state.ratio = Math.round(l.r * 10000) / 10000;
+      if (cw !== canvas.width || ch !== canvas.height || !state.width) {
+        canvas.width = cw;
+        canvas.height = ch;
+        state.remakes++;
+      }
+      state.width = cw;
+      state.height = ch;
+      if (grew && app && app.resize) app.resize(l.fw, l.fh);
+      afterLayout();
+      relaid();
+    };
+    // A resize remakes the target only once it has ended (no resize for SETTLE ms): meanwhile the last one
+    // is stretched. A move of the part alone (a window moved in screen space) is drawn at once.
+    const SETTLE = 300;
+    let settle = 0;
+    const size = (now) => {
+      const l = layout();
+      const same = l.x1 - l.x0 === canvas.width && l.y1 - l.y0 === canvas.height && l.fw === full[0] && l.fh === full[1];
+      clearTimeout(settle);
+      if (now || same || !state.width) apply(l);
+      else settle = setTimeout(() => apply(layout()), SETTLE);
+    };
+    size(true);
+
+    const vao = gl.createVertexArray();
+    // The page draws the whole scene's coordinates (`width`, `height`, and its viewports in them); on the
+    // screen the kit shifts each viewport by the canvas's corner, so only the part's pixels are drawn, and
+    // a program that declares `kOrigin` (glsl.frag's fragPx) is told the shift for its own pixel patterns.
+    // While the whole scene is captured (`capture`), the screen is a target of the whole scene's size.
+    let capture = null;
+    let onScreen = true;
+    const rawBind = gl.bindFramebuffer.bind(gl), rawViewport = gl.viewport.bind(gl), rawUse = gl.useProgram.bind(gl);
+    // The viewport last asked for, set again (shifted or not) whenever the target changes.
+    let asked = [0, 0, 1, 1];
+    const setViewport = () => (onScreen && !capture
+      ? rawViewport(asked[0] - origin[0], asked[1] - origin[1], asked[2], asked[3])
+      : rawViewport(asked[0], asked[1], asked[2], asked[3]));
+    gl.bindFramebuffer = (target, fb) => {
+      if (target === gl.READ_FRAMEBUFFER) return rawBind(target, fb);
+      onScreen = fb === null;
+      rawBind(target, fb === null ? (capture ? capture.fbo : slicing ? kept.fbo : null) : fb);
+      setViewport();
+      if (slicing) { if (onScreen) scissorScreen(); else gl.disable(gl.SCISSOR_TEST); }
+    };
+    gl.viewport = (x, y, w, h) => { asked = [x, y, w, h]; setViewport(); };
+    afterLayout = () => { setViewport(); whole = true; };
+    // Progressive drawing, for a costly page whose target holds more pixels than it draws in a display
+    // frame (`o.slicePixels`): it is drawn into a kept picture (`kept`) a band of rows at a time, round
+    // `slices` bands, and the whole kept picture is shown each frame, so the display keeps its rate and a
+    // full-quality picture completes over a few frames. The page's own passes at the whole scene's size
+    // are cut to the same band where it says so (`slice`). A new layout, a capture and a probe draw whole.
+    let slices = 1, band = 0, kept = null, slicing = false, whole = true;
+    const keptFor = () => {
+      const w = canvas.width, h = canvas.height;
+      if (kept && kept.w === w && kept.h === h) return kept;
+      if (kept) { gl.deleteTexture(kept.tex); gl.deleteFramebuffer(kept.fbo); if (kept.depth) gl.deleteRenderbuffer(kept.depth); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer();
+      rawBind(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      let depth = null;
+      if (o.depth) {
+        depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      }
+      rawBind(gl.FRAMEBUFFER, null);
+      kept = { tex, fbo, depth, w, h };
+      return kept;
+    };
+    /** This frame's band, as rows of the canvas [y0, y1) from the bottom. */
+    const bandRows = () => {
+      const h = canvas.height;
+      return [Math.floor(band * h / slices), Math.floor((band + 1) * h / slices)];
+    };
+    const scissorScreen = () => {
+      const [y0, y1] = bandRows();
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, y0, canvas.width, y1 - y0);
+    };
+    gl.useProgram = (p) => {
+      rawUse(p);
+      const at = p && p.u ? p.u.kOrigin : null;
+      if (at) gl.uniform2f(at, capture ? 0 : origin[0], capture ? 0 : origin[1]);
+      const own = p && p.u ? p.u.kSeed : null;
+      if (own) gl.uniform3fv(own, seedShift());
+    };
+    // The seed's shift of the shaders' hashes (glsl.noise): three numbers 0 to 97, kept per seed.
+    let shiftFor = null, shift = null;
+    const seedShift = () => {
+      const s = seed();
+      if (shiftFor !== s) { shiftFor = s; shift = [0, 1, 2].map((i) => Math.round(rand(s, 'kSeed', i) * 97 * 1000) / 1000); }
+      return shift;
+    };
+    const program = (vs, fs, varyings) => {
+      const shader = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, HEAD + src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+          throw new Error(`${type === gl.VERTEX_SHADER ? 'vertex' : 'fragment'} shader: ${gl.getShaderInfoLog(s)}`);
+        }
+        return s;
+      };
+      const p = gl.createProgram();
+      gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs || 'out vec4 o;\nvoid main() { o = vec4(0.0); }\n'));
+      if (varyings) gl.transformFeedbackVaryings(p, varyings, gl.INTERLEAVED_ATTRIBS);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`link: ${gl.getProgramInfoLog(p)}`);
+      const found = new Map();
+      p.u = new Proxy({}, {
+        get: (_, name) => {
+          if (!found.has(name)) found.set(name, gl.getUniformLocation(p, name));
+          return found.get(name);
+        },
+      });
+      return p;
+    };
+    const buffer = (data, usage) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return b;
+    };
+    /** A vertex array for `prog` from parts: { buffer, layout: [[name, floats]...], divisor }. */
+    const mesh = (prog, parts) => {
+      const v = gl.createVertexArray();
+      gl.bindVertexArray(v);
+      for (const part of parts) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
+        const stride = part.layout.reduce((s, [, n]) => s + n, 0) * 4;
+        let off = 0;
+        for (const [name, n] of part.layout) {
+          const loc = gl.getAttribLocation(prog, name);
+          if (loc >= 0) {
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, n, gl.FLOAT, false, stride, off);
+            gl.vertexAttribDivisor(loc, part.divisor || 0);
+          }
+          off += n * 4;
+        }
+      }
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return v;
+    };
+    // A cycle's start for the seed: a fraction of its period (per period), the same for `loop`, `phase`
+    // and `lap`, so a count of cycles turns over exactly when its loop does.
+    const cycleStart = (period) => rand(seed(), 'cycle', Math.round(period * 1e4));
+    // The periods the page's cycles were asked for (the continuity reading checks each one's wrap).
+    const periodsAsked = new Set();
+    const cycleAt = (period) => {
+      periodsAsked.add(period);
+      const ms = period * 1000;
+      return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
+    };
+    const api = {
+      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      /** The time of the frame being drawn (local ms). */
+      now: () => frameAt,
+      /**
+       * The frame's time within a cycle of `period` seconds, 0 to 1: precise however late the clock, and
+       * started at a point of its own for the seed and the period (so two windows' motions are not in step).
+       */
+      loop: (period) => cycleAt(period),
+      /** The same as an angle, 0 to 2 pi. */
+      phase: (period) => 2 * Math.PI * cycleAt(period),
+      /**
+       * A clock running at the rate setting `id` (a range the manifest marks `clock`), in seconds: kept
+       * where it was at each change of rate (Termpaper saves the change's real time, `<id>-t0`, and the
+       * clock's time then, `<id>-c0`), so it never jumps; `now x rate` before any change.
+       */
+      clock: (id, rate) => {
+        const r = num(id, rate);
+        const utc = frameAt + new Date(frameAt).getTimezoneOffset() * 60000;
+        return num(`${id}-c0`, 0) + (utc - num(`${id}-t0`, 0)) / 1000 * r;
+      },
+      /**
+       * How many cycles of `period` seconds have begun: it steps up exactly as `loop(period)` goes back to
+       * 0 (a page that counts cycles itself would step at another moment than its loop's: a jump).
+       */
+      lap: (period) => { periodsAsked.add(period); return Math.floor(frameAt / (period * 1000) + cycleStart(period)); },
+      /** The sound's events of the last 10 s at the frame's time, each { t, group, strength, pan }, with its `age` in s. */
+      events: () => eventsAt(frameAt).map((e) => ({ ...e, age: (frameAt - e.t) / 1000 })),
+      /** A slow gate (see gateAt), 0 to 1, for the frame's time. */
+      gate: (name, over) => gateAt(frameAt, name, over),
+      /** The sum of pushes (env.push with `shape`) of the events `pick` keeps, each by its strength. */
+      pushes(shape, pick = () => true) {
+        let sum = 0;
+        for (const e of eventsAt(frameAt)) if (pick(e)) sum += e.strength * env.push((frameAt - e.t) / 1000, shape);
+        return sum;
+      },
+      /** The frames heard in the last `ms` (the live trace's). */
+      frames: (ms) => framesAt(frameAt, ms),
+      /** Sound strength, 0 to 1. */
+      get strength() { return strength(); },
+      get seed() { return seed(); },
+      get quality() { return quality(); },
+      /** The whole scene's size in target pixels (the canvas may hold only a part of it). */
+      get width() { return full[0]; },
+      get height() { return full[1]; },
+      /** The tier of work (0 to 3) the quality asks for, and the value of a list for it (`tiered(a, b, c, d)`). */
+      get tier() { return tier(); },
+      tiered: (...v) => v[Math.min(v.length - 1, tier())],
+      /** The four star groups' brightness at the frame's time (see starsAt), each 0.45 to about 1. */
+      stars: () => {
+        const v = starsAt(frameAt, seed());
+        state.stars = v.map((x) => Math.round(x * 100) / 100);
+        state.starsHeard = v.heard;
+        // With made-up onsets (the harness's), whether they lit the groups in turn: the latest's group
+        // brightest, each earlier one's dimmer.
+        if (forcedEvents && forcedEvents.length) {
+          const n = forcedEvents.filter((e) => e.ago < 6).length;
+          let inTurn = n > 0;
+          for (let i = 1; i < Math.min(n, 4); i++) if (!(v.lift[(n - i) % 4] > v.lift[(n - i - 1) % 4])) inTurn = false;
+          state.starsInTurn = inTurn;
+        }
+        return v;
+      },
+      /**
+       * While drawing progressively, cuts the page's own pass into the frame's band (for a target of the
+       * whole scene's size, bound now); `unslice` lifts the cut. Nothing otherwise.
+       */
+      slice() {
+        if (!slicing) return;
+        const [y0, y1] = bandRows();
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, y0 + origin[1], full[0], y1 - y0);
+      },
+      unslice() { if (slicing) gl.disable(gl.SCISSOR_TEST); },
+      /** What `termpaperInfo` adds of the page's own (`extra`). */
+      info(f) { more = f; },
+      /** Draws the full-screen triangle (glsl.screen) with the program in use. */
+      fullscreen() {
+        gl.bindVertexArray(vao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      },
+    };
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      still('the WebGL context was lost', 'lost');
+    });
+    try {
+      app = o.setup(api);
+    } catch (e) {
+      return still(String((e && e.message) || e), 'failed');
+    }
+    state.gl = 'webgl2';
+    html.dataset.background = 'running';
+    // With the gputime parameter, each frame's GPU time where the engine can tell it (a timer query).
+    const gpuTimer = num('gputime', 0) ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
+    const timing = [];
+    const timed = (draw) => {
+      if (!gpuTimer) return draw();
+      const q = gl.createQuery();
+      gl.beginQuery(gpuTimer.TIME_ELAPSED_EXT, q);
+      try { draw(); } finally { gl.endQuery(gpuTimer.TIME_ELAPSED_EXT); }
+      timing.push(q);
+      while (timing.length && gl.getQueryParameter(timing[0], gl.QUERY_RESULT_AVAILABLE)) {
+        const done = timing.shift();
+        if (!gl.getParameter(gpuTimer.GPU_DISJOINT_EXT)) {
+          const ms = gl.getQueryParameter(done, gl.QUERY_RESULT) / 1e6;
+          state.gpuMs = state.gpuMs === null ? ms : Math.round((state.gpuMs * 0.9 + ms * 0.1) * 1000) / 1000;
+        }
+        gl.deleteQuery(done);
+      }
+      if (timing.length > 8) gl.deleteQuery(timing.shift());
+    };
+    // A resize, heard or found at a frame (an engine may hold its event back): each restarts the wait.
+    let seen = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+    const resized = () => {
+      const now = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+      if (now.every((v, i) => v === seen[i])) return;
+      seen = now;
+      if (state.gl === 'webgl2') size(false);
+    };
+    addEventListener('resize', resized);
+    // Termpaper's word of the part this window shows (screen space), or null for the whole page.
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !e.data || e.data.termpaperBackground !== 'part') return;
+      const v = e.data.part;
+      const next = v && [v.x, v.y, v.w, v.h].every(Number.isFinite) && v.w > 0 && v.h > 0 ? { x: v.x, y: v.y, w: v.w, h: v.h } : null;
+      if (JSON.stringify(next) === JSON.stringify(part)) return;
+      part = next;
+      if (state.gl === 'webgl2') size(false);
+    });
+
+    // With the pixelhash parameter, a hash of the whole scene the frame drew (the harness compares
+    // windows' with it), drawn again off screen at the whole scene's size every half second; and how
+    // much of the canvas matches that scene where it lies in it (`partMatch`: its parts line up).
+    const hashing = num('pixelhash', 0) > 0;
+    let readBack = new Uint8Array(0);
+    const hashOf = (px) => {
+      let hash = 0x811c9dc5;
+      for (let i = 0; i < px.length; i += 4) hash = Math.imul(hash ^ (px[i] | (px[i + 1] << 8) | (px[i + 2] << 16)), 0x01000193);
+      return (hash >>> 0).toString(16);
+    };
+    /** The canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
+    /** 32 x 18 blocks' mean light, 0 to 255, of pixels `px` (`w` x `h`, RGBA). */
+    const signature = (px, w, h) => {
+      const sig = [];
+      for (let j = 0; j < 18; j++) for (let i = 0; i < 32; i++) {
+        const x0 = Math.floor(i * w / 32), x1 = Math.floor((i + 1) * w / 32), y0 = Math.floor(j * h / 18), y1 = Math.floor((j + 1) * h / 18);
+        let sum = 0, n = 0;
+        for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) { const q = (y * w + x) * 4; sum += 0.3 * px[q] + 0.59 * px[q + 1] + 0.11 * px[q + 2]; n++; }
+        sig.push(n ? Math.round(sum / n * 10) / 10 : 0);
+      }
+      return sig;
+    };
+    /** The signature of what the canvas holds now. */
+    const canvasSig = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return signature(readBack, w, h);
+    };
+    const pixelHash = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return hashOf(readBack);
+    };
+    let capturedAt = -Infinity;
+    relaid = () => { capturedAt = -Infinity; };
+    const captureWhole = (at) => {
+      const [fw, fh] = full;
+      const fbo = gl.createFramebuffer();
+      const tex = gl.createRenderbuffer();
+      rawBind(gl.FRAMEBUFFER, fbo);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, tex);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, fw, fh);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, tex);
+      let depth = null;
+      if (o.depth) {
+        depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, fw, fh);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      }
+      const whole = new Uint8Array(fw * fh * 4);
+      const mine = new Uint8Array(canvas.width * canvas.height * 4);
+      try {
+        rawBind(gl.FRAMEBUFFER, null);
+        gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, mine);
+        capture = { fbo };
+        rawBind(gl.FRAMEBUFFER, fbo);
+        onScreen = true;
+        rawViewport(0, 0, fw, fh);
+        gl.clear(gl.COLOR_BUFFER_BIT | (o.depth ? gl.DEPTH_BUFFER_BIT : 0));
+        drawAt(at);
+        rawBind(gl.FRAMEBUFFER, fbo);
+        gl.readPixels(0, 0, fw, fh, gl.RGBA, gl.UNSIGNED_BYTE, whole);
+      } finally {
+        capture = null;
+        rawBind(gl.FRAMEBUFFER, null);
+        onScreen = true;
+        setViewport();
+        gl.deleteFramebuffer(fbo);
+        gl.deleteRenderbuffer(tex);
+        if (depth) gl.deleteRenderbuffer(depth);
+      }
+      state.pixels = hashOf(whole);
+      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      {
+        let hc = 0x811c9dc5;
+        for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
+          let r = 0, g = 0, b = 0, n = 0;
+          for (let y = by; y < Math.min(fh, by + 16); y++) for (let x = bx; x < Math.min(fw, bx + 16); x++) { const i = (y * fw + x) * 4; r += whole[i]; g += whole[i + 1]; b += whole[i + 2]; n++; }
+          hc = Math.imul(hc ^ (((r / n) >> 3) | (((g / n) >> 3) << 5) | (((b / n) >> 3) << 10)), 0x01000193);
+        }
+        state.pixelsCoarse = (hc >>> 0).toString(16);
+        // And a signature: 32 x 18 blocks' mean light, 0 to 255 (the harness compares windows' within a
+        // tolerance: a GPU may draw the same frame twice a few last bits apart).
+        state.pixelsSig = signature(whole, fw, fh);
+      }
+      let same = 0, n = 0;
+      const [ox, oy] = origin;
+      for (let y = 0; y < canvas.height; y += 2) for (let x = 0; x < canvas.width; x += 2) {
+        const a = (y * canvas.width + x) * 4, b = ((y + oy) * fw + x + ox) * 4;
+        n++;
+        if (Math.abs(mine[a] - whole[b]) <= 3 && Math.abs(mine[a + 1] - whole[b + 1]) <= 3 && Math.abs(mine[a + 2] - whole[b + 2]) <= 3) same++;
+      }
+      state.partMatch = n ? Math.round(same / n * 1000) / 1000 : null;
+      state.partLinesUp = state.partMatch !== null && state.partMatch >= 0.995;
+    };
+    /** A frame drawn for local time `at` (ms): the page's draw, with the time and sound of that moment. */
+    const drawAt = (at) => {
+      frameAt = at;
+      const events = eventsAt(at);
+      const counts = { low: 0, mid: 0, high: 0 };
+      for (const e of events) counts[e.group]++;
+      state.events = counts;
+      app.draw(at / 1000);
+    };
+    // With the probe parameter (the harness's), the page measured once: its picture with no sound, with an
+    // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
+    const probing = num('probe', 0) > 0;
+    const measure = () => {
+      const at = Kit.now();
+      const one = (events) => {
+        probe = { events, gates: {} };
+        drawAt(at);
+        return pixelHash();
+      };
+      const result = {};
+      try {
+        result.none = one([]);
+        for (const g of GROUPS) result[g] = one([{ group: g, ago: 0.05, strength: 1, pan: 0 }]);
+        result.old = one(GROUPS.map((g) => ({ group: g, ago: 10.5, strength: 1, pan: 0 })));
+        // The verdicts: each group's onset changes the picture within 100 ms, and 10 s after the last
+        // event the picture is the no-sound one again.
+        result.reacts = Object.fromEntries(GROUPS.map((g) => [g, result[g] !== result.none]));
+        result.settles = result.old === result.none;
+      } finally {
+        probe = null;
+      }
+      drawAt(at);
+      state.probe = result;
+    };
+    // With the continuity parameter (the harness's), the page drawn without sound at its own frame steps
+    // over 4 s from now, and how much its picture changes from each frame to the next (the mean of its
+    // signature's blocks' changes): a frame changing far more than the frames round it is a jump (a
+    // cycle counted apart from its loop, a value re-picked, a wrap), where a motion speeding up changes
+    // each frame a little more than the last. `continuity` says how it went: the median and largest
+    // change, the largest spike (a change over the mean of the two before and the two after it, counted
+    // only where it changes the picture at all: more than 0.08 of 255) and where it is (ms from the
+    // start); then each cycle the page asked for (`loop`, `phase`, `lap`) across its next wrap, a spike
+    // there (`wraps`); and `smooth`: no spike of 3 or more.
+    const continuing = num('continuity', 0) > 0;
+    const measureContinuity = () => {
+      const at = Kit.now(), step = 1000 / fps, n = Math.round(4000 / step);
+      const changes = [];
+      let last = null;
+      try {
+        probe = { events: [], gates: {} };
+        for (let i = 0; i <= n; i++) {
+          drawAt(at + i * step);
+          const sig = canvasSig();
+          if (last) changes.push(sig.reduce((sum, v, j) => sum + Math.abs(v - last[j]), 0) / sig.length);
+          last = sig;
+        }
+      } finally {
+        probe = null;
+      }
+      // Each cycle the page asked for, across its next wrap (a phase scaled by a fraction, or counted
+      // apart from its loop, steps there): the change over the wrap against the changes either side.
+      const wraps = [];
+      const spikeOf = (c, round) => {
+        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+        return c > 0.08 ? c / Math.max(near, 0.02) : 0;
+      };
+      try {
+        probe = { events: [], gates: {} };
+        for (const period of [...periodsAsked].filter((v) => v * 1000 > step * 4).sort((a, b) => a - b).slice(0, 24)) {
+          const ms = period * 1000;
+          const from = ((((at % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
+          const wrapAt = at + Math.ceil((1 - from) * ms) ;
+          const sigs = [-2, -1, 0, 1].map((i) => { drawAt(wrapAt + i * step); return canvasSig(); });
+          const ch = [1, 2, 3].map((i) => sigs[i].reduce((sum, v, j) => sum + Math.abs(v - sigs[i - 1][j]), 0) / sigs[i].length);
+          wraps.push({ period, spike: +spikeOf(ch[1], [ch[0], ch[2]]).toFixed(1) });
+        }
+      } finally {
+        probe = null;
+      }
+      drawAt(at);
+      const sorted = [...changes].sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
+      const largest = sorted[sorted.length - 1];
+      let spike = 0, spikeAt = -1;
+      changes.forEach((c, i) => {
+        const round = [changes[i - 2], changes[i - 1], changes[i + 1], changes[i + 2]].filter((v) => v !== undefined);
+        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+        const r = c > 0.08 ? c / Math.max(near, 0.02) : 0;
+        if (r > spike) { spike = r; spikeAt = i; }
+      });
+      state.continuity = {
+        frames: changes.length, stepMs: +step.toFixed(1),
+        median: +median.toFixed(3), largest: +largest.toFixed(3),
+        spike: +spike.toFixed(1), atMs: spikeAt < 0 ? null : Math.round((spikeAt + 1) * step),
+        wraps, smooth: spike < 3 && wraps.every((w) => w.spike < 3),
+        changes: changes.map((c) => +c.toFixed(2)),
+      };
+    };
+    // A change of quality or settings: the size follows, listening follows Sound strength; the page hears
+    // it (`onParams`).
+    changed.add(() => {
+      followListening();
+      state.quality = quality();
+      state.tier = tier();
+      state.seed = seed();
+      if (state.gl === 'webgl2') size(true);
+    });
+    state.quality = quality();
+    state.tier = tier();
+    state.seed = seed();
+    const interval = 1000 / fps;
+    const plan = () => {
+      timer = setTimeout(() => {
+        timer = 0;
+        raf = requestAnimationFrame(frame);
+      }, Math.max(0, due - performance.now() - 4));
+    };
+    const frame = (now) => {
+      raf = 0;
+      if (!running) return;
+      resized();
+      try {
+        const at = Kit.now();
+        // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
+        // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
+        const per = num('slicepixels', o.slicePixels || 0, 0);
+        slices = per > 0 ? Math.max(1, Math.min(16, Math.ceil(canvas.width * canvas.height / per))) : 1;
+        state.slices = slices;
+        state.sliced = slices > 1;
+        if (slices > 1) {
+          keptFor();
+          slicing = !whole;
+          band = state.drawn % slices;
+          if (!slicing) { slicing = true; band = 0; slices = 1; }
+          rawBind(gl.FRAMEBUFFER, kept.fbo);
+          onScreen = true;
+          setViewport();
+          if (slices > 1) scissorScreen(); else gl.disable(gl.SCISSOR_TEST);
+          try { timed(() => drawAt(at)); } finally {
+            gl.disable(gl.SCISSOR_TEST);
+            slicing = false;
+            whole = false;
+            // The whole kept picture onto the screen.
+            rawBind(gl.READ_FRAMEBUFFER, kept.fbo);
+            rawBind(gl.DRAW_FRAMEBUFFER, null);
+            gl.blitFramebuffer(0, 0, kept.w, kept.h, 0, 0, kept.w, kept.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            rawBind(gl.READ_FRAMEBUFFER, null);
+            rawBind(gl.FRAMEBUFFER, null);
+            onScreen = true;
+            setViewport();
+          }
+        } else timed(() => drawAt(at));
+        if (hashing && performance.now() - capturedAt > 500) {
+          capturedAt = performance.now();
+          captureWhole(at);
+        }
+        if (probing && !state.probe) measure();
+        if (continuing && !state.continuity) measureContinuity();
+      } catch (e) {
+        return still(String((e && e.message) || e), 'failed');
+      }
+      state.drawn++;
+      due = Math.max(due + interval, now + interval * 0.5);
+      plan();
+    };
+    // Paused while the page is hidden, or Termpaper says its window is (hide and show).
+    const follow = () => {
+      if (told || document.visibilityState === 'hidden') {
+        stop();
+        state.paused = true;
+      } else if (!running && state.gl === 'webgl2') {
+        running = true;
+        state.paused = false;
+        due = performance.now();
+        plan();
+      }
+    };
+    document.addEventListener('visibilitychange', follow);
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !e.data) return;
+      const what = e.data.termpaperBackground;
+      if (what !== 'hide' && what !== 'show') return;
+      told = what === 'hide';
+      follow();
+    });
+    follow();
+  }
+
+  /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
+  const onParams = (f) => { changed.add(f); return () => changed.delete(f); };
+
+  /** The onsets in raw frames ({ at: local ms, bands }), as a page finds them in its record. */
+  const onsets = (frames) => detect(frames.map((f, i) => {
+    const raw = groupsOf(f.bands);
+    const before = i > 0 ? groupsOf(frames[i - 1].bands) : raw;
+    return { at: f.at, g: raw.map((v, x) => (v + before[x]) / 2) };
+  }));
+
+  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, starsAt, get seed() { return seed(); }, get quality() { return quality(); } };
+})();
+// ---- end of the kit ----
+
+// The kinds, in the shader's order.
+const KINDS = ['linear', 'reflected', 'radial', 'elliptical', 'conic', 'spiral', 'diamond', 'square', 'waves', 'corners', 'points', 'mesh'];
+// Palettes for an unset colour (the window's own, by its seed).
+const PALETTES = [
+  ['#1d2b64', '#6a3093', '#f8cdda', '#fff1e6'], ['#0f2027', '#2c5364', '#4ca1af', '#c4e0e5'], ['#134e5e', '#3a7d44', '#a8c66c', '#f5e6a8'],
+  ['#ff5f6d', '#ffc371', '#fff3b0', '#ffd6e0'], ['#23074d', '#cc5333', '#f4a261', '#2a9d8f'], ['#000428', '#004e92', '#6dd5ed', '#e0f7fa'],
+  ['#3a1c71', '#d76d77', '#ffaf7b', '#fdf0d5'], ['#141e30', '#243b55', '#8e9eab', '#eef2f3'], ['#00416a', '#799f0c', '#ffe000', '#f6f1d1'],
+  ['#42275a', '#734b6d', '#e0c3fc', '#8ec5fc'],
+];
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+
+const FS = `
+in vec2 vUv;
+out vec4 o;
+uniform vec2 uSize;
+uniform int uKind, uCount, uRepeat;
+uniform vec3 uC[4];
+uniform vec2 uStops, uCentre, uPoints[4];
+uniform float uAngle, uScale;
+uniform vec2 uDrift;
+uniform vec4 uWave[4];
+${Kit.glsl.noise}
+${Kit.glsl.frag}
+// OKLab (Ottosson's): blends that keep their lightness even.
+vec3 toLab(vec3 c) {
+  c = pow(c, vec3(2.2));
+  vec3 lms = mat3(0.4122214708, 0.2119034982, 0.0883024619, 0.5363325363, 0.6806995451, 0.2817188376, 0.0514459929, 0.1073969566, 0.6299787005) * c;
+  lms = pow(max(lms, 0.0), vec3(1.0 / 3.0));
+  return mat3(0.2104542553, 1.9779984951, 0.0259040371, 0.7936177850, -2.4285922050, 0.7827717662, -0.0040720468, 0.4505937099, -0.8086757660) * lms;
+}
+vec3 fromLab(vec3 l) {
+  vec3 lms = mat3(1.0, 1.0, 1.0, 0.3963377774, -0.1055613458, -0.0894841775, 0.2158037573, -0.0638541728, -1.2914855480) * l;
+  lms = lms * lms * lms;
+  vec3 c = mat3(4.0767416621, -1.2684380046, -0.0041960863, -3.3077115913, 2.6097574011, -0.7034186147, 0.2309699292, -0.3413193965, 1.7076147010) * lms;
+  return pow(max(c, 0.0), vec3(1.0 / 2.2));
+}
+// The colour at t along the stops (0, its middle stops, 1), blended in OKLab.
+vec3 along(float t) {
+  vec3 l0 = toLab(uC[0]), l1 = toLab(uC[1]), l2 = toLab(uC[2]), l3 = toLab(uC[3]);
+  if (uCount == 2) return fromLab(mix(l0, l1, t));
+  if (uCount == 3) return fromLab(t < uStops.x ? mix(l0, l1, t / max(uStops.x, 1e-4)) : mix(l1, l2, (t - uStops.x) / max(1.0 - uStops.x, 1e-4)));
+  float a = uStops.x, b = max(uStops.y, uStops.x);
+  if (t < a) return fromLab(mix(l0, l1, t / max(a, 1e-4)));
+  if (t < b) return fromLab(mix(l1, l2, (t - a) / max(b - a, 1e-4)));
+  return fromLab(mix(l2, l3, (t - b) / max(1.0 - b, 1e-4)));
+}
+float ends(float t) {
+  if (uRepeat == 1) return fract(t);
+  if (uRepeat == 2) return 1.0 - abs(fract(t * 0.5) * 2.0 - 1.0);
+  return clamp(t, 0.0, 1.0);
+}
+// The sound's waves at x (0 to 1): each a soft bump moving out through it.
+float waves(float x) { float b = 0.0; for (int i = 0; i < 4; i++) b += uWave[i].z * exp(-pow((x - uWave[i].x) / uWave[i].y, 2.0)); return b; }
+void main() {
+  float aspect = uSize.x / uSize.y;
+  // (A gradient of colours placed across the picture takes its waves as a nudge of its place.)
+  vec2 uv = vUv + waves(dot(vUv, vec2(0.6, 0.4))) * vec2(0.7, 0.5);
+  vec2 p = (vUv - uCentre) * vec2(aspect, 1.0);
+  float ca = cos(uAngle), sa = sin(uAngle);
+  vec2 q = vec2(ca * p.x + sa * p.y, -sa * p.x + ca * p.y) / uScale;
+  float t = 0.0;
+  vec3 col;
+  bool direct = false;
+  if (uKind == 0) t = q.x / (0.5 * (abs(ca) * aspect + abs(sa))) * 0.5 + 0.5;
+  else if (uKind == 1) t = abs(q.x) / (0.5 * (abs(ca) * aspect + abs(sa)));
+  else if (uKind == 2) t = length(q) / 0.75;
+  else if (uKind == 3) t = length(q * vec2(0.6, 1.4)) / 0.75;
+  // (conic and spiral go round and back, so they have no seam)
+  else if (uKind == 4) t = abs(fract(atan(q.y, q.x) / 6.2831853 + 0.5) * 2.0 - 1.0);
+  else if (uKind == 5) t = abs(fract(atan(q.y, q.x) / 6.2831853 + 0.5 + length(q) * 1.4) * 2.0 - 1.0);
+  else if (uKind == 6) t = (abs(q.x) + abs(q.y)) / 0.9;
+  else if (uKind == 7) t = max(abs(q.x), abs(q.y)) / 0.6;
+  else if (uKind == 8) t = 0.5 + 0.5 * sin(q.x * 6.0 + 1.3 * sin(q.y * 4.0 + uDrift.x * 3.0));
+  else if (uKind == 9) {
+    // Four corners: each corner its colour, blended across (in OKLab).
+    vec2 u = clamp(vec2(ca * (uv.x - 0.5) + sa * (uv.y - 0.5), -sa * (uv.x - 0.5) + ca * (uv.y - 0.5)) / uScale + 0.5, 0.0, 1.0);
+    vec3 lab = mix(mix(toLab(uC[0]), toLab(uC[1]), u.x), mix(toLab(uC[3]), toLab(uC[2]), u.x), u.y);
+    col = fromLab(lab); direct = true;
+  } else if (uKind == 10) {
+    // Four colour points: each colour weighed by its nearness (Shepard's), smoothly.
+    vec3 lab = vec3(0.0); float w = 0.0;
+    for (int i = 0; i < 4; i++) {
+      if (i >= uCount) break;
+      vec2 d = (uv - uPoints[i]) * vec2(aspect, 1.0) / uScale;
+      float wi = 1.0 / pow(dot(d, d) + 0.01, 1.6);
+      lab += toLab(uC[i]) * wi; w += wi;
+    }
+    col = fromLab(lab / w); direct = true;
+  } else {
+    // A warped mesh: four corners, the grid bent by smooth noise, as a mesh gradient's handles bend it.
+    vec2 u = uv + 0.18 * uScale * (vec2(noise2(vUv * 2.0 + uDrift + vec2(0.0, 1.7)), noise2(vUv * 2.0 + uDrift.yx + vec2(4.1, 0.0))) - 0.5);
+    u = clamp(u, 0.0, 1.0);
+    u = u * u * (3.0 - 2.0 * u);
+    vec3 lab = mix(mix(toLab(uC[0]), toLab(uC[1]), u.x), mix(toLab(uC[3]), toLab(uC[2]), u.x), u.y);
+    col = fromLab(lab); direct = true;
+  }
+  if (!direct) {
+    t += waves(t);
+    col = along(ends(t));
+  }
+  // Dither below a step of 8 bits (triangular), so no gradient bands.
+  vec2 px = fragPx();
+  col += (hash12(px) + hash12(px + 17.3) - 1.0) / 255.0;
+  o = vec4(col, 1.0);
+}`;
+
+Kit.start({
+  name: 'gradient',
+  fps: 30,
+  pixels: 640 * 360,
+  still: 'linear-gradient(135deg, #1d2b64, #f8cdda)',
+  setup(k) {
+    const gl = k.gl;
+    const prog = k.program(Kit.glsl.screen, FS);
+    let shown = {};
+    k.info(() => shown);
+    return {
+      draw() {
+        // Unset, the kind, the palette, the number of colours and the angle are the window's own.
+        const r = (key) => k.rand(k.seed, 'gradient', key);
+        const kind = k.has('kind') ? Math.max(0, KINDS.indexOf(String(k.param('kind', 'linear')))) : Math.floor(r('kind') * KINDS.length);
+        const count = Math.round(k.num('colours', 2 + Math.floor(r('count') * 3), 2, 4));
+        const palette = PALETTES[Math.floor(r('palette') * PALETTES.length)];
+        const colours = [1, 2, 3, 4].map((i) => (k.has(`c${i}`) ? k.colour(`c${i}`, palette[i - 1]) : hex(palette[i - 1])));
+        // A two- or three-colour gradient from four: its last colour is the palette's last.
+        if (count < 4 && !k.has(`c${count}`)) colours[count - 1] = hex(palette[3]);
+        const stops = [k.num('stop2', 0.4, 0, 1), k.num('stop3', 0.7, 0, 1)];
+        // The drift: still at 0; at more, the angle, the centre and the colour points wander slowly, each
+        // a phase of its own period; kept-up loudness and onsets push it on.
+        const drift = k.num('drift', 0, 0, 1);
+        const push = 0.6 * k.pushes({ rise: 0.5, life: 9 }) + 0.8 * k.gate('all', 0.45);
+        const wander = (period) => drift * Math.sin(k.phase(period / Math.max(0.05, drift))) + push * 0.15 * Math.sin(k.phase(period) + 1.3);
+        const angle = (k.num('angle', Math.floor(r('angle') * 360), 0, 359) * Math.PI / 180) + 0.6 * wander(97);
+        const centre = [k.num('cx', 0.5, 0, 1) + 0.12 * wander(71), k.num('cy', 0.5, 0, 1) + 0.12 * wander(83)];
+        const points = new Float32Array(8);
+        for (let i = 0; i < 4; i++) {
+          points[i * 2] = 0.2 + 0.6 * r(`px${i}`) + 0.1 * wander(53 + 11 * i);
+          points[i * 2 + 1] = 0.2 + 0.6 * r(`py${i}`) + 0.1 * wander(61 + 13 * i);
+        }
+        // Onsets: a soft wave out through the stops, each from the start (low), the middle or the end.
+        const waves = new Float32Array(16);
+        let n = 0;
+        for (const e of k.events().slice(-4)) {
+          const from = e.group === 'low' ? 0 : e.group === 'mid' ? 0.5 : 1;
+          const at = from + (e.group === 'high' ? -1 : 1) * e.age * 0.25;
+          waves.set([at, 0.12, 0.06 * e.strength * k.env.flash(e.age, 0.3, 4), 0], n++ * 4);
+        }
+        shown = { kind: KINDS[kind], count, drift, waves: n };
+        gl.viewport(0, 0, k.width, k.height);
+        gl.useProgram(prog);
+        gl.uniform2f(prog.u.uSize, k.width, k.height);
+        gl.uniform1i(prog.u.uKind, kind);
+        gl.uniform1i(prog.u.uCount, count);
+        gl.uniform1i(prog.u.uRepeat, ['clamp', 'repeat', 'mirror'].indexOf(String(k.param('repeat', 'clamp'))));
+        gl.uniform3fv(prog.u.uC, colours.flat());
+        gl.uniform2f(prog.u.uStops, stops[0], stops[1]);
+        gl.uniform2f(prog.u.uCentre, centre[0], centre[1]);
+        gl.uniform2fv(prog.u.uPoints, points);
+        gl.uniform1f(prog.u.uAngle, angle);
+        gl.uniform1f(prog.u.uScale, k.num('scale', 1, 0.2, 3));
+        // (round a circle, so the drift's loop meets its start)
+        const swirl = drift + 0.2 * push;
+        gl.uniform2f(prog.u.uDrift, swirl * 1.5 * Math.cos(k.phase(240)), swirl * 1.5 * Math.sin(k.phase(240)));
+        gl.uniform4fv(prog.u.uWave, waves);
+        k.fullscreen();
+      },
+    };
+  },
+});
+</script>
+</body>
+</html>

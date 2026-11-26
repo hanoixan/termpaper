@@ -150,6 +150,24 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   still: ['frozen'],
   permission: ['allow'],
   consent: ['allow'],
+  // Allow Page Content: what programs show in a pane, and its choices (not labels).
+  graphics: ['content'],
+  inline: ['content'],
+  canvas: ['content'],
+  program: ['content'],
+  prompt: ['allow'],
+  ask: ['allow'],
+  ignore: ['allow'],
+  deny: ['allow'],
+  always: ['allow'],
+  // Settings > Keyboard: its rows are the actions; any of these finds them all.
+  shortcut: ['keyboard'],
+  hotkey: ['keyboard'],
+  binding: ['keyboard'],
+  keybinding: ['keyboard'],
+  accelerator: ['keyboard'],
+  rebind: ['keyboard'],
+  chord: ['keyboard'],
 };
 
 /** Words that find nothing alone. */

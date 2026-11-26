@@ -295,3 +295,24 @@
 .settings-update-text { line-height: 1.35; }
 .settings-update-button { flex: none; padding: 2px 8px; font-size: 11px; }
 .settings-update-button:disabled { opacity: 0.4; cursor: default; }
+
+/* Settings > Keyboard (settings-keys.ts): each action, its keys, and Change, Unbind, Default. */
+.settings-key-row { flex-wrap: wrap; }
+.settings-key-row .settings-label { flex: 1 1 40%; }
+.settings-key-chords { flex: 1 1 30%; color: var(--tp-text); font-family: var(--tp-font-mono, monospace); font-size: 11px; }
+.settings-key-chords.settings-key-none { color: var(--tp-overlay0); font-style: italic; }
+.settings-key-button, .settings-key-reset-all, .settings-key-clash button {
+  background: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.settings-key-button:disabled { opacity: 0.4; cursor: default; }
+.settings-key-capturing { border-color: var(--tp-blue); color: var(--tp-blue); }
+.settings-key-reset-all { margin: 6px 0; }
+.settings-key-clash { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px; margin: 2px 0 6px; border: 1px solid var(--tp-red); border-radius: 4px; }
+.settings-key-clash-text { flex: 1 1 100%; color: var(--tp-text); font-size: 11px; }

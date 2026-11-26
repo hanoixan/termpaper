@@ -130,7 +130,8 @@ export function designMetrics() {
   const slider = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneHeaderHeight"]');
   const labels = [...document.querySelectorAll<HTMLElement>('.settings-panel [data-search-label]')].map((e) => e.dataset.searchLabel);
   const time = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneShowsTimeModified"]');
-  const corners = [cs.borderTopLeftRadius, cs.borderBottomLeftRadius, cs.borderBottomRightRadius];
+  // Both upper corners round (6 px), the lower ones square.
+  const corners = [cs.borderBottomLeftRadius, cs.borderBottomRightRadius];
   // The selected tab's outline (its ::before): top and sides, none at the bottom, its corner, in the focused
   // pane's line (its ::after): the same width, style and colour.
   const ring = active ? getComputedStyle(active, '::before') : null;
@@ -140,6 +141,7 @@ export function designMetrics() {
     style: ring.borderTopStyle,
     colour: ring.borderTopColor,
     radius: ring.borderTopRightRadius,
+    radiusLeft: ring.borderTopLeftRadius,
   } : null;
   const focusedPane = document.querySelector<HTMLElement>('.tab-content:not([style*="display: none"]) .split-view-leaf-focused');
   const paneRing = focusedPane ? getComputedStyle(focusedPane, '::after') : null;
@@ -156,11 +158,13 @@ export function designMetrics() {
   const ringOf = (tab: HTMLElement) => {
     const r = getComputedStyle(tab, '::before');
     const w = [r.borderTopWidth, r.borderLeftWidth, r.borderRightWidth, r.borderBottomWidth].map((v) => parseFloat(v));
-    return { ok: w.slice(0, 3).every((v) => v === 1) && w[3] === 0 && r.borderTopStyle === 'solid' && r.borderTopRightRadius === cs.borderTopRightRadius, colour: r.borderTopColor };
+    return { ok: w.slice(0, 3).every((v) => v === 1) && w[3] === 0 && r.borderTopStyle === 'solid' && r.borderTopRightRadius === cs.borderTopRightRadius
+      && r.borderTopLeftRadius === cs.borderTopLeftRadius, colour: r.borderTopColor };
   };
   const outlineOk = !!outline && !!paneLine && outline.widths.slice(0, 3).every((v) => v === paneLine.width) && outline.widths[3] === 0
     && [ring!.borderLeftStyle, ring!.borderRightStyle, outline.style].every((v) => v === paneLine.style) && ring!.borderBottomStyle === 'none'
-    && [ring!.borderLeftColor, ring!.borderRightColor, outline.colour].every((v) => v === paneLine.colour) && outline.radius === cs.borderTopRightRadius;
+    && [ring!.borderLeftColor, ring!.borderRightColor, outline.colour].every((v) => v === paneLine.colour) && outline.radius === cs.borderTopRightRadius
+    && outline.radiusLeft === cs.borderTopLeftRadius;
   const activeBackground = active ? getComputedStyle(active).backgroundColor : '';
   const othersOutlineOk = !!active && others.every((t) => ringOf(t).ok && ringOf(t).colour === activeBackground);
   // The close button's room: the shell line, or with none the tab within its padding.
@@ -177,7 +181,8 @@ export function designMetrics() {
     paneLine,
     othersOutlineOk,
     radius: cs.borderTopRightRadius,
-    radiusOk: cs.borderTopRightRadius === '6px' && corners.every((c) => c === '0px'),
+    radiusLeft: cs.borderTopLeftRadius,
+    radiusOk: cs.borderTopRightRadius === '6px' && cs.borderTopLeftRadius === '6px' && corners.every((c) => c === '0px'),
     fontBase: base,
     fonts: { title: r1(lines[0]!.title), shell: r1(lines[0]!.shell) },
     fontsOk: lines.every((l) => (settings.tabTitleSizePt === 0 || near(l.title, settings.tabTitleSizePt * PT_PX, 0.1)) && (settings.tabShellSizePt === 0 || near(l.shell, settings.tabShellSizePt * PT_PX, 0.1))),
