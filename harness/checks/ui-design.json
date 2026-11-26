@@ -962,6 +962,15 @@
           "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"faintBar\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":1,\"style\":\"faintBar\"\\}"
         },
         {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 3000,
+            "blurAt": 1000
+          },
+          "expect": "\"blinkAway\":\\[\"blur window \\d+\"\\],\"blinkOk\":true"
+        },
+        {
           "method": "settings.set",
           "params": {
             "key": "focusedCursor",

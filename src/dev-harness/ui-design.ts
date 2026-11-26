@@ -406,7 +406,7 @@ function drawnCursor(renderer: Record<string, unknown>) {
  * the last. A move of the cursor or output meanwhile starts the blink again: the stretch it cuts is no
  * blink's, and left out.
  */
-async function readBlink(terminal: Terminal, renderer: Record<string, unknown>, params: Record<string, unknown>) {
+async function readBlink(terminal: Terminal, renderer: Record<string, unknown>, params: Record<string, unknown>, refocus: () => void) {
   const o = terminal.options;
   const blinkQuietMs = Math.round(await quiet(terminal));
   const blink = () => (renderer._cursorBlinkStateManager as { value?: { isCursorVisible: boolean } }).value;
@@ -414,10 +414,32 @@ async function readBlink(terminal: Terminal, renderer: Record<string, unknown>, 
   const restarts: number[] = [];
   const t0 = performance.now();
   const moved = [terminal.onCursorMove(() => restarts.push(performance.now() - t0)), terminal.onWriteParsed(() => restarts.push(performance.now() - t0))];
-  let was = blink()?.isCursorVisible ?? true;
+  // The focus taken away meanwhile by the desktop (WSLg gives Termpaper's window the focus, then another
+  // window takes it): the textarea's and the window's blur pause the blink's timer, and the reading's stand-in
+  // for the focus is lost. Each is a restart: the focus given back as the reading gives it (`refocus`), the
+  // stretch it cut left out, and the reading made longer by a stretch to make up for it (5 s more at most).
+  const away: string[] = [];
   const ms = typeof params.ms === 'number' ? params.ms : 2300;
+  let end = t0 + ms;
+  const onBlur = (e: Event) => {
+    const at = performance.now();
+    away.push(`blur ${e.target === window ? 'window' : (e.target as Element).tagName?.toLowerCase() ?? '?'} ${Math.round(at - t0)}`);
+    restarts.push(at - t0);
+    // After the engine's own handlers (the renderer's pause), then the focus given back.
+    setTimeout(() => {
+      refocus();
+      restarts.push(performance.now() - t0);
+    }, 0);
+    end = Math.min(Math.max(end, at + 1700), t0 + ms + 5000);
+  };
+  const onVisibility = () => away.push(`${document.visibilityState} ${Math.round(performance.now() - t0)}`);
+  window.addEventListener('blur', onBlur, true);
+  document.addEventListener('visibilitychange', onVisibility);
+  // `blurAt`: the window's blur that many ms into the reading, as the desktop gives one.
+  const blurAt = typeof params.blurAt === 'number' ? setTimeout(() => window.dispatchEvent(new FocusEvent('blur')), params.blurAt) : null;
+  let was = blink()?.isCursorVisible ?? true;
   try {
-    while (performance.now() - t0 < ms) {
+    while (performance.now() < end) {
       await pause(4);
       const now = blink()?.isCursorVisible ?? true;
       if (now !== was) changes.push(performance.now() - t0);
@@ -425,6 +447,9 @@ async function readBlink(terminal: Terminal, renderer: Record<string, unknown>, 
     }
   } finally {
     for (const d of moved) d.dispose();
+    if (blurAt !== null) clearTimeout(blurAt);
+    window.removeEventListener('blur', onBlur, true);
+    document.removeEventListener('visibilitychange', onVisibility);
   }
   // From one change to the next (the first, from the timer's start before the reading, is left out), but
   // not a stretch a restart fell in.
@@ -433,7 +458,7 @@ async function readBlink(terminal: Terminal, renderer: Record<string, unknown>, 
     .map((g) => Math.round(g.to - g.from));
   const interval = o.cursorBlinkInterval ?? 600;
   const blinkOk = o.cursorBlink ? blinks.length >= 3 && blinks.every((g) => Math.abs(g - interval) <= 60) : changes.length === 0;
-  return { blinkOk, blinkQuietMs, blinkRestarts: restarts.length, blinks };
+  return { blinkAway: away, blinkOk, blinkQuietMs, blinkRestarts: restarts.length, blinks, ...(blinkOk ? {} : { blinkTimers: blinkEvents(12) }) };
 }
 
 /**
@@ -470,7 +495,8 @@ async function liveCursor(terminal: Terminal, renderer: Record<string, unknown>,
   return {
     live: { focused: browser.isFocused, paused: manager ? manager.isPaused : null, style: model?.cursor?.style ?? null },
     options: { style: o.cursorStyle, blink: o.cursorBlink, interval: o.cursorBlinkInterval, inactive: o.cursorInactiveStyle },
-    ...(await readBlink(terminal, renderer, params)),
+    // The focus given back as a click on the window gives it (`ui.focusStandIn`'s window focus event).
+    ...(await readBlink(terminal, renderer, params, () => window.dispatchEvent(new FocusEvent('focus')))),
     timers: blinkEvents(12),
   };
 }
@@ -517,7 +543,8 @@ export async function paneCursor(terminal: Terminal, params: Record<string, unkn
     (renderer._updateCursorBlink as () => void).call(renderer);
     await redraw();
     result.focused = drawnCursor(renderer);
-    if (params.blink === true) Object.assign(result, await readBlink(terminal, renderer, params));
+    // The focus given back as this reading gives it: the stand-in, and the blink started again.
+    if (params.blink === true) Object.assign(result, await readBlink(terminal, renderer, params, () => (renderer._updateCursorBlink as () => void).call(renderer)));
   } finally {
     delete (browser as { isFocused?: boolean }).isFocused;
     (renderer._updateCursorBlink as () => void).call(renderer);
