@@ -16,6 +16,18 @@ const out = (body: string) => enc(`\x1b]1338;${body}\x07`);
 /** Lets a stream released by the consent bar's answer run on (its steps are promise callbacks). */
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/**
+ * Everything fed has been handled: the protocol's own chain of stream-order steps (its private promise,
+ * which never rejects) is awaited until none is left. A compressed message is inflated in that chain, and
+ * the text after it waits there, so a test waits for the inflate itself, however long the machine takes, and
+ * not for a fixed time (vi.waitFor's second, which a loaded run of the whole suite outlasted).
+ */
+async function drained(p: PaneProtocol): Promise<void> {
+  for (let chain = (p as unknown as { chain: Promise<void> | null }).chain; chain; chain = (p as unknown as { chain: Promise<void> | null }).chain) {
+    await chain;
+  }
+}
+
 class FakeClock implements Clock {
   t = 0;
   private timers: { at: number; fn: () => void; id: number }[] = [];
@@ -171,7 +183,8 @@ describe('PaneProtocol', () => {
     const b64 = btoa(String.fromCharCode(...gz));
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${b64}\x07after`));
-    await vi.waitFor(() => expect(order).toEqual(['c:<b>z</b>', 'text:after']));
+    await drained(t.p);
+    expect(order).toEqual(['c:<b>z</b>', 'text:after']);
   });
 
   it('holds what follows the sc that raised the consent bar, prompts once, and shows it on Allow', async () => {
@@ -352,9 +365,11 @@ describe('PaneProtocol: a failing compressed message', () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${good}\x07\x1b]1338;c;k=AAAAAA;i=1;h=1;z:bm90IGd6aXA=\x07after1`));
-    await vi.waitFor(() => expect(t.text.join('')).toBe('after1'));
+    await drained(t.p);
+    expect(t.text.join('')).toBe('after1');
     t.p.feed(enc('after2'));
-    await vi.waitFor(() => expect(t.text.join('')).toBe('after1after2'));
+    await drained(t.p);
+    expect(t.text.join('')).toBe('after1after2');
     expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TypeError'); // not gzip
   });
 
@@ -366,7 +381,8 @@ describe('PaneProtocol: a failing compressed message', () => {
     let bad = '';
     for (let i = 0; i < 20; i++) bad += `]1338;c;k=AAAAAA;i=${i};h=1;z:bm90IGd6aXA=`;
     t.p.feed(enc(`${bad}after`));
-    await vi.waitFor(() => expect(t.text.join('')).toBe('after'));
+    await drained(t.p);
+    expect(t.text.join('')).toBe('after');
     expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TypeError');
   });
 });
@@ -386,7 +402,8 @@ describe('PaneProtocol: a payload that inflates past the limit (RFC 3.5)', () =>
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${big}\x07\x1b]1338;c;k=AAAAAA;i=1;h=1;z:${small}\x07after`));
-    await vi.waitFor(() => expect(t.text.join('')).toBe('after'));
+    await drained(t.p);
+    expect(t.text.join('')).toBe('after');
     expect(r.seen.map((m) => [m.keys.i, m.data])).toEqual([['1', '<b>ok</b>']]);
     expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TooLargeError');
   });
