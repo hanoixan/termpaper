@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aquarium</title>
-<meta name="description" content="An aquarium seen through its front glass: rippled sand, rocks and swaying plants under the caustics of the overhead lights, light shafts through the water, a stream of bubbles, and brightly coloured tropical fish of the kinds the seed chose, schooling and wandering, each swimming with its tail's beat. Every 3 to 6 minutes, on a seeded schedule, they are fed: flakes drift down from the surface, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A low onset in the sound makes the fish near where the balance puts it dart away, a high one sends a burst of bubbles from the airstone, onsets push the schools along, and loudness kept up sets off a feeding frenzy. Settings: fish, kinds of fish, light, plants, bubbles, light rays, sound strength.">
+<meta name="description" content="An aquarium seen close through its front glass, lit from above and shaded by the physics of light: sand of fine grains and gentle ripples, rocks, tape grass and sword plants under the caustics the lights make through the rippled surface; the surface seen from below, the lamps through its window and a mirror of the tank beyond it; light shafts and the water's own colour, red absorbed first; bubbles that rise at their real speed, swelling, the larger zigzagging and wobbling, each ringed silver; and tropical fish of the kinds the seed chose, schooling and wandering, each swimming by a wave that runs down its body to its tail, faster as it goes faster, bent into its turns, its fins see-through, its tail flexing after its body, its dorsal and anal fins rippling, its pectorals sculling as it hovers. Every 3 to 6 minutes, on a seeded schedule, they are fed: flakes tumble down from the surface, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A low onset in the sound makes the fish near where the balance puts it dart away, a high one sends a burst of bubbles from the airstone, onsets push the schools along, and loudness kept up sets off a feeding frenzy. Settings: fish, kinds of fish, light, plants, bubbles, light rays, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0b3a4c}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -711,6 +711,16 @@ vec3 curl(vec3 p) {
       /** The same as an angle, 0 to 2 pi. */
       phase: (period) => 2 * Math.PI * cycleAt(period),
       /**
+       * A clock running at the rate setting `id` (a range the manifest marks `clock`), in seconds: kept
+       * where it was at each change of rate (Termpaper saves the change's real time, `<id>-t0`, and the
+       * clock's time then, `<id>-c0`), so it never jumps; `now x rate` before any change.
+       */
+      clock: (id, rate) => {
+        const r = num(id, rate);
+        const utc = frameAt + new Date(frameAt).getTimezoneOffset() * 60000;
+        return num(`${id}-c0`, 0) + (utc - num(`${id}-t0`, 0)) / 1000 * r;
+      },
+      /**
        * How many cycles of `period` seconds have begun: it steps up exactly as `loop(period)` goes back to
        * 0 (a page that counts cycles itself would step at another moment than its loop's: a jump).
        */
@@ -1121,36 +1131,77 @@ vec3 curl(vec3 p) {
 // ---- end of the kit ----
 
 // The tank, in metres: x across (-W..W), y up from the sand's foot (0..H, the water's surface at H), z
-// from the front glass (0) back (-D). The camera looks in through the front glass.
+// from the front glass (0) back (-D). The camera looks in through the front glass, near it, the glass
+// filling the view: the water's surface seen from below along the top, the sand along the bottom.
 const W = 1.0, H = 1.0, D = 0.75;
-const MAX_FISH = 96, MAX_FLAKES = 24, BUBBLES = 160;
+const MAX_FISH = 96, MAX_FLAKES = 24, BUBBLES = 220;
+const PLANTS = 14, LEAVES = 12;
 
 const WATER = `
 ${Kit.glsl.noise}
+// Noise read from a texture of the seed's own values (made by the page: no file), not worked out: the same
+// value noise, smooth between its cells, far cheaper to compile and to draw than the hashes it stands for.
+uniform sampler2D uNoise;
+float tnoise2(vec2 x) { vec2 p = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return textureLod(uNoise, (p + f + 0.5) / 256.0, 0.0).x; }
+float tnoise3(vec3 x) {
+  vec3 p = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  vec2 uv = p.xy + vec2(37.0, 17.0) * p.z + f.xy;
+  vec2 rg = textureLod(uNoise, (uv + 0.5) / 256.0, 0.0).yx;
+  return mix(rg.x, rg.y, f.z);
+}
 const float W = ${W.toFixed(2)}, H = ${H.toFixed(2)}, D = ${D.toFixed(2)};
 uniform vec3 uLightCol;
 uniform vec4 uCaustic;
 uniform float uSeedF;
-// The overhead lights' caustics where they fall at a point: bright threads that drift and shimmer.
+// The surface's ripples: a few wave trains, each a phase of its own (so they never jump), and fine noise
+// carried along with them. Its height and slope at a point of the surface.
+vec3 surfaceAt(vec2 xz) {
+  float h = 0.0; vec2 g = vec2(0.0);
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i);
+    vec2 dir = vec2(cos(fi * 2.1 + 0.4), sin(fi * 2.1 + 0.4));
+    float k = 9.0 + fi * 7.0;
+    float a = 0.0016 / (1.0 + fi * 0.8);
+    float ph = dot(xz, dir) * k + uCaustic[i] * (2.0 + fi);
+    h += a * sin(ph);
+    g += a * k * cos(ph) * dir;
+  }
+  vec2 m = xz * 18.0 + 2.0 * vec2(cos(uCaustic.w), sin(uCaustic.w));
+  float n = tnoise2(m), nx = tnoise2(m + vec2(0.05, 0.0)), nz = tnoise2(m + vec2(0.0, 0.05));
+  h += 0.0009 * n; g += 0.0009 * vec2(nx - n, nz - n) / 0.05 * 18.0;
+  return vec3(h, g);
+}
+// The caustics the lights make through the rippled surface where they fall at a point: the light
+// focused into bright threads (the ripples' curvature, as the light bends through them), drifting,
+// softer the deeper they fall.
 float caustic(vec3 p) {
-  vec2 q = p.xz * 7.0 + p.y * 0.6;
+  float depth = max(0.0, H - p.y);
+  vec2 q = p.xz * 6.5 + vec2(p.y * 0.3, 0.0);
   float c = 0.0;
   for (int i = 0; i < 3; i++) {
     float fi = float(i);
-    vec2 drift = 3.0 * vec2(cos(uCaustic[i] + fi), sin(uCaustic[i] + fi * 1.7));
-    c += pow(1.0 - abs(noise2(q * (1.0 + fi * 0.6) + drift) * 2.0 - 1.0), 6.0);
+    vec2 drift = 2.5 * vec2(cos(uCaustic[i] + fi * 1.3), sin(uCaustic[i] + fi * 2.1));
+    float v = tnoise2(q * (1.0 + fi * 0.55) + drift);
+    c += pow(1.0 - abs(v * 2.0 - 1.0), 8.0 - 3.0 * smoothstep(0.0, 1.0, depth));
   }
-  return c * 0.5;
+  return c * 0.55;
 }
-// The water between the eye and a point: blue-green, dimmer the farther the light went.
+// The water between the eye and a point: light absorbed, red first, and scattered back, blue-green,
+// brighter toward the lit surface.
+// (How much of the way from the eye to a point in the tank is water: the part behind the front glass.)
+float inWater(vec3 p, vec3 eye) { return length(p - eye) * (-p.z) / max(eye.z - p.z, 1e-4); }
 vec3 waterTint(vec3 col, float dist, float depthBelow) {
-  vec3 absorb = exp(-vec3(0.35, 0.09, 0.06) * (dist + depthBelow));
-  vec3 scatter = vec3(0.008, 0.035, 0.05) * uLightCol;
-  return col * absorb + scatter * (1.0 - exp(-dist * 1.4));
+  vec3 absorb = exp(-vec3(0.42, 0.11, 0.07) * (dist * 1.1 + depthBelow * 0.7));
+  float lift = 0.6 + 0.6 * clamp(1.0 - depthBelow, 0.0, 1.0);
+  vec3 scatter = vec3(0.012, 0.055, 0.075) * uLightCol * lift;
+  return col * absorb + scatter * (1.0 - exp(-dist * 1.25));
 }`;
 
-// The tank itself, marched: the sand (rippled), seeded rocks, the back and sides, the surface seen from
-// below; each lit from above with its caustics, light shafts through the water; and its depth written.
+// The tank itself, marched: the sand (fine grains, gentle ripples, shells and pebbles), seeded rocks,
+// the back and side glass, and the surface seen from below (through its window the lights above; beyond
+// the critical angle, a mirror of the tank); each lit from above through the surface, with its caustics,
+// light shafts through the water; and its depth written for what is drawn in front.
 const TANK_FS = `
 in vec2 vUv;
 out vec4 o;
@@ -1158,236 +1209,435 @@ uniform vec3 uEye, uF, uR, uU;
 uniform vec2 uTan;
 uniform mat4 uViewProj;
 uniform vec4 uRocks[6];
-uniform int uSteps;
+uniform int uSteps, uRockN;
 uniform float uShafts;
+// (Every loop here runs to a uniform's count, not a constant's: a constant-bound loop is unrolled when
+// Direct3D compiles the shader, and these, nested, would take it minutes.)
 ${WATER}
-float sand(vec2 xz) { return 0.06 + 0.035 * fbm2(xz * 1.6 + uSeedF) + 0.006 * sin(xz.x * 30.0 + noise2(xz * 4.0) * 4.0); }
-float scene(vec3 p, out float mat) {
-  float d = p.y - sand(p.xz);
-  mat = 0.0;
-  for (int i = 0; i < 6; i++) {
-    if (uRocks[i].w <= 0.0) continue;
-    vec3 q = (p - uRocks[i].xyz) / vec3(1.3, 0.9, 1.0);
-    float r = length(q) - uRocks[i].w + 0.03 * noise3(p * 14.0) + 0.05 * noise3(p * 5.0);
-    if (r < d) { d = r; mat = 1.0; }
+float sandH(vec2 xz) {
+  // Dunes from the current, ripples on them, and grain.
+  float dune = 0.06 + 0.03 * (tnoise2(xz * 1.3 + uSeedF) * 0.67 + tnoise2(xz * 2.6 + uSeedF + 17.0) * 0.33);
+  float rip = 0.004 * sin(xz.x * 26.0 + 2.0 * tnoise2(xz * 3.0) + xz.y * 6.0) * smoothstep(0.02, 0.06, dune - 0.04);
+  return dune + rip + 0.0012 * tnoise2(xz * 140.0);
+}
+// A rock: a squashed sphere, its surface broken by noise only near it (far off, the sphere's distance is
+// enough to march by, and cheap).
+float rockD(vec3 p, int i) {
+  vec3 q = (p - uRocks[i].xyz) / vec3(1.35, 0.85, 1.05);
+  float d = length(q) - uRocks[i].w;
+  if (d > 0.06) return d;
+  return d + 0.03 * tnoise3(p * 9.0 + float(i)) + 0.015 * tnoise3(p * 23.0) + 0.006 * tnoise3(p * 60.0);
+}
+// (The scene is called once, in the march: Direct3D's compiler inlines every call, so normals are taken
+// from the sand's height or the one rock that was hit, never from the whole scene again.)
+float scene(vec3 p, out int which) {
+  float d = p.y - sandH(p.xz);
+  which = -1;
+  for (int i = 0; i < uRockN; i++) {
+    float r = rockD(p, i);
+    if (r < d) { d = r; which = i; }
   }
   return d;
 }
-vec3 normalAt(vec3 p) {
-  float m; vec2 e = vec2(0.002, 0.0);
-  return normalize(vec3(scene(p + e.xyy, m) - scene(p - e.xyy, m), scene(p + e.yxy, m) - scene(p - e.yxy, m), scene(p + e.yyx, m) - scene(p - e.yyx, m)));
+vec3 sandNormal(vec2 xz) {
+  float e = 0.0015;
+  return normalize(vec3(sandH(xz - vec2(e, 0.0)) - sandH(xz + vec2(e, 0.0)), 2.0 * e, sandH(xz - vec2(0.0, e)) - sandH(xz + vec2(0.0, e))));
+}
+vec3 rockNormal(vec3 p, int i) {
+  vec2 k = vec2(1.0, -1.0) * 0.0015;
+  return normalize(k.xyy * rockD(p + k.xyy, i) + k.yyx * rockD(p + k.yyx, i) + k.yxy * rockD(p + k.yxy, i) + k.xxx * rockD(p + k.xxx, i));
+}
+// The light reaching a point under the water from the lights above: through the surface, its caustics,
+// dimmer and bluer for the water above it.
+vec3 lightAt(vec3 p, vec3 n) {
+  float down = max(0.0, H - p.y);
+  vec3 through = exp(-vec3(0.42, 0.11, 0.07) * down * 0.8);
+  return uLightCol * through * (max(n.y, 0.0) * (0.5 + 1.0 * caustic(p)) + 0.1);
 }
 void main() {
   vec2 q = vUv * 2.0 - 1.0;
   vec3 d = normalize(uF + q.x * uTan.x * uR + q.y * uTan.y * uU);
-  // Through the front glass (z = 0) into the water.
   float tIn = d.z < 0.0 ? -uEye.z / d.z : -1.0;
   vec3 col = vec3(0.01, 0.012, 0.015);
   float depth = 1.0;
   if (tIn > 0.0) {
     vec3 p0 = uEye + d * tIn;
-    if (abs(p0.x) < W && p0.y > 0.0 && p0.y < H + 0.08) {
-      // The back, the sides, the surface: whichever the ray meets first.
-      float tBack = (-D - p0.z) / d.z;
-      float tSide = d.x != 0.0 ? ((d.x > 0.0 ? W : -W) - p0.x) / d.x : 1e9;
-      float tTop = d.y > 0.0 ? (H - p0.y) / d.y : 1e9;
-      float tEnd = min(tBack, min(tSide, tTop));
-      float t = 0.0, mat = -1.0;
-      for (int i = 0; i < 128; i++) {
-        if (i >= uSteps) break;
-        vec3 p = p0 + d * t;
-        float m;
-        float h = scene(p, m);
-        if (h < 0.0008) { mat = m; break; }
-        t += h * 0.85;
-        if (t > tEnd) break;
-      }
-      vec3 hit;
-      vec3 surf;
-      if (mat >= 0.0) {
-        hit = p0 + d * t;
-        vec3 n = normalAt(hit);
-        vec3 albedo = mat < 0.5 ? vec3(0.42, 0.37, 0.28) * (0.8 + 0.25 * noise2(hit.xz * 90.0)) : vec3(0.32, 0.3, 0.28) * (0.7 + 0.4 * noise3(hit * 20.0));
-        float light = max(n.y, 0.0) * (0.35 + 1.6 * caustic(hit)) + 0.18;
-        surf = albedo * light * uLightCol;
-      } else {
-        t = tEnd;
-        hit = p0 + d * t;
-        if (t == tTop) {
-          // The surface from below: its ripples catch the lights; beyond the critical angle a silver
-          // mirror of the tank.
-          float ripple = noise2(hit.xz * 12.0 + 3.0 * vec2(cos(uCaustic.w), sin(uCaustic.w)));
-          surf = uLightCol * vec3(0.25, 0.45, 0.5) * (0.35 + 0.9 * ripple * ripple) * (d.y > 0.5 ? 1.0 : 0.6);
-        } else {
-          // The back and side glass: a dark blue backdrop, the light falling down it.
-          float fall = smoothstep(0.0, H, hit.y);
-          surf = mix(vec3(0.02, 0.06, 0.1), vec3(0.1, 0.28, 0.36), fall) * uLightCol * (0.8 + 0.5 * caustic(hit * vec3(1.0, 0.3, 1.0)));
-        }
-      }
-      col = waterTint(surf, t, max(0.0, H - hit.y) * 0.6);
-      // Light shafts: the caustics' light seen along the ray, a few samples.
-      float sh = 0.0;
-      for (int i = 0; i < 8; i++) {
-        float s = (float(i) + 0.5) / 8.0 * min(t, 1.2);
-        vec3 p = p0 + d * s;
-        sh += pow(caustic(vec3(p.x * 0.35, 0.0, p.z * 0.35 + p.y * 0.1)), 2.0) * smoothstep(0.0, H, p.y);
-      }
-      col += uLightCol * vec3(0.55, 0.85, 1.0) * sh * 0.012 * uShafts;
-      vec4 c = uViewProj * vec4(hit, 1.0);
-      depth = clamp(c.z / c.w * 0.5 + 0.5, 0.0, 0.999999);
+    float tBack = (-D - p0.z) / d.z;
+    float tSide = d.x != 0.0 ? ((d.x > 0.0 ? W : -W) - p0.x) / d.x : 1e9;
+    float tTop = d.y > 0.0 ? (H - p0.y) / d.y : 1e9;
+    float tEnd = min(tBack, min(tSide, tTop));
+    float t = 0.0, mat = -1.0;
+    int rock = -1;
+    for (int i = 0; i < uSteps; i++) {
+      vec3 p = p0 + d * t;
+      int which;
+      float h = scene(p, which);
+      if (h < 0.0006) { mat = which < 0 ? 0.0 : 1.0; rock = which; break; }
+      t += h * 0.8;
+      if (t > tEnd) break;
     }
-    // The tank's black frame round the glass, and its lights' glow along the top.
-    vec2 fr = abs(vec2(p0.x / W, (p0.y - H * 0.5) / (H * 0.5 + 0.04)));
-    if (max(fr.x, fr.y) > 1.0) { col = vec3(0.008); depth = 0.0; }
-    if (p0.y > H + 0.05 && p0.y < H + 0.1 && abs(p0.x) < W) col = uLightCol * 1.5;
+    vec3 hit, surf;
+    if (p0.y < sandH(p0.xz)) {
+      // The sand against the front glass: its layers and grains, in the shade of the sand above.
+      vec2 g = vec2(p0.x, p0.y) * 1100.0;
+      float fine = 1.0 - smoothstep(0.3, 1.0, max(fwidth(g.x), fwidth(g.y)));
+      vec3 albedo = mix(vec3(0.46, 0.4, 0.31), vec3(0.6, 0.53, 0.42), mix(0.5, hash12(floor(g)), fine));
+      albedo = mix(albedo, vec3(0.28, 0.24, 0.2), step(0.9, hash12(floor(g) + 3.0)) * fine);
+      albedo *= 0.75 + 0.25 * tnoise2(vec2(p0.x * 8.0, p0.y * 60.0));
+      float below = max(0.0, sandH(p0.xz) - p0.y);
+      surf = albedo * uLightCol * 0.5 * exp(-below * 14.0);
+      t = 0.0; hit = p0;
+    } else if (mat >= 0.0) {
+      hit = p0 + d * t;
+      vec3 n = rock < 0 ? sandNormal(hit.xz) : rockNormal(hit, rock);
+      vec3 albedo;
+      if (mat < 0.5) {
+        // Sand: grains of several colours, a few dark ones; darker in the troughs; a shell or a pebble.
+        // (the grains fade into their mean where they are smaller than a pixel)
+        vec2 g = hit.xz * 900.0;
+        float fine = 1.0 - smoothstep(0.3, 1.0, max(fwidth(g.x), fwidth(g.y)));
+        float grain = mix(0.5, hash12(floor(g)), fine);
+        albedo = mix(vec3(0.5, 0.43, 0.32), vec3(0.62, 0.55, 0.42), grain);
+        albedo = mix(albedo, vec3(0.3, 0.25, 0.2), step(0.93, hash12(floor(g) + 7.0)) * fine);
+        albedo *= 0.86 + 0.14 * tnoise2(hit.xz * 22.0);
+        float pebble = smoothstep(0.75, 0.82, tnoise2(hit.xz * 13.0 + 3.1)) * step(0.6, hash12(floor(hit.xz * 13.0)));
+        albedo = mix(albedo, vec3(0.45, 0.42, 0.4) * (0.7 + 0.5 * tnoise2(hit.xz * 90.0)), pebble);
+        n = normalize(n + vec3(tnoise2(g * 0.5) - 0.5, 0.0, tnoise2(g * 0.5 + 5.0) - 0.5) * 0.25);
+      } else {
+        // Rock: layered, darker in its cracks, a film of algae on its top.
+        float layer = tnoise3(hit * vec3(6.0, 30.0, 6.0));
+        albedo = mix(vec3(0.24, 0.22, 0.2), vec3(0.42, 0.4, 0.36), layer) * (0.7 + 0.45 * tnoise3(hit * 25.0));
+        albedo = mix(albedo, vec3(0.14, 0.24, 0.1), smoothstep(0.55, 0.9, n.y) * 0.55 * tnoise3(hit * 12.0 + 4.0));
+      }
+      // Occlusion: less light where the sand meets a rock.
+      // Occlusion: less light where the sand meets a rock (by the nearest rock's distance).
+      float ao = 1.0;
+      for (int i = 0; i < uRockN; i++) ao = min(ao, clamp((length((hit - uRocks[i].xyz) / vec3(1.35, 0.85, 1.05)) - uRocks[i].w) / 0.05 + 0.35, 0.35, 1.0));
+      if (rock >= 0) ao = 1.0;
+      // (sand in larger patches darker and warmer, as it settles)
+      if (mat < 0.5) albedo *= vec3(1.05, 0.95, 0.8) * (0.7 + 0.25 * (tnoise2(hit.xz * 4.0) * 0.67 + tnoise2(hit.xz * 8.0 + 9.0) * 0.33));
+      surf = albedo * lightAt(hit, n) * ao;
+    } else {
+      t = tEnd;
+      hit = p0 + d * t;
+      if (t == tTop) {
+        // The surface from below: through Snell's window (within 48.6 degrees of straight up) the lights
+        // and the room above, bent and broken by the ripples; beyond it the surface a mirror of the
+        // water below (total internal reflection), its ripples catching the light.
+        vec3 s = surfaceAt(hit.xz);
+        vec3 n = normalize(vec3(-s.y, 1.0, -s.z));
+        float cosi = dot(d, n);
+        float sin2 = (1.0 - cosi * cosi) * (1.33 * 1.33);
+        if (sin2 < 1.0) {
+          vec3 out1 = refract(d, -n, 1.33);
+          float bright = pow(max(out1.y, 0.0), 6.0);
+          float lamp = smoothstep(0.65, 0.95, out1.y) * (0.6 + 0.4 * tnoise2(out1.xz * 6.0));
+          float edge = smoothstep(1.0, 0.85, sin2);
+          surf = uLightCol * (vec3(0.5, 0.62, 0.68) * bright * 1.6 + vec3(2.6, 2.5, 2.3) * lamp) * edge + vec3(0.05, 0.16, 0.2) * uLightCol * (1.0 - edge);
+        } else {
+          vec3 r = reflect(d, -n);
+          float below = clamp(-r.y, 0.0, 1.0);
+          surf = uLightCol * mix(vec3(0.05, 0.17, 0.22), vec3(0.02, 0.07, 0.1), below);
+          surf += uLightCol * vec3(0.4, 0.6, 0.65) * pow(caustic(vec3(hit.x, H - 0.3, hit.z)), 2.0) * 0.15;
+        }
+      } else {
+        // The back and side glass, painted a deep blue-black behind, the light falling down it.
+        float fall = smoothstep(0.0, H, hit.y);
+        surf = mix(vec3(0.01, 0.03, 0.05), vec3(0.04, 0.12, 0.16), fall) * uLightCol * (0.8 + 0.6 * caustic(hit * vec3(1.0, 0.3, 1.0)));
+      }
+    }
+    col = waterTint(surf, t, max(0.0, H - hit.y));
+    // Light shafts: the lights' rays through the moving surface, seen along the ray: bright where the
+    // ripples focus them, slanting a little, fading with depth.
+    float sh = 0.0;
+    int N = uSteps / 8 + 2;
+    for (int i = 0; i < N; i++) {
+      float s = (float(i) + 0.5) / float(N) * min(t, 1.4);
+      vec3 p = p0 + d * s;
+      vec2 at = p.xz + vec2(0.18, 0.06) * (H - p.y);
+      sh += pow(caustic(vec3(at.x * 0.3, H, at.y * 0.3)), 2.0) * smoothstep(-0.2, H, p.y) * exp(-(H - p.y) * 1.1);
+    }
+    col += uLightCol * vec3(0.5, 0.82, 1.0) * sh / float(N) * min(t, 1.4) * 0.22 * uShafts;
+    vec4 c = uViewProj * vec4(hit, 1.0);
+    depth = clamp(c.z / c.w * 0.5 + 0.5, 0.0, 0.999999);
   }
   gl_FragDepth = depth;
   o = vec4(col, 1.0);
 }`;
 
-// The plants: ribbons rooted in the sand, swaying in the current, rocked by onsets.
+// The plants: each a cluster of leaves from its crown in the sand: tape grass (long ribbons, twisting,
+// streaming in the current) or a sword plant (broad leaves on stalks, arching out). Each leaf a strip,
+// waved along its length by the current (a travelling wave, each a phase of its own), rocked by onsets.
 const PLANT_VS = `
 uniform mat4 uViewProj;
 uniform vec4 uSway;
-uniform float uPush, uCount;
-out vec3 vCol;
-out float vDist, vSide;
-out vec3 vW;
+uniform float uPush;
+out vec3 vCol, vW, vN;
+out vec2 vLeaf;
 ${WATER}
 void main() {
-  float id = float(gl_InstanceID);
-  vec3 h = hash33(vec3(id * 1.7 + uSeedF, id * 0.3, 5.0));
-  float sideX = (h.x < 0.5 ? -1.0 : 1.0) * (0.35 + 0.6 * fract(h.x * 2.0)) * (W - 0.1);
-  vec3 base = vec3(sideX, 0.06, -0.3 - h.y * (D - 0.38));
-  float tall = (0.25 + 0.65 * h.z) * H;
+  int leaf = gl_InstanceID % ${LEAVES};
+  float id = float(gl_InstanceID / ${LEAVES});
+  vec3 h = hash33(vec3(id * 1.7, id * 0.3, 5.0));
+  vec3 hl = hash33(vec3(id, float(leaf) * 1.31, 9.0));
+  float kind = step(0.62, h.z);
+  float sideX = (h.x < 0.5 ? -1.0 : 1.0) * (0.3 + 0.62 * fract(h.x * 2.0)) * (W - 0.08);
+  vec3 base = vec3(sideX, 0.055, -0.22 - h.y * (D - 0.3));
   int knot = gl_VertexID >> 1;
-  float s = float(knot) / 15.0;
+  float s = float(knot) / 23.0;
   float side = float(gl_VertexID & 1) * 2.0 - 1.0;
-  vec3 p = base + vec3(0.0, s * tall, 0.0);
-  float swing = sin(uSway.x + base.x * 2.0 + s * 2.5) * 0.06 + sin(uSway.y + base.z * 3.0) * 0.03 + uPush * 0.08;
-  p.x += swing * s * s * tall * 2.0;
-  p.z += cos(uSway.z + id) * 0.02 * s * tall;
-  float width = (0.012 + 0.018 * sin(3.14159 * s)) * (0.8 + 0.4 * h.x);
-  p.x += side * width * cos(id);
-  p.z += side * width * sin(id);
+  float az = float(leaf) * 2.39996 + h.x * 6.28;
+  vec3 out1 = vec3(cos(az), 0.0, sin(az));
+  float tall, width, lean;
+  if (kind < 0.5) {
+    // Tape grass: tall ribbons.
+    tall = (0.45 + 0.5 * hl.x) * H * (0.7 + 0.3 * h.z);
+    width = 0.009 + 0.004 * hl.y;
+    lean = 0.06 + 0.08 * hl.z;
+  } else {
+    // A sword plant: shorter, broad, lanceolate leaves that arch out from the crown.
+    tall = (0.16 + 0.18 * hl.x) * H;
+    width = (0.018 + 0.012 * hl.y) * sin(3.14159 * clamp((s - 0.25) / 0.75, 0.0, 1.0)) + 0.003;
+    lean = 0.35 + 0.3 * hl.z;
+  }
+  // Along the leaf: rising, leaning out, bending over at its tip; the current streams it along +x,
+  // a wave running up it.
+  float cur = sin(uSway.x - s * 4.0 + id) * 0.5 + sin(uSway.y - s * 2.5 + id * 1.7) * 0.3;
+  vec3 p = base + vec3(0.0, s * tall, 0.0) + out1 * (lean * s * s * tall * (kind < 0.5 ? 1.0 : 1.6));
+  if (kind > 0.5) p.y -= s * s * s * tall * 0.35;
+  p.x += (0.05 + 0.05 * cur + 0.08 * uPush) * s * s * tall * (kind < 0.5 ? 1.0 : 0.3);
+  p.z += 0.02 * sin(uSway.z + s * 3.0 + id) * s * tall;
+  // Across: a ribbon twisting slowly round its length.
+  float twist = az + (kind < 0.5 ? s * (2.0 + 2.0 * hl.z) : 0.0);
+  vec3 across = vec3(-sin(twist), 0.0, cos(twist));
+  p += across * side * width;
   vW = p;
+  vN = normalize(cross(across, normalize(vec3(out1.x * lean, 1.0, out1.z * lean))));
+  vLeaf = vec2(s, side);
+  vec3 young = vec3(0.32, 0.55, 0.16), old = vec3(0.07, 0.24, 0.07);
+  vCol = mix(old, young, s * 0.7 + 0.2 * hl.x) * (kind > 0.5 ? vec3(0.95, 1.05, 0.9) : vec3(1.0));
   gl_Position = uViewProj * vec4(p, 1.0);
-  vSide = side;
-  vCol = mix(vec3(0.05, 0.22, 0.06), vec3(0.25, 0.55, 0.15), s) * (0.7 + 0.5 * h.y);
 }`;
 const PLANT_FS = `
-in vec3 vCol;
-in float vSide;
-in vec3 vW;
+in vec3 vCol, vW, vN;
+in vec2 vLeaf;
 out vec4 o;
 uniform vec3 uEye;
 ${WATER}
 void main() {
-  vec3 col = vCol * (0.4 + 0.9 * caustic(vW) * smoothstep(0.0, H, vW.y)) * (0.85 + 0.15 * (1.0 - abs(vSide))) * uLightCol;
-  o = vec4(waterTint(col, length(vW - uEye) - uEye.z * 0.0 - 2.0 + 2.0, max(0.0, H - vW.y) * 0.6), 1.0);
+  vec3 n = normalize(vN);
+  vec3 v = normalize(uEye - vW);
+  if (dot(n, v) < 0.0) n = -n;
+  // A midrib and fine parallel veins; light through the thin leaf where the lights are behind it.
+  float vein = exp(-abs(vLeaf.y) * 18.0) * 0.25 + 0.06 * sin(vLeaf.y * 30.0);
+  vec3 albedo = vCol * (1.0 + vein) * (0.85 + 0.15 * tnoise2(vec2(vLeaf.x * 60.0, vLeaf.y * 4.0)));
+  float down = max(0.0, H - vW.y);
+  vec3 lit = uLightCol * exp(-vec3(0.42, 0.11, 0.07) * down * 0.8);
+  float front = max(dot(n, vec3(0.0, 1.0, 0.0)), 0.0), back = max(-dot(n, vec3(0.0, 1.0, 0.0)), 0.0);
+  vec3 col = albedo * lit * (front * (0.5 + 1.3 * caustic(vW)) + back * 0.55 * vec3(0.9, 1.2, 0.6) + 0.12);
+  col += lit * pow(max(dot(reflect(-v, n), vec3(0.0, 1.0, 0.0)), 0.0), 30.0) * 0.08;
+  o = vec4(waterTint(col, inWater(vW, uEye), down), 1.0);
 }`;
 
-// A fish: its body a tube of ellipses along x (nose +x), fins as sheets; bent by its tail's beat; its
-// pattern by its species.
+// A fish: its body a tube along x (nose +x), its fins membranes on rays. The body swims by a wave that
+// runs from its head to its tail, growing toward the tail (its tail beats as the wave reaches it), bent
+// into its turns; its tail fin flexes after the body, its dorsal and anal fins ripple along their bases,
+// its pectoral fins scull (more when it hovers). Everything from the fish's beat phase and how hard it
+// swims, worked out from its path.
 const FISH_VS = `
 in vec3 aPos;
 in vec3 aNrm;
 in vec3 aBody;
+in vec4 aFin;
 in vec4 aFish;
 in vec4 aHead;
+in vec4 aMove;
 uniform mat4 uViewProj;
-uniform float uBeat;
 out vec3 vW, vN, vBody;
-flat out vec4 vSpecies;
-flat out float vGlint;
+out vec4 vFin;
+flat out float vGlint, vSpecies;
+// The body's wave's sideways offset at s (0 at the nose, 1 at the tail's foot), and its slope.
+vec2 wave(float s, float phase, float amp, float bend) {
+  float a = amp * (0.015 + 0.03 * s + 0.11 * s * s);
+  float k = 6.2831853 * 0.85;
+  float z = a * sin(k * s - phase) + bend * s * s * 0.25;
+  float dz = amp * (0.03 + 0.22 * s) * sin(k * s - phase) + a * k * cos(k * s - phase) + bend * s * 0.5;
+  return vec2(z, dz);
+}
 void main() {
-  // aFish: place xyz, size; aHead: heading (yaw), pitch, beat phase, glint.
+  // aFish: place, size; aHead: yaw, pitch, beat phase, glint; aMove: amplitude (how hard it swims),
+  // bend (its turn), pectoral phase, how much it hovers.
   vec3 p = aPos;
-  // The tail's beat: a wave down the body, growing toward the tail.
-  float back = clamp((0.5 - p.x), 0.0, 1.3);
-  float wave = sin(uBeat * (1.0 + aHead.z * 0.3) + aHead.z * 6.0 - p.x * 5.0) * 0.12 * back * back;
-  p.z += wave;
   vec3 n = aNrm;
+  float phase = aHead.z, amp = aMove.x, bend = aMove.y;
+  int fin = int(aFin.x + 0.5);
+  // Where along the body this point is (0 nose .. 1 the tail's foot, beyond for the tail fin).
+  float s = clamp((0.5 - p.x) / 0.82, 0.0, 1.4);
+  vec2 w = wave(min(s, 1.0), phase, amp, bend);
+  if (fin == 1) {
+    // The tail fin: carried by the body's end, and flexing after it, more toward its edge.
+    vec2 w1 = wave(1.0, phase, amp, bend);
+    float r = aFin.z;
+    w.x = w1.x + w1.y * (s - 1.0) * 0.82 + r * amp * 0.035 * sin(-phase + 1.2) * (0.6 + 0.4 * abs(p.y) / 0.2);
+    w.y = w1.y;
+  } else if (fin == 2 || fin == 3) {
+    // Dorsal and anal fins: a ripple running back along them, on the body's wave.
+    w.x += aFin.z * 0.012 * (0.5 + amp) * sin(6.2831853 * 2.0 * aFin.y - phase * 1.3);
+  } else if (fin == 4) {
+    // A pectoral fin: sculling about its base, more when the fish hovers.
+    float swing = (0.35 + 0.45 * aMove.w) * sin(aMove.z + aFin.w * 0.6);
+    float r = aFin.z;
+    p.z = aFin.w * (abs(p.z) + r * 0.05 * (1.0 + swing));
+    p.x += r * 0.02 * swing;
+  }
+  p.z += w.x;
+  n = normalize(vec3(n.x - n.z * w.y * 0.5, n.y, n.z));
   float cy = cos(aHead.x), sy = sin(aHead.x), cp = cos(aHead.y), sp = sin(aHead.y);
   mat3 m = mat3(cy * cp, sp, -sy * cp, -cy * sp, cp, sy * sp, sy, 0.0, cy);
-  vec3 w = aFish.xyz + m * (p * aFish.w);
-  vW = w;
+  vec3 wp = aFish.xyz + m * (p * aFish.w);
+  vW = wp;
   vN = normalize(m * n);
   vBody = aBody;
-  vSpecies = vec4(aBody.z, 0.0, 0.0, 0.0);
+  vFin = aFin;
+  vSpecies = aBody.z;
   vGlint = aHead.w;
-  gl_Position = uViewProj * vec4(w, 1.0);
+  gl_Position = uViewProj * vec4(wp, 1.0);
 }`;
 const FISH_FS = `
 in vec3 vW, vN, vBody;
-flat in vec4 vSpecies;
-flat in float vGlint;
+in vec4 vFin;
+flat in float vGlint, vSpecies;
 out vec4 o;
 uniform vec3 uEye;
 uniform vec3 uBase[10], uSecond[10], uFin[10];
-uniform vec4 uPattern[10];
+uniform vec4 uPattern[10], uMarks[10];
+uniform int uPass;
 ${WATER}
 void main() {
-  // vBody: x along (0 tail .. 1 nose), y around (-1 belly .. 1 back), z species; fins have |y| > 1.5.
-  int sp = int(vBody.z + 0.5);
+  // vBody: x along (0 tail .. 1 nose), y round (-1 belly .. 1 back), z species. vFin: kind (0 body), along
+  // its base, out to its edge, side.
+  int sp = int(vSpecies + 0.5);
+  int fin = int(vFin.x + 0.5);
+  // The body in the first pass (opaque), the fins in the second (see-through).
+  if ((fin == 0) != (uPass == 0)) discard;
   vec3 n = normalize(vN);
   vec3 v = normalize(uEye - vW);
   if (dot(n, v) < 0.0) n = -n;
   vec3 base = uBase[sp], second = uSecond[sp];
-  vec4 pat = uPattern[sp];
+  vec4 pat = uPattern[sp], marks = uMarks[sp];
   float u = vBody.x, around = vBody.y;
-  bool fin = abs(around) > 1.5;
-  vec3 albedo;
-  if (fin) {
-    albedo = uFin[sp];
+  float down = max(0.0, H - vW.y);
+  vec3 lit = uLightCol * exp(-vec3(0.42, 0.11, 0.07) * down * 0.8);
+  vec3 l = normalize(vec3(0.15, 1.0, 0.25));
+  float alpha = 1.0;
+  vec3 col;
+  if (fin > 0) {
+    // A fin: a thin membrane on rays, clearer toward its edge, its colour the species'; light through it.
+    float ray = pow(abs(sin(vFin.y * 3.14159 * (fin == 4 ? 9.0 : 14.0))), 6.0);
+    vec3 albedo = mix(uFin[sp], uFin[sp] * 0.6, ray * 0.6);
+    alpha = (0.32 + 0.35 * ray) * (1.0 - 0.6 * smoothstep(0.55, 1.0, vFin.z)) * (0.75 + 0.25 * marks.w);
+    float through = pow(max(-dot(n, l), 0.0), 1.0) * 0.6 + max(dot(n, l), 0.0) * 0.5 + 0.25;
+    col = albedo * lit * through * (0.6 + 0.6 * caustic(vW));
   } else {
-    // Belly lighter; the species' marks: stripes across (pat.x), a line along (pat.y), spots (pat.z),
-    // a colour from front to back (pat.w).
-    albedo = mix(base, second, pat.w * smoothstep(0.35, 0.8, 1.0 - u));
-    albedo = mix(albedo, vec3(0.92, 0.9, 0.85), smoothstep(-0.2, -0.85, around) * 0.6);
-    if (pat.x > 0.0) albedo = mix(albedo, second, step(0.62, fract(u * pat.x)) * smoothstep(0.98, 0.9, u));
-    if (pat.y > 0.0) albedo = mix(albedo, second * 1.4, exp(-pow((around - 0.25) * 9.0, 2.0)) * smoothstep(0.15, 0.4, u) * pat.y);
-    if (pat.z > 0.0) albedo = mix(albedo, second, step(0.7, hash12(floor(vec2(u * 18.0, around * 6.0)))) * pat.z);
-    // The eye.
-    float eye = length(vec2((u - 0.88) * 3.0, around - 0.35));
-    if (eye < 0.07) albedo = eye < 0.035 ? vec3(0.01) : vec3(0.85, 0.8, 0.6);
+    // The body: dark above, silver below (countershading); the species' marks; fine scales catching the
+    // light; the gill cover; the eye with its lens's highlight.
+    vec3 albedo = mix(base, second, pat.w * smoothstep(0.35, 0.8, 1.0 - u));
+    albedo = mix(albedo * 0.55, albedo, smoothstep(0.9, 0.2, around));
+    albedo = mix(albedo, vec3(0.86, 0.87, 0.85), smoothstep(-0.15, -0.8, around) * 0.55);
+    if (pat.x > 0.0) {
+      // Bands across, their edges soft, each a little darker at its rim (marks.x: their width).
+      float b = fract(u * pat.x + 0.1);
+      float band = smoothstep(marks.x, marks.x + 0.05, b) * smoothstep(1.0, 0.95, b);
+      albedo = mix(albedo, second, band * smoothstep(0.97, 0.9, u));
+    }
+    if (pat.y > 0.0) {
+      // A line along the side (an iridescent stripe in a tetra), at marks.y up the side.
+      float line = exp(-pow((around - marks.y) * 10.0, 2.0)) * smoothstep(0.12, 0.35, u) * smoothstep(0.95, 0.8, u);
+      float shift = pow(1.0 - max(dot(n, v), 0.0), 1.5);
+      vec3 irid = second * (1.2 + 0.6 * shift) + vec3(0.0, 0.25, 0.35) * shift;
+      albedo = mix(albedo, irid, line * pat.y);
+    }
+    if (pat.z > 0.0) albedo = mix(albedo, second, smoothstep(0.55, 0.75, tnoise2(vec2(u * 22.0, around * 7.0))) * pat.z);
+    // A patch (a harlequin's wedge, a tang's palette), marks.z its size.
+    if (marks.z > 0.0) {
+      // A dark wedge on the flank, widest behind its middle, its point toward the tail (a harlequin's,
+      // a tang's palette), marks.z its size.
+      float w = (u - 0.2) / 0.32;
+      float wedge = smoothstep(0.0, 0.08, w) * smoothstep(1.05, 0.95, w) * smoothstep(marks.z * 2.2 * w + 0.04, marks.z * 2.2 * w, abs(around - 0.05));
+      albedo = mix(albedo, second * 0.3, wedge);
+    }
+    // Scales: a fine pattern of small mirrors.
+    vec2 sc = vec2(u * 90.0, around * 22.0);
+    sc.x += 0.5 * mod(floor(sc.y), 2.0);
+    float scale = hash12(floor(sc));
+    float rim = length(fract(sc) - 0.5);
+    albedo *= 0.92 + 0.08 * smoothstep(0.5, 0.3, rim);
+    // The gill cover's edge.
+    albedo *= 1.0 - 0.18 * exp(-pow((u - 0.79 - 0.03 * around * around) * 60.0, 2.0)) * smoothstep(-0.9, -0.2, -abs(around));
+    // The eye: a dark pupil in a ring of its own colour, round (its place in the body's coordinates
+    // squeezed back to round).
+    float eye = length(vec2((u - 0.885) * 2.2, (around - 0.3) * 0.75));
+    float spec0 = 0.0;
+    if (eye < 0.05) { albedo = eye < 0.028 ? vec3(0.005) : mix(vec3(0.75, 0.62, 0.3), base, 0.4) * smoothstep(0.05, 0.035, eye); spec0 = eye < 0.028 ? 1.0 : 0.0; }
+    vec3 h = normalize(l + v);
+    float nl = max(dot(n, l), 0.0);
+    float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+    float spec = pow(max(dot(n, h), 0.0), 70.0) * (0.25 + 0.6 * smoothstep(0.0, -0.7, around) + 0.8 * scale * scale) + spec0 * pow(max(dot(n, h), 0.0), 300.0) * 3.0;
+    float under = smoothstep(0.2, -0.9, n.y);
+    col = albedo * lit * (nl * (0.5 + 0.9 * caustic(vW)) + 0.2 - 0.08 * under) + lit * (spec + fres * 0.12);
+    col += vec3(0.9, 1.0, 1.0) * vGlint * exp(-pow((u - fract(vGlint * 3.0)) * 8.0, 2.0));
   }
-  vec3 l = normalize(vec3(0.2, 1.0, 0.3));
-  float lit = max(dot(n, l), 0.0) * (0.5 + 0.9 * caustic(vW)) + 0.3;
-  vec3 h = normalize(l + v);
-  float spec = pow(max(dot(n, h), 0.0), 60.0) * (fin ? 0.1 : 0.6);
-  // Iridescence: the scales' colour shifting with the angle; a glint running along when an onset comes.
-  float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-  vec3 irid = 0.5 + 0.5 * cos(6.2831 * (fres * 1.5 + vec3(0.0, 0.33, 0.67)));
-  vec3 col = albedo * lit * uLightCol + spec * uLightCol + irid * fres * 0.06 * (fin ? 0.0 : 1.0);
-  col += vec3(0.9, 1.0, 1.0) * vGlint * exp(-pow((u - fract(vGlint * 3.0)) * 8.0, 2.0)) * (fin ? 0.0 : 1.0);
-  col = waterTint(col, length(vW - uEye) - (-uEye.z), max(0.0, H - vW.y) * 0.6);
-  o = vec4(col, 1.0);
+  col = waterTint(col, inWater(vW, uEye), down);
+  o = vec4(col * alpha, alpha);
 }`;
 
-// Bubbles and food: points. A bubble a bright rim and a clear middle; a flake a tinted speck.
+// Bubbles: each a little sphere of air: the light it bends darkens its middle a little and rings its edge
+// silver (the light reflected inside it), with the lamps' highlight near its top and a second, fainter,
+// below; the bigger ones flattened and wobbling. Flakes of food: thin bits, tumbling as they sink.
 const DOT_VS = `
 in vec4 aAt;
 in vec4 aCol;
 uniform mat4 uViewProj;
 uniform float uPx;
 out vec4 vCol;
+out float vSize;
 void main() {
   vec4 c = uViewProj * vec4(aAt.xyz, 1.0);
   gl_Position = c;
-  gl_PointSize = clamp(uPx * aAt.w / c.w, 1.0, 30.0);
+  gl_PointSize = clamp(uPx * aAt.w / c.w, 1.5, 48.0);
+  vSize = gl_PointSize;
   vCol = aCol;
 }`;
 const DOT_FS = `
 in vec4 vCol;
+in float vSize;
 out vec4 o;
 void main() {
   vec2 c = gl_PointCoord * 2.0 - 1.0;
-  float r = length(c);
-  if (r > 1.0) discard;
-  float a = vCol.a > 0.5 ? smoothstep(0.65, 0.95, r) * 0.8 + 0.25 * exp(-pow((c.x + 0.35) * 4.0, 2.0) - pow((c.y - 0.35) * 4.0, 2.0)) : 1.0;
-  o = vec4(vCol.rgb * a, a);
+  if (vCol.a > 0.5) {
+    // A bubble: the wobble (vCol.a's fraction past 1) flattens it.
+    float wob = fract(vCol.a) * 2.0 - 1.0;
+    vec2 e = c * vec2(1.0 - 0.12 * wob, 1.0 + 0.12 * wob);
+    float r = length(e);
+    if (r > 1.0) discard;
+    float z = sqrt(max(0.0, 1.0 - r * r));
+    float rimSilver = pow(r, 6.0) * 0.9 + smoothstep(0.82, 0.98, r) * 0.5;
+    float inside = 0.12 * (1.0 - r);
+    float hi = exp(-dot(e - vec2(-0.3, 0.38), e - vec2(-0.3, 0.38)) * 40.0) * 1.4;
+    float lo = exp(-dot(e - vec2(0.25, -0.45), e - vec2(0.25, -0.45)) * 30.0) * 0.35;
+    float a = clamp(rimSilver + inside + hi + lo, 0.0, 1.0) * smoothstep(1.0, 0.9, r) * (vSize < 3.0 ? 0.7 : 1.0);
+    vec3 col = vCol.rgb * (rimSilver * 0.9 + hi * 1.5 + lo + inside * 0.4) + vec3(0.02, 0.06, 0.07) * z;
+    o = vec4(col, a);
+  } else {
+    // A flake: an irregular thin bit, seen edge-on as it tumbles (vCol.a its turn).
+    float turn = vCol.a * 6.2831853;
+    vec2 e = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * c;
+    e.y /= 0.25 + 0.75 * abs(cos(turn * 1.7));
+    if (length(e) > 0.9 + 0.1 * sin(atan(e.y, e.x) * 5.0 + turn)) discard;
+    o = vec4(vCol.rgb, 1.0);
+  }
 }`;
+// The last pass: the scene's light to the screen (ACES), a lens's slight vignette, a fine grain.
 const POST_FS = `
 in vec2 vUv;
 out vec4 o;
@@ -1397,58 +1647,107 @@ ${Kit.glsl.frag}
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
   vec3 col = texture(uScene, vUv).rgb;
-  col = pow(aces(col * 1.3), vec3(1.0 / 2.2));
+  vec2 c = vUv - 0.5;
+  col *= 1.0 - 0.25 * dot(c, c);
+  col = pow(aces(col * 1.15), vec3(1.0 / 2.2));
   col += (hash12(fragPx()) - 0.5) / 255.0;
   o = vec4(col, 1.0);
 }`;
 
+
 /**
- * The fish the tank may hold: body shape (length, height, width, tail fork, fin sizes), colours and
- * marks. Each is an original made for this page, after the look of a common aquarium fish.
+ * The fish the tank may hold: body (length, height, width, where it is deepest, its peduncle), fins (tail
+ * shape and size, dorsal and anal size), colours and marks, and how it swims (how hard it beats, how
+ * fast). Each is an original made for this page, after the look of a common aquarium fish.
+ * pat: bands across (count), a line along, spots, colour front to back; marks: band width, the line's
+ * place up the side, a patch's size, fin opacity.
  */
 const SPECIES = [
-  { name: 'neon', len: 0.07, tall: 0.22, wide: 0.12, base: [0.65, 0.68, 0.72], second: [0.95, 0.08, 0.1], fin: [0.7, 0.75, 0.8], pat: [0, 1, 0, 0.9], school: true },
-  { name: 'angel', len: 0.14, tall: 0.75, wide: 0.08, base: [0.85, 0.82, 0.75], second: [0.12, 0.1, 0.1], fin: [0.75, 0.72, 0.7], pat: [4, 0, 0, 0], tallFins: true },
-  { name: 'clown', len: 0.09, tall: 0.42, wide: 0.18, base: [1.0, 0.42, 0.05], second: [0.98, 0.97, 0.95], fin: [1.0, 0.5, 0.1], pat: [2.6, 0, 0, 0] },
-  { name: 'tang', len: 0.15, tall: 0.55, wide: 0.12, base: [0.1, 0.3, 0.95], second: [1.0, 0.85, 0.1], fin: [1.0, 0.85, 0.15], pat: [0, 0, 0, 1] },
-  { name: 'guppy', len: 0.06, tall: 0.25, wide: 0.12, base: [0.75, 0.75, 0.65], second: [0.95, 0.35, 0.6], fin: [0.95, 0.4, 0.2], pat: [0, 0, 0.6, 0.7], bigTail: true, school: true },
-  { name: 'discus', len: 0.13, tall: 0.9, wide: 0.1, base: [0.95, 0.45, 0.15], second: [0.2, 0.75, 0.9], fin: [0.9, 0.5, 0.2], pat: [9, 0, 0, 0] },
-  { name: 'molly', len: 0.1, tall: 0.35, wide: 0.15, base: [0.05, 0.05, 0.06], second: [0.15, 0.15, 0.18], fin: [0.08, 0.08, 0.1], pat: [0, 0, 0, 0] },
-  { name: 'danio', len: 0.06, tall: 0.2, wide: 0.11, base: [0.85, 0.85, 0.6], second: [0.12, 0.15, 0.45], fin: [0.85, 0.85, 0.7], pat: [0, 1, 0, 0], school: true },
-  { name: 'rasbora', len: 0.06, tall: 0.3, wide: 0.12, base: [0.95, 0.55, 0.35], second: [0.05, 0.05, 0.05], fin: [0.95, 0.5, 0.3], pat: [0, 0, 0, 0.7], school: true },
-  { name: 'cardinal', len: 0.06, tall: 0.22, wide: 0.12, base: [0.9, 0.12, 0.1], second: [0.2, 0.6, 1.0], fin: [0.8, 0.8, 0.85], pat: [0, 1, 0, 0.2], school: true },
+  { name: 'neon', len: 0.07, tall: 0.24, wide: 0.12, deep: 0.45, tail: 'fork', tailSize: 0.26, dorsal: 0.6, anal: 0.8, base: [0.62, 0.64, 0.66], second: [0.05, 0.5, 0.95], fin: [0.85, 0.88, 0.9], pat: [0, 1, 0, 0], marks: [0, 0.35, 0, 0.3], red: true, school: true, beat: 1.2 },
+  { name: 'angel', len: 0.14, tall: 0.8, wide: 0.07, deep: 0.55, tail: 'lyre', tailSize: 0.4, dorsal: 2.6, anal: 2.6, base: [0.82, 0.8, 0.74], second: [0.08, 0.07, 0.07], fin: [0.75, 0.73, 0.7], pat: [3.2, 0, 0, 0], marks: [0.72, 0, 0, 0.6], beat: 0.6 },
+  { name: 'clown', len: 0.09, tall: 0.44, wide: 0.2, deep: 0.5, tail: 'round', tailSize: 0.24, dorsal: 1.0, anal: 0.9, base: [1.0, 0.4, 0.04], second: [0.97, 0.96, 0.94], fin: [1.0, 0.45, 0.08], pat: [2.6, 0, 0, 0], marks: [0.72, 0, 0, 0.85], beat: 1.0 },
+  { name: 'tang', len: 0.15, tall: 0.58, wide: 0.12, deep: 0.5, tail: 'lunate', tailSize: 0.3, dorsal: 1.0, anal: 0.9, base: [0.08, 0.28, 0.92], second: [0.98, 0.82, 0.08], fin: [0.15, 0.3, 0.85], pat: [0, 0, 0, 0], marks: [0, 0, 0.3, 0.9], tailColour: [1.0, 0.85, 0.12], beat: 0.8 },
+  { name: 'guppy', len: 0.055, tall: 0.26, wide: 0.13, deep: 0.45, tail: 'fan', tailSize: 0.6, dorsal: 1.2, anal: 0.6, base: [0.7, 0.7, 0.62], second: [0.95, 0.35, 0.6], fin: [0.95, 0.45, 0.25], pat: [0, 0, 0.6, 0.6], marks: [0, 0, 0, 0.8], school: true, beat: 1.3 },
+  { name: 'discus', len: 0.13, tall: 0.92, wide: 0.08, deep: 0.5, tail: 'round', tailSize: 0.22, dorsal: 1.1, anal: 1.1, base: [0.95, 0.45, 0.15], second: [0.2, 0.75, 0.9], fin: [0.9, 0.5, 0.2], pat: [9, 0, 0, 0], marks: [0.75, 0, 0, 0.7], beat: 0.55 },
+  { name: 'molly', len: 0.1, tall: 0.36, wide: 0.16, deep: 0.45, tail: 'round', tailSize: 0.3, dorsal: 1.6, anal: 0.7, base: [0.04, 0.04, 0.05], second: [0.12, 0.12, 0.15], fin: [0.06, 0.06, 0.08], pat: [0, 0, 0, 0], marks: [0, 0, 0, 0.75], beat: 0.9 },
+  { name: 'danio', len: 0.06, tall: 0.2, wide: 0.11, deep: 0.45, tail: 'fork', tailSize: 0.28, dorsal: 0.6, anal: 0.8, base: [0.82, 0.8, 0.6], second: [0.1, 0.14, 0.42], fin: [0.85, 0.85, 0.75], pat: [0, 1, 0, 0], marks: [0, 0.05, 0, 0.35], school: true, beat: 1.4 },
+  { name: 'rasbora', len: 0.06, tall: 0.3, wide: 0.12, deep: 0.5, tail: 'fork', tailSize: 0.3, dorsal: 0.8, anal: 0.8, base: [0.95, 0.55, 0.38], second: [0.03, 0.03, 0.04], fin: [0.95, 0.55, 0.35], pat: [0, 0, 0, 0], marks: [0, 0, 0.22, 0.4], school: true, beat: 1.2 },
+  { name: 'cardinal', len: 0.06, tall: 0.24, wide: 0.12, deep: 0.45, tail: 'fork', tailSize: 0.26, dorsal: 0.6, anal: 0.8, base: [0.88, 0.1, 0.08], second: [0.1, 0.55, 1.0], fin: [0.85, 0.85, 0.9], pat: [0, 1, 0, 0], marks: [0, 0.35, 0, 0.3], school: true, beat: 1.2 },
 ];
 
-/** A fish's mesh (unit length, nose at +0.5): body rings, a tail, dorsal and anal fins, pectorals. */
+/**
+ * A fish's mesh (unit length, nose at +0.5): its body rings (a profile above and below, deepest where
+ * its kind is, narrowing to the peduncle), its tail fin (forked, lunate, lyre, round or fan), dorsal and
+ * anal fins along its back and belly, and a pectoral fin each side. Each vertex: place, normal, body
+ * coordinates (along, round, species) and fin coordinates (kind, along its base, out, side).
+ */
 function fishMesh(sp, index) {
   const out = [];
-  const put = (p, n, u, around) => out.push(...p, ...n, u, around, index);
-  const prof = (u) => Math.sin(Math.PI * Math.pow(Math.max(0, Math.min(1, u)), 0.75)) * (u < 0.08 ? 0.6 + 5 * u : 1);
-  const RINGS = 18, SIDES = 14;
-  const at = (a, b) => {
+  const put = (p, n, u, around, fin, s, r, side) => out.push(...p, ...n, u, around, index, fin, s, r, side);
+  // The body's half-height and half-width along it (u: 0 tail's foot .. 1 nose).
+  const shape = (u) => {
+    // Full and rounded (a sine's power under 1: a blunt head, a body full to near its ends), its deepest
+    // point where its kind's is, narrowing behind to the peduncle that carries the tail.
+    const w = Math.pow(Math.min(1, Math.max(0, u)), Math.log(0.5) / Math.log(sp.deep));
+    const full = Math.pow(Math.max(0, Math.sin(Math.PI * w)), 0.55);
+    const peduncle = 0.3 + 0.7 * Math.min(1, Math.pow(u / 0.28, 1.5));
+    return Math.max(0.02, full * peduncle);
+  };
+  const RINGS = 26, SIDES = 18;
+  const body = (a, b) => {
     const u = a / RINGS, ang = b / SIDES * Math.PI * 2;
-    const x = u - 0.5;
-    const hh = sp.tall * 0.5 * prof(u), ww = sp.wide * 0.5 * prof(u);
-    return { p: [x, Math.cos(ang) * hh, Math.sin(ang) * ww], n: [0.0, Math.cos(ang) / Math.max(hh, 1e-3), Math.sin(ang) / Math.max(ww, 1e-3)], u, around: Math.cos(ang) };
+    const x = u * 0.82 - 0.32;
+    const f = shape(u);
+    const hh = sp.tall * 0.5 * f * (Math.cos(ang) > 0 ? 1 : 0.92), ww = sp.wide * 0.5 * f;
+    const n = [0.0, Math.cos(ang) / Math.max(hh, 1e-3), Math.sin(ang) / Math.max(ww, 1e-3)];
+    const l = Math.hypot(...n) || 1;
+    return { p: [x, Math.cos(ang) * hh, Math.sin(ang) * ww], n: n.map((v) => v / l), u, around: Math.cos(ang) };
   };
   for (let a = 0; a < RINGS; a++) for (let b = 0; b < SIDES; b++) {
-    const q = [at(a, b), at(a + 1, b), at(a + 1, b + 1), at(a, b + 1)];
-    for (const k of [0, 1, 2, 0, 2, 3]) {
-      const n = q[k].n, l = Math.hypot(...n) || 1;
-      put(q[k].p, n.map((v) => v / l), q[k].u, q[k].around);
-    }
+    const q = [body(a, b), body(a + 1, b), body(a + 1, b + 1), body(a, b + 1)];
+    for (const k of [0, 1, 2, 0, 2, 3]) put(q[k].p, q[k].n, q[k].u, q[k].around, 0, 0, 0, 0);
   }
-  const sheet = (pts, around) => {
-    // A fin: triangles fanned from its first point.
-    for (let i = 1; i < pts.length - 1; i++) for (const p of [pts[0], pts[i], pts[i + 1]]) put(p, [0, 0, 1], (p[0] + 0.5), around);
+  // A fin: a grid from its base (points along the body) out to its edge (each base point's own reach).
+  const fin = (kind, baseAt, edgeAt, around, side = 0) => {
+    const NA = 10, NR = 5;
+    const at = (i, j) => {
+      const s = i / NA, r = j / NR;
+      const b = baseAt(s), e = edgeAt(s);
+      return [b[0] + (e[0] - b[0]) * r, b[1] + (e[1] - b[1]) * r, b[2] + (e[2] - b[2]) * r];
+    };
+    for (let i = 0; i < NA; i++) for (let j = 0; j < NR; j++) {
+      const q = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        const [ii, jj] = q[k];
+        put(at(ii, jj), [0, 0, side || 1], 0.5 + at(ii, jj)[0], around, kind, ii / NA, jj / NR, side);
+      }
+    }
   };
   const t = sp.tall * 0.5;
-  const tail = sp.bigTail ? 0.5 : 0.28;
-  sheet([[-0.48, 0, 0], [-0.5 - tail, t * (sp.bigTail ? 1.6 : 1.1), 0], [-0.5 - tail * 0.7, 0, 0], [-0.5 - tail, -t * (sp.bigTail ? 1.6 : 1.1), 0]], 2.0);
-  sheet([[0.05, t * 0.95, 0], [-0.1, t * (sp.tallFins ? 2.6 : 1.5), 0], [-0.32, t * 0.6, 0]], 2.0);
-  sheet([[-0.05, -t * 0.9, 0], [-0.15, -t * (sp.tallFins ? 2.6 : 1.4), 0], [-0.33, -t * 0.55, 0]], -2.0);
-  sheet([[0.22, -t * 0.2, sp.wide * 0.5], [0.08, -t * 0.7, sp.wide * 1.6], [0.12, -t * 0.1, sp.wide * 0.6]], -2.0);
-  sheet([[0.22, -t * 0.2, -sp.wide * 0.5], [0.08, -t * 0.7, -sp.wide * 1.6], [0.12, -t * 0.1, -sp.wide * 0.6]], -2.0);
+  const footH = t * shape(0.0) + 0.004;
+  const T = sp.tailSize;
+  // The tail fin: from the peduncle back, its edge by its shape.
+  const tailEdge = (s) => {
+    const y = (s * 2 - 1);
+    let back;
+    if (sp.tail === 'fork') back = T * (0.55 + 0.45 * Math.abs(y) * 1.2);
+    else if (sp.tail === 'lunate') back = T * (0.45 + 0.55 * Math.pow(Math.abs(y), 1.5) * 1.3);
+    else if (sp.tail === 'lyre') back = T * (0.35 + 0.9 * Math.pow(Math.abs(y), 3));
+    else if (sp.tail === 'fan') back = T * (0.85 + 0.15 * Math.cos(y * 1.4));
+    else back = T * (0.7 + 0.3 * Math.cos(y * 1.5));
+    const spread = sp.tail === 'fan' ? 1.9 : sp.tail === 'round' ? 1.3 : 1.6;
+    return [-0.32 - back, y * (footH + back * spread * 0.75), 0];
+  };
+  fin(1, (s) => [-0.32, (s * 2 - 1) * footH, 0], tailEdge, 2.0);
+  // The dorsal fin along the back, and the anal fin along the belly: each its height by its size.
+  const along = (u) => u * 0.82 - 0.32;
+  fin(2, (s) => { const u = 0.32 + 0.33 * s; return [along(u), t * shape(u) * 0.97, 0]; }, (s) => { const u = 0.32 + 0.33 * s; return [along(u) - 0.1 * sp.dorsal * (1 - s * 0.5), t * shape(u) + t * 0.55 * sp.dorsal * Math.sin(Math.PI * Math.min(1, s * 1.1 + 0.05)), 0]; }, 2.0);
+  fin(3, (s) => { const u = 0.18 + 0.3 * s; return [along(u), -t * shape(u) * 0.9, 0]; }, (s) => { const u = 0.18 + 0.3 * s; return [along(u) - 0.08 * sp.anal, -t * shape(u) - t * 0.45 * sp.anal * Math.sin(Math.PI * Math.min(1, s * 1.1 + 0.05)), 0]; }, -2.0);
+  // The pectoral fins, behind the gill covers, each side.
+  for (const side of [-1, 1]) {
+    const w = sp.wide * 0.5;
+    fin(4, (s) => [along(0.76) - 0.02 * s, -t * 0.2 - 0.05 * t * s, w * 0.8], (s) => [along(0.76) - 0.13 - 0.03 * s, -t * 0.45 - 0.1 * t * s, w * 1.6], -1.0, side);
+  }
   return out;
 }
 
@@ -1469,6 +1768,25 @@ Kit.start({
     const fishProg = k.program(FISH_VS, FISH_FS);
     const dots = k.program(DOT_VS, DOT_FS);
     const post = k.program(Kit.glsl.screen, POST_FS);
+    // The noise the shaders read: 256 x 256 values from the seed (red), and the same moved by (37, 17)
+    // (green) for the 3D noise's next slice; bound to unit 3 for every program.
+    const noiseTex = gl.createTexture();
+    {
+      const v = new Uint8Array(256 * 256 * 4);
+      const at = (x, y) => Math.floor(Kit.rand(k.seed, 'noise', (y & 255) * 256 + (x & 255)) * 256);
+      for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+        const o = (y * 256 + x) * 4;
+        v[o] = at(x, y); v[o + 1] = at(x - 37, y - 17); v[o + 3] = 255;
+      }
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, noiseTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, v);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.activeTexture(gl.TEXTURE0);
+    }
     // The species of this tank (from the seed), each its mesh.
     const kinds = (() => {
       const order = SPECIES.map((sp, i) => [Kit.rand(k.seed, 'species', i), i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
@@ -1476,11 +1794,11 @@ Kit.start({
     })();
     const meshes = SPECIES.map((sp, i) => {
       const data = new Float32Array(fishMesh(sp, i));
-      return { buf: k.buffer(data), count: data.length / 9 };
+      return { buf: k.buffer(data), count: data.length / 13 };
     });
-    const fishData = new Float32Array(MAX_FISH * 8);
+    const fishData = new Float32Array(MAX_FISH * 12);
     const fishBuf = k.buffer(fishData, gl.DYNAMIC_DRAW);
-    const fishVaos = meshes.map((m) => k.mesh(fishProg, [{ buffer: m.buf, layout: [['aPos', 3], ['aNrm', 3], ['aBody', 3]] }, { buffer: fishBuf, layout: [['aFish', 4], ['aHead', 4]], divisor: 1 }]));
+    const fishVaos = meshes.map((m) => k.mesh(fishProg, [{ buffer: m.buf, layout: [['aPos', 3], ['aNrm', 3], ['aBody', 3], ['aFin', 4]] }, { buffer: fishBuf, layout: [['aFish', 4], ['aHead', 4], ['aMove', 4]], divisor: 1 }]));
     const dotData = new Float32Array((BUBBLES * 3 + MAX_FLAKES) * 8);
     const dotBuf = k.buffer(dotData, gl.DYNAMIC_DRAW);
     const dotVao = k.mesh(dots, [{ buffer: dotBuf, layout: [['aAt', 4], ['aCol', 4]] }]);
@@ -1558,7 +1876,12 @@ Kit.start({
           const size = spec.len * (0.85 + 0.3 * r('size')) * 1.7;
           // Its path: a school's (shared by its species) and its own place in the school, or alone.
           const key = spec.school ? `school${sp}` : `fish${i}`;
-          const st = t * (0.5 + 0.3 * r('pace')) + push;
+          // Its progress along its path: its own pace, quickening and easing in a rhythm of its own (a
+          // burst and a coast, never backward), pushed on by onsets.
+          const pace = 0.5 + 0.3 * r('pace');
+          const T = 2.5 + 2.5 * r('rhythm');
+          const st = t * pace + pace * 0.3 * T / (2 * Math.PI) * Math.sin(k.phase(T) + r('rhythmAt') * 6.28) + push;
+          const speed = 1 + 0.3 * Math.cos(k.phase(T) + r('rhythmAt') * 6.28) + 3 * k.pushes({ rise: 0.3, life: 9 }) / 3;
           const c = k.path(k.seed, key, st, { size: [W * 0.75, H * 0.32, D * 0.32], period: 45 });
           const own = spec.school ? k.path(k.seed, `own${i}`, st, { size: [0.12, 0.06, 0.08], period: 9 }) : [0, 0, 0];
           let pos = [c[0] + own[0], H * 0.5 + c[1] + own[1], -D * 0.5 + c[2] + own[2]];
@@ -1568,6 +1891,16 @@ Kit.start({
             return [c2[0] + o2[0], H * 0.5 + c2[1] + o2[1], -D * 0.5 + c2[2] + o2[2]];
           })();
           let dir = ahead.map((v, q) => v - pos[q]);
+          // Its turn: how the way ahead bends (from a point further on), for the body's curve.
+          const further = (() => {
+            const c3 = k.path(k.seed, key, st + 0.6, { size: [W * 0.75, H * 0.32, D * 0.32], period: 45 });
+            const o3 = spec.school ? k.path(k.seed, `own${i}`, st + 0.6, { size: [0.12, 0.06, 0.08], period: 9 }) : [0, 0, 0];
+            return [c3[0] + o3[0], H * 0.5 + c3[1] + o3[1], -D * 0.5 + c3[2] + o3[2]];
+          })();
+          const d2 = further.map((v, q) => v - ahead[q]);
+          const yaw1 = Math.atan2(-dir[2], dir[0]), yaw2 = Math.atan2(-d2[2], d2[0]);
+          let turn = ((yaw2 - yaw1 + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+          let darting = 0;
           // Food: fish i goes for flake i (if there is one): turning to it, meeting it, eating it.
           const flake = flakes.find((fl) => fl.j === i % MAX_FLAKES && i < MAX_FLAKES);
           if (flake) {
@@ -1585,7 +1918,9 @@ Kit.start({
           for (const s2 of startles) {
             const away = pos.map((v, q) => v - s2.at[q]);
             const dl = Math.hypot(...away) || 1;
-            pos = pos.map((v, q) => v + away[q] / dl * 0.3 * s2.amount * Math.max(0, 1 - dl / 0.6));
+            const near = s2.amount * Math.max(0, 1 - dl / 0.6);
+            pos = pos.map((v, q) => v + away[q] / dl * 0.3 * near);
+            darting = Math.max(darting, near);
           }
           // A frenzy: rushing up toward the surface and darting round there, each on its own quick loop.
           if (frenzy > 0.01) {
@@ -1597,11 +1932,19 @@ Kit.start({
           pos = [clamp(pos[0], -W + 0.08, W - 0.08), clamp(pos[1], 0.12, H - 0.06), clamp(pos[2], -D + 0.08, -0.08)];
           const yaw = Math.atan2(-dir[2], dir[0]);
           const pitch = clamp(Math.atan2(dir[1], Math.hypot(dir[0], dir[2])), -0.5, 0.5);
-          fish.push({ sp, data: [...pos, size, yaw, pitch, r('beat'), glint] });
+          // Its beat: the body's wave's phase, from how far it has gone (so it beats faster as it goes
+          // faster, and never jumps), harder in a burst, a dart or a frenzy; its pectorals scull at a pace
+          // of their own, more as it hovers.
+          const beats = spec.beat * 7.5;
+          const phase = ((st * beats + r('beat') * 6.28) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+          const amp = clamp(0.55 + 0.35 * (speed - 1) + 1.2 * darting + 0.6 * frenzy, 0.3, 1.8);
+          const hover = clamp(1.2 - speed, 0, 1);
+          fish.push({ sp, data: [...pos, size, yaw, pitch, phase, glint, amp, clamp(turn * 1.5, -0.8, 0.8), k.phase(0.9 + 0.5 * r('pec')), hover] });
         }
         // Bubbles from the airstone at the back corner, more of them while bass is kept up.
         let nd = 0;
-        const dot = (p, size, col, bubble) => { if (nd < dotData.length / 8) { dotData.set([...p, size, ...col, bubble ? 1 : 0], nd * 8); nd++; } };
+        // (a dot's fourth colour: a bubble's 1 and its wobble, a flake's turn below 0.5)
+        const dot = (p, size, col, a) => { if (nd < dotData.length / 8) { dotData.set([...p, size, ...col, a], nd * 8); nd++; } };
         const stone = [-W * 0.7, 0.08, -D * 0.75];
         const rate = k.num('bubbles', 1, 0, 2);
         const slotLen = 0.05;
@@ -1610,33 +1953,45 @@ Kit.start({
           if (k.rand(k.seed, 'bubble', sn) > 0.25 * rate) continue;
           const age = t - (sn + k.rand(k.seed, 'bubbleAt', sn)) * slotLen;
           if (age < 0) continue;
-          const y = stone[1] + age * (0.22 + 0.05 * k.rand(k.seed, 'bv', sn));
-          if (y > H) continue;
-          const wob = 0.012 * Math.sin(age * 9 + sn);
-          dot([stone[0] + wob + (k.rand(k.seed, 'bx', sn) - 0.5) * 0.03, y, stone[2] + (k.rand(k.seed, 'bz', sn) - 0.5) * 0.03], 0.012 + 0.012 * k.rand(k.seed, 'bs', sn) + age * 0.002, [0.85, 0.95, 1.0].map((v) => v * light[0]), true);
+          // A bubble of 1 to 4 mm rises at about its terminal speed (0.2 to 0.3 m/s), swelling a little as
+          // the water above it thins; the larger ones zigzag and wobble.
+          const big = k.rand(k.seed, 'bs', sn);
+          const y = stone[1] + age * (0.2 + 0.1 * big);
+          if (y > H - 0.005) continue;
+          const zig = (0.004 + 0.01 * big) * Math.sin(age * (9 + 4 * big) + sn);
+          const zag = (0.004 + 0.008 * big) * Math.cos(age * (7 + 3 * big) + sn * 1.3);
+          const radius = (0.002 + 0.006 * big) * (1 + 0.08 * (y - stone[1]));
+          dot([stone[0] + zig + (k.rand(k.seed, 'bx', sn) - 0.5) * 0.02, y, stone[2] + zag + (k.rand(k.seed, 'bz', sn) - 0.5) * 0.02], radius * 2.2, [0.85, 0.95, 1.0].map((v) => v * light[0]), 1 + (0.5 + 0.49 * big * Math.sin(age * 25 + sn)) * 0.98);
         }
         // A burst: each high onset's bubbles, a quick stream of them from the airstone.
         for (const e of bursts) {
           for (let j = 0; j < 36; j++) {
             const age = e.age - j * 0.03;
             if (age < 0) continue;
-            const y = stone[1] + age * (0.3 + 0.08 * k.rand(k.seed, Math.round(e.t), 'v', j));
-            if (y > H) continue;
-            dot([stone[0] + (k.rand(k.seed, Math.round(e.t), 'x', j) - 0.5) * 0.06 + 0.015 * Math.sin(age * 11 + j), y, stone[2] + (k.rand(k.seed, Math.round(e.t), 'z', j) - 0.5) * 0.06], 0.014 + 0.016 * k.rand(k.seed, Math.round(e.t), 's', j), [0.85, 0.95, 1.0].map((v) => v * light[0]), true);
+            const big = k.rand(k.seed, Math.round(e.t), 's', j);
+            const y = stone[1] + age * (0.22 + 0.12 * big);
+            if (y > H - 0.005) continue;
+            dot([stone[0] + (k.rand(k.seed, Math.round(e.t), 'x', j) - 0.5) * 0.05 + (0.006 + 0.01 * big) * Math.sin(age * 11 + j), y, stone[2] + (k.rand(k.seed, Math.round(e.t), 'z', j) - 0.5) * 0.05], (0.003 + 0.008 * big) * 2.2, [0.85, 0.95, 1.0].map((v) => v * light[0]), 1 + (0.5 + 0.49 * big * Math.sin(age * 25 + j)) * 0.98);
           }
         }
         let eaten = 0;
         for (const fl of flakes) {
           if (t >= fl.eatenAt) { eaten++; continue; }
           if (fl.age > 50) continue;
-          dot(fl.pos, 0.012, [0.75, 0.45, 0.2].map((v, q) => v * light[q]), false);
+          // A flake: its colour its own (the food's mix), tumbling as it sinks.
+          const tint = [[0.75, 0.42, 0.18], [0.6, 0.5, 0.2], [0.7, 0.25, 0.15]][fl.j % 3];
+          dot(fl.pos, 0.01, tint.map((v, q) => v * light[q] * 0.7), (fl.age * (0.3 + 0.1 * (fl.j % 5)) % 1) * 0.49);
         }
         shown = { fish: count, kinds: kinds.slice(0, varieties).map((x) => SPECIES[x].name), feeding: feeds.length > 0, flakes: flakes.length, eaten, startled: startles.length, bursts: bursts.length, frenzy: +frenzy.toFixed(2) };
         // The camera, outside the front glass, drifting a little.
-        const eye = [0.15 * Math.sin(k.phase(70)), 0.5 + 0.04 * Math.sin(k.phase(53)), 1.85];
-        const look = [0.1 * Math.sin(k.phase(70) + 0.6), 0.5, -D * 0.5];
+        // The camera: just outside the front glass, the glass filling the view (its frame out of it),
+        // drifting a little.
         const aspect = k.width / k.height;
-        const fovy = 0.62;
+        const dist = 1.1;
+        const half = Math.min(0.93 * H / 2, 0.93 * W / aspect);
+        const fovy = 2 * Math.atan(half / dist);
+        const eye = [0.04 * Math.sin(k.phase(70)), 0.47 + 0.015 * Math.sin(k.phase(53)), dist];
+        const look = [0.03 * Math.sin(k.phase(70) + 0.6), 0.47, -D * 0.5];
         const view = Kit.m4.lookAt(eye, look, [0, 1, 0]);
         const proj = Kit.m4.perspective(fovy, aspect, 0.1, 20);
         const vp = Kit.m4.multiply(proj, view);
@@ -1650,6 +2005,10 @@ Kit.start({
           gl.uniform3fv(prog.u.uLightCol, light);
           gl.uniform4fv(prog.u.uCaustic, caustic);
           gl.uniform1f(prog.u.uSeedF, seedF);
+          gl.activeTexture(gl.TEXTURE3);
+          gl.bindTexture(gl.TEXTURE_2D, noiseTex);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.uniform1i(prog.u.uNoise, 3);
         };
         // The rocks, from the seed.
         const rocks = new Float32Array(24);
@@ -1669,6 +2028,7 @@ Kit.start({
         gl.uniformMatrix4fv(tank.u.uViewProj, false, vp);
         gl.uniform4fv(tank.u.uRocks, rocks);
         gl.uniform1i(tank.u.uSteps, k.tiered(40, 64, 90, 128));
+        gl.uniform1i(tank.u.uRockN, nRocks);
         gl.uniform1f(tank.u.uShafts, k.flag('rays', true) ? 1 : 0);
         k.fullscreen();
         gl.depthFunc(gl.LESS);
@@ -1680,7 +2040,7 @@ Kit.start({
           gl.uniform4f(plants.u.uSway, k.phase(6.3), k.phase(9.1), k.phase(4.4), 0);
           gl.uniform1f(plants.u.uPush, k.pushes({ rise: 0.12, life: 4, rock: 1.5 }));
           gl.bindVertexArray(null);
-          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 32, 16);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 48, PLANTS * LEAVES);
         }
         gl.useProgram(fishProg);
         common(fishProg);
@@ -1691,15 +2051,22 @@ Kit.start({
         gl.uniform3fv(fishProg.u.uSecond, SPECIES.flatMap((x) => x.second));
         gl.uniform3fv(fishProg.u.uFin, SPECIES.flatMap((x) => x.fin));
         gl.uniform4fv(fishProg.u.uPattern, SPECIES.flatMap((x) => x.pat));
-        for (let sp = 0; sp < SPECIES.length; sp++) {
-          const mine = fish.filter((f) => f.sp === sp);
-          if (!mine.length) continue;
-          mine.forEach((f, q) => fishData.set(f.data, q * 8));
-          gl.bindBuffer(gl.ARRAY_BUFFER, fishBuf);
-          gl.bufferSubData(gl.ARRAY_BUFFER, 0, fishData, 0, mine.length * 8);
-          gl.bindBuffer(gl.ARRAY_BUFFER, null);
-          gl.bindVertexArray(fishVaos[sp]);
-          gl.drawArraysInstanced(gl.TRIANGLES, 0, meshes[sp].count, mine.length);
+        gl.uniform4fv(fishProg.u.uMarks, SPECIES.flatMap((x) => x.marks));
+        // The bodies first, then the fins over them, see-through (their depth not written).
+        for (const pass of [0, 1]) {
+          gl.uniform1i(fishProg.u.uPass, pass);
+          if (pass) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.disable(gl.CULL_FACE); }
+          for (let sp = 0; sp < SPECIES.length; sp++) {
+            const mine = fish.filter((f) => f.sp === sp);
+            if (!mine.length) continue;
+            mine.forEach((f, q) => fishData.set(f.data, q * 12));
+            gl.bindBuffer(gl.ARRAY_BUFFER, fishBuf);
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, fishData, 0, mine.length * 12);
+            gl.bindBuffer(gl.ARRAY_BUFFER, null);
+            gl.bindVertexArray(fishVaos[sp]);
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, meshes[sp].count, mine.length);
+          }
+          if (pass) { gl.disable(gl.BLEND); gl.depthMask(true); }
         }
         if (nd) {
           gl.bindBuffer(gl.ARRAY_BUFFER, dotBuf);
@@ -1710,7 +2077,7 @@ Kit.start({
           gl.depthMask(false);
           gl.useProgram(dots);
           gl.uniformMatrix4fv(dots.u.uViewProj, false, vp);
-          gl.uniform1f(dots.u.uPx, k.height * 1.1);
+          gl.uniform1f(dots.u.uPx, k.height / Math.tan(fovy / 2) * 0.5);
           gl.bindVertexArray(dotVao);
           gl.drawArrays(gl.POINTS, 0, nd);
           gl.depthMask(true);

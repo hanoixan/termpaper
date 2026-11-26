@@ -182,7 +182,8 @@ export function paramsFor(s: Settings, source: string, pane: string | null, labe
  */
 function startValues(source: string, values: Record<string, ParamValue>): string {
   const manifest = knownManifest(source);
-  const live = new Set((manifest ?? []).filter((p) => p.live).map((p) => p.id));
+  // (A live clock's rate's anchors, saved with it, are as live as it.)
+  const live = new Set((manifest ?? []).filter((p) => p.live).flatMap((p) => (p.clock ? [p.id, `${p.id}-t0`, `${p.id}-c0`] : [p.id])));
   const fixed = Object.keys(values).filter((k) => !live.has(k)).sort().map((k) => [k, values[k]]);
   return fixed.length ? JSON.stringify(fixed) : '';
 }
