@@ -1182,8 +1182,34 @@ mod live {
                 None => !a.is_null() && a == b,
             }
         });
-        let matches = params["want"].as_bool().is_none_or(|w| w == same);
-        Ok(json!({ "matches": matches, "same": same, "fields": values }))
+        // A field named in `apart` (`{"by": d, "count": n}`) is a list of numbers of which at least `n`
+        // differ from the other window's by more than `d`: two pictures clearly different.
+        let mut differing = serde_json::Map::new();
+        let apart = params["apart"].as_object().is_none_or(|want| {
+            want.iter().all(|(f, spec)| {
+                let by = spec["by"].as_f64().unwrap_or(0.0);
+                let count = spec["count"].as_u64().unwrap_or(1);
+                let (a, b) = (at(&each[0], f), at(&each[1], f));
+                let n = match (a.as_array(), b.as_array()) {
+                    (Some(x), Some(y)) if x.len() == y.len() => {
+                        x.iter()
+                            .zip(y)
+                            .filter(|(p, q)| match (p.as_f64(), q.as_f64()) {
+                                (Some(p), Some(q)) => (p - q).abs() > by,
+                                _ => false,
+                            })
+                            .count() as u64
+                    }
+                    _ => 0,
+                };
+                differing.insert(f.clone(), json!(n));
+                n >= count
+            })
+        });
+        let matches = params["want"].as_bool().is_none_or(|w| w == same) && apart;
+        Ok(
+            json!({ "matches": matches, "same": same, "apart": apart, "differing": differing, "fields": values }),
+        )
     }
 
     fn ask_page(app: &tauri::AppHandle, method: &str, params: Value) -> Result<Value, RpcError> {

@@ -122,7 +122,7 @@
     {
       "id": "sky-query",
       "title": "The query parameters change the sky",
-      "text": "The sky page at noon UTC on 21 June 2026: from London facing south the sun is 62 degrees up at azimuth 179; from Sydney facing north at 02:00 UTC it is 33 degrees up at 359; with no parameters the place is guessed from the time zone and the screen faces south.",
+      "text": "The sky page at noon UTC on 21 June 2026: from London facing south the sun is 62 degrees up at azimuth 179; from Sydney facing north at 02:00 UTC it is 33 degrees up at 359; with no parameters the place is guessed from the time zone and the screen faces the window's own way (from its seed) toward the equator.",
       "kind": "auto",
       "run": [
         {
@@ -199,8 +199,7 @@
             "page": "sky-through-the-screen",
             "want": {
               "info.extra.guessed.place": true,
-              "info.extra.guessed.facing": true,
-              "info.extra.deg": 180
+              "info.extra.guessed.facing": true
             },
             "timeoutMs": 15000
           },
@@ -621,7 +620,6 @@
           "params": {
             "page": "sky-through-the-screen",
             "want": {
-              "info.extra.deg": 180,
               "info.extra.guessed.facing": true
             },
             "timeoutMs": 15000
@@ -640,7 +638,7 @@
           "params": {
             "selector": "[data-page-option]"
           },
-          "expect": "Latitude \\(north \\+\\)51\\.50 \\(from the address\\)[\\s\\S]*Longitude[\\s\\S]*Facing[\\s\\S]*180 \\(default\\)[\\s\\S]*Field of view[\\s\\S]*Altitude of the view[\\s\\S]*Sun and moon size[\\s\\S]*Stars[\\s\\S]*Constellation lines[\\s\\S]*Sound strength"
+          "expect": "Latitude \\(north \\+\\)51\\.50 \\(from the address\\)[\\s\\S]*Longitude[\\s\\S]*Facing[\\s\\S]*\\(default\\)[\\s\\S]*Field of view[\\s\\S]*Altitude of the view[\\s\\S]*Sun and moon size[\\s\\S]*Stars[\\s\\S]*Constellation lines[\\s\\S]*Sound strength"
         },
         {
           "method": "ui.set",
@@ -4438,6 +4436,747 @@
             "key": "backgroundScreenSpace",
             "value": false
           }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "One window again, the last page behind its pane."
+    },
+    {
+      "id": "seeds-apart",
+      "title": "Every page draws a picture of its own in each window (each window's seed), at the same moment",
+      "text": "A second window, the background not in screen space, so each window's page has its own seed. Each page in turn at one forced moment (the sky's at dusk, when which way it looks shows) with the same settings in both: the two windows' pictures are clearly different (of their signatures' 576 blocks, at least 12 differ by more than 8 of 255, four times the tolerance the determinism step allows the same picture), as every seeded choice (layout, paths, kinds, routes, the shaders' hashes, the motions' starting points) comes from the seed. The seeds step checks that screen space gives every window 413 and the same picture.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gyroid.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"backgroundScreenSpace\":false"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "sky-through-the-screen.html?t=2026-06-21T19:30:00Z&lat=51.5&lon=0&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "sky-through-the-screen",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "murmuration",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "night-city-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "night-city-flight",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "fractal-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "fractal-flight",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gyroid.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "gyroid",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "plant",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aquarium.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "aquarium",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "firefly-meadow",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aurora-field.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "aurora-field",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "topologica.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "topologica",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "swarm-surface.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "swarm-surface",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "phosphor-tunnel.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "phosphor-tunnel",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "oscilloscope.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "oscilloscope",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "brick-breaker.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "brick-breaker",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "vector-shooter.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "vector-shooter",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "storm-behind-the-trees.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "storm-behind-the-trees",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "paper-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page"
+            ],
+            "apart": {
+              "info.pixelsSig": {
+                "by": 8,
+                "count": 12
+              }
+            },
+            "want": true,
+            "page": "paper-flight",
+            "sampleMs": 1500
+          },
+          "expect": "\"matches\":true"
         },
         {
           "method": "window.close",
