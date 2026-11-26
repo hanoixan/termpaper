@@ -1694,12 +1694,44 @@ fn installed_folder(app: &tauri::AppHandle) -> Option<PathBuf> {
         .ok()
         .map(|d| d.join("backgrounds"));
     let dir = resources.into_iter().chain(beside).find(|d| d.is_dir())?;
-    // Windows' resource folder can be given in its \\?\ form, which a file: URL cannot hold.
+    Some(plain_folder(&dir))
+}
+
+/// `dir` as the system's file dialog takes it: Windows' \?\ form (which a file: URL cannot hold, and
+/// the shell cannot parse) dropped, and its separators the system's own.
+fn plain_folder(dir: &Path) -> PathBuf {
     let text = dir.to_string_lossy().into_owned();
-    Some(match text.strip_prefix(r"\\?\") {
-        Some(plain) if !plain.starts_with("UNC") => PathBuf::from(plain),
-        _ => dir,
-    })
+    let text = match text.strip_prefix(r"\\?\") {
+        Some(plain) if !plain.starts_with("UNC") => plain.to_owned(),
+        _ => text,
+    };
+    if cfg!(windows) {
+        PathBuf::from(text.replace('/', "\\"))
+    } else {
+        PathBuf::from(text)
+    }
+}
+
+/// Whether the system's file dialog can open in `dir`: on Windows, whether the shell parses it into an
+/// item (the dialog's folder, rfd's SetFolder; a path it cannot parse leaves the dialog where it last was).
+fn dialog_can_open(dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+        use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
+        let path = HSTRING::from(dir.as_os_str());
+        std::thread::spawn(move || unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            SHCreateItemFromParsingName::<_, _, IShellItem>(&path, None).is_ok()
+        })
+        .join()
+        .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        dir.is_absolute() && dir.is_dir()
+    }
 }
 
 /// `path` as a `file:` URL, the way the address field takes it.
@@ -1718,11 +1750,15 @@ pub async fn pick_background_page(window: tauri::WebviewWindow) -> Result<Option
     let folder = installed_folder(window.app_handle());
     crate::applog::info(&format!(
         "background page: the file dialog opens in {}",
-        folder
-            .as_deref()
-            .map_or("the system's choice of folder".into(), |f| f
-                .display()
-                .to_string())
+        folder.as_deref().map_or("the system's choice of folder".into(), |f| format!(
+            "{} ({})",
+            f.display(),
+            if dialog_can_open(f) {
+                "a folder the dialog can open"
+            } else {
+                "a folder the dialog cannot open"
+            }
+        ))
     ));
     let picked = match crate::dev_harness::take_dialog_answer() {
         Some(file) if file.is_relative() => {
@@ -1762,6 +1798,20 @@ pub fn background_page_close(window: tauri::WebviewWindow, pane: Option<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dialogs_folder_is_plain_and_one_it_can_open() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("backgrounds");
+        let dir = dir.canonicalize().unwrap();
+        let plain = plain_folder(&dir);
+        assert!(!plain.to_string_lossy().starts_with(r"\\?\"), "{}", plain.display());
+        if cfg!(windows) {
+            assert!(!plain.to_string_lossy().contains('/'), "{}", plain.display());
+            assert_eq!(plain_folder(Path::new("C:/a/b")), PathBuf::from(r"C:\a\b"));
+        }
+        assert!(dialog_can_open(&plain), "{}", plain.display());
+        assert!(!dialog_can_open(Path::new("no such/folder here")));
+    }
 
     #[test]
     fn a_page_starts_with_its_quality_values_and_seed_and_nothing_else() {

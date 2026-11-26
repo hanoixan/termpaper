@@ -75,7 +75,7 @@
     {
       "id": "browse",
       "title": "Browse... opens in the installed backgrounds folder and gives a file:// address",
-      "text": "Settings' Browse... beside the webpage's address: the file dialog it opens is in the backgrounds folder installed with Termpaper (the log says where), and the page picked there (the harness's answer in place of the dialog: the sky, with a place, a facing and a time) becomes a file:// address in the field, which loads.",
+      "text": "Settings' Browse... beside the webpage's address: the file dialog it opens is in the backgrounds folder installed with Termpaper, or in a development build the one beside the program (the log says where, and that the system's dialog can open it: on Windows, that the shell parses it, as the dialog does to start there), and the page picked there (the harness's answer in place of the dialog: the sky, with a place, a facing and a time) becomes a file:// address in the field, which loads.",
       "kind": "auto",
       "run": [
         {
@@ -99,7 +99,7 @@
         {
           "method": "log.read",
           "params": {},
-          "expect": "background page: the file dialog opens in [^\\n]*backgrounds"
+          "expect": "background page: the file dialog opens in [^\\n]*backgrounds \\(a folder the dialog can open\\)"
         },
         {
           "method": "settings.get",
@@ -1277,7 +1277,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "plant.html?gputime=1&probe=1&t=2026-12-21T23:01:48Z"
+            "path": "plant.html?gputime=1&probe=1&t=2026-12-21T23:36:00Z"
           }
         },
         {
@@ -2360,6 +2360,88 @@
         }
       ],
       "verify": "The night sky, its stars."
+    },
+    {
+      "id": "stars-steady",
+      "title": "Without sound the stars hold steady; only the sound's onsets light them",
+      "text": "The sky at night with no sound: its star groups each hold a steady brightness of their own (the kit says it heard nothing to trigger them); the star-turns step gives it onsets.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "sky-through-the-screen.html?t=2026-12-21T23:00:00Z&lat=51.5&lon=0"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "sky-through-the-screen",
+            "sampleMs": 600,
+            "want": {
+              "info.starsHeard": false
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The night sky, its stars steady."
+    },
+    {
+      "id": "progressive",
+      "title": "A costly page draws progressively, a band at a time, keeping its frame rate",
+      "text": "Topologica told to draw no more than 50 000 pixels a frame (as it would at full quality on a large screen): it draws its picture a band of rows at a time round several frames, shows the whole picture each frame, and still holds its frame rate cap; a probe draws it whole.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "topologica.html?t=2026-06-21T22:30:00Z&slicepixels=50000&probe=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "topologica",
+            "sampleMs": 2000,
+            "want": {
+              "info.sliced": true,
+              "holdsCap": true,
+              "moving": true,
+              "info.probe.reacts.low": true,
+              "info.probe.settles": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "Topologica, whole."
     },
     {
       "id": "firefly-sync",

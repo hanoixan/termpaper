@@ -73,27 +73,18 @@ export function parsePageOptionsMap(raw: unknown): Record<string, PageOptions> {
   return out;
 }
 
-/** Pages installed with Termpaper that were replaced, by their old names: the new pages' names. */
-const RENAMED: Record<string, string> = { 'fractal-forest': 'topologica', 'growing-garden': 'plant', 'kelp-reef': 'aquarium' };
-
 /**
- * `address` with an installed page that was replaced named as its replacement (Fractal forest became
- * Topologica, Growing garden Plant, Kelp reef Aquarium): an address in a `backgrounds` folder, its query
- * kept. Anything else as it is.
+ * Whether `address` is a page once installed with Termpaper and since removed (the fractal forest, the
+ * growing garden, the kelp reef): one in a `backgrounds` folder, whatever its query.
+ * @internal Exported for its tests.
  */
-export function renamedPage(address: string): string {
-  return address.replace(/([\\/]backgrounds[\\/])(fractal-forest|growing-garden|kelp-reef)\.html(?=$|[?#])/i, (_, dir: string, name: string) => `${dir}${RENAMED[name.toLowerCase()]}.html`);
+export function removedPage(address: string): boolean {
+  return /[\\/]backgrounds[\\/](fractal-forest|growing-garden|kelp-reef)\.html(?=$|[?#])/i.test(address);
 }
 
-/** The saved options with replaced pages' addresses moved to their replacements' (a replacement's own kept). */
-export function renamedOptions(map: Record<string, PageOptions>): Record<string, PageOptions> {
-  const out: Record<string, PageOptions> = {};
-  for (const [address, options] of Object.entries(map)) if (renamedPage(address) === address) out[address] = options;
-  for (const [address, options] of Object.entries(map)) {
-    const next = renamedPage(address);
-    if (next !== address && !(next in out)) out[next] = options;
-  }
-  return out;
+/** The saved options without those of the removed pages' addresses (what was saved for them is dropped). */
+export function withoutRemoved(map: Record<string, PageOptions>): Record<string, PageOptions> {
+  return Object.fromEntries(Object.entries(map).filter(([address]) => !removedPage(address)));
 }
 
 /** The options saved for `address`. */
