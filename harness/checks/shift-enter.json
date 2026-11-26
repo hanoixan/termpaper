@@ -1,0 +1,861 @@
+{
+  "name": "shift-enter",
+  "title": "Shift+Enter for Claude Code: the keyboard protocols and the capability queries",
+  "description": "Claude Code takes Shift+Enter for a new line when it comes with its modifier: as CSI 13;2u under the kitty keyboard protocol it turns on once the terminal answers the kitty query (CSI ? u), or as CSI 27;2;13~ under modifyOtherKeys. harness/checks/assets/shift_enter_probe.py asks the queries Claude Code asks, turns on each mode, and prints what Shift+Enter, Ctrl+Enter and Alt+Enter bring; on Windows it reads VT input through ConPTY, as Claude Code's runtime does. The automatic steps press keys through the pane's own input (pane.key), with no window focused (run with -AutoOnly); one runs claude --version where Claude Code is installed. The manual steps are Claude Code itself.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "A shell in the pane",
+      "text": "The default shell starts.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "py"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "require": true
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "python3"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ],
+          "require": true
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ]
+    },
+    {
+      "id": "queries",
+      "title": "The capability queries answered; no mode asked, the keys as before",
+      "kind": "auto",
+      "required": "Claude Code's start asks these; its Shift+Enter rests on the kitty query's answer",
+      "text": "shift_enter_probe.py asks what Claude Code asks at its start (on Windows after DECRST 9001, reading VT input as Claude Code's runtime does, through ConPTY): XTVERSION names Termpaper and its version, the kitty flags are 0, modifyOtherKeys 0, and the device attributes are xterm's (DA2 0;276;0, DA1 1;2). With no mode asked, Shift+Enter is a bare CR, Alt+Enter ESC CR; Ctrl+Enter is LF on Windows (ConPTY's), CR elsewhere (xterm's).",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\shift_enter_probe.py\" --tag S0 --mode none"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/shift_enter_probe.py\" --tag S0 --mode none"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/shift_enter_probe.py\" --tag S0 --mode none"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 reply xtversion Termpaper \\d+\\.\\d+\\.\\d+$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 reply kitty 0$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 reply mok 0$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 reply da2 0;276;0$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 reply da1 1;2$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 mode kitty=0 mok=0$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,\"win32\":true\\}",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,\"win32\":false\\}",
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "shift": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "alt": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {}
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 read \\\\x0d$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 read \\\\x0a$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 read \\\\e\\\\x0d$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S0 shift-enter-probe done",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,"
+        }
+      ]
+    },
+    {
+      "id": "kitty",
+      "title": "The kitty keyboard protocol (flags 5, Claude Code's): Enter with Shift, Ctrl and Alt as CSI u",
+      "kind": "auto",
+      "required": "Claude Code reads Shift+Enter as CSI 13;2u under the flags it pushes",
+      "text": "The probe pushes kitty flags 5 and asks for them: the terminal answers CSI ? 5 u (on Windows through ConPTY, which passes the push and the query on). Shift+Enter then comes as CSI 13;2u, Ctrl+Enter as CSI 13;5u and Alt+Enter as CSI 13;3u, on Windows too (Termpaper types them as those bytes, not key records, which ConPTY would make a bare CR).",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\shift_enter_probe.py\" --tag S1 --mode kitty"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/shift_enter_probe.py\" --tag S1 --mode kitty"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/shift_enter_probe.py\" --tag S1 --mode kitty"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S1 ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S1 mode kitty=5 mok=0$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":5,\"modifyOtherKeys\":0,"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "shift": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "alt": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {}
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S1 read \\\\e\\[13;2u$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S1 read \\\\e\\[13;5u$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S1 read \\\\e\\[13;3u$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S1 shift-enter-probe done",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,"
+        }
+      ]
+    },
+    {
+      "id": "mok",
+      "title": "modifyOtherKeys 2: Enter with Shift, Ctrl and Alt as CSI 27 ; mods ; 13 ~",
+      "kind": "auto",
+      "text": "The probe sets modifyOtherKeys 2 and asks for it (XTQMODKEYS): the terminal answers CSI > 4 ; 2 m. Shift+Enter then comes as CSI 27;2;13~, Ctrl+Enter as CSI 27;5;13~, Alt+Enter as CSI 27;3;13~ (on the Mac, with Option as Meta off, ESC CR), on Windows too.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\shift_enter_probe.py\" --tag S2 --mode mok"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/shift_enter_probe.py\" --tag S2 --mode mok"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/shift_enter_probe.py\" --tag S2 --mode mok"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S2 ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S2 mode kitty=0 mok=2$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":2,"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "shift": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "alt": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {}
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S2 read \\\\e\\[27;2;13~$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S2 read \\\\e\\[27;5;13~$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S2 read \\\\e\\[27;3;13~$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S2 read \\\\e\\\\x0d$",
+            "timeoutMs": 8000
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S2 shift-enter-probe done",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,"
+        }
+      ]
+    },
+    {
+      "id": "claude-modes",
+      "title": "Both, as Claude Code sets them: kitty first",
+      "kind": "auto",
+      "text": "The probe does what Claude Code does once the kitty query is answered: pops, pushes flags 5, sets modifyOtherKeys 2. The kitty forms win: Shift+Enter is CSI 13;2u.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\shift_enter_probe.py\" --tag S3 --mode claude"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/shift_enter_probe.py\" --tag S3 --mode claude"
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/shift_enter_probe.py\" --tag S3 --mode claude"
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S3 ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S3 mode kitty=5 mok=2$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":5,\"modifyOtherKeys\":2,"
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "shift": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "Enter",
+            "code": "Enter",
+            "alt": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 400
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {}
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S3 read \\\\e\\[13;2u$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S3 read \\\\e\\[13;5u$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S3 read \\\\e\\[13;3u$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "q",
+            "code": "KeyQ",
+            "keyCode": 81
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^S3 shift-enter-probe done",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyModes\":\\{\"kitty\":0,\"modifyOtherKeys\":0,"
+        }
+      ]
+    },
+    {
+      "id": "claude-installed",
+      "title": "Claude Code is installed here (its version only)",
+      "kind": "auto",
+      "text": "Where claude is on the PATH, `claude --version` prints its version. Only that: no session is started. Not here when it is not installed.",
+      "run": [
+        {
+          "method": "app.which",
+          "params": {
+            "program": "claude"
+          },
+          "require": true
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "claude --version"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\(Claude Code\\)",
+            "timeoutMs": 30000
+          }
+        }
+      ]
+    },
+    {
+      "id": "claude-newline",
+      "title": "Claude Code: Shift+Enter starts a new line",
+      "kind": "manual",
+      "text": "Where Claude Code is installed: click the pane, start it (claude) and wait for its prompt. Type a word, press Shift+Enter, type a word, press Alt+Enter (Option+Enter on the Mac only with Option as Meta), type a word. Each key should start a new line in the prompt without sending it, on Windows as on Linux and macOS. Then clear the prompt (Escape twice) and leave with Ctrl+C twice, sending nothing.",
+      "answer": {
+        "type": "choice",
+        "prompt": "Did Shift+Enter and Alt+Enter each start a new line, without sending?",
+        "options": [
+          "Both did",
+          "Only Alt+Enter",
+          "Neither"
+        ]
+      }
+    },
+    {
+      "id": "claude-hint",
+      "title": "Claude Code: what it says about Shift+Enter in Termpaper",
+      "kind": "manual",
+      "text": "In Claude Code (claude, as above): read the hint under the prompt (press ? on an empty prompt for the shortcuts) and run /terminal-setup. Claude Code 2.1.332 decides what it says from a list of terminal names (Ghostty, kitty, iTerm2, WezTerm, Warp, Windows Terminal), not from the terminal's answers, so in Termpaper it says \"backslash (\\) then enter for newline\" and \"Terminal setup can't run from Termpaper\" even though Shift+Enter works (the step before). docs/termpaper-usage.md has the workaround. Leave with Ctrl+C twice.",
+      "answer": {
+        "type": "choice",
+        "prompt": "What did Claude Code say?",
+        "options": [
+          "shift+enter for newline",
+          "backslash (\\) then enter for newline (Termpaper not on its list)",
+          "something else"
+        ]
+      }
+    }
+  ]
+}

@@ -1617,9 +1617,9 @@
     },
     {
       "id": "claude",
-      "title": "Claude Code: Ctrl+Enter and Shift+Enter start a new line",
+      "title": "Claude Code: Shift+Enter and Alt+Enter start a new line",
       "kind": "manual",
-      "text": "Where Claude Code is installed: click the pane, start it (claude), type a word, press Ctrl+Enter, type a word, press Shift+Enter, type a word. Each key should start a new line in Claude Code's prompt, as in Windows Terminal (Windows) or kitty (Linux, macOS), without sending the prompt. Then clear the prompt (Escape twice) and leave with Ctrl+C twice, sending nothing.",
+      "text": "Where Claude Code is installed: click the pane, start it (claude), type a word, press Shift+Enter, type a word, press Alt+Enter, type a word. Each key should start a new line in Claude Code's prompt, as in Windows Terminal 1.25 (Windows) or kitty (Linux, macOS), without sending the prompt. (Ctrl+Enter is Claude Code's send-now under the kitty protocol, which it turns on in Termpaper: it sends.) Then clear the prompt (Escape twice) and leave with Ctrl+C twice, sending nothing.",
       "run": [
         {
           "method": "app.which",
