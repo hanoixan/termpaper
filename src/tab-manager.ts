@@ -1002,6 +1002,8 @@ export class TabManager {
     const was = this.viewedTabId !== null ? this.tabs.get(this.viewedTabId) : undefined;
     this.viewedTabId = next;
     this.endReveal();
+    // The selected tab's view shown again the moment a view on hover ends (`revealWhenDrawn` hid it).
+    this.showUnderView();
     if (was) {
       was.tabElement.classList.remove('viewed');
       was.container.classList.remove('tab-content-viewed');
@@ -1057,7 +1059,13 @@ export class TabManager {
     const done = () => {
       if (this.revealing !== reveal) return;
       this.endReveal();
-      if (this.viewedTabId === tab.id) tab.container.style.visibility = '';
+      if (this.viewedTabId !== tab.id) return;
+      tab.container.style.visibility = '';
+      // The selected tab's view unseen under it: a pane over a webpage background (or one less than opaque)
+      // is transparent, and the selected tab's text would show through the view. Its opacity alone, so it
+      // keeps its size, renderers and the keyboard.
+      const active = this.activeTabId !== null ? this.tabs.get(this.activeTabId) : undefined;
+      if (active && active !== tab) active.container.classList.add('tab-content-under-view');
     };
     const check = () => { if (frames >= 2 && waiting.size === 0) done(); };
     const frame = () => {
@@ -1071,6 +1079,11 @@ export class TabManager {
       subs,
     };
     this.revealing = reveal;
+  }
+
+  /** Every tab's view seen again that a view on hover hid (`revealWhenDrawn`). */
+  private showUnderView(): void {
+    for (const [, t] of this.tabs) t.container.classList.remove('tab-content-under-view');
   }
 
   /** A reveal under way (`revealWhenDrawn`) stopped. */
@@ -1117,6 +1130,7 @@ export class TabManager {
       viewed?.container.classList.remove('tab-content-viewed');
       this.viewedTabId = null;
     }
+    this.showUnderView();
     if (this.viewDwell !== null) clearTimeout(this.viewDwell);
     this.viewDwell = null;
     this.endReveal();

@@ -275,6 +275,19 @@ export async function tabHover(params: Record<string, unknown>, terminalsOf: (ta
   const covers = !!viewedBox && !!activeBox && near(viewedBox.left, activeBox.left) && near(viewedBox.top, activeBox.top)
     && near(viewedBox.width, activeBox.width) && near(viewedBox.height, activeBox.height);
   const firstLook = terminalsOf(index).map(look);
+  // The selected tab's view under the one shown: unseen, none of its panes' text showing through the view
+  // (a webpage background, a pane less than opaque). Its computed opacity, and each of its panes' screens
+  // seen at all (opacity along the way up, visibility).
+  const selectedContent = [...document.querySelectorAll<HTMLElement>('.tab-content:not(.tab-content-viewed)')].find((c) => c.style.display !== 'none');
+  const seenAt = (el: Element | null): boolean => {
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+      const st = getComputedStyle(e);
+      if (st.opacity === '0' || st.visibility === 'hidden' || st.display === 'none') return false;
+    }
+    return !!el;
+  };
+  const selectedScreens = [...(selectedContent?.querySelectorAll('.xterm-screen') ?? [])];
+  const selectedSeen = selectedScreens.filter(seenAt).length;
   // Through the frame that draws it.
   await frame();
   const switchMs = performance.now() - switchStart;
@@ -296,6 +309,9 @@ export async function tabHover(params: Record<string, unknown>, terminalsOf: (ta
     immediate: now.viewed === index && now.active === before.active,
     covers,
     back: after.viewed === -1 && after.active === before.active,
+    // While the view showed: the selected tab's panes, and how many of them could be seen; after, seen again.
+    selected: { panes: selectedScreens.length, seen: selectedSeen, seenAfter: selectedScreens.filter(seenAt).length },
+    selectedUnseen: selectedScreens.length > 0 && selectedSeen === 0 && selectedScreens.every(seenAt),
   };
   if (lookLater) {
     result.look = { first: firstLook, later: lookLater };

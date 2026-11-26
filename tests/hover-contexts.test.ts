@@ -204,3 +204,42 @@ describe('View tab on hover on the Mac: one look a hover', () => {
     expect(hovered.restoreForHover).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('The selected tab\'s view under a tab viewed on hover', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('is unseen (its opacity alone) while the view shows, seen while the view is held and the moment it ends', async () => {
+    installFakeTree();
+    const page = setUpPage();
+    const tabs = new TabManager(page.root, page.bar);
+    await tabs.createTab(null, 'a');
+    await tabs.createTab(null, 'b');
+    await tabs.createTab(null, 'c');
+    tabs.switchTab(tabs.tabIds()[0]!);
+    const box = (i: number) => made[i]!.container.parentElement!;
+    const under = () => box(0).classList.contains('tab-content-under-view');
+    tabs.viewTab(tabs.tabIds()[1]!);
+    // Held unseen while its panes draw: the selected tab's still shows, so nothing flashes empty.
+    expect(box(1).style.visibility).toBe('hidden');
+    expect(under()).toBe(false);
+    vi.advanceTimersByTime(VIEW_REVEAL_MAX_MS);
+    expect(box(1).style.visibility).toBe('');
+    expect(under()).toBe(true);
+    // Laid out and shown as ever, only unseen: no display or visibility of its own changed.
+    expect(box(0).style.display).toBe('flex');
+    expect(box(0).style.visibility).toBe('');
+    // Another tab viewed: still unseen once that one shows; off the strip, seen at once.
+    tabs.viewTab(tabs.tabIds()[2]!);
+    expect(under()).toBe(false);
+    vi.advanceTimersByTime(VIEW_REVEAL_MAX_MS);
+    expect(under()).toBe(true);
+    tabs.viewTab(null);
+    expect(under()).toBe(false);
+    // A viewed tab selected: every view seen.
+    tabs.viewTab(tabs.tabIds()[1]!);
+    vi.advanceTimersByTime(VIEW_REVEAL_MAX_MS);
+    tabs.switchTab(tabs.tabIds()[1]!);
+    expect([0, 1, 2].some((i) => box(i).classList.contains('tab-content-under-view'))).toBe(false);
+  });
+});
