@@ -11,13 +11,13 @@ const dir = resolve(__dirname, '../backgrounds');
 const PAGES = [
   'sky-through-the-screen', 'murmuration', 'night-city-flight', 'fractal-flight', 'gyroid', 'plant',
   'aquarium', 'firefly-meadow', 'aurora-field', 'topologica', 'swarm-surface', 'phosphor-tunnel',
-  'oscilloscope', 'brick-breaker', 'vector-shooter', 'storm-behind-the-trees', 'paper-flight',
+  'oscilloscope', 'brick-breaker', 'vector-shooter', 'storm-behind-the-trees', 'paper-flight', 'gradient',
 ];
 const page = (name: string) => readFileSync(resolve(dir, `${name}.html`), 'utf8');
 const kit = readFileSync(resolve(__dirname, '../scripts/backgrounds/kit.js'), 'utf8').replace(/\r\n/g, '\n').trimEnd();
 
 describe('the GPU backgrounds', () => {
-  it('are the seventeen pages, and nothing else', () => {
+  it('are the eighteen pages, and nothing else', () => {
     expect(readdirSync(dir).sort()).toEqual(PAGES.map((p) => `${p}.html`).sort());
   });
 
