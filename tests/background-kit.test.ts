@@ -16,7 +16,7 @@ interface Kit {
     flash: (age: number, half?: number, life?: number) => number;
   };
   start: (o: Record<string, unknown>) => void;
-  starsAt: (at: number, seed: number) => number[];
+  starsAt: (at: number, seed: number) => number[] & { lift: number[] };
 }
 
 const load = (search = ''): Kit => {
@@ -153,23 +153,20 @@ describe("the kit's stars", () => {
     // Four onsets 1.5 s apart (made-up events): the first lights group 0, the next 1, then 2, then 3.
     const at = 1_000_000;
     const kit = load('?events=low:6:1,high:4.5:1,mid:3:1,low:1.5:1');
-    const v = kit.starsAt(at, 413);
-    // The latest (1.5 s old) brightest, in group 3; the oldest, 6 s old, over.
+    const v = kit.starsAt(at, 413).lift;
+    // The latest (1.5 s old) lifted most, in group 3; the oldest, 6 s old, over.
     expect(v[3]!).toBeGreaterThan(v[2]!);
     expect(v[2]!).toBeGreaterThan(v[1]!);
-    expect(v[0]!).toBeCloseTo(0.45, 5);
-    // Without onsets the groups hold still at their base.
-    expect(load('?events=').starsAt(at, 413)).toEqual([0.45, 0.45, 0.45, 0.45]);
+    // The oldest (6 s old) is over: its group at its own steady brightness, as with no onsets at all.
+    expect(v[0]!).toBe(0);
   });
 
-  it('without sound, triggers the groups on a seeded schedule: the same for a seed, each group in turn', () => {
+  it('without sound, holds each group steady at a brightness of its own from the seed', () => {
     const kit = load('?sound=0');
-    const a = Array.from({ length: 200 }, (_, i) => kit.starsAt(5_000_000 + i * 97, 413));
-    const b = Array.from({ length: 200 }, (_, i) => kit.starsAt(5_000_000 + i * 97, 413));
-    expect(a).toEqual(b);
-    expect(Array.from({ length: 200 }, (_, i) => kit.starsAt(5_000_000 + i * 97, 7))).not.toEqual(a);
-    // Every group is lit at some moment, and at most moments not all alike (no shared loop).
-    for (let g = 0; g < 4; g++) expect(Math.max(...a.map((v) => v[g]!))).toBeGreaterThan(0.6);
-    expect(a.filter((v) => new Set(v).size > 1).length).toBeGreaterThan(100);
+    const a = Array.from({ length: 50 }, (_, i) => kit.starsAt(5_000_000 + i * 997, 413));
+    // The same at every moment, the groups not all alike, and another seed's not the same.
+    for (const v of a) expect(v).toEqual(a[0]);
+    expect(new Set(a[0]).size).toBeGreaterThan(1);
+    expect(kit.starsAt(5_000_000, 7)).not.toEqual(a[0]);
   });
 });
