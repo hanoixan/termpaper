@@ -48,6 +48,12 @@ describe('the bindings', () => {
     expect(new Bindings({}, false).chords('copy')).toEqual(['Ctrl+Shift+C', 'Ctrl+Insert']);
   });
 
+  it('spell every default chord the one way a key press is spelled', () => {
+    for (const mac of [false, true]) {
+      for (const a of ACTIONS) for (const c of new Bindings({}, mac).chords(a.id)) expect(normalChord(c)).toBe(c);
+    }
+  });
+
   it('share no key between two actions by default', () => {
     for (const mac of [false, true]) {
       const all = ACTIONS.flatMap((a) => new Bindings({}, mac).chords(a.id));

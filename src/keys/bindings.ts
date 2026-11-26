@@ -40,8 +40,8 @@ const both = (pc: string[], mac: string[]) => (m: boolean) => (m ? mac : pc);
 /** The actions, in Settings' order. */
 export const ACTIONS: readonly ActionDef[] = [
   { id: 'openSettings', label: 'Open Settings', group: 'Settings', defaults: both(['Ctrl+Comma'], ['Cmd+Comma']) },
-  { id: 'openPaneSettings', label: 'Open Pane Settings', group: 'Settings', defaults: both(['Ctrl+Shift+Comma'], ['Cmd+Shift+Comma']) },
-  { id: 'openWindowSets', label: 'Open Window Sets', group: 'Settings', defaults: both(['Ctrl+Shift+O'], ['Cmd+Shift+O']) },
+  { id: 'openPaneSettings', label: 'Open Pane Settings', group: 'Settings', defaults: both(['Ctrl+Shift+Comma'], ['Shift+Cmd+Comma']) },
+  { id: 'openWindowSets', label: 'Open Window Sets', group: 'Settings', defaults: both(['Ctrl+Shift+O'], ['Shift+Cmd+O']) },
   { id: 'paneMenu', label: 'Pane menu', group: 'Settings', defaults: both(['ContextMenu', 'Shift+F10'], ['ContextMenu']) },
   { id: 'fontBigger', label: 'Font bigger', group: 'Font', defaults: both(['Ctrl+Equal'], ['Cmd+Equal']), defaultNote: (m) => `${m ? 'Cmd' : 'Ctrl'} with +, = or the number pad's +` },
   { id: 'fontSmaller', label: 'Font smaller', group: 'Font', defaults: both(['Ctrl+Minus'], ['Cmd+Minus']), defaultNote: (m) => `${m ? 'Cmd' : 'Ctrl'} with - or the number pad's -` },
