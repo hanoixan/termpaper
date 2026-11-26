@@ -107,7 +107,7 @@ export interface SoundFrame {
 }
 
 /** A part of a page, in its CSS px. */
-export interface PagePart {
+interface PagePart {
   x: number;
   y: number;
   w: number;

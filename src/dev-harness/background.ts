@@ -536,9 +536,10 @@ export async function backgroundStats(params: Record<string, unknown>) {
   const fixedGrid = Math.abs(Number(info.ratio ?? 0) - ratio) > 0.01 && Number(info.ratio ?? 0) > 0;
   result.frameCss = css;
   result.dpr = window.devicePixelRatio || 1;
-  result.targetMatches = css && fullSize && !fixedGrid
-    ? Math.abs(fullSize[0] - Math.round(css.width * ratio)) <= 1 && Math.abs(fullSize[1] - Math.round(css.height * ratio)) <= 1
-      && (info.part ? true : info.width === fullSize[0] && info.height === fullSize[1])
+  const [fw, fh] = fullSize ?? [];
+  result.targetMatches = css && fw !== undefined && fh !== undefined && !fixedGrid
+    ? Math.abs(fw - Math.round(css.width * ratio)) <= 1 && Math.abs(fh - Math.round(css.height * ratio)) <= 1
+      && (info.part ? true : info.width === fw && info.height === fh)
     : null;
   result.fixedGrid = fixedGrid;
   if (dragged) Object.assign(result, dragged);
