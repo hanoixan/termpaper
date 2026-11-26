@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { showConsentBar } from '../src/consent-prompt';
 import { PaneProtocol } from '../src/protocol/pane-protocol';
 import { parseSettings } from '../src/settings';
+import { CONTENT_MODES, consentOf, contentModeOf } from '../src/protocol/content-mode';
 
 describe('consent bar', () => {
   it.each([['Allow', 'y'], ['Deny', 'n']])('%s chooses %s and closes the bar', (label, consent) => {
@@ -33,19 +34,19 @@ describe('consent bar on a pane', () => {
       requestFrame: () => {},
       promptConsent: () => showConsentBar(container, (consent) => protocol.setConsent(consent)),
     }, undefined, 'y');
-    const sc = (k: string) => protocol.feed(new TextEncoder().encode(`]1338;sc;k=${k}`));
+    const sc = (k: string) => protocol.feed(new TextEncoder().encode(`\x1b]1338;sc;k=${k}\x07`));
     const bars = () => container.querySelectorAll('.consent-bar');
     return { protocol, sc, bars };
   }
 
   it('goes away when the setting is turned on, and is never shown twice', () => {
     const t = pane();
-    t.protocol.setAlwaysAllow(false);
+    t.protocol.setContentMode('ask');
     t.sc('AAAAAA');
     expect(t.bars()).toHaveLength(1);
-    t.protocol.setAlwaysAllow(true);
+    t.protocol.setContentMode('always');
     expect(t.bars()).toHaveLength(0);
-    t.protocol.setAlwaysAllow(false);
+    t.protocol.setContentMode('ask');
     expect(t.bars().length).toBeLessThanOrEqual(1);
     t.sc('BBBBBB');
     expect(t.bars()).toHaveLength(1);
@@ -58,7 +59,7 @@ describe('consent bar on a pane', () => {
 
   it('goes away when consent becomes y another way', () => {
     const t = pane();
-    t.protocol.setAlwaysAllow(false);
+    t.protocol.setContentMode('ask');
     t.sc('AAAAAA');
     t.protocol.setConsent('y');
     expect(t.bars()).toHaveLength(0);
@@ -99,10 +100,126 @@ describe('consent carried to another window with its pane (a tab torn off)', () 
   });
 });
 
-describe('alwaysAllowContent setting', () => {
-  it('defaults to off, so the consent bar asks; a saved value is kept', () => {
-    expect(parseSettings('{}').alwaysAllowContent).toBe(false);
-    expect(parseSettings('{"alwaysAllowContent":true}').alwaysAllowContent).toBe(true);
-    expect(parseSettings('{"alwaysAllowContent":false}').alwaysAllowContent).toBe(false);
+describe('Allow Page Content (content-mode.ts)', () => {
+  it("defaults to Always for everyone; a saved choice is kept; the old checkbox's key is dropped", () => {
+    expect(parseSettings('{}').allowPageContent).toBe('always');
+    for (const mode of ['ask', 'always', 'ignore'] as const) expect(parseSettings(`{"allowPageContent":"${mode}"}`).allowPageContent).toBe(mode);
+    expect(parseSettings('{"allowPageContent":"sometimes"}').allowPageContent).toBe('always');
+    const old = parseSettings('{"alwaysAllowContent":false}');
+    expect(old.allowPageContent).toBe('always');
+    expect('alwaysAllowContent' in old).toBe(false);
+  });
+
+  it('gives each mode its consent, and a note for each', () => {
+    expect(consentOf('ask')).toBe('p');
+    expect(consentOf('always')).toBe('y');
+    expect(consentOf('ignore')).toBe('n');
+    expect(contentModeOf(undefined)).toBe('always');
+    expect(CONTENT_MODES.map((m) => m.label)).toEqual(['Ask First', 'Always', 'Ignore']);
+    expect(CONTENT_MODES.every((m) => m.note.length > 10)).toBe(true);
+  });
+});
+
+describe('Allow Page Content in a pane', () => {
+  const sc = (body: string) => new TextEncoder().encode(`\x1b]1338;${body}\x07`);
+  function pane(consent: 'p' | 'y' | 'n') {
+    const io = {
+      writeTerminal: () => {},
+      writePty: () => {},
+      metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 640, heightPx: 384 }),
+      requestFrame: () => {},
+      promptConsent: vi.fn(),
+      contentIgnored: vi.fn(),
+    };
+    const p = new PaneProtocol(io, undefined, consent);
+    const shown: string[] = [];
+    p.addHandler({ commands: ['c'], handle: (_m, s) => { shown.push(s.key); }, scopeEnded: () => {}, dispose: () => {} });
+    return { p, io, shown };
+  }
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  it('Ask First asks once each time a program runs: its later content in that run shows without asking', async () => {
+    const t = pane('p');
+    t.p.feed(sc('sc;k=AAAAAA'));
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+    t.p.setConsent('y');
+    await settle();
+    t.p.feed(sc('c;k=AAAAAA;i=0;h=2:PGI+'));
+    t.p.feed(sc('c;k=AAAAAA;i=1;h=2:PGI+'));
+    await settle();
+    expect(t.shown).toHaveLength(2);
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+    // The run over: the next run asks again.
+    t.p.feed(sc('sc;k=AAAAAA;x'));
+    await settle();
+    expect(t.p.scopes.consent).toBe('p');
+    t.p.feed(sc('sc;k=BBBBBB'));
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(2);
+    // Denied for that run alone.
+    t.p.setConsent('n');
+    await settle();
+    t.p.feed(sc('c;k=BBBBBB;i=0;h=2:PGI+'));
+    t.p.feed(sc('sc;k=BBBBBB;x'));
+    await settle();
+    expect(t.shown).toHaveLength(2);
+    expect(t.p.scopes.consent).toBe('p');
+    t.p.dispose();
+  });
+
+  it('Always shows content without asking', async () => {
+    const t = pane('y');
+    t.p.feed(sc('sc;k=AAAAAA'));
+    t.p.feed(sc('c;k=AAAAAA;i=0;h=2:PGI+'));
+    await settle();
+    expect(t.shown).toHaveLength(1);
+    expect(t.io.promptConsent).not.toHaveBeenCalled();
+    t.p.dispose();
+  });
+
+  it("Ignore never asks nor shows, and tells the pane once each time a program runs; never carried as the user's Deny", async () => {
+    const t = pane('n');
+    t.p.feed(sc('sc;k=AAAAAA'));
+    t.p.feed(sc('c;k=AAAAAA;i=0;h=2:PGI+'));
+    t.p.feed(sc('c;k=AAAAAA;i=1;h=2:PGI+'));
+    await settle();
+    expect(t.shown).toHaveLength(0);
+    expect(t.io.promptConsent).not.toHaveBeenCalled();
+    expect(t.io.contentIgnored).toHaveBeenCalledTimes(1);
+    t.p.feed(sc('sc;k=AAAAAA;x'));
+    t.p.feed(sc('sc;k=BBBBBB'));
+    t.p.feed(sc('c;k=BBBBBB;i=0;h=2:PGI+'));
+    await settle();
+    expect(t.io.contentIgnored).toHaveBeenCalledTimes(2);
+    expect(t.p.userConsent()).toBeNull();
+    t.p.dispose();
+  });
+
+  it('Ignore tells the pane at a handshake too, which it answers cs=n (a program heeding it sends no content)', () => {
+    const t = pane('n');
+    t.p.feed(sc('sc;k=AAAAAA;h'));
+    // The same run's handshake again (a rebuild): told once.
+    t.p.feed(sc('sc;k=AAAAAA;h'));
+    expect(t.io.contentIgnored).toHaveBeenCalledTimes(1);
+    t.p.feed(sc('sc;k=CCCCCC;h'));
+    expect(t.io.contentIgnored).toHaveBeenCalledTimes(2);
+    t.p.setContentMode('always');
+    t.p.feed(sc('sc;k=BBBBBB;h'));
+    expect(t.io.contentIgnored).toHaveBeenCalledTimes(2);
+    t.p.dispose();
+  });
+
+  it("follows the setting's changes: Ignore lets a waiting bar go, Ask First asks again", async () => {
+    const t = pane('p');
+    t.p.feed(sc('sc;k=AAAAAA'));
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+    t.p.setContentMode('ignore');
+    expect(t.p.scopes.consent).toBe('n');
+    expect(t.p.awaitingAnswer()).toBe(false);
+    t.p.setContentMode('ask');
+    expect(t.p.scopes.consent).toBe('p');
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(2);
+    t.p.setContentMode('always');
+    expect(t.p.scopes.consent).toBe('y');
+    t.p.dispose();
   });
 });

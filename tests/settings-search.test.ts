@@ -141,8 +141,8 @@ describe('Settings\' search', () => {
 
   it('shows a setting\'s hint with it, and says when nothing is found', () => {
     const p = panel();
-    type(p, 'always allow');
-    const hint = p.element.querySelector<HTMLElement>('[data-search-label="Always allow content from programs"] + .settings-hint')!;
+    type(p, 'page content');
+    const hint = p.element.querySelector<HTMLElement>('[data-search-label="Allow Page Content"] + .settings-hint')!;
     expect(shown(hint, p)).toBe(true);
     const empty = p.element.querySelector<HTMLElement>('.settings-search-empty')!;
     expect(empty.hidden).toBe(true);
@@ -173,5 +173,11 @@ describe('Settings\' search', () => {
     p.close();
     expect(search(p).value).toBe('');
     expect(p.element.querySelector('.settings-search-hidden')).toBeNull();
+  });
+});
+
+describe('Allow Page Content found by its words and its choices', () => {
+  it.each(['allow', 'page content', 'consent', 'ask', 'ignore', 'graphics', 'inline', 'canvas', 'prompt'])('"%s" finds it', (phrase) => {
+    expect(finds(phrase, 'Allow Page Content')).toBe(true);
   });
 });

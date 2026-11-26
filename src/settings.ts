@@ -1,3 +1,4 @@
+import { contentModeOf, DEFAULT_CONTENT_MODE, type ContentMode } from './protocol/content-mode';
 import { parsePageOptionsMap, withoutRemoved, type PageOptions } from './background-options';
 import { invoke } from './invoke';
 import type { ITheme } from '@xterm/xterm';
@@ -95,8 +96,11 @@ export interface Settings {
   unfocusedCursor: UnfocusedCursor;
   /** Settings' Show Time Last Modified: the pane bar shows when its pane last changed (pane-header.ts). Off by default. */
   paneShowsTimeModified: boolean;
-  /** Show content from programs without asking (RFC 6.7). Off by default: each pane's consent bar asks first (RFC 11). */
-  alwaysAllowContent: boolean;
+  /**
+   * Allow Page Content (RFC 6.7, protocol/content-mode.ts): Ask First, Always (the default) or Ignore. It
+   * replaced "Always allow content from programs" (alwaysAllowContent), whose saved value is dropped.
+   */
+  allowPageContent: ContentMode;
   /** How ended line feed content is frozen to a still: page render (default) or screen capture (spec 2.6). */
   frozenContentCapture: CaptureMethod;
   /**
@@ -192,7 +196,7 @@ const DEFAULTS: Readonly<Settings> = {
   focusedCursor: 'blinkingBar',
   unfocusedCursor: 'faintBar',
   paneShowsTimeModified: false,
-  alwaysAllowContent: false,
+  allowPageContent: DEFAULT_CONTENT_MODE,
   windowFrame: 'system',
   windowMica: false,
   hideBarWhenMaximized: false,
@@ -248,6 +252,7 @@ export function parseSettings(raw: string): Settings {
   merged.tabWidth = clampTabSize(merged.tabWidth, TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, TAB_WIDTH_DEFAULT_PX);
   // Settings' least pane bar height: one saved lower when it went to 1 px (a bare line) is taken as it.
   if (merged.paneHeaderHeight < PANE_BAR_MIN_PX) merged.paneHeaderHeight = PANE_BAR_MIN_PX;
+  merged.allowPageContent = contentModeOf(merged.allowPageContent);
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
   merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.

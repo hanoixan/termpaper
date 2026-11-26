@@ -1,3 +1,4 @@
+import { CONTENT_MODES } from './protocol/content-mode';
 import { invoke } from './invoke';
 import type { Settings } from './settings';
 import { optionsOf, PageOptionsArea, withOptions } from './background-options';
@@ -170,9 +171,9 @@ export class SettingsPanel {
     this.addCheckbox(body, 'windowAudioStartsMuted', 'Mute at window start', false);
     this.addCheckbox(body, 'showLaunchWindow', 'Show launch window at start', false);
     this.addShellSelect(body);
-    this.addCheckbox(body, 'alwaysAllowContent', 'Always allow content from programs', false);
-    // RFC 11: say what turning it on lets output do.
-    this.addHint(body, 'Off: each pane asks first. On: any text output can generate content without asking.');
+    this.addSelect(body, 'allowPageContent', 'Allow Page Content', CONTENT_MODES.map(({ value, label }) => ({ value, label })));
+    // RFC 11: say what each lets output do.
+    this.addHint(body, CONTENT_MODES.map((m) => `${m.label}: ${m.note}.`).join(' '));
 
     this.addSeparator(body);
 
@@ -973,7 +974,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {
@@ -1053,7 +1054,7 @@ export class SettingsPanel {
     this.updateBgOpacityEnabled(page ? !!settings.backgroundPageUrl.trim() : !!settings.backgroundImagePath);
 
     // Select controls
-    for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType', 'focusedCursor', 'unfocusedCursor'] as const) {
+    for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType', 'focusedCursor', 'unfocusedCursor', 'allowPageContent'] as const) {
       const select = this.selects[key];
       if (select) select.value = settings[key];
     }

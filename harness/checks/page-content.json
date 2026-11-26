@@ -1,0 +1,439 @@
+{
+  "name": "page-content",
+  "title": "Allow Page Content: Ask First, Always, Ignore",
+  "description": "Settings' Allow Page Content (it replaced Always allow content from programs): Always shows a program's content without asking; Ask First asks once each time a program runs, its output held until answered; Ignore never asks or shows, and the pane's strip says so once a run. A probe program sends content items and a canvas page; the pane's content, consent bar, notice and consent are read through the page (run with -AutoOnly), and looked at by hand.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "A window at its shell's prompt, with Python for the probe",
+      "text": "In a fresh profile, Allow Page Content is Always, the default; the default shell starts from the launch window.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "settings.get",
+          "expect": "\"allowPageContent\":\"always\""
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "py"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "require": true
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "python3"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ],
+          "require": true
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "A prompt."
+    },
+    {
+      "id": "always",
+      "title": "Always: a program's content shows without asking",
+      "text": "The probe sends a content item, then a second and a canvas page: both content items show, and no bar asks.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\page_content_probe.py\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/page_content_probe.py\""
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/page_content_probe.py\""
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^probe-done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.pageContent",
+          "expect": "\"consent\":\"y\",\"consentBar\":false,\"contents\":2,\"notice\":null"
+        }
+      ],
+      "verify": "Two content items, no consent bar."
+    },
+    {
+      "id": "ask-first",
+      "title": "Ask First: a program asks once each time it runs",
+      "text": "Allow Page Content set to Ask First. In a new tab the probe's first content raises the consent bar, its output held (nothing past it, no content); Allow: the run's content shows, its second and its canvas without asking again. The probe run again asks again; Deny: its text shows and its content does not.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "allowPageContent",
+            "value": "ask"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\page_content_probe.py\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/page_content_probe.py\""
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/page_content_probe.py\""
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".consent-bar",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "pane.pageContent",
+          "expect": "\"consent\":\"p\",\"consentBar\":true,\"contents\":0"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".consent-bar button:first-of-type"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^probe-done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.pageContent",
+          "expect": "\"consentBar\":false,\"contents\":2"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\page_content_probe.py\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/page_content_probe.py\""
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/page_content_probe.py\""
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".consent-bar",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".consent-bar button:last-of-type"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^probe-done[\\s\\S]*^probe-done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.pageContent",
+          "expect": "\"consentBar\":false,\"contents\":2"
+        }
+      ],
+      "verify": "The bar asked at each run; Allow showed the first run's two items, Deny none of the second's."
+    },
+    {
+      "id": "ignore",
+      "title": "Ignore: nothing asks or shows, and the pane says so once a run",
+      "text": "Allow Page Content set to Ignore. In a new tab the probe runs to its end with no bar; none of its content shows, and the pane's strip says \"Page content ignored (Settings > Allow Page Content)\". Run again once that has gone: it says so again.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "allowPageContent",
+            "value": "ignore"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "tab.new",
+          "expect": "\"tabs\":\\d+"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\page_content_probe.py\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/page_content_probe.py\""
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/page_content_probe.py\""
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^probe-done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.pageContent",
+          "expect": "\"consent\":\"n\",\"consentBar\":false,\"contents\":0,\"notice\":\"Page content ignored \\(Settings > Allow Page Content\\)\""
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 5500
+          }
+        },
+        {
+          "method": "pane.pageContent",
+          "expect": "\"notice\":null"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\page_content_probe.py\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/page_content_probe.py\""
+          },
+          "platforms": [
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/page_content_probe.py\""
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^probe-done[\\s\\S]*^probe-done",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.pageContent",
+          "expect": "\"consentBar\":false,\"contents\":0,\"notice\":\"Page content ignored \\(Settings > Allow Page Content\\)\""
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "allowPageContent",
+            "value": "always"
+          }
+        }
+      ],
+      "verify": "No bar, no content, the notice at each run."
+    },
+    {
+      "id": "page-content-look",
+      "title": "Allow Page Content by hand",
+      "kind": "manual",
+      "text": "In Settings, Allow Page Content is a list under Default shell: Ask First, Always (chosen) and Ignore, with a note under it saying what each does. Choose Ask First and run a program that shows content (harness/checks/assets/page_content_probe.py, or any): a bar over the pane asks, Allow or Deny; run it again: it asks again. Choose Ignore and run it: no bar, no content, and the pane's strip says \"Page content ignored (Settings > Allow Page Content)\" for a few seconds. Back to Always: it shows without asking. Search Settings for \"consent\" or \"ask\": it is found.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      }
+    }
+  ]
+}

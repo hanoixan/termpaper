@@ -292,7 +292,7 @@ async function main() {
       leaf.miniSplit.update();
       leaf.fit();
       leaf.protocol.resized();
-      leaf.protocol.setAlwaysAllow(settings.alwaysAllowContent);
+      leaf.protocol.setContentMode(settings.allowPageContent);
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);
     // The tabs' sizes (tab-look.ts): the strip as tall as they want, the frame allowing; Windows' system

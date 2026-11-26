@@ -1,6 +1,6 @@
 /**
- * Asks once per pane whether a program may show content there (RFC 6.7),
- * when "Always allow content from programs" is off.
+ * Asks whether a program may show content in a pane (RFC 6.7), under Settings' Allow Page Content's Ask
+ * First: once each time a program runs (protocol/content-mode.ts).
  */
 
 export function showConsentBar(container: HTMLElement, choose: (consent: 'y' | 'n') => void): () => void {
