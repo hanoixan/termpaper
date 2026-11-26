@@ -1018,6 +1018,15 @@
           "expect": "\"blinkAway\":\\[\"blur window \\d+\"\\],\"blinkOk\":true"
         },
         {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 3000,
+            "blurInWait": true
+          },
+          "expect": "\"blinkAway\":\\[\"blur window before\"\\],\"blinkOk\":true"
+        },
+        {
           "method": "settings.set",
           "params": {
             "key": "focusedCursor",
