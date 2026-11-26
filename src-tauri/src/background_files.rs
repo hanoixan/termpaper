@@ -2,7 +2,8 @@
 //! the previous file of its kind in the current file's own folder, alphabetically, looping past either end.
 //!
 //! - Its kind: an image (the types the image dialog offers, `file_dialog::IMAGES`) or a webpage (`.html`,
-//!   `.htm`, `file_dialog::PAGES`), by extension, in any case.
+//!   `.htm`, `file_dialog::PAGES`), by extension, in any case; a page folder's guide, `README.html` or
+//!   `README.htm` in any case, is passed over (Browse... still offers it).
 //! - The folder alone, not the folders under it, read again at each press, so a file added since is there.
 //!   Hidden files (a dot's, Windows' hidden or system ones, the Mac's hidden flag) are left out.
 //! - The order: case-insensitive, a run of digits by its number (2 before 10), ties broken by the exact
@@ -44,12 +45,14 @@ impl Kind {
         }
     }
 
-    /// Whether `name` is a file of this kind, by its extension.
+    /// Whether `name` is a file of this kind, by its extension. A page folder's guide (`README.html`, as
+    /// the installed backgrounds folder has) is no background: the arrows pass over it.
     fn takes(self, name: &str) -> bool {
         let Some((stem, ext)) = name.rsplit_once('.') else {
             return false;
         };
         !stem.is_empty()
+            && (self != Self::Page || !stem.eq_ignore_ascii_case("readme"))
             && self
                 .extensions()
                 .iter()
@@ -298,6 +301,46 @@ mod tests {
         assert_eq!(walk(&dir, "c.htm", "webpage", true).unwrap(), "a.html");
         assert_eq!(walk(&dir, "b.PNG", "image", false).unwrap(), "f.gif");
         assert!(next_file(&dir.join("a.html").to_string_lossy(), "none", true, None).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_page_folders_readme_is_passed_over_in_any_case() {
+        let dir = folder(
+            "readme",
+            &[
+                "a.html",
+                "README.html",
+                "b.htm",
+                "readme.HTM",
+                "ReadMe.png",
+                "readme-too.html",
+            ],
+        );
+        assert_eq!(
+            listing(&dir, Kind::Page).unwrap(),
+            ["a.html", "b.htm", "readme-too.html"]
+        );
+        // An image named so is still an image.
+        assert_eq!(listing(&dir, Kind::Image).unwrap(), ["ReadMe.png"]);
+        assert_eq!(
+            walk(&dir, "b.htm", "webpage", true).unwrap(),
+            "readme-too.html"
+        );
+        assert_eq!(
+            walk(&dir, "readme-too.html", "webpage", true).unwrap(),
+            "a.html"
+        );
+        // From the README itself (picked with Browse...), the walk goes on from where it sorts: after
+        // readme-too.html ('-' before '.'), so past the last.
+        assert_eq!(
+            walk(&dir, "README.html", "webpage", true).unwrap(),
+            "a.html"
+        );
+        assert_eq!(
+            walk(&dir, "README.html", "webpage", false).unwrap(),
+            "readme-too.html"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

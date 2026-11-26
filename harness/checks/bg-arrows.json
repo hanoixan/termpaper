@@ -1,12 +1,12 @@
 {
   "name": "bg-arrows",
   "title": "The background's arrows: the previous and next file in its folder",
-  "description": "Settings' and Pane Settings' arrows over the background's file (src/background-files.ts; src-tauri/src/background_files.rs background_next_file): the previous and next image, or page (.html, .htm), in the current file's own folder, alphabetically (case-insensitive, 2 before 10), hidden files passed over, looping past either end. The steps check, on a folder of three images and three pages the harness makes in the run's profile (harness.files): next and previous walk the images in Settings and loop; the pages, as file:// addresses without the old query, and the page shows; the arrows are off with why for an http(s) address and for no file; and in Pane Settings, from the window's file, the folder's next and previous become the pane's own. Run with --auto-only: no window takes the focus. Without it, two hand steps follow: the arrows' look and keyboard, and a real folder by hand.",
+  "description": "Settings' and Pane Settings' arrows over the background's file (src/background-files.ts; src-tauri/src/background_files.rs background_next_file): the previous and next image, or page (.html, .htm), in the current file's own folder, alphabetically (case-insensitive, 2 before 10), hidden files and a folder's README.html passed over, looping past either end. The steps check, on a folder of three images and three pages the harness makes in the run's profile (harness.files): next and previous walk the images in Settings and loop; the pages, as file:// addresses without the old query, and the page shows; the arrows are off with why for an http(s) address and for no file; and in Pane Settings, from the window's file, the folder's next and previous become the pane's own. Run with --auto-only: no window takes the focus. Without it, two hand steps follow: the arrows' look and keyboard, and a real folder by hand.",
   "steps": [
     {
       "id": "start",
       "title": "A pane at its prompt; a folder of three images and three pages in the profile",
-      "text": "The default shell starts from the launch window. In the run's profile, a folder (bg-arrows) of three images (Shot 1.png, shot 2.png and shot 10.png: the check's own picture), three pages (page 1.html, Page 2.htm, page 10.html), and what the arrows must pass over: a hidden image (.hidden.png) and a note (notes.txt).",
+      "text": "The default shell starts from the launch window. In the run's profile, a folder (bg-arrows) of three images (Shot 1.png, shot 2.png and shot 10.png: the check's own picture), three pages (page 1.html, Page 2.htm, page 10.html), and what the arrows must pass over: a hidden image (.hidden.png), a note (notes.txt) and a guide (README.html, as the installed backgrounds folder has), which sorts after the pages.",
       "kind": "auto",
       "run": [
         {
@@ -48,7 +48,8 @@
               "page 1.html": "<!doctype html><title>page 1</title><body style=\"margin:0;background:#203040\"></body>",
               "Page 2.htm": "<!doctype html><title>Page 2</title><body style=\"margin:0;background:#302040\"></body>",
               "page 10.html": "<!doctype html><title>page 10</title><body style=\"margin:0;background:#204030\"></body>",
-              "notes.txt": "not a background"
+              "notes.txt": "not a background",
+              "README.html": "<!doctype html><title>Guide</title><p>Not a background."
             }
           },
           "expect": "\"files\":\\[[^\\]]*\"shot 10\\.png\""
@@ -195,7 +196,7 @@
     {
       "id": "settings-page",
       "title": "Settings' webpage: next and previous walk the folder's pages, as file:// addresses without the old query",
-      "text": "Background type Webpage, Page 2.htm with a query (?seed=5). Next file gives page 10.html's file:// address, with no query, then past the last page 1.html; Previous file goes back past the first to page 10.html, then to Page 2.htm. Each is the setting and the field's address, and the background's frame loads it.",
+      "text": "Background type Webpage, Page 2.htm with a query (?seed=5). Next file gives page 10.html's file:// address, with no query, then past the last page 1.html (README.html, after it, is passed over); Previous file goes back past the first to page 10.html, then to Page 2.htm. Each is the setting and the field's address, and the background's frame loads it.",
       "kind": "auto",
       "run": [
         {
@@ -477,7 +478,7 @@
     {
       "id": "pane-page",
       "title": "Pane Settings' webpage: the folder's pages, the pane's own; off for an http(s) address",
-      "text": "The pane's Background type Webpage: the arrows go from the window's page (Page 2.htm). Next file makes page 10.html the pane's own, then page 1.html past the last; Previous file goes back to page 10.html. An https address as the pane's (its type Image again, so nothing loads): the arrows are off, saying why. Then the pane is given back the window's background.",
+      "text": "The pane's Background type Webpage: the arrows go from the window's page (Page 2.htm). Next file makes page 10.html the pane's own, then page 1.html past the last (passing over README.html); Previous file goes back to page 10.html. An https address as the pane's (its type Image again, so nothing loads): the arrows are off, saying why. Then the pane is given back the window's background.",
       "kind": "auto",
       "run": [
         {
