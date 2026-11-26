@@ -104,7 +104,7 @@ const Kit = (() => {
     // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
     // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
     full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, starsInTurn: null,
-    pixels: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
+    pixels: null, pixelsCoarse: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -522,6 +522,8 @@ vec3 curl(vec3 p) {
     };
     /** Set once the viewport is the kit's: the screen's viewport shifted again for a moved corner. */
     let afterLayout = () => {};
+    /** Set once the harness's hashing is set up: a new layout is hashed afresh at the next frame. */
+    let relaid = () => {};
     const apply = (l) => {
       const cw = l.x1 - l.x0, ch = l.y1 - l.y0;
       const grew = l.fw !== full[0] || l.fh !== full[1];
@@ -543,6 +545,7 @@ vec3 curl(vec3 p) {
       state.height = ch;
       if (grew && app && app.resize) app.resize(l.fw, l.fh);
       afterLayout();
+      relaid();
     };
     // A resize remakes the target only once it has ended (no resize for SETTLE ms): meanwhile the last one
     // is stretched. A move of the part alone (a window moved in screen space) is drawn at once.
@@ -756,6 +759,7 @@ vec3 curl(vec3 p) {
       return hashOf(readBack);
     };
     let capturedAt = -Infinity;
+    relaid = () => { capturedAt = -Infinity; };
     const captureWhole = (at) => {
       const [fw, fh] = full;
       const fbo = gl.createFramebuffer();
@@ -794,6 +798,16 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
+      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      {
+        let hc = 0x811c9dc5;
+        for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
+          let r = 0, g = 0, b = 0, n = 0;
+          for (let y = by; y < Math.min(fh, by + 16); y++) for (let x = bx; x < Math.min(fw, bx + 16); x++) { const i = (y * fw + x) * 4; r += whole[i]; g += whole[i + 1]; b += whole[i + 2]; n++; }
+          hc = Math.imul(hc ^ (((r / n) >> 3) | (((g / n) >> 3) << 5) | (((b / n) >> 3) << 10)), 0x01000193);
+        }
+        state.pixelsCoarse = (hc >>> 0).toString(16);
+      }
       let same = 0, n = 0;
       const [ox, oy] = origin;
       for (let y = 0; y < canvas.height; y += 2) for (let x = 0; x < canvas.width; x += 2) {

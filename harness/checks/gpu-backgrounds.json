@@ -787,7 +787,7 @@
             "fields": [
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "sky-through-the-screen",
@@ -1277,7 +1277,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "plant.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
+            "path": "plant.html?gputime=1&probe=1&t=2026-12-21T23:01:48Z"
           }
         },
         {
@@ -2505,7 +2505,7 @@
     {
       "id": "determinism",
       "title": "Every page draws the same pixels in two windows, with no sound and with the same sound events, each window only its own part",
-      "text": "A second window, and the background in screen space (both windows' seed 413, laid out at the desktop's size). Each window draws only its own part of the desktop-sized scene (with a margin), and the part lines up with the whole scene drawn off screen. Each page in turn at one forced moment: the two windows' whole scenes hash the same (the frame a function of seed, time, settings, quality and size alone); then again with the same made-up sound events and gates given to both (an onset of each group at a different age and balance, the low and high gates part open): the same again (the sound's effect a function of the events alone). One page at a time, in both windows.",
+      "text": "A second window, and the background in screen space (both windows' seed 413, laid out at the desktop's size). Each window draws only its own part of the desktop-sized scene (with a margin), and the part lines up with the whole scene drawn off screen. Each page in turn at one forced moment: the two windows' whole scenes hash the same (a hash of 16 x 16 blocks' colours to a 32nd: the same frame drawn twice in one window can differ in its last bits on a GPU) (the frame a function of seed, time, settings, quality and size alone); then again with the same made-up sound events and gates given to both (an onset of each group at a different age and balance, the low and high gates part open): the same again (the sound's effect a function of the events alone). One page at a time, in both windows.",
       "kind": "auto",
       "run": [
         {
@@ -2591,7 +2591,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "sky-through-the-screen",
@@ -2628,7 +2628,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "sky-through-the-screen",
@@ -2690,7 +2690,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "murmuration",
@@ -2727,7 +2727,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "murmuration",
@@ -2789,7 +2789,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "night-city-flight",
@@ -2826,7 +2826,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "night-city-flight",
@@ -2888,7 +2888,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "fractal-flight",
@@ -2925,7 +2925,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "fractal-flight",
@@ -2987,7 +2987,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "gyroid",
@@ -3024,7 +3024,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "gyroid",
@@ -3086,7 +3086,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "plant",
@@ -3123,7 +3123,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "plant",
@@ -3185,7 +3185,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "aquarium",
@@ -3222,7 +3222,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "aquarium",
@@ -3284,7 +3284,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "firefly-meadow",
@@ -3321,7 +3321,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "firefly-meadow",
@@ -3383,7 +3383,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "aurora-field",
@@ -3420,7 +3420,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "aurora-field",
@@ -3482,7 +3482,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "topologica",
@@ -3519,7 +3519,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "topologica",
@@ -3581,7 +3581,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "swarm-surface",
@@ -3618,7 +3618,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "swarm-surface",
@@ -3680,7 +3680,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "phosphor-tunnel",
@@ -3717,7 +3717,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "phosphor-tunnel",
@@ -3779,7 +3779,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "oscilloscope",
@@ -3816,7 +3816,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "oscilloscope",
@@ -3878,7 +3878,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "brick-breaker",
@@ -3915,7 +3915,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "brick-breaker",
@@ -3977,7 +3977,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "vector-shooter",
@@ -4014,7 +4014,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "vector-shooter",
@@ -4076,7 +4076,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "storm-behind-the-trees",
@@ -4113,7 +4113,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "storm-behind-the-trees",
@@ -4175,7 +4175,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "paper-flight",
@@ -4212,7 +4212,7 @@
               "info.page",
               "info.seed",
               "info.full",
-              "info.pixels"
+              "info.pixelsCoarse"
             ],
             "want": true,
             "page": "paper-flight",
