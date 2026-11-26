@@ -96,8 +96,8 @@ const Kit = (() => {
     // The render target: the whole scene's size (`full`), the canvas's (`width`, `height`), the part of
     // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
     // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
-    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0,
-    pixels: null, partMatch: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
+    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, starsInTurn: null,
+    pixels: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -661,7 +661,19 @@ vec3 curl(vec3 p) {
       get tier() { return tier(); },
       tiered: (...v) => v[Math.min(v.length - 1, tier())],
       /** The four star groups' brightness at the frame's time (see starsAt), each 0.45 to about 1. */
-      stars: () => { const v = starsAt(frameAt, seed()); state.stars = v.map((x) => Math.round(x * 100) / 100); return v; },
+      stars: () => {
+        const v = starsAt(frameAt, seed());
+        state.stars = v.map((x) => Math.round(x * 100) / 100);
+        // With made-up onsets (the harness's), whether they lit the groups in turn: the latest's group
+        // brightest, each earlier one's dimmer.
+        if (forcedEvents && forcedEvents.length) {
+          const n = forcedEvents.filter((e) => e.ago < 6).length;
+          let inTurn = n > 0;
+          for (let i = 1; i < Math.min(n, 4); i++) if (!(v[(n - i) % 4] > v[(n - i - 1) % 4])) inTurn = false;
+          state.starsInTurn = inTurn;
+        }
+        return v;
+      },
       /** What `termpaperInfo` adds of the page's own (`extra`). */
       info(f) { more = f; },
       /** Draws the full-screen triangle (glsl.screen) with the program in use. */
@@ -783,6 +795,7 @@ vec3 curl(vec3 p) {
         if (Math.abs(mine[a] - whole[b]) <= 3 && Math.abs(mine[a + 1] - whole[b + 1]) <= 3 && Math.abs(mine[a + 2] - whole[b + 2]) <= 3) same++;
       }
       state.partMatch = n ? Math.round(same / n * 1000) / 1000 : null;
+      state.partLinesUp = state.partMatch !== null && state.partMatch >= 0.995;
     };
     /** A frame drawn for local time `at` (ms): the page's draw, with the time and sound of that moment. */
     const drawAt = (at) => {

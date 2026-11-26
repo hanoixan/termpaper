@@ -102,8 +102,8 @@ const Kit = (() => {
     // The render target: the whole scene's size (`full`), the canvas's (`width`, `height`), the part of
     // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
     // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
-    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0,
-    pixels: null, partMatch: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
+    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, starsInTurn: null,
+    pixels: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -667,7 +667,19 @@ vec3 curl(vec3 p) {
       get tier() { return tier(); },
       tiered: (...v) => v[Math.min(v.length - 1, tier())],
       /** The four star groups' brightness at the frame's time (see starsAt), each 0.45 to about 1. */
-      stars: () => { const v = starsAt(frameAt, seed()); state.stars = v.map((x) => Math.round(x * 100) / 100); return v; },
+      stars: () => {
+        const v = starsAt(frameAt, seed());
+        state.stars = v.map((x) => Math.round(x * 100) / 100);
+        // With made-up onsets (the harness's), whether they lit the groups in turn: the latest's group
+        // brightest, each earlier one's dimmer.
+        if (forcedEvents && forcedEvents.length) {
+          const n = forcedEvents.filter((e) => e.ago < 6).length;
+          let inTurn = n > 0;
+          for (let i = 1; i < Math.min(n, 4); i++) if (!(v[(n - i) % 4] > v[(n - i - 1) % 4])) inTurn = false;
+          state.starsInTurn = inTurn;
+        }
+        return v;
+      },
       /** What `termpaperInfo` adds of the page's own (`extra`). */
       info(f) { more = f; },
       /** Draws the full-screen triangle (glsl.screen) with the program in use. */
@@ -789,6 +801,7 @@ vec3 curl(vec3 p) {
         if (Math.abs(mine[a] - whole[b]) <= 3 && Math.abs(mine[a + 1] - whole[b + 1]) <= 3 && Math.abs(mine[a + 2] - whole[b + 2]) <= 3) same++;
       }
       state.partMatch = n ? Math.round(same / n * 1000) / 1000 : null;
+      state.partLinesUp = state.partMatch !== null && state.partMatch >= 0.995;
     };
     /** A frame drawn for local time `at` (ms): the page's draw, with the time and sound of that moment. */
     const drawAt = (at) => {
@@ -976,7 +989,8 @@ const BACK_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform vec2 uSize;
-uniform float uShift, uTwinkle;
+uniform float uShift;
+uniform vec4 uGroups;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
   vec2 px = floor(vUv * uSize);
@@ -984,7 +998,9 @@ void main() {
   // A slow diagonal check, and a few twinkling pixels.
   if (mod(floor((px.x + px.y + uShift) / 8.0), 2.0) < 1.0) col += vec3(0.012, 0.012, 0.03);
   float h = hash(px);
-  if (h > 0.996) col += vec3(0.5, 0.5, 0.7) * (0.5 + 0.5 * sin(uTwinkle + h * 90.0));
+  int grp = int(fract(h * 977.0) * 3.999);
+  float light = grp == 0 ? uGroups.x : grp == 1 ? uGroups.y : grp == 2 ? uGroups.z : uGroups.w;
+  if (h > 0.996) col += vec3(0.5, 0.5, 0.7) * light;
   o = vec4(col, 1.0);
 }`;
 // The tube, when the CRT effect is on: every other line darker, the corners shaded.
@@ -1232,7 +1248,7 @@ Kit.start({
         gl.useProgram(back);
         gl.uniform2f(back.u.uSize, W, k.height);
         gl.uniform1f(back.u.uShift, Math.floor(k.loop(4) * 16));
-        gl.uniform1f(back.u.uTwinkle, k.phase(Math.PI));
+        gl.uniform4fv(back.u.uGroups, k.stars());
         k.fullscreen();
         gl.useProgram(rect);
         gl.uniform2f(rect.u.uSize, W, k.height);

@@ -9,8 +9,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  */
 const dir = resolve(__dirname, '../backgrounds');
 const PAGES = [
-  'sky-through-the-screen', 'murmuration', 'night-city-flight', 'fractal-flight', 'gyroid', 'growing-garden',
-  'kelp-reef', 'firefly-meadow', 'aurora-field', 'fractal-forest', 'swarm-surface', 'phosphor-tunnel',
+  'sky-through-the-screen', 'murmuration', 'night-city-flight', 'fractal-flight', 'gyroid', 'plant',
+  'aquarium', 'firefly-meadow', 'aurora-field', 'topologica', 'swarm-surface', 'phosphor-tunnel',
   'oscilloscope', 'brick-breaker', 'vector-shooter', 'storm-behind-the-trees', 'paper-flight',
 ];
 const page = (name: string) => readFileSync(resolve(dir, `${name}.html`), 'utf8');
@@ -21,7 +21,7 @@ describe('the GPU backgrounds', () => {
     expect(readdirSync(dir).sort()).toEqual(PAGES.map((p) => `${p}.html`).sort());
   });
 
-  it.each(PAGES)('%s is one self-contained page, with the kit, under its caps', (name) => {
+  it.each(PAGES)('%s is one self-contained page, with the kit, under its frame rate cap', (name) => {
     const html = page(name);
     expect(html.startsWith('<!doctype html>')).toBe(true);
     expect(html).toMatch(/<title>[^<]+<\/title>/);
@@ -40,10 +40,9 @@ describe('the GPU backgrounds', () => {
     const fps = Number(/\bfps: (\d+)/.exec(start)?.[1]);
     expect(fps).toBeGreaterThan(0);
     expect(fps).toBeLessThanOrEqual(30);
-    const pixels = /\bpixels: (\d+) \* (\d+)/.exec(start);
-    const lines = /\blines: (\w+)/.exec(start);
-    expect(pixels || lines).toBeTruthy();
-    if (pixels) expect(Number(pixels[1]) * Number(pixels[2])).toBeLessThanOrEqual(640 * 360);
+    // Its size is the quality's scale of the window's device pixels; a page drawn on a fixed grid of its
+    // own (`lines`) is a pixelated one.
+    if (/\blines: \d+/.test(start)) expect(/\bpixelated: true/.test(start)).toBe(true);
     expect(/\bstill: '[^']+'/.test(start)).toBe(true);
   });
 
