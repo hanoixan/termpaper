@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ANY, makeCore, pen, text, write } from './core';
 
 describe('binding printed cells (RFC 9.4, 9.7.3)', () => {
@@ -32,14 +32,16 @@ describe('binding printed cells (RFC 9.4, 9.7.3)', () => {
   it('counts logical columns across thousands of wraps, in time linear in the text', async () => {
     const t = makeCore(10, 5, 20000);
     t.setDrawPen(pen(7));
-    const started = performance.now();
+    // Counted, not timed: the buffer's lines looked up while printing. Rescanning the wrapped lines before
+    // each character would look up about 10^9 here (20000 lines of 10 columns, each char rescanning its
+    // line's wraps); the pen's wrap cache keeps it to about one and a third a character.
+    const get = vi.spyOn(t.buffers.active.lines, 'get');
     await write(t, 'x'.repeat(200000));
-    const elapsed = performance.now() - started;
+    expect(get.mock.calls.length).toBeLessThan(2 * 200000);
+    get.mockRestore();
     expect(t.getCellBinding(0, 0)).toEqual([7, 0, 0]);
     expect(t.getCellBinding(5000, 3)).toEqual([7, 0, 50003]);
     expect(t.getCellBinding(19999, 9)).toEqual([7, 0, 199999]);
-    // Rescanning the wrapped lines for every character takes several seconds here.
-    expect(elapsed).toBeLessThan(2000);
   });
 
   it('counts logical columns across wraps while the top lines are trimmed', async () => {

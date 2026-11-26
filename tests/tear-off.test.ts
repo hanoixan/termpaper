@@ -454,10 +454,14 @@ describe('tearing off a tab', () => {
     it('except one whose session is already gone, which goes as exited without waiting', async () => {
       const leaves = await threePaneTab();
       releaseFails.add(leaves[1].sessionId);
-      source.heldWaitMs = 5000;
-      const started = performance.now();
+      // Not timed: the wait for its mark is far longer than the test may run (vitest's 5 s), so a tear-off
+      // that waited for it would never finish here; and the wait's own warning, which only its running out
+      // logs, is never logged.
+      source.heldWaitMs = 10 * 60_000;
+      const warn = vi.spyOn(log, 'warn');
       await tearOffAccepted();
-      expect(performance.now() - started).toBeLessThan(1000);
+      expect(warn.mock.calls.filter((c) => String(c[1]).startsWith('No held mark'))).toEqual([]);
+      warn.mockRestore();
       const offer = calls.find((c) => c.cmd === 'offer_tab')!.args!;
       expect(offer.sessionIds).not.toContain(leaves[1].sessionId);
       expect(JSON.parse(offer.payload as string).panes[leaves[1].sessionId].exited).toEqual({ code: null, notice: exitNotice(null) });
