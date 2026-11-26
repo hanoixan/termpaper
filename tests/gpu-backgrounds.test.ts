@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -19,7 +20,13 @@ const kit = readFileSync(resolve(__dirname, '../scripts/backgrounds/kit.js'), 'u
 
 describe('the GPU backgrounds', () => {
   it('are the twenty pages, and nothing else', () => {
-    expect(readdirSync(dir).sort()).toEqual(PAGES.map((p) => `${p}.html`).sort());
+    expect(readdirSync(dir).filter((n) => n !== 'README.html').sort()).toEqual(PAGES.map((p) => `${p}.html`).sort());
+  });
+
+  it('come with their guide, README.html, made from docs/backgrounds.md (scripts/backgrounds/readme.mjs)', () => {
+    const run = spawnSync(process.execPath, [resolve(__dirname, '../scripts/backgrounds/readme.mjs'), '--check'], { encoding: 'utf8' });
+    expect(run.stderr).toBe('');
+    expect(run.status).toBe(0);
   });
 
   it.each(PAGES)('%s is one self-contained page, with the kit, under its frame rate cap', (name) => {

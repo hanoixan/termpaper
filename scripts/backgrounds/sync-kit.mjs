@@ -16,7 +16,8 @@ const BEGIN = '// ---- Termpaper background kit';
 const END = '// ---- end of the kit ----';
 const check = process.argv.includes('--check');
 let stale = 0;
-for (const name of readdirSync(pages).filter((n) => n.endsWith('.html')).sort()) {
+// (README.html is the pages' guide, not a page: scripts/backgrounds/readme.mjs makes it.)
+for (const name of readdirSync(pages).filter((n) => n.endsWith('.html') && n !== 'README.html').sort()) {
   const file = join(pages, name);
   const text = readFileSync(file, 'utf8');
   const begin = text.indexOf(BEGIN);
