@@ -2619,7 +2619,10 @@ Kit.start({
       return site;
     };
     let shown = {};
-    k.info(() => shown);
+    // (With a digest of what was last drawn, worked out only when asked: the parts', movers' and glows'
+    // numbers, to tell two windows' frames apart.)
+    let drawnCounts = [0, 0, 0, 0];
+    k.info(() => ({ ...shown, digest: (() => { let h = 0x811c9dc5; const f = (arr, n) => { for (let i = 0; i < n; i++) h = Math.imul(h ^ Math.round(arr[i] * 100), 0x01000193); }; f(boxData, drawnCounts[0] * 16); f(rndData, drawnCounts[1] * 16); f(moverData, drawnCounts[2] * 12); f(glowData, drawnCounts[3] * 8); return (h >>> 0).toString(16); })() }));
     let lastPace = null, paceChange = null;
     let partsMemo = { key: undefined, standing: 0, rising: 0, landmarks: 0, wallsUp: 0, nb: 0, nrd: 0 };
     return {
@@ -2830,9 +2833,18 @@ Kit.start({
         np = nb; nr = nrd;
         // ---- Movers now: each slot's kind by its era, along its way at its pace (onsets push those in a
         // district on: a surge), lit by night.
-        const movers = [];
-        const glows = [];
-        const pushMover = (x, y, z, hd, l, w, h, kind, c, lights) => { if (movers.length < MAX_MOVERS) movers.push([x, y, z, hd, l, w, h, kind, c[0], c[1], c[2], lights]); };
+        // Movers and glows written straight into their buffers' data (no lists of lists each frame).
+        const movers = { length: 0 }, glows = { length: 0 };
+        const pushMover = (x, y, z, hd, l, w, h, kind, c, lights) => {
+          if (movers.length >= MAX_MOVERS) return;
+          const o = movers.length++ * 12, a = moverData;
+          a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = hd; a[o + 4] = l; a[o + 5] = w; a[o + 6] = h; a[o + 7] = kind; a[o + 8] = c[0]; a[o + 9] = c[1]; a[o + 10] = c[2]; a[o + 11] = lights;
+        };
+        const addGlow = (x, y, z, size, r, g, b) => {
+          if (glows.length >= MAX_GLOWS) return;
+          const o = glows.length++ * 8, a = glowData;
+          a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = size; a[o + 4] = r; a[o + 5] = g; a[o + 6] = b; a[o + 7] = 0;
+        };
         const along = (poly, s) => {
           const L = poly.len;
           s = ((s % L) + L) % L;
@@ -2880,8 +2892,8 @@ Kit.start({
             pushMover(px2, S.H(px2, pz2) + 0.25, pz2, hd + (m.lane < 0 && kind > 0 ? Math.PI : 0), l, w, h, kind, col, lights);
             if (lights && night > 0.05) {
               const fwd = m.lane < 0 && kind > 0 ? -1 : 1;
-              glows.push([px2 + Math.cos(hd) * fwd * l * 0.55, S.H(px2, pz2) + 0.8, pz2 + Math.sin(hd) * fwd * l * 0.55, 3.2, 2.2 * night, 2 * night, 1.6 * night, 0]);
-              glows.push([px2 - Math.cos(hd) * fwd * l * 0.55, S.H(px2, pz2) + 0.8, pz2 - Math.sin(hd) * fwd * l * 0.55, 2.4, 1.4 * night, 0.08 * night, 0.05 * night, 0]);
+              addGlow(px2 + Math.cos(hd) * fwd * l * 0.55, S.H(px2, pz2) + 0.8, pz2 + Math.sin(hd) * fwd * l * 0.55, 3.2, 2.2 * night, 2 * night, 1.6 * night);
+              addGlow(px2 - Math.cos(hd) * fwd * l * 0.55, S.H(px2, pz2) + 0.8, pz2 - Math.sin(hd) * fwd * l * 0.55, 2.4, 1.4 * night, 0.08 * night, 0.05 * night);
             }
           } else if (m.cls === 'camp') {
             if (era > 2 || m.poly.len < 5) continue;
@@ -2948,7 +2960,7 @@ Kit.start({
             const [x, z, hd] = along(m.poly, s);
             const y = S.H(x, z) + 20 + m.alt * bounce;
             pushMover(x, y, z, hd, 5, 2.4, 1.4, 7, [0.85, 0.87, 0.9], 1);
-            glows.push([x, y + 0.5, z, 4, 0.6, 1.6, 2.2, 0]);
+            addGlow(x, y + 0.5, z, 4, 0.6, 1.6, 2.2);
             flyersNow++;
           }
         }
@@ -2962,7 +2974,7 @@ Kit.start({
             if (year < lp[3] || Math.hypot(lp[0] - S.C[0], lp[2] - S.C[1]) > rr * 1.02) continue;
             const [pl] = pulses.length ? pulseAt(lp[0], lp[2]) : [0];
             const b = lampOn * (0.7 + 0.3 * lp[4]) + pl * 1.5;
-            glows.push([lp[0], lp[1] + 6, lp[2], year < 1890 ? 4 : 7, lampCol[0] * b, lampCol[1] * b, lampCol[2] * b, 0]);
+            addGlow(lp[0], lp[1] + 6, lp[2], year < 1890 ? 4 : 7, lampCol[0] * b, lampCol[1] * b, lampCol[2] * b);
           }
         }
         for (const hu of S.huts) {
@@ -2970,7 +2982,7 @@ Kit.start({
           const [pl] = pulses.length ? pulseAt(hu.x, hu.z) : [0];
           const fl = 0.75 + 0.25 * Math.sin(T * 9 + hu.seed * 40) * Math.sin(T * 5.3 + hu.seed * 9);
           const b = (0.25 + night * 1.6 + pl * 2.2) * fl;
-          glows.push([hu.x + 6, hu.y + 0.6, hu.z + 3, 3.5, 2.6 * b, 1.1 * b, 0.25 * b, 0]);
+          addGlow(hu.x + 6, hu.y + 0.6, hu.z + 3, 3.5, 2.6 * b, 1.1 * b, 0.25 * b);
         }
         // Onsets also light whole windows' worth of a district by day: a glow over its streets.
         for (const p of pulses) if (p.light > 0.01) {
@@ -2978,7 +2990,7 @@ Kit.start({
             const a = Kit.rand(seed, 'pg', i) * TAU, d = Math.sqrt(Kit.rand(seed, 'pd', i)) * p.r;
             const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
             const b = p.light * 1.2;
-            glows.push([x, S.H(x, z) + 8, z, 9, 2.4 * b, 1.6 * b, 0.7 * b, 0]);
+            addGlow(x, S.H(x, z) + 8, z, 9, 2.4 * b, 1.6 * b, 0.7 * b);
           }
         }
         let fireworks = 0, lanternsLit = 0;
@@ -2993,7 +3005,7 @@ Kit.start({
             const hue = Kit.rand(seed, 'lan', li);
             const c = hue < 0.33 ? [2.4, 0.5, 0.3] : hue < 0.66 ? [2.4, 1.6, 0.3] : [0.6, 1.4, 2.4];
             const b = festival * (0.5 + night);
-            glows.push([p.ax, S.H(p.ax, p.az) + 5, p.az, 2.2, c[0] * b, c[1] * b, c[2] * b, 0]);
+            addGlow(p.ax, S.H(p.ax, p.az) + 5, p.az, 2.2, c[0] * b, c[1] * b, c[2] * b);
             lanternsLit++;
           }
           // Fireworks (from the age of gunpowder; bonfires before): bursts on a seeded schedule above the
@@ -3009,7 +3021,7 @@ Kit.start({
             const cx = S.C[0] + Math.cos(a) * d, cz = S.C[1] + Math.sin(a) * d;
             if (year < 1200) {
               const fl = 0.8 + 0.2 * Math.sin(T * 7 + b);
-              glows.push([cx, S.H(cx, cz) + 3, cz, 14, 3 * fl * festival, 1.3 * fl * festival, 0.3 * fl * festival, 0]);
+              addGlow(cx, S.H(cx, cz) + 3, cz, 14, 3 * fl * festival, 1.3 * fl * festival, 0.3 * fl * festival);
               continue;
             }
             const cy = S.H(cx, cz) + 160 + Kit.rand(seed, 'fwy', b) * 160;
@@ -3023,7 +3035,7 @@ Kit.start({
               const x = cx + rr2 * Math.cos(th) * v0 * (1 - Math.exp(-age * 2));
               const y = cy + u * v0 * (1 - Math.exp(-age * 2)) - 9.8 * age * age * 0.5;
               const z = cz + rr2 * Math.sin(th) * v0 * (1 - Math.exp(-age * 2));
-              glows.push([x, y, z, 10, col[0] * fade, col[1] * fade, col[2] * fade, 0]);
+              addGlow(x, y, z, 10, col[0] * fade, col[1] * fade, col[2] * fade);
             }
           }
         }
@@ -3036,11 +3048,10 @@ Kit.start({
           gl.bufferSubData(gl.ARRAY_BUFFER, 0, rndData, 0, nrd * 16);
         }
         const nm = movers.length;
-        for (let i = 0; i < nm; i++) moverData.set(movers[i], i * 12);
         gl.bindBuffer(gl.ARRAY_BUFFER, moverBuf);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, moverData, 0, nm * 12);
-        const ng = Math.min(MAX_GLOWS, glows.length);
-        for (let i = 0; i < ng; i++) glowData.set(glows[i], i * 8);
+        const ng = glows.length;
+        drawnCounts = [nb, nrd, nm, ng];
         gl.bindBuffer(gl.ARRAY_BUFFER, glowBuf);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, glowData, 0, ng * 8);
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
@@ -3052,8 +3063,6 @@ Kit.start({
           roads: S.roadsAt(year), cars: carsNow, people: peopleNow, boats: boatsNow, trains: trainsNow, flyers: flyersNow, herds: herdsNow,
           glows: ng, sea: +sea.toFixed(1), sun: +sunAlt.toFixed(1), night: +night.toFixed(2), festival: +festival.toFixed(2), fireworks,
           pulses: pulses.length, camera: Math.round(dist), plan: S.growth,
-          // A digest of what is drawn (the parts', movers' and glows' numbers), to tell two windows' apart.
-          digest: (() => { let h = 0x811c9dc5; const f = (arr, n) => { for (let i = 0; i < n; i++) h = Math.imul(h ^ Math.round(arr[i] * 100), 0x01000193); }; f(boxData, nb * 16); f(rndData, nrd * 16); f(moverData, nm * 12); f(glowData, ng * 8); return (h >>> 0).toString(16); })(),
           // Whether the sound's events and gate reach the city (the harness's reading, with made-up sound).
           reacting: { district: pulses.some((p) => p.light > 0.01), surge: pulses.some((p) => p.surge > 0.01), festival: festival > 0.01 && (fireworks > 0 || lanternsLit > 0) },
         };

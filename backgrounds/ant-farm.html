@@ -2237,7 +2237,10 @@ Kit.start({
       return [c.x + cs * a - sn * y, c.y + sn * a + cs * y];
     };
     let shown = {};
-    k.info(() => shown);
+    // (With a digest of what was last drawn, worked out only when asked: the sprites' and the mask's
+    // numbers, to tell two windows' frames apart.)
+    let drawnCounts = [0, 0];
+    k.info(() => ({ ...shown, digest: (() => { let h = 0x811c9dc5; const f = (arr, n) => { for (let i = 0; i < n; i++) h = Math.imul(h ^ Math.round(arr[i] * 1000), 0x01000193); }; f(spriteData, drawnCounts[0] * 12); f(pieceData, drawnCounts[1] * 8); return (h >>> 0).toString(16); })() }));
     const tripCache = new Map();
     let lastRate = null, rateChange = null;
 
@@ -2505,6 +2508,12 @@ Kit.start({
 
         /** The way ant j faced on arriving where it stands at the start of slot kk: the end of the last trip that went anywhere. */
         const arrival = (j, kk, S, phi) => {
+          const own = tripOf(j, kk, S, phi);
+          if (own.arrival !== undefined) return own.arrival;
+          own.arrival = arrivalOf(j, kk, S, phi);
+          return own.arrival;
+        };
+        const arrivalOf = (j, kk, S, phi) => {
           for (let m = 1; m <= 6; m++) {
             const prev = tripOf(j, kk - m, S, phi);
             if (prev.total > 0.05) { const h = heading(prev, prev.total); if (h !== null) return h; }
@@ -2678,6 +2687,7 @@ Kit.start({
         sprites.sort((a, b) => order[a[4]] - order[b[4]]);
         const ns = Math.min(MAX_SPRITES, sprites.length);
         for (let i = 0; i < ns; i++) spriteData.set(sprites[i], i * 12);
+        drawnCounts = [ns, np];
 
         // The view: the glass and its frame filling the width, or the soil and the air above it the height,
         // whichever is less; centred on what must show.
@@ -2695,8 +2705,6 @@ Kit.start({
           queen: queenAlive, workers: alive.length, drawn: ants.length, brood, eaten: plan.feeds.filter((f) => f.at + f.lasts <= day).length,
           food: feedsAt(day).length, tunnel: +tunnelLength.toFixed(1), chambers, pieces: st.done, exits: ground.exits.length, stored: storedNow, dead,
           scattered, relayed, swarm: +swarm.toFixed(2), swarming, sprites: ns, plan: plan.grows,
-          // A digest of what is drawn (the sprites' and the mask's numbers), to tell two windows' apart.
-          digest: (() => { let h = 0x811c9dc5; const f = (arr, n) => { for (let i = 0; i < n; i++) h = Math.imul(h ^ Math.round(arr[i] * 1000), 0x01000193); }; f(spriteData, ns * 12); f(pieceData, np * 8); return (h >>> 0).toString(16); })(),
           // Whether the sound's events and gate reach the ants (the harness's reading, with made-up sound).
           reacting: { scatter: scattered > 0, relay: relayed > 0, swarm: swarming > 0 },
         };
