@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Topologica</title>
-<meta name="description" content="A slow flight over a land of rolling ground and mesas, drawn as a topographic map in glowing vector lines: contours a fixed height apart, every fifth heavier, the focus racking from the near land to the far so detail swims into and out of the lens's blur. The land repeats exactly and the flight is worked out from the seed and the time. An onset in the sound sends a survey ring spreading over the land (low near, high far, placed by the balance), onsets push the flight on, and kept-up loudness brings in the contours between. Settings: speed, contour spacing, terrain roughness, mesas, line colour, depth of field, sound strength.">
+<meta name="description" content="A slow flight over a dark land of rolling ground and mesas, drawn as a topographic map in glowing vector lines coloured by their height: contours a fixed height apart, every fifth heavier, the focus racking from the near land to the far so detail swims into and out of the lens's blur. The land repeats exactly and the flight is worked out from the seed and the time. An onset in the sound sweeps a bright pulse along one contour, its height picked by the balance of the bands, onsets push the flight on, and kept-up loudness brings in a second, finer layer of contours. Settings: speed, contour spacing, terrain roughness, mesas, palette, depth of field, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#c9b79a}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -13,7 +13,7 @@
 {"id": "spacing", "label": "Contour spacing (metres)", "type": "range", "min": 2, "max": 30, "step": 1, "live": true, "default": 8},
 {"id": "rough", "label": "Terrain roughness", "type": "range", "min": 0.3, "max": 2, "step": 0.05, "live": true, "default": 1},
 {"id": "mesas", "label": "Mesas", "type": "range", "min": 0, "max": 1, "step": 0.05, "live": true, "default": 0.6},
-{"id": "colour", "label": "Line colour", "type": "choice", "options": [{"value": "cyan", "label": "Cyan"}, {"value": "amber", "label": "Amber"}, {"value": "green", "label": "Green"}, {"value": "blueprint", "label": "Blueprint"}], "default": "cyan", "live": true},
+{"id": "palette", "label": "Palette", "type": "choice", "options": [{"value": "spectral", "label": "Spectral"}, {"value": "thermal", "label": "Thermal"}, {"value": "ocean", "label": "Ocean"}, {"value": "mono", "label": "One colour"}], "default": "spectral", "live": true},
 {"id": "dof", "label": "Depth of field", "type": "range", "min": 0, "max": 1, "step": 0.05, "live": true, "default": 0.6},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
@@ -104,7 +104,7 @@ const Kit = (() => {
     // The render target: the whole scene's size (`full`), the canvas's (`width`, `height`), the part of
     // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
     // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
-    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, starsInTurn: null,
+    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, slices: 1, sliced: false, starsInTurn: null, starsHeard: null,
     pixels: null, pixelsCoarse: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
   };
   let more = () => null;
@@ -282,14 +282,13 @@ const Kit = (() => {
   /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
   const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
   /**
-   * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Each onset (of any band
-   * group) triggers the next group in turn: its place in the round is the count of the onsets in the 10 s
-   * before it. Without sound (Sound strength 0, or nothing heard for 2 s), a seeded schedule triggers
-   * them instead: a chance in every STAR_SLOT ms, round the groups by the slot's number. Each group's
-   * brightness: STAR_BASE, and up toward 1 by its triggers' flashes. `seed` is the page's.
+   * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Without sound (Sound
+   * strength 0, or nothing heard for 2 s) each group holds a steady brightness of its own from the seed.
+   * With sound, each onset (of any band group) triggers the next group in turn (its place in the round is
+   * the count of the onsets in the 10 s before it), its flash lifting the group toward full brightness.
    */
-  const STAR_SLOT = 1100, STAR_BASE = 0.45;
   const starsAt = (at, s) => {
+    const base = [0, 1, 2, 3].map((g) => 0.42 + 0.3 * rand(s, 'starGroup', g));
     const out = [0, 0, 0, 0];
     const strengthNow = strength();
     const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
@@ -310,16 +309,12 @@ const Kit = (() => {
         for (let j = i - 1; j >= 0 && all[j].t >= e.t - LIFE_MS; j--) rank++;
         out[rank % 4] += e.strength * strengthNow * env.flash(age, 0.7, 6);
       }
-    } else {
-      const slot = Math.floor(at / STAR_SLOT);
-      for (let n = slot - 6; n <= slot; n++) {
-        if (rand(s, 'star', n) > 0.6) continue;
-        const when = (n + 0.6 * rand(s, 'starAt', n)) * STAR_SLOT;
-        if (when > at) continue;
-        out[((n % 4) + 4) % 4] += (0.5 + 0.5 * rand(s, 'starPeak', n)) * env.flash((at - when) / 1000, 0.7, 6);
-      }
     }
-    return out.map((v) => STAR_BASE + (1 - STAR_BASE) * Math.min(1.4, v));
+    const v = out.map((x, g) => base[g] + (1 - base[g]) * Math.min(1.4, x));
+    // How far each group is lifted by its triggers, 0 to 1.4 (the harness reads the turn from it).
+    v.lift = out.map((x) => Math.min(1.4, x));
+    v.heard = !!heard;
+    return v;
   };
   let unlisten = null;
   const followListening = () => {
@@ -449,7 +444,8 @@ vec3 curl(vec3 p) {
   /**
    * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
    * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
-   * scale; the `scale` parameter may lower either),
+   * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
+   * draws within one display frame: a target larger than that is drawn a band of rows at a time),
    * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
    * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
    */
@@ -577,11 +573,49 @@ vec3 curl(vec3 p) {
     gl.bindFramebuffer = (target, fb) => {
       if (target === gl.READ_FRAMEBUFFER) return rawBind(target, fb);
       onScreen = fb === null;
-      rawBind(target, fb === null && capture ? capture.fbo : fb);
+      rawBind(target, fb === null ? (capture ? capture.fbo : slicing ? kept.fbo : null) : fb);
       setViewport();
+      if (slicing) { if (onScreen) scissorScreen(); else gl.disable(gl.SCISSOR_TEST); }
     };
     gl.viewport = (x, y, w, h) => { asked = [x, y, w, h]; setViewport(); };
-    afterLayout = setViewport;
+    afterLayout = () => { setViewport(); whole = true; };
+    // Progressive drawing, for a costly page whose target holds more pixels than it draws in a display
+    // frame (`o.slicePixels`): it is drawn into a kept picture (`kept`) a band of rows at a time, round
+    // `slices` bands, and the whole kept picture is shown each frame, so the display keeps its rate and a
+    // full-quality picture completes over a few frames. The page's own passes at the whole scene's size
+    // are cut to the same band where it says so (`slice`). A new layout, a capture and a probe draw whole.
+    let slices = 1, band = 0, kept = null, slicing = false, whole = true;
+    const keptFor = () => {
+      const w = canvas.width, h = canvas.height;
+      if (kept && kept.w === w && kept.h === h) return kept;
+      if (kept) { gl.deleteTexture(kept.tex); gl.deleteFramebuffer(kept.fbo); if (kept.depth) gl.deleteRenderbuffer(kept.depth); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer();
+      rawBind(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      let depth = null;
+      if (o.depth) {
+        depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      }
+      rawBind(gl.FRAMEBUFFER, null);
+      kept = { tex, fbo, depth, w, h };
+      return kept;
+    };
+    /** This frame's band, as rows of the canvas [y0, y1) from the bottom. */
+    const bandRows = () => {
+      const h = canvas.height;
+      return [Math.floor(band * h / slices), Math.floor((band + 1) * h / slices)];
+    };
+    const scissorScreen = () => {
+      const [y0, y1] = bandRows();
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, y0, canvas.width, y1 - y0);
+    };
     gl.useProgram = (p) => {
       rawUse(p);
       const at = p && p.u ? p.u.kOrigin : null;
@@ -675,16 +709,28 @@ vec3 curl(vec3 p) {
       stars: () => {
         const v = starsAt(frameAt, seed());
         state.stars = v.map((x) => Math.round(x * 100) / 100);
+        state.starsHeard = v.heard;
         // With made-up onsets (the harness's), whether they lit the groups in turn: the latest's group
         // brightest, each earlier one's dimmer.
         if (forcedEvents && forcedEvents.length) {
           const n = forcedEvents.filter((e) => e.ago < 6).length;
           let inTurn = n > 0;
-          for (let i = 1; i < Math.min(n, 4); i++) if (!(v[(n - i) % 4] > v[(n - i - 1) % 4])) inTurn = false;
+          for (let i = 1; i < Math.min(n, 4); i++) if (!(v.lift[(n - i) % 4] > v.lift[(n - i - 1) % 4])) inTurn = false;
           state.starsInTurn = inTurn;
         }
         return v;
       },
+      /**
+       * While drawing progressively, cuts the page's own pass into the frame's band (for a target of the
+       * whole scene's size, bound now); `unslice` lifts the cut. Nothing otherwise.
+       */
+      slice() {
+        if (!slicing) return;
+        const [y0, y1] = bandRows();
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, y0 + origin[1], full[0], y1 - y0);
+      },
+      unslice() { if (slicing) gl.disable(gl.SCISSOR_TEST); },
       /** What `termpaperInfo` adds of the page's own (`extra`). */
       info(f) { more = f; },
       /** Draws the full-screen triangle (glsl.screen) with the program in use. */
@@ -878,7 +924,35 @@ vec3 curl(vec3 p) {
       resized();
       try {
         const at = Kit.now();
-        timed(() => drawAt(at));
+        // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
+        // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
+        const per = num('slicepixels', o.slicePixels || 0, 0);
+        slices = per > 0 ? Math.max(1, Math.min(8, Math.ceil(canvas.width * canvas.height / per))) : 1;
+        state.slices = slices;
+        state.sliced = slices > 1;
+        if (slices > 1) {
+          keptFor();
+          slicing = !whole;
+          band = state.drawn % slices;
+          if (!slicing) { slicing = true; band = 0; slices = 1; }
+          rawBind(gl.FRAMEBUFFER, kept.fbo);
+          onScreen = true;
+          setViewport();
+          if (slices > 1) scissorScreen(); else gl.disable(gl.SCISSOR_TEST);
+          try { timed(() => drawAt(at)); } finally {
+            gl.disable(gl.SCISSOR_TEST);
+            slicing = false;
+            whole = false;
+            // The whole kept picture onto the screen.
+            rawBind(gl.READ_FRAMEBUFFER, kept.fbo);
+            rawBind(gl.DRAW_FRAMEBUFFER, null);
+            gl.blitFramebuffer(0, 0, kept.w, kept.h, 0, 0, kept.w, kept.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            rawBind(gl.READ_FRAMEBUFFER, null);
+            rawBind(gl.FRAMEBUFFER, null);
+            onScreen = true;
+            setViewport();
+          }
+        } else timed(() => drawAt(at));
         if (hashing && performance.now() - capturedAt > 500) {
           capturedAt = performance.now();
           captureWhole(at);
@@ -976,11 +1050,19 @@ uniform vec3 uEye, uF, uR, uU;
 uniform vec2 uTan;
 uniform float uSpacing, uMinor, uPx;
 uniform int uSteps, uOctaves;
-uniform vec3 uInk, uPaper;
-uniform vec4 uPing[4];
-uniform vec3 uPingCol[4];
+uniform vec3 uPaper;
+uniform int uPalette;
+uniform vec4 uPulse[4];
 uniform vec2 uOrigin;
 ${LAND}
+// A line's colour by its height (0 low to 1 high), in the chosen palette.
+vec3 inkOf(float e) {
+  e = clamp(e, 0.0, 1.0);
+  if (uPalette == 1) return mix(mix(vec3(0.35, 0.1, 0.6), vec3(1.0, 0.35, 0.1), smoothstep(0.0, 0.55, e)), vec3(1.0, 0.95, 0.5), smoothstep(0.55, 1.0, e));
+  if (uPalette == 2) return mix(mix(vec3(0.05, 0.2, 0.7), vec3(0.1, 0.8, 0.9), smoothstep(0.0, 0.6, e)), vec3(0.9, 1.0, 1.0), smoothstep(0.6, 1.0, e));
+  if (uPalette == 3) return vec3(0.25, 0.85, 1.0);
+  return 0.55 + 0.45 * cos(6.2831 * (0.62 - e * 0.62 + vec3(0.0, 0.33, 0.67)));
+}
 void main() {
   vec2 q = vUv * 2.0 - 1.0;
   vec3 d = normalize(uF + q.x * uTan.x * uR + q.y * uTan.y * uU);
@@ -1025,13 +1107,16 @@ void main() {
     // The map's grid every 256 m, faint.
     float gridW = max(fwidth(g.x / 256.0), fwidth(g.y / 256.0));
     float grid = 1.0 - smoothstep(0.5, 1.2, min(abs(fract(g.x / 256.0 + 0.5) - 0.5), abs(fract(g.y / 256.0 + 0.5) - 0.5)) / max(gridW, 1e-4));
-    col = uPaper + uInk * ink * 2.2 + uInk * grid * 0.12;
-    // Survey pings: rings spreading over the land from where an onset put them.
+    vec3 lineCol = inkOf(h / 230.0);
+    // The ground itself dark, a shade lighter higher up.
+    col = uPaper * (0.7 + 0.8 * clamp(h / 320.0, 0.0, 1.0)) + lineCol * ink * 2.2 + lineCol * grid * 0.12;
+    // Pulses: a bright stretch sweeping along the one contour an onset chose.
+    float fh = max(fwidth(h), 1e-3);
     for (int i = 0; i < 4; i++) {
-      if (uPing[i].w <= 0.0) continue;
-      float r = length(g - uPing[i].xy);
-      float ring = 1.0 - smoothstep(0.0, 6.0 + t * 0.004, abs(r - uPing[i].z));
-      col += uPingCol[i] * ring * uPing[i].w * 3.0;
+      if (uPulse[i].w <= 0.0) continue;
+      float onLine = 1.0 - smoothstep(0.6, 1.8, abs(h - uPulse[i].x) / fh);
+      float front = exp(-pow((g.x - uPulse[i].y) / uPulse[i].z, 2.0));
+      col += vec3(1.0, 0.97, 0.9) * onLine * front * uPulse[i].w * 4.0;
     }
     // Fading into the dark with distance, as a map's lines would under haze.
     col = mix(uPaper, col, exp(-t * 0.0009));
@@ -1071,17 +1156,14 @@ void main() {
   o = vec4(pow(col, vec3(1.0 / 1.8)), 1.0);
 }`;
 
-/** Ink and paper: the lines' colour and the dark they glow on. */
-const COLOURS = {
-  cyan: [[0.25, 0.85, 1.0], [0.004, 0.012, 0.02]],
-  amber: [[1.0, 0.62, 0.2], [0.018, 0.01, 0.004]],
-  green: [[0.35, 1.0, 0.5], [0.004, 0.016, 0.008]],
-  blueprint: [[0.85, 0.92, 1.0], [0.02, 0.06, 0.16]],
-};
+/** The palettes the lines are coloured by height in. */
+const PALETTES = ['spectral', 'thermal', 'ocean', 'mono'];
 const mod = (a, n) => ((a % n) + n) % n;
 
 Kit.start({
   name: 'topologica',
+  // The pixels it draws within a display frame: a larger target is drawn a band at a time.
+  slicePixels: 1_000_000,
   fps: 30,
   still: 'radial-gradient(#0a2230, #010306 70%)',
   setup(k) {
@@ -1112,7 +1194,7 @@ Kit.start({
       resize(w, h) { make(w, h); },
       draw(t) {
         const speed = k.num('speed', 30, 0, 200);
-        const [ink, paper] = COLOURS[String(k.param('colour', 'cyan'))] || COLOURS.cyan;
+        const palette = Math.max(0, PALETTES.indexOf(String(k.param('palette', 'spectral'))));
         // Along x round the land's period, exact; weaving across it on the seed's path; onsets push the
         // flight on (slowly back).
         const x = mod(t * speed + 60 * k.pushes({ rise: 0.3, life: 9 }), PERIOD);
@@ -1130,40 +1212,38 @@ Kit.start({
         const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
         const aspect = k.width / k.height;
         const fovy = 0.95;
-        // Onsets: a survey ping spreading over the land, placed ahead by the balance, low ones near,
-        // high ones far, each its band's colour.
-        const pings = new Float32Array(16), pingCol = new Float32Array(12);
+        // Onsets: a bright pulse sweeping along one contour, its height picked by the balance (the low
+        // bands' onsets low, the high bands' high), from one side of the view across it.
+        const spacing = k.num('spacing', 8, 2, 30);
+        const pulses = new Float32Array(16);
         let n = 0;
         for (const e of k.events().reverse()) {
           if (n >= 4) break;
-          const g = Kit.GROUPS.indexOf(e.group);
-          const ahead = 300 + 350 * g + 100 * k.rand(k.seed, Math.round(e.t), 'd');
-          const side = (e.pan + (k.rand(k.seed, Math.round(e.t), 's') - 0.5) * 0.4) * 400;
-          const px = origin[0] + F[0] / Math.cos(pitch) * ahead + R[0] * side, pz = origin[1] + F[2] / Math.cos(pitch) * ahead + R[2] * side;
-          pings.set([px, pz, e.age * 160, e.strength * k.env.flash(e.age, 1.2, 6)], n * 4);
-          pingCol.set(g === 0 ? [1.0, 0.55, 0.3] : g === 1 ? [1.0, 1.0, 0.95] : [0.4, 0.9, 1.0], n * 3);
+          const level = Math.round((0.32 + 0.3 * (0.5 + 0.5 * e.pan)) * 320 / spacing) * spacing;
+          const from = origin[0] + 150 + 200 * k.rand(k.seed, Math.round(e.t), 'from');
+          pulses.set([level, from + e.age * 420, 90, e.strength * k.env.flash(e.age, 1.5, 5)], n * 4);
           n++;
         }
         const minor = k.gate('all', 0.45);
-        shown = { x: Math.round(x), pings: n, minor: +minor.toFixed(2) };
+        shown = { x: Math.round(x), pulses: n, minor: +minor.toFixed(2) };
         gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
         gl.viewport(0, 0, scene.w, scene.h);
+        k.slice();
         gl.useProgram(topo);
         gl.uniform3fv(topo.u.uEye, eye);
         gl.uniform3fv(topo.u.uF, F); gl.uniform3fv(topo.u.uR, R); gl.uniform3fv(topo.u.uU, U);
         gl.uniform2f(topo.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
         gl.uniform2fv(topo.u.uOrigin, origin);
-        gl.uniform1f(topo.u.uSpacing, k.num('spacing', 8, 2, 30));
+        gl.uniform1f(topo.u.uSpacing, spacing);
         gl.uniform1f(topo.u.uMinor, minor);
         gl.uniform1f(topo.u.uRough, k.num('rough', 1, 0.3, 2));
         gl.uniform1f(topo.u.uMesa, k.num('mesas', 0.6, 0, 1));
         gl.uniform1f(topo.u.uSeed, (k.seed % 9973) * 0.731);
         gl.uniform1i(topo.u.uSteps, k.tiered(70, 110, 150, 200));
         gl.uniform1i(topo.u.uOctaves, k.tiered(4, 5, 6, 7));
-        gl.uniform3fv(topo.u.uInk, ink);
-        gl.uniform3fv(topo.u.uPaper, paper);
-        gl.uniform4fv(topo.u.uPing, pings);
-        gl.uniform3fv(topo.u.uPingCol, pingCol);
+        gl.uniform1i(topo.u.uPalette, palette);
+        gl.uniform3fv(topo.u.uPaper, [0.006, 0.008, 0.012]);
+        gl.uniform4fv(topo.u.uPulse, pulses);
         k.fullscreen();
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, k.width, k.height);

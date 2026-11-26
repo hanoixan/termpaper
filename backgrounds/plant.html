@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plant</title>
-<meta name="description" content="One plant in a terracotta pot, lit as in a studio and shaded by the physics of light: it sprouts, grows its leaves, buds, blooms, wilts and drops its petals over and over, each time a new individual of the species the seed chose (a daisy, a tulip, a flowering shrub, an orchid, a lily, a succulent, a sunflower or a fern), with its own leaves, petals and colours. While its growth is quick enough to show it, low onsets in the sound spur its leaves on, middle ones open its buds further and high ones hurry its oldest petals off, each a passing envelope; every onset sways it. Settings: growth period, sound strength.">
+<meta name="description" content="One plant in a terracotta pot, lit as in a studio and shaded by the physics of light: it sprouts, grows its leaves, buds, blooms, wilts and drops its petals over and over, each cycle a different plant of the family the seed chose (flowers of the meadow, exotics, or leafy plants: daisies, tulips, lilies, sunflowers, orchids, succulents, flowering shrubs, ferns), with its own leaves, petals and colours. While its growth is quick enough to show it (a ten-minute cycle), low onsets in the sound spur its leaves on, middle ones open its buds further and high ones hurry its oldest petals off, each a passing envelope; every onset sways it. Settings: growth period, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#79a6d2}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
-{"id": "growth", "label": "Growth period", "type": "choice", "options": [{"value": "minutes", "label": "Three minutes"}, {"value": "ten", "label": "Ten minutes"}, {"value": "hour", "label": "An hour"}, {"value": "day", "label": "A day"}], "default": "minutes", "live": true},
+{"id": "growth", "label": "Growth period", "type": "choice", "options": [{"value": "ten", "label": "Ten minutes"}, {"value": "hour", "label": "An hour"}, {"value": "day", "label": "A day"}, {"value": "week", "label": "A week"}], "default": "hour", "live": true},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
 </script>
@@ -99,7 +99,7 @@ const Kit = (() => {
     // The render target: the whole scene's size (`full`), the canvas's (`width`, `height`), the part of
     // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
     // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
-    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, starsInTurn: null,
+    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, slices: 1, sliced: false, starsInTurn: null, starsHeard: null,
     pixels: null, pixelsCoarse: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
   };
   let more = () => null;
@@ -277,14 +277,13 @@ const Kit = (() => {
   /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
   const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
   /**
-   * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Each onset (of any band
-   * group) triggers the next group in turn: its place in the round is the count of the onsets in the 10 s
-   * before it. Without sound (Sound strength 0, or nothing heard for 2 s), a seeded schedule triggers
-   * them instead: a chance in every STAR_SLOT ms, round the groups by the slot's number. Each group's
-   * brightness: STAR_BASE, and up toward 1 by its triggers' flashes. `seed` is the page's.
+   * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Without sound (Sound
+   * strength 0, or nothing heard for 2 s) each group holds a steady brightness of its own from the seed.
+   * With sound, each onset (of any band group) triggers the next group in turn (its place in the round is
+   * the count of the onsets in the 10 s before it), its flash lifting the group toward full brightness.
    */
-  const STAR_SLOT = 1100, STAR_BASE = 0.45;
   const starsAt = (at, s) => {
+    const base = [0, 1, 2, 3].map((g) => 0.42 + 0.3 * rand(s, 'starGroup', g));
     const out = [0, 0, 0, 0];
     const strengthNow = strength();
     const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
@@ -305,16 +304,12 @@ const Kit = (() => {
         for (let j = i - 1; j >= 0 && all[j].t >= e.t - LIFE_MS; j--) rank++;
         out[rank % 4] += e.strength * strengthNow * env.flash(age, 0.7, 6);
       }
-    } else {
-      const slot = Math.floor(at / STAR_SLOT);
-      for (let n = slot - 6; n <= slot; n++) {
-        if (rand(s, 'star', n) > 0.6) continue;
-        const when = (n + 0.6 * rand(s, 'starAt', n)) * STAR_SLOT;
-        if (when > at) continue;
-        out[((n % 4) + 4) % 4] += (0.5 + 0.5 * rand(s, 'starPeak', n)) * env.flash((at - when) / 1000, 0.7, 6);
-      }
     }
-    return out.map((v) => STAR_BASE + (1 - STAR_BASE) * Math.min(1.4, v));
+    const v = out.map((x, g) => base[g] + (1 - base[g]) * Math.min(1.4, x));
+    // How far each group is lifted by its triggers, 0 to 1.4 (the harness reads the turn from it).
+    v.lift = out.map((x) => Math.min(1.4, x));
+    v.heard = !!heard;
+    return v;
   };
   let unlisten = null;
   const followListening = () => {
@@ -444,7 +439,8 @@ vec3 curl(vec3 p) {
   /**
    * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
    * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
-   * scale; the `scale` parameter may lower either),
+   * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
+   * draws within one display frame: a target larger than that is drawn a band of rows at a time),
    * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
    * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
    */
@@ -572,11 +568,49 @@ vec3 curl(vec3 p) {
     gl.bindFramebuffer = (target, fb) => {
       if (target === gl.READ_FRAMEBUFFER) return rawBind(target, fb);
       onScreen = fb === null;
-      rawBind(target, fb === null && capture ? capture.fbo : fb);
+      rawBind(target, fb === null ? (capture ? capture.fbo : slicing ? kept.fbo : null) : fb);
       setViewport();
+      if (slicing) { if (onScreen) scissorScreen(); else gl.disable(gl.SCISSOR_TEST); }
     };
     gl.viewport = (x, y, w, h) => { asked = [x, y, w, h]; setViewport(); };
-    afterLayout = setViewport;
+    afterLayout = () => { setViewport(); whole = true; };
+    // Progressive drawing, for a costly page whose target holds more pixels than it draws in a display
+    // frame (`o.slicePixels`): it is drawn into a kept picture (`kept`) a band of rows at a time, round
+    // `slices` bands, and the whole kept picture is shown each frame, so the display keeps its rate and a
+    // full-quality picture completes over a few frames. The page's own passes at the whole scene's size
+    // are cut to the same band where it says so (`slice`). A new layout, a capture and a probe draw whole.
+    let slices = 1, band = 0, kept = null, slicing = false, whole = true;
+    const keptFor = () => {
+      const w = canvas.width, h = canvas.height;
+      if (kept && kept.w === w && kept.h === h) return kept;
+      if (kept) { gl.deleteTexture(kept.tex); gl.deleteFramebuffer(kept.fbo); if (kept.depth) gl.deleteRenderbuffer(kept.depth); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer();
+      rawBind(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      let depth = null;
+      if (o.depth) {
+        depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      }
+      rawBind(gl.FRAMEBUFFER, null);
+      kept = { tex, fbo, depth, w, h };
+      return kept;
+    };
+    /** This frame's band, as rows of the canvas [y0, y1) from the bottom. */
+    const bandRows = () => {
+      const h = canvas.height;
+      return [Math.floor(band * h / slices), Math.floor((band + 1) * h / slices)];
+    };
+    const scissorScreen = () => {
+      const [y0, y1] = bandRows();
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, y0, canvas.width, y1 - y0);
+    };
     gl.useProgram = (p) => {
       rawUse(p);
       const at = p && p.u ? p.u.kOrigin : null;
@@ -670,16 +704,28 @@ vec3 curl(vec3 p) {
       stars: () => {
         const v = starsAt(frameAt, seed());
         state.stars = v.map((x) => Math.round(x * 100) / 100);
+        state.starsHeard = v.heard;
         // With made-up onsets (the harness's), whether they lit the groups in turn: the latest's group
         // brightest, each earlier one's dimmer.
         if (forcedEvents && forcedEvents.length) {
           const n = forcedEvents.filter((e) => e.ago < 6).length;
           let inTurn = n > 0;
-          for (let i = 1; i < Math.min(n, 4); i++) if (!(v[(n - i) % 4] > v[(n - i - 1) % 4])) inTurn = false;
+          for (let i = 1; i < Math.min(n, 4); i++) if (!(v.lift[(n - i) % 4] > v.lift[(n - i - 1) % 4])) inTurn = false;
           state.starsInTurn = inTurn;
         }
         return v;
       },
+      /**
+       * While drawing progressively, cuts the page's own pass into the frame's band (for a target of the
+       * whole scene's size, bound now); `unslice` lifts the cut. Nothing otherwise.
+       */
+      slice() {
+        if (!slicing) return;
+        const [y0, y1] = bandRows();
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, y0 + origin[1], full[0], y1 - y0);
+      },
+      unslice() { if (slicing) gl.disable(gl.SCISSOR_TEST); },
       /** What `termpaperInfo` adds of the page's own (`extra`). */
       info(f) { more = f; },
       /** Draws the full-screen triangle (glsl.screen) with the program in use. */
@@ -873,7 +919,35 @@ vec3 curl(vec3 p) {
       resized();
       try {
         const at = Kit.now();
-        timed(() => drawAt(at));
+        // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
+        // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
+        const per = num('slicepixels', o.slicePixels || 0, 0);
+        slices = per > 0 ? Math.max(1, Math.min(8, Math.ceil(canvas.width * canvas.height / per))) : 1;
+        state.slices = slices;
+        state.sliced = slices > 1;
+        if (slices > 1) {
+          keptFor();
+          slicing = !whole;
+          band = state.drawn % slices;
+          if (!slicing) { slicing = true; band = 0; slices = 1; }
+          rawBind(gl.FRAMEBUFFER, kept.fbo);
+          onScreen = true;
+          setViewport();
+          if (slices > 1) scissorScreen(); else gl.disable(gl.SCISSOR_TEST);
+          try { timed(() => drawAt(at)); } finally {
+            gl.disable(gl.SCISSOR_TEST);
+            slicing = false;
+            whole = false;
+            // The whole kept picture onto the screen.
+            rawBind(gl.READ_FRAMEBUFFER, kept.fbo);
+            rawBind(gl.DRAW_FRAMEBUFFER, null);
+            gl.blitFramebuffer(0, 0, kept.w, kept.h, 0, 0, kept.w, kept.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            rawBind(gl.READ_FRAMEBUFFER, null);
+            rawBind(gl.FRAMEBUFFER, null);
+            onScreen = true;
+            setViewport();
+          }
+        } else timed(() => drawAt(at));
         if (hashing && performance.now() - capturedAt > 500) {
           capturedAt = performance.now();
           captureWhole(at);
@@ -981,10 +1055,12 @@ const PETAL = {
 };
 
 /** The species from the seed: its form, its leaves, its flowers and their colours. */
-function species(seed) {
-  const r = (k) => Kit.rand(seed, 'species', k);
-  const forms = ['daisy', 'tulip', 'shrub', 'orchid', 'lily', 'succulent', 'sunflower', 'fern'];
-  const form = forms[Math.floor(r('form') * forms.length)];
+function species(seed, n) {
+  // The seed picks the family; each cycle (its number) a plant of it, its colours its own.
+  const families = [['daisy', 'tulip', 'lily', 'sunflower'], ['orchid', 'lily', 'succulent'], ['shrub', 'fern', 'succulent']];
+  const family = families[Math.floor(Kit.rand(seed, 'family') * families.length)];
+  const r = (k) => Kit.rand(seed, 'species', n, k);
+  const form = family[Math.floor(r('form') * family.length)];
   const leafOf = { daisy: 'lance', tulip: 'strap', shrub: r('l') < 0.5 ? 'oval' : 'lobed', orchid: 'oval', lily: 'lance', succulent: 'fleshy', sunflower: 'heart', fern: 'lance' };
   const petalOf = { daisy: r('p') < 0.5 ? 'strap' : 'notched', tulip: 'round', shrub: r('p') < 0.5 ? 'round' : 'fringed', orchid: 'round', lily: 'pointed', succulent: 'pointed', sunflower: 'strap', fern: 'round' };
   const hues = [[0.95, 0.25, 0.35], [1.0, 0.78, 0.18], [0.62, 0.32, 0.9], [1.0, 0.5, 0.15], [0.98, 0.94, 0.9], [0.95, 0.45, 0.7], [0.3, 0.45, 0.95], [0.9, 0.1, 0.15]];
@@ -1052,7 +1128,7 @@ function individual(seed, n, sp) {
       const tall = f === 'orchid' ? 7 : f === 'tulip' ? 6 : 8;
       const ids = stem(root, 1, rot((r() - 0.5) * 0.5, r() * 6.28, (r() - 0.5) * 0.5), tall, f === 'orchid' ? 0.2 : 0.22, 0.03, 0.25 + 0.05 * s2, 0.25, f === 'orchid' ? [0.18, 0.06] : [0.05, 0.05]);
       if (f === 'orchid') {
-        for (let k2 = 3; k2 < ids.length; k2++) flower(ids[k2], 0.45 + 0.03 * k2, 0.32, rot(1.2, (k2 % 2 ? 1 : -1) * 1.2, 0));
+        for (let k2 = 3; k2 < ids.length; k2++) flower(ids[k2], 0.36 + 0.02 * k2, 0.38, rot(1.0, (k2 % 2 ? 1 : -1) * 1.2, 0));
       } else flower(ids[ids.length - 1], 0.45 + 0.04 * s2, f === 'tulip' ? 0.4 : 0.5, rot(0.15, 0, 0));
     }
   } else if (f === 'shrub' || f === 'fern') {
@@ -1285,10 +1361,12 @@ void main() {
   o = vec4(col, 1.0);
 }`;
 
-const PERIODS = { minutes: 180, ten: 600, hour: 3600, day: 86400 };
+const PERIODS = { ten: 600, hour: 3600, day: 86400, week: 604800 };
 
 Kit.start({
   name: 'plant',
+  // The pixels it draws within a display frame: a larger target is drawn a band at a time.
+  slicePixels: 6_000_000,
   fps: 30,
   depth: true,
   still: 'radial-gradient(#6a6258, #1e1b18 75%)',
@@ -1346,7 +1424,7 @@ Kit.start({
     let grown = null;
     const plantFor = (n) => {
       if (grown && grown.n === n && grown.seed === k.seed) return grown;
-      const sp = species(k.seed);
+      const sp = species(k.seed, n);
       const parts = individual(k.seed, n, sp);
       const mesh = meshOf(parts);
       if (grown) { gl.deleteBuffer(grown.buf); gl.deleteVertexArray(grown.vao); gl.deleteVertexArray(grown.dvao); }
@@ -1367,9 +1445,11 @@ Kit.start({
     return {
       resize(w, h) { make(w, h); },
       draw() {
-        const period = PERIODS[String(k.param('growth', 'minutes'))] || 180;
-        const cycleT = k.loop(period);
-        const n = Math.floor(k.now() / 1000 / period);
+        const period = PERIODS[String(k.param('growth', 'hour'))] || 3600;
+        // The cycle by the clock in UTC, so it is the same plant at the same stage in every time zone.
+        const utc = (k.now() + new Date(k.now()).getTimezoneOffset() * 60000) / 1000;
+        const cycleT = ((utc % period) + period) % period / period;
+        const n = Math.floor(utc / period);
         const g = plantFor(n);
         // Sound, while the growth is quick enough to show it: low onsets spur the leaves on, middle ones
         // open the buds further, high ones hurry the oldest petals off; each an envelope that recedes.
@@ -1469,6 +1549,7 @@ Kit.start({
         // The scene.
         gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
         gl.viewport(0, 0, target.w, target.h);
+        k.slice();
         gl.disable(gl.DEPTH_TEST);
         gl.useProgram(back);
         gl.uniform3fv(back.u.uTone, [0.32, 0.29, 0.26]);

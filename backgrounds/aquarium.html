@@ -4,14 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aquarium</title>
-<meta name="description" content="An aquarium seen through its front glass: rippled sand, rocks and swaying plants under the caustics of the overhead lights, light shafts through the water, a stream of bubbles, and brightly coloured tropical fish of the kinds the seed chose, schooling and wandering, each swimming with its tail's beat. Now and then on a seeded schedule the fish are fed: flakes drift down, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A low onset in the sound startles the fish into darting away from where the balance puts it, a high one runs a glint along their scales, onsets push the schools along, and kept-up bass sets the airstone bubbling hard. Settings: fish, kinds of fish, feeding, light, plants, bubbles, light rays, sound strength.">
+<meta name="description" content="An aquarium seen through its front glass: rippled sand, rocks and swaying plants under the caustics of the overhead lights, light shafts through the water, a stream of bubbles, and brightly coloured tropical fish of the kinds the seed chose, schooling and wandering, each swimming with its tail's beat. Every 3 to 6 minutes, on a seeded schedule, they are fed: flakes drift down from the surface, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A low onset in the sound makes the fish near where the balance puts it dart away, a high one sends a burst of bubbles from the airstone, onsets push the schools along, and loudness kept up sets off a feeding frenzy. Settings: fish, kinds of fish, light, plants, bubbles, light rays, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0b3a4c}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
 {"id": "fish", "label": "Fish", "type": "range", "min": 4, "max": 80, "step": 1, "live": true, "default": 30},
 {"id": "kinds", "label": "Kinds of fish", "type": "range", "min": 1, "max": 8, "step": 1, "live": true, "default": 5},
-{"id": "feeding", "label": "Feeding", "type": "choice", "options": [{"value": "often", "label": "Every few minutes"}, {"value": "sometimes", "label": "Now and then"}, {"value": "rarely", "label": "Rarely"}], "default": "sometimes", "live": true},
 {"id": "light", "label": "Light", "type": "choice", "options": [{"value": "day", "label": "Daylight"}, {"value": "actinic", "label": "Blue"}, {"value": "warm", "label": "Warm"}], "default": "day", "live": true},
 {"id": "plants", "label": "Plants", "type": "switch", "default": true, "live": true},
 {"id": "bubbles", "label": "Bubbles", "type": "range", "min": 0, "max": 2, "step": 0.05, "live": true, "default": 1},
@@ -105,7 +104,7 @@ const Kit = (() => {
     // The render target: the whole scene's size (`full`), the canvas's (`width`, `height`), the part of
     // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
     // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
-    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, starsInTurn: null,
+    full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, slices: 1, sliced: false, starsInTurn: null, starsHeard: null,
     pixels: null, pixelsCoarse: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null,
   };
   let more = () => null;
@@ -283,14 +282,13 @@ const Kit = (() => {
   /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
   const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
   /**
-   * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Each onset (of any band
-   * group) triggers the next group in turn: its place in the round is the count of the onsets in the 10 s
-   * before it. Without sound (Sound strength 0, or nothing heard for 2 s), a seeded schedule triggers
-   * them instead: a chance in every STAR_SLOT ms, round the groups by the slot's number. Each group's
-   * brightness: STAR_BASE, and up toward 1 by its triggers' flashes. `seed` is the page's.
+   * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Without sound (Sound
+   * strength 0, or nothing heard for 2 s) each group holds a steady brightness of its own from the seed.
+   * With sound, each onset (of any band group) triggers the next group in turn (its place in the round is
+   * the count of the onsets in the 10 s before it), its flash lifting the group toward full brightness.
    */
-  const STAR_SLOT = 1100, STAR_BASE = 0.45;
   const starsAt = (at, s) => {
+    const base = [0, 1, 2, 3].map((g) => 0.42 + 0.3 * rand(s, 'starGroup', g));
     const out = [0, 0, 0, 0];
     const strengthNow = strength();
     const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
@@ -311,16 +309,12 @@ const Kit = (() => {
         for (let j = i - 1; j >= 0 && all[j].t >= e.t - LIFE_MS; j--) rank++;
         out[rank % 4] += e.strength * strengthNow * env.flash(age, 0.7, 6);
       }
-    } else {
-      const slot = Math.floor(at / STAR_SLOT);
-      for (let n = slot - 6; n <= slot; n++) {
-        if (rand(s, 'star', n) > 0.6) continue;
-        const when = (n + 0.6 * rand(s, 'starAt', n)) * STAR_SLOT;
-        if (when > at) continue;
-        out[((n % 4) + 4) % 4] += (0.5 + 0.5 * rand(s, 'starPeak', n)) * env.flash((at - when) / 1000, 0.7, 6);
-      }
     }
-    return out.map((v) => STAR_BASE + (1 - STAR_BASE) * Math.min(1.4, v));
+    const v = out.map((x, g) => base[g] + (1 - base[g]) * Math.min(1.4, x));
+    // How far each group is lifted by its triggers, 0 to 1.4 (the harness reads the turn from it).
+    v.lift = out.map((x) => Math.min(1.4, x));
+    v.heard = !!heard;
+    return v;
   };
   let unlisten = null;
   const followListening = () => {
@@ -450,7 +444,8 @@ vec3 curl(vec3 p) {
   /**
    * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
    * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
-   * scale; the `scale` parameter may lower either),
+   * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
+   * draws within one display frame: a target larger than that is drawn a band of rows at a time),
    * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
    * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
    */
@@ -578,11 +573,49 @@ vec3 curl(vec3 p) {
     gl.bindFramebuffer = (target, fb) => {
       if (target === gl.READ_FRAMEBUFFER) return rawBind(target, fb);
       onScreen = fb === null;
-      rawBind(target, fb === null && capture ? capture.fbo : fb);
+      rawBind(target, fb === null ? (capture ? capture.fbo : slicing ? kept.fbo : null) : fb);
       setViewport();
+      if (slicing) { if (onScreen) scissorScreen(); else gl.disable(gl.SCISSOR_TEST); }
     };
     gl.viewport = (x, y, w, h) => { asked = [x, y, w, h]; setViewport(); };
-    afterLayout = setViewport;
+    afterLayout = () => { setViewport(); whole = true; };
+    // Progressive drawing, for a costly page whose target holds more pixels than it draws in a display
+    // frame (`o.slicePixels`): it is drawn into a kept picture (`kept`) a band of rows at a time, round
+    // `slices` bands, and the whole kept picture is shown each frame, so the display keeps its rate and a
+    // full-quality picture completes over a few frames. The page's own passes at the whole scene's size
+    // are cut to the same band where it says so (`slice`). A new layout, a capture and a probe draw whole.
+    let slices = 1, band = 0, kept = null, slicing = false, whole = true;
+    const keptFor = () => {
+      const w = canvas.width, h = canvas.height;
+      if (kept && kept.w === w && kept.h === h) return kept;
+      if (kept) { gl.deleteTexture(kept.tex); gl.deleteFramebuffer(kept.fbo); if (kept.depth) gl.deleteRenderbuffer(kept.depth); }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer();
+      rawBind(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      let depth = null;
+      if (o.depth) {
+        depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      }
+      rawBind(gl.FRAMEBUFFER, null);
+      kept = { tex, fbo, depth, w, h };
+      return kept;
+    };
+    /** This frame's band, as rows of the canvas [y0, y1) from the bottom. */
+    const bandRows = () => {
+      const h = canvas.height;
+      return [Math.floor(band * h / slices), Math.floor((band + 1) * h / slices)];
+    };
+    const scissorScreen = () => {
+      const [y0, y1] = bandRows();
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, y0, canvas.width, y1 - y0);
+    };
     gl.useProgram = (p) => {
       rawUse(p);
       const at = p && p.u ? p.u.kOrigin : null;
@@ -676,16 +709,28 @@ vec3 curl(vec3 p) {
       stars: () => {
         const v = starsAt(frameAt, seed());
         state.stars = v.map((x) => Math.round(x * 100) / 100);
+        state.starsHeard = v.heard;
         // With made-up onsets (the harness's), whether they lit the groups in turn: the latest's group
         // brightest, each earlier one's dimmer.
         if (forcedEvents && forcedEvents.length) {
           const n = forcedEvents.filter((e) => e.ago < 6).length;
           let inTurn = n > 0;
-          for (let i = 1; i < Math.min(n, 4); i++) if (!(v[(n - i) % 4] > v[(n - i - 1) % 4])) inTurn = false;
+          for (let i = 1; i < Math.min(n, 4); i++) if (!(v.lift[(n - i) % 4] > v.lift[(n - i - 1) % 4])) inTurn = false;
           state.starsInTurn = inTurn;
         }
         return v;
       },
+      /**
+       * While drawing progressively, cuts the page's own pass into the frame's band (for a target of the
+       * whole scene's size, bound now); `unslice` lifts the cut. Nothing otherwise.
+       */
+      slice() {
+        if (!slicing) return;
+        const [y0, y1] = bandRows();
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, y0 + origin[1], full[0], y1 - y0);
+      },
+      unslice() { if (slicing) gl.disable(gl.SCISSOR_TEST); },
       /** What `termpaperInfo` adds of the page's own (`extra`). */
       info(f) { more = f; },
       /** Draws the full-screen triangle (glsl.screen) with the program in use. */
@@ -879,7 +924,35 @@ vec3 curl(vec3 p) {
       resized();
       try {
         const at = Kit.now();
-        timed(() => drawAt(at));
+        // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
+        // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
+        const per = num('slicepixels', o.slicePixels || 0, 0);
+        slices = per > 0 ? Math.max(1, Math.min(8, Math.ceil(canvas.width * canvas.height / per))) : 1;
+        state.slices = slices;
+        state.sliced = slices > 1;
+        if (slices > 1) {
+          keptFor();
+          slicing = !whole;
+          band = state.drawn % slices;
+          if (!slicing) { slicing = true; band = 0; slices = 1; }
+          rawBind(gl.FRAMEBUFFER, kept.fbo);
+          onScreen = true;
+          setViewport();
+          if (slices > 1) scissorScreen(); else gl.disable(gl.SCISSOR_TEST);
+          try { timed(() => drawAt(at)); } finally {
+            gl.disable(gl.SCISSOR_TEST);
+            slicing = false;
+            whole = false;
+            // The whole kept picture onto the screen.
+            rawBind(gl.READ_FRAMEBUFFER, kept.fbo);
+            rawBind(gl.DRAW_FRAMEBUFFER, null);
+            gl.blitFramebuffer(0, 0, kept.w, kept.h, 0, 0, kept.w, kept.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            rawBind(gl.READ_FRAMEBUFFER, null);
+            rawBind(gl.FRAMEBUFFER, null);
+            onScreen = true;
+            setViewport();
+          }
+        } else timed(() => drawAt(at));
         if (hashing && performance.now() - capturedAt > 500) {
           capturedAt = performance.now();
           captureWhole(at);
@@ -1262,10 +1335,11 @@ function fishMesh(sp, index) {
 }
 
 const LIGHTS = { day: [1.0, 0.98, 0.92], actinic: [0.55, 0.7, 1.15], warm: [1.1, 0.88, 0.7] };
-const FEEDS = { often: 180, sometimes: 420, rarely: 900 };
 
 Kit.start({
   name: 'aquarium',
+  // The pixels it draws within a display frame: a larger target is drawn a band at a time.
+  slicePixels: 2_500_000,
   fps: 30,
   depth: true,
   still: 'linear-gradient(#1d6c86, #0b2f40 70%, #8a7a5a 72%)',
@@ -1328,23 +1402,25 @@ Kit.start({
         const light = LIGHTS[String(k.param('light', 'day'))] || LIGHTS.day;
         const count = Math.min(MAX_FISH, Math.round(k.num('fish', 30, 4, 80) * k.tiered(0.6, 1, 1, 1.2)));
         const varieties = Math.round(k.num('kinds', 5, 1, 8));
-        const feedEvery = FEEDS[String(k.param('feeding', 'sometimes'))] || 420;
-        // Onsets: low ones startle the fish away from a point the balance places; high ones glint along
-        // their scales; every onset pushes the schools along their paths (slowly back).
+        // Onsets: low ones make the fish near a point the balance places dart away; high ones send a burst
+        // of bubbles from the airstone; every onset pushes the schools along their paths (slowly back);
+        // loudness kept up sets off a feeding frenzy among the fish already there.
         const push = 3 * k.pushes({ rise: 0.3, life: 9 });
-        const startles = [];
-        let glint = 0;
+        const startles = [], bursts = [];
+        const glint = 0;
         for (const e of k.events()) {
           if (e.group === 'low') startles.push({ at: [e.pan * 0.7, 0.3 + 0.5 * k.rand(k.seed, Math.round(e.t), 'y'), -0.35], amount: e.strength * k.env.push(e.age, { rise: 0.15, life: 4 }) });
-          if (e.group === 'high') glint = Math.max(glint, e.strength * k.env.flash(e.age, 0.5, 2.5));
+          if (e.group === 'high') bursts.push(e);
         }
-        const burst = k.gate('low', 0.5);
-        // Feeding: a seeded time in each period; flakes fall from where they are dropped, each fish but
-        // some going for its own flake, meeting it, eating it.
-        const fn = Math.floor(t / feedEvery);
+        const frenzy = k.gate('all', 0.45);
+        // Feeding: every 3 to 6 minutes, at a seeded time in each 4.5-minute slot (within 45 s of its
+        // middle); flakes drift down from the surface, each fish but some going for its own flake,
+        // meeting it, eating it.
+        const FEED_SLOT = 270;
+        const fn = Math.floor(t / FEED_SLOT);
         const feeds = [];
         for (const m of [fn - 1, fn]) {
-          const tf = (m + 0.2 + 0.6 * k.rand(k.seed, 'feed', m)) * feedEvery;
+          const tf = (m + 0.5 + (k.rand(k.seed, 'feed', m) - 0.5) / 3) * FEED_SLOT;
           if (t >= tf && t < tf + 60) feeds.push({ m, tf, x: (k.rand(k.seed, 'feedx', m) - 0.5) * 1.2, z: -0.2 - 0.3 * k.rand(k.seed, 'feedz', m) });
         }
         const flakes = [];
@@ -1391,7 +1467,14 @@ Kit.start({
           for (const s2 of startles) {
             const away = pos.map((v, q) => v - s2.at[q]);
             const dl = Math.hypot(...away) || 1;
-            pos = pos.map((v, q) => v + away[q] / dl * 0.25 * s2.amount / (0.4 + dl));
+            pos = pos.map((v, q) => v + away[q] / dl * 0.3 * s2.amount * Math.max(0, 1 - dl / 0.6));
+          }
+          // A frenzy: rushing up toward the surface and darting round there, each on its own quick loop.
+          if (frenzy > 0.01) {
+            const a = k.phase(2.3 + 1.7 * r('loop')) + r('phase') * 6.28;
+            const goal = [(r('fx') - 0.5) * 1.2 + 0.18 * Math.cos(a), H * 0.78 + 0.06 * Math.sin(a * 2), -D * 0.5 + (r('fz') - 0.5) * 0.4 + 0.12 * Math.sin(a)];
+            pos = pos.map((v, q) => v + (goal[q] - v) * frenzy);
+            dir = dir.map((v, q) => v * (1 - frenzy) + [-Math.sin(a), Math.cos(a * 2) * 0.3, Math.cos(a)][q] * frenzy);
           }
           pos = [clamp(pos[0], -W + 0.08, W - 0.08), clamp(pos[1], 0.12, H - 0.06), clamp(pos[2], -D + 0.08, -0.08)];
           const yaw = Math.atan2(-dir[2], dir[0]);
@@ -1402,7 +1485,7 @@ Kit.start({
         let nd = 0;
         const dot = (p, size, col, bubble) => { if (nd < dotData.length / 8) { dotData.set([...p, size, ...col, bubble ? 1 : 0], nd * 8); nd++; } };
         const stone = [-W * 0.7, 0.08, -D * 0.75];
-        const rate = (k.num('bubbles', 1, 0, 2)) * (1 + 2 * burst);
+        const rate = k.num('bubbles', 1, 0, 2);
         const slotLen = 0.05;
         const slot = Math.floor(t / slotLen);
         for (let sn = slot - Math.floor(4 / slotLen); sn <= slot; sn++) {
@@ -1414,13 +1497,23 @@ Kit.start({
           const wob = 0.012 * Math.sin(age * 9 + sn);
           dot([stone[0] + wob + (k.rand(k.seed, 'bx', sn) - 0.5) * 0.03, y, stone[2] + (k.rand(k.seed, 'bz', sn) - 0.5) * 0.03], 0.012 + 0.012 * k.rand(k.seed, 'bs', sn) + age * 0.002, [0.85, 0.95, 1.0].map((v) => v * light[0]), true);
         }
+        // A burst: each high onset's bubbles, a quick stream of them from the airstone.
+        for (const e of bursts) {
+          for (let j = 0; j < 36; j++) {
+            const age = e.age - j * 0.03;
+            if (age < 0) continue;
+            const y = stone[1] + age * (0.3 + 0.08 * k.rand(k.seed, Math.round(e.t), 'v', j));
+            if (y > H) continue;
+            dot([stone[0] + (k.rand(k.seed, Math.round(e.t), 'x', j) - 0.5) * 0.06 + 0.015 * Math.sin(age * 11 + j), y, stone[2] + (k.rand(k.seed, Math.round(e.t), 'z', j) - 0.5) * 0.06], 0.014 + 0.016 * k.rand(k.seed, Math.round(e.t), 's', j), [0.85, 0.95, 1.0].map((v) => v * light[0]), true);
+          }
+        }
         let eaten = 0;
         for (const fl of flakes) {
           if (t >= fl.eatenAt) { eaten++; continue; }
           if (fl.age > 50) continue;
           dot(fl.pos, 0.012, [0.75, 0.45, 0.2].map((v, q) => v * light[q]), false);
         }
-        shown = { fish: count, kinds: kinds.slice(0, varieties).map((x) => SPECIES[x].name), feeding: feeds.length > 0, flakes: flakes.length, eaten, startled: startles.length, burst: +burst.toFixed(2) };
+        shown = { fish: count, kinds: kinds.slice(0, varieties).map((x) => SPECIES[x].name), feeding: feeds.length > 0, flakes: flakes.length, eaten, startled: startles.length, bursts: bursts.length, frenzy: +frenzy.toFixed(2) };
         // The camera, outside the front glass, drifting a little.
         const eye = [0.15 * Math.sin(k.phase(70)), 0.5 + 0.04 * Math.sin(k.phase(53)), 1.85];
         const look = [0.1 * Math.sin(k.phase(70) + 0.6), 0.5, -D * 0.5];
@@ -1446,6 +1539,7 @@ Kit.start({
         for (let q = 0; q < nRocks; q++) rocks.set([(k.rand(k.seed, 'rock', q, 'x') - 0.5) * 1.6, 0.05, -0.25 - 0.4 * k.rand(k.seed, 'rock', q, 'z'), 0.06 + 0.1 * k.rand(k.seed, 'rock', q, 'r')], q * 4);
         gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
         gl.viewport(0, 0, target.w, target.h);
+        k.slice();
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.ALWAYS);
         gl.clear(gl.DEPTH_BUFFER_BIT);
