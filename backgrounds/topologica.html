@@ -445,7 +445,7 @@ vec3 curl(vec3 p) {
    * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
    * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
    * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
-   * draws within one display frame: a target larger than that is drawn a band of rows at a time),
+   * draws within one display frame: a target larger than that is drawn a band of rows at a time, up to 16 bands),
    * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
    * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
    */
@@ -937,7 +937,7 @@ vec3 curl(vec3 p) {
         // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
         // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
         const per = num('slicepixels', o.slicePixels || 0, 0);
-        slices = per > 0 ? Math.max(1, Math.min(8, Math.ceil(canvas.width * canvas.height / per))) : 1;
+        slices = per > 0 ? Math.max(1, Math.min(16, Math.ceil(canvas.width * canvas.height / per))) : 1;
         state.slices = slices;
         state.sliced = slices > 1;
         if (slices > 1) {
@@ -1173,7 +1173,7 @@ const mod = (a, n) => ((a % n) + n) % n;
 Kit.start({
   name: 'topologica',
   // The pixels it draws within a display frame: a larger target is drawn a band at a time.
-  slicePixels: 1_000_000,
+  slicePixels: 600_000,
   fps: 30,
   still: 'radial-gradient(#0a2230, #010306 70%)',
   setup(k) {
