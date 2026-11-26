@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-import { DEFAULT_QUALITY, forgetManifest, mergePageOptions, optionsOf, PageOptionsArea, parseManifest, parsePageOptionsMap, removedPage, SCREEN_SPACE_SEED, withoutRemoved, seedOf, withOptions, type PageOptions } from '../src/background-options';
+import { clockAnchor, DEFAULT_QUALITY, forgetManifest, logPositionOf, logValueAt, mergePageOptions, optionsOf, PageOptionsArea, parseManifest, parsePageOptionsMap, removedPage, SCREEN_SPACE_SEED, withoutRemoved, seedOf, withOptions, type PageOptions } from '../src/background-options';
 import { BACKGROUND_FRAME_ID, BackgroundPage, paramsFor } from '../src/background-page';
 import { parseSettings, type Settings } from '../src/settings';
 import { paneSettings } from '../src/pane-backdrop';
@@ -156,6 +156,46 @@ describe('a page\'s params', () => {
     expect(opens()).toHaveLength(2);
     expect((opens()[1]![1] as { boot: { values: Record<string, number> } }).boot.values).toEqual({ lat: 3 });
     bg.apply(settings({ backgroundType: 'image' }));
+  });
+});
+
+describe('a logarithmic range', () => {
+  const rate = { min: 1, max: 100000, stops: [1, 10, 60, 300, 1000, 10000, 100000] };
+  it('puts its stops at even steps along the slider, and each stop at its own position again', () => {
+    for (const [i, v] of rate.stops.entries()) {
+      const pos = logPositionOf(rate, v);
+      expect(pos).toBe(Math.round(i / 6 * 1000));
+      expect(logValueAt(rate, pos)).toBe(v);
+    }
+    expect(logValueAt(rate, 0)).toBe(1);
+    expect(logValueAt(rate, 1000)).toBe(100000);
+  });
+  it('is even in the logarithm between stops, three significant figures, and never goes back', () => {
+    // Halfway from 1000 to 10000 is their geometric mean.
+    expect(logValueAt(rate, 750)).toBe(3160);
+    let last = 0;
+    for (let pos = 0; pos <= 1000; pos++) { const v = logValueAt(rate, pos); expect(v).toBeGreaterThanOrEqual(last); last = v; }
+    expect(logValueAt({ min: 1, max: 100 }, 500)).toBe(10);
+  });
+  it('is read from a manifest with its stops and its clock', () => {
+    const [p, q] = parseManifest([
+      { id: 'rate', label: 'Rate', type: 'range', min: 1, max: 100000, scale: 'log', stops: [1, 10, 100000], clock: true },
+      { id: 'bad', label: 'Bad', type: 'range', min: 0, max: 10, scale: 'log', stops: [5, 1] },
+    ]);
+    expect(p).toMatchObject({ scale: 'log', stops: [1, 10, 100000], clock: true });
+    expect(q!.scale).toBeUndefined();
+  });
+});
+
+describe("a clock's rate", () => {
+  it('keeps the clock where it is at a change: its time at the old rate the new start', () => {
+    const first = clockAnchor('rate', {}, 60, 1_000_000);
+    expect(first).toEqual({ 'rate-t0': 1_000_000, 'rate-c0': 1000 * 60 });
+    const clock = (v: Record<string, number>, r: number, at: number) => v['rate-c0']! + (at - v['rate-t0']!) / 1000 * r;
+    // The clock just before the change (old rate) and just after (new rate, new anchor) agree.
+    const second = clockAnchor('rate', first, 60, 1_005_000);
+    expect(clock(second, 10000, 1_005_000)).toBeCloseTo(clock(first, 60, 1_005_000), 9);
+    expect(clock(second, 10000, 1_006_000) - clock(second, 10000, 1_005_000)).toBe(10000);
   });
 });
 

@@ -9,7 +9,7 @@
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
-{"id": "rate", "label": "Growth rate (times real time)", "type": "range", "min": 1, "max": 1000, "step": 1, "default": 60, "live": true},
+{"id": "rate", "label": "Growth rate (times real time)", "type": "range", "min": 1, "max": 100000, "scale": "log", "stops": [1, 10, 60, 300, 1000, 10000, 100000], "default": 60, "live": true, "clock": true},
 {"id": "lat", "label": "Latitude (north +), for the sun", "type": "range", "min": -90, "max": 90, "step": 0.01, "live": true},
 {"id": "lon", "label": "Longitude (east +), for the sun", "type": "range", "min": -180, "max": 180, "step": 0.01, "live": true},
 {"id": "deg", "label": "Facing (degrees from north; unset, the window's own toward the equator)", "type": "range", "min": 0, "max": 359, "step": 1, "live": true},
@@ -708,6 +708,16 @@ vec3 curl(vec3 p) {
       loop: (period) => cycleAt(period),
       /** The same as an angle, 0 to 2 pi. */
       phase: (period) => 2 * Math.PI * cycleAt(period),
+      /**
+       * A clock running at the rate setting `id` (a range the manifest marks `clock`), in seconds: kept
+       * where it was at each change of rate (Termpaper saves the change's real time, `<id>-t0`, and the
+       * clock's time then, `<id>-c0`), so it never jumps; `now x rate` before any change.
+       */
+      clock: (id, rate) => {
+        const r = num(id, rate);
+        const utc = frameAt + new Date(frameAt).getTimezoneOffset() * 60000;
+        return num(`${id}-c0`, 0) + (utc - num(`${id}-t0`, 0)) / 1000 * r;
+      },
       /**
        * How many cycles of `period` seconds have begun: it steps up exactly as `loop(period)` goes back to
        * 0 (a page that counts cycles itself would step at another moment than its loop's: a jump).
@@ -2322,6 +2332,7 @@ Kit.start({
     // plant a plant-minute either side, and the change across it (how far any part's foot moved, how
     // much its length and size changed) against the changes over the plant-minutes before and after.
     let jumps = null;
+    let lastRate = null, rateChange = null;
     let loadedAt = null;
     const measureJumps = (g, lifespan) => {
       const P = g.life.parts;
@@ -2352,7 +2363,7 @@ Kit.start({
     return {
       resize(w, h) { make(w, h); },
       draw() {
-        const rate = k.num('rate', 60, 1, 1000);
+        const rate = k.num('rate', 60, 1, 100000);
         const lat = k.num('lat', guessedPlace[0], -90, 90), lon = k.num('lon', guessedPlace[1], -180, 180);
         const ownFacing = (lat < 0 ? 0 : 180) + Math.round((k.rand(k.seed, 'facing') - 0.5) * 120);
         const facing = ((k.num('deg', ownFacing) % 360) + 360) % 360;
@@ -2360,7 +2371,18 @@ Kit.start({
         const utcMs = k.now() + new Date(k.now()).getTimezoneOffset() * 60000;
         if (speciesSeed !== k.seed) { species = speciesOf(k.seed); potShape = potOf(k.seed); speciesSeed = k.seed; grown = null; frame = frameFor(); }
         const lifespan = species.lifespan;
-        const plantDays = utcMs / 86400000 * rate + k.rand(k.seed, 'start') * lifespan;
+        // Plant time: the rate's clock (kept where it was at each change of rate, so the same plant goes
+        // on, faster or slower, from where it is), from a start of the seed's own.
+        const plantDays = k.clock('rate', 60) / 86400 + k.rand(k.seed, 'start') * lifespan;
+        // (A reading: at a change of rate, how far the plant's time moved then, in plant-days: the clock
+        // with the old rate and anchor against the new, at the same moment.)
+        const anchor = [rate, k.num('rate-t0', 0), k.num('rate-c0', 0)];
+        if (lastRate && anchor.some((v, i) => v !== lastRate[i])) {
+          const old = lastRate[2] + (utcMs - lastRate[1]) / 1000 * lastRate[0];
+          const jumpDays = Math.abs(k.clock('rate', 60) - old) / 86400;
+          rateChange = { from: lastRate[0], to: rate, jumpDays: +jumpDays.toFixed(6), continuous: jumpDays < 0.001 };
+        }
+        lastRate = anchor;
         const n = Math.floor(plantDays / lifespan);
         // (The `age` parameter holds the life at a share of its span: a look at a stage, for a check.)
         const forced = k.num('age', -1, -1, 0.999);
@@ -2436,7 +2458,7 @@ Kit.start({
         const ahead = poseAll(g.life, Math.min(0.999, age + 10 * rate / (lifespan * 86400)), { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor, fill: false });
         const pace = { lifeAMinute: +(60 * rate / (lifespan * 86400)).toFixed(6), realLife: +(lifespan * 86400 / rate / 3600).toFixed(2), organsIn10s: ahead.organs - now.organs, lengthIn10s: +(ahead.length - now.length).toFixed(4) };
         shown = {
-          jumps, pace, organs: now.organs, length: +now.length.toFixed(4),
+          jumps, pace, rateChange, plantDays: +plantDays.toFixed(5), organs: now.organs, length: +now.length.toFixed(4),
           archetype: g.genome.name, life: n, age: +age.toFixed(4), plantDay: +(age * lifespan).toFixed(2), lifespan, rate, mutations: g.genome.mutations,
           parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure, energy: g.life.energy,
           sun: { alt: +sun.alt.toFixed(1), az: +sun.az.toFixed(1) }, lean: +leanH.toFixed(3), lat: +lat.toFixed(2), lon: +lon.toFixed(2), facing,

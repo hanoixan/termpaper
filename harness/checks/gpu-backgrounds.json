@@ -5908,8 +5908,8 @@
     },
     {
       "id": "plant-rate",
-      "title": "The plant's Growth rate, set in Page settings, reaches it live, and at its top it visibly grows",
-      "text": "The plant at an early stage of its life, its clock running (agefrom: the life starts there as the page loads and runs on at the rate). Its Growth rate is set to its top, 1000 times, in Settings' Page settings as a person sets it (a live setting: the page is not loaded again). The page says the rate it runs at, and over 10 s of real time its structure changes measurably: the organs grown in, or the length of its stems and the size of its leaves and petals.",
+      "title": "The plant's Growth rate, set in Page settings, reaches it live, and at 1000 times it visibly grows",
+      "text": "The plant at an early stage of its life, its clock running (agefrom: the life starts there as the page loads and runs on at the rate). Its Growth rate is set to 1000 times (the slider's fifth of seven stops, logarithmic: 1, 10, 60, 300, 1000, 10 000, 100 000) in Settings' Page settings as a person sets it (a live setting: the page is not loaded again). The page says the rate it runs at, and over 10 s of real time its structure changes measurably: the organs grown in, or the length of its stems and the size of its leaves and petals.",
       "kind": "auto",
       "run": [
         {
@@ -5953,7 +5953,7 @@
           "method": "ui.set",
           "params": {
             "selector": "input[data-page-option=\"rate\"]",
-            "value": 1000
+            "value": 667
           }
         },
         {
@@ -5981,6 +5981,84 @@
         }
       ],
       "verify": "The plant, growing."
+    },
+    {
+      "id": "plant-rate-continuous",
+      "title": "A change of the plant's Growth rate keeps the same plant, from where it is",
+      "text": "The plant at its plain address (its clock running), its Growth rate moved from 60 to 10 000 times on the logarithmic slider (its sixth stop) in Page settings: the page runs at 10 000 times, and its plant time at the change is where it was (Page settings saved the change's real time and the plant's time then with the rate), so the same plant goes on, faster: the plant's time moved by less than a thousandth of a plant-day at the change.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "want": {
+              "info.extra.rate": 60
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": "input[data-page-option=\"rate\"]",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"rate\"]",
+            "value": 833
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 500,
+            "want": {
+              "info.extra.rate": 10000,
+              "info.extra.rateChange.to": 10000,
+              "info.extra.rateChange.continuous": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"file:///[^\"]*/backgrounds/plant\\.html\":\\{\"values\":\\{[^}]*\"rate\":10000[^}]*\\}"
+        }
+      ],
+      "verify": "The plant, the same one, growing faster."
     },
     {
       "id": "by-hand-look",

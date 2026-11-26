@@ -703,6 +703,16 @@ vec3 curl(vec3 p) {
       /** The same as an angle, 0 to 2 pi. */
       phase: (period) => 2 * Math.PI * cycleAt(period),
       /**
+       * A clock running at the rate setting `id` (a range the manifest marks `clock`), in seconds: kept
+       * where it was at each change of rate (Termpaper saves the change's real time, `<id>-t0`, and the
+       * clock's time then, `<id>-c0`), so it never jumps; `now x rate` before any change.
+       */
+      clock: (id, rate) => {
+        const r = num(id, rate);
+        const utc = frameAt + new Date(frameAt).getTimezoneOffset() * 60000;
+        return num(`${id}-c0`, 0) + (utc - num(`${id}-t0`, 0)) / 1000 * r;
+      },
+      /**
        * How many cycles of `period` seconds have begun: it steps up exactly as `loop(period)` goes back to
        * 0 (a page that counts cycles itself would step at another moment than its loop's: a jump).
        */
