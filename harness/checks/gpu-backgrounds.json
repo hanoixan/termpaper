@@ -5194,6 +5194,525 @@
       "verify": "One window again, the last page behind its pane."
     },
     {
+      "id": "continuity",
+      "title": "No page jumps: each frame changes about as much as the frames round it",
+      "text": "Each page in turn, with no sound, drawn at its own frame steps (1/30 s for most) over 4 s from one forced moment, and its picture's signature read after each: no frame changes the picture 3 or more times as much as the mean of the two frames before and the two after it (where it changes it by more than 0.08 of 255 at all), so nothing steps, wraps or is re-picked (a motion speeding up changes each frame a little more than the last, which is no jump). Then every cycle the page drew with (its loops and phases) across its next wrap, however far ahead: the same test there, so a phase scaled by a fraction, or a count of cycles kept apart from its loop, shows. The games (a brick or a ship breaking, a round starting), the storm (its lightning) and the paper flight (its stepped frames and clouds, at 8 frames a second) have cuts by design: theirs are recorded, not judged.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "sky-through-the-screen.html?t=2026-06-21T22:30:00Z&lat=51.5&lon=0&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "sky-through-the-screen",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "night-city-flight.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "night-city-flight",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "fractal-flight.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "fractal-flight",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gyroid.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aquarium.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aquarium",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "firefly-meadow",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aurora-field.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aurora-field",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "topologica.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "topologica",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "swarm-surface.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "swarm-surface",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "phosphor-tunnel.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "phosphor-tunnel",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "oscilloscope.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "oscilloscope",
+            "sampleMs": 300,
+            "want": {
+              "info.continuity.smooth": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "brick-breaker.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "brick-breaker",
+            "sampleMs": 300,
+            "want": {
+              "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "vector-shooter.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "vector-shooter",
+            "sampleMs": 300,
+            "want": {
+              "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "storm-behind-the-trees.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "storm-behind-the-trees",
+            "sampleMs": 300,
+            "want": {
+              "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "paper-flight.html?t=2026-06-21T22:30:00Z&continuity=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "paper-flight",
+            "sampleMs": 300,
+            "want": {
+              "info.error": null
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The last page behind the pane."
+    },
+    {
       "id": "by-hand-look",
       "title": "By hand: how they look",
       "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes, and open its Page settings and move each one. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams, jumps or flicker (none on the hour either), and reads as its name says: the sky, the plant, the aquarium and the city as near photographs as a page gets, the paper flight as a screen saver of around 1990; resize the window by dragging its edge: the picture stretches during the drag and sharpens once it ends; at 100% quality it is one to one with the screen; each setting does what its label says, and the page follows it without loading again. The vintage ones look like their era but copy no real product.",
