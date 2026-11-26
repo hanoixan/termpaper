@@ -3,3 +3,5 @@
 
 /** A development build for the dev harness (vite/vite.config.ts, mode dev-harness); false in every other build. */
 declare const __DEV_HARNESS__: boolean;
+/** The app's version, package.json's (vite/app-version.ts). */
+declare const __APP_VERSION__: string;

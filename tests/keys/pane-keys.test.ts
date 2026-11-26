@@ -287,3 +287,95 @@ describe('a release that arrives in the other terminal (the strip closed under i
     expect(through).toEqual(['strip 1', 'main 0', 'strip 1', 'strip 0']);
   });
 });
+
+describe('Enter with Shift, Ctrl and Alt, in every mode (Claude Code takes Shift+Enter and Alt+Enter for a new line)', () => {
+  const enter = (modes: Partial<KeyModesView>, mods: Mods) => {
+    const t = pane(modes);
+    const { handled } = t.press('Enter', 'Enter', mods);
+    return handled ? t.written : 'xterm';
+  };
+
+  it('without a mode, xterm types them (Shift+Enter is CR, Alt+Enter ESC CR)', () => {
+    for (const mods of [{ shift: true }, { ctrl: true }, { alt: true }]) expect(enter({}, mods)).toBe('xterm');
+  });
+
+  it('win32-input-mode alone: key records with the modifier in the control key state', () => {
+    expect(enter({ win32: true }, { shift: true })).toEqual(['\x1b[13;28;13;1;16;1_', '\x1b[13;28;13;0;16;1_']);
+    expect(enter({ win32: true }, { ctrl: true })).toEqual(['\x1b[13;28;10;1;8;1_', '\x1b[13;28;10;0;8;1_']);
+    expect(enter({ win32: true }, { alt: true })).toEqual(['\x1b[13;28;13;1;2;1_', '\x1b[13;28;13;0;2;1_']);
+  });
+
+  it('kitty (flags 1, and 5 as Claude Code pushes them): CSI 13 ; mods u, on Windows too', () => {
+    for (const modes of [{ kitty: 1 }, { kitty: 5 }, { kitty: 5, modifyOtherKeys: 2 }, { kitty: 5, win32: true }, { kitty: 5, modifyOtherKeys: 2, win32: true }]) {
+      expect(enter(modes, { shift: true })).toEqual(['\x1b[13;2u']);
+      expect(enter(modes, { ctrl: true })).toEqual(['\x1b[13;5u']);
+      expect(enter(modes, { alt: true })).toEqual(['\x1b[13;3u']);
+      expect(enter(modes, { shift: true, ctrl: true })).toEqual(['\x1b[13;6u']);
+    }
+  });
+
+  it('modifyOtherKeys 1 and 2: CSI 27 ; mods ; 13 ~, on Windows too', () => {
+    for (const modes of [{ modifyOtherKeys: 2 }, { modifyOtherKeys: 2, win32: true }]) {
+      expect(enter(modes, { shift: true })).toEqual(['\x1b[27;2;13~']);
+      expect(enter(modes, { ctrl: true })).toEqual(['\x1b[27;5;13~']);
+      expect(enter(modes, { alt: true })).toEqual(['\x1b[27;3;13~']);
+    }
+    // Mode 1: only where the legacy bytes lose the modifier (Alt+Enter keeps its ESC CR).
+    expect(enter({ modifyOtherKeys: 1 }, { shift: true })).toEqual(['\x1b[27;2;13~']);
+    expect(enter({ modifyOtherKeys: 1 }, { ctrl: true })).toEqual(['\x1b[27;5;13~']);
+    expect(enter({ modifyOtherKeys: 1 }, { alt: true })).toBe('xterm');
+    expect(enter({ modifyOtherKeys: 1, win32: true }, { alt: true })).toEqual(['\x1b[13;28;13;1;2;1_', '\x1b[13;28;13;0;2;1_']);
+  });
+});
+
+describe('Windows: a program that asked for kitty or modifyOtherKeys gets them ahead of win32-input-mode', () => {
+  it("what the protocol leaves to the legacy encoding still goes as key records, which ConPTY asked for", () => {
+    const t = pane({ win32: true, kitty: 5 });
+    t.press('a', 'KeyA');
+    t.press('Enter', 'Enter');
+    t.press('Enter', 'Enter', { shift: true });
+    expect(t.written).toEqual([
+      '\x1b[65;30;97;1;0;1_', '\x1b[65;30;97;0;0;1_',
+      '\x1b[13;28;13;1;0;1_', '\x1b[13;28;13;0;0;1_',
+      '\x1b[13;2u',
+    ]);
+  });
+
+  it("a key record's release follows its press; kitty's releases (flag 2) follow a press sent as a record", () => {
+    const t = pane({ win32: true, kitty: 3 });
+    t.press('ArrowUp', 'ArrowUp');
+    t.press('Escape', 'Escape', { ctrl: true });
+    expect(t.written).toEqual(['\x1b[38;72;0;1;256;1_', '\x1b[1;1:3A', '\x1b[27;5u', '\x1b[27;5:3u']);
+  });
+
+  it("Escape sent by Termpaper: kitty's form under kitty, key records under modifyOtherKeys", () => {
+    const esc = (modes: Partial<KeyModesView>) => new PaneKeys({
+      modes: () => ({ win32: false, kitty: 0, modifyOtherKeys: 0, ...modes }),
+      typed: () => ({ settled: true, write: true }),
+      applicationCursor: () => false,
+      isMac: false,
+      macOptionIsMeta: () => false,
+    }).escape();
+    expect(esc({ win32: true, kitty: 5 })).toBe('\x1b[27u');
+    expect(esc({ win32: true, modifyOtherKeys: 2 })).toBe('\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_');
+  });
+
+  it('with the protocol popped, keys are records again', () => {
+    let kitty = 5;
+    const written: string[] = [];
+    const keys = new PaneKeys({
+      modes: () => ({ win32: true, kitty, modifyOtherKeys: 0 }),
+      typed: (data) => { written.push(data); return { settled: true, write: true }; },
+      applicationCursor: () => false,
+      isMac: false,
+      macOptionIsMeta: () => false,
+    });
+    const via = () => {};
+    keys.handle(key('keydown', 'Enter', 'Enter', { shift: true }), via);
+    keys.handle(key('keyup', 'Enter', 'Enter', { shift: true }), via);
+    kitty = 0;
+    keys.handle(key('keydown', 'Enter', 'Enter', { shift: true }), via);
+    keys.handle(key('keyup', 'Enter', 'Enter', { shift: true }), via);
+    expect(written).toEqual(['\x1b[13;2u', '\x1b[13;28;13;1;16;1_', '\x1b[13;28;13;0;16;1_']);
+  });
+});

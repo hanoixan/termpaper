@@ -22,7 +22,7 @@ describe("a pane's keyboard modes, read from its output", () => {
     expect(t.modes.win32).toBe(false);
   });
 
-  it('win32-input-mode is read on Windows panes only, and the kitty protocol elsewhere only', async () => {
+  it('win32-input-mode and the kitty protocol are each read only by a pane made to read them (Windows panes read both)', async () => {
     const elsewhere = pane({ kitty: true });
     await elsewhere.write('\x1b[?9001h');
     expect(elsewhere.modes.win32).toBe(false);
@@ -136,5 +136,32 @@ describe('modes a program left on, when the shell has the keyboard again', () =>
     // Asked for again while the alternate screen is shown (a redraw): the flags stay.
     await t.write('\x1b[?1049h\x1b[>5u\x1b[?1049h');
     expect(t.modes.kitty).toBe(5);
+  });
+});
+
+describe("a Windows pane's modes (ConPTY passes a program's kitty and modifyOtherKeys requests through)", () => {
+  it("Claude Code's start: DECRST 9001 (ConPTY sets it again), the queries answered, its flags pushed", async () => {
+    const t = pane({ win32: true, kitty: true });
+    await t.write('\x1b[?1004;9001h');
+    // ConPTY passes the program's DECRST 9001 on, then asks for the mode again.
+    await t.write('\x1b[?9001l\x1b[?9001h\x1b[?u');
+    expect(t.modes.win32).toBe(true);
+    await t.write('\x1b[<u\x1b[>5u\x1b[>4;2m\x1b[?u\x1b[?4m');
+    expect(t.modes.kitty).toBe(5);
+    expect(t.modes.modifyOtherKeys).toBe(2);
+    expect(t.replies).toEqual(['\x1b[?0u', '\x1b[?5u', '\x1b[>4;2m']);
+    // On its way out: popped, modifyOtherKeys off.
+    await t.write('\x1b[<u\x1b[>4m\x1b[?u\x1b[?4m');
+    expect(t.replies.slice(3)).toEqual(['\x1b[?0u', '\x1b[>4;0m']);
+    expect(t.modes.win32).toBe(true);
+  });
+
+  it('XTQMODKEYS: modifyOtherKeys reported; other resources, and a pane not reading it, answer nothing', async () => {
+    const t = pane({ kitty: true });
+    await t.write('\x1b[?4m\x1b[>4;1m\x1b[?4m\x1b[?1m\x1b[?m');
+    expect(t.replies).toEqual(['\x1b[>4;0m', '\x1b[>4;1m']);
+    const off = pane({ win32: true });
+    await off.write('\x1b[?4m');
+    expect(off.replies).toEqual([]);
   });
 });

@@ -15,6 +15,7 @@ import { SelectionCursor } from './selection-cursor';
 import { ON_WINDOWS } from './collapse';
 import { KeyModes, type KeyModesState } from './keys/modes';
 import { ON_MAC, PaneKeys } from './keys/pane-keys';
+import { answerXtversion } from './xtversion';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
 import { computeTerminalTheme, terminalColorTransform, shownBackgroundColor, getSettings, applyPaneBackgrounds, paneColour, transparentPanes } from './settings';
 import { listShells, pickShell } from './shell-picker';
@@ -529,9 +530,11 @@ export class SplitViewTree {
     renderer.setTextureProvider(services.canvas.provider);
 
     // The keyboard modes its program asks for, read from its output before anything is written to the terminal:
-    // win32-input-mode from ConPTY on Windows, the kitty protocol and modifyOtherKeys elsewhere. A kitty query's
-    // answer goes as xterm's own answers go.
-    const keyModes = new KeyModes(terminal, { win32: ON_WINDOWS, kitty: !ON_WINDOWS, reply: (data) => { services.pageInput.typed(data, null); } });
+    // win32-input-mode from ConPTY on Windows, the kitty protocol and modifyOtherKeys everywhere (ConPTY passes
+    // them through). The answers to their queries, and XTVERSION's, go as xterm's own answers go.
+    const reply = (data: string) => { services.pageInput.typed(data, null); };
+    const keyModes = new KeyModes(terminal, { win32: ON_WINDOWS, kitty: true, reply });
+    const xtversion = answerXtversion(terminal, reply);
     if (opts.carriedKeys) keyModes.restore(opts.carriedKeys);
     paneKeys = new PaneKeys({
       modes: () => keyModes,
@@ -573,6 +576,11 @@ export class SplitViewTree {
       startInput.mark(data.charAt(0));
       // A prompt: the shell has the keyboard, whatever a program before it left on (keys/modes.ts).
       if (data.charAt(0) === 'A') keyModes.shellHasKeyboard();
+      return false;
+    });
+    // PowerShell's prompt reports its folder (OSC 9;9, pty.rs's prompt wrapper): a prompt too.
+    const cwdMarks = terminal.parser.registerOscHandler(9, (data) => {
+      if (data.startsWith('9;')) keyModes.shellHasKeyboard();
       return false;
     });
 
@@ -725,7 +733,9 @@ export class SplitViewTree {
       ...titleHandlers,
       startInput,
       promptMarks,
+      cwdMarks,
       keyModes,
+      xtversion,
       lastCommand,
       commandHistory,
       backdrop,
