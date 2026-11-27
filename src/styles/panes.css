@@ -166,22 +166,22 @@
 }
 .input-progress-error { color: var(--tp-red); }
 
-/* Asks whether a program may show content in the pane (consent-prompt.ts). */
-.consent-bar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 30;
+/* Allow Page Content's bar at the top of the pane, under its pane bar (consent-prompt.ts): the consent bar
+   that asks, and Ignore's notice. In the pane's column, so its rows make room for it: never over the shell's
+   text. */
+.pane-top-bar {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 4px 8px;
   background: var(--tp-surface0);
+  border-bottom: 1px solid var(--tp-surface1);
   color: var(--tp-text);
   font: 12px system-ui, sans-serif;
 }
-.consent-bar-text { flex: 1; }
+.pane-top-bar-text { flex: 1; }
+.pane-top-bar-close { background: none; border: none; color: var(--tp-subtext0); font-size: 14px; line-height: 1; cursor: pointer; padding: 0 4px; }
 
 /* The selection cursor and a rectangle selection's rows (selection-cursor.ts). */
 .selection-cursor {
