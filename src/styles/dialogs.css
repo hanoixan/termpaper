@@ -94,6 +94,9 @@
 .pane-config-filename { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--tp-overlay0); }
 .pane-config-filename.pane-config-own { color: var(--tp-text); }
 .pane-config-file .pane-config-button { padding: 1px 8px; }
+/* The webpage's address, with Browse... at its right. */
+.pane-config-file input { flex: 1; min-width: 0; }
+.pane-config-browse { white-space: nowrap; }
 .pane-config-slider { display: flex; flex-direction: column; gap: 2px; }
 .pane-config-slider span { color: var(--tp-overlay0); }
 

@@ -10,8 +10,9 @@
  *
  * Its Background section is Settings' background for this pane alone (pane-backdrop.ts): the type, the
  * image or the page's address, the page's network access, the opacity and screen space, each "Use the
- * window's" until set here, and applied at once. Over the image and the page, arrows to the previous and
- * next file in its folder (background-files.ts): the pane's own from then on.
+ * window's" until set here, and applied at once. The page's address has Settings' Browse... beside it.
+ * Over the image and the page, arrows to the previous and next file in its folder (background-files.ts):
+ * the pane's own from then on.
  */
 
 import { optionsOf, PageOptionsArea, withOptions } from './background-options';
@@ -177,12 +178,26 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
   page.value = own.pageUrl ?? '';
   page.setAttribute('aria-label', 'Background webpage');
   page.addEventListener('change', () => set('pageUrl', page.value.trim() || undefined));
-  // From the pane's page, or the window's while it has none: the one the arrows reach becomes the pane's.
-  const pageArrows = new FileArrows('webpage', (url) => {
+  /** A page the arrows or Browse... gave: the pane's own from now on (the window's is left as it is). */
+  const ownPage = (url: string) => {
     page.value = url;
     set('pageUrl', url);
+  };
+  // Browse...: Settings' (background_page.rs `pick_background_page`), a file dialog that opens in the folder of
+  // the backgrounds installed with Termpaper, the page picked as its file:// address.
+  const browse = document.createElement('button');
+  browse.type = 'button';
+  browse.className = 'pane-config-button pane-config-browse';
+  browse.textContent = 'Browse…';
+  browse.addEventListener('click', () => {
+    invoke<string | null>('pick_background_page').then((url) => { if (url) ownPage(url); }).catch(warnWith('pane', 'Could not pick a background page:'));
   });
-  row('page', 'Background webpage', page, pageArrows);
+  const pageRow = document.createElement('div');
+  pageRow.className = 'pane-config-file';
+  pageRow.append(page, browse);
+  // From the pane's page, or the window's while it has none: the one the arrows reach becomes the pane's.
+  const pageArrows = new FileArrows('webpage', ownPage);
+  row('page', 'Background webpage', pageRow, pageArrows);
 
   row('network', 'Background has network access', choice('pageNetwork', [['on', 'On'], ['off', 'Off']], onOff));
 

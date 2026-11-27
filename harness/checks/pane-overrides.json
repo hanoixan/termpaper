@@ -113,6 +113,35 @@
       "shots": { "windows": "main" }
     },
     {
+      "id": "browse-page",
+      "title": "A pane's own page picked with its Browse...",
+      "text": "The second pane's Pane Settings again: Background type Webpage, network access off, and Browse... beside the address (Settings' own: its dialog opens in the backgrounds installed with Termpaper; the harness answers it with gradient.html there). The page picked becomes the pane's address as a file:// URL and loads behind that pane; the window's page is left as it is (none), and the arrows still sit over the field. Then the pane is given back the window's again.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.gear", "params": { "pane": 1 }, "expect": "\"slidIn\":true" },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"type\"] select", "value": "webpage" } },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"network\"] select", "value": "off" } },
+        { "method": "ui.query", "params": { "selector": ".pane-config [data-background=\"page\"] .file-arrows button" }, "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
+        { "method": "dialog.answer", "params": { "path": "gradient.html" } },
+        { "method": "ui.click", "params": { "selector": ".pane-config [data-background=\"page\"] .pane-config-browse" }, "expect": "Browse" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "log.read", "params": {}, "expect": "background page: the file dialog opens in [^\\n]*backgrounds" },
+        { "method": "ui.query", "params": { "selector": ".pane-config [data-background=\"page\"] input" }, "expect": "\"value\":\"file:///[^\"]*/backgrounds/gradient\\.html\"" },
+        { "method": "ui.click", "params": { "selector": ".pane-config-close" } },
+        { "method": "ui.waitFor", "params": { "selector": ".split-view-leaf.tp-pane-page", "timeoutMs": 10000 } },
+        { "method": "ui.query", "params": { "selector": ".tp-pane-background-page" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "settings.get", "params": {}, "expect": "\"backgroundPageUrl\":\"\"" },
+        { "method": "harness.shot" },
+        { "method": "pane.gear", "params": { "pane": 1 } },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"type\"] select", "value": "" } },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"network\"] select", "value": "" } },
+        { "method": "ui.set", "params": { "selector": ".pane-config [data-background=\"page\"] input", "value": "" } },
+        { "method": "ui.click", "params": { "selector": ".pane-config-close" } },
+        { "method": "ui.waitFor", "params": { "selector": ".tp-pane-background-page", "gone": true, "timeoutMs": 5000 } }
+      ],
+      "verify": "The gradient behind the second pane alone, in the capture."
+    },
+    {
       "id": "the-look",
       "title": "Pane Settings' Background, and the panes' backgrounds",
       "text": "In the captures (or open a pane's gear): the Background section under the pane's own settings, each field saying Use the window's until set, the rows for the chosen type alone; the second pane's page behind its text only, the first pane's image covering that pane, the colour over it as its opacity says, the mini split (scroll a pane back) showing the same background as its pane.",

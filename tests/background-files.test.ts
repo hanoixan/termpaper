@@ -137,6 +137,31 @@ describe('Pane Settings\' Background', () => {
     expect(document.querySelector('[data-background="image"] .pane-config-filename')!.textContent).toBe('b.png');
   });
 
+  it('browses for the pane\'s own page beside its address, the arrows still over it', async () => {
+    invoke.mockReset();
+    const picks: (string | null)[] = ['file:///C:/Program%20Files/Termpaper/backgrounds/gyroid.html', null];
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === 'pick_background_page' ? picks.shift() : []));
+    const setBackground = vi.fn();
+    await openPaneConfig(leaf(), { background: () => ({ type: 'webpage' }), setBackground, restart: vi.fn() });
+    const row = document.querySelector<HTMLElement>('[data-background="page"]')!;
+    const input = row.querySelector<HTMLInputElement>('input')!;
+    const browse = [...row.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Browse…')!;
+    // Termpaper's own button, beside the address, reached by Tab; the arrows over the field still.
+    expect(browse.type).toBe('button');
+    expect(browse.parentElement).toBe(input.parentElement);
+    expect(browse.tabIndex).toBe(0);
+    expect(row.querySelector('.file-arrows[data-arrows="webpage"]')).not.toBeNull();
+    browse.click();
+    await flush();
+    expect(invoke).toHaveBeenCalledWith('pick_background_page');
+    expect(input.value).toBe('file:///C:/Program%20Files/Termpaper/backgrounds/gyroid.html');
+    expect(setBackground).toHaveBeenLastCalledWith({ type: 'webpage', pageUrl: 'file:///C:/Program%20Files/Termpaper/backgrounds/gyroid.html' });
+    // A cancel changes nothing.
+    browse.click();
+    await flush();
+    expect(setBackground).toHaveBeenCalledTimes(1);
+  });
+
   it('goes from the window\'s page while the pane has none, and the next one is the pane\'s own', async () => {
     const setBackground = vi.fn();
     await openPaneConfig(leaf(), { background: () => ({ type: 'webpage' }), setBackground, restart: vi.fn() });
