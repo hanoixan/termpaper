@@ -1935,7 +1935,7 @@ void main() {
   float edgeN = 0.75 + 0.5 * fbm2(vec2(atan(xz.y - uC.y, xz.x - uC.x) * 3.0, 0.5) + dC / 400.0);
   float town = 1.0 - smoothstep(uR * 0.85 * edgeN, uR * 1.02 * edgeN, dC);
   if (town > 0.0) {
-    vec3 yard = uEra < 2.5 ? vec3(0.3, 0.27, 0.19) : uEra < 4.5 ? vec3(0.34, 0.29, 0.21) : uEra < 7.5 ? vec3(0.3, 0.28, 0.22) : vec3(0.27, 0.27, 0.26);
+    vec3 yard = uEra < 2.5 ? vec3(0.26, 0.23, 0.16) : uEra < 4.5 ? vec3(0.27, 0.23, 0.17) : uEra < 7.5 ? vec3(0.23, 0.21, 0.17) : vec3(0.21, 0.21, 0.2);
     float garden = smoothstep(0.35, 0.65, noise2(xz / 35.0)) * (uEra < 7.5 ? 0.55 : 0.35);
     yard = mix(yard, grass * 0.85, garden);
     col = mix(col, yard * (0.85 + 0.25 * detail), town * (uEra < 2.5 ? 0.5 : 0.85) * (1.0 - steep));
@@ -1964,7 +1964,7 @@ void main() {
     }
   }
   // Snow: the ice age's, the high ground's, and winter's.
-  float snow = max(uIce * smoothstep(0.52, 0.72, fbm2(turn * xz / 160.0 + 9.0) + 0.18 * (b1 - 0.5) + 0.1 * (detail - 0.5)) * 0.9, uSnow);
+  float snow = max(uIce * smoothstep(0.6, 0.74, fbm2(turn * xz / 160.0 + 9.0) + 0.18 * (b1 - 0.5) + 0.1 * (detail - 0.5)) * 0.75, uSnow);
   snow = max(snow, smoothstep(330.0 - 220.0 * uIce, 420.0 - 200.0 * uIce, vW.y));
   snow *= 0.6 + 0.4 * n.y;
   col = mix(col, vec3(0.86, 0.88, 0.92), clamp(snow, 0.0, 1.0) * (1.0 - 0.6 * steep));
@@ -2256,7 +2256,7 @@ void main() {
   else if (mat < 18.5) { wallC = vec3(0.8, 0.76, 0.68); roofC = vec3(0.3, 0.55, 0.45); floorH = 99.0; kind = 3; }
   else if (mat < 19.5) { wallC = vec3(0.52, 0.3, 0.22); roofC = vec3(0.5, 0.58, 0.62); floorH = 99.0; glassy = 0.3; kind = 4; }
   else if (mat < 20.5) { wallC = vec3(0.72, 0.72, 0.7); roofC = vec3(0.2, 0.45, 0.2); floorH = 99.0; kind = 5; }
-  else if (mat < 21.5) { wallC = vec3(0.9, 0.9, 0.88); roofC = vec3(0.3, 0.5, 0.3); floorH = 5.0; winW = 4.0; winH = 3.6; bay = 4.6; glassy = 0.6; kind = 9; }
+  else if (mat < 21.5) { wallC = vec3(0.9, 0.9, 0.88); roofC = vec3(0.3, 0.5, 0.3); floorH = 3.8; winW = 2.0; winH = 2.6; bay = 2.2; glassy = 0.6; kind = 9; }
   else if (mat < 22.5) { wallC = vec3(0.45, 0.24, 0.18); roofC = vec3(0.08); floorH = 99.0; kind = 4; }
   else if (mat < 24.5) { wallC = vec3(0.85, 0.65, 0.1); roofC = wallC; floorH = 99.0; }
   else { wallC = vec3(0.66, 0.54, 0.38); roofC = wallC; floorH = 99.0; kind = 1; }
@@ -2334,13 +2334,13 @@ void main() {
       if (kind < 5 && !shop) col = mix(col, col * 1.3, box2(wp, vec2(-half2.x - 0.06, -half2.y - 0.08), vec2(half2.x + 0.06, -half2.y), px));
       // Lit windows at night (the era's light: firelight, gas, electric, LED), and a district's onset.
       float cell = hash13(vec3(floor(u / bay), fl, seed * 97.0));
-      float share = uLitShare + vP3.x * 0.6;
+      float share = (uLitShare + vP3.x * 0.6) * (kind == 9 ? 0.55 : 1.0);
       float on = step(cell, share) * pane;
       vec3 lampC = mix(vec3(1.0, 0.55, 0.22), vec3(0.85, 0.9, 1.0), uWarmth);
       lampC = mix(lampC, vec3(1.0, 0.72, 0.45), step(0.6, hash13(vec3(floor(u / bay), fl, seed + 5.0))) * uWarmth);
       float emit = on * (uNight * 1.0 + vP3.x * 1.4) * (0.35 + 0.9 * hash13(vec3(floor(u / bay), fl, seed + 3.0)));
       if (shop) emit = max(emit, pane * uNight * 0.8);
-      glow = lampC * emit * 0.6;
+      glow = lampC * emit * (kind == 9 ? 0.3 : 0.6);
       if (door) {
         float dd = box2(vec2(bu - bay * 0.5, fv), vec2(-0.6, 0.0), vec2(0.6, mat > 6.5 ? 2.7 : 2.2), px);
         col = mix(col, mat > 9.5 ? vec3(0.12, 0.13, 0.14) : vec3(0.22, 0.13, 0.08), dd);
@@ -2386,7 +2386,7 @@ void main() {
   vec3 lit = col * (uSunCol * sun + uSkyCol * (0.6 + 0.4 * n.y) * ao + vec3(0.06, 0.05, 0.04) * (1.0 - n.y) * (1.0 - uNight));
   lit += glow;
   // The future's glow by night.
-  if (mat > 13.5 && mat < 14.5 || mat > 20.5 && mat < 21.5) lit += vec3(0.3, 0.8, 1.0) * uNight * 0.5 * smoothstep(wallTop - 6.0, wallTop, v) * (1.0 - float(roof));
+  if (mat > 13.5 && mat < 14.5 || mat > 20.5 && mat < 21.5) lit += vec3(0.3, 0.8, 1.0) * uNight * 0.2 * smoothstep(wallTop - 4.0, wallTop, v) * step(v, wallTop) * (1.0 - float(roof) - float(soffit) * 0.0) * float(vRoof < 0.5);
   o = vec4(fogged(lit, vW), length(vW - uEye));
 }`;
 // Trees: a crown (a dome, or a cone for a conifer) on a short trunk.
@@ -2483,7 +2483,7 @@ void main() {
   vec3 lit = col * (uSunCol * max(dot(n, uSunDir), 0.0) * sh + uSkyCol * (0.6 + 0.4 * n.y));
   lit += vC.a * uNight * vec3(1.0, 0.9, 0.7) * step(0.45, vL.x) * 3.0;
   lit += vC.a * uNight * vec3(1.0, 0.1, 0.05) * step(vL.x, -0.45) * 2.0;
-  if (kind > 6.5 && kind < 7.5) lit += vec3(0.4, 0.9, 1.0) * (0.3 + uNight) * 1.5;
+  if (kind > 6.5 && kind < 7.5) lit += vec3(0.4, 0.9, 1.0) * (0.1 + uNight) * 0.5;
   o = vec4(fogged(lit, vW), length(vW - uEye));
 }`;
 // Glows: lamps, fires, headlights, lanterns and fireworks, each a soft disc of light added.
@@ -2515,7 +2515,7 @@ in vec2 vUv;
 out vec4 o;
 uniform sampler2D uScene;
 uniform vec2 uTexel;
-uniform float uFocus, uAperture, uMaxBlur, uBloom, uLodBase, uTapLod, uBloomFloor;
+uniform float uFocus, uAperture, uMaxBlur, uBloom, uLodBase, uTapLod, uBloomFloor, uExposure;
 uniform int uSamples;
 float coc(float dist) { return clamp(abs(1.0 - uFocus / max(dist, 0.1)) * uAperture, 0.0, uMaxBlur); }
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -2554,8 +2554,8 @@ void main() {
   col *= 1.0 - 0.3 * dot(vq, vq);
   // A little more colour and contrast, as a photograph's.
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = max(mix(vec3(l), col, 1.15), 0.0);
-  vec3 c = pow(aces(col * 1.05), vec3(1.0 / 2.2));
+  col = max(mix(vec3(l), col, 1.22), 0.0);
+  vec3 c = pow(aces(col * uExposure), vec3(1.0 / 2.2));
   c = mix(c, c * c * (3.0 - 2.0 * c), 0.25);
   o = vec4(c, 1.0);
 }`;
@@ -2852,11 +2852,15 @@ Kit.start({
         const sa = Math.max(sunAlt, 3) * RAD, sz = sunAz * RAD;
         const sunDir = night > 0.98 ? [0.4, 0.7, 0.3] : [Math.sin(sz) * Math.cos(sa), Math.sin(sa), -Math.cos(sz) * Math.cos(sa)];
         const sunPow = smooth(-4, 6, sunAlt);
-        const sunCol = [1.55 * sunPow + 0.03 * night, (1.42 - 0.55 * dusk) * sunPow + 0.04 * night, (1.25 - 0.85 * dusk) * sunPow + 0.06 * night];
-        const skyCol = [0.11 * sunPow + 0.007 + 0.04 * dusk, 0.14 * sunPow + 0.01 + 0.015 * dusk, 0.2 * sunPow + 0.02, 0];
+        // By night the moon (a cool key light with its shadows) and the sky's own glow over the city by its
+        // era (none before street lighting; warm with gas and sodium, whiter with LEDs).
+        const sunCol = [1.55 * sunPow + 0.13 * night, (1.42 - 0.55 * dusk) * sunPow + 0.17 * night, (1.25 - 0.85 * dusk) * sunPow + 0.26 * night];
+        const cityGlow = night * smooth(1700, 1960, year) * 0.07;
+        const glowTint = year < 2015 ? [1, 0.7, 0.4] : [0.85, 0.9, 1];
+        const skyCol = [0.11 * sunPow + 0.022 + 0.04 * dusk + cityGlow * glowTint[0], 0.14 * sunPow + 0.028 + 0.015 * dusk + cityGlow * glowTint[1], 0.2 * sunPow + 0.045 + cityGlow * glowTint[2], 0];
         // Haze: the era's smoke (thickest in the industrial city), the setting.
         const haze = k.num('haze', 1, 0.2, 2) * (1 + 0.35 * (ERAS[era].id === 'industrial' ? 1 : ERAS[era].id === 'modern' ? 0.15 : 0));
-        const fogCol = [0.36 * sunPow + 0.01 + 0.2 * dusk, 0.42 * sunPow + 0.014 + 0.08 * dusk, 0.52 * sunPow + 0.026, 0];
+        const fogCol = [0.36 * sunPow + 0.014 + 0.11 * dusk + cityGlow * 0.6, 0.42 * sunPow + 0.018 + 0.05 * dusk + cityGlow * 0.45, 0.52 * sunPow + 0.032 + cityGlow * 0.3, 0];
         if (ERAS[era].id === 'industrial') { fogCol[0] *= 0.95; fogCol[1] *= 0.88; fogCol[2] *= 0.75; }
         // Seasons, where the time scale is slow enough to show them.
         const seasonsOn = k.flag('seasons', true);
@@ -2872,9 +2876,9 @@ Kit.start({
         const farm = year > -6500 ? smooth(-6500, -5800, year) : 0;
         const rf = Math.max(rr * 3.1, rr + 500) * farm;
         const forestLine = 0.42 + 0.2 * ice + 0.06 * smooth(1700, 1950, year);
-        const dist = clamp(0.8 * Math.min(rr, CORE) + 150, 170, 1500) * k.num('distance', 1, 0.5, 2);
+        const dist = clamp(0.6 * Math.min(rr, CORE) + 130, 150, 1100) * k.num('distance', 1, 0.5, 2);
         const azim = Kit.rand(seed, 'azim', loop) * TAU + k.phase(1500) + 0.25 * k.pushes({ rise: 0.6, life: 9 }) / Math.max(1, dist / 400);
-        const elev = (31 + 5 * Math.sin(k.phase(700))) * RAD;
+        const elev = (27 + 4 * Math.sin(k.phase(700))) * RAD;
         const drift = k.path(seed, 'drift', k.now() / 1000, { size: [0.12 * dist, 0, 0.12 * dist], period: 900 });
         const target = [S.C[0] + drift[0], 0, S.C[1] + drift[2]];
         target[1] = S.H(target[0], target[2]) + 0.04 * dist;
@@ -2966,7 +2970,7 @@ Kit.start({
               if (style === 'eco') part(boxList, lot.x, lot.y + hNow, lot.z, lot.rot, fw * 0.7, 2.5, fd * 0.7, 0, 0, 20, prog, lot.seed, 0, 1, v);
             }
             // A crane over a tall building being built.
-            if (prog < 0.95 && h > 25 && era >= 7) {
+            if (prog < 0.95 && h > 25 && era >= 7 && lot.seed < 0.45) {
               const cx = lot.x + Math.cos(lot.rot + 1.2) * lot.w * 0.6, cz = lot.z + Math.sin(lot.rot + 1.2) * lot.w * 0.6;
               const top = h * 1.1 + 10;
               part(boxList, cx, lot.y, cz, lot.rot, 2, top, 2, 0, 0, 24, 1, 0, 0, 1, 0);
@@ -3180,7 +3184,7 @@ Kit.start({
             const [x, z, hd] = along(m.poly, s);
             const y = S.H(x, z) + 20 + m.alt * bounce;
             pushMover(x, y, z, hd, 5, 2.4, 1.4, 7, [0.85, 0.87, 0.9], 1);
-            addGlow(x, y + 0.5, z, 4, 0.6, 1.6, 2.2);
+            addGlow(x, y + 0.5, z, 2, 0.3 * night, 0.8 * night, 1.1 * night);
             flyersNow++;
           }
         }
@@ -3194,7 +3198,7 @@ Kit.start({
             if (year < lp[3] || Math.hypot(lp[0] - S.C[0], lp[2] - S.C[1]) > rr * 1.02) continue;
             const [pl] = pulses.length ? pulseAt(lp[0], lp[2]) : [0];
             const b = lampOn * (0.7 + 0.3 * lp[4]) + pl * 1.5;
-            addGlow(lp[0], lp[1] + 6, lp[2], year < 1890 ? 4 : 7, lampCol[0] * b, lampCol[1] * b, lampCol[2] * b);
+            addGlow(lp[0], lp[1] + 6, lp[2], year < 1890 ? 1.4 : 2.2, lampCol[0] * b * 0.6, lampCol[1] * b * 0.6, lampCol[2] * b * 0.6);
           }
         }
         for (const hu of S.huts) {
@@ -3458,8 +3462,8 @@ Kit.start({
         const blur = k.num('dof', 0.5, 0, 1);
         const focus = Math.hypot(eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]);
         gl.uniform1f(lens.u.uFocus, focus);
-        gl.uniform1f(lens.u.uAperture, 9 * blur * scene.h / 540);
-        gl.uniform1f(lens.u.uMaxBlur, Math.max(1, 8 * blur * scene.h / 540));
+        gl.uniform1f(lens.u.uAperture, 4.5 * blur * scene.h / 540);
+        gl.uniform1f(lens.u.uMaxBlur, Math.max(1, 5 * blur * scene.h / 540));
         gl.uniform1i(lens.u.uSamples, blur > 0 ? k.tiered(10, 20, 32, 48) : 1);
         gl.bindTexture(gl.TEXTURE_2D, scene.tex);
         gl.generateMipmap(gl.TEXTURE_2D);
@@ -3468,10 +3472,12 @@ Kit.start({
         // The taps' spacing (px) in the blur's disc, and the mipmap that blurs to it; the bloom's levels
         // by the target's size against 540 rows (the same spread on the screen at any quality).
         const taps = blur > 0 ? k.tiered(10, 20, 32, 48) : 1;
-        const maxBlur = Math.max(1, 8 * blur * scene.h / 540);
+        const maxBlur = Math.max(1, 5 * blur * scene.h / 540);
         const spacing = maxBlur * Math.sqrt(Math.PI / taps);
         const tapLod = clamp(Math.log2(Math.max(1, spacing * 0.75)), 0, 4);
         gl.uniform1f(lens.u.uTapLod, tapLod);
+        // Exposure: a bright day's lower (its colours kept), the night's higher.
+        gl.uniform1f(lens.u.uExposure, 0.78 + 0.5 * night + 0.15 * dusk);
         // What blooms: by night the lights over the dark; by day only what outshines the day.
         gl.uniform1f(lens.u.uBloomFloor, 0.1 + 1.1 * (1 - night));
         gl.uniform1f(lens.u.uLodBase, Math.max(0, Math.log2(scene.h / 540)));
