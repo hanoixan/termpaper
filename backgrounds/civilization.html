@@ -2372,7 +2372,8 @@ out vec4 o;
 void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0;
   float d = dot(q, q);
-  float a = exp(-d * 4.0) + 0.6 * exp(-d * 30.0);
+  // Gaussian, brought down to exactly nothing at the sprite's edge (no square shows round a big one).
+  float a = max(0.0, (exp(-d * 4.0) - exp(-4.0)) / (1.0 - exp(-4.0))) + 0.6 * exp(-d * 30.0);
   o = vec4(vCol * a, 0.0);
 }`;
 // The lens: depth of field, a bloom of the brightest lights, the film's tone.
@@ -2381,7 +2382,7 @@ in vec2 vUv;
 out vec4 o;
 uniform sampler2D uScene;
 uniform vec2 uTexel;
-uniform float uFocus, uAperture, uMaxBlur, uBloom;
+uniform float uFocus, uAperture, uMaxBlur, uBloom, uLodBase, uTapLod, uBloomFloor;
 uniform int uSamples;
 float coc(float dist) { return clamp(abs(1.0 - uFocus / max(dist, 0.1)) * uAperture, 0.0, uMaxBlur); }
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -2396,7 +2397,9 @@ void main() {
     float fi = float(i);
     float rad = sqrt(fi / float(uSamples)) * uMaxBlur;
     vec2 off = vec2(cos(fi * golden), sin(fi * golden)) * rad;
-    vec4 s = texture(uScene, vUv + off * uTexel);
+    // Each tap read from the scene blurred to about the taps' spacing (its mipmap), so a small bright
+    // light out of focus spreads into a soft disc, never a ring of copies of itself.
+    vec4 s = textureLod(uScene, vUv + off * uTexel, uTapLod);
     float rs = coc(s.a);
     float w = smoothstep(rad - 1.0, rad + 0.5, s.a < c0.a ? rs : max(rs, r0));
     w *= 1.0 + 2.0 * smoothstep(1.0, 4.0, dot(s.rgb, vec3(0.3, 0.5, 0.2)));
@@ -2404,10 +2407,16 @@ void main() {
     wsum += w;
   }
   vec3 col = sum / wsum;
-  // Bloom: the scene's light, blurred, above a threshold.
+  // Bloom: the scene's light blurred by its mipmaps (each level a wider, smooth spread of it, the same
+  // size on the screen at any quality: uLodBase), what stands above the scene round it added. (Taps at
+  // fixed offsets drew a small bright fire as a ring of dots, wider at a higher quality.)
   vec3 b = vec3(0.0);
-  for (int i = 0; i < 8; i++) { float a = float(i) * 0.785; b += max(texture(uScene, vUv + vec2(cos(a), sin(a)) * uTexel * 6.0).rgb - 1.0, 0.0); b += max(texture(uScene, vUv + vec2(cos(a + 0.4), sin(a + 0.4)) * uTexel * 16.0).rgb - 1.0, 0.0) * 0.6; }
-  col += b * uBloom * 0.06;
+  for (int i = 0; i < 4; i++) {
+    float lod = uLodBase + 2.0 + float(i);
+    vec3 m = textureLod(uScene, vUv, lod).rgb;
+    b += max(m - uBloomFloor, 0.0) * (0.55 - 0.1 * float(i));
+  }
+  col += b * uBloom * 0.5;
   vec2 vq = vUv - 0.5;
   col *= 1.0 - 0.3 * dot(vq, vq);
   // A little more colour and contrast, as a photograph's.
@@ -2542,7 +2551,7 @@ Kit.start({
       const tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, floatTarget ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, floatTarget ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -2619,6 +2628,8 @@ Kit.start({
     let drawnCounts = [0, 0, 0, 0];
     k.info(() => ({ ...shown, digest: (() => { let h = 0x811c9dc5; const f = (arr, n) => { for (let i = 0; i < n; i++) h = Math.imul(h ^ Math.round(arr[i] * 100), 0x01000193); }; f(boxData, drawnCounts[0] * 16); f(rndData, drawnCounts[1] * 16); f(moverData, drawnCounts[2] * 12); f(glowData, drawnCounts[3] * 8); return (h >>> 0).toString(16); })() }));
     let lastPace = null, paceChange = null;
+    // (The lens as it was last set: its taps' spacing against what each tap reads, and its bloom's kind.)
+    let lensReading = null;
     let partsMemo = { key: undefined, standing: 0, rising: 0, landmarks: 0, wallsUp: 0, nb: 0, nrd: 0 };
     return {
       resize(w, h) { make(w, h); },
@@ -2977,7 +2988,16 @@ Kit.start({
           const [pl] = pulses.length ? pulseAt(hu.x, hu.z) : [0];
           const fl = 0.75 + 0.25 * Math.sin(T * 9 + hu.seed * 40) * Math.sin(T * 5.3 + hu.seed * 9);
           const b = (0.25 + night * 1.6 + pl * 2.2) * fl;
-          addGlow(hu.x + 6, hu.y + 0.6, hu.z + 3, 3.5, 2.6 * b, 1.1 * b, 0.25 * b);
+          // The fire: a white-yellow core, and flames above it
+          // flickering each at its own pace, reddening as they rise.
+          const fx = hu.x + 6, fz = hu.z + 3;
+          addGlow(fx, hu.y + 0.45, fz, 1.4, 3.2 * b, 2.4 * b, 1.1 * b);
+          for (let t = 0; t < 4; t++) {
+            const ph = T * (6 + 2.3 * t) + hu.seed * 30 + t * 1.7;
+            const up = 0.7 + 0.45 * t + 0.25 * Math.sin(ph);
+            const fb = b * (0.8 - 0.15 * t) * (0.7 + 0.3 * Math.sin(ph * 1.3 + 2));
+            addGlow(fx + 0.25 * Math.sin(ph * 0.7 + t), hu.y + up, fz + 0.25 * Math.cos(ph * 0.9 + t), 1.1 - 0.15 * t, 2.8 * fb, (1.5 - 0.3 * t) * fb, 0.25 * fb);
+          }
         }
         // Onsets also light whole windows' worth of a district by day: a glow over its streets.
         for (const p of pulses) if (p.light > 0.01) {
@@ -3057,7 +3077,7 @@ Kit.start({
           radius: Math.round(rr), lots: S.lots.length, buildings: standing, rising, landmarks, walls: wallsUp, parts: nb + nrd,
           roads: S.roadsAt(year), cars: carsNow, people: peopleNow, boats: boatsNow, trains: trainsNow, flyers: flyersNow, herds: herdsNow,
           glows: ng, sea: +sea.toFixed(1), sun: +sunAlt.toFixed(1), night: +night.toFixed(2), festival: +festival.toFixed(2), fireworks,
-          pulses: pulses.length, camera: Math.round(dist), plan: S.growth,
+          pulses: pulses.length, camera: Math.round(dist), plan: S.growth, lens: lensReading,
           // Whether the sound's events and gate reach the city (the harness's reading, with made-up sound).
           reacting: { district: pulses.some((p) => p.light > 0.01), surge: pulses.some((p) => p.surge > 0.01), festival: festival > 0.01 && (fireworks > 0 || lanternsLit > 0) },
         };
@@ -3212,7 +3232,20 @@ Kit.start({
         gl.uniform1f(lens.u.uAperture, 9 * blur * scene.h / 540);
         gl.uniform1f(lens.u.uMaxBlur, Math.max(1, 8 * blur * scene.h / 540));
         gl.uniform1i(lens.u.uSamples, blur > 0 ? k.tiered(10, 20, 32, 48) : 1);
+        gl.bindTexture(gl.TEXTURE_2D, scene.tex);
+        gl.generateMipmap(gl.TEXTURE_2D);
         gl.uniform1f(lens.u.uBloom, 1);
+        // The taps' spacing (px) in the blur's disc, and the mipmap that blurs to it; the bloom's levels
+        // by the target's size against 540 rows (the same spread on the screen at any quality).
+        const taps = blur > 0 ? k.tiered(10, 20, 32, 48) : 1;
+        const maxBlur = Math.max(1, 8 * blur * scene.h / 540);
+        const spacing = maxBlur * Math.sqrt(Math.PI / taps);
+        const tapLod = clamp(Math.log2(Math.max(1, spacing * 0.75)), 0, 4);
+        gl.uniform1f(lens.u.uTapLod, tapLod);
+        // What blooms: by night the lights over the dark; by day only what outshines the day.
+        gl.uniform1f(lens.u.uBloomFloor, 0.1 + 1.1 * (1 - night));
+        gl.uniform1f(lens.u.uLodBase, Math.max(0, Math.log2(scene.h / 540)));
+        lensReading = { taps, spacing: +spacing.toFixed(2), tapLod: +tapLod.toFixed(2), footprint: +Math.pow(2, tapLod).toFixed(2), bloom: 'mipmaps', smooth: spacing <= 2 * Math.pow(2, tapLod) + 0.01 };
         k.fullscreen();
       },
     };
