@@ -9087,8 +9087,8 @@
     },
     {
       "id": "civilization-timeline",
-      "title": "Civilization's era follows the date, its buildings grow in number over time, and the sound reaches the city",
-      "text": "Civilization at a forced moment and a forced date (`year`): at 10500 BCE the ice age, at 1350 the middle ages, at 1890 the industrial city, at 2300 the far future; and held at an era by its Era setting (`hold=medieval`), the middle ages. Its plan says the buildings standing grow in number from 4000 BCE to 2020 and are many times more at the end than at the start (`plan.ok`). Then at night with made-up sound (onsets of each group, the loudness gate open): an onset lights a district and sends a surge of traffic through it, and the gate brings festival lanterns and fireworks.",
+      "title": "Civilization's era follows the date, its buildings grow in number, its river runs unbroken, its fires glow without rings, and the sound reaches the city",
+      "text": "Civilization at a forced moment and a forced date (`year`): at 10500 BCE the ice age, at 1350 the middle ages, at 1890 the industrial city, at 2300 the far future; and held at an era by its Era setting (`hold=medieval`), the middle ages. Its plan says the buildings standing grow in number from 4000 BCE to 2020 and are many times more at the end than at the start (`plan.ok`). Then at night with made-up sound (onsets of each group, the loudness gate open): an onset lights a district and sends a surge of traffic through it, and the gate brings festival lanterns and fireworks. At 1890 its river's course joins end to end (each piece of it ends where the next begins, none longer than 40 m) and its surface never rises downstream (`river.joined`). Then a camp at night at 9000 BCE (`lenstest`): round a fire, the picture's light at each radius from 3 to 30 px ripples little round the circle (its angular harmonics 6 to 16, over its mean, under 0.6: a ring of dots, as the old bloom drew, gave 0.9 to 1.1), at quality 50% and again at 100%; its bloom is the scene's mipmaps and its depth of field's taps no wider apart than what each reads.",
       "kind": "auto",
       "run": [
         {
@@ -9177,7 +9177,8 @@
             "page": "civilization",
             "sampleMs": 400,
             "want": {
-              "info.extra.era": "industrial"
+              "info.extra.era": "industrial",
+              "info.extra.river.joined": true
             },
             "timeoutMs": 20000
           },
@@ -9271,6 +9272,64 @@
               "info.extra.reacting.district": true,
               "info.extra.reacting.surge": true,
               "info.extra.reacting.festival": true
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-12-21T23:00:00Z&year=-9000&light=night&lenstest=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 400,
+            "want": {
+              "info.extra.lens.bloom": "mipmaps",
+              "info.extra.lens.smooth": true,
+              "info.extra.lens.test.noRing": true
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 400,
+            "want": {
+              "info.quality": 1,
+              "info.extra.lens.test.noRing": true
             },
             "timeoutMs": 20000
           },
