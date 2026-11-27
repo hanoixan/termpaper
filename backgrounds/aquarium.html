@@ -2109,7 +2109,10 @@ Kit.start({
       const order = SPECIES.map((sp, i) => [Kit.rand(k.seed, 'species', i), i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
       return order;
     })();
-    const fishData = new Float32Array(MAX_FISH * 12);
+    // Every kind's fish in one buffer, each kind its own stretch of it, written whole once a frame: a buffer
+    // written again within a frame, after a draw that reads it, can reach that draw under some engines
+    // (WebKit's on Metal, at times Chromium's), and two draws of one moment would differ.
+    const fishData = new Float32Array(SPECIES.length * MAX_FISH * 12);
     const fishBuf = k.buffer(fishData, gl.DYNAMIC_DRAW);
     // Each kind's mesh, finer at the higher tiers (rounder bodies, smoother bends), made once a tier.
     const meshSets = new Map();
@@ -2117,7 +2120,20 @@ Kit.start({
       if (!meshSets.has(tier)) {
         meshSets.set(tier, SPECIES.map((sp) => {
           const data = new Float32Array(fishMesh(sp, [24, 32, 40, 44][tier], [16, 20, 26, 28][tier]));
-          const vao = k.mesh(fishProg, [{ buffer: k.buffer(data), layout: [['aPos', 3], ['aNrm', 3], ['aBody', 3], ['aFin', 4]] }, { buffer: fishBuf, layout: [['aFish', 4], ['aHead', 4], ['aMove', 4]], divisor: 1 }]);
+          const vao = k.mesh(fishProg, [{ buffer: k.buffer(data), layout: [['aPos', 3], ['aNrm', 3], ['aBody', 3], ['aFin', 4]] }]);
+          // (its instances: its kind's stretch of the shared buffer)
+          const base = SPECIES.indexOf(sp) * MAX_FISH * 12 * 4;
+          gl.bindVertexArray(vao);
+          gl.bindBuffer(gl.ARRAY_BUFFER, fishBuf);
+          [['aFish', 0], ['aHead', 16], ['aMove', 32]].forEach(([name, off]) => {
+            const loc = gl.getAttribLocation(fishProg, name);
+            if (loc < 0) return;
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 48, base + off);
+            gl.vertexAttribDivisor(loc, 1);
+          });
+          gl.bindVertexArray(null);
+          gl.bindBuffer(gl.ARRAY_BUFFER, null);
           return { vao, count: data.length / 13 };
         }));
       }
@@ -2374,23 +2390,23 @@ Kit.start({
         gl.uniform3fv(fishProg.u.uEye, eye);
         const meshes = meshesFor(k.tier);
         // The bodies first, then the fins over them, see-through (their depth not written).
+        const counts = SPECIES.map(() => 0);
+        for (const f of fish) { fishData.set(f.data, (f.sp * MAX_FISH + counts[f.sp]) * 12); counts[f.sp]++; }
+        gl.bindBuffer(gl.ARRAY_BUFFER, fishBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, fishData, gl.DYNAMIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
         for (const pass of [0, 1]) {
           gl.uniform1i(fishProg.u.uPass, pass);
           if (pass) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.disable(gl.CULL_FACE); }
           for (let sp = 0; sp < SPECIES.length; sp++) {
-            const mine = fish.filter((f) => f.sp === sp);
-            if (!mine.length) continue;
+            if (!counts[sp]) continue;
             const spec = SPECIES[sp];
             gl.uniform1i(fishProg.u.uKind, sp);
             gl.uniform4fv(fishProg.u.uHead, heads[sp]);
             gl.uniform3fv(fishProg.u.uIris, spec.iris);
             gl.uniform4f(fishProg.u.uSkin, spec.scale, 0.42, 0, sp === 4 ? 0.45 : 0.22);
-            mine.forEach((f, q) => fishData.set(f.data, q * 12));
-            gl.bindBuffer(gl.ARRAY_BUFFER, fishBuf);
-            gl.bufferSubData(gl.ARRAY_BUFFER, 0, fishData, 0, mine.length * 12);
-            gl.bindBuffer(gl.ARRAY_BUFFER, null);
             gl.bindVertexArray(meshes[sp].vao);
-            gl.drawArraysInstanced(gl.TRIANGLES, 0, meshes[sp].count, mine.length);
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, meshes[sp].count, counts[sp]);
           }
           if (pass) { gl.disable(gl.BLEND); gl.depthMask(true); }
         }

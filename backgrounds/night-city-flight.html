@@ -2363,11 +2363,12 @@ Kit.start({
     const buildVao = k.mesh(build, [{ buffer: k.buffer(box), layout: [['aPos', 3], ['aNrm', 3]] }]);
     // The cars: each model's mesh, fine for the near ones and plain for the far, sharing one buffer of
     // instances (filled for each draw).
-    const carData = new Float32Array(Math.max(MAX_CARS, MAX_PARKED) * 8);
-    const carBuf = k.buffer(carData, gl.DYNAMIC_DRAW);
+    // (each model and fineness its own buffer of instances, filled once a frame: a buffer written again
+    // within a frame, after a draw that reads it, can reach that draw under some engines, WebKit's on Metal)
     const carMeshes = MODELS.map((m) => [true, false].map((fine) => {
       const data = carMesh(m, fine);
-      return { count: data.length / 7, vao: k.mesh(car, [{ buffer: k.buffer(data), layout: [['aPos', 3], ['aNrm', 3], ['aMat', 1]] }, { buffer: carBuf, layout: [['aCar', 4], ['aLook', 4]], divisor: 1 }]) };
+      const inst = k.buffer(new Float32Array((MAX_CARS + MAX_PARKED) * 8), gl.DYNAMIC_DRAW);
+      return { count: data.length / 7, inst, vao: k.mesh(car, [{ buffer: k.buffer(data), layout: [['aPos', 3], ['aNrm', 3], ['aMat', 1]] }, { buffer: inst, layout: [['aCar', 4], ['aLook', 4]], divisor: 1 }]) };
     }));
     // Each frame's cars by model and fineness (place, heading, paint, braking), filled in place.
     const carLists = MODELS.map(() => [new Float32Array(MAX_CARS * 8 + MAX_PARKED * 8), new Float32Array(MAX_CARS * 8 + MAX_PARKED * 8)]);
@@ -2789,7 +2790,7 @@ Kit.start({
           for (const lod of [0, 1]) {
             const n = carCounts[mi][lod];
             if (!n) continue;
-            gl.bindBuffer(gl.ARRAY_BUFFER, carBuf);
+            gl.bindBuffer(gl.ARRAY_BUFFER, carMeshes[mi][lod].inst);
             gl.bufferSubData(gl.ARRAY_BUFFER, 0, carLists[mi][lod], 0, n * 8);
             gl.bindBuffer(gl.ARRAY_BUFFER, null);
             gl.bindVertexArray(carMeshes[mi][lod].vao);
