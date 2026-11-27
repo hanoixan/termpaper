@@ -22,6 +22,14 @@ function pane(on = true, cols = 40, commands: string[] | null = null) {
 const run = (typed: string, output = 'out') => `${A}$ ${B}${typed}\r\n${C}${output}\r\n${D}`;
 
 describe("a pane's previous commands, from its shell's prompt marks", () => {
+  it("is the same with each mark sent twice (Termpaper's own prompt hook beside a prompt's own integration)", async () => {
+    const { term, history } = pane();
+    // Both integrations' A and B at the prompt, both C as it runs, both D after it.
+    await write(term, `${A}${A}$ ${B}${B}git status\r\n${C}${C}out\r\n${D}${D}`);
+    await write(term, `${A}$ ${B}${B}ls\r\n${C}${C}${D}`);
+    expect(history.commands).toEqual(['ls', 'git status']);
+  });
+
   it('keeps what was typed between the prompt (B) and the run (C), the newest first, each once', async () => {
     const { term, history } = pane();
     await write(term, run('git status'));

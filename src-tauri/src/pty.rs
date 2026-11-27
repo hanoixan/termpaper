@@ -78,11 +78,29 @@ impl PtySession {
 /// a leading space, never at the first prompt (whose entry is this script's own). It runs
 /// after the profile, so it wraps whatever prompt the profile set, and does nothing
 /// if the profile already did this.
+///
+/// The prompt marks (OSC 133, as bash's `BASH_MARKS_END`): `D;status` after a command ran, then `A`
+/// before the prompt and `B` after it, unless the prompt has marks of its own (`]133;` in it: oh-my-posh,
+/// Windows Terminal's or VS Code's integration); and `C` as a line is accepted, from PSReadLine's
+/// AddToHistoryHandler, which runs before the line does (ahead of the profile's own handler, kept and
+/// called, or PSReadLine's default). Without PSReadLine there is no C, so no command is taken.
 const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
   $global:__termpaperToken = $env:TERMPAPER_HISTORY_TOKEN
   Remove-Item Env:\TERMPAPER_HISTORY_TOKEN -ErrorAction SilentlyContinue
   $global:__termpaperPrompt = $function:prompt
+  if (Get-Module PSReadLine) {
+    $global:__termpaperAddToHistory = (Get-PSReadLineOption).AddToHistoryHandler
+    Set-PSReadLineOption -AddToHistoryHandler {
+      param([string]$line)
+      $global:__termpaperRan = $true
+      [Console]::Write("$([char]27)]133;C$([char]7)")
+      $prev = $global:__termpaperAddToHistory
+      if ($prev -is [scriptblock]) { & $prev $line } elseif ($prev) { $prev.Invoke($line) } else { $true }
+    }
+  }
   function global:prompt {
+    $ok = $global:?
+    $code = if ($ok) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
     $loc = $executionContext.SessionState.Path.CurrentLocation
     $osc = if ($loc.Provider.Name -eq 'FileSystem') { "$([char]27)]9;9;`"$($loc.ProviderPath)`"$([char]27)\" } else { '' }
     $h = Get-History -Count 1
@@ -94,7 +112,13 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
       $c = ($h.CommandLine -replace '\p{Cc}', ' ').Trim()
       if ($c -and -not $h.CommandLine.StartsWith(' ')) { $osc += "$([char]27)]1339;last-command;$($global:__termpaperToken);$c$([char]27)\" }
     }
-    $osc + (& $global:__termpaperPrompt)
+    if ($global:__termpaperRan) {
+      $global:__termpaperRan = $false
+      $osc = "$([char]27)]133;D;$code$([char]7)" + $osc
+    }
+    $text = [string](& $global:__termpaperPrompt)
+    if ($text.Contains(']133;')) { return $osc + $text }
+    $osc + "$([char]27)]133;A$([char]7)" + $text + "$([char]27)]133;B$([char]7)"
   }
 }"#;
 
@@ -150,11 +174,18 @@ fn takes_history_token_with(shell: &str, zsh_hooked: bool, prompt_command: Optio
     }
 }
 
-/// bash's hooks, ahead of an `inherited` `PROMPT_COMMAND`: `cwd` (the folder report) unless the
-/// inherited one reports the folder already (`has_cwd`), and the last command unless it reports
-/// that already (a Termpaper inside a Termpaper's pane).
+/// bash's hooks, around an `inherited` `PROMPT_COMMAND`: first the end of the last command
+/// (`BASH_MARKS_END`, which must read its status before anything else runs), `cwd` (the folder
+/// report) unless the inherited one reports the folder already (`has_cwd`), the last command unless
+/// it reports that already (a Termpaper inside a Termpaper's pane), the inherited one, and last the
+/// prompt's marks (`BASH_MARKS_PROMPT`, after anything that sets the prompt). The marks are left out
+/// when the inherited one prints them already.
 fn bash_hooks(cwd: &str, has_cwd: bool, inherited: &str) -> Option<String> {
+    let marks = !inherited.contains("]133;");
     let mut parts: Vec<&str> = Vec::new();
+    if marks {
+        parts.push(BASH_MARKS_END);
+    }
     if !has_cwd {
         parts.push(cwd);
     }
@@ -167,8 +198,29 @@ fn bash_hooks(cwd: &str, has_cwd: bool, inherited: &str) -> Option<String> {
     if !inherited.is_empty() {
         parts.push(inherited);
     }
+    if marks {
+        parts.push(BASH_MARKS_PROMPT);
+    }
     Some(parts.join(";"))
 }
+
+/// The shell's prompt marks (OSC 133, as src/command-history.ts and src/startup-input.ts read them),
+/// in bash: `D;status` at each prompt after the first (the last command's end, with its status: the
+/// `PROMPT_COMMAND`'s first `$?`, or the one `BASH_START_DIR` kept before it changed it), then
+/// (`BASH_MARKS_PROMPT`) `A` at the prompt's start and `B` at its end, added to `PS1`, and `C` where
+/// a command starts to run, added to `PS0` (bash 4.4 and later). An older bash (the Mac's 3.2) has no
+/// `PS0`: its C comes from a DEBUG trap, set once at the first prompt where no DEBUG trap is set
+/// already (with one of the user's, there is no C, so no command is taken), which marks the first
+/// command after each prompt, `__termpaper_ready` set last in the `PROMPT_COMMAND`; the
+/// `PROMPT_COMMAND`'s own first command (after an empty line) is no command. A prompt that has marks of its own (Starship, oh-my-posh, an
+/// editor's integration: `]133;` in it) is left as it is, and so is one already given them, so they
+/// are added once; the user's own `PS1` and `PS0` are kept, after A and before B, and before C. A
+/// mark sent twice by two integrations is harmless: the history takes a command from the last B to
+/// the first C after it, and a second C or D finds nothing to take.
+const BASH_MARKS_END: &str = r#"__termpaper_st=${__termpaper_st-$?}; [ -z "${__termpaper_marked-}" ] || builtin printf '\e]133;D;%s\a' "$__termpaper_st"; __termpaper_marked=1; unset __termpaper_st"#;
+
+/// See `BASH_MARKS_END`.
+const BASH_MARKS_PROMPT: &str = r#"case "${PS1-}" in *']133;'*) ;; *) PS1='\[\e]133;A\a\]'"${PS1-}"'\[\e]133;B\a\]' ;; esac; case "${PS0-}" in *']133;'*) ;; *) PS0='\e]133;C\a'"${PS0-}" ;; esac; [ -n "${__termpaper_dbg+x}" ] || { __termpaper_dbg=; if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )) && [ -z "$(builtin trap -p DEBUG)" ]; then builtin trap '[ -z "${__termpaper_ready-}" ] || { unset __termpaper_ready; case "$BASH_COMMAND" in __termpaper_st=*) ;; *) builtin printf "\e]133;C\a" ;; esac; }' DEBUG; fi; }; __termpaper_ready=1"#;
 
 /// bash `PROMPT_COMMAND` that reports the working directory as a Windows path
 /// (OSC 9;9): `cygpath -w` under Git Bash, `wslpath -w` under WSL, run only when
@@ -290,7 +342,9 @@ fn cwd_report_setup_on(
 
 /// bash's `PROMPT_COMMAND` prefix that enters `TERMPAPER_START_DIR` (`~` as bash's own home) once, at
 /// the first prompt, and forgets it: before the first prompt, after the shell's startup files.
-const BASH_START_DIR: &str = r#"[ -n "${TERMPAPER_START_DIR-}" ] && { cd -- "${TERMPAPER_START_DIR/#\~/$HOME}" 2>/dev/null; unset TERMPAPER_START_DIR; }"#;
+/// The last command's status is kept first (`__termpaper_st`), for the prompt marks' D
+/// (`BASH_MARKS_END`), which this test would otherwise change.
+const BASH_START_DIR: &str = r#"__termpaper_st=$?; [ -n "${TERMPAPER_START_DIR-}" ] && { cd -- "${TERMPAPER_START_DIR/#\~/$HOME}" 2>/dev/null; unset TERMPAPER_START_DIR; }"#;
 
 /// Whether a pane's folder `dir` is one bash on a Windows host (`windows`; WSL's bash, Git Bash) must
 /// enter itself: a POSIX path (`/home/me`, `/c/x`, `~`, `~/x`), which is no Windows folder for the
@@ -967,7 +1021,9 @@ mod tests {
         let env = with_bash_start_dir(env, " ~/code ", None, None);
         let pc = env_of(&env, "PROMPT_COMMAND").unwrap();
         assert!(
-            pc.starts_with(&format!("{BASH_START_DIR};{BASH_CWD_REPORT}")),
+            pc.starts_with(&format!(
+                "{BASH_START_DIR};{BASH_MARKS_END};{BASH_CWD_REPORT}"
+            )),
             "{pc}"
         );
         assert_eq!(
@@ -1156,14 +1212,24 @@ mod tests {
         let (_, env) = cwd_report_setup_on(false, "/bin/bash", None, Some("history -a"), None);
         assert!(env_of(&env, "PROMPT_COMMAND")
             .unwrap()
-            .ends_with(";history -a"));
+            .ends_with(&format!(";history -a;{BASH_MARKS_PROMPT}")));
         // One reporting the folder already gets the last command's report alone; one reporting both, nothing.
         let inherited = r#"printf "\e]7;file://h/x\e\\""#;
         let (_, env) = cwd_report_setup_on(false, "/bin/bash", None, Some(inherited), None);
         let pc = env_of(&env, "PROMPT_COMMAND").expect("PROMPT_COMMAND");
-        assert_eq!(pc, format!("{BASH_LAST_COMMAND};{inherited}"));
+        assert_eq!(
+            pc,
+            format!("{BASH_MARKS_END};{BASH_LAST_COMMAND};{inherited};{BASH_MARKS_PROMPT}")
+        );
         let both = format!("{inherited}; printf '\\e]1339;last-command;x\\e\\\\'");
         let (_, env) = cwd_report_setup_on(false, "/bin/bash", None, Some(&both), None);
+        assert_eq!(
+            env_of(&env, "PROMPT_COMMAND").unwrap(),
+            format!("{BASH_MARKS_END};{both};{BASH_MARKS_PROMPT}")
+        );
+        // One reporting all three (a Termpaper in a Termpaper's pane): left alone.
+        let all = format!("{both}; printf '\\e]133;A\\a'");
+        let (_, env) = cwd_report_setup_on(false, "/bin/bash", None, Some(&all), None);
         assert!(env.is_empty());
     }
 
@@ -1272,8 +1338,14 @@ mod tests {
             Some("FOO/p:BAR"),
         );
         let pc = env_of(&env, "PROMPT_COMMAND").unwrap();
-        assert!(pc.starts_with(BASH_CWD_REPORT), "{pc}");
-        assert!(pc.ends_with(";history -a"), "{pc}");
+        assert!(
+            pc.starts_with(&format!("{BASH_MARKS_END};{BASH_CWD_REPORT}")),
+            "{pc}"
+        );
+        assert!(
+            pc.ends_with(&format!(";history -a;{BASH_MARKS_PROMPT}")),
+            "{pc}"
+        );
         assert_eq!(
             env_of(&env, "WSLENV").as_deref(),
             Some("FOO/p:BAR:PROMPT_COMMAND:TERMPAPER_HISTORY_TOKEN")
@@ -1288,6 +1360,78 @@ mod tests {
         let (_, env) =
             cwd_report_setup_on(true, "bash.exe", None, Some(&pc), Some("PROMPT_COMMAND"));
         assert!(env.is_empty());
+    }
+
+    #[test]
+    fn bash_marks_its_prompts_once_around_the_users_own_hooks() {
+        // The end mark reads the status first; the prompt's marks come after the inherited hook.
+        let pc = bash_hooks(BASH_CWD_REPORT_POSIX, false, "starship_precmd").unwrap();
+        assert!(pc.starts_with(BASH_MARKS_END), "{pc}");
+        assert!(
+            pc.ends_with(&format!(";starship_precmd;{BASH_MARKS_PROMPT}")),
+            "{pc}"
+        );
+        assert!(BASH_MARKS_END.starts_with(r#"__termpaper_st=${__termpaper_st-$?};"#));
+        // D only after the first prompt, with the status kept.
+        assert!(BASH_MARKS_END.contains(
+            r#"[ -z "${__termpaper_marked-}" ] || builtin printf '\e]133;D;%s\a' "$__termpaper_st""#
+        ));
+        // The start-folder prefix keeps the status before its own test changes it.
+        assert!(BASH_START_DIR.starts_with("__termpaper_st=$?;"));
+        // A and B around the user's PS1, C ahead of the user's PS0, each only where no mark is yet.
+        assert!(BASH_MARKS_PROMPT.contains(r#"case "${PS1-}" in *']133;'*) ;; *) PS1='\[\e]133;A\a\]'"${PS1-}"'\[\e]133;B\a\]' ;; esac"#));
+        assert!(BASH_MARKS_PROMPT
+            .contains(r#"case "${PS0-}" in *']133;'*) ;; *) PS0='\e]133;C\a'"${PS0-}" ;; esac"#));
+        // Before 4.4, C from a DEBUG trap set once where none is, armed last at each prompt.
+        assert!(
+            BASH_MARKS_PROMPT.contains(r#"[ -z "$(builtin trap -p DEBUG)" ]; then builtin trap '"#)
+        );
+        assert!(BASH_MARKS_PROMPT.ends_with("__termpaper_ready=1"));
+        // An inherited hook that marks already (a Termpaper in a Termpaper's pane): no second set.
+        let marked = bash_hooks(BASH_CWD_REPORT_POSIX, false, "printf '\\e]133;A\\a'").unwrap();
+        assert!(
+            !marked.contains(BASH_MARKS_END) && !marked.contains(BASH_MARKS_PROMPT),
+            "{marked}"
+        );
+    }
+
+    #[test]
+    fn powershell_marks_its_prompts_and_chains_the_history_handler() {
+        let w = POWERSHELL_CWD_REPORT;
+        // The status first, D only after a line ran, A and B around the prompt unless it has marks.
+        assert!(w.contains("$ok = $global:?"), "{w}");
+        assert!(
+            w.contains(r#"$osc = "$([char]27)]133;D;$code$([char]7)" + $osc"#),
+            "{w}"
+        );
+        assert!(
+            w.contains("if ($text.Contains(']133;')) { return $osc + $text }"),
+            "{w}"
+        );
+        assert!(
+            w.contains(
+                r#"$osc + "$([char]27)]133;A$([char]7)" + $text + "$([char]27)]133;B$([char]7)""#
+            ),
+            "{w}"
+        );
+        // C as a line is accepted, the profile's own handler (or PSReadLine's default) still asked.
+        assert!(
+            w.contains(
+                "$global:__termpaperAddToHistory = (Get-PSReadLineOption).AddToHistoryHandler"
+            ),
+            "{w}"
+        );
+        assert!(
+            w.contains(r#"[Console]::Write("$([char]27)]133;C$([char]7)")"#),
+            "{w}"
+        );
+        assert!(w.contains("if ($prev -is [scriptblock]) { & $prev $line } elseif ($prev) { $prev.Invoke($line) } else { $true }"), "{w}");
+    }
+
+    #[test]
+    fn cmd_gets_no_prompt_marks() {
+        let (_, env) = cwd_report_setup_on(true, "cmd.exe", None, None, None);
+        assert!(!format!("{env:?}").contains("133"), "{env:?}");
     }
 
     #[test]
@@ -2310,5 +2454,144 @@ mod last_command_tests {
     fn has_windows(program: &str) -> bool {
         crate::conpty_host::output_apart(std::process::Command::new("where").arg(program))
             .is_ok_and(|o| o.status.success())
+    }
+}
+
+/// End-to-end: a shell started through `spawn_shell` marks its prompts (OSC 133): B at the prompt's
+/// end, C as a command starts, D with its status after it, and A and B again at the next prompt, with
+/// no profile changes. PowerShell, Git Bash and WSL's bash on Windows (the last two skip if not
+/// installed), bash on Linux, and the Mac's own bash (3.2: its C from the DEBUG trap).
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+mod prompt_mark_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// `shell`'s output from its first prompt's B, after `command` (ending in CR) was typed there: the
+    /// marks seen, in order, and the output itself.
+    fn marks_around(shell: &str, command: &str) -> (Vec<String>, String) {
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut session, mut reader) =
+            spawn_shell(shell, 24, 120, None, &[], None).expect("spawn");
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let out_reader = out.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                out_reader.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        });
+        let text = || String::from_utf8_lossy(&out.lock().unwrap()).to_string();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut answered_dsr = false;
+        let mut typed_at: Option<usize> = None;
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            let now = text();
+            if !answered_dsr && now.contains("\x1b[6n") {
+                session.writer.write_all(b"\x1b[1;1R").unwrap();
+                session.writer.flush().unwrap();
+                answered_dsr = true;
+            }
+            match typed_at {
+                None => {
+                    if let Some(b) = now.find("\x1b]133;B") {
+                        // The prompt is drawn: a moment for the line editor, then the command.
+                        std::thread::sleep(Duration::from_millis(1500));
+                        session.writer.write_all(command.as_bytes()).unwrap();
+                        session.writer.flush().unwrap();
+                        typed_at = Some(b);
+                    }
+                }
+                Some(b) => {
+                    if now[b + 1..].matches("\x1b]133;B").count() >= 1
+                        && now[b..].contains("\x1b]133;D")
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        session.killer.kill();
+        let now = text();
+        let from = typed_at.unwrap_or(0);
+        let marks = now[from..]
+            .match_indices("\x1b]133;")
+            .map(|(i, _)| {
+                let rest = &now[from + i + 6..];
+                rest[..rest.find(['\x07', '\x1b']).unwrap_or(rest.len())].to_string()
+            })
+            .collect();
+        (marks, now)
+    }
+
+    fn check(shell: &str, command: &str) {
+        let (marks, out) = marks_around(shell, command);
+        // A prompt the line editor draws again (the Mac's readline did) marks A and B again.
+        assert_eq!(
+            marks.get(..5).unwrap_or(&marks),
+            ["B", "C", "D;0", "A", "B"],
+            "{shell}: the marks around one command; output {out:?}"
+        );
+        let c = out.find("\x1b]133;C").unwrap();
+        let d = out.find("\x1b]133;D").unwrap();
+        assert!(
+            out[c..d].contains("marks-ok"),
+            "{shell}: the command's output between C and D: {out:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_marks_its_prompts() {
+        check("powershell.exe", "Write-Output marks-ok\r");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn git_bash_marks_its_prompts() {
+        let Some(shell) = [
+            "C:/Program Files/Git/usr/bin/bash.exe",
+            "C:/Program Files/Git/bin/bash.exe",
+        ]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).is_file()) else {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        };
+        check(shell, "echo marks-ok\r");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wsl_bash_marks_its_prompts() {
+        if !std::path::Path::new("C:/Windows/System32/bash.exe").is_file()
+            || !crate::conpty_host::output_apart(
+                std::process::Command::new("wsl.exe").args(["-e", "true"]),
+            )
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
+            eprintln!("skipped: no WSL distribution");
+            return;
+        }
+        check("C:/Windows/System32/bash.exe", "echo marks-ok\r");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bash_marks_its_prompts() {
+        check("bash", "echo marks-ok\r");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macs_bash_marks_its_prompts() {
+        check("/bin/bash", "echo marks-ok\r");
     }
 }

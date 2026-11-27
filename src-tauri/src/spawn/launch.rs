@@ -252,11 +252,40 @@ if [[ -o interactive ]]; then
   }
   zshaddhistory_functions+=(__termpaper_addhistory)
   precmd_functions+=(__termpaper_last)
+  # The prompt marks (OSC 133, as bash's in src-tauri/src/pty.rs BASH_MARKS_END): D;status after a command
+  # ran, A before the prompt and B at its end (added to PS1), C as a command starts (preexec). A prompt with
+  # marks of its own (a theme's: `]133;` in a PS1 that is not the one given them here) gets neither A nor B.
+  # The marks' precmd goes last again before each command, after any that sets PS1 afresh (a theme's).
+  __termpaper_marks() {
+    local s=$?
+    emulate -L zsh
+    if [[ -n ${__termpaper_ran-} ]]; then
+      builtin printf '\e]133;D;%s\a' "$s"
+      unset __termpaper_ran
+    fi
+    if [[ $PS1 != "${__termpaper_ps1-}" ]]; then
+      [[ $PS1 == *']133;'* ]] && return $s
+      PS1+=$'%{\e]133;B\a%}'
+      typeset -g __termpaper_ps1=$PS1
+    fi
+    builtin printf '\e]133;A\a'
+    return $s
+  }
+  __termpaper_preexec() {
+    emulate -L zsh
+    typeset -g __termpaper_ran=1
+    builtin printf '\e]133;C\a'
+    precmd_functions=(${precmd_functions:#__termpaper_marks} __termpaper_marks)
+  }
+  precmd_functions+=(__termpaper_marks)
+  preexec_functions+=(__termpaper_preexec)
   # At the first prompt, after the user's .zshrc: the hooks again if that set their lists afresh.
   __termpaper_rehook() {
     emulate -L zsh
     (( ${zshaddhistory_functions[(Ie)__termpaper_addhistory]} )) || zshaddhistory_functions+=(__termpaper_addhistory)
     (( ${precmd_functions[(Ie)__termpaper_last]} )) || precmd_functions+=(__termpaper_last)
+    (( ${preexec_functions[(Ie)__termpaper_preexec]} )) || preexec_functions+=(__termpaper_preexec)
+    precmd_functions=(${precmd_functions:#__termpaper_marks} __termpaper_marks)
     (( ${precmd_functions[(Ie)__termpaper_cwd]} )) && return
     precmd_functions+=(__termpaper_cwd)
     __termpaper_cwd
@@ -754,6 +783,45 @@ mod tests {
         assert!(ZSH_ENV.contains(r#"ZDOTDIR="$__termpaper_zdotdir""#));
         // The hook again at the first prompt, if the user's .zshrc set precmd_functions afresh.
         assert!(ZSH_ENV.contains("sched +0 __termpaper_rehook"));
+        // The prompt marks: their precmd and preexec, kept last and listed again at the first prompt.
+        assert!(ZSH_ENV.contains("precmd_functions+=(__termpaper_marks)"));
+        assert!(ZSH_ENV.contains("preexec_functions+=(__termpaper_preexec)"));
+        assert!(ZSH_ENV.contains(
+            "precmd_functions=(${precmd_functions:#__termpaper_marks} __termpaper_marks)"
+        ));
+    }
+
+    /// The marks' functions, run by a real zsh (where there is one): A before the prompt and B added to its
+    /// end once, C as a command starts, D with its status after it; none of A and B for a prompt with
+    /// marks of its own.
+    #[test]
+    #[cfg(unix)]
+    fn zshs_prompt_marks_run_in_order_once() {
+        let start = ZSH_ENV.find("  __termpaper_marks() {").unwrap();
+        let end = ZSH_ENV
+            .find("  precmd_functions+=(__termpaper_marks)")
+            .unwrap();
+        let functions = &ZSH_ENV[start..end];
+        let script = format!(
+            "{functions}\nPS1='x> '\n__termpaper_marks; __termpaper_marks; print -rn -- \"[$PS1]\"\n\
+             __termpaper_preexec; false; __termpaper_marks\n\
+             PS1=$'\\e]133;A\\a%# '; __termpaper_marks; print -rn -- \"[$PS1]\"\n"
+        );
+        let Ok(out) = crate::conpty_host::output_apart(
+            std::process::Command::new("zsh").args(["-f", "-c", &script]),
+        ) else {
+            eprintln!("skipped: no zsh");
+            return;
+        };
+        let text = String::from_utf8_lossy(&out.stdout)
+            .replace('\x1b', "\\e")
+            .replace('\x07', "\\a");
+        assert_eq!(
+            text,
+            "\\e]133;A\\a\\e]133;A\\a[x> %{\\e]133;B\\a%}]\\e]133;C\\a\\e]133;D;1\\a\\e]133;A\\a[\\e]133;A\\a%# ]",
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]

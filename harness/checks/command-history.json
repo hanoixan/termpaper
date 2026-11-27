@@ -1,7 +1,7 @@
 {
   "name": "command-history",
   "title": "Previous commands in the pane menu",
-  "description": "Hand check of Remember previous commands: off by default; on, each pane keeps the last 16 unique commands typed at its shell's prompt, as the shell marks them (OSC 133 B to C), in the pane menu's Previous Commands dropdown; one chosen is typed at the prompt as a paste, never run; they are saved with the pane and back after a restart; off again, the menu has none. The shell is given prompt marks by the check itself (PowerShell's prompt and Enter key, bash's PS1 and PS0, zsh's PS1 and preexec), as a shell integration does.",
+  "description": "Hand check of Remember previous commands: off by default; on, each pane keeps the last 16 unique commands typed at its shell's prompt, as the shell marks them (OSC 133 B to C), in the pane menu's Previous Commands dropdown; one chosen is typed at the prompt as a paste, never run; they are saved with the pane and back after a restart; off again, the menu has none. The shell is given prompt marks by the check itself (PowerShell's prompt and Enter key, bash's PS1 and PS0, zsh's PS1 and preexec), as a shell integration does; then (own-hook) a plain shell as Termpaper starts it, marked by Termpaper's own prompt hook.",
   "steps": [
     {
       "id": "off-by-default",
@@ -22,7 +22,7 @@
     {
       "id": "kept-from-marks",
       "title": "Commands kept from the prompt marks, newest first, each once",
-      "text": "The setting on; the pane's shell given prompt marks (OSC 133 A, B and C) with a prompt of tp>; three commands run, the first twice. The menu's Previous Commands dropdown lists the two, the newest first; the line that set the marks up, typed before there were any, is not one.",
+      "text": "The setting on; the pane's shell given prompt marks (OSC 133 A, B and C) with a prompt of tp>; three commands run, the first twice. The menu's Previous Commands dropdown lists the two first, the newest first, each once; the lines that set the marks up come after them (Termpaper's own prompt hook marked the shell before them).",
       "kind": "auto",
       "required": "the history is the feature: it must be kept on every platform",
       "run": [
@@ -41,9 +41,9 @@
         { "method": "pane.waitFor", "params": { "pattern": "^hist-{{run}}-two", "timeoutMs": 10000 } },
         { "method": "pane.run", "params": { "command": "echo hist-{{run}}-one" } },
         { "method": "harness.wait", "params": { "ms": 1000 } },
-        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"Previous Commands\",\"echo hist-{{run}}-one\",\"echo hist-{{run}}-two\",\"New H Split\"" },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"Previous Commands\",\"echo hist-{{run}}-one\",\"echo hist-{{run}}-two\"," },
         { "method": "ui.click", "params": { "selector": ".split-menu-dropdown" } },
-        { "method": "ui.query", "params": { "selector": ".split-menu-dropdown-items .split-menu-command" }, "expect": "^\\[\\{[^{}]*\"shown\":true[^{}]*\\},\\{[^{}]*\"shown\":true[^{}]*\\}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".split-menu-dropdown-items .split-menu-command" }, "expect": "^\\[\\{[^{}]*\"shown\":true[^{}]*\\},\\{[^{}]*\"shown\":true[^{}]*\\}[,\\]]" },
         { "method": "harness.shot" },
         { "method": "ui.key", "params": { "key": "Escape" } }
       ],
@@ -84,20 +84,40 @@
     {
       "id": "kept-with-the-pane",
       "title": "Kept with the pane across a restart; off again, none shown",
-      "text": "Termpaper started again, Restore Last State: the pane's menu has the same two commands (its shell now has no marks). Then the setting off: the menu has no Previous Commands.",
+      "text": "Termpaper started again, Restore Last State: the pane's menu has the same two commands (its shell is now the one Termpaper starts, marked by Termpaper's own prompt hook, and has run none). Then the setting off: the menu has no Previous Commands.",
       "kind": "auto",
       "run": [
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
         { "method": "ui.click", "params": { "selector": ".launch-last" } },
         { "method": "pane.waitFor", "params": { "pattern": "restored", "timeoutMs": 20000 } },
-        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"Previous Commands\",\"echo hist-{{run}}-one\",\"echo hist-{{run}}-two\",\"New H Split\"" },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"Previous Commands\",\"echo hist-{{run}}-one\",\"echo hist-{{run}}-two\"," },
         { "method": "ui.key", "params": { "key": "Escape" } },
         { "method": "settings.set", "params": { "key": "rememberCommands", "value": false }, "expect": "false" },
         { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\"" },
         { "method": "ui.key", "params": { "key": "Escape" } }
       ],
       "verify": "The history came back with the pane; with the setting off the menu has none."
+    },
+    {
+      "id": "own-hook",
+      "title": "Termpaper's own prompt marks: a plain shell's commands kept",
+      "text": "The restored pane runs its shell as Termpaper starts it, with nothing set up by the check: PowerShell on Windows, bash in WSL, on Linux and on the Mac (the Mac's own bash 3.2, whose C comes from a DEBUG trap, as it has no PS0). Termpaper's own prompt hook marks its prompts (OSC 133 A, B, C and D). The setting on again, the line cleared, two commands run: Previous Commands lists both, the newest first. (Earlier steps' lines that set their own marks up are kept now too, Termpaper's marks being there before them.)",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "rememberCommands", "value": true }, "expect": "true" },
+        { "method": "pane.send", "params": { "text": "\u0003" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.run", "params": { "command": "echo own-{{run}}-a" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^own-{{run}}-a", "timeoutMs": 10000 } },
+        { "method": "pane.run", "params": { "command": "echo own-{{run}}-b" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^own-{{run}}-b", "timeoutMs": 10000 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"Previous Commands\",\"echo own-{{run}}-b\",\"echo own-{{run}}-a\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "settings.set", "params": { "key": "rememberCommands", "value": false }, "expect": "false" }
+      ],
+      "verify": "A shell with no integration of its own had its two commands kept, from Termpaper's own marks."
     },
     {
       "id": "the-look",
@@ -109,9 +129,9 @@
     {
       "id": "own-shell",
       "title": "With your own shell's integration",
-      "text": "With a shell that marks its prompts by itself (fish 4, a Starship or oh-my-posh prompt, VS Code's or Windows Terminal's shell integration), Remember previous commands on: run a few commands, then open Previous Commands in the pane menu and choose one. It is typed at the prompt, not run; a program's own input (a REPL's lines, a password) is never listed.",
+      "text": "Remember previous commands on. First a plain shell, with no integration of your own (bash, zsh, PowerShell): Termpaper's own prompt hook marks its prompts, so its commands are kept. Then a shell that marks its prompts by itself (fish 4, a Starship or oh-my-posh prompt, VS Code's or Windows Terminal's shell integration), where Termpaper adds no marks of its own. In each, run a few commands, then open Previous Commands in the pane menu: each command is listed once, and one chosen is typed at the prompt, not run; a program's own input (a REPL's lines, a password) is never listed. cmd.exe has no prompt hook for it, so it keeps none.",
       "kind": "manual",
-      "answer": { "type": "text", "prompt": "Which shell and integration, and did its commands show and type?" }
+      "answer": { "type": "text", "prompt": "Which shells and integrations, and did each one's commands show once and type?" }
     }
   ]
 }
