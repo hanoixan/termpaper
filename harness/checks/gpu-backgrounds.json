@@ -1391,7 +1391,7 @@
               "info.error": null,
               "targetMatches": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -1406,7 +1406,7 @@
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -3606,7 +3606,7 @@
             "want": {
               "info.partLinesUp": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -3619,7 +3619,7 @@
             "want": {
               "info.partLinesUp": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -5663,7 +5663,7 @@
           "params": {
             "page": "plant",
             "sampleMs": 1500,
-            "timeoutMs": 15000,
+            "timeoutMs": 60000,
             "remember": "first-plant"
           },
           "expect": "\"matches\":true"
@@ -5718,7 +5718,7 @@
           "params": {
             "page": "plant",
             "sampleMs": 1500,
-            "timeoutMs": 15000,
+            "timeoutMs": 60000,
             "sameAs": {
               "name": "first-plant",
               "fields": [
@@ -8081,7 +8081,7 @@
             "want": {
               "info.continuity.smooth": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -8541,7 +8541,7 @@
               "info.extra.structure.ok": true,
               "info.extra.structure.monotone": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -8572,7 +8572,7 @@
               "info.extra.structure.ok": true,
               "info.extra.structure.monotone": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -8603,7 +8603,7 @@
               "info.extra.structure.ok": true,
               "info.extra.structure.monotone": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -8634,7 +8634,7 @@
               "info.extra.structure.ok": true,
               "info.extra.structure.monotone": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -8665,7 +8665,7 @@
               "info.extra.structure.ok": true,
               "info.extra.structure.monotone": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -8692,9 +8692,78 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
-            "timeoutMs": 40000,
+            "timeoutMs": 60000,
             "want": {
               "info.extra.jumps.ok": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The plant behind the pane."
+    },
+    {
+      "id": "plant-room",
+      "title": "The plant's organs never pass through each other, and its leaves' normals are worked out as they unfurl",
+      "text": "The plant (the window's species) as planned, posed at seven stages of its life it was not planned at, each held still, leaning full to each side, swaying and in the room's air: no two of its organs pass through each other, nor any into its pot or soil (the intersections reading: stems as capsules along their curved lengths, leaves and petals as meshes of their own surfaces as folded as they are then, fruits as spheres; a fallen leaf or petal lies where it fell). Then its normals reading: the leaves' and petals' surface function run on the GPU at points of a blade folded, partly unfurled and open, for each way a bud folds: each normal (the cross product of the function's partials) agrees with the normal of the surface's own points a step apart to within 2 degrees and with the page's own copy of the function, and the normals turn as the blade unfurls (by more than 10 degrees for every fold, not at all for a blade that does not fold).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-21T23:00:00Z&intersections=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "want": {
+              "info.extra.intersections.clear": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-21T23:00:00Z&normals=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 60000,
+            "want": {
+              "info.extra.normals.ok": true
             }
           },
           "expect": "\"matches\":true"
@@ -8734,7 +8803,7 @@
             "want": {
               "info.extra.rate": 60
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -8763,7 +8832,7 @@
           "params": {
             "page": "plant",
             "sampleMs": 10000,
-            "timeoutMs": 30000,
+            "timeoutMs": 60000,
             "changes": [
               "info.extra.organs",
               "info.extra.length"
@@ -8810,7 +8879,7 @@
             "want": {
               "info.extra.rate": 60
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -8844,7 +8913,7 @@
               "info.extra.rateChange.to": 10000,
               "info.extra.rateChange.continuous": true
             },
-            "timeoutMs": 15000
+            "timeoutMs": 60000
           },
           "expect": "\"matches\":true"
         },
@@ -9282,7 +9351,7 @@
     {
       "id": "by-hand-look",
       "title": "By hand: how they look",
-      "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes, and open its Page settings and move each one. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams, jumps or flicker (none on the hour either), and reads as its name says: the sky, the plant, the aquarium, the city, the ant farm and civilization as near photographs as a page gets, the paper flight as a screen saver of around 1990; resize the window by dragging its edge: the picture stretches during the drag and sharpens once it ends; at 100% quality it is one to one with the screen; each setting does what its label says, and the page follows it without loading again. The vintage ones look like their era but copy no real product. The plant is shown first, at its own address with no forced time (the automatic steps leave pages at a forced moment, where nothing moves on): at its Growth rate's top, 1000 times, a life takes about 1.6 to 2.9 hours, so a minute shows about 1% of it (the stems lengthening, leaves unfolding); at 60 times a life takes a day or two. The ant farm: a glass formicarium on a desk, its tunnels and chambers dug into the soil, the queen among her brood, workers resting, tending, digging and carrying soil up to the mound, foragers going to the food on the surface; each ant walks with its legs in a tripod gait and its antennae moving; its Colony growth rate (a logarithmic slider, 1 to 100 000 times, 60 by default) speeds the colony up from where it is, and its Soil and Glass tint change the look. Civilization: a city by a river seen from the air, drifting slowly round it, in the era its date gives (ice-age tents, huts, a village of longhouses among fields, a walled town, a classical city, a medieval town with its cathedral rising over decades, domes, factories and railways, towers and highways, green towers and craft in the air); its Time scale (a logarithmic slider, a day to ten years a second) moves the date on from where it is, buildings rising as they are built; Time of day, Era (hold at one), Camera distance, Depth of field, Haze and Seasons do what they say.",
+      "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes, and open its Page settings and move each one. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams, jumps or flicker (none on the hour either), and reads as its name says: the sky, the plant, the aquarium, the city, the ant farm and civilization as near photographs as a page gets, the paper flight as a screen saver of around 1990; resize the window by dragging its edge: the picture stretches during the drag and sharpens once it ends; at 100% quality it is one to one with the screen; each setting does what its label says, and the page follows it without loading again. The vintage ones look like their era but copy no real product. The plant is shown first, at its own address with no forced time (the automatic steps leave pages at a forced moment, where nothing moves on): at its Growth rate's top, 1000 times, a life takes about 1.6 to 2.9 hours, so a minute shows about 1% of it (the stems lengthening, leaves unfolding); at 60 times a life takes a day or two. Its stems curve smoothly along their whole length, its leaves and petals unroll or unfold from how they lay in the bud as they grow (a fern's fronds uncoiling), and no part of it passes through another, nor into its pot or soil, as it grows, sways and dies back. The ant farm: a glass formicarium on a desk, its tunnels and chambers dug into the soil, the queen among her brood, workers resting, tending, digging and carrying soil up to the mound, foragers going to the food on the surface; each ant walks with its legs in a tripod gait and its antennae moving; its Colony growth rate (a logarithmic slider, 1 to 100 000 times, 60 by default) speeds the colony up from where it is, and its Soil and Glass tint change the look. Civilization: a city by a river seen from the air, drifting slowly round it, in the era its date gives (ice-age tents, huts, a village of longhouses among fields, a walled town, a classical city, a medieval town with its cathedral rising over decades, domes, factories and railways, towers and highways, green towers and craft in the air); its Time scale (a logarithmic slider, a day to ten years a second) moves the date on from where it is, buildings rising as they are built; Time of day, Era (hold at one), Camera distance, Depth of field, Haze and Seasons do what they say.",
       "kind": "manual",
       "run": [
         {

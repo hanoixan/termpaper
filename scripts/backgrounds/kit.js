@@ -83,6 +83,9 @@ const Kit = (() => {
     // pixels a CSS px (`ratio`), and how often the target was remade (`remakes`).
     full: [0, 0], part: null, dpr: 1, ratio: 0, remakes: 0, slices: 1, sliced: false, starsInTurn: null, starsHeard: null,
     pixels: null, pixelsCoarse: null, pixelsSig: null, pixelsEdge: null, partMatch: null, partLinesUp: null, events: { low: 0, mid: 0, high: 0 }, gates: {}, stars: null, probe: null, continuity: null,
+    // Whether the page has its scene (one still working it out, in a worker, says not, and the readings
+    // of its picture wait).
+    ready: true,
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -762,6 +765,8 @@ vec3 curl(vec3 p) {
       unslice() { if (slicing) gl.disable(gl.SCISSOR_TEST); },
       /** What `termpaperInfo` adds of the page's own (`extra`). */
       info(f) { more = f; },
+      /** Whether the page has its scene yet (until it has, its picture's readings wait). */
+      ready(on) { state.ready = !!on; },
       /** Draws the full-screen triangle (glsl.screen) with the program in use. */
       fullscreen() {
         gl.bindVertexArray(vao);
@@ -1083,12 +1088,12 @@ vec3 curl(vec3 p) {
             setViewport();
           }
         } else timed(() => drawAt(at));
-        if (hashing && performance.now() - capturedAt > 500) {
+        if (hashing && state.ready && performance.now() - capturedAt > 500) {
           capturedAt = performance.now();
           captureWhole(at);
         }
-        if (probing && !state.probe) measure();
-        if (continuing && !state.continuity) measureContinuity();
+        if (probing && state.ready && !state.probe) measure();
+        if (continuing && state.ready && !state.continuity) measureContinuity();
       } catch (e) {
         return still(String((e && e.message) || e), 'failed');
       }
