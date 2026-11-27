@@ -3,7 +3,8 @@
  * - Ask First: the pane's consent bar asks when a program first sends content, once each time it runs (each
  *   program's scope): its later content in that run shows, or not, as answered.
  * - Always: content shows without asking (the default).
- * - Ignore: content never shows, and nothing asks; the pane's strip says so once each time a program runs.
+ * - Ignore: content never shows, and nothing asks; the pane says so once each time a program runs, at its top
+ *   where the consent bar asks (consent-prompt.ts), until dismissed.
  */
 import type { Consent } from './scopes';
 
@@ -18,7 +19,7 @@ export const CONTENT_MODES: readonly { value: ContentMode; label: string; note: 
 
 export const DEFAULT_CONTENT_MODE: ContentMode = 'always';
 
-/** The notice a pane's strip shows under Ignore, once each time a program runs. */
+/** The notice a pane shows under Ignore, once each time a program runs, where the consent bar asks. */
 export const IGNORED_NOTICE = 'Page content ignored (Settings > Allow Page Content)';
 
 /** A saved mode, or the default for anything else. */

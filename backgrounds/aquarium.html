@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aquarium</title>
-<meta name="description" content="An aquarium seen close through its front glass, lit from above and shaded by the physics of light: sand of fine grains and gentle ripples, rocks, tape grass and sword plants under the caustics the lights make through the rippled surface; the surface seen from below, the lamps through its window and a mirror of the tank beyond it; light shafts and the water's own colour, red absorbed first; bubbles that rise at their real speed, swelling, the larger zigzagging and wobbling, each ringed silver; and tropical fish of the kinds the seed chose, schooling and wandering, each swimming by a wave that runs down its body to its tail, faster as it goes faster, bent into its turns, its fins see-through, its tail flexing after its body, its dorsal and anal fins rippling, its pectorals sculling as it hovers. Every 3 to 6 minutes, on a seeded schedule, they are fed: flakes tumble down from the surface, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A low onset in the sound makes the fish near where the balance puts it dart away, a high one sends a burst of bubbles from the airstone, onsets push the schools along, and loudness kept up sets off a feeding frenzy. Settings: fish, kinds of fish, light, plants, bubbles, light rays, sound strength.">
+<meta name="description" content="An aquarium seen close through its front glass, lit from above and shaded by the physics of light: sand of fine grains and gentle ripples, rocks, tape grass and sword plants under the caustics the lights make through the rippled surface; the surface seen from below, the lamps through its window and a mirror of the tank beyond it; light shafts and the water's own colour, red absorbed first; bubbles that rise at their real speed, swelling, the larger zigzagging and wobbling, each ringed silver; and freshwater tropical fish of the kinds the seed chose (twelve, each an original after a common aquarium fish: deep-bodied angels, discus, gouramis and barbs, torpedo-shaped tetras, danios, rasboras, rainbowfish, guppies and mollies, a slender pencilfish), schooling and wandering: each shaped by its kind, its scales catching the lamps and its silver mirroring the water, iridescent where its kind is, its own bars, stripes, spots and gradients, a lateral line, gill covers that work as it breathes, wet eyes whose pupils shift behind the cornea, fins of thin membrane on jointed rays that the light shines through, lit by the lamps and the caustics running over it; each swimming by a wave that runs down its body to its tail, faster as it goes faster, bent and banking into its turns, its tail flexing after its body, its dorsal and anal fins rippling, its pectorals sculling as it hovers. Every 3 to 6 minutes, on a seeded schedule, they are fed: flakes tumble down from the surface, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A low onset in the sound makes the fish near where the balance puts it dart away, a high one sends a burst of bubbles from the airstone, onsets push the schools along, and loudness kept up sets off a feeding frenzy. Settings: fish, kinds of fish, light, plants, bubbles, light rays, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0b3a4c}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -1470,11 +1470,12 @@ void main() {
   o = vec4(waterTint(col, inWater(vW, uEye), down), 1.0);
 }`;
 
-// A fish: its body a tube along x (nose +x), its fins membranes on rays. The body swims by a wave that
-// runs from its head to its tail, growing toward the tail (its tail beats as the wave reaches it), bent
-// into its turns; its tail fin flexes after the body, its dorsal and anal fins ripple along their bases,
-// its pectoral fins scull (more when it hovers). Everything from the fish's beat phase and how hard it
-// swims, worked out from its path.
+// A fish: its body a mesh along x (nose +x, the tail's foot at -0.32), shaped by its kind (deep-bodied,
+// torpedo or slender), its fins membranes pleated on their rays. The body swims by a wave that runs from
+// its head to its tail, growing toward the tail (its tail beats as the wave reaches it), bent into its
+// turns and banking a little in them; its tail fin flexes after the body, its dorsal and anal fins
+// ripple along their bases, its pectorals scull (more when it hovers), its pelvics trail. Everything from
+// the fish's beat phase and how hard it swims, worked out from its path.
 const FISH_VS = `
 in vec3 aPos;
 in vec3 aNrm;
@@ -1484,139 +1485,364 @@ in vec4 aFish;
 in vec4 aHead;
 in vec4 aMove;
 uniform mat4 uViewProj;
-out vec3 vW, vN, vBody;
+out vec3 vW, vN, vBody, vLocal;
 out vec4 vFin;
-flat out float vGlint, vSpecies;
+flat out vec3 vAx, vAy;
+flat out float vBreath;
 // The body's wave's sideways offset at s (0 at the nose, 1 at the tail's foot), and its slope.
 vec2 wave(float s, float phase, float amp, float bend) {
-  float a = amp * (0.015 + 0.03 * s + 0.11 * s * s);
+  float a = amp * (0.012 + 0.025 * s + 0.12 * s * s);
   float k = 6.2831853 * 0.85;
   float z = a * sin(k * s - phase) + bend * s * s * 0.25;
-  float dz = amp * (0.03 + 0.22 * s) * sin(k * s - phase) + a * k * cos(k * s - phase) + bend * s * 0.5;
+  float dz = amp * (0.025 + 0.24 * s) * sin(k * s - phase) + a * k * cos(k * s - phase) + bend * s * 0.5;
   return vec2(z, dz);
 }
 void main() {
-  // aFish: place, size; aHead: yaw, pitch, beat phase, glint; aMove: amplitude (how hard it swims),
+  // aFish: place, size; aHead: yaw, pitch, beat phase, breath; aMove: amplitude (how hard it swims),
   // bend (its turn), pectoral phase, how much it hovers.
   vec3 p = aPos;
   vec3 n = aNrm;
   float phase = aHead.z, amp = aMove.x, bend = aMove.y;
   int fin = int(aFin.x + 0.5);
   // Where along the body this point is (0 nose .. 1 the tail's foot, beyond for the tail fin).
-  float s = clamp((0.5 - p.x) / 0.82, 0.0, 1.4);
+  float s = clamp((0.5 - p.x) / 0.82, 0.0, 1.5);
   vec2 w = wave(min(s, 1.0), phase, amp, bend);
+  float r = aFin.z;
   if (fin == 1) {
-    // The tail fin: carried by the body's end, and flexing after it, more toward its edge.
+    // The tail fin: carried by the body's end, and flexing after it, more toward its edge (its rays
+    // bend: a curve, not a hinge), its lobes a little out of step.
     vec2 w1 = wave(1.0, phase, amp, bend);
-    float r = aFin.z;
-    w.x = w1.x + w1.y * (s - 1.0) * 0.82 + r * amp * 0.035 * sin(-phase + 1.2) * (0.6 + 0.4 * abs(p.y) / 0.2);
-    w.y = w1.y;
+    float out1 = (s - 1.0) * 0.82;
+    w.x = w1.x + w1.y * out1 + r * r * amp * 0.05 * sin(-phase + 1.3 + 0.5 * (aFin.y - 0.5)) * (0.7 + 0.3 * abs(aFin.y * 2.0 - 1.0));
+    w.y = w1.y + r * amp * 0.25 * cos(-phase + 1.3);
   } else if (fin == 2 || fin == 3) {
     // Dorsal and anal fins: a ripple running back along them, on the body's wave.
-    w.x += aFin.z * 0.012 * (0.5 + amp) * sin(6.2831853 * 2.0 * aFin.y - phase * 1.3);
-  } else if (fin == 4) {
-    // A pectoral fin: sculling about its base, more when the fish hovers.
-    float swing = (0.35 + 0.45 * aMove.w) * sin(aMove.z + aFin.w * 0.6);
-    float r = aFin.z;
-    p.z = aFin.w * (abs(p.z) + r * 0.05 * (1.0 + swing));
+    w.x += r * 0.01 * (0.5 + amp) * sin(6.2831853 * 1.5 * aFin.y - phase * 1.3);
+  } else if (fin == 4 || fin == 5) {
+    // Pectoral fins scull about their roots, more when the fish hovers; the pelvics sway less.
+    float pel = float(fin == 5);
+    float swing = mix(0.35 + 0.5 * aMove.w, 0.2, pel) * sin(aMove.z + aFin.w * 0.6 + pel * 1.7);
+    p.z = aFin.w * (abs(p.z) + r * mix(0.05, 0.02, pel) * (1.0 + swing));
     p.x += r * 0.02 * swing;
   }
   p.z += w.x;
   n = normalize(vec3(n.x - n.z * w.y * 0.5, n.y, n.z));
+  // Banking into its turn.
+  float roll = -bend * 0.35;
+  float cr = cos(roll), sr = sin(roll);
+  p = vec3(p.x, cr * p.y - sr * p.z, sr * p.y + cr * p.z);
+  n = vec3(n.x, cr * n.y - sr * n.z, sr * n.y + cr * n.z);
   float cy = cos(aHead.x), sy = sin(aHead.x), cp = cos(aHead.y), sp = sin(aHead.y);
   mat3 m = mat3(cy * cp, sp, -sy * cp, -cy * sp, cp, sy * sp, sy, 0.0, cy);
   vec3 wp = aFish.xyz + m * (p * aFish.w);
   vW = wp;
   vN = normalize(m * n);
   vBody = aBody;
+  vLocal = aPos;
   vFin = aFin;
-  vSpecies = aBody.z;
-  vGlint = aHead.w;
+  vAx = m * vec3(1.0, 0.0, 0.0);
+  vAy = m * vec3(0.0, cr, sr);
+  vBreath = aHead.w;
   gl_Position = uViewProj * vec4(wp, 1.0);
 }`;
 const FISH_FS = `
-in vec3 vW, vN, vBody;
+in vec3 vW, vN, vBody, vLocal;
 in vec4 vFin;
-flat in float vGlint, vSpecies;
+flat in vec3 vAx, vAy;
+flat in float vBreath;
 out vec4 o;
 uniform vec3 uEye;
-uniform vec3 uBase[10], uSecond[10], uFin[10];
-uniform vec4 uPattern[10], uMarks[10];
-uniform int uPass;
+uniform int uPass, uKind;
+// The kind's head: its eye's centre (x, y) and radius, its gill cover's edge (x); its iris's colour; its
+// scales' size, its lateral line's height up the side, how plain its scales' rims are.
+uniform vec4 uHead;
+uniform vec3 uIris;
+uniform vec4 uSkin;
 ${WATER}
+// What a mirror shows under the water: the bright surface overhead (the lamps through its window), the
+// blue water round, the sand below.
+vec3 envUnder(vec3 r) {
+  vec3 c = mix(vec3(0.02, 0.07, 0.09), vec3(0.22, 0.38, 0.42), smoothstep(0.05, 0.9, r.y));
+  c = mix(c, vec3(0.16, 0.14, 0.1), smoothstep(-0.25, -0.75, r.y));
+  return c + vec3(1.2, 1.2, 1.1) * smoothstep(0.9, 0.985, r.y);
+}
+float bandAt(float x, float c, float w) { return smoothstep(w, w * 0.55, abs(x - c)); }
+// The kind's colours on its body at (u along, 0 tail .. 1 nose; yn up its side, -1 belly .. 1 back; and
+// its place x, y): its albedo, how iridescent (and in what colour), how silvery.
+void skin(float u, float yn, vec2 xy, out vec3 a, out vec3 irid, out float silver) {
+  float back = smoothstep(0.15, 0.95, yn), belly = smoothstep(0.0, -0.75, yn);
+  irid = vec3(0.0);
+  silver = 0.4;
+  float nz = tnoise2(xy * 60.0), nz2 = tnoise2(xy * 23.0 + 7.0);
+  if (uKind == 0 || uKind == 1) {
+    // Tetras: an olive back, a silver belly, the electric stripe from eye to adipose, red below it.
+    a = mix(vec3(0.5, 0.47, 0.36), vec3(0.24, 0.21, 0.13), back);
+    a = mix(a, vec3(0.82, 0.82, 0.8), belly);
+    float stripeY = 0.3 + 0.08 * (u - 0.5);
+    float stripe = smoothstep(0.2, 0.1, abs(yn - stripeY)) * smoothstep(0.06, 0.2, u) * smoothstep(0.9, 0.82, u);
+    float red = smoothstep(stripeY - 0.08, stripeY - 0.2, yn) * smoothstep(-0.95, -0.7, yn) * smoothstep(0.02, 0.08, u)
+      * (uKind == 0 ? smoothstep(0.55, 0.47, u) : smoothstep(0.86, 0.78, u));
+    a = mix(a, vec3(0.78, 0.07, 0.05), red);
+    a = mix(a, vec3(0.03, 0.12, 0.2), stripe);
+    irid = vec3(0.1, 0.6, 1.0) * stripe * 1.6;
+    silver = 0.25 + 0.55 * belly * (1.0 - red);
+  } else if (uKind == 2) {
+    // An angelfish: silver, a warm sheen on its back, four black bars, the first through its eye.
+    a = mix(vec3(0.78, 0.78, 0.74), vec3(0.66, 0.6, 0.45), back);
+    float bend = 0.03 * yn * yn;
+    float bars = max(max(bandAt(u, 0.875 - bend, 0.045), bandAt(u, 0.6 - bend, 0.07)), max(bandAt(u, 0.3 - bend, 0.055), bandAt(u, 0.04, 0.03)));
+    a = mix(a, vec3(0.035, 0.035, 0.04), bars * (0.85 + 0.15 * nz));
+    silver = 0.7 * (1.0 - bars);
+  } else if (uKind == 3) {
+    // A discus: rust-orange with wavy turquoise lines, faint dark bars, a dark bar through the eye.
+    a = vec3(0.55, 0.22, 0.08) * (0.8 + 0.3 * nz2);
+    float warp = tnoise2(xy * 9.0) * 6.0 + tnoise2(xy * 26.0 + 3.0) * 2.0;
+    float wv = sin(xy.y * 120.0 + 2.5 * sin(xy.x * 21.0 + xy.y * 13.0) + warp);
+    float line = smoothstep(0.45, 0.85, wv) * smoothstep(0.98, 0.88, abs(yn)) * (0.6 + 0.4 * nz);
+    a = mix(a, vec3(0.08, 0.3, 0.34), line);
+    irid = vec3(0.05, 0.22, 0.28) * line;
+    float bars = 0.3 * smoothstep(0.5, 0.9, sin(u * 6.2831 * 4.5)) + 0.55 * bandAt(u, 0.875, 0.04);
+    a *= 1.0 - bars;
+    silver = 0.12;
+  } else if (uKind == 4) {
+    // A barb: amber-gold, its scales outlined, four black bands, its snout red.
+    a = mix(vec3(0.9, 0.68, 0.33), vec3(0.55, 0.42, 0.18), back);
+    a = mix(a, vec3(0.92, 0.86, 0.72), belly);
+    float bars = max(max(bandAt(u, 0.875, 0.04), bandAt(u, 0.65, 0.06)), max(bandAt(u, 0.38, 0.06), bandAt(u, 0.08, 0.035)));
+    a = mix(a, vec3(0.03, 0.03, 0.035), bars * smoothstep(1.0, 0.85, abs(yn) + (1.0 - bars) * 0.2));
+    a = mix(a, vec3(0.75, 0.12, 0.06), smoothstep(0.955, 0.985, u) * 0.85);
+    silver = 0.35 * (1.0 - bars);
+  } else if (uKind == 5) {
+    // A rainbowfish: its front blue-silver and iridescent, its back half orange-red, fine lines between
+    // its rows of scales.
+    vec3 front = mix(vec3(0.3, 0.42, 0.62), vec3(0.22, 0.27, 0.38), back);
+    vec3 rear = mix(vec3(0.95, 0.5, 0.16), vec3(0.7, 0.3, 0.12), back);
+    float m = smoothstep(0.62, 0.32, u + 0.12 * yn);
+    a = mix(front, rear, m);
+    a = mix(a, vec3(0.85, 0.86, 0.88), belly * 0.6);
+    irid = vec3(0.25, 0.55, 1.0) * (1.0 - m) * 0.9;
+    silver = 0.55;
+  } else if (uKind == 6) {
+    // A guppy: an olive body, iridescent patches and a dark spot toward its tail.
+    a = mix(vec3(0.62, 0.6, 0.48), vec3(0.36, 0.36, 0.26), back);
+    a = mix(a, vec3(0.85, 0.84, 0.78), belly);
+    float patchy = smoothstep(0.55, 0.7, tnoise2(xy * 14.0 + 3.0)) * smoothstep(0.55, 0.35, u);
+    a = mix(a, vec3(0.9, 0.42, 0.12), patchy * 0.8);
+    float blue = smoothstep(0.6, 0.72, tnoise2(xy * 11.0 + 19.0)) * smoothstep(0.6, 0.3, u) * (1.0 - patchy);
+    a = mix(a, vec3(0.1, 0.35, 0.5), blue);
+    irid = vec3(0.2, 0.7, 0.9) * blue;
+    a *= 1.0 - 0.9 * smoothstep(0.045, 0.03, length(vec2((u - 0.22) * 1.0, yn * 0.05)));
+    silver = 0.4;
+  } else if (uKind == 7) {
+    // A molly: velvet black, a faint green-blue sheen.
+    a = vec3(0.03, 0.03, 0.035) * (0.8 + 0.4 * nz);
+    irid = vec3(0.05, 0.22, 0.25);
+    silver = 0.08;
+  } else if (uKind == 8) {
+    // A danio: cream-gold, dark blue stripes along it, running into its tail.
+    a = mix(vec3(0.86, 0.78, 0.52), vec3(0.5, 0.45, 0.28), back);
+    a = mix(a, vec3(0.9, 0.88, 0.8), belly * 0.7);
+    float st = sin((yn + 0.05 * (u - 0.5)) * 3.14159 * 3.5 + 0.6);
+    float stripes = smoothstep(0.35, 0.65, st) * smoothstep(0.05, 0.2, u) * smoothstep(0.9, 0.78, u) * smoothstep(0.95, 0.75, abs(yn));
+    a = mix(a, vec3(0.06, 0.1, 0.32), stripes);
+    irid = vec3(0.15, 0.3, 0.9) * stripes;
+    silver = 0.35 * (1.0 - stripes) + 0.1;
+  } else if (uKind == 9) {
+    // A rasbora: copper-rose, gold on its back, a black wedge from its middle to its tail.
+    a = mix(vec3(0.92, 0.55, 0.42), vec3(0.7, 0.55, 0.25), back);
+    a = mix(a, vec3(0.9, 0.82, 0.75), belly * 0.6);
+    float wu = clamp((u - 0.12) / 0.45, 0.0, 1.0);
+    float wedge = step(0.1, u) * smoothstep(0.62, 0.55, u) * smoothstep(0.03 + 0.45 * wu, 0.45 * wu, abs(yn + 0.05 - 0.25 * wu));
+    a = mix(a, vec3(0.03, 0.025, 0.03), wedge);
+    silver = 0.4 * (1.0 - wedge);
+  } else if (uKind == 10) {
+    // A gourami: powder blue, sloping bars of red-orange.
+    a = mix(vec3(0.22, 0.4, 0.68), vec3(0.18, 0.28, 0.48), back);
+    float b = fract((u * 0.95 - yn * 0.16) * 7.5 + 0.35 * (tnoise2(xy * 18.0) - 0.5));
+    float bars = smoothstep(0.08, 0.16, b) * smoothstep(0.55, 0.47, b) * smoothstep(0.08, 0.16, u) * smoothstep(0.86, 0.8, u);
+    a = mix(a, vec3(0.78, 0.28, 0.14), bars * (0.7 + 0.3 * nz2));
+    irid = vec3(0.2, 0.5, 1.0) * (1.0 - bars) * 0.6;
+    silver = 0.3;
+  } else {
+    // A pencilfish: cream, a bold black stripe from its snout through its eye to its tail, red-gold above.
+    a = mix(vec3(0.84, 0.76, 0.58), vec3(0.5, 0.42, 0.28), back);
+    a = mix(a, vec3(0.92, 0.9, 0.84), belly);
+    float c = 0.02 + 0.06 * (u - 0.5);
+    float stripe = smoothstep(0.24, 0.16, abs(yn - c));
+    float above = smoothstep(0.1, 0.04, abs(yn - c - 0.32)) * smoothstep(0.1, 0.25, u) * smoothstep(0.9, 0.75, u);
+    a = mix(a, vec3(0.85, 0.32, 0.1), above);
+    a = mix(a, vec3(0.025, 0.02, 0.02), stripe);
+    silver = 0.4 * (1.0 - stripe);
+  }
+}
+// A fin's colour and how opaque its membrane is, by kind and fin (1 tail, 2 dorsal, 3 anal, 4 pectoral,
+// 5 pelvic), along its base (s) and out to its edge (r), at the place xy on the fish.
+void finSkin(int fin, float s, float r, vec2 xy, out vec3 c, out float op) {
+  c = vec3(0.82, 0.86, 0.86);
+  op = 0.08;
+  float edge = smoothstep(0.78, 0.95, r);
+  float u = (xy.x + 0.32) / 0.82;
+  if (uKind == 0 || uKind == 1) {
+    if (fin == 1) { c = mix(c, vec3(0.8, 0.15, 0.1), smoothstep(0.35, 0.0, r) * (uKind == 1 ? 0.7 : 0.3)); op = 0.16; }
+  } else if (uKind == 2) {
+    // Long grey fins, the body's bars carried out into them, fine dark lines across the dorsal and anal.
+    float bars = max(bandAt(u, 0.3, 0.07), bandAt(u + 0.05 * r, 0.6, 0.08));
+    c = mix(vec3(0.7, 0.72, 0.7), vec3(0.05), bars * 0.85);
+    if (fin == 2 || fin == 3) c *= 0.8 + 0.2 * smoothstep(0.3, 0.7, tnoise2(vec2(s * 40.0, r * 3.0)));
+    if (fin == 1) c = mix(c, vec3(0.1), 0.6 * step(0.92, fract(s * 6.0 + 0.5)) * smoothstep(0.2, 0.6, r));
+    op = 0.42 + 0.45 * bars;
+    if (fin == 5) { c = vec3(0.9, 0.9, 0.86); op = 0.55; }
+  } else if (uKind == 3) {
+    // The body's pattern out into its dorsal and anal fins, a blue-black band, a red rim.
+    if (fin == 2 || fin == 3) {
+      float wv = sin(xy.y * 120.0 + 2.5 * sin(xy.x * 21.0 + xy.y * 13.0) + tnoise2(xy * 9.0) * 6.0);
+      c = mix(vec3(0.5, 0.2, 0.07), vec3(0.1, 0.36, 0.42), smoothstep(0.45, 0.85, wv));
+      c = mix(c, vec3(0.04, 0.08, 0.16), smoothstep(0.45, 0.65, r));
+      c = mix(c, vec3(0.85, 0.2, 0.08), edge);
+      op = 0.85;
+    } else { c = vec3(0.6, 0.35, 0.18); op = 0.3; }
+  } else if (uKind == 4) {
+    // Black dorsal edged red, red pelvics and the tail's rims red.
+    if (fin == 2) { c = mix(vec3(0.04), vec3(0.85, 0.12, 0.05), smoothstep(0.65, 0.85, r)); op = 0.85; }
+    else if (fin == 5 || fin == 3) { c = vec3(0.85, 0.2, 0.08); op = 0.55; }
+    else if (fin == 1) { c = mix(c, vec3(0.85, 0.2, 0.08), smoothstep(0.5, 0.85, abs(s * 2.0 - 1.0)) * 0.9); op = 0.25 + 0.3 * smoothstep(0.5, 0.85, abs(s * 2.0 - 1.0)); }
+  } else if (uKind == 5) {
+    if (fin == 2 || fin == 3 || fin == 1) { c = mix(vec3(0.9, 0.45, 0.15), vec3(0.08, 0.06, 0.06), edge); op = 0.28 + 0.4 * edge; }
+  } else if (uKind == 6) {
+    // A guppy's tail and dorsal: flame red, spotted blue and black, darker rays.
+    if (fin == 1 || fin == 2) {
+      float sp1 = smoothstep(0.62, 0.72, tnoise2(xy * 38.0 + 5.0)), sp2 = smoothstep(0.66, 0.76, tnoise2(xy * 30.0 + 41.0));
+      c = mix(vec3(0.95, 0.35, 0.12), vec3(0.15, 0.45, 0.85), sp1);
+      c = mix(c, vec3(0.03), sp2);
+      c = mix(c, vec3(1.0, 0.75, 0.3), edge * 0.6);
+      op = 0.72;
+    }
+  } else if (uKind == 7) {
+    c = vec3(0.04, 0.04, 0.05); op = 0.75;
+    if (fin == 2) c = mix(c, vec3(0.95, 0.55, 0.12), edge);
+  } else if (uKind == 8) {
+    // The stripes run on into the tail and the anal fin.
+    if (fin == 1 || fin == 3) {
+      float st = sin(xy.y / max(0.001, 0.1) * 3.14159 * 3.5 + 0.6);
+      c = mix(vec3(0.85, 0.82, 0.68), vec3(0.08, 0.12, 0.35), smoothstep(0.4, 0.7, st) * smoothstep(0.9, 0.3, r));
+      op = 0.35;
+    }
+  } else if (uKind == 9) {
+    c = vec3(0.95, 0.6, 0.4); op = 0.22;
+    if (fin == 1) { c = mix(c, vec3(0.9, 0.25, 0.1), smoothstep(0.55, 0.9, abs(s * 2.0 - 1.0))); op = 0.3; }
+  } else if (uKind == 10) {
+    // Red-orange fins dotted blue, the dorsal rimmed red.
+    c = mix(vec3(0.8, 0.3, 0.14), vec3(0.25, 0.5, 0.85), smoothstep(0.6, 0.7, tnoise2(xy * 45.0)));
+    c = mix(c, vec3(0.9, 0.2, 0.08), edge * float(fin == 2));
+    op = 0.5;
+    if (fin == 5) { c = vec3(0.95, 0.55, 0.3); op = 0.7; }
+  } else {
+    if (fin == 1) { c = mix(c, vec3(0.05), smoothstep(0.07, 0.04, abs(s - 0.5)) * smoothstep(0.7, 0.2, r)); op = 0.2 + 0.5 * smoothstep(0.07, 0.04, abs(s - 0.5)); }
+  }
+}
 void main() {
-  // vBody: x along (0 tail .. 1 nose), y round (-1 belly .. 1 back), z species. vFin: kind (0 body), along
-  // its base, out to its edge, side.
-  int sp = int(vSpecies + 0.5);
   int fin = int(vFin.x + 0.5);
   // The body in the first pass (opaque), the fins in the second (see-through).
   if ((fin == 0) != (uPass == 0)) discard;
   vec3 n = normalize(vN);
   vec3 v = normalize(uEye - vW);
   if (dot(n, v) < 0.0) n = -n;
-  vec3 base = uBase[sp], second = uSecond[sp];
-  vec4 pat = uPattern[sp], marks = uMarks[sp];
-  float u = vBody.x, around = vBody.y;
   float down = max(0.0, H - vW.y);
   vec3 lit = uLightCol * exp(-vec3(0.42, 0.11, 0.07) * down * 0.8);
   vec3 l = normalize(vec3(0.15, 1.0, 0.25));
+  float ca = caustic(vW);
+  float ndv = max(dot(n, v), 0.0);
+  float fres = pow(1.0 - ndv, 5.0);
+  vec2 xy = vLocal.xy;
   float alpha = 1.0;
   vec3 col;
   if (fin > 0) {
-    // A fin: a thin membrane on rays, clearer toward its edge, its colour the species'; light through it.
-    float ray = pow(abs(sin(vFin.y * 3.14159 * (fin == 4 ? 9.0 : 14.0))), 6.0);
-    vec3 albedo = mix(uFin[sp], uFin[sp] * 0.6, ray * 0.6);
-    alpha = (0.32 + 0.35 * ray) * (1.0 - 0.6 * smoothstep(0.55, 1.0, vFin.z)) * (0.75 + 0.25 * marks.w);
-    float through = pow(max(-dot(n, l), 0.0), 1.0) * 0.6 + max(dot(n, l), 0.0) * 0.5 + 0.25;
-    col = albedo * lit * through * (0.6 + 0.6 * caustic(vW));
+    // A fin: a thin membrane on rays (each ray jointed, forking toward the edge), clearer between them;
+    // light through it from the lamps above and behind, its colour the kind's; a sheen on the membrane.
+    float s = vFin.y, r = vFin.z;
+    float nr = fin == 1 ? 9.0 : fin == 4 ? 6.0 : fin == 5 ? 3.0 : 7.0;
+    float rs = s * nr * (r > 0.6 ? 2.0 : 1.0);
+    float ray = smoothstep(0.8, 0.97, abs(cos(3.14159 * rs))) * (1.0 - smoothstep(0.3, 0.8, fwidth(rs)));
+    vec3 fc; float op;
+    finSkin(fin, s, r, xy, fc, op);
+    vec3 albedo = mix(fc, fc * 0.55, ray * 0.6);
+    alpha = clamp(op + 0.2 * ray * (1.0 - op), 0.0, 0.95) * (1.0 - 0.45 * smoothstep(0.85, 1.0, r) * (1.0 - op));
+    float front = max(dot(n, l), 0.0), behind = max(-dot(n, l), 0.0);
+    // Light through the membrane (it glows when lit from behind), and the overhead light scattered on.
+    vec3 through = fc * fc * lit * (0.9 * behind + 0.3) * (0.5 + 0.9 * ca);
+    col = albedo * lit * (front * 0.55 * (0.5 + 0.9 * ca) + 0.18) + through * (1.0 - 0.5 * op);
+    col += lit * pow(max(dot(reflect(-v, n), l), 0.0), 40.0) * 0.25 * (0.4 + ca);
+    col += envUnder(reflect(-v, n)) * lit * fres * 0.3;
   } else {
-    // The body: dark above, silver below (countershading); the species' marks; fine scales catching the
-    // light; the gill cover; the eye with its lens's highlight.
-    vec3 albedo = mix(base, second, pat.w * smoothstep(0.35, 0.8, 1.0 - u));
-    albedo = mix(albedo * 0.55, albedo, smoothstep(0.9, 0.2, around));
-    albedo = mix(albedo, vec3(0.86, 0.87, 0.85), smoothstep(-0.15, -0.8, around) * 0.55);
-    if (pat.x > 0.0) {
-      // Bands across, their edges soft, each a little darker at its rim (marks.x: their width).
-      float b = fract(u * pat.x + 0.1);
-      float band = smoothstep(marks.x, marks.x + 0.05, b) * smoothstep(1.0, 0.95, b);
-      albedo = mix(albedo, second, band * smoothstep(0.97, 0.9, u));
+    float u = vBody.x, yn = vBody.y;
+    vec3 albedo, irid; float silver;
+    skin(u, yn, xy, albedo, irid, silver);
+    // Scales: rows of small overlapping mirrors, each its free rim toward the tail, each tilted a little
+    // its own way (their glints flicker as the body bends); none on the head; fading into their mean
+    // where they are smaller than a pixel.
+    vec2 q = xy / uSkin.x;
+    float row = floor(q.y);
+    q.x += 0.5 * mod(row, 2.0);
+    vec2 cell = floor(q), f = fract(q) - 0.5;
+    float fine = 1.0 - smoothstep(0.25, 0.6, max(fwidth(q.x), fwidth(q.y)));
+    float onHead = smoothstep(-0.01, 0.01, xy.x - uHead.w + 0.02 * yn * yn);
+    float sc = fine * (1.0 - onHead) * smoothstep(0.02, 0.08, u);
+    float d = length((f - vec2(0.42, 0.0)) * vec2(1.0, 1.2));
+    float rim = smoothstep(0.72, 0.92, d);
+    vec2 tilt = hash22(cell + float(uKind) * 17.0) - 0.5;
+    vec3 ns = normalize(n + (vAx * (tilt.x * 0.16 - 0.12 * rim) + vAy * tilt.y * 0.16) * sc);
+    albedo *= 1.0 - uSkin.w * rim * sc;
+    // The lateral line: a row of pores along the flank, following the back.
+    float lat = exp(-pow((yn - uSkin.y) / 0.035, 2.0)) * smoothstep(0.08, 0.2, u) * (1.0 - onHead) * step(0.55, fract(q.x));
+    albedo = mix(albedo, albedo * 0.55, lat * 0.6 * fine);
+    // The gill cover: its edge, raised against the body behind it (the fish breathing), a shadow under it,
+    // a little red at its slit.
+    float gx = uHead.w - 0.03 * yn * yn + 0.002 * sin(vBreath);
+    float gd = xy.x - gx;
+    float gill = smoothstep(0.92, 0.6, abs(yn));
+    albedo *= 1.0 - 0.45 * exp(-pow((gd + 0.006) / 0.006, 2.0)) * gill;
+    albedo = mix(albedo, vec3(0.55, 0.12, 0.1), 0.35 * exp(-pow((gd + 0.004) / 0.004, 2.0)) * gill * smoothstep(0.0, -0.5, yn));
+    vec3 nb = normalize(ns + vAx * 0.6 * exp(-pow(gd / 0.008, 2.0)) * gill);
+    // The mouth: a dark line at the snout's tip.
+    float mouth = smoothstep(0.012, 0.004, abs(xy.y + 0.004)) * smoothstep(0.47, 0.495, xy.x);
+    albedo *= 1.0 - 0.7 * mouth;
+    // Lit by the lamps above through the rippled surface (their caustics running over the body), the
+    // water's blue round it and the sand's warmth below; light through its thin belly and edges.
+    float wrap = max((dot(nb, l) + 0.2) / 1.2, 0.0);
+    vec3 direct = lit * wrap * (0.45 + 1.1 * ca);
+    vec3 amb = lit * (vec3(0.07, 0.13, 0.15) * (0.55 + 0.45 * nb.y) + vec3(0.08, 0.07, 0.05) * max(-nb.y, 0.0));
+    col = albedo * (1.0 - 0.45 * silver) * (direct + amb);
+    col += albedo * albedo * lit * pow(1.0 - ndv, 2.0) * 0.35 * (0.5 + ca);
+    // Silver (the guanine under the scales): a mirror of the water round, tinted by the skin over it.
+    vec3 rr = reflect(-v, ns);
+    vec3 F = vec3(0.04 + 0.96 * fres);
+    col += envUnder(rr) * lit * silver * mix(vec3(1.0), albedo * 1.3, 0.35) * (0.3 + 0.7 * F);
+    // Iridescence: a thin film, its colour shifting with the angle it is seen at.
+    vec3 film = 0.5 + 0.5 * cos(6.2831 * (vec3(0.0, 0.33, 0.67) + ndv * 1.2 + 0.15));
+    col += irid * mix(vec3(1.0), film * 1.6, 0.45) * lit * (0.12 + 0.25 * (0.5 + ca) + 0.5 * fres);
+    // Wet skin: the lamps' highlight, and single scales glinting.
+    col += lit * pow(max(dot(reflect(-v, nb), l), 0.0), 60.0) * 0.5 * (0.4 + ca);
+    float glint = step(0.8, hash12(cell + 3.1)) * sc;
+    col += lit * pow(max(dot(rr, l), 0.0), 250.0) * 3.0 * glint * (0.5 + ca);
+    // The eye: a wet dome over a coloured iris and a black pupil that shifts as the eye is seen from
+    // aside (the cornea's refraction), the lamps caught in it.
+    vec2 e = (xy - uHead.xy) / uHead.z;
+    float er = length(e);
+    if (er < 1.0) {
+      vec2 vt = vec2(dot(v, vAx), dot(v, vAy));
+      float pupil = smoothstep(0.5, 0.44, length(e - vt * 0.25));
+      vec2 ei = e - vt * 0.12;
+      float ang = atan(ei.y, ei.x);
+      vec3 iris = uIris * (0.65 + 0.35 * tnoise2(vec2(ang * 6.0, length(ei) * 5.0))) * (0.6 + 0.6 * smoothstep(0.95, 0.55, length(ei)));
+      iris = mix(iris, uIris * 1.3, smoothstep(0.62, 0.5, length(ei)) * 0.5);
+      vec3 ec = mix(iris, vec3(0.004), pupil);
+      ec = mix(ec, vec3(0.03, 0.03, 0.035), smoothstep(0.85, 1.0, er));
+      vec3 en = normalize(vAx * e.x * 0.7 + vAy * e.y * 0.7 + n * sqrt(max(0.0, 1.0 - er * er * 0.49)));
+      vec3 er2 = reflect(-v, en);
+      vec3 cornea = envUnder(er2) * lit * (0.06 + 0.5 * pow(1.0 - max(dot(en, v), 0.0), 3.0)) + lit * pow(max(dot(er2, l), 0.0), 500.0) * 6.0;
+      float inEye = smoothstep(1.0, 0.92, er);
+      col = mix(col, ec * (direct * 0.6 + amb) + cornea, inEye);
     }
-    if (pat.y > 0.0) {
-      // A line along the side (an iridescent stripe in a tetra), at marks.y up the side.
-      float line = exp(-pow((around - marks.y) * 10.0, 2.0)) * smoothstep(0.12, 0.35, u) * smoothstep(0.95, 0.8, u);
-      float shift = pow(1.0 - max(dot(n, v), 0.0), 1.5);
-      vec3 irid = second * (1.2 + 0.6 * shift) + vec3(0.0, 0.25, 0.35) * shift;
-      albedo = mix(albedo, irid, line * pat.y);
-    }
-    if (pat.z > 0.0) albedo = mix(albedo, second, smoothstep(0.55, 0.75, tnoise2(vec2(u * 22.0, around * 7.0))) * pat.z);
-    // A patch (a harlequin's wedge, a tang's palette), marks.z its size.
-    if (marks.z > 0.0) {
-      // A dark wedge on the flank, widest behind its middle, its point toward the tail (a harlequin's,
-      // a tang's palette), marks.z its size.
-      float w = (u - 0.2) / 0.32;
-      float wedge = smoothstep(0.0, 0.08, w) * smoothstep(1.05, 0.95, w) * smoothstep(marks.z * 2.2 * w + 0.04, marks.z * 2.2 * w, abs(around - 0.05));
-      albedo = mix(albedo, second * 0.3, wedge);
-    }
-    // Scales: a fine pattern of small mirrors.
-    vec2 sc = vec2(u * 90.0, around * 22.0);
-    sc.x += 0.5 * mod(floor(sc.y), 2.0);
-    float scale = hash12(floor(sc));
-    float rim = length(fract(sc) - 0.5);
-    albedo *= 0.92 + 0.08 * smoothstep(0.5, 0.3, rim);
-    // The gill cover's edge.
-    albedo *= 1.0 - 0.18 * exp(-pow((u - 0.79 - 0.03 * around * around) * 60.0, 2.0)) * smoothstep(-0.9, -0.2, -abs(around));
-    // The eye: a dark pupil in a ring of its own colour, round (its place in the body's coordinates
-    // squeezed back to round).
-    float eye = length(vec2((u - 0.885) * 2.2, (around - 0.3) * 0.75));
-    float spec0 = 0.0;
-    if (eye < 0.05) { albedo = eye < 0.028 ? vec3(0.005) : mix(vec3(0.75, 0.62, 0.3), base, 0.4) * smoothstep(0.05, 0.035, eye); spec0 = eye < 0.028 ? 1.0 : 0.0; }
-    vec3 h = normalize(l + v);
-    float nl = max(dot(n, l), 0.0);
-    float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-    float spec = pow(max(dot(n, h), 0.0), 70.0) * (0.25 + 0.6 * smoothstep(0.0, -0.7, around) + 0.8 * scale * scale) + spec0 * pow(max(dot(n, h), 0.0), 300.0) * 3.0;
-    float under = smoothstep(0.2, -0.9, n.y);
-    col = albedo * lit * (nl * (0.5 + 0.9 * caustic(vW)) + 0.2 - 0.08 * under) + lit * (spec + fres * 0.12);
-    col += vec3(0.9, 1.0, 1.0) * vGlint * exp(-pow((u - fract(vGlint * 3.0)) * 8.0, 2.0));
   }
   col = waterTint(col, inWater(vW, uEye), down);
   o = vec4(col * alpha, alpha);
@@ -1687,99 +1913,164 @@ void main() {
 
 
 /**
- * The fish the tank may hold: body (length, height, width, where it is deepest, its peduncle), fins (tail
- * shape and size, dorsal and anal size), colours and marks, and how it swims (how hard it beats, how
- * fast). Each is an original made for this page, after the look of a common aquarium fish.
- * pat: bands across (count), a line along, spots, colour front to back; marks: band width, the line's
- * place up the side, a patch's size, fin opacity.
+ * The fish the tank may hold, each an original made for this page after the look of a common freshwater
+ * aquarium fish (the shader paints each kind's own colours, in the order here): its length (m), its body
+ * (its depth and width against its length, where it is deepest, how much of its depth is above its
+ * midline, how blunt its head, how deep its peduncle, how its width narrows toward its back), its eye (as
+ * a share of its length) and iris, its scales' size, its tail (shape, size), its dorsal and anal fins (from
+ * and to along the body, height, sweep back), an adipose fin, its pectorals' and pelvics' length, and how
+ * it swims (how fast it beats, whether it schools). Body types: deep-bodied (angel, discus, gourami, barb),
+ * torpedo (the tetras, danio, rasbora, rainbow, guppy, molly), slender (the pencilfish).
  */
 const SPECIES = [
-  { name: 'neon', len: 0.07, tall: 0.24, wide: 0.12, deep: 0.45, tail: 'fork', tailSize: 0.26, dorsal: 0.6, anal: 0.8, base: [0.62, 0.64, 0.66], second: [0.05, 0.5, 0.95], fin: [0.85, 0.88, 0.9], pat: [0, 1, 0, 0], marks: [0, 0.35, 0, 0.3], red: true, school: true, beat: 1.2 },
-  { name: 'angel', len: 0.14, tall: 0.8, wide: 0.07, deep: 0.55, tail: 'lyre', tailSize: 0.4, dorsal: 2.6, anal: 2.6, base: [0.82, 0.8, 0.74], second: [0.08, 0.07, 0.07], fin: [0.75, 0.73, 0.7], pat: [3.2, 0, 0, 0], marks: [0.72, 0, 0, 0.6], beat: 0.6 },
-  { name: 'clown', len: 0.09, tall: 0.44, wide: 0.2, deep: 0.5, tail: 'round', tailSize: 0.24, dorsal: 1.0, anal: 0.9, base: [1.0, 0.4, 0.04], second: [0.97, 0.96, 0.94], fin: [1.0, 0.45, 0.08], pat: [2.6, 0, 0, 0], marks: [0.72, 0, 0, 0.85], beat: 1.0 },
-  { name: 'tang', len: 0.15, tall: 0.58, wide: 0.12, deep: 0.5, tail: 'lunate', tailSize: 0.3, dorsal: 1.0, anal: 0.9, base: [0.08, 0.28, 0.92], second: [0.98, 0.82, 0.08], fin: [0.15, 0.3, 0.85], pat: [0, 0, 0, 0], marks: [0, 0, 0.3, 0.9], tailColour: [1.0, 0.85, 0.12], beat: 0.8 },
-  { name: 'guppy', len: 0.055, tall: 0.26, wide: 0.13, deep: 0.45, tail: 'fan', tailSize: 0.6, dorsal: 1.2, anal: 0.6, base: [0.7, 0.7, 0.62], second: [0.95, 0.35, 0.6], fin: [0.95, 0.45, 0.25], pat: [0, 0, 0.6, 0.6], marks: [0, 0, 0, 0.8], school: true, beat: 1.3 },
-  { name: 'discus', len: 0.13, tall: 0.92, wide: 0.08, deep: 0.5, tail: 'round', tailSize: 0.22, dorsal: 1.1, anal: 1.1, base: [0.95, 0.45, 0.15], second: [0.2, 0.75, 0.9], fin: [0.9, 0.5, 0.2], pat: [9, 0, 0, 0], marks: [0.75, 0, 0, 0.7], beat: 0.55 },
-  { name: 'molly', len: 0.1, tall: 0.36, wide: 0.16, deep: 0.45, tail: 'round', tailSize: 0.3, dorsal: 1.6, anal: 0.7, base: [0.04, 0.04, 0.05], second: [0.12, 0.12, 0.15], fin: [0.06, 0.06, 0.08], pat: [0, 0, 0, 0], marks: [0, 0, 0, 0.75], beat: 0.9 },
-  { name: 'danio', len: 0.06, tall: 0.2, wide: 0.11, deep: 0.45, tail: 'fork', tailSize: 0.28, dorsal: 0.6, anal: 0.8, base: [0.82, 0.8, 0.6], second: [0.1, 0.14, 0.42], fin: [0.85, 0.85, 0.75], pat: [0, 1, 0, 0], marks: [0, 0.05, 0, 0.35], school: true, beat: 1.4 },
-  { name: 'rasbora', len: 0.06, tall: 0.3, wide: 0.12, deep: 0.5, tail: 'fork', tailSize: 0.3, dorsal: 0.8, anal: 0.8, base: [0.95, 0.55, 0.38], second: [0.03, 0.03, 0.04], fin: [0.95, 0.55, 0.35], pat: [0, 0, 0, 0], marks: [0, 0, 0.22, 0.4], school: true, beat: 1.2 },
-  { name: 'cardinal', len: 0.06, tall: 0.24, wide: 0.12, deep: 0.45, tail: 'fork', tailSize: 0.26, dorsal: 0.6, anal: 0.8, base: [0.88, 0.1, 0.08], second: [0.1, 0.55, 1.0], fin: [0.85, 0.85, 0.9], pat: [0, 1, 0, 0], marks: [0, 0.35, 0, 0.3], school: true, beat: 1.2 },
+  { name: 'neon', len: 0.07, tall: 0.25, wide: 0.13, deep: 0.55, back: 0.52, blunt: 0.6, ped: 0.34, taper: 0.2, eye: 0.052, iris: [0.55, 0.6, 0.62], scale: 0.026, tail: 'fork', tailSize: 0.27, dorsal: [0.44, 0.56, 0.75, 0.35], adipose: true, anal: [0.13, 0.42, 0.45, 0.3], pec: 0.11, pelvic: [0.08, 0.025], school: true, beat: 1.2 },
+  { name: 'cardinal', len: 0.068, tall: 0.25, wide: 0.13, deep: 0.55, back: 0.52, blunt: 0.6, ped: 0.34, taper: 0.2, eye: 0.052, iris: [0.55, 0.6, 0.62], scale: 0.026, tail: 'fork', tailSize: 0.27, dorsal: [0.44, 0.56, 0.75, 0.35], adipose: true, anal: [0.13, 0.42, 0.45, 0.3], pec: 0.11, pelvic: [0.08, 0.025], school: true, beat: 1.2 },
+  { name: 'angel', len: 0.13, tall: 0.6, wide: 0.075, deep: 0.6, back: 0.5, blunt: 1.0, rear: 1.15, ped: 0.24, taper: 0.3, eye: 0.042, iris: [0.75, 0.3, 0.15], scale: 0.02, tail: 'lyre', tailSize: 0.36, dorsal: [0.28, 0.66, 1.55, 1.1], anal: [0.12, 0.56, 1.55, 1.05], pec: 0.12, pelvic: [0.55, 0.014], beat: 0.6 },
+  { name: 'discus', len: 0.13, tall: 0.82, wide: 0.1, deep: 0.5, back: 0.5, blunt: 0.62, rear: 0.75, fringe: true, ped: 0.2, taper: 0.25, eye: 0.036, iris: [0.85, 0.15, 0.08], scale: 0.016, tail: 'round', tailSize: 0.2, dorsal: [0.06, 0.84, 0.26, 0.1], anal: [0.05, 0.72, 0.26, 0.1], pec: 0.09, pelvic: [0.1, 0.012], beat: 0.55 },
+  { name: 'barb', len: 0.075, tall: 0.5, wide: 0.15, deep: 0.58, back: 0.58, blunt: 0.62, ped: 0.32, taper: 0.3, eye: 0.046, iris: [0.85, 0.35, 0.12], scale: 0.034, tail: 'fork', tailSize: 0.26, dorsal: [0.44, 0.64, 0.8, 0.3], anal: [0.18, 0.36, 0.6, 0.3], pec: 0.1, pelvic: [0.11, 0.025], beat: 1.0 },
+  { name: 'rainbow', len: 0.11, tall: 0.4, wide: 0.11, deep: 0.5, back: 0.66, blunt: 0.75, ped: 0.36, taper: 0.3, eye: 0.042, iris: [0.65, 0.65, 0.68], scale: 0.026, tail: 'fork', tailSize: 0.25, dorsal: [0.14, 0.42, 0.65, 0.25], anal: [0.1, 0.5, 0.55, 0.22], pec: 0.1, pelvic: [0.09, 0.022], beat: 0.8 },
+  { name: 'guppy', len: 0.052, tall: 0.26, wide: 0.14, deep: 0.62, back: 0.5, blunt: 0.55, ped: 0.45, taper: 0.2, eye: 0.06, iris: [0.6, 0.6, 0.5], scale: 0.03, tail: 'fan', tailSize: 0.62, dorsal: [0.3, 0.5, 1.1, 0.6], anal: [0.25, 0.36, 0.4, 0.3], pec: 0.09, pelvic: [0.07, 0.018], school: true, beat: 1.3 },
+  { name: 'molly', len: 0.095, tall: 0.33, wide: 0.17, deep: 0.6, back: 0.56, blunt: 0.5, ped: 0.46, taper: 0.2, eye: 0.042, iris: [0.6, 0.5, 0.3], scale: 0.028, tail: 'round', tailSize: 0.3, dorsal: [0.24, 0.66, 1.2, 0.45], anal: [0.25, 0.4, 0.5, 0.3], pec: 0.09, pelvic: [0.08, 0.02], beat: 0.9 },
+  { name: 'danio', len: 0.058, tall: 0.2, wide: 0.11, deep: 0.55, back: 0.5, blunt: 0.72, ped: 0.38, taper: 0.15, eye: 0.05, iris: [0.7, 0.62, 0.4], scale: 0.026, tail: 'fork', tailSize: 0.3, dorsal: [0.3, 0.42, 0.85, 0.4], anal: [0.15, 0.38, 0.55, 0.3], pec: 0.09, pelvic: [0.08, 0.02], school: true, beat: 1.4 },
+  { name: 'rasbora', len: 0.06, tall: 0.31, wide: 0.12, deep: 0.58, back: 0.55, blunt: 0.65, ped: 0.34, taper: 0.25, eye: 0.052, iris: [0.75, 0.55, 0.3], scale: 0.03, tail: 'fork', tailSize: 0.3, dorsal: [0.38, 0.52, 0.85, 0.4], anal: [0.15, 0.32, 0.5, 0.3], pec: 0.09, pelvic: [0.08, 0.02], school: true, beat: 1.2 },
+  { name: 'gourami', len: 0.09, tall: 0.5, wide: 0.11, deep: 0.55, back: 0.5, blunt: 0.6, ped: 0.34, taper: 0.3, eye: 0.042, iris: [0.8, 0.3, 0.12], scale: 0.024, tail: 'round', tailSize: 0.27, dorsal: [0.14, 0.62, 0.35, 0.35], anal: [0.06, 0.7, 0.42, 0.35], pec: 0.1, pelvic: [0.36, 0.01], beat: 0.7 },
+  { name: 'pencil', len: 0.062, tall: 0.15, wide: 0.09, deep: 0.55, back: 0.5, blunt: 1.1, ped: 0.45, taper: 0.1, eye: 0.045, iris: [0.75, 0.5, 0.25], scale: 0.024, tail: 'fork', tailSize: 0.28, dorsal: [0.4, 0.52, 1.0, 0.35], adipose: true, anal: [0.18, 0.32, 0.7, 0.3], pec: 0.08, pelvic: [0.07, 0.018], school: true, beat: 1.2 },
 ];
 
+/** Where along a kind's body (0 the tail's foot .. 1 the nose) its eye and its gill cover's edge lie. */
+const EYE_U = 0.875, GILL_U = 0.74;
+/** A body's x at u. */
+const alongX = (u) => u * 0.82 - 0.32;
 /**
- * A fish's mesh (unit length, nose at +0.5): its body rings (a profile above and below, deepest where
- * its kind is, narrowing to the peduncle), its tail fin (forked, lunate, lyre, round or fan), dorsal and
- * anal fins along its back and belly, and a pectoral fin each side. Each vertex: place, normal, body
- * coordinates (along, round, species) and fin coordinates (kind, along its base, out, side).
+ * A kind's body profile: its height above and below its midline and its half-width at u. Behind its
+ * deepest point it narrows to its peduncle (which keeps a depth of its own to carry the tail); ahead of it
+ * it rounds to the snout, blunter or more pointed by its kind.
  */
-function fishMesh(sp, index) {
-  const out = [];
-  const put = (p, n, u, around, fin, s, r, side) => out.push(...p, ...n, u, around, index, fin, s, r, side);
-  // The body's half-height and half-width along it (u: 0 tail's foot .. 1 nose).
-  const shape = (u) => {
-    // Full and rounded (a sine's power under 1: a blunt head, a body full to near its ends), its deepest
-    // point where its kind's is, narrowing behind to the peduncle that carries the tail.
-    const w = Math.pow(Math.min(1, Math.max(0, u)), Math.log(0.5) / Math.log(sp.deep));
-    const full = Math.pow(Math.max(0, Math.sin(Math.PI * w)), 0.55);
-    const peduncle = 0.3 + 0.7 * Math.min(1, Math.pow(u / 0.28, 1.5));
-    return Math.max(0.02, full * peduncle);
+function bodyProfile(sp) {
+  const rear = sp.rear || 1.45;
+  const prof = (u, deep, blunt, ped) => {
+    const uu = Math.min(1, Math.max(0, u));
+    const w = Math.pow(uu, Math.log(0.5) / Math.log(deep));
+    const sn = Math.max(0, Math.sin(Math.PI * w));
+    return w < 0.5 ? ped + (1 - ped) * Math.pow(sn, rear) : Math.max(0.012, Math.pow(sn, blunt));
   };
-  const RINGS = 26, SIDES = 18;
-  const body = (a, b) => {
+  return {
+    top: (u) => sp.tall * prof(u, sp.deep, sp.blunt, sp.ped) * sp.back,
+    bot: (u) => sp.tall * prof(u, sp.deep, sp.blunt, sp.ped) * (1 - sp.back),
+    wid: (u) => sp.wide * 0.5 * prof(u, Math.min(0.75, sp.deep + 0.12), sp.blunt * 0.8, 0.3),
+  };
+}
+
+/**
+ * A fish's mesh (unit length, nose at +0.5): its body rings (a teardrop section, narrower at its back),
+ * its tail fin (forked, lunate, lyre, round or fan), dorsal (and adipose) and anal fins along its back and
+ * belly, a pectoral and a pelvic fin each side; each fin pleated along its rays. Each vertex: place,
+ * normal, body coordinates (along, up its side, across) and fin coordinates (kind, along its base, out,
+ * side).
+ */
+function fishMesh(sp, RINGS, SIDES) {
+  const out = [];
+  const put = (p, n, u, yn, zs, fin, s, r, side) => out.push(p[0], p[1], p[2], n[0], n[1], n[2], u, yn, zs, fin, s, r, side);
+  const { top, bot, wid } = bodyProfile(sp);
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const ring = (u, a) => {
+    const c = Math.cos(a), s = Math.sin(a);
+    return [alongX(u), c > 0 ? top(u) * c : bot(u) * c, wid(u) * s * (1 - sp.taper * c)];
+  };
+  const vert = (a, b) => {
     const u = a / RINGS, ang = b / SIDES * Math.PI * 2;
-    const x = u * 0.82 - 0.32;
-    const f = shape(u);
-    const hh = sp.tall * 0.5 * f * (Math.cos(ang) > 0 ? 1 : 0.92), ww = sp.wide * 0.5 * f;
-    const n = [0.0, Math.cos(ang) / Math.max(hh, 1e-3), Math.sin(ang) / Math.max(ww, 1e-3)];
-    const l = Math.hypot(...n) || 1;
-    return { p: [x, Math.cos(ang) * hh, Math.sin(ang) * ww], n: n.map((v) => v / l), u, around: Math.cos(ang) };
+    const p = ring(u, ang);
+    const e = 1e-3;
+    let n = norm(cross(sub(ring(u, ang + e), ring(u, ang - e)), sub(ring(Math.min(1, u + e), ang), ring(Math.max(0, u - e), ang))));
+    if (n[1] * p[1] + n[2] * p[2] < 0) n = n.map((v) => -v);
+    if (u >= 1) n = [1, 0, 0];
+    return { p, n, u, yn: Math.cos(ang), zs: Math.sin(ang) };
   };
   for (let a = 0; a < RINGS; a++) for (let b = 0; b < SIDES; b++) {
-    const q = [body(a, b), body(a + 1, b), body(a + 1, b + 1), body(a, b + 1)];
-    for (const k of [0, 1, 2, 0, 2, 3]) put(q[k].p, q[k].n, q[k].u, q[k].around, 0, 0, 0, 0);
+    const q = [vert(a, b), vert(a + 1, b), vert(a + 1, b + 1), vert(a, b + 1)];
+    for (const k of [0, 1, 2, 0, 2, 3]) put(q[k].p, q[k].n, q[k].u, q[k].yn, q[k].zs, 0, 0, 0, 0);
   }
-  // A fin: a grid from its base (points along the body) out to its edge (each base point's own reach).
-  const fin = (kind, baseAt, edgeAt, around, side = 0) => {
-    const NA = 10, NR = 5;
-    const at = (i, j) => {
+  // A fin: a grid from its base (points along the body) out to its edge (each base point's own reach),
+  // folded a little along its rays (a pleat at each), each face its own normal.
+  const fin = (kind, baseAt, edgeAt, side, pleat) => {
+    const NA = 16, NR = 6;
+    const flat = (i, j) => {
       const s = i / NA, r = j / NR;
       const b = baseAt(s), e = edgeAt(s);
       return [b[0] + (e[0] - b[0]) * r, b[1] + (e[1] - b[1]) * r, b[2] + (e[2] - b[2]) * r];
     };
+    const at = (i, j) => { const p = flat(i, j); p[2] += (i % 2 ? 1 : -1) * pleat * j / NR; return p; };
+    // (the membrane's normal is the unfolded sheet's: the pleats shape its edge and outline, not its shading)
+    const normalAt = (i, j) => {
+      const i0 = Math.max(0, i - 1), i1 = Math.min(NA, i + 1), j0 = Math.max(0, j - 1), j1 = Math.min(NR, j + 1);
+      let n = norm(cross(sub(flat(i1, j), flat(i0, j)), sub(flat(i, j1), flat(i, j0))));
+      if (side && n[2] * side < 0) n = n.map((v) => -v);
+      return n;
+    };
     for (let i = 0; i < NA; i++) for (let j = 0; j < NR; j++) {
-      const q = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+      const ij = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+      const P = ij.map(([ii, jj]) => at(ii, jj));
       for (const k of [0, 1, 2, 0, 2, 3]) {
-        const [ii, jj] = q[k];
-        put(at(ii, jj), [0, 0, side || 1], 0.5 + at(ii, jj)[0], around, kind, ii / NA, jj / NR, side);
+        const [ii, jj] = ij[k];
+        put(P[k], normalAt(ii, jj), (P[k][0] + 0.32) / 0.82, 0, side, kind, ii / NA, jj / NR, side);
       }
     }
   };
-  const t = sp.tall * 0.5;
-  const footH = t * shape(0.0) + 0.004;
+  const halfT = sp.tall * 0.5;
+  const footT = top(0) + 0.004, footB = bot(0) + 0.004;
   const T = sp.tailSize;
   // The tail fin: from the peduncle back, its edge by its shape.
   const tailEdge = (s) => {
-    const y = (s * 2 - 1);
+    const y = s * 2 - 1;
     let back;
-    if (sp.tail === 'fork') back = T * (0.55 + 0.45 * Math.abs(y) * 1.2);
-    else if (sp.tail === 'lunate') back = T * (0.45 + 0.55 * Math.pow(Math.abs(y), 1.5) * 1.3);
-    else if (sp.tail === 'lyre') back = T * (0.35 + 0.9 * Math.pow(Math.abs(y), 3));
+    if (sp.tail === 'fork') back = T * (0.42 + 0.58 * Math.pow(Math.abs(y), 1.2));
+    else if (sp.tail === 'lyre') back = T * (0.35 + 0.95 * Math.pow(Math.abs(y), 3));
     else if (sp.tail === 'fan') back = T * (0.85 + 0.15 * Math.cos(y * 1.4));
-    else back = T * (0.7 + 0.3 * Math.cos(y * 1.5));
-    const spread = sp.tail === 'fan' ? 1.9 : sp.tail === 'round' ? 1.3 : 1.6;
-    return [-0.32 - back, y * (footH + back * spread * 0.75), 0];
+    else back = T * (0.72 + 0.28 * Math.cos(y * 1.5));
+    const spread = sp.tail === 'fan' ? 1.9 : sp.tail === 'round' ? 1.25 : sp.tail === 'lyre' ? 1.5 : 1.45;
+    return [-0.31 - back, (y > 0 ? footT : footB) * Math.sign(y) + y * back * spread * 0.75, 0];
   };
-  fin(1, (s) => [-0.32, (s * 2 - 1) * footH, 0], tailEdge, 2.0);
-  // The dorsal fin along the back, and the anal fin along the belly: each its height by its size.
-  const along = (u) => u * 0.82 - 0.32;
-  fin(2, (s) => { const u = 0.32 + 0.33 * s; return [along(u), t * shape(u) * 0.97, 0]; }, (s) => { const u = 0.32 + 0.33 * s; return [along(u) - 0.1 * sp.dorsal * (1 - s * 0.5), t * shape(u) + t * 0.55 * sp.dorsal * Math.sin(Math.PI * Math.min(1, s * 1.1 + 0.05)), 0]; }, 2.0);
-  fin(3, (s) => { const u = 0.18 + 0.3 * s; return [along(u), -t * shape(u) * 0.9, 0]; }, (s) => { const u = 0.18 + 0.3 * s; return [along(u) - 0.08 * sp.anal, -t * shape(u) - t * 0.45 * sp.anal * Math.sin(Math.PI * Math.min(1, s * 1.1 + 0.05)), 0]; }, -2.0);
-  // The pectoral fins, behind the gill covers, each side.
+  fin(1, (s) => [-0.3, (s * 2 - 1) * (s > 0.5 ? footT : footB), 0], tailEdge, 0, 0.003);
+  // A fin along the back or the belly from u0 to u1, its height (against the body's half-depth) highest
+  // near its front, swept back.
+  const median = (kind, [u0, u1, h, sweep], below) => {
+    // (a fringe, as a discus's: even all along, rounding off at its ends)
+    const edgeH = sp.fringe ? (s) => Math.pow(Math.sin(Math.PI * s), 0.3) : (s) => Math.pow(Math.sin(Math.PI * (0.04 + 0.9 * Math.pow(s, 0.85))), 0.7);
+    const yAt = (u) => (below ? -bot(u) * 0.94 : top(u) * 0.94);
+    fin(kind, (s) => { const u = u0 + (u1 - u0) * s; return [alongX(u), yAt(u), 0]; },
+      (s) => { const u = u0 + (u1 - u0) * s; const hh = h * halfT * edgeH(s); return [alongX(u) - sweep * hh, yAt(u) + (below ? -hh : hh), 0]; }, 0, 0.0025);
+  };
+  median(2, sp.dorsal, false);
+  if (sp.adipose) median(2, [0.1, 0.16, 0.22, 0.2], false);
+  median(3, sp.anal, true);
+  // The pectoral fins, behind the gill covers, each side: a fan of rays from a short root.
   for (const side of [-1, 1]) {
-    const w = sp.wide * 0.5;
-    fin(4, (s) => [along(0.76) - 0.02 * s, -t * 0.2 - 0.05 * t * s, w * 0.8], (s) => [along(0.76) - 0.13 - 0.03 * s, -t * 0.45 - 0.1 * t * s, w * 1.6], -1.0, side);
+    const u = GILL_U - 0.03;
+    const root = [alongX(u), -bot(u) * 0.35, wid(u) * 0.85 * side];
+    fin(4, (s) => [root[0], root[1] + (s - 0.5) * 0.03, root[2]], (s) => {
+      const ang = -0.55 + 0.9 * s;
+      const L = sp.pec * (0.7 + 0.3 * Math.sin(Math.PI * s));
+      const d = norm([-Math.cos(ang) * 0.85, Math.sin(ang) * 0.55 - 0.2, 0.45 * side]);
+      return [root[0] + d[0] * L, root[1] + d[1] * L, root[2] + d[2] * L];
+    }, side, 0);
+    // The pelvic fins, under the belly ahead of the anal fin, trailing down and back.
+    const up = 0.56;
+    const pr = [alongX(up), -bot(up) * 0.9, wid(up) * 0.3 * side];
+    const [pl, pw] = sp.pelvic;
+    fin(5, (s) => [pr[0] + (s - 0.5) * pw * 2, pr[1], pr[2]], (s) => {
+      const d = norm([-0.6, -0.8, 0.15 * side]);
+      const L = pl * (0.55 + 0.45 * Math.sin(Math.PI * (0.2 + 0.8 * s)));
+      return [pr[0] + d[0] * L - pw * (1 - s), pr[1] + d[1] * L, pr[2] + d[2] * L];
+    }, side, 0);
   }
   return out;
+}
+/** A kind's head, for the shader: its eye's centre and radius, and its gill cover's edge (x). */
+function headOf(sp) {
+  const { top } = bodyProfile(sp);
+  return [alongX(EYE_U), top(EYE_U) * 0.28, sp.eye, alongX(GILL_U)];
 }
 
 const LIGHTS = { day: [1.0, 0.98, 0.92], actinic: [0.55, 0.7, 1.15], warm: [1.1, 0.88, 0.7] };
@@ -1823,13 +2114,37 @@ Kit.start({
       const order = SPECIES.map((sp, i) => [Kit.rand(k.seed, 'species', i), i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
       return order;
     })();
-    const meshes = SPECIES.map((sp, i) => {
-      const data = new Float32Array(fishMesh(sp, i));
-      return { buf: k.buffer(data), count: data.length / 13 };
-    });
-    const fishData = new Float32Array(MAX_FISH * 12);
+    // Every kind's fish in one buffer, each kind its own stretch of it, written whole once a frame: a buffer
+    // written again within a frame, after a draw that reads it, can reach that draw under some engines
+    // (WebKit's on Metal, at times Chromium's), and two draws of one moment would differ.
+    const fishData = new Float32Array(SPECIES.length * MAX_FISH * 12);
     const fishBuf = k.buffer(fishData, gl.DYNAMIC_DRAW);
-    const fishVaos = meshes.map((m) => k.mesh(fishProg, [{ buffer: m.buf, layout: [['aPos', 3], ['aNrm', 3], ['aBody', 3], ['aFin', 4]] }, { buffer: fishBuf, layout: [['aFish', 4], ['aHead', 4], ['aMove', 4]], divisor: 1 }]));
+    // Each kind's mesh, finer at the higher tiers (rounder bodies, smoother bends), made once a tier.
+    const meshSets = new Map();
+    const meshesFor = (tier) => {
+      if (!meshSets.has(tier)) {
+        meshSets.set(tier, SPECIES.map((sp) => {
+          const data = new Float32Array(fishMesh(sp, [24, 32, 40, 44][tier], [16, 20, 26, 28][tier]));
+          const vao = k.mesh(fishProg, [{ buffer: k.buffer(data), layout: [['aPos', 3], ['aNrm', 3], ['aBody', 3], ['aFin', 4]] }]);
+          // (its instances: its kind's stretch of the shared buffer)
+          const base = SPECIES.indexOf(sp) * MAX_FISH * 12 * 4;
+          gl.bindVertexArray(vao);
+          gl.bindBuffer(gl.ARRAY_BUFFER, fishBuf);
+          [['aFish', 0], ['aHead', 16], ['aMove', 32]].forEach(([name, off]) => {
+            const loc = gl.getAttribLocation(fishProg, name);
+            if (loc < 0) return;
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 48, base + off);
+            gl.vertexAttribDivisor(loc, 1);
+          });
+          gl.bindVertexArray(null);
+          gl.bindBuffer(gl.ARRAY_BUFFER, null);
+          return { vao, count: data.length / 13 };
+        }));
+      }
+      return meshSets.get(tier);
+    };
+    const heads = SPECIES.map(headOf);
     const dotData = new Float32Array((BUBBLES * 3 + MAX_FLAKES) * 8);
     const dotBuf = k.buffer(dotData, gl.DYNAMIC_DRAW);
     const dotVao = k.mesh(dots, [{ buffer: dotBuf, layout: [['aAt', 4], ['aCol', 4]] }]);
@@ -1874,7 +2189,6 @@ Kit.start({
         // loudness kept up sets off a feeding frenzy among the fish already there.
         const push = 3 * k.pushes({ rise: 0.3, life: 9 });
         const startles = [], bursts = [];
-        const glint = 0;
         for (const e of k.events()) {
           if (e.group === 'low') startles.push({ at: [e.pan * 0.7, 0.3 + 0.5 * k.rand(k.seed, Math.round(e.t), 'y'), -0.35], amount: e.strength * k.env.push(e.age, { rise: 0.15, life: 4 }) });
           if (e.group === 'high') bursts.push(e);
@@ -1970,7 +2284,9 @@ Kit.start({
           const phase = ((st * beats + r('beat') * 6.28) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
           const amp = clamp(0.55 + 0.35 * (speed - 1) + 1.2 * darting + 0.6 * frenzy, 0.3, 1.8);
           const hover = clamp(1.2 - speed, 0, 1);
-          fish.push({ sp, data: [...pos, size, yaw, pitch, phase, glint, amp, clamp(turn * 1.5, -0.8, 0.8), k.phase(0.9 + 0.5 * r('pec')), hover] });
+          // Its breath: its gill covers working, at a pace of its own.
+          const breath = k.phase(0.5 + 0.4 * r('breath')) + r('breathAt') * 6.28;
+          fish.push({ sp, data: [...pos, size, yaw, pitch, phase, breath, amp, clamp(turn * 1.5, -0.8, 0.8), k.phase(0.9 + 0.5 * r('pec')), hover] });
         }
         // Bubbles from the airstone at the back corner, more of them while bass is kept up.
         let nd = 0;
@@ -2077,25 +2393,25 @@ Kit.start({
         common(fishProg);
         gl.uniformMatrix4fv(fishProg.u.uViewProj, false, vp);
         gl.uniform3fv(fishProg.u.uEye, eye);
-        gl.uniform1f(fishProg.u.uBeat, k.phase(0.55));
-        gl.uniform3fv(fishProg.u.uBase, SPECIES.flatMap((x) => x.base));
-        gl.uniform3fv(fishProg.u.uSecond, SPECIES.flatMap((x) => x.second));
-        gl.uniform3fv(fishProg.u.uFin, SPECIES.flatMap((x) => x.fin));
-        gl.uniform4fv(fishProg.u.uPattern, SPECIES.flatMap((x) => x.pat));
-        gl.uniform4fv(fishProg.u.uMarks, SPECIES.flatMap((x) => x.marks));
+        const meshes = meshesFor(k.tier);
         // The bodies first, then the fins over them, see-through (their depth not written).
+        const counts = SPECIES.map(() => 0);
+        for (const f of fish) { fishData.set(f.data, (f.sp * MAX_FISH + counts[f.sp]) * 12); counts[f.sp]++; }
+        gl.bindBuffer(gl.ARRAY_BUFFER, fishBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, fishData, gl.DYNAMIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
         for (const pass of [0, 1]) {
           gl.uniform1i(fishProg.u.uPass, pass);
           if (pass) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.disable(gl.CULL_FACE); }
           for (let sp = 0; sp < SPECIES.length; sp++) {
-            const mine = fish.filter((f) => f.sp === sp);
-            if (!mine.length) continue;
-            mine.forEach((f, q) => fishData.set(f.data, q * 12));
-            gl.bindBuffer(gl.ARRAY_BUFFER, fishBuf);
-            gl.bufferSubData(gl.ARRAY_BUFFER, 0, fishData, 0, mine.length * 12);
-            gl.bindBuffer(gl.ARRAY_BUFFER, null);
-            gl.bindVertexArray(fishVaos[sp]);
-            gl.drawArraysInstanced(gl.TRIANGLES, 0, meshes[sp].count, mine.length);
+            if (!counts[sp]) continue;
+            const spec = SPECIES[sp];
+            gl.uniform1i(fishProg.u.uKind, sp);
+            gl.uniform4fv(fishProg.u.uHead, heads[sp]);
+            gl.uniform3fv(fishProg.u.uIris, spec.iris);
+            gl.uniform4f(fishProg.u.uSkin, spec.scale, 0.42, 0, sp === 4 ? 0.45 : 0.22);
+            gl.bindVertexArray(meshes[sp].vao);
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, meshes[sp].count, counts[sp]);
           }
           if (pass) { gl.disable(gl.BLEND); gl.depthMask(true); }
         }

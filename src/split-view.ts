@@ -545,7 +545,6 @@ export class SplitViewTree {
       writePty: send,
       shellPath: () => withLeaf((leaf) => leaf.shellPath, shellPath),
       consent: opts.consent,
-      notice: (text) => withLeaf((leaf) => leaf.input.notice(text), undefined),
     });
     const { protocol, resizer } = services;
     renderer.setTextureProvider(services.canvas.provider);

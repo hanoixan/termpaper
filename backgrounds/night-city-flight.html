@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Night city flight</title>
-<meta name="description" content="A drive at roof height through a city at night that turns down street after street and gets lost: glass towers, brick blocks, stepped towers, flats and shops, the streets wet and shining with every light, cars stopping and starting at the signals, the lights far and near melting into the lens's discs. The city, the route and every car are worked out from the seed and the time. An onset in the sound lights a run of windows on a building ahead (low sounds the lower floors, high ones the top), a strong low one sweeps a searchlight, onsets push the drive on, and kept-up highs bring a formation of lit drones. Settings: speed, building density, height, light palette, fog, depth of field, sound strength.">
+<meta name="description" content="A drive at roof height through a city at night that turns down street after street and gets lost: glass towers, brick blocks, stepped towers, flats and shops, lit shopfronts with their signs and awnings at street level; raised pavements behind kerbs rounded at the corners, with street lamps on poles, trees in their pits, bus stops, benches, bins and hydrants; the streets wet, with lane lines, stop lines, zebra crossings, manholes and drains, shining with every light and mirroring the shops; cars of several models and colours, each with its body, glass, wheels in their arches and lamps, parked along the kerbs or slowing with their brake lights on, standing and pulling away at the signals hung over their lanes; the lights far and near melting into the lens's discs. The city, the route and every car are worked out from the seed and the time. An onset in the sound lights a run of windows on a building ahead (low sounds the lower floors, high ones the top), a strong low one sweeps a searchlight, onsets push the drive on, and kept-up highs bring a formation of lit drones. Settings: speed, building density, height, light palette, fog, depth of field, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#070816}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -1166,10 +1166,23 @@ vec3 curl(vec3 p) {
 const BLOCK = 72, STREET = 16, PERIOD = 64;
 /** Blocks drawn round the camera's each way, and the boxes a lot may have (a base, a setback, a spire). */
 const NEAR = 5, TIERS = 3, LOTS = 4;
-/** How many cars and lights the page draws at most. */
-const MAX_CARS = 160, MAX_LIGHTS = 64;
+/** How many moving cars, parked cars and lights the page draws at most. */
+const MAX_CARS = 160, MAX_PARKED = 360, MAX_LIGHTS = 64;
 /** The traffic signals' cycle: the street along x green, amber, all red, then the street along z alike. */
 const CYCLE = 36, GREEN = 15, AMBER = 3, ALLRED = 1;
+/**
+ * The street's cross-section, in metres from a street's centreline: the carriageway to the kerb (KERB),
+ * the pavement to the building line (WALK), raised KERB_H; the traffic lanes' centres (LANE) and the
+ * parking lanes' (PARK); the street lamps' poles (LAMP_POLE) and their heads, out over the road
+ * (LAMP_HEAD, LAMP_Y high); the signals' poles at the corners (SIGNAL), their arms reaching the lanes.
+ */
+const KERB = 8, WALK = 11, KERB_H = 0.15, LANE = 3.6, PARK = 6.7, LAMP_POLE = 8.7, LAMP_HEAD = 7.2, LAMP_Y = 7.55, SIGNAL = 9.3;
+/** Where along a street (from the corner) its lamps stand; cars stop with their fronts behind the stop line. */
+const LAMPS_AT = [24, 48], STOP_AT = 15.2;
+/** The street furniture: parts a slot may have, and its slots a block (5 along each side, 4 corners). */
+const PROP_PARTS = 5, PROP_SLOTS = 24;
+/** Awnings: a block's lots, faces and shop units along a face. */
+const SHOP_W = 6, SHOP_UNITS = 9;
 
 /**
  * The route: a Moore curve, a closed space-filling loop whose each step is to a neighbouring corner of the
@@ -1195,13 +1208,86 @@ function moore(order) {
 const COMMON = `
 ${Kit.glsl.noise}
 const float BLOCK = ${BLOCK.toFixed(1)}, STREET = ${STREET.toFixed(1)}, PERIOD = ${PERIOD.toFixed(1)};
+const float KERB = ${KERB.toFixed(2)}, WALK = ${WALK.toFixed(2)}, KERB_H = ${KERB_H.toFixed(2)};
+const float LAMP_HEAD = ${LAMP_HEAD.toFixed(2)}, LAMP_Y = ${LAMP_Y.toFixed(2)};
 uniform vec2 uCamBlock;
+// The camera's place in the city (metres): what the camera-relative places are measured from.
+uniform vec2 uCity;
 uniform float uFog;
+uniform vec3 uLampCol;
 // The block (integers, wrapped by the period) a camera-relative point lies in.
 vec2 blockOf(vec2 xz) { return mod(floor(xz / BLOCK) + uCamBlock, PERIOD); }
 vec3 haze(vec3 col, float dist, vec3 dir) {
   vec3 glow = mix(vec3(0.16, 0.09, 0.06), vec3(0.025, 0.03, 0.05), smoothstep(-0.02, 0.35, dir.y));
   return mix(glow, col, exp(-dist * 0.0028 * uFog));
+}
+// What paint and glass reflect: the city's glow low down, the overcast dark above.
+vec3 skyEnv(vec3 r) {
+  return mix(vec3(0.3, 0.17, 0.1), vec3(0.02, 0.025, 0.04), smoothstep(-0.05, 0.4, r.y)) * 0.8;
+}
+// What a glossy car or a window mirrors at street level: the sky's glow, and along the horizon the
+// city's lit windows and shopfronts, small and many.
+vec3 cityEnv(vec3 r) {
+  vec3 c = skyEnv(r);
+  vec2 q = vec2(atan(r.x, r.z) * 26.0, r.y * 50.0);
+  float band = smoothstep(-0.12, 0.0, r.y) * smoothstep(0.25, 0.02, r.y);
+  float win = step(0.62, hash12(floor(q))) * step(0.15, fract(q.x)) * step(0.2, fract(q.y));
+  return c + vec3(0.9, 0.7, 0.45) * win * band * 0.5 + vec3(0.25, 0.15, 0.08) * band * 0.3;
+}
+// The street lamps' light at a point of the city (p, metres) facing n: the nearest lamps along the
+// streets each side of it (every lamp stands LAMPS_AT along its street from each corner, its head out over
+// the road), each lighting down in a cone; and their highlights along r (a glossy surface's reflection).
+vec3 lampLight(vec3 p, vec3 n, vec3 r, float gloss, out vec3 spec) {
+  vec3 sum = vec3(0.0);
+  spec = vec3(0.0);
+  vec2 c = floor(p.xz / BLOCK + 0.5);
+  for (int axis = 0; axis < 2; axis++) {
+    float lineC = axis == 0 ? c.y * BLOCK : c.x * BLOCK;
+    float along = axis == 0 ? p.x : p.z;
+    float k = floor(along / BLOCK);
+    for (int side = 0; side < 2; side++) {
+      float off = lineC + (side == 0 ? -LAMP_HEAD : LAMP_HEAD);
+      for (int j = 0; j < 4; j++) {
+        float a = BLOCK * (k + floor(float(j + 1) * 0.5) - 1.0) + (j == 0 || j == 2 ? ${LAMPS_AT[1].toFixed(1)} : ${LAMPS_AT[0].toFixed(1)});
+        vec3 lp = axis == 0 ? vec3(a, LAMP_Y - 0.1, off) : vec3(off, LAMP_Y - 0.1, a);
+        vec3 L = lp - p;
+        float d2 = dot(L, L);
+        vec3 ld = L * inversesqrt(d2);
+        float cone = smoothstep(0.05, 0.55, ld.y);
+        float fall = cone / (1.0 + d2 * 0.045);
+        sum += max(dot(n, ld), 0.0) * fall;
+        spec += pow(max(dot(r, ld), 0.0), gloss) * fall * gloss * 0.04;
+      }
+    }
+  }
+  spec *= uLampCol;
+  return sum * uLampCol * 2.2;
+}
+// What stands at slot k of block b's pavements (0..19: five along each side, at 16, 24, 36, 48 and 56 m
+// from its corner; 20..23 its corners): 0 nothing, 1 a lamp, 2 a tree, 3 a bus stop, 4 a bench, 5 a bin,
+// 6 a hydrant, 7 a signal.
+int slotItem(vec2 b, int k) {
+  if (k >= 20) return 7;
+  int pos = k - (k / 5) * 5;
+  if (pos == 1 || pos == 3) return 1;
+  float h = hash13(vec3(b + 0.5, float(k) * 1.7 + 0.3));
+  if (h < 0.55) return 2;
+  if (h < 0.63) return pos == 2 ? 3 : 4;
+  if (h < 0.7) return 4;
+  if (h < 0.8) return 5;
+  if (h < 0.86) return 6;
+  return 0;
+}
+// A shop at unit u of face f (0 -z, 1 +z, 2 -x, 3 +x) of lot li in block b: x open (lit) or shut, y its
+// light's hue, z an awning, w its sign's style.
+vec4 shopInfo(vec2 b, float li, float f, float u) {
+  vec3 h = hash33(vec3(b.x * 1.7 + li * 3.1 + 0.37, b.y * 1.3 + f * 5.3, u * 1.13 + 0.71));
+  return vec4(step(0.28, h.x), h.y, step(0.6, h.z), fract(h.z * 7.3 + h.x * 3.1));
+}
+// The light of an open shop's window: warm or cool white, some coloured.
+vec3 shopLight(vec4 s) {
+  vec3 c = s.y < 0.55 ? vec3(1.0, 0.75, 0.45) : s.y < 0.85 ? vec3(0.8, 0.9, 1.0) : 0.5 + 0.5 * cos(6.2831 * (s.y * 5.0 + vec3(0.0, 0.33, 0.67)));
+  return c * s.x * (0.7 + 0.6 * fract(s.y * 13.7));
 }`;
 
 // A lot's building, from its block and its place in it: its kind, footprint and heights. Kinds: 0 glass
@@ -1219,6 +1305,7 @@ void lot(vec2 b, int li, out vec4 rect, out float kind, out vec3 hs, out float s
   rect = vec4(0.0);
   kind = -1.0;
   seed = hash12(b * 3.1 + float(li) * 7.7);
+  hs = vec3(0.0);
   if (li >= lots || hash12(b * 1.9 + float(li)) > uDensity) return;
   if (lots == 1) rect = vec4(o, vec2(inner));
   else if (lots == 2) rect = vec4(o + vec2(float(li) * inner * 0.5, 0.0), vec2(inner * 0.5 - 2.0, inner));
@@ -1229,6 +1316,18 @@ void lot(vec2 b, int li, out vec4 rect, out float kind, out vec3 hs, out float s
   float tall = (kind == 4.0 ? 6.0 + 6.0 * r : kind == 1.0 ? 18.0 + 22.0 * r : kind == 3.0 ? 22.0 + 30.0 * r : 50.0 + (60.0 + 170.0 * downtown) * pow(r, 1.4)) * uHeight;
   // Heights of the base, the setback above it, and a spire.
   hs = vec3(tall, kind == 2.0 ? tall * (1.25 + 0.3 * r) : kind == 5.0 ? tall * 1.08 : 0.0, kind == 5.0 ? tall * 1.35 : kind == 2.0 ? tall * 1.4 : 0.0);
+}
+// The lot (and its building's rect) whose street front a point of block b's ground (local, metres from
+// the block's corner) lies along, if any: -1 for none.
+int lotAt(vec2 b, vec2 local, out vec4 rect, out float kind) {
+  float split = hash12(b + 11.3);
+  int lots = split < 0.25 ? 1 : split < 0.55 ? 2 : 4;
+  float inner = BLOCK - STREET - 6.0, o = STREET * 0.5 + 3.0;
+  vec2 q = step(vec2(o + inner * 0.5), local);
+  int li = lots == 1 ? 0 : lots == 2 ? int(q.x) : int(q.x) + 2 * int(q.y);
+  vec3 hs; float seed;
+  lot(b, li, rect, kind, hs, seed);
+  return kind < 0.0 ? -1 : li;
 }`;
 
 const BUILD_VS = `
@@ -1238,7 +1337,7 @@ uniform mat4 uView, uProj;
 uniform vec2 uCamFrac;
 out vec3 vW, vN, vL, vSize;
 flat out vec4 vLook;
-flat out vec2 vBlock;
+flat out vec3 vBlock;
 ${COMMON}
 ${LOT}
 void main() {
@@ -1252,7 +1351,7 @@ void main() {
   vec4 rect; float kind; vec3 hs; float seed;
   lot(b, li, rect, kind, hs, seed);
   vLook = vec4(kind, seed, float(tier), hs.x);
-  vBlock = b;
+  vBlock = vec3(b, float(li));
   float y0 = tier == 0 ? 0.0 : tier == 1 ? hs.x : hs.y;
   float y1 = tier == 0 ? hs.x : tier == 1 ? hs.y : hs.z;
   if (kind < 0.0 || y1 <= y0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -1268,29 +1367,82 @@ void main() {
 const BUILD_FS = `
 in vec3 vW, vN, vL, vSize;
 flat in vec4 vLook;
-flat in vec2 vBlock;
+flat in vec3 vBlock;
 out vec4 o;
 uniform vec3 uEye, uWarm, uCool;
 uniform vec4 uRun[4];
 uniform vec4 uRunAt[4];
 ${COMMON}
-vec3 env(vec3 r) {
-  // What glass reflects: the city's glow low down, the overcast dark above.
-  return mix(vec3(0.3, 0.17, 0.1), vec3(0.02, 0.025, 0.04), smoothstep(-0.05, 0.4, r.y)) * 0.8;
-}
 void main() {
   vec3 n = normalize(vN);
   vec3 v = normalize(uEye - vW);
   float dist = length(uEye - vW);
   int kind = int(vLook.x + 0.5);
   float seed = vLook.y;
+  vec2 bl = vBlock.xy;
   vec3 col;
   if (n.y > 0.5) {
-    // Roofs: dark, a little plant on them, and a red beacon on the tall ones.
+    // Roofs: dark, a little plant on them.
     col = vec3(0.02) + vec3(0.015) * hash12(floor(vL.xz));
   } else {
     float u = abs(n.x) > 0.5 ? vL.z : vL.x;
     float y = vL.y;
+    float face = n.z < -0.5 ? 0.0 : n.z > 0.5 ? 1.0 : n.x < -0.5 ? 2.0 : 3.0;
+    vec3 wp = vW + vec3(uCity.x, 0.0, uCity.y);
+    vec3 sp;
+    vec3 lamp = lampLight(wp, n, reflect(-v, n), 40.0, sp);
+    if (vLook.z < 0.5 && y < 4.6) {
+      // The ground floor: shopfronts a unit wide each (a stone pilaster each side, a lit window of the
+      // shop's own light with its goods and shelves dark against it, a glass door, a sign over it), or a
+      // shop shut behind a roller shutter; a glass tower's lobby, lit from its ceiling.
+      float unit = floor(u / ${SHOP_W.toFixed(1)});
+      float fu = u - unit * ${SHOP_W.toFixed(1)};
+      vec4 s = shopInfo(bl, vBlock.z, face, unit);
+      vec3 stone = (kind == 1 ? vec3(0.09, 0.05, 0.035) : vec3(0.075, 0.07, 0.065)) * (0.8 + 0.3 * noise2(vec2(u, y) * 3.0));
+      float pil = step(fu, 0.45) + step(${SHOP_W.toFixed(1)} - 0.45, fu);
+      float glazing = (1.0 - pil) * step(0.35, y) * step(y, 3.3);
+      float signBand = (1.0 - pil) * step(3.45, y) * step(y, 4.3);
+      vec3 light = shopLight(s);
+      float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+      vec3 refl = skyEnv(reflect(-v, n)) * (0.15 + 0.6 * fres) + sp * 0.4;
+      col = stone * (lamp + 0.05) + sp * 0.05;
+      if (glazing > 0.5) {
+        float door = step(abs(fu - (1.2 + 3.5 * fract(s.w * 3.0))), 0.6);
+        vec3 inside;
+        if (kind == 0) {
+          // A lobby: tall glass, lit from its ceiling, a desk.
+          inside = vec3(1.0, 0.86, 0.65) * (0.12 + 0.3 * smoothstep(2.4, 3.25, y) + 0.1 * smoothstep(0.4, 0.0, abs(fract(fu / 2.0) - 0.5)) * step(2.9, y)) * (1.0 - 0.6 * step(y, 1.1) * step(abs(fu - 3.0), 1.2));
+        } else if (s.x > 0.5) {
+          // Goods and shelves dark against the light, brighter toward the ceiling.
+          // (rows of shelves along the back wall, their goods small blocks of colour; a counter; the
+          // ceiling's lights bright above; the floor darker)
+          float row = floor((y - 0.3) / 0.55);
+          float onShelf = step(0.3, y) * step(y, 2.5) * step(0.12, fract((y - 0.3) / 0.55));
+          vec2 gcell = vec2(floor(fu / 0.28) + unit * 31.0, row);
+          float item = step(0.35, hash12(gcell + s.w * 13.0));
+          vec3 goodsCol = 0.45 + 0.35 * cos(6.2831 * (hash12(gcell + 5.1) + vec3(0.0, 0.33, 0.67)));
+          float counter = step(y, 1.05) * step(abs(fu - 3.0 - 1.4 * (s.w - 0.5)), 1.1);
+          vec3 back = light * (0.3 + 0.25 * smoothstep(0.3, 2.6, y) + 0.5 * smoothstep(2.7, 3.25, y));
+          inside = mix(back, back * goodsCol * 0.8, onShelf * item * 0.7 * (1.0 - door));
+          inside = mix(inside, light * 0.12, counter * (1.0 - door));
+          inside *= 0.75 + 0.25 * smoothstep(0.3, 0.8, y);
+        } else {
+          // Shut: a roller shutter, ribbed, lit by the street.
+          inside = vec3(0.05, 0.05, 0.055) * (0.75 + 0.25 * step(0.5, fract(y * 9.0))) * (lamp * 4.0 + 0.3);
+          refl *= 0.3;
+        }
+        float mull = step(abs(fu - 3.0), 0.04) + step(abs(y - 2.55), 0.03) + door * step(abs(fu - (1.2 + 3.5 * fract(s.w * 3.0))), 0.62) * (1.0 - step(abs(fu - (1.2 + 3.5 * fract(s.w * 3.0))), 0.56));
+        col = mix(inside * 0.5 + refl, vec3(0.02), clamp(mull, 0.0, 1.0));
+      } else if (signBand > 0.5 && kind != 0) {
+        // The sign: its own colour, lit, its letters (blocks of light) along its middle.
+        vec3 sc = 0.55 + 0.45 * cos(6.2831 * (s.w * 3.1 + vec3(0.0, 0.33, 0.67)));
+        float lx = (fu - 0.45) / (${SHOP_W.toFixed(1)} - 0.9);
+        float letters = step(0.18, lx) * step(lx, 0.82) * step(0.3, fract((fu - 0.45) / 0.32)) * step(0.35, hash12(vec2(floor((fu - 0.45) / 0.32), unit + s.w * 50.0))) * step(3.62, y) * step(y, 4.13);
+        vec3 panel = s.w < 0.5 ? sc * 0.12 : sc * 0.9;
+        vec3 ink = s.w < 0.5 ? sc * 2.6 : vec3(0.03);
+        col = mix(panel, ink, letters) * (0.25 + 0.75 * s.x) + refl * 0.3;
+      }
+    } else {
     // Each kind's own window pattern: column width and floor height, frame and sill.
     vec2 cell = kind == 0 ? vec2(1.6, 3.8) : kind == 1 ? vec2(3.2, 3.4) : kind == 2 ? vec2(2.2, 3.6) : kind == 3 ? vec2(3.6, 3.1) : kind == 4 ? vec2(5.0, 4.5) : vec2(2.0, 3.8);
     vec2 g = vec2(u, y) / cell;
@@ -1299,12 +1451,11 @@ void main() {
               : kind == 1 ? step(0.25, f.x) * step(f.x, 0.75) * step(0.2, f.y) * step(f.y, 0.78)
               : kind == 2 ? step(0.15, f.x) * step(f.x, 0.85) * step(0.18, f.y) * step(f.y, 0.85)
               : kind == 3 ? step(0.1, f.x) * step(f.x, 0.9) * step(0.32, f.y) * step(f.y, 0.88)
-              : kind == 4 ? (y < 4.5 ? step(0.06, f.x) * step(f.x, 0.94) * step(0.05, f.y) * step(f.y, 0.8) : step(0.3, f.x) * step(f.x, 0.7) * step(0.3, f.y) * step(f.y, 0.75))
+              : kind == 4 ? step(0.3, f.x) * step(f.x, 0.7) * step(0.3, f.y) * step(f.y, 0.75)
               : step(0.12, f.x) * step(f.x, 0.88) * step(0.15, f.y) * step(f.y, 0.88);
     float rnd = hash12(id);
     float litShare = kind == 0 ? 0.28 : kind == 4 ? 0.55 : kind == 3 ? 0.5 : 0.42;
-    float lit = step(rnd, litShare) * step(2.0, y) * step(y, vLook.w - 1.0 + (vLook.z > 0.5 ? 1e4 : 0.0));
-    if (kind == 4 && y < 4.5) lit = 1.0;
+    float lit = step(rnd, litShare) * step(4.6, y) * step(y, vLook.w - 1.0 + (vLook.z > 0.5 ? 1e4 : 0.0));
     vec3 warm = mix(uWarm, uCool, step(0.72, hash12(id + 5.0)));
     warm *= 0.6 + 0.8 * hash12(id + 9.0);
     // A lit room: brighter toward its ceiling light, a curtain drawn part way in some, the frame's
@@ -1319,7 +1470,7 @@ void main() {
     float run = 0.0;
     for (int i = 0; i < 4; i++) {
       if (uRun[i].w <= 0.0) continue;
-      if (any(greaterThan(abs(uRun[i].xy - vBlock), vec2(0.5))) || vLook.z > 0.5) continue;
+      if (any(greaterThan(abs(uRun[i].xy - bl), vec2(0.5))) || vLook.z > 0.5) continue;
       float total = vLook.w;
       run = max(run, uRun[i].w * step(uRunAt[i].x * total, y) * step(y, uRunAt[i].y * total) * step(u, 4.0 + uRunAt[i].z));
     }
@@ -1333,31 +1484,66 @@ void main() {
     if (kind == 1 && f.y < 0.08) wall *= 1.6;
     if (kind == 2 && fract(u / 6.6) < 0.14) wall *= 1.7;
     float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-    vec3 refl = env(reflect(-v, n));
+    vec3 refl = skyEnv(reflect(-v, n));
     vec3 glass = (kind == 0 ? vec3(0.02, 0.04, 0.05) : vec3(0.01)) + refl * (kind == 0 ? 0.6 + 0.4 * fres : 0.15 + 0.6 * fres);
-    col = mix(wall + refl * fres * 0.2, glass, win);
-    col += win * max(lit, run) * warm * (kind == 4 && y < 4.5 ? 3.0 : 1.6) + win * run * vec3(1.0, 0.97, 0.9) * 3.0;
-    // Shops' signs: a band of colour over the windows.
-    if (kind == 4 && y > 4.6 && y < 5.8) col += (0.5 + 0.5 * cos(6.2831 * (seed + vec3(0.0, 0.33, 0.67)))) * 2.2 * step(0.35, hash12(floor(vec2(u / 6.0, 0.0)) + seed));
+    // The lower floors take the street lamps' light.
+    col = mix(wall * (1.0 + lamp * 3.0) + refl * fres * 0.2, glass + sp * 0.3, win);
+    col += win * max(lit, run) * warm * 1.6 + win * run * vec3(1.0, 0.97, 0.9) * 3.0;
+    }
   }
-  // The tallest's beacons, on their roofs' corners.
   o = vec4(haze(col, dist, -v), dist);
 }`;
 
-// The ground: streets, sidewalks and crossings, wet, lit by the street lamps in their pools and showing
-// every light's reflection in a streak toward the eye; above it, an overcast sky lit orange by the city.
+// The ground: carriageways of wet asphalt between raised pavements (their kerbs rounded at the corners),
+// lane lines, stop lines and zebra crossings, manholes and drains; paving slabs, tree pits and the shops'
+// light spilling out over them; lit by the street lamps in their pools, and showing every light's
+// reflection in a streak toward the eye and the shopfronts mirrored in the wet road. Above it, an overcast
+// sky lit orange by the city.
 const GROUND_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform vec3 uEye, uF, uR, uU;
-uniform vec2 uTan, uCamFrac;
+uniform vec2 uTan;
 uniform mat4 uViewProj;
 uniform vec4 uLights[${MAX_LIGHTS}];
 uniform vec4 uLightCol[${MAX_LIGHTS}];
 uniform int uLightCount;
 uniform vec4 uSearch;
 uniform vec4 uStars;
+uniform int uDetail;
 ${COMMON}
+${LOT}
+// How far a point (city metres) is from the nearest street's centreline each way, and whether it is on
+// the carriageway (inside the kerb, rounded at the corners).
+vec2 fromLines(vec2 g) { return abs(mod(g + BLOCK * 0.5, BLOCK) - BLOCK * 0.5); }
+bool onRoad(vec2 g) {
+  vec2 d = fromLines(g);
+  if (min(d.x, d.y) < KERB) return true;
+  const float R = 3.0;
+  vec2 c = d - vec2(KERB + R);
+  return d.x < KERB + R && d.y < KERB + R && length(c) > R && c.x < 0.0 && c.y < 0.0;
+}
+// A shopfront's light where a ray meets the building line (at p, city metres) on a face looking along
+// out (the face's normal): the open shop's window there, if a building stands there.
+vec3 frontGlow(vec3 p, vec2 out1) {
+  if (p.y < 0.3 || p.y > 4.3) return vec3(0.0);
+  vec2 inside = p.xz - out1 * 0.2;
+  vec2 b = mod(floor(inside / BLOCK), PERIOD);
+  vec2 local = inside - floor(inside / BLOCK) * BLOCK;
+  vec4 rect; float kind;
+  int li = lotAt(b, local, rect, kind);
+  if (li < 0) return vec3(0.0);
+  vec2 lo = rect.xy, hi = rect.xy + rect.zw;
+  if (any(lessThan(local, lo - 0.3)) || any(greaterThan(local, hi + 0.3))) return vec3(0.0);
+  float face = out1.y < -0.5 ? 0.0 : out1.y > 0.5 ? 1.0 : out1.x < -0.5 ? 2.0 : 3.0;
+  float u = abs(out1.x) > 0.5 ? local.y - lo.y : local.x - lo.x;
+  float fu = mod(u, ${SHOP_W.toFixed(1)});
+  vec4 s = shopInfo(b, float(li), face, floor(u / ${SHOP_W.toFixed(1)}));
+  float glass = step(0.45, fu) * step(fu, ${SHOP_W.toFixed(1)} - 0.45) * step(p.y, 3.3);
+  vec3 c = kind == 0.0 ? vec3(1.0, 0.86, 0.65) * 0.3 : shopLight(s);
+  vec3 sign = (0.55 + 0.45 * cos(6.2831 * (s.w * 3.1 + vec3(0.0, 0.33, 0.67)))) * step(3.45, p.y) * s.x * (s.w < 0.5 ? 1.2 : 0.8) * float(kind != 0.0);
+  return c * glass * 0.6 + sign * 0.3;
+}
 void main() {
   vec2 q = vUv * 2.0 - 1.0;
   vec3 d = normalize(uF + q.x * uTan.x * uR + q.y * uTan.y * uU);
@@ -1365,32 +1551,122 @@ void main() {
   float dist = 1e4;
   float depth = 1.0;
   if (d.y < -0.0005) {
-    dist = -uEye.y / d.y;
-    vec3 w = uEye + d * dist;
-    // Where in its block: streets run along the block's edges.
-    vec2 g = w.xz + uCamFrac;
-    vec2 inb = mod(g + STREET * 0.5, BLOCK) - STREET * 0.5;
-    vec2 fromLine = abs(inb);
-    bool alongX = fromLine.y < STREET * 0.5, alongZ = fromLine.x < STREET * 0.5;
-    float street = (alongX || alongZ) ? 1.0 : 0.0;
-    float walk = 1.0 - street;
-    float curb = smoothstep(STREET * 0.5 + 3.0, STREET * 0.5 + 2.8, min(fromLine.x, fromLine.y)) * walk;
-    vec3 asphalt = vec3(0.018, 0.018, 0.02) * (0.8 + 0.4 * noise2(g * 0.7));
-    vec3 concrete = vec3(0.05, 0.05, 0.052) * (0.85 + 0.15 * step(0.1, fract(g.x * 0.5)) * step(0.1, fract(g.y * 0.5)));
-    col = mix(concrete, asphalt, street);
-    // Markings: dashed centre lines, crossings' stripes and stop lines near the corners.
-    bool corner = alongX && alongZ;
-    float paint = 0.0;
-    if (alongX && !corner) paint = max(paint, step(abs(inb.y), 0.12) * step(0.5, fract(g.x / 6.0)));
-    if (alongZ && !corner) paint = max(paint, step(abs(inb.x), 0.12) * step(0.5, fract(g.y / 6.0)));
-    if (alongX && fromLine.x > STREET * 0.5 && fromLine.x < STREET * 0.5 + 4.0) paint = max(paint, step(0.5, fract(inb.y / 1.2)));
-    if (alongZ && fromLine.y > STREET * 0.5 && fromLine.y < STREET * 0.5 + 4.0) paint = max(paint, step(0.5, fract(inb.x / 1.2)));
-    col = mix(col, vec3(0.16, 0.16, 0.15), paint * 0.8);
-    col *= 1.0 - 0.4 * curb;
-    // Wet: puddles shinier than the rest.
-    float wet = 0.55 + 0.45 * smoothstep(0.45, 0.7, noise2(g * 0.25));
-    // The lights: each lamp's pool, and every light's reflection in a streak toward the eye.
-    vec3 v = normalize(uEye - w);
+    // The pavements' top first: if the ray meets it over a pavement, there; else on down to the road, or
+    // the kerb's face between.
+    float tTop = (KERB_H - uEye.y) / d.y;
+    vec2 gTop = (uEye + d * tTop).xz + uCity;
+    float t = tTop;
+    int surf = 0;
+    if (onRoad(gTop)) {
+      t = -uEye.y / d.y;
+      vec2 gLow = (uEye + d * t).xz + uCity;
+      surf = onRoad(gLow) ? 1 : 2;
+      if (surf == 2) t = mix(tTop, t, 0.5);
+    }
+    dist = t;
+    vec3 w = uEye + d * t;
+    vec2 g = w.xz + uCity;
+    vec3 wp = vec3(g.x, w.y, g.y);
+    vec3 v = -d;
+    vec2 fl = fromLines(g);
+    vec2 sg = sign(mod(g + BLOCK * 0.5, BLOCK) - BLOCK * 0.5);
+    bool alongX = fl.y < KERB, alongZ = fl.x < KERB;
+    vec3 n = vec3(0.0, 1.0, 0.0);
+    vec3 albedo;
+    float wet, rough;
+    if (surf == 1) {
+      // Asphalt: its aggregate, patches and the darker tracks the tyres polish along each lane.
+      float agg = noise2(g * 9.0) * 0.5 + noise2(g * 31.0) * 0.5;
+      albedo = vec3(0.045, 0.045, 0.05) * (0.75 + 0.5 * agg) * (0.85 + 0.3 * noise2(g * 0.35));
+      float lanePos = alongX ? fl.y : fl.x;
+      float track = (alongX != alongZ) ? exp(-pow((abs(lanePos - ${LANE.toFixed(1)}) - 0.8) / 0.35, 2.0)) : 0.0;
+      albedo *= 1.0 - 0.25 * track;
+      albedo = mix(albedo, vec3(0.06, 0.058, 0.06), smoothstep(0.62, 0.66, noise2(g * 0.13 + 7.0)) * 0.6);
+      // Markings: a double yellow line down the middle, the parking lanes' edge, stop lines, zebra
+      // crossings across each arm of a junction.
+      bool corner = alongX && alongZ;
+      float paint = 0.0;
+      vec3 paintCol = vec3(0.55, 0.55, 0.52);
+      float far = alongX ? fl.x : fl.y;
+      float across = alongX ? fl.y : fl.x;
+      if (!corner) {
+        float yl = step(abs(across - 0.2), 0.07) * step(${STOP_AT.toFixed(1)} - 2.4, far);
+        if (yl > 0.0) { paint = yl; paintCol = vec3(0.55, 0.42, 0.08); }
+        paint = max(paint, step(abs(across - 5.35), 0.06) * step(13.0, far) * step(0.35, fract(far / 6.6)));
+        // The stop line, across the lane coming in.
+        float inSide = alongX ? sg.y * sg.x : -sg.x * sg.y;
+        paint = max(paint, step(abs(far - (${STOP_AT.toFixed(1)} - 2.6)), 0.2) * step(0.3, across) * step(across, 7.6) * step(0.0, -inSide));
+        // The zebra crossing.
+        if (far > KERB + 0.6 && far < KERB + 4.0) paint = max(paint, step(0.5, fract(across / 1.1 + 0.25)) * step(across, 7.7));
+      }
+      albedo = mix(albedo, paintCol, paint * (0.75 + 0.25 * noise2(g * 13.0)));
+      // Manholes and gully grates: a cast iron disc on each street's carriageway at a seeded place, and a
+      // grate at the kerb every so often.
+      vec2 seg = floor(g / BLOCK);
+      float ax = alongX ? g.x : g.y;
+      float along = mod(ax, BLOCK);
+      vec2 key = alongX ? vec2(seg.x, floor(g.y / BLOCK + 0.5)) : vec2(floor(g.x / BLOCK + 0.5), seg.y + 50.0);
+      float hp = hash12(mod(key, PERIOD) + 3.7);
+      float mhAt = 20.0 + 30.0 * hp;
+      float mhOff = (hash12(mod(key, PERIOD) + 9.1) - 0.5) * 4.0;
+      vec2 mh = vec2(along - mhAt, across * (alongX ? sg.y : sg.x) - mhOff);
+      float mhr = length(mh);
+      float iron = (alongX != alongZ) ? smoothstep(0.36, 0.34, mhr) : 0.0;
+      float grate = (alongX != alongZ) ? step(abs(across - KERB + 0.35), 0.3) * step(abs(mod(along, 24.0) - 12.0), 0.45) : 0.0;
+      vec3 ironCol = vec3(0.03, 0.03, 0.032) * (0.7 + 0.6 * step(0.5, fract((mh.x + mh.y) * 9.0)) * step(0.5, fract((mh.x - mh.y) * 9.0)));
+      ironCol *= 1.0 - 0.6 * smoothstep(0.31, 0.33, mhr) * smoothstep(0.35, 0.33, mhr);
+      albedo = mix(albedo, ironCol, iron);
+      albedo = mix(albedo, vec3(0.012) * (0.5 + step(0.5, fract(along * 8.0))), grate);
+      // Wet: puddles in the low places shinier than the rest, the paint and iron wet too.
+      wet = 0.55 + 0.45 * smoothstep(0.45, 0.7, noise2(g * 0.25));
+      wet = max(wet, 0.8 * iron);
+      rough = mix(0.05, 0.015, smoothstep(0.75, 1.0, wet));
+      n = normalize(vec3((noise2(g * 2.0) - 0.5) * 0.06, 1.0, (noise2(g * 2.0 + 5.0) - 0.5) * 0.06) + vec3(0.0, 0.0, 0.0));
+    } else if (surf == 0) {
+      // Pavement: slabs a metre square, their joints, each its own shade; tree pits; the lots behind
+      // the building line paved alike.
+      vec2 slab = floor(g / 1.2);
+      vec2 jf = fract(g / 1.2);
+      float joint = step(0.04, jf.x) * step(0.04, jf.y);
+      albedo = vec3(0.085, 0.082, 0.08) * (0.8 + 0.35 * hash12(slab)) * (0.55 + 0.45 * joint);
+      // The kerbstone along the edge.
+      float kerbTop = smoothstep(KERB + 0.32, KERB + 0.28, min(fl.x, fl.y));
+      albedo = mix(albedo, vec3(0.11, 0.105, 0.1), kerbTop);
+      // A tree's pit of dark soil under an iron grate, where the furniture plants a tree.
+      vec2 B = floor(g / BLOCK), loc = g - B * BLOCK;
+      int side = loc.y < WALK ? 0 : loc.y > BLOCK - WALK ? 1 : loc.x < WALK ? 2 : 3;
+      float al = side < 2 ? loc.x : loc.y;
+      float acr = side == 0 ? loc.y : side == 1 ? BLOCK - loc.y : side == 2 ? loc.x : BLOCK - loc.x;
+      float slotPos = al < 26.0 ? 16.0 : al < 46.0 ? 36.0 : 56.0;
+      int k = side * 5 + (slotPos == 16.0 ? 0 : slotPos == 36.0 ? 2 : 4);
+      vec2 pit = vec2(al - slotPos, acr - 9.6);
+      if (max(abs(pit.x), abs(pit.y)) < 0.7 && slotItem(mod(B, PERIOD), k) == 2) {
+        float bars = step(0.5, fract(length(pit) * 7.0)) * step(0.12, length(pit));
+        albedo = mix(vec3(0.02, 0.016, 0.012), vec3(0.035, 0.033, 0.032), bars);
+      }
+      wet = 0.4 + 0.3 * smoothstep(0.5, 0.7, noise2(g * 0.4));
+      rough = 0.06;
+      // The shops' light spilling out from their windows over the pavement.
+      vec2 inb = mod(g, BLOCK);
+      vec2 toLine = vec2(inb.x < BLOCK * 0.5 ? WALK - inb.x : inb.x - (BLOCK - WALK), inb.y < BLOCK * 0.5 ? WALK - inb.y : inb.y - (BLOCK - WALK));
+      vec3 spill = vec3(0.0);
+      if (uDetail > 0) {
+        if (abs(toLine.y) < 4.0) { float fz = inb.y < BLOCK * 0.5 ? 1.0 : -1.0; spill += frontGlow(vec3(g.x, 1.8, g.y + fz * (toLine.y + 0.05)), vec2(0.0, -fz)) * exp(-max(toLine.y, 0.0) * 0.7); }
+        if (abs(toLine.x) < 4.0) { float fx = inb.x < BLOCK * 0.5 ? 1.0 : -1.0; spill += frontGlow(vec3(g.x + fx * (toLine.x + 0.05), 1.8, g.y), vec2(-fx, 0.0)) * exp(-max(toLine.x, 0.0) * 0.7); }
+      }
+      albedo += albedo * spill * 1.5;
+    } else {
+      // The kerb's face, toward the road.
+      albedo = vec3(0.1, 0.098, 0.095) * (0.8 + 0.3 * noise2(g * 5.0));
+      n = fl.x < fl.y ? vec3(-sg.x, 0.0, 0.0) : vec3(0.0, 0.0, -sg.y);
+      wet = 0.3; rough = 0.08;
+    }
+    // Lit by the street lamps (their pools), the city's glow, and the lights near it (cars' lamps,
+    // signals): each light's own pool, and its reflection stretched along the line of sight.
+    vec3 r = reflect(d, n);
+    vec3 spec;
+    vec3 lamp = lampLight(wp, n, r, 60.0, spec);
+    col = albedo * (lamp + vec3(0.02, 0.016, 0.014)) + spec * wet * 0.15;
     for (int i = 0; i < ${MAX_LIGHTS}; i++) {
       if (i >= uLightCount) break;
       vec3 lp = uLights[i].xyz;
@@ -1398,17 +1674,34 @@ void main() {
       vec3 tl = lp - w;
       float dl = length(tl);
       float pool = uLights[i].w * max(tl.y / dl, 0.0) / (1.0 + dl * dl * 0.06);
-      col += lc * pool * 0.009 * (0.6 + 0.4 * (1.0 - street * 0.3));
-      // The mirror image of the light under the ground: a highlight where the eye sees it, stretched
-      // along the line of sight (a wet, rough surface).
+      col += lc * pool * 0.02 * albedo * 8.0;
       vec3 m = vec3(lp.x, -lp.y, lp.z);
       vec3 toM = normalize(m - uEye);
-      vec3 toW = -v;
-      vec2 off = vec2(dot(toW - toM, uR), dot(toW - toM, uU));
+      vec2 off = vec2(dot(d - toM, uR), dot(d - toM, uU));
       float streak = exp(-off.x * off.x / (0.00002 + 0.00006 * (1.0 - wet)) - off.y * off.y / 0.004);
       float far = 1.0 / (1.0 + dot(lp, lp) * 0.0002);
       col += lc * streak * wet * 0.3 * uLightCol[i].w * far;
     }
+    // The wet road a dark mirror: the sky's glow, and the shopfronts along the street in it.
+    float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    vec3 rr = normalize(r + vec3((noise2(g * 3.0) - 0.5) * rough * 2.0, 0.0, (noise2(g * 3.0 + 9.0) - 0.5) * rough * 2.0));
+    vec3 mirror = skyEnv(rr) * 0.5;
+    if (uDetail > 0 && surf == 1 && rr.y > 0.0) {
+      vec2 inb = mod(g, BLOCK);
+      if (abs(rr.z) > 0.05 && alongX) {
+        float fz = sign(rr.z);
+        float lineZ = (floor(g.y / BLOCK + 0.5)) * BLOCK + fz * WALK;
+        float tt = (lineZ - g.y) / rr.z;
+        mirror += frontGlow(wp + rr * tt, vec2(0.0, -fz)) * 0.35 / (1.0 + tt * 0.03);
+      }
+      if (abs(rr.x) > 0.05 && alongZ) {
+        float fx = sign(rr.x);
+        float lineX = (floor(g.x / BLOCK + 0.5)) * BLOCK + fx * WALK;
+        float tt = (lineX - g.x) / rr.x;
+        mirror += frontGlow(wp + rr * tt, vec2(-fx, 0.0)) * 0.35 / (1.0 + tt * 0.03);
+      }
+    }
+    col += mirror * fres * wet * (surf == 1 ? 1.0 : 0.4);
     vec4 c = uViewProj * vec4(w, 1.0);
     depth = clamp(c.z / c.w * 0.5 + 0.5, 0.0, 1.0);
     col = haze(col, dist, d);
@@ -1416,7 +1709,7 @@ void main() {
     float h = d.y;
     col = mix(vec3(0.17, 0.1, 0.07), vec3(0.018, 0.02, 0.032), smoothstep(0.0, 0.45, h));
     // Overcast, lit from below; stars only through its gaps, each in its group.
-    float cloud = fbm2(vec2(atan(d.x, -d.z) * 3.0, h * 8.0) + uSearch.x * 0.0);
+    float cloud = fbm2(vec2(atan(d.x, -d.z) * 3.0, h * 8.0));
     col += vec3(0.04, 0.025, 0.02) * smoothstep(0.4, 0.8, cloud) * (1.0 - smoothstep(0.0, 0.6, h));
     vec2 sp = vec2(atan(d.x, -d.z), h) * 180.0;
     float sh = hash12(floor(sp));
@@ -1435,48 +1728,513 @@ void main() {
   o = vec4(col, dist);
 }`;
 
-// The cars: a body and a cabin (two boxes), paint reflecting the city, lights front and back.
+// The cars: each a model's body lofted along its length (its wheel arches cut from the sills, its
+// bonnet and boot sloping off, its sides tucked in toward the roof), its glasshouse with pillars, its
+// wheels (tyres and alloy rims); paint with a clear coat that mirrors the city and the street lamps,
+// dark glass, black trim; headlamps, tail lamps that brighten as it brakes, a third brake light high in
+// its back window, number plates.
 const CAR_VS = `
 in vec3 aPos;
 in vec3 aNrm;
+in float aMat;
 in vec4 aCar;
 in vec4 aLook;
 uniform mat4 uView, uProj;
-out vec3 vW, vN, vL;
+uniform vec2 uCity;
+out vec3 vW, vN, vL, vLN;
 flat out vec4 vC;
+flat out float vMat;
 void main() {
   float c = cos(aCar.w), s = sin(aCar.w);
   vec3 p = aPos;
-  vec3 w = vec3(aCar.x + c * p.x - s * p.z, p.y, aCar.z + s * p.x + c * p.z);
-  vW = w; vL = aPos;
+  vec3 w = vec3(aCar.x - uCity.x + c * p.x - s * p.z, p.y + aCar.y, aCar.z - uCity.y + s * p.x + c * p.z);
+  vW = w; vL = aPos; vLN = aNrm;
   vN = vec3(c * aNrm.x - s * aNrm.z, aNrm.y, s * aNrm.x + c * aNrm.z);
   vC = aLook;
+  vMat = aMat;
   gl_Position = uProj * uView * vec4(w, 1.0);
 }`;
 const CAR_FS = `
-in vec3 vW, vN, vL;
+in vec3 vW, vN, vL, vLN;
 flat in vec4 vC;
+flat in float vMat;
+out vec4 o;
+uniform vec3 uEye;
+// The model's length, width, bonnet's and boot's heights at their ends, and its wheels' radius.
+uniform vec4 uDims;
+uniform float uWheel;
+uniform vec2 uAxles;
+${COMMON}
+// Paints, as a city's cars are: white, black, silver, grey, dark blue, red, dark green, beige, a taxi's yellow.
+vec3 paintOf(float i) {
+  int k = int(i);
+  return k == 0 ? vec3(0.7, 0.7, 0.68) : k == 1 ? vec3(0.012) : k == 2 ? vec3(0.38, 0.39, 0.4) : k == 3 ? vec3(0.12, 0.12, 0.125)
+    : k == 4 ? vec3(0.02, 0.04, 0.12) : k == 5 ? vec3(0.4, 0.02, 0.02) : k == 6 ? vec3(0.02, 0.08, 0.045) : k == 7 ? vec3(0.42, 0.36, 0.26) : vec3(0.75, 0.5, 0.03);
+}
+void main() {
+  vec3 n = normalize(vN);
+  vec3 v = normalize(uEye - vW);
+  if (dot(n, v) < 0.0) n = -n;
+  vec3 wp = vW + vec3(uCity.x, 0.0, uCity.y);
+  vec3 r = reflect(-v, n);
+  float ndv = max(dot(n, v), 0.0);
+  float fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+  int mat = int(vMat + 0.5);
+  float L = uDims.x, W = uDims.y;
+  float braking = vC.z;
+  vec3 spec;
+  vec3 lamp;
+  vec3 col;
+  if (mat == 0) {
+    // Paint: its colour lit by the lamps, a clear coat over it mirroring the sky's glow and the lamps,
+    // a fine metallic flake in the lighter ones.
+    vec3 paint = paintOf(vC.x);
+    lamp = lampLight(wp, n, r, 120.0, spec);
+    col = paint * (lamp + vec3(0.03, 0.022, 0.018));
+    col += (cityEnv(r) * 0.9 + spec * 0.6) * fres + spec * 0.12;
+    // Panel gaps: the doors' and the bonnet's lines.
+    float gap = step(abs(vL.x - (L * 0.5 - 1.2)), 0.012) + step(abs(vL.x + 0.1), 0.012) * step(vL.y, 1.0) * step(0.4, vL.y);
+    col *= 1.0 - 0.6 * clamp(gap, 0.0, 1.0) * step(abs(vLN.z), 0.9) * step(0.5, abs(vLN.z));
+    // The ends: lamps, grille, bumpers and plates.
+    float z = abs(vL.z);
+    if (vLN.x > 0.45) {
+      float yh = uDims.z;
+      float head = step(yh - 0.24, vL.y) * step(vL.y, yh - 0.07) * step(W * 0.5 - 0.52, z) * step(z, W * 0.5 - 0.1);
+      float grille = step(yh - 0.3, vL.y) * step(vL.y, yh - 0.1) * step(z, W * 0.5 - 0.6);
+      float bumper = step(vL.y, yh - 0.36);
+      float plate = step(abs(vL.y - (yh - 0.48)), 0.06) * step(z, 0.26);
+      col = mix(col, vec3(0.01) + spec * 0.05, grille * 0.9);
+      col = mix(col, col * 0.4 + vec3(0.01), bumper * 0.5);
+      col = mix(col, vec3(0.5, 0.5, 0.47) * (lamp + 0.05), plate);
+      vec3 headOff = vec3(0.06, 0.065, 0.07) * (lamp + 0.1) + spec * 0.4 + skyEnv(r) * 0.3;
+      col = mix(col, vC.y > 0.5 ? vec3(6.0, 5.7, 5.0) * (1.0 - 0.4 * smoothstep(0.0, 0.08, abs(vL.y - (yh - 0.15)) - 0.04)) : headOff, head);
+    } else if (vLN.x < -0.45) {
+      float yt = uDims.w;
+      float tail = step(yt - 0.26, vL.y) * step(vL.y, yt - 0.05) * step(W * 0.5 - 0.46, z) * step(z, W * 0.5 - 0.08);
+      float plate = step(abs(vL.y - (yt - 0.45)), 0.06) * step(z, 0.26);
+      float bumper = step(vL.y, yt - 0.55);
+      col = mix(col, col * 0.4 + vec3(0.01), bumper * 0.5);
+      col = mix(col, vec3(0.6, 0.6, 0.56) * (lamp + 0.08), plate);
+      col = mix(col, (vC.y > 0.5 ? vec3(1.6, 0.05, 0.03) * (1.0 + 2.6 * braking) : vec3(0.08, 0.005, 0.004) * (lamp + 0.1)) + spec * 0.2 + skyEnv(r) * 0.1, tail);
+    }
+  } else if (mat == 1) {
+    // Glass: dark, the inside barely seen, mirroring the sky and the lamps; the third brake light.
+    lamp = lampLight(wp, n, r, 200.0, spec);
+    col = vec3(0.004, 0.005, 0.006) + (cityEnv(r) * 1.1 + spec * 0.8) * (0.1 + 0.9 * fres);
+    if (vLN.x < -0.3 && abs(vL.z) < 0.25 && vL.y > uDims.w + 0.3) col += vec3(2.0, 0.04, 0.03) * braking * step(abs(vL.y - (uDims.w + 0.35)), 0.04);
+  } else if (mat == 2) {
+    // Tyres.
+    lamp = lampLight(wp, n, r, 20.0, spec);
+    col = vec3(0.012) * (lamp + 0.05) + spec * 0.02;
+  } else if (mat == 3) {
+    // Rims: an alloy's five spokes round its hub, inside the tyre's sidewall.
+    lamp = lampLight(wp, n, r, 80.0, spec);
+    vec2 q = vec2(vL.x - (vL.x > 0.0 ? uAxles.x : uAxles.y), vL.y - uWheel);
+    float rad = length(q) / uWheel;
+    float ang = atan(q.y, q.x);
+    float spoke = step(0.5, cos(ang * 5.0)) + step(rad, 0.22);
+    float rim = step(rad, 0.66) * clamp(spoke + step(0.58, rad), 0.0, 1.0);
+    vec3 alloy = vec3(0.32, 0.33, 0.34) * (lamp + 0.05) + (skyEnv(r) + spec) * 0.5;
+    col = mix(vec3(0.012) * (lamp + 0.05), alloy, rim);
+    col = mix(col, vec3(0.005), step(rad, 0.66) * (1.0 - rim));
+  } else {
+    // Trim: black plastic sills and bumpers' lower edges, the arches' insides.
+    lamp = lampLight(wp, n, r, 30.0, spec);
+    col = vec3(0.015) * (lamp + 0.05) + spec * 0.03;
+  }
+  o = vec4(haze(col, length(uEye - vW), -v), length(uEye - vW));
+}`;
+
+/**
+ * The car models (metres): length, width, wheels' radius and wheelbase, the sills' height, the waist (the
+ * body's top along its sides), the bonnet's and the boot's height at their ends, the roof's height, the
+ * windscreen's foot and head and the back window's head and foot along the car (front +x).
+ */
+const MODELS = [
+  { name: 'saloon', L: 4.72, W: 1.82, R: 0.33, base: 2.78, sill: 0.24, belt: 0.95, nose: 0.74, tail: 0.98, roof: 1.44, ws: [1.0, 0.2], rw: [-0.95, -1.55] },
+  { name: 'hatchback', L: 4.08, W: 1.76, R: 0.31, base: 2.55, sill: 0.24, belt: 0.94, nose: 0.76, tail: 1.0, roof: 1.47, ws: [0.8, 0.02], rw: [-1.45, -1.92] },
+  { name: 'suv', L: 4.68, W: 1.9, R: 0.37, base: 2.8, sill: 0.36, belt: 1.12, nose: 0.98, tail: 1.12, roof: 1.74, ws: [1.08, 0.35], rw: [-1.98, -2.2] },
+  { name: 'van', L: 5.0, W: 1.96, R: 0.34, base: 3.05, sill: 0.3, belt: 1.06, nose: 0.92, tail: 1.06, roof: 2.02, ws: [1.72, 1.05], rw: [-2.38, -2.46] },
+];
+
+/**
+ * A model's mesh: its body lofted through stations along it (finer at its arches and its glass's ends),
+ * each a section from the sill up its side to the waist, tucked in to the glasshouse and over the roof (or
+ * the bonnet and boot ahead and behind it); capped at its ends; and four wheels. Each vertex: place,
+ * normal, material (0 paint, 1 glass, 2 tyre, 3 rim, 4 trim).
+ */
+function carMesh(m, fine) {
+  const out = [];
+  const L = m.L, half = L / 2, hw = m.W / 2;
+  const axles = [m.base / 2 - 0.05, -m.base / 2 - 0.05];
+  const ra = m.R + 0.07;
+  const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  // The top of the body along its sides: the waist, falling to the bonnet ahead and the boot behind,
+  // rounded off over the ends.
+  const belt = (x) => {
+    let y = m.belt;
+    if (x > m.ws[0]) y = m.belt + (m.nose - m.belt) * smooth(m.ws[0], half, x);
+    if (x < m.rw[1]) y = m.belt + (m.tail - m.belt) * smooth(m.rw[1], -half, x);
+    return y - 0.12 * Math.pow(Math.max(0, (Math.abs(x) - (half - 0.25)) / 0.25), 2);
+  };
+  // The glasshouse's top: the roof between the screens, sloping down them.
+  const roof = (x) => {
+    if (x >= m.ws[0] || x <= m.rw[1]) return belt(x);
+    if (x > m.ws[1]) return m.roof + (belt(x) - m.roof) * Math.pow((x - m.ws[1]) / (m.ws[0] - m.ws[1]), 1.15);
+    if (x < m.rw[0]) return m.roof + (belt(x) - m.roof) * Math.pow((m.rw[0] - x) / (m.rw[0] - m.rw[1]), 1.1);
+    return m.roof - 0.02 * Math.pow((x - (m.ws[1] + m.rw[0]) / 2) / ((m.ws[1] - m.rw[0]) / 2), 2);
+  };
+  // The sill: raised at the ends (the bumpers' undercut) and cut round each wheel's arch.
+  const bottom = (x) => {
+    let y = m.sill + 0.1 * smooth(half - 0.35, half, Math.abs(x));
+    for (const ax of axles) { const dx = x - ax; if (Math.abs(dx) < ra) y = Math.max(y, m.R + Math.sqrt(ra * ra - dx * dx)); }
+    return y;
+  };
+  const width = (x) => hw * (1 - 0.14 * Math.pow(Math.abs(x) / half, 6));
+  // The stations along it.
+  const xs = new Set();
+  const N = fine ? 30 : 10;
+  for (let i = 0; i <= N; i++) xs.add(-half + L * i / N);
+  for (const ax of axles) for (let k = 0; k <= (fine ? 10 : 4); k++) xs.add(ax + ra * Math.cos(Math.PI * k / (fine ? 10 : 4)));
+  for (const x of [...m.ws, ...m.rw]) { xs.add(x); if (fine) { xs.add(x - 0.03); xs.add(x + 0.03); } }
+  if (fine) for (const x of [half - 0.06, -half + 0.06, half - 0.15, -half + 0.15]) xs.add(x);
+  const st = [...xs].filter((x) => x >= -half && x <= half).sort((a, b) => a - b);
+  // A section at x: one side's points from the sill's middle up to the roof's middle (z negative), then
+  // the other side's mirrored; the material of each segment above it.
+  const section = (x) => {
+    const y0 = bottom(x), yb = belt(x), yr = Math.max(yb + 0.02, roof(x)), w = width(x);
+    const cab = Math.min(1, Math.max(0, (yr - yb) / 0.15));
+    const wr = w * 0.8;
+    const endIn = Math.abs(x) > half - 0.08 ? 0.92 : 1;
+    const pts = [
+      [0, y0], [-w * 0.9, y0], [-w, y0 + 0.1], [-w, yb - 0.12], [-w * 0.985, yb - 0.03], [-w * 0.95, yb + 0.01],
+      [-(w * 0.75 + (wr - w * 0.75) * cab), yb + 0.03 + (yr - 0.06 - yb - 0.03) * cab], [-(w * 0.5 + (wr * 0.82 - w * 0.5) * cab), yb + 0.05 + (yr - yb - 0.05) * cab], [0, yb + 0.06 + (yr + 0.015 - yb - 0.06) * cab],
+    ].map(([z, y]) => [z * endIn, y]);
+    const inSide = x < m.ws[0] - 0.12 && x > m.rw[1] + 0.12 && Math.abs(x - (m.ws[1] + m.rw[0]) / 2 + 0.2) > 0.07 && cab > 0.6;
+    const screen = (x > m.ws[1] + 0.04 && x < m.ws[0] - 0.03) || (x < m.rw[0] - 0.04 && x > m.rw[1] + 0.03);
+    const mats = [4, 4, 0, 0, 0, inSide ? 1 : 0, screen ? 1 : 0, screen ? 1 : 0];
+    return { pts, mats };
+  };
+  const put = (p, n, mat) => out.push(p[0], p[1], p[2], n[0], n[1], n[2], mat);
+  const norm = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const secs = st.map((x) => ({ x, ...section(x) }));
+  const P = (i, j, side) => { const s = secs[i]; const [z, y] = s.pts[j]; return [s.x, y, side * -z]; };
+  // Smooth normals from each point's neighbours along and round.
+  const NRM = (i, j, side) => {
+    const a = P(Math.min(secs.length - 1, i + 1), j, side), b = P(Math.max(0, i - 1), j, side);
+    const c = P(i, Math.min(8, j + 1), side), d = P(i, Math.max(0, j - 1), side);
+    let n = norm(cross([c[0] - d[0], c[1] - d[1], c[2] - d[2]], [a[0] - b[0], a[1] - b[1], a[2] - b[2]]));
+    const p = P(i, j, side);
+    const mid = (bottom(p[0]) + roof(p[0])) / 2;
+    if (n[1] * (p[1] - mid) + n[2] * p[2] < 0) n = n.map((v) => -v);
+    return n;
+  };
+  for (let i = 0; i + 1 < secs.length; i++) for (const side of [-1, 1]) for (let j = 0; j < 8; j++) {
+    const mat = secs[i].mats[j] === 1 && secs[i + 1].mats[j] === 1 ? 1 : secs[i].mats[j] === 4 ? 4 : 0;
+    const q = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+    for (const k of [0, 1, 2, 0, 2, 3]) put(P(q[k][0], q[k][1], side), NRM(q[k][0], q[k][1], side), mat);
+  }
+  // The ends: each section's outline fanned from its middle, facing out.
+  for (const [i, nx] of [[0, -1], [secs.length - 1, 1]]) {
+    const s = secs[i];
+    const ring = [];
+    for (let j = 0; j <= 8; j++) ring.push(P(i, j, -1));
+    for (let j = 7; j >= 0; j--) ring.push(P(i, j, 1));
+    const c = [s.x, (bottom(s.x) + belt(s.x)) / 2, 0];
+    for (let j = 0; j + 1 < ring.length; j++) { put(c, [nx, 0, 0], 0); put(ring[j], [nx, 0, 0], 0); put(ring[j + 1], [nx, 0, 0], 0); }
+  }
+  // The wheels: tyres (their tread and sidewalls) and rims on their outer faces.
+  const SEG = fine ? 18 : 8, tw = 0.22;
+  for (const ax of axles) for (const side of [-1, 1]) {
+    const zo = side * (hw - 0.1), zi = side * (hw - 0.1 - tw);
+    for (let k = 0; k < SEG; k++) {
+      const a0 = (k / SEG) * Math.PI * 2, a1 = ((k + 1) / SEG) * Math.PI * 2;
+      const pt = (a, z, r = m.R) => [ax + Math.cos(a) * r, m.R + Math.sin(a) * r, z];
+      const n0 = [Math.cos(a0), Math.sin(a0), 0], n1 = [Math.cos(a1), Math.sin(a1), 0];
+      put(pt(a0, zi), n0, 2); put(pt(a1, zi), n1, 2); put(pt(a1, zo), n1, 2);
+      put(pt(a0, zi), n0, 2); put(pt(a1, zo), n1, 2); put(pt(a0, zo), n0, 2);
+      put([ax, m.R, zo], [0, 0, side], 3); put(pt(a0, zo), [0, 0, side], 3); put(pt(a1, zo), [0, 0, side], 3);
+    }
+  }
+  return new Float32Array(out);
+}
+
+// The street's furniture, placed on the GPU from the seed (no work a frame in the page's script): each
+// block's pavements have five slots along each side (lamps at two, a tree, a bus stop, a bench, a bin or
+// a hydrant at the others, or nothing) and a signal at each corner, its arm out over the lane it governs
+// and its head lit by the signal's state; and the awnings over the shops. Each piece is one of three
+// meshes (a post, a box or a ball), so each mesh's pass places the pieces of its own kind.
+const PROP_VS = `
+in vec3 aPos;
+in vec3 aNrm;
+uniform mat4 uView, uProj;
+uniform int uMesh, uR, uAwnings;
+// The signals' states at the corners round the camera's block (7 x 7, x street then z street): 0 green,
+// 1 amber, 2 red.
+uniform vec2 uSig[49];
+out vec3 vW, vN, vL, vSz;
+flat out vec4 vInfo;
+${COMMON}
+${LOT}
+// A piece: its mesh (0 post, 1 box, 2 ball), its place (a post's foot, a box's or a ball's middle), its
+// size, its material, and its frame (along, up and out).
+struct Piece { int mesh; vec3 at; vec3 size; float mat; vec3 ax; vec3 ox; float extra; float tilt; };
+Piece none() { Piece p; p.mesh = -1; p.at = vec3(0.0); p.size = vec3(0.0); p.mat = 0.0; p.ax = vec3(1.0, 0.0, 0.0); p.ox = vec3(0.0, 0.0, 1.0); p.extra = 0.0; p.tilt = 0.0; return p; }
+Piece piece(int mesh, vec3 at, vec3 size, float mat) { Piece p = none(); p.mesh = mesh; p.at = at; p.size = size; p.mat = mat; return p; }
+// Part part of what stands in slot k of block B (unwrapped integers; b wrapped).
+Piece furniture(vec2 B, vec2 b, int k, int part) {
+  int item = slotItem(b, k);
+  vec3 o = vec3(B.x * BLOCK, 0.0, B.y * BLOCK) - vec3(uCity.x, 0.0, uCity.y);
+  Piece p = none();
+  if (item == 0) return p;
+  if (item == 7) {
+    // A signal: on its corner's pole, its arm reaching over the lane coming in, its head facing it.
+    int c = k - 20;
+    vec2 cs = vec2(c == 0 || c == 2 ? 1.0 : -1.0, c < 2 ? 1.0 : -1.0);
+    vec2 corner = B + vec2(c == 1 || c == 3 ? 1.0 : 0.0, c >= 2 ? 1.0 : 0.0);
+    vec3 pole = vec3(corner.x * BLOCK + cs.x * ${SIGNAL.toFixed(1)}, KERB_H, corner.y * BLOCK + cs.y * ${SIGNAL.toFixed(1)}) - vec3(uCity.x, 0.0, uCity.y);
+    // (+,+) and (-,-) govern the street along x, the others the street along z.
+    bool xs = cs.x == cs.y;
+    vec3 face = xs ? vec3(-cs.x, 0.0, 0.0) : vec3(0.0, 0.0, -cs.y);
+    vec3 arm = xs ? vec3(0.0, 0.0, -cs.y) : vec3(-cs.x, 0.0, 0.0);
+    float reach = ${SIGNAL.toFixed(1)} - ${LANE.toFixed(1)};
+    vec2 ci = corner - floor(uCity / BLOCK) + 3.0;
+    float state = 3.0;
+    if (all(greaterThanEqual(ci, vec2(0.0))) && all(lessThan(ci, vec2(7.0)))) { vec2 s2 = uSig[int(ci.y) * 7 + int(ci.x)]; state = xs ? s2.x : s2.y; }
+    if (part == 0) p = piece(0, pole, vec3(0.11, 6.0, 0.11), 0.0);
+    else if (part == 1) { p = piece(1, pole + vec3(0.0, 5.85, 0.0) + arm * reach * 0.5, vec3(0.12, 0.12, reach), 0.0); p.ax = face; p.ox = arm; }
+    else if (part == 2) { p = piece(1, pole + vec3(0.0, 5.25, 0.0) + arm * reach, vec3(0.34, 1.0, 0.36), 9.0); p.ax = face; p.ox = arm; p.extra = state; }
+    else if (part == 3) { p = piece(1, pole + vec3(0.0, 2.7, 0.0) + face * 0.0 - arm * 0.18, vec3(0.3, 0.42, 0.28), 10.0); p.ax = -arm; p.ox = face; p.extra = state; }
+    else p = piece(0, pole, vec3(0.2, 0.6, 0.2), 0.0);
+    return p;
+  }
+  int side = k / 5, pos = k - side * 5;
+  float along = pos == 0 ? 16.0 : pos == 1 ? 24.0 : pos == 2 ? 36.0 : pos == 3 ? 48.0 : 56.0;
+  vec3 ax = side < 2 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+  vec3 ox = side == 0 ? vec3(0.0, 0.0, -1.0) : side == 1 ? vec3(0.0, 0.0, 1.0) : side == 2 ? vec3(-1.0, 0.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  // A place on the pavement off from the street's centreline, along the side.
+  vec3 base = o + ax * along + (side == 0 || side == 2 ? vec3(0.0) : (side == 1 ? vec3(0.0, 0.0, BLOCK) : vec3(BLOCK, 0.0, 0.0)));
+  // (in from the street's centreline: + from a block's low sides, - from its high ones)
+  float sgn = side == 0 || side == 2 ? 1.0 : -1.0;
+  vec3 h = hash33(vec3(b + 0.25, float(k) * 2.3));
+  if (item == 1) {
+    // A street lamp: a tapered pole, its arm out over the road, its head lighting down.
+    vec3 foot = base + (side < 2 ? vec3(0.0, 0.0, sgn * ${LAMP_POLE.toFixed(2)}) : vec3(sgn * ${LAMP_POLE.toFixed(2)}, 0.0, 0.0)) + vec3(0.0, KERB_H, 0.0);
+    float reach = ${LAMP_POLE.toFixed(2)} - LAMP_HEAD;
+    if (part == 0) p = piece(0, foot, vec3(0.085, LAMP_Y + 0.12, 0.085), 0.0);
+    else if (part == 1) { p = piece(1, foot + vec3(0.0, LAMP_Y + 0.08, 0.0) + ox * reach * 0.5, vec3(0.07, 0.07, reach + 0.1), 0.0); p.ax = ax; p.ox = ox; }
+    else if (part == 2) { p = piece(1, foot + vec3(0.0, LAMP_Y - 0.03, 0.0) + ox * (reach + 0.05), vec3(0.32, 0.13, 0.7), 1.0); p.ax = ax; p.ox = ox; }
+    else if (part == 3) p = piece(0, foot, vec3(0.16, 0.9, 0.16), 0.0);
+    return p;
+  }
+  vec3 foot = base + (side < 2 ? vec3(0.0, 0.0, sgn) : vec3(sgn, 0.0, 0.0)) * 9.6 + vec3(0.0, KERB_H, 0.0);
+  if (item == 2) {
+    // A tree: its trunk, a crown of three clumps of leaves, lit from below by the lamps.
+    float tall = 3.4 + 1.2 * h.x;
+    if (part == 0) p = piece(0, foot, vec3(0.13, tall + 0.6, 0.13), 2.0);
+    else if (part <= 3) {
+      float fp = float(part - 1);
+      float a = fp * 2.1 + h.y * 6.28;
+      float rad = (1.1 + 0.5 * h.z) * (part == 1 ? 1.15 : 0.85);
+      p = piece(2, foot + vec3(cos(a) * 0.9 * float(part != 1), tall + 1.0 + 0.9 * fp, sin(a) * 0.9 * float(part != 1)), vec3(rad, rad * 0.85, rad), 3.0);
+      p.extra = h.x + fp;
+    }
+    return p;
+  }
+  vec3 back = base + (side < 2 ? vec3(0.0, 0.0, sgn) : vec3(sgn, 0.0, 0.0)) * 10.3 + vec3(0.0, KERB_H, 0.0);
+  if (item == 3) {
+    // A bus stop: a shelter (its roof, its back and end of glass, a lit advert at its other end) and a
+    // bench in it.
+    if (part == 0) { p = piece(1, back + vec3(0.0, 2.55, 0.0) - ox * 0.0, vec3(4.2, 0.1, 1.7), 11.0); }
+    else if (part == 1) { p = piece(1, back + vec3(0.0, 1.3, 0.0) - ox * 0.7, vec3(4.0, 2.3, 0.04), 4.0); }
+    else if (part == 2) { p = piece(1, back + vec3(0.0, 1.3, 0.0) - ax * 2.0, vec3(0.04, 2.3, 1.4), 4.0); }
+    else if (part == 3) { p = piece(1, back + vec3(0.0, 1.25, 0.0) + ax * 2.0, vec3(0.12, 1.85, 1.25), 5.0); p.extra = h.y; }
+    else p = piece(1, back + vec3(0.0, 0.45, 0.0) - ox * 0.45, vec3(2.4, 0.08, 0.42), 6.0);
+    p.ax = ax; p.ox = ox;
+    return p;
+  }
+  if (item == 4) {
+    // A bench, facing the road.
+    if (part == 0) p = piece(1, back + vec3(0.0, 0.45, 0.0), vec3(1.8, 0.07, 0.45), 6.0);
+    else if (part == 1) p = piece(1, back + vec3(0.0, 0.78, 0.0) - ox * 0.22, vec3(1.8, 0.4, 0.05), 6.0);
+    else if (part == 2) p = piece(1, back + vec3(0.0, 0.22, 0.0) + ax * 0.75, vec3(0.06, 0.44, 0.45), 0.0);
+    else if (part == 3) p = piece(1, back + vec3(0.0, 0.22, 0.0) - ax * 0.75, vec3(0.06, 0.44, 0.45), 0.0);
+    p.ax = ax; p.ox = ox;
+    return p;
+  }
+  vec3 edge = base + (side < 2 ? vec3(0.0, 0.0, sgn) : vec3(sgn, 0.0, 0.0)) * 8.55 + vec3(0.0, KERB_H, 0.0);
+  if (item == 5) {
+    // A litter bin.
+    if (part == 0) p = piece(0, edge, vec3(0.27, 0.95, 0.27), 7.0);
+    else if (part == 1) p = piece(0, edge + vec3(0.0, 0.95, 0.0), vec3(0.3, 0.07, 0.3), 7.0);
+    return p;
+  }
+  // A hydrant.
+  if (part == 0) p = piece(0, edge, vec3(0.13, 0.62, 0.13), 8.0);
+  else if (part == 1) p = piece(2, edge + vec3(0.0, 0.66, 0.0), vec3(0.13, 0.1, 0.13), 8.0);
+  else if (part == 2) { p = piece(1, edge + vec3(0.0, 0.42, 0.0), vec3(0.36, 0.09, 0.09), 8.0); p.ax = ox; p.ox = ax; }
+  return p;
+}
+// An awning over shop unit of face f of lot li of block B, if its shop has one.
+Piece awning(vec2 B, vec2 b, int li, int f, int unit) {
+  vec4 rect; float kind; vec3 hs; float seed;
+  lot(b, li, rect, kind, hs, seed);
+  if (kind < 0.0 || kind == 0.0) return none();
+  // Only the faces on a street, not on the alleys between lots.
+  float o = STREET * 0.5 + 3.0;
+  bool onStreet = f == 0 ? rect.y < o + 0.5 : f == 1 ? rect.y + rect.w > BLOCK - o - 3.5 : f == 2 ? rect.x < o + 0.5 : rect.x + rect.z > BLOCK - o - 3.5;
+  float len = f < 2 ? rect.z : rect.w;
+  if (!onStreet || float(unit + 1) * ${SHOP_W.toFixed(1)} > len + 0.01) return none();
+  vec4 s = shopInfo(b, float(li), float(f), float(unit));
+  if (s.z < 0.5) return none();
+  vec3 ax = f < 2 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+  vec3 ox = f == 0 ? vec3(0.0, 0.0, -1.0) : f == 1 ? vec3(0.0, 0.0, 1.0) : f == 2 ? vec3(-1.0, 0.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec2 lo = rect.xy, hi = rect.xy + rect.zw;
+  vec2 line = f == 0 ? vec2(lo.x, lo.y) : f == 1 ? vec2(lo.x, hi.y) : f == 2 ? vec2(lo.x, lo.y) : vec2(hi.x, lo.y);
+  float u = (float(unit) + 0.5) * ${SHOP_W.toFixed(1)};
+  vec3 at = vec3(B.x * BLOCK + line.x, 3.0, B.y * BLOCK + line.y) - vec3(uCity.x, 0.0, uCity.y) + ax * u + ox * 0.75;
+  Piece p = piece(1, at, vec3(${SHOP_W.toFixed(1)} - 1.1, 0.05, 1.55), 12.0);
+  p.ax = ax; p.ox = ox; p.extra = s.w; p.tilt = 0.38;
+  return p;
+}
+void main() {
+  int i = gl_InstanceID;
+  int side = 2 * uR + 1;
+  Piece p;
+  vec2 d;
+  if (uAwnings == 0) {
+    int part = i % ${PROP_PARTS};
+    int k = (i / ${PROP_PARTS}) % ${PROP_SLOTS};
+    int cell = i / (${PROP_PARTS} * ${PROP_SLOTS});
+    if (uMesh == 2) {
+      // (the balls are the trees' crowns only: three of them in each of the twelve slots a tree may take)
+      part = 1 + i % 3;
+      int j = (i / 3) % 12;
+      k = (j / 3) * 5 + (j % 3) * 2;
+      cell = i / 36;
+    }
+    d = vec2(float(cell % side), float(cell / side)) - float(uR);
+    vec2 B = floor(uCity / BLOCK) + d;
+    p = furniture(B, mod(B, PERIOD), k, part);
+  } else {
+    int unit = i % ${SHOP_UNITS};
+    int f = (i / ${SHOP_UNITS}) % 4;
+    int li = (i / (${SHOP_UNITS} * 4)) % ${LOTS};
+    int cell = i / (${SHOP_UNITS} * 4 * ${LOTS});
+    d = vec2(float(cell % side), float(cell / side)) - float(uR);
+    vec2 B = floor(uCity / BLOCK) + d;
+    p = awning(B, mod(B, PERIOD), li, f, unit);
+  }
+  if (p.mesh != uMesh) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec3 ay = vec3(0.0, 1.0, 0.0);
+  vec3 l = aPos * p.size;
+  vec3 nl = aNrm / max(p.size, vec3(1e-3));
+  if (p.mesh == 2) {
+    // A clump of leaves: lumpy, by its own noise.
+    float lump = 0.82 + 0.3 * noise3(aPos * 2.3 + p.extra * 7.0);
+    l *= lump;
+  }
+  if (p.tilt != 0.0) {
+    // An awning slopes down and out from the wall.
+    float c = cos(p.tilt), s = sin(p.tilt);
+    l = vec3(l.x, l.y * c - l.z * s, l.y * s + l.z * c);
+    nl = vec3(nl.x, nl.y * c - nl.z * s, nl.y * s + nl.z * c);
+  }
+  vec3 w = p.at + p.ax * l.x + ay * l.y + p.ox * l.z;
+  vW = w;
+  vN = normalize(p.ax * nl.x + ay * nl.y + p.ox * nl.z);
+  vL = aPos;
+  vSz = p.size;
+  vInfo = vec4(p.mat, p.extra, 0.0, 0.0);
+  gl_Position = uProj * uView * vec4(w, 1.0);
+}`;
+const PROP_FS = `
+in vec3 vW, vN, vL, vSz;
+flat in vec4 vInfo;
 out vec4 o;
 uniform vec3 uEye;
 ${COMMON}
 void main() {
   vec3 n = normalize(vN);
   vec3 v = normalize(uEye - vW);
-  vec3 paint = 0.5 + 0.5 * cos(6.2831 * (vC.x + vec3(0.0, 0.33, 0.67)));
-  paint *= vC.y;
+  if (dot(n, v) < 0.0) n = -n;
+  vec3 wp = vW + vec3(uCity.x, 0.0, uCity.y);
   vec3 r = reflect(-v, n);
-  vec3 env = mix(vec3(0.3, 0.17, 0.1), vec3(0.02, 0.025, 0.04), smoothstep(-0.05, 0.4, r.y));
+  int mat = int(vInfo.x + 0.5);
+  float gloss = mat == 4 ? 200.0 : mat == 0 || mat == 1 || mat == 11 ? 60.0 : 10.0;
+  vec3 spec;
+  vec3 lamp = lampLight(wp, n, r, gloss, spec);
+  vec3 amb = vec3(0.025, 0.018, 0.015);
   float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-  bool cabin = vL.y > 0.97;
-  bool wheel = vL.y < 0.3 || (vL.y < 0.62 && abs(vL.z) > 0.9);
-  vec3 col = cabin ? vec3(0.005) + env * (0.2 + 0.8 * fres) : paint * 0.04 + env * fres * 0.9;
-  if (wheel) col = vec3(0.006);
-  // Lights: headlamps on the front face, tail lamps on the back, brighter when braking.
-  if (!cabin && vL.y > 0.45 && vL.y < 0.7 && abs(vL.z) > 0.5 && abs(vL.z) < 0.85) {
-    if (vL.x > 2.15) col = vec3(6.0, 5.6, 4.8);
-    if (vL.x < -2.15) col = vec3(2.0, 0.08, 0.05) * (1.0 + 2.5 * vC.z);
+  vec3 col;
+  if (mat == 0 || mat == 11) {
+    // Painted metal: dark grey, glossy.
+    col = vec3(mat == 0 ? 0.05 : 0.12) * (lamp + amb) + spec * 0.15 + skyEnv(r) * fres * 0.3;
+  } else if (mat == 1) {
+    // A lamp's head: its housing, and the glowing glass under it.
+    col = vec3(0.05) * (lamp + amb) + spec * 0.1;
+    if (n.y < -0.5) col = uLampCol * vec3(5.0, 4.4, 3.6);
+  } else if (mat == 2) {
+    col = vec3(0.05, 0.038, 0.028) * (0.7 + 0.6 * noise2(vL.xy * vec2(8.0, 2.0))) * (lamp + amb);
+  } else if (mat == 3) {
+    // Leaves: many small, their shades broken up, the undersides lit warm by the lamps, the tops dark.
+    float leaf = noise3(vW * 4.0 + vInfo.y * 3.0) * 0.6 + noise3(vW * 11.0) * 0.4;
+    vec3 green = mix(vec3(0.03, 0.06, 0.02), vec3(0.09, 0.14, 0.04), leaf);
+    float holes = smoothstep(0.35, 0.25, leaf);
+    vec3 under = max(-n.y, 0.0) * uLampCol * 0.25;
+    col = green * (lamp * 1.3 + amb + under) * (1.0 - 0.6 * holes) + spec * 0.03 * leaf;
+  } else if (mat == 4) {
+    // The shelter's glass: clear, so mostly its reflections.
+    col = vec3(0.01, 0.012, 0.013) + (skyEnv(r) * 0.8 + spec * 0.5) * (0.1 + 0.9 * fres);
+  } else if (mat == 5) {
+    // A lit advert: a poster's gradient and shapes, glowing.
+    vec2 q = vL.yz + 0.5;
+    vec3 c1 = 0.5 + 0.5 * cos(6.2831 * (vInfo.y + vec3(0.0, 0.33, 0.67)));
+    vec3 c2 = 0.5 + 0.5 * cos(6.2831 * (vInfo.y + 0.4 + vec3(0.0, 0.33, 0.67)));
+    col = mix(c1, c2, q.x) * (0.8 + 0.4 * step(0.5, noise2(q * 6.0 + vInfo.y * 20.0))) * 1.6;
+    if (abs(n.x) < 0.5 || abs(q.y - 0.5) > 0.44 || abs(q.x - 0.5) > 0.46) col = vec3(0.1) * (lamp + amb);
+  } else if (mat == 6) {
+    col = vec3(0.1, 0.07, 0.045) * (0.8 + 0.3 * step(0.5, fract(vL.x * 12.0))) * (lamp + amb) + spec * 0.05;
+  } else if (mat == 7) {
+    col = vec3(0.025, 0.045, 0.03) * (lamp + amb) + spec * 0.08;
+  } else if (mat == 8) {
+    col = vec3(0.35, 0.03, 0.02) * (lamp + amb) + spec * 0.15;
+  } else if (mat == 9 || mat == 10) {
+    // A signal's head: three lamps on its face to the traffic (red, amber, green from the top), the lit
+    // one bright, the others dark glass; a pedestrian's signal: a red standing figure or a white walking one.
+    col = vec3(0.012) * (lamp + amb) + spec * 0.05;
+    vec3 m = vL * vSz;
+    float state = vInfo.y;
+    if (mat == 9) {
+      if (vL.x > 0.45) {
+        for (int j = 0; j < 3; j++) {
+          float cy = 0.3 - 0.3 * float(j);
+          float dd = length(vec2(m.y - cy, m.z));
+          vec3 lc = j == 0 ? vec3(2.6, 0.08, 0.05) : j == 1 ? vec3(2.4, 1.2, 0.05) : vec3(0.1, 2.0, 0.9);
+          bool on = (j == 0 && state > 1.5 && state < 2.5) || (j == 1 && state > 0.5 && state < 1.5) || (j == 2 && state < 0.5);
+          float disc = smoothstep(0.125, 0.105, dd);
+          col = mix(col, on ? lc * 2.0 : lc * 0.02 + vec3(0.01), disc);
+        }
+      }
+    }
+    if (mat == 10 && vL.z > 0.45) {
+      float d1 = length(vec2(m.x, m.y - 0.09)), d2 = length(vec2(m.x, m.y + 0.09));
+      bool walk = state > 1.5;
+      col = mix(col, walk ? vec3(0.01) : vec3(0.9, 0.07, 0.03), smoothstep(0.08, 0.07, d1));
+      col = mix(col, walk ? vec3(0.8, 0.85, 0.85) : vec3(0.01), smoothstep(0.08, 0.07, d2));
+    }
+  } else if (mat == 12) {
+    // An awning: striped canvas in its shop's colours, lit from its shop below and the lamps.
+    vec3 c1 = 0.35 + 0.35 * cos(6.2831 * (vInfo.y * 3.1 + vec3(0.0, 0.33, 0.67)));
+    float stripe = step(0.5, fract(vL.x * vSz.x / 0.5));
+    vec3 canvas = mix(c1, vec3(0.5, 0.48, 0.44), stripe * step(0.5, fract(vInfo.y * 9.0)));
+    col = canvas * (lamp + amb + max(-n.y, 0.0) * vec3(0.4, 0.3, 0.2));
+  } else {
+    col = vec3(0.03) * (lamp + amb);
   }
-  o = vec4(haze(col, length(uEye - vW), -v), length(uEye - vW));
+  float dist = length(uEye - vW);
+  o = vec4(haze(col, dist, -v), dist);
 }`;
 
 // Lights as glowing points (lamps' heads, signals, cars' lamps, drones): bright, so the lens blooms them.
@@ -1538,6 +2296,7 @@ void main() {
   o = vec4(pow(aces(col * 1.4), vec3(1.0 / 2.2)), 1.0);
 }`;
 
+/** A building's box: its sides and top, from 0 to 1 each way. */
 function boxMesh(parts) {
   const faces = [
     [[1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]], [[-1, 0, 0], [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]]],
@@ -1548,13 +2307,47 @@ function boxMesh(parts) {
   for (const [lo, size] of parts) for (const [n, q] of faces) for (const k of [0, 1, 2, 0, 2, 3]) out.push(...q[k].map((v, i) => lo[i] + v * size[i]), ...n);
   return new Float32Array(out);
 }
+/** The street furniture's meshes: a post (an octagonal prism, radius 1, 0 to 1 high), a box (-0.5 to 0.5), a ball (radius 1). */
+function propMeshes() {
+  const post = [];
+  const S = 8;
+  for (let i = 0; i < S; i++) {
+    const a0 = i / S * Math.PI * 2, a1 = (i + 1) / S * Math.PI * 2;
+    const p = (a, y) => [Math.cos(a), y, Math.sin(a)];
+    const n0 = [Math.cos(a0), 0, Math.sin(a0)], n1 = [Math.cos(a1), 0, Math.sin(a1)];
+    for (const [q, n] of [[p(a0, 0), n0], [p(a1, 0), n1], [p(a1, 1), n1], [p(a0, 0), n0], [p(a1, 1), n1], [p(a0, 1), n0]]) post.push(...q, ...n);
+    for (const q of [[0, 1, 0], p(a0, 1), p(a1, 1)]) post.push(...q, 0, 1, 0);
+  }
+  const box = [];
+  for (const [n, u, v] of [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 0, 1], [0, 1, 0]], [[0, 1, 0], [0, 0, 1], [1, 0, 0]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]]]) {
+    const c = (a, b) => n.map((x, i) => x * 0.5 + u[i] * a * 0.5 + v[i] * b * 0.5);
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) box.push(...c(a, b), ...n);
+  }
+  // An icosahedron, each face cut in four, pushed out to the sphere.
+  const t = (1 + Math.sqrt(5)) / 2;
+  const V = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
+  const F = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+  const unit = (a) => { const l = Math.hypot(...a); return a.map((x) => x / l); };
+  const ball = [];
+  for (const [a, b, c] of F) {
+    const A = unit(V[a]), B = unit(V[b]), C = unit(V[c]);
+    const ab = unit(A.map((x, i) => x + B[i])), bc = unit(B.map((x, i) => x + C[i])), ca = unit(C.map((x, i) => x + A[i]));
+    for (const tri of [[A, ab, ca], [ab, B, bc], [ca, bc, C], [ab, bc, ca]]) for (const q of tri) ball.push(...q, ...q);
+  }
+  return [new Float32Array(post), new Float32Array(box), new Float32Array(ball)];
+}
 
 const PALETTES = {
   warm: [[1.0, 0.72, 0.42], [0.62, 0.82, 1.0]],
   cool: [[0.75, 0.88, 1.0], [0.95, 0.95, 0.85]],
   neon: [[1.0, 0.35, 0.8], [0.3, 0.95, 1.0]],
 };
+/** The street lamps' colour: sodium's orange-white for warm, LED white for the others. */
+const LAMP_COLOURS = { warm: [1.0, 0.62, 0.3], cool: [0.85, 0.9, 1.0], neon: [0.95, 0.75, 0.6] };
 const mod = (a, n) => ((a % n) + n) % n;
+/** A car's model and paint from a draw (0 to 1): saloons and hatchbacks most, the paints a city's. */
+const modelOf = (r) => (r < 0.36 ? 0 : r < 0.66 ? 1 : r < 0.9 ? 2 : 3);
+const paintOf = (r, taxis) => { const cut = [0.21, 0.41, 0.58, 0.71, 0.79, 0.87, 0.91, 0.96]; for (let i = 0; i < cut.length; i++) if (r < cut[i]) return i; return taxis ? 8 : 7; };
 
 Kit.start({
   name: 'night-city-flight',
@@ -1568,33 +2361,29 @@ Kit.start({
     const ground = k.program(Kit.glsl.screen, GROUND_FS);
     const build = k.program(BUILD_VS, BUILD_FS);
     const car = k.program(CAR_VS, CAR_FS);
+    const prop = k.program(PROP_VS, PROP_FS);
     const glow = k.program(GLOW_VS, GLOW_FS);
     const lens = k.program(Kit.glsl.screen, LENS_FS);
     const box = boxMesh([[[0, 0, 0], [1, 1, 1]]]);
     const buildVao = k.mesh(build, [{ buffer: k.buffer(box), layout: [['aPos', 3], ['aNrm', 3]] }]);
-    // A car, 4.6 m long: its body, a cabin with raked glass front and back, and four wheels.
-    const carBox = (() => {
-      const out = Array.from(boxMesh([[[-2.3, 0.3, -0.9], [4.6, 0.68, 1.8]]]));
-      const quad = (a, b, c, d) => {
-        const n = (() => { const u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]); const x = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; const l = Math.hypot(...x); return x.map((v) => v / l); })();
-        for (const q of [a, b, c, a, c, d]) out.push(...q, ...n);
-      };
-      // The cabin: a base 2.6 long, a roof 1.5 long set back toward the rear, narrower at the top.
-      const yb = 0.98, yt = 1.48, zb = 0.82, zt = 0.66;
-      const B = [[-1.5, yb, -zb], [1.1, yb, -zb], [1.1, yb, zb], [-1.5, yb, zb]];
-      const T = [[-1.15, yt, -zt], [0.35, yt, -zt], [0.35, yt, zt], [-1.15, yt, zt]];
-      quad(B[1], B[2], T[2], T[1]); quad(B[3], B[0], T[0], T[3]);
-      quad(B[0], B[1], T[1], T[0]); quad(B[2], B[3], T[3], T[2]);
-      quad(T[0], T[1], T[2], T[3]);
-      for (const [x, z] of [[-1.45, -0.92], [1.45, -0.92], [-1.45, 0.72], [1.45, 0.72]]) out.push(...boxMesh([[[x - 0.34, 0, z], [0.68, 0.62, 0.2]]]));
-      return new Float32Array(out);
-    })();
-    const carData = new Float32Array(MAX_CARS * 8);
-    const carBuf = k.buffer(carData, gl.DYNAMIC_DRAW);
-    const carVao = k.mesh(car, [{ buffer: k.buffer(carBox), layout: [['aPos', 3], ['aNrm', 3]] }, { buffer: carBuf, layout: [['aCar', 4], ['aLook', 4]], divisor: 1 }]);
+    // The cars: each model's mesh, fine for the near ones and plain for the far, sharing one buffer of
+    // instances (filled for each draw).
+    // (each model and fineness its own buffer of instances, filled once a frame: a buffer written again
+    // within a frame, after a draw that reads it, can reach that draw under some engines, WebKit's on Metal)
+    const carMeshes = MODELS.map((m) => [true, false].map((fine) => {
+      const data = carMesh(m, fine);
+      const inst = k.buffer(new Float32Array((MAX_CARS + MAX_PARKED) * 8), gl.DYNAMIC_DRAW);
+      return { count: data.length / 7, inst, vao: k.mesh(car, [{ buffer: k.buffer(data), layout: [['aPos', 3], ['aNrm', 3], ['aMat', 1]] }, { buffer: inst, layout: [['aCar', 4], ['aLook', 4]], divisor: 1 }]) };
+    }));
+    // Each frame's cars by model and fineness (place, heading, paint, braking), filled in place.
+    const carLists = MODELS.map(() => [new Float32Array(MAX_CARS * 8 + MAX_PARKED * 8), new Float32Array(MAX_CARS * 8 + MAX_PARKED * 8)]);
+    const carCounts = MODELS.map(() => [0, 0]);
+    const props = propMeshes().map((data) => ({ count: data.length / 6, vao: k.mesh(prop, [{ buffer: k.buffer(data), layout: [['aPos', 3], ['aNrm', 3]] }]) }));
     const glowData = new Float32Array(2048 * 8);
     const glowBuf = k.buffer(glowData, gl.DYNAMIC_DRAW);
     const glowVao = k.mesh(glow, [{ buffer: glowBuf, layout: [['aAt', 4], ['aCol', 4]] }]);
+    const lightArr = new Float32Array(MAX_LIGHTS * 4), lightCol = new Float32Array(MAX_LIGHTS * 4);
+    const sigData = new Float32Array(98);
     const route = moore(Math.log2(PERIOD));
     // The scene's own picture: its light (in a float target where the engine can) and each pixel's
     // distance, for the lens; with depth.
@@ -1677,7 +2466,7 @@ Kit.start({
       let tt = t0, x = m0 * BLOCK;
       for (let j = 1; j <= 6; j++) {
         const m = m0 + dir * j;
-        const stopAt = m * BLOCK - dir * (STREET * 0.5 + 2.5);
+        const stopAt = m * BLOCK - dir * STOP_AT;
         const arrive = tt + Math.abs(stopAt - x) / V;
         const [mi, ni] = alongX ? [m, line] : [line, m];
         if (signal(mi, ni, arrive, alongX) === 'g') { legs.push([tt, x, dir * V]); tt += Math.abs(m * BLOCK - x) / V; x = m * BLOCK; continue; }
@@ -1692,11 +2481,56 @@ Kit.start({
       legs.push([tt, x, dir * V]);
       return { legs, end: tt + BLOCK / V };
     };
-    /** Where a run is at time t along its street, and whether it is standing at a light. */
+    /**
+     * Where a run is at time t along its street, and whether it is braking or standing at a light: on a
+     * leg that ends at a light it slows to its stop over the last seconds, and on one from a light it
+     * pulls away, a little quicker between to keep its time (so it is where its legs say at each end).
+     */
     const placeAt = (run, t) => {
-      let leg = run.legs[0];
-      for (const l of run.legs) if (l[0] <= t) leg = l;
-      return { s: leg[1] + leg[2] * (t - leg[0]), stopped: leg[2] === 0 };
+      const L = run.legs;
+      let i = 0;
+      for (let j = 0; j < L.length; j++) if (L[j][0] <= t) i = j;
+      const leg = L[i];
+      if (leg[2] === 0) return { s: leg[1], braking: 1 };
+      const next = L[i + 1];
+      const tau = t - leg[0];
+      if (!next) return { s: leg[1] + leg[2] * tau, braking: 0 };
+      const D = next[0] - leg[0];
+      const ease = Math.min(2.5, D / 3);
+      const Ta = i > 0 && L[i - 1][2] === 0 ? ease : 0, Td = next[2] === 0 ? ease : 0;
+      const v = Math.abs(leg[2]), dir = Math.sign(leg[2]);
+      const vp = v * D / (D - Ta / 2 - Td / 2);
+      let s;
+      if (tau < Ta) s = vp * tau * tau / (2 * Ta);
+      else if (tau < D - Td || Td === 0) s = vp * (tau - Ta / 2);
+      else { const r = D - tau; s = v * D - vp * r * r / (2 * Td); }
+      return { s: leg[1] + dir * s, braking: Td > 0 && tau > D - Td ? 1 : 0 };
+    };
+    /**
+     * The parked cars round a block (a memo: the same for the same block and seed), along both kerbs of
+     * each street near it, nose to tail in their bays: [x, z, heading, paint, model].
+     */
+    let parkedFor = '', parked = [];
+    const parkedNear = (cb, R) => {
+      const key = `${cb[0]},${cb[1]},${R}`;
+      if (key === parkedFor) return parked;
+      parkedFor = key;
+      parked = [];
+      for (let dm = -R; dm <= R; dm++) for (let dn = -R; dn <= R; dn++) {
+        const m = cb[0] + dm, n = cb[1] + dn;
+        for (let axis = 0; axis < 2; axis++) for (const sd of [-1, 1]) for (let i = 0; i < 7; i++) {
+          if (parked.length >= MAX_PARKED) break;
+          const r = (key2) => k.rand(k.seed, 'parked', axis, mod(m, PERIOD), mod(n, PERIOD), sd, i, key2);
+          if (r('here') > 0.42) continue;
+          const a = 16.6 + 6.4 * i + (r('gap') - 0.5) * 0.8;
+          // Along x: the bay beside the lane going +x on the +z side; along z: beside +z's on the -x side.
+          const [x, z, heading] = axis === 0
+            ? [m * BLOCK + a, n * BLOCK + sd * PARK, sd > 0 ? 0 : Math.PI]
+            : [m * BLOCK - sd * PARK, n * BLOCK + a, sd > 0 ? Math.PI / 2 : -Math.PI / 2];
+          parked.push([x, z, heading + (r('skew') - 0.5) * 0.04, paintOf(r('paint'), false), modelOf(r('model'))]);
+        }
+      }
+      return parked;
     };
     let shown = {};
     k.info(() => shown);
@@ -1705,7 +2539,9 @@ Kit.start({
       draw(t) {
         const speed = k.num('speed', 12, 0, 60);
         const fog = k.num('fog', 1, 0.2, 3);
-        const [warm, cool] = PALETTES[String(k.param('palette', 'warm'))] || PALETTES.warm;
+        const paletteName = String(k.param('palette', 'warm'));
+        const [warm, cool] = PALETTES[paletteName] || PALETTES.warm;
+        const lampCol = LAMP_COLOURS[paletteName] || LAMP_COLOURS.warm;
         // Along the route: exact modulo its loop; onsets push the flight on (slowly back).
         const loopLen = route.length * BLOCK;
         const dist = mod(t * speed + 30 * k.pushes({ rise: 0.3, life: 9 }), loopLen);
@@ -1719,18 +2555,57 @@ Kit.start({
         const aspect = k.width / k.height;
         const fovy = 1.0;
         const view = Kit.m4.lookAt(eye, look, [0, 1, 0]);
-        const proj = Kit.m4.perspective(fovy, aspect, 0.5, 2500);
+        const proj = Kit.m4.perspective(fovy, aspect, 0.3, 2500);
         const F = (() => { const v = look.map((x, i) => x - eye[i]); const l = Math.hypot(...v); return v.map((x) => x / l); })();
         let R = [-F[2], 0, F[0]];
         { const l = Math.hypot(...R); R = R.map((v) => v / l); }
         const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
         // City (metres) to the camera's frame.
         const rel = (x, z) => [x - here.p[0], z - here.p[1]];
+        let nGlow = 0, nLight = 0;
+        // (written in place: no arrays made a frame)
+        const glowAt = (x, y, z, size, r, g, b, a) => {
+          if (nGlow >= 2048) return;
+          const o = nGlow++ * 8;
+          glowData[o] = x; glowData[o + 1] = y; glowData[o + 2] = z; glowData[o + 3] = size;
+          glowData[o + 4] = r; glowData[o + 5] = g; glowData[o + 6] = b; glowData[o + 7] = a;
+        };
+        const lightAt = (x, y, z, w, r, g, b, a) => {
+          if (nLight >= MAX_LIGHTS) return;
+          const o = nLight++ * 4;
+          lightArr[o] = x; lightArr[o + 1] = y; lightArr[o + 2] = z; lightArr[o + 3] = w;
+          lightCol[o] = r; lightCol[o + 1] = g; lightCol[o + 2] = b; lightCol[o + 3] = a;
+        };
+        for (const c of carCounts) { c[0] = 0; c[1] = 0; }
+        const fineWithin = k.tiered(30, 50, 80, 110);
+        const addCar = (x, z, heading, paint, model, braking, lit) => {
+          const [rx, rz] = rel(x, z);
+          const d = Math.hypot(rx, rz);
+          if (d > 330) return;
+          const lod = d < fineWithin ? 0 : 1;
+          const n = carCounts[model][lod];
+          if (n >= MAX_CARS + MAX_PARKED) return;
+          const list = carLists[model][lod], o = n * 8;
+          list[o] = x; list[o + 1] = 0; list[o + 2] = z; list[o + 3] = heading;
+          list[o + 4] = paint; list[o + 5] = lit ? 1 : 0; list[o + 6] = braking; list[o + 7] = 0;
+          carCounts[model][lod] = n + 1;
+          if (!lit) return;
+          // Its lamps' glow and their light on the wet road.
+          const m = MODELS[model];
+          const hx = Math.cos(heading), hz = Math.sin(heading);
+          for (const sgn of [-1, 1]) {
+            const sx = -hz * (m.W / 2 - 0.3) * sgn, sz = hx * (m.W / 2 - 0.3) * sgn;
+            glowAt(rx + hx * (m.L / 2 + 0.03) + sx, m.nose - 0.15, rz + hz * (m.L / 2 + 0.03) + sz, 0.45, 5, 4.6, 4, 1);
+            glowAt(rx - hx * (m.L / 2 + 0.03) + sx, m.tail - 0.15, rz - hz * (m.L / 2 + 0.03) + sz, 0.32, 2 * (1 + 2 * braking), 0.08, 0.05, 1);
+          }
+          if (nLight < MAX_LIGHTS - 24) {
+            lightAt(rx + hx * (m.L / 2 + 0.1), m.nose - 0.15, rz + hz * (m.L / 2 + 0.1), 0, 4, 3.8, 3.2, 1);
+            lightAt(rx - hx * (m.L / 2 + 0.1), m.tail - 0.15, rz - hz * (m.L / 2 + 0.1), 0, 1.6 * (1 + 2 * braking), 0.06, 0.04, 1);
+          }
+        };
         // The traffic near the camera: for each street within reach, each lane's cars set off in seeded
         // slots from the corners round it.
-        const cars = [];
-        const lights = [];
-        const glows = [];
+        let moving = 0;
         const queues = new Map();
         const queue = (m, n, arrive) => {
           const key = `${m},${n},${Math.floor(arrive / CYCLE)}`;
@@ -1758,50 +2633,44 @@ Kit.start({
               // In the order they reach the street's corners: the earliest first takes its place in a line.
               runs.sort((a, b) => (a.t0 - dir * a.m0 * BLOCK / V) - (b.t0 - dir * b.m0 * BLOCK / V));
               for (const r of runs) {
-                if (cars.length >= MAX_CARS) break;
+                if (moving >= MAX_CARS) break;
                 const run = runOf(r.t0, r.m0, line, dir, alongX, queue);
                 if (t < r.t0 || t > run.end) continue;
-                const { s, stopped } = placeAt(run, t);
-                const lane = dir * 3.6;
+                const { s, braking } = placeAt(run, t);
+                const lane = dir * LANE;
                 const [x, z] = alongX ? [s, line * BLOCK + lane] : [line * BLOCK - lane, s];
-                const [rx, rz] = rel(x, z);
-                if (Math.hypot(rx, rz) > 330) continue;
-                const braking = stopped ? 1 : 0;
                 const heading = alongX ? (dir > 0 ? 0 : Math.PI) : (dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-                cars.push([rx, 0, rz, heading, k.rand(k.seed, 'paint', ...r.key), 0.35 + 0.65 * k.rand(k.seed, 'shade', ...r.key), braking, 0]);
-                if (lights.length < MAX_LIGHTS - 24) {
-                  const hx = Math.cos(heading), hz = Math.sin(heading);
-                  lights.push([rx + hx * 2.4, 0.6, rz + hz * 2.4, 0, 4, 3.8, 3.2, 1]);
-                  lights.push([rx - hx * 2.4, 0.6, rz - hz * 2.4, 0, 1.6 * (1 + 2 * braking), 0.06, 0.04, 1]);
-                }
-                for (const sgn of [-1, 1]) {
-                  const hx = Math.cos(heading), hz = Math.sin(heading), sx = -hz * 0.65 * sgn, sz = hx * 0.65 * sgn;
-                  glows.push([rx + hx * 2.35 + sx, 0.58, rz + hz * 2.35 + sz, 0.5, 5, 4.6, 4, 1]);
-                  glows.push([rx - hx * 2.35 + sx, 0.58, rz - hz * 2.35 + sz, 0.35, 2 * (1 + 2 * braking), 0.08, 0.05, 1]);
-                }
+                moving++;
+                addCar(x, z, heading, paintOf(k.rand(k.seed, 'paint', ...r.key), true), modelOf(k.rand(k.seed, 'model', ...r.key)), braking, true);
               }
             }
           }
         }
-        // The street lamps (every 24 m along each side of each street near the camera) and the signals at
-        // the corners, their light and their glow.
+        // The parked cars, dark.
+        for (const p of parkedNear(camBlock, k.tiered(1, 1, 2, 3))) addCar(p[0], p[1], p[2], p[3], p[4], 0, false);
+        // The street lamps' heads (every LAMPS_AT along each side of each street near the camera), their
+        // reflections; the signals at the corners, their lamps and the states the furniture shows.
+        const colOf = (g) => (g === 'g' ? [0.1, 1.8, 0.8] : g === 'a' ? [2.2, 1.1, 0.05] : [2.4, 0.08, 0.05]);
+        const yOf = (g) => (g === 'g' ? -0.3 : g === 'a' ? 0 : 0.3);
         for (let dm = -3; dm <= 3; dm++) for (let dn = -3; dn <= 3; dn++) {
           const m = camBlock[0] + dm, n = camBlock[1] + dn;
           const [cx, cz] = rel(m * BLOCK, n * BLOCK);
-          // Signals at the corner: one facing each way.
           const gx = signal(m, n, t, true), gz = signal(m, n, t, false);
-          const colOf = (g) => (g === 'g' ? [0.1, 1.8, 0.8] : g === 'a' ? [2.2, 1.1, 0.05] : [2.4, 0.08, 0.05]);
-          for (const [ox, oz, g] of [[STREET * 0.55, STREET * 0.55, gx], [-STREET * 0.55, -STREET * 0.55, gx], [STREET * 0.55, -STREET * 0.55, gz], [-STREET * 0.55, STREET * 0.55, gz]]) {
-            glows.push([cx + ox, 5.2, cz + oz, 0.45, ...colOf(g), 1]);
+          sigData[((dn + 3) * 7 + dm + 3) * 2] = gx === 'g' ? 0 : gx === 'a' ? 1 : 2;
+          sigData[((dn + 3) * 7 + dm + 3) * 2 + 1] = gz === 'g' ? 0 : gz === 'a' ? 1 : 2;
+          // Each signal's head hangs over its lane at the arm's end, facing the traffic coming in.
+          const S = SIGNAL, Y = KERB_H + 5.25;
+          for (const [px, pz, fx, fz, g] of [[S, LANE, -1, 0, gx], [-S, -LANE, 1, 0, gx], [LANE, -S, 0, 1, gz], [-LANE, S, 0, -1, gz]]) {
+            glowAt(cx + px + fx * 0.2, Y + yOf(g), cz + pz + fz * 0.2, 0.4, ...colOf(g), 1);
           }
-          if (Math.abs(dm) <= 2 && Math.abs(dn) <= 2 && lights.length < MAX_LIGHTS) lights.push([cx + STREET * 0.55, 5.2, cz + STREET * 0.55, 0.3, ...colOf(gx), 0.6]);
-          for (let s = 1; s < 3; s++) for (const side of [-1, 1]) {
-            const along = s * 24;
-            const ax = [cx + along, cz + side * (STREET * 0.5 + 0.8)], az = [cx + side * (STREET * 0.5 + 0.8), cz + along];
+          if (Math.abs(dm) <= 2 && Math.abs(dn) <= 2) lightAt(cx + S, Y, cz + LANE, 0.3, ...colOf(gx), 0.6);
+          for (const s of LAMPS_AT) for (const side of [-1, 1]) {
+            const ax = [cx + s, cz + side * LAMP_HEAD], az = [cx + side * LAMP_HEAD, cz + s];
             for (const [lx, lz] of [ax, az]) {
-              if (Math.hypot(lx, lz) > 260) continue;
-              glows.push([lx, 7.5, lz, 0.6, 3.2, 2.0, 1.0, 1]);
-              if (lights.length < MAX_LIGHTS && Math.hypot(lx, lz) < 150) lights.push([lx, 7.5, lz, 8, 1.0, 0.62, 0.3, 0.8]);
+              const d = Math.hypot(lx, lz);
+              if (d > 260) continue;
+              glowAt(lx, LAMP_Y - 0.12, lz, 0.55, 3.2 * lampCol[0], 3.2 * lampCol[1], 3.2 * lampCol[2], 1);
+              if (d < 150) lightAt(lx, LAMP_Y, lz, 0, lampCol[0], lampCol[1], lampCol[2], 0.8);
             }
           }
         }
@@ -1837,10 +2706,11 @@ Kit.start({
             const rr = 10 + ring * 8;
             const cx = F[0] * 140, cz = F[2] * 140;
             const hue = [0.5 + 0.5 * Math.cos(6.28 * kk / 12), 0.5 + 0.5 * Math.cos(6.28 * (kk / 12 + 0.33)), 0.5 + 0.5 * Math.cos(6.28 * (kk / 12 + 0.67))];
-            glows.push([cx + Math.cos(a2) * rr, 70 + ring * 6 + Math.sin(a2 * 2) * 3, cz + Math.sin(a2) * rr, 1.2, ...hue.map((v) => v * 4 * drones), 1]);
+            glowAt(cx + Math.cos(a2) * rr, 70 + ring * 6 + Math.sin(a2 * 2) * 3, cz + Math.sin(a2) * rr, 1.2, hue[0] * 4 * drones, hue[1] * 4 * drones, hue[2] * 4 * drones, 1);
           }
         }
-        shown = { metres: Math.round(dist), cars: cars.length, lights: lights.length, glows: glows.length, runs: nRun, drones: +drones.toFixed(2), block: camBlock.map((v) => mod(v, PERIOD)) };
+        const nCars = carCounts.reduce((s, c) => s + c[0] + c[1], 0);
+        shown = { metres: Math.round(dist), cars: moving, parked: nCars - moving, lights: nLight, glows: nGlow, runs: nRun, drones: +drones.toFixed(2), block: camBlock.map((v) => mod(v, PERIOD)) };
         // The scene into its own picture.
         gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
         gl.viewport(0, 0, scene.w, scene.h);
@@ -1850,26 +2720,32 @@ Kit.start({
         gl.enable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
         const vp = Kit.m4.multiply(proj, view);
+        const city = (p) => {
+          gl.uniform2f(p.u.uCity, here.p[0], here.p[1]);
+          gl.uniform3fv(p.u.uLampCol, lampCol);
+          gl.uniform1f(p.u.uFog, fog);
+        };
         // The ground and sky first, writing their own depth whatever was there.
         gl.depthFunc(gl.ALWAYS);
         gl.useProgram(ground);
+        city(ground);
         gl.uniform3fv(ground.u.uEye, eye);
         gl.uniform3fv(ground.u.uF, F); gl.uniform3fv(ground.u.uR, R); gl.uniform3fv(ground.u.uU, U);
         gl.uniform2f(ground.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
-        gl.uniform2f(ground.u.uCamFrac, here.p[0], here.p[1]);
         gl.uniform2f(ground.u.uCamBlock, 0, 0);
         gl.uniformMatrix4fv(ground.u.uViewProj, false, vp);
-        gl.uniform1f(ground.u.uFog, fog);
-        const lightArr = new Float32Array(MAX_LIGHTS * 4), lightCol = new Float32Array(MAX_LIGHTS * 4);
-        lights.forEach((l, i) => { lightArr.set([l[0], l[1], l[2], l[3]], i * 4); lightCol.set([l[4], l[5], l[6], l[7]], i * 4); });
+        gl.uniform1f(ground.u.uDensity, k.num('density', 1, 0.2, 1));
+        gl.uniform1f(ground.u.uHeight, k.num('height', 1, 0.3, 2));
+        gl.uniform1i(ground.u.uDetail, k.tier >= 1 ? 1 : 0);
         gl.uniform4fv(ground.u.uLights, lightArr);
         gl.uniform4fv(ground.u.uLightCol, lightCol);
-        gl.uniform1i(ground.u.uLightCount, lights.length);
+        gl.uniform1i(ground.u.uLightCount, nLight);
         gl.uniform4fv(ground.u.uSearch, search);
         gl.uniform4fv(ground.u.uStars, k.stars());
         k.fullscreen();
         gl.depthFunc(gl.LESS);
         gl.useProgram(build);
+        city(build);
         gl.uniformMatrix4fv(build.u.uView, false, view);
         gl.uniformMatrix4fv(build.u.uProj, false, proj);
         gl.uniform2f(build.u.uCamBlock, mod(camBlock[0], PERIOD), mod(camBlock[1], PERIOD));
@@ -1879,30 +2755,56 @@ Kit.start({
         gl.uniform3fv(build.u.uEye, eye);
         gl.uniform3fv(build.u.uWarm, warm);
         gl.uniform3fv(build.u.uCool, cool);
-        gl.uniform1f(build.u.uFog, fog);
         gl.uniform4fv(build.u.uRun, runs);
         gl.uniform4fv(build.u.uRunAt, runAt);
         gl.bindVertexArray(buildVao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, box.length / 6, (NEAR * 2 + 1) ** 2 * LOTS * TIERS);
-        if (cars.length) {
-          carData.fill(0);
-          cars.forEach((c, i) => carData.set(c, i * 8));
-          gl.bindBuffer(gl.ARRAY_BUFFER, carBuf);
-          gl.bufferSubData(gl.ARRAY_BUFFER, 0, carData, 0, cars.length * 8);
-          gl.bindBuffer(gl.ARRAY_BUFFER, null);
-          gl.useProgram(car);
-          gl.uniformMatrix4fv(car.u.uView, false, view);
-          gl.uniformMatrix4fv(car.u.uProj, false, proj);
-          gl.uniform3fv(car.u.uEye, eye);
-          gl.uniform1f(car.u.uFog, fog);
-          gl.bindVertexArray(carVao);
-          gl.drawArraysInstanced(gl.TRIANGLES, 0, carBox.length / 6, cars.length);
+        // The street furniture and the awnings, placed by the shader.
+        gl.useProgram(prop);
+        city(prop);
+        gl.uniformMatrix4fv(prop.u.uView, false, view);
+        gl.uniformMatrix4fv(prop.u.uProj, false, proj);
+        gl.uniform3fv(prop.u.uEye, eye);
+        gl.uniform2f(prop.u.uCamBlock, mod(camBlock[0], PERIOD), mod(camBlock[1], PERIOD));
+        gl.uniform1f(prop.u.uDensity, k.num('density', 1, 0.2, 1));
+        gl.uniform1f(prop.u.uHeight, k.num('height', 1, 0.3, 2));
+        gl.uniform2fv(prop.u.uSig, sigData);
+        const pr = k.tiered(1, 2, 3, 3);
+        const cells = (2 * pr + 1) ** 2;
+        gl.uniform1i(prop.u.uR, pr);
+        gl.uniform1i(prop.u.uAwnings, 0);
+        for (let mi = 0; mi < 3; mi++) {
+          gl.uniform1i(prop.u.uMesh, mi);
+          gl.bindVertexArray(props[mi].vao);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, props[mi].count, mi === 2 ? cells * 36 : cells * PROP_PARTS * PROP_SLOTS);
         }
-        if (glows.length) {
-          const n = Math.min(2048, glows.length);
-          for (let i = 0; i < n; i++) glowData.set(glows[i], i * 8);
+        gl.uniform1i(prop.u.uAwnings, 1);
+        gl.uniform1i(prop.u.uMesh, 1);
+        gl.bindVertexArray(props[1].vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, props[1].count, cells * SHOP_UNITS * 4 * LOTS);
+        // The cars, each model's near ones fine and far ones plain.
+        gl.useProgram(car);
+        city(car);
+        gl.uniformMatrix4fv(car.u.uView, false, view);
+        gl.uniformMatrix4fv(car.u.uProj, false, proj);
+        gl.uniform3fv(car.u.uEye, eye);
+        MODELS.forEach((m, mi) => {
+          gl.uniform4f(car.u.uDims, m.L, m.W, m.nose, m.tail);
+          gl.uniform1f(car.u.uWheel, m.R);
+          gl.uniform2f(car.u.uAxles, m.base / 2 - 0.05, -m.base / 2 - 0.05);
+          for (const lod of [0, 1]) {
+            const n = carCounts[mi][lod];
+            if (!n) continue;
+            gl.bindBuffer(gl.ARRAY_BUFFER, carMeshes[mi][lod].inst);
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, carLists[mi][lod], 0, n * 8);
+            gl.bindBuffer(gl.ARRAY_BUFFER, null);
+            gl.bindVertexArray(carMeshes[mi][lod].vao);
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, carMeshes[mi][lod].count, n);
+          }
+        });
+        if (nGlow) {
           gl.bindBuffer(gl.ARRAY_BUFFER, glowBuf);
-          gl.bufferSubData(gl.ARRAY_BUFFER, 0, glowData, 0, n * 8);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, glowData, 0, nGlow * 8);
           gl.bindBuffer(gl.ARRAY_BUFFER, null);
           gl.enable(gl.BLEND);
           gl.blendFunc(gl.ONE, gl.ONE);
@@ -1912,7 +2814,7 @@ Kit.start({
           gl.uniformMatrix4fv(glow.u.uProj, false, proj);
           gl.uniform1f(glow.u.uPx, k.height * 0.9);
           gl.bindVertexArray(glowVao);
-          gl.drawArrays(gl.POINTS, 0, n);
+          gl.drawArrays(gl.POINTS, 0, nGlow);
           gl.depthMask(true);
           gl.disable(gl.BLEND);
         }

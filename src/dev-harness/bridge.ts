@@ -1248,8 +1248,19 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'pane.pageContent': {
       // Allow Page Content in a pane: its content items, the consent bar, its strip's notice, its consent.
       const leaf = leafOf(tabs, params);
-      const notice = leaf.container.querySelector<HTMLElement>('.input-progress.input-progress-error');
+      const notice = leaf.container.querySelector<HTMLElement>('.pane-top-bar.content-ignored .pane-top-bar-text');
+      // The bar at the top of the pane (the consent bar, or Ignore's notice): right under the pane bar, and
+      // over none of the terminal's screen.
+      const bar = leaf.container.querySelector<HTMLElement>(':scope > .pane-top-bar');
+      const screen = leaf.container.querySelector<HTMLElement>('.xterm-screen')?.getBoundingClientRect();
+      const box = bar?.getBoundingClientRect();
+      const top = bar ? {
+        afterHeader: !!bar.previousElementSibling?.classList.contains('pane-header'),
+        coversText: !!box && !!screen && box.bottom > screen.top + 0.5 && box.top < screen.bottom,
+        kind: bar.classList.contains('consent-bar') ? 'consent' : 'ignored',
+      } : null;
       return {
+        bar: top,
         consent: leaf.protocol.scopes.consent,
         consentBar: !!leaf.container.querySelector('.consent-bar'),
         contents: leaf.container.querySelectorAll('.termpaper-content-item').length,

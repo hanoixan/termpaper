@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { showConsentBar } from '../src/consent-prompt';
+import { showConsentBar, showIgnoredNotice } from '../src/consent-prompt';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { PaneProtocol } from '../src/protocol/pane-protocol';
 import { parseSettings } from '../src/settings';
 import { CONTENT_MODES, consentOf, contentModeOf } from '../src/protocol/content-mode';
@@ -20,6 +22,48 @@ describe('consent bar', () => {
     const remove = showConsentBar(pane, vi.fn());
     remove();
     expect(pane.querySelector('.consent-bar')).toBeNull();
+  });
+});
+
+describe("Allow Page Content's bar at the top of the pane", () => {
+  /** A pane as split-view.ts lays it out: its pane bar, then its terminal's box. */
+  function leaf() {
+    const pane = document.createElement('div');
+    const header = document.createElement('div');
+    header.className = 'pane-header';
+    const screen = document.createElement('div');
+    screen.className = 'term-segment';
+    pane.append(header, screen);
+    return { pane, header, screen };
+  }
+
+  it('asks (Ask First) and tells (Ignore) in the same place: right under the pane bar, above the terminal, in its own room', () => {
+    for (const show of [(p: HTMLElement) => showConsentBar(p, vi.fn()), (p: HTMLElement) => showIgnoredNotice(p)]) {
+      const t = leaf();
+      show(t.pane);
+      const bar = t.pane.querySelector<HTMLElement>('.pane-top-bar')!;
+      expect(bar.previousElementSibling).toBe(t.header);
+      expect(bar.nextElementSibling).toBe(t.screen);
+      expect(bar.parentElement).toBe(t.pane);
+    }
+  });
+
+  it('says the content was ignored until its x dismisses it, never twice at once', () => {
+    const t = leaf();
+    showIgnoredNotice(t.pane);
+    showIgnoredNotice(t.pane);
+    const bars = t.pane.querySelectorAll('.pane-top-bar.content-ignored');
+    expect(bars).toHaveLength(1);
+    expect(bars[0]!.textContent).toContain('Page content ignored (Settings > Allow Page Content)');
+    t.pane.querySelector<HTMLButtonElement>('.pane-top-bar-close')!.click();
+    expect(t.pane.querySelector('.pane-top-bar')).toBeNull();
+  });
+
+  it("is laid out in the pane's column (panes.css), not over it", () => {
+    const css = readFileSync(resolve(__dirname, '../src/styles/panes.css'), 'utf8');
+    const rule = /\.pane-top-bar \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('flex: 0 0 auto;');
+    expect(rule).not.toContain('position: absolute');
   });
 });
 
