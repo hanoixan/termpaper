@@ -125,6 +125,9 @@ const Kit = (() => {
     // Whether the page has its scene (one still working it out, in a worker, says not, and the readings
     // of its picture wait).
     ready: true,
+    // The page's thread held up: the longest wait between two frames it drew (wall time, ms), from a
+    // second after it first had its scene, while it runs; ok while under 200 ms.
+    held: { worstMs: 0, ok: true },
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -1095,9 +1098,16 @@ vec3 curl(vec3 p) {
         raf = requestAnimationFrame(frame);
       }, Math.max(0, due - performance.now() - 4));
     };
+    let heldFrom = null, lastWall = null;
     const frame = (now) => {
       raf = 0;
       if (!running) return;
+      {
+        const wall = performance.now();
+        if (heldFrom === null && state.ready) heldFrom = wall + 1000;
+        if (heldFrom !== null && wall > heldFrom && lastWall !== null && wall - lastWall > state.held.worstMs) state.held = { worstMs: Math.round(wall - lastWall), ok: wall - lastWall < 200 };
+        lastWall = wall;
+      }
       resized();
       try {
         const at = Kit.now();
@@ -1148,6 +1158,7 @@ vec3 curl(vec3 p) {
       if (told || document.visibilityState === 'hidden') {
         stop();
         state.paused = true;
+        lastWall = null;
       } else if (!running && state.gl === 'webgl2') {
         running = true;
         state.paused = false;
@@ -4072,18 +4083,10 @@ Kit.start({
     let lastRate = null, rateChange = null;
     let loadedAt = null;
     let shown = {};
-    // The page's thread held up: the longest wait between two frames, from a second after its first
-    // planned life is drawn (the readings and plans worked out in workers, never on it), for the harness.
-    const held = { since: null, last: null, worstMs: 0 };
     k.info(() => shown);
     return {
       resize(w, h) { make(w, h); },
       draw() {
-        {
-          const t = performance.now();
-          if (held.since !== null && t > held.since && held.last !== null) held.worstMs = Math.max(held.worstMs, t - held.last);
-          held.last = t;
-        }
         const rate = k.num('rate', 60, 1, 100000);
         // Plant time: real time by the rate, from a start of the seed's own; the life it is in and how far.
         const utcMs = k.now() + new Date(k.now()).getTimezoneOffset() * 60000;
@@ -4118,7 +4121,6 @@ Kit.start({
         const real = lifeFor(n, strategy);
         const g = real || potAlone();
         k.ready(!!real);
-        if (real && held.since === null) held.since = performance.now() + 1000;
         // (the next life asked for well before it is due)
         if (real && age > 0.6) planner.get(k.seed, keyFor(n + 1, strategy), genomeFor(n + 1, strategy), strategy);
         // Sound, while the growth is quick enough to show it: low onsets spur the leaves on, middle ones
@@ -4214,7 +4216,6 @@ Kit.start({
         shown = {
           jumps, intersections: crossings, normals, falls, dof: dofReading, petals: petalsReading, strategies: strategiesReading, forms: formsReading, pace, rateChange, plantDays: +plantDays.toFixed(5), organs: now.organs, length: +now.length.toFixed(4),
           archetype: g.genome.name, life: n, age: +age.toFixed(4), plantDay: +(age * lifespan).toFixed(2), lifespan, rate, mutations: g.genome.mutations,
-          held: { worstMs: Math.round(held.worstMs), ok: held.since !== null && held.worstMs < 200 },
           plan: real ? planPrint(g, age) : null, planning: !real, planner: planner.where(), parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure: real ? structure : null, energy: g.life.energy,
           sun: { alt: +sun.alt.toFixed(1), az: +sun.az.toFixed(1) }, moon: { alt: +moon.alt.toFixed(1), az: +moon.az.toFixed(1), lit: +moon.lit.toFixed(3) }, lean: +leanH.toFixed(3), lat, lon: +lon.toFixed(2), facing,
           quick, spur: +spur.toFixed(2), open: +open.toFixed(2), drop: +drop.toFixed(2),

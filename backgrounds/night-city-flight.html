@@ -127,6 +127,9 @@ const Kit = (() => {
     // Whether the page has its scene (one still working it out, in a worker, says not, and the readings
     // of its picture wait).
     ready: true,
+    // The page's thread held up: the longest wait between two frames it drew (wall time, ms), from a
+    // second after it first had its scene, while it runs; ok while under 200 ms.
+    held: { worstMs: 0, ok: true },
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -1097,9 +1100,16 @@ vec3 curl(vec3 p) {
         raf = requestAnimationFrame(frame);
       }, Math.max(0, due - performance.now() - 4));
     };
+    let heldFrom = null, lastWall = null;
     const frame = (now) => {
       raf = 0;
       if (!running) return;
+      {
+        const wall = performance.now();
+        if (heldFrom === null && state.ready) heldFrom = wall + 1000;
+        if (heldFrom !== null && wall > heldFrom && lastWall !== null && wall - lastWall > state.held.worstMs) state.held = { worstMs: Math.round(wall - lastWall), ok: wall - lastWall < 200 };
+        lastWall = wall;
+      }
       resized();
       try {
         const at = Kit.now();
@@ -1150,6 +1160,7 @@ vec3 curl(vec3 p) {
       if (told || document.visibilityState === 'hidden') {
         stop();
         state.paused = true;
+        lastWall = null;
       } else if (!running && state.gl === 'webgl2') {
         running = true;
         state.paused = false;
