@@ -457,6 +457,23 @@ mod tests {
         );
     }
 
+    /// What `look` finds, looked for every 50 ms: the test waits for the real condition, not a time. A
+    /// minute without it (far past any machine's slowness) fails, saying what was waited for.
+    #[cfg(target_os = "linux")]
+    fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            if let Some(found) = look() {
+                return found;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a minute without {what}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
     /// The host's side, run here as the host would: the pane's sh notes its pid, takes its variables and
     /// removes their file; the watcher reports its foreground group and children, and "gone" after.
     #[cfg(target_os = "linux")]
@@ -489,9 +506,12 @@ mod tests {
             !env_file.exists(),
             "the variables' file is removed once read"
         );
-        // A "pane" with a program running in it, watched.
+        // A "pane" with a program running in it, watched: in a process group of its own, so the shell
+        // and its program end together. Its program runs until the test ends it, however slow the machine.
+        use std::os::unix::process::CommandExt;
         let mut shell = std::process::Command::new("/bin/sh")
-            .args(["-c", "sleep 5; :"])
+            .args(["-c", "sleep 600; :"])
+            .process_group(0)
             .spawn()
             .unwrap();
         std::fs::write(&pid_file, format!("{}\n", shell.id())).unwrap();
@@ -504,19 +524,17 @@ mod tests {
             dir: dir.clone(),
             key: "p1_0".into(),
         };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let seen = loop {
-            if let Some(s) = pane.state().filter(|s| !s.children.is_empty()) {
-                break Some(s);
-            }
-            if std::time::Instant::now() > deadline {
-                break None;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        };
-        let seen = seen.expect("the watcher saw the pane");
+        // The watcher's first look done (its heartbeat): until then `state` would take it for gone and
+        // start the app's own watcher beside this one.
+        until("the watcher's first look (its heartbeat)", || {
+            dir.join(ALIVE).exists().then_some(())
+        });
+        // The shell's program as the watcher saw it once it runs: a look between the shell's fork and its
+        // child's exec sees the child as "sh", the next one "sleep".
+        let seen = until("the watcher to see the pane's sleep", || {
+            pane.state().filter(|s| s.children == ["sleep"])
+        });
         assert_eq!(seen.pid, shell.id());
-        assert_eq!(seen.children, ["sleep"]);
         // Its terminal's foreground group, as /proc has it (the test's own terminal's, or none).
         let stat = std::fs::read_to_string(format!("/proc/{}/stat", shell.id())).unwrap();
         let tpgid: i32 = stat[stat.rfind(')').unwrap() + 2..]
@@ -526,32 +544,19 @@ mod tests {
             .parse()
             .unwrap();
         assert_eq!(seen.foreground, tpgid);
-        let _ = shell.kill();
+        // The shell and its sleep ended together.
+        unsafe { libc::kill(-(shell.id() as i32), libc::SIGKILL) };
         let _ = shell.wait();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while pane.state().is_some() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        assert_eq!(pane.state(), None, "gone, once the shell has ended");
+        until("the watcher to see the shell gone", || {
+            pane.state().is_none().then_some(())
+        });
         drop(pane);
         assert!(!pid_file.exists(), "its files go with it");
-        // No pane left: the watcher ends by itself, its heartbeat with it.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let ended = loop {
-            if let Some(status) = watcher.try_wait().unwrap() {
-                break Some(status);
-            }
-            if std::time::Instant::now() > deadline {
-                let _ = watcher.kill();
-                let _ = watcher.wait();
-                break None;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        };
-        assert!(
-            ended.is_some_and(|s| s.success()),
-            "the watcher ended once no pane was left"
-        );
+        // No pane left: the watcher ends by itself (ten empty looks), its heartbeat with it.
+        let ended = until("the watcher to end once no pane was left", || {
+            watcher.try_wait().unwrap()
+        });
+        assert!(ended.success(), "the watcher ended well: {ended}");
         assert!(!dir.join(ALIVE).exists());
         // Files that are not a pane's are never touched.
         let stray = root.join("stray.env");
