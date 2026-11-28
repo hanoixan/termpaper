@@ -43,6 +43,8 @@ export class FullScreen {
   private tabMode = false;
   /** The keyboard is in the bar: its focus mode, or one of its controls focused. */
   private keys = false;
+  /** The last input was a key (not the mouse): a control focused now was reached from the keyboard. */
+  private byKeys = false;
   /** The document's listening, until `dispose`. */
   private readonly listening = new AbortController();
   /** The strip at the top edge the mouse rests on. */
@@ -61,6 +63,12 @@ export class FullScreen {
       this.tabMode = (e as CustomEvent<boolean>).detail === true;
       this.keysMoved();
     }, { signal: this.listening.signal });
+    // A control of the bar takes the keyboard by a key (Tab), not by the mouse (a press on a button focuses it
+    // in some engines): which input came last.
+    const { signal } = this.listening;
+    doc.addEventListener('keydown', () => { this.byKeys = true; }, { capture: true, signal });
+    doc.addEventListener('pointerdown', () => { this.byKeys = false; }, { capture: true, signal });
+    doc.addEventListener('mousedown', () => { this.byKeys = false; }, { capture: true, signal });
     bar.addEventListener('focusin', () => this.keysMoved());
     // Where the focus went is known once the blur is over.
     bar.addEventListener('focusout', () => setTimeout(() => this.keysMoved(), 0));
@@ -69,7 +77,9 @@ export class FullScreen {
   /** The keyboard came into the bar (or left it): shown at once while it is there, hidden as it leaves. */
   private keysMoved(): void {
     const active = this.doc.activeElement;
-    const keys = this.tabMode || (!!active && active !== this.doc.body && this.bar.contains(active));
+    const inBar = !!active && active !== this.doc.body && this.bar.contains(active);
+    // A control focused by the mouse is the mouse's: the bar hides a second after it leaves, as ever.
+    const keys = this.tabMode || (inBar && (this.byKeys || this.keys));
     if (keys === this.keys) return;
     this.keys = keys;
     if (!this.hidden) return;

@@ -133,6 +133,13 @@ describe('full screen mode', () => {
     bar.appendChild(gear);
     full.setOn(true);
     full.setMaximized(true);
+    // Focused by a press of the mouse: the mouse's (it hides a second after the mouse leaves, as ever).
+    gear.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    gear.focus();
+    expect(root().contains('tp-bar-shown')).toBe(false);
+    pane.focus();
+    // Reached with Tab: the keyboard's.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
     gear.focus();
     expect(root().contains('tp-bar-shown')).toBe(true);
     pane.focus();
