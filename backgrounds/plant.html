@@ -3334,7 +3334,7 @@ function intersections(life, pose, clearance, limit = 400, fallen = true) {
 // (planned with a little room to spare: 0.4 mm between surfaces)
 const CLEAR_GAP = 0.0012;
 // (how many stages' scans a plan keeps at once: its memory, against making them again)
-const SCANS_KEPT = 8;
+const SCANS_KEPT = 4;
 const CLEAR_STAGES = [0.04, 0.065, 0.09, 0.115, 0.14, 0.19, 0.24, 0.29, 0.34, 0.39, 0.44, 0.49, 0.55, 0.61, 0.67, 0.73, 0.8, 0.87, 0.94];
 /** A life's planning stages: the even ones, each flower as it opens, fully open and wilting, and the leaves' falls. */
 function stagesOf(life) {
@@ -3837,10 +3837,9 @@ Kit.start({
     // Lives are planned in a worker running this script's own planning code (to the page's start), so
     // the window's thread never waits for one; where a worker cannot run, on the page.
     const planner = (() => {
-      // Each plan and each reading in a worker of its own, let go of (its memory with it) once it answers:
-      // the plans one at a time, the readings one at a time beside them. (A page's process holding much
-      // memory is recycled by Termpaper: planning's and the readings' passing memory never all held at
-      // once.) On the page only when asked; a plan whose worker fails thrice is planned on the page, a
+      // Each plan and each reading in a worker of its own, let go of (its memory with it) once it answers,
+      // one at a time (a plan before the readings waiting). (A page's process holding much memory is
+      // recycled by Termpaper: never more than one plan's or reading's passing memory held at once.) On the page only when asked; a plan whose worker fails thrice is planned on the page, a
       // reading's says so in its reading, never run on the page, where on WebKitGTK it would hold up the
       // whole window.
       const onPage = k.num('syncplan', 0) > 0;
@@ -3858,7 +3857,8 @@ Kit.start({
         url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
         return url;
       };
-      // A lane: its tasks one at a time, each in a new worker, ended once it answers or fails.
+      // The lane: its tasks one at a time, each in a new worker, ended once it answers or fails; a plan
+      // before any reading waiting.
       const lane = () => {
         const queue = [];
         let busy = false;
@@ -3874,9 +3874,15 @@ Kit.start({
           w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); t.fail(e); end(); };
           w.postMessage(t.msg);
         };
-        return (msg, ok, fail) => { queue.push({ msg, ok, fail }); pump(); };
+        return (msg, ok, fail, first = false) => {
+          const t = { msg, ok, fail, first };
+          const at = first ? queue.findIndex((x) => !x.first) : -1;
+          if (at >= 0) queue.splice(at, 0, t); else queue.push(t);
+          pump();
+        };
       };
-      const plans = lane(), readings = lane();
+      const work = lane();
+      const plans = (msg, ok, fail) => work(msg, ok, fail, true), readings = (msg, ok, fail) => work(msg, ok, fail);
       return {
         /** Where lives are planned: in workers, or on the page and why. */
         where: () => (failed ? `on the page: ${why}` : used ? 'in a worker' : 'not yet'),
