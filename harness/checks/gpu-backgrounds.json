@@ -305,6 +305,151 @@
       }
     },
     {
+      "id": "sound-shared",
+      "title": "Two windows hearing the same sound find the same onsets at the same times, the second opened later",
+      "text": "The made-up sound, Backgrounds may react to sound on, the aquarium as the background (live time). A second window opens four seconds later, and the background goes into screen space. The capture runs once for both windows (both wanting it), each frame stamped by one clock and sent to both; the later window is handed the last seconds' frames as it comes to want sound. Each window's page lists the onsets it found in a stretch of four seconds that ended at least a second ago, with their times and strengths (info.extra.heard): the two lists are the same, read until they are taken in the same stretch (at most 8 times).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": true
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundSound",
+            "value": true
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aquarium.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 4000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "expect": "\"capturing\":true,.*\"source\":\"synthetic\",.*\"wanting\":\\[\"[^\"]+\",\"[^\"]+\"\\]"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aquarium",
+            "sampleMs": 200,
+            "want": {
+              "info.extra.heard.any": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "window": "{{newestWindow}}",
+            "page": "aquarium",
+            "sampleMs": 200,
+            "want": {
+              "info.extra.heard.any": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.extra.heard.from",
+              "info.extra.heard.events"
+            ],
+            "want": true,
+            "page": "aquarium",
+            "sampleMs": 100,
+            "attempts": 8
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
       "id": "sound-hidden",
       "title": "Hidden, the page pauses and the capture stops",
       "text": "The window taken for minimised (as main.ts does after a resize): the page draws nothing, its runtime holds its animations, the window no longer wants sound and the capture stops. Shown again, both come back.",

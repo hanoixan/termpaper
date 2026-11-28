@@ -261,6 +261,44 @@ describe('the background page\'s frame', () => {
     paneBg.dispose();
     expect(asked()).toEqual([true, false]);
   });
+
+  it('hands every page the same stamped frames: the last seconds first when the window comes to want sound, in order', async () => {
+    const said = (f: HTMLIFrameElement, what: string) => window.dispatchEvent(new MessageEvent('message', { data: { termpaperBackground: what }, source: f.contentWindow }));
+    const fr = (at: number) => ({ bands: Array(32).fill(at / 1e6), level: 0.1, at });
+    // The capture already runs for another window: wanting sound, this window is handed its last frames.
+    let answer: (v: unknown) => void = () => {};
+    invoke.mockImplementation((cmd: string) => (cmd === 'background_page_open' ? Promise.resolve(served)
+      : cmd === 'background_sound' ? new Promise((r) => { answer = r; }) : Promise.resolve()));
+    const paneArea = document.createElement('div');
+    document.body.appendChild(paneArea);
+    const paneBg = new BackgroundPage(paneArea, focused, reported, document, { pane: 'p2', onShown: () => {} });
+    const allowed = page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html', backgroundSound: true });
+    bg.apply(allowed);
+    paneBg.apply(allowed);
+    await flush();
+    const frames = [...document.querySelectorAll<HTMLIFrameElement>('iframe')];
+    const stamps = (f: HTMLIFrameElement) => vi.mocked(f.contentWindow!.postMessage).mock.calls
+      .map(([m]) => m as { termpaperBackground: string; at?: number }).filter((m) => m.termpaperBackground === 'sound').map((m) => m.at);
+    for (const f of frames) vi.spyOn(f.contentWindow!, 'postMessage');
+    said(frames[0]!, 'sound-wanted');
+    // A live frame before the last seconds' are back: held, then given after them, in order.
+    hearSound(fr(5000));
+    expect(stamps(frames[0]!)).toEqual([]);
+    answer([fr(1000), fr(2000), fr(3000)]);
+    await flush();
+    expect(stamps(frames[0]!)).toEqual([1000, 2000, 3000, 5000]);
+    // A frame seen again, or older than the last given, is not given again.
+    hearSound(fr(5000));
+    hearSound(fr(6000));
+    expect(stamps(frames[0]!)).toEqual([1000, 2000, 3000, 5000, 6000]);
+    // A second page of the window that comes to listen is given what the window heard, the same frames.
+    said(frames[1]!, 'sound-wanted');
+    expect(stamps(frames[1]!)).toEqual([1000, 2000, 3000, 5000, 6000]);
+    hearSound(fr(7000));
+    expect(stamps(frames[0]!).slice(-1)).toEqual([7000]);
+    expect(stamps(frames[1]!)).toEqual([1000, 2000, 3000, 5000, 6000, 7000]);
+    paneBg.dispose();
+  });
 });
 
 describe('the image under a page', () => {

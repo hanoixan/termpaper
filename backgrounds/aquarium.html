@@ -2457,7 +2457,12 @@ Kit.start({
         // window that draws this moment (the harness compares windows' in screen space).
         let plan = 0x811c9dc5;
         for (const f of fish) for (const v of [f.sp, f.data[0], f.data[1], f.data[2], f.data[4]]) plan = Math.imul(plan ^ (Math.round(v * 1000) | 0), 0x01000193);
-        shown = { plan: (plan >>> 0).toString(16), crossing, fish: count, kinds: kinds.slice(0, varieties).map((x) => SPECIES[x].name), feeding: feeds.length > 0, flakes: flakes.length, eaten, startled: startles.length, bursts: bursts.length, frenzy: +frenzy.toFixed(2) };
+        // The onsets heard in a stretch of four seconds that ended at least a second ago (so each was judged
+        // with its look-back full), with their times and strengths: every window that hears the same sound
+        // lists the same (the harness compares two windows' in screen space).
+        const heardFrom = Math.floor((k.now() - 5000) / 4000) * 4000;
+        const heardList = k.events().filter((e) => e.t >= heardFrom && e.t < heardFrom + 4000).map((e) => [e.group, Math.round(e.t), +e.strength.toFixed(3)]);
+        shown = { plan: (plan >>> 0).toString(16), heard: { from: heardFrom, events: heardList, any: heardList.length > 0 }, crossing, fish: count, kinds: kinds.slice(0, varieties).map((x) => SPECIES[x].name), feeding: feeds.length > 0, flakes: flakes.length, eaten, startled: startles.length, bursts: bursts.length, frenzy: +frenzy.toFixed(2) };
         // The camera, outside the front glass, drifting a little.
         // The camera: just outside the front glass, the glass filling the view (its frame out of it),
         // drifting a little.
