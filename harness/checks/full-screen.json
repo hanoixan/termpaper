@@ -78,6 +78,26 @@
       "verify": "The bar stayed hidden."
     },
     {
+      "id": "tab-keys",
+      "title": "The keyboard in the tab strip shows the bar until it is back in a pane",
+      "text": "Alt+Up from the pane (the top one) takes the keyboard to the tab strip (its focus mode): the hidden bar shows at once, and stays while the keyboard is there, past the mouse's second. Escape takes the keyboard back to the pane: the bar hides at once.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.key", "params": { "key": "ArrowUp", "code": "ArrowUp", "keyCode": 38, "alt": true } },
+        { "method": "harness.wait", "params": { "ms": 200 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab.tab-focused" }, "expect": "^\\[\\{" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "harness.wait", "params": { "ms": 200 } },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab.tab-focused" }, "expect": "^\\[\\]$" },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-hidden" }, "expect": "^\\[\\{" }
+      ],
+      "verify": "The bar showed with the keyboard in the tab strip and hid when it was back in the pane."
+    },
+    {
       "id": "restored",
       "title": "Restored, or the setting off: the bar is back",
       "text": "The window restored: the bar is in its place and the panes below it. Maximized again it hides; the setting turned off, it is back at once, the window still maximized; then the window restored.",
