@@ -393,10 +393,39 @@ pub fn parse_log(platform: &str, check: &str, stamp: &str, text: &str) -> Option
     })
 }
 
+/// A worktree made on Windows, seen from WSL: its `.git` file names its git folder as `D:/...`, which
+/// Linux's git cannot follow. That folder as WSL has it (`/mnt/d/...`), and the worktree's root.
+fn windows_worktree(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let root = dir.ancestors().find(|d| d.join(".git").exists())?;
+    let text = std::fs::read_to_string(root.join(".git")).ok()?;
+    let target = text
+        .trim()
+        .strip_prefix("gitdir:")?
+        .trim()
+        .replace('\\', "/");
+    let (drive, rest) = target.split_once(":/")?;
+    (drive.len() == 1 && drive.chars().all(|c| c.is_ascii_alphabetic())).then(|| {
+        (
+            PathBuf::from(format!("/mnt/{}/{rest}", drive.to_lowercase())),
+            root.to_path_buf(),
+        )
+    })
+}
+
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let mut command = std::process::Command::new("git");
+    command.arg("-C").arg(dir);
+    if let Some((git_dir, root)) = windows_worktree(dir) {
+        command
+            .arg("--git-dir")
+            .arg(git_dir)
+            .arg("--work-tree")
+            .arg(root);
+    }
+    let out = command
         .args(args)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -577,8 +606,15 @@ impl<'a> Commits<'a> {
                 .and_then(|rest| rest.split_once('/'))
                 .filter(|(drive, _)| drive.len() == 1)
                 .map(|(drive, rest)| PathBuf::from(format!("{}:/{rest}", drive.to_uppercase())));
+            // And a Windows run's, from WSL: D:/... is /mnt/d/...
+            let wsl = checkout
+                .split_once(":/")
+                .filter(|(drive, _)| drive.len() == 1)
+                .map(|(drive, rest)| {
+                    PathBuf::from(format!("/mnt/{}/{rest}", drive.to_lowercase()))
+                });
             let name = checkout.rsplit('/').next().unwrap_or_default().to_string();
-            let text = [Some(local), windows]
+            let text = [Some(local), windows, wsl]
                 .into_iter()
                 .flatten()
                 .filter(|p| !checkout.is_empty() && p.join(".git").exists())
@@ -1033,6 +1069,8 @@ impl CheckPlan {
             out.push_str(&format!(
                 "  runs: {auto} of {autos} automatic steps, {manual} of {manuals} manual\n"
             ));
+        } else if autos + manuals == 0 {
+            out.push_str("  nothing to run: no step of it runs on this platform\n");
         } else {
             out.push_str(&format!(
                 "  nothing to run: every step stable and not due{}; --all runs it\n",
