@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 
 Push-Location (Split-Path $PSScriptRoot)
 try {
-    npm run tauri build
+    # The backgrounds the installers ship: backgrounds/ship.json's (tauri.ship.conf.json).
+    npm run tauri build -- --config src-tauri/tauri.ship.conf.json
     if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
     # A release has none of the dev harness (harness/): neither its feature nor its page side.
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'src-tauri/target' }

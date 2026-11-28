@@ -7,6 +7,8 @@ node_modules/
 # Build output
 dist/
 src-tauri/target/
+# The backgrounds the installers ship, staged by src-tauri/build.rs from backgrounds/ship.json
+/target/
 src-tauri/target-b2/
 src-tauri/target-b3/
 src-tauri/target-c/

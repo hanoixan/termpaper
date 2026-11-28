@@ -2,6 +2,10 @@
 
 A Termpaper background page is one self-contained HTML file that Termpaper shows behind a window's or a pane's terminals (Settings, **Background type** Webpage). The twenty installed with Termpaper are in the `backgrounds` folder beside it ([what each shows](termpaper-usage.md#webpage-backgrounds)); this is what a page must follow, the kit they share, and how they stay cheap. A page of your own can follow it too: copy one to a folder of your own and change it.
 
+## Which backgrounds ship
+
+`backgrounds/ship.json` lists the backgrounds the installers ship (pages and images, by file name in this folder); `README.html` always ships. A page not listed is still in development and dev-harness builds, so it can be worked on, and is left out of every installer until it is listed. A listed file that is missing fails the build. INSTALL.md, "Which backgrounds ship", has the rest.
+
 ## How Termpaper serves a page
 
 - Termpaper serves the page itself, at an address of its own (`http://tpbg.localhost/<token>/<file>`), in a frame under the panes: sandboxed (`allow-scripts` only), never focused, never hit by the mouse, never given the keyboard.
