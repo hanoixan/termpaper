@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plant</title>
-<meta name="description" content="One plant in a pot on a surface against a dark studio backdrop, lit by the real sun where it is now and shaded by the physics of light. It grows by its own clock (60 times real time by default): the window keeps its species, one of fourteen archetypes the seed mutates, and each life adds a mutation that lasts a few lives. Its leaves gather the energy that pays for its shoots; it flowers (single flowers, racemes, spikes or umbels) once it can afford to; then its leaves yellow and fall, its flowers wilt and drop their petals, its fruits form and its stems brown, what falls lying at its foot until the next life. Its stems are as thick as the load beyond them; leaves and petals are filled in round their vein skeletons; it leans toward the sun through its own days. While it grows quickly enough to show it, low onsets in the sound spur its leaves on, middle ones open its buds and high ones hurry its petals off; every onset sways it. Settings: growth rate, latitude, longitude, facing, sound strength.">
+<meta name="description" content="One plant in a pot on a table against a dark studio backdrop, lit by the real sun as it stands by the local clock at New York City's latitude and by night by the moon, shaded by the physics of light, with depth of field. It grows by its own clock from when the page opened (60 times real time by default), the camera pulling back as it grows. Its species is drawn from the gene space by the seed: habit, leaves, flowers (single, racemes, spikes, umbels, composite heads, clusters), fruits (berries, aggregates, pods, drupes, pomes, capsules, achenes), wood (shrubs to vines over the rim) and growth hormone; tulips, sunflowers, cannabis, roses, ferns and mistletoe among them. Its mutation strategy varies its genome, its growth, or the whole species from life to life. Flowers open from buds, fruits ripen, leaves and petals fall onto whatever is beneath them; no part passes through another. Settings: growth rate, mutation strategy, phototropism, depth of field, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#79a6d2}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -1182,18 +1182,20 @@ vec3 curl(vec3 p) {
 // (The page's own script, from here to its start: what its planning worker runs.)
 const PLAN_SOURCE = typeof document !== 'undefined' && document.currentScript ? document.currentScript.textContent : '';
 // One plant in a pot, grown and died back over and over by its own clock: plant time runs at the Growth
-// rate (60 times real time by default), and the plant is always shown as it would be now. The window
-// keeps its species: the seed picks one of fourteen archetypes and mutates its genes within their
-// plausible ranges. Each life (cycle) of the plant adds one mutation of its own, which lasts a few lives
-// and then reverts, so a life may carry several, all returning to the norm in time.
+// rate (60 times real time by default) from when the page opened, and the plant is always shown as it
+// would be now. The window keeps its species: every gene drawn from the gene space by the seed (no stored
+// kinds; speciesOf). Its mutation strategy: each life brings mutations that last a few lives (genome
+// variation), or only its growth varies (growth variation), or each life's genome is drawn whole from the
+// seed and its start (species variation).
 //
-// A life is planned once, from the seed and its number, as a game's round is from its start: a growth
+// A life is planned once, from the seed and its number (or its start), as a game's round is from its start: a growth
 // model in plant-days, each shoot's apex adding metamers (an internode, a node and its leaves by the
 // genome's phyllotaxis) while the energy its leaves gather (their area and light) pays for them;
-// branching with energy to spare; flowering (single flowers, racemes, spikes or umbels) once it can
-// afford to reproduce. Leaves differ by their place and age. As the energy gives out the organs die in
-// turn: leaves yellow and fall, flowers wilt and drop their petals, fruits or seed heads form, then the
-// stems brown; what falls lies at the plant's foot until the next life. Each part's state now is a
+// branching with energy to spare; flowering (single flowers, racemes, spikes, umbels, composite heads or
+// dense clusters) once it can afford to reproduce. Leaves differ by their place and age. As the energy
+// gives out the organs die in turn: leaves yellow and fall, flowers wilt and drop their petals, fruits
+// form and ripen (an unfertilised flower withers and drops), then the stems brown; what falls rests on
+// whatever is beneath it until the next life. Each part's state now is a
 // closed-form function of the plant's age, from its place in the plan. Stems are as thick as the load
 // beyond them (the pipe model); every stem ends in a leaf or a flower. Leaves and petals are filled in
 // round planar vein skeletons the genes grow (pinnate, palmate, parallel or compound), as smoothly as

@@ -76,7 +76,7 @@ describe('the background page\'s frame', () => {
   it('is sandboxed, takes no input, sits behind the panes on the background colour, and lets them through once it has run', async () => {
     bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' }));
     await flush();
-    expect(invoke).toHaveBeenCalledWith('background_page_open', { source: 'C:/bg/index.html', network: false, retry: false, boot: { quality: 0.5, values: {}, seed: expect.any(Number) } });
+    expect(invoke).toHaveBeenCalledWith('background_page_open', { source: 'C:/bg/index.html', network: false, retry: false, boot: { quality: 0.5, values: {}, seed: expect.any(Number), screen: false } });
     const f = frame()!;
     expect(f.getAttribute('sandbox')).toBe(BACKGROUND_SANDBOX);
     expect(BACKGROUND_SANDBOX).toBe('allow-scripts');

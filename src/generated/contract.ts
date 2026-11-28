@@ -98,6 +98,7 @@ export const APP_COMMANDS = [
   'background_page_open',
   'background_page_close',
   'background_page_manifest',
+  'background_page_opened',
   'pick_background_page',
   'background_next_file',
   'background_sound',
