@@ -3333,6 +3333,8 @@ function intersections(life, pose, clearance, limit = 400, fallen = true) {
 /** The stages a life is planned clear at, and those the reading checks (others between them). */
 // (planned with a little room to spare: 0.4 mm between surfaces)
 const CLEAR_GAP = 0.0012;
+// (how many stages' scans a plan keeps at once: its memory, against making them again)
+const SCANS_KEPT = 8;
 const CLEAR_STAGES = [0.04, 0.065, 0.09, 0.115, 0.14, 0.19, 0.24, 0.29, 0.34, 0.39, 0.44, 0.49, 0.55, 0.61, 0.67, 0.73, 0.8, 0.87, 0.94];
 /** A life's planning stages: the even ones, each flower as it opens, fully open and wilting, and the leaves' falls. */
 function stagesOf(life) {
@@ -3596,17 +3598,37 @@ function clearLife(life) {
   // (its work bounded, the same every time: so many tries in all, then what still meets has no room)
   let moves = 0, budget = 900;
   for (let round = 0; round < 4 && budget > 0; round++) {
-    const scan = STAGES.map(scanAt);
+    // Each stage scanned as the plant is at the round's start: the stages a victim met at kept (at most
+    // SCANS_KEPT at once, the least lately used let go), the others made again from the round's start
+    // when wanted (the parts' places as they were then put back for it), so a plan's memory stays small
+    // and it is the same plan.
+    const start = P.map((q) => [q.rest, q.opened, q.avoid, q.swellBy]);
+    const kept = new Map();
+    const scanOf = (i) => {
+      let st = kept.get(i);
+      if (st) { kept.delete(i); kept.set(i, st); return st; }
+      const now = P.map((q) => [q.rest, q.opened, q.avoid, q.swellBy]);
+      const put = (vals) => P.forEach((q, j) => { [q.rest, q.opened, q.avoid, q.swellBy] = vals[j]; });
+      put(start);
+      st = scanAt(STAGES[i]);
+      put(now);
+      kept.set(i, st);
+      while (kept.size > SCANS_KEPT) kept.delete(kept.keys().next().value);
+      return st;
+    };
     const victims = new Map();
-    for (const st of scan) for (const [a, b] of pairsOf(life, st.groups, st.grid, Infinity, st.pose)) {
-      const v = pickOf(st.pose, a, b);
-      if (v < 0) continue;
-      if (!victims.has(v)) victims.set(v, new Set());
-      victims.get(v).add(st);
+    for (let i = 0; i < STAGES.length; i++) {
+      const st = scanOf(i);
+      for (const [a, b] of pairsOf(life, st.groups, st.grid, Infinity, st.pose)) {
+        const v = pickOf(st.pose, a, b);
+        if (v < 0) continue;
+        if (!victims.has(v)) victims.set(v, new Set());
+        victims.get(v).add(i);
+      }
     }
     if (!victims.size) break;
     for (const v of [...victims.keys()].sort((a, b) => P[b].birth - P[a].birth || b - a)) {
-      const q = P[v], set = subtree(v), at = [...victims.get(v)];
+      const q = P[v], set = subtree(v), at = [...victims.get(v)].map((i) => ({ get age() { return STAGES[i]; }, get pose() { return scanOf(i).pose; }, get groups() { return scanOf(i).groups; }, get grid() { return scanOf(i).grid; } }));
       if (budget <= 0) break;
       if (!meetsOf(at, set, 1)) continue;
       moves++;
