@@ -8,6 +8,7 @@
  */
 import type { ViewLeaf } from '../split-view';
 import { BACKGROUND_FRAME_ID } from '../background-page';
+import { terminalsRedrawnOverBackground } from '../settings';
 import { bufferText, until } from '../harness/wait';
 import { desktopInWindow, heardGeometry, onScreenSpaceFrame, screenGeometry, screenSpaceFollowState, screenSpaceOff, setScreenSpaceFollowing, type ScreenGeometry } from '../screen-space';
 import { BACKGROUND_BOX_ID, windowBackground } from '../background-page';
@@ -92,6 +93,35 @@ function trapHeard(leaves: ViewLeaf[], pane: number | undefined): string[] {
   return bufferText(leaf.terminal).split('\n').filter((l) => l.startsWith('TRAP ')).map((l) => l.trim());
 }
 
+/** A CSS colour's alpha: 1 for an opaque one, 0 for transparent. */
+function alphaOf(colour: string): number {
+  if (colour === 'transparent') return 0;
+  const m = /rgba?\(([^)]*)\)/.exec(colour);
+  const parts = m?.[1]?.split(/[,\s/]+/).filter(Boolean) ?? [];
+  return parts.length >= 4 ? Number(parts[3]) : 1;
+}
+
+/**
+ * How pane `leaf` lets the background through: its colour's alpha (clear over the window's page), whether it
+ * draws the window's image itself, its terminal viewport's alpha and its renderer's transparency; and whether
+ * that is all as the window's background asks (`seeThrough`: with a page or an image behind the panes, every
+ * one of them; with none, the pane opaque).
+ */
+function paneSeeThrough(leaf: ViewLeaf) {
+  const page = document.documentElement.classList.contains('tp-background-page');
+  const image = document.documentElement.classList.contains('tp-background-image');
+  const viewport = leaf.container.querySelector<HTMLElement>('.xterm-viewport');
+  const colour = alphaOf(getComputedStyle(leaf.container).backgroundColor);
+  const drawsImage = getComputedStyle(leaf.container).backgroundImage.includes('url(');
+  const viewportAlpha = viewport ? alphaOf(getComputedStyle(viewport).backgroundColor) : 1;
+  const renderer = leaf.renderer.transparentBackground;
+  const own = leaf.container.hasAttribute('data-own-background');
+  const seeThrough = own || (page ? colour === 0 && viewportAlpha === 0 && renderer
+    : image ? drawsImage && viewportAlpha === 0 && renderer
+      : colour === 1);
+  return { page, image, colour, drawsImage, viewport: viewportAlpha, renderer, seeThrough };
+}
+
 const rounded = (r: DOMRect) => ({ left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) });
 
 /**
@@ -159,6 +189,14 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
     hitsFrame: hits.some(Boolean),
     // Each pane's renderer (webgl, dom ...), for a drawing that does not show the page.
     renderers: leaves().map((l) => l.renderer.mode),
+    // Each pane as see-through to the background as it should be (`seeThrough`): its own colour, its terminal's
+    // viewport, and its renderer drawing over the background or not; and what is behind it, the window's page
+    // or its image.
+    panes: leaves().map(paneSeeThrough),
+    seeThrough: leaves().every((l) => paneSeeThrough(l).seeThrough),
+    // And drawn again since the background last changed (settings.ts backgroundLooksChanged): a frame drawn
+    // before stays on WebKitGTK's screen as it was, opaque, whatever the page's own snapshot shows.
+    redrawn: terminalsRedrawnOverBackground(),
     focused: !!f && document.activeElement === f,
     page: report && { ...report, ageMs: Date.now() - report.at },
     serverSaw: saw,
