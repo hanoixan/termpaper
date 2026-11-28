@@ -3,6 +3,8 @@
   "title": "Paste and copy go through Termpaper, and the engine asks no permission",
   "description": "The pane menu's Paste reads the system clipboard through Termpaper's own command (src-tauri/src/clipboard.rs), never the engine's clipboard API, whose read asks the user for a permission in the engine's own prompt (the owner's report: WebView2's permission dialog at the pane menu's Paste). The pasted text goes through the pane's paste and input, as typed, and the shell runs it. Copy writes the system clipboard the same way. Every permission a document asks the engine for is refused by the app (src-tauri/src/engine.rs), so no prompt shows: a notification or location request from the page is denied at once. The automatic steps put known text on the system clipboard, first from a program apart from Termpaper (the harness: PowerShell's Set-Clipboard on Windows, pbcopy on the Mac, its own GTK clipboard on Linux) as the user's copy in another program does, then through Termpaper, and put its text back after (text only); they act through the page's own events, with no window focused (run with -AutoOnly). The list uses the system clipboard (systemClipboard), which the harness allows only under --auto-only: in a run with someone at the desktop the clipboard steps are not run. However the run ends, the harness puts the clipboard's text back at its finish.",
   "systemClipboard": true,
+  "watches": ["src/clipboard.ts", "src/pane-menu.ts", "src/pane-right-click.ts", "src/context-menu.ts", "src/selection-cursor.ts", "src-tauri/src/clipboard.rs", "src/styles/menus.css"],
+  "dependsOn": ["keys", "settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",

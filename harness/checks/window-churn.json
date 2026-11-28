@@ -2,6 +2,8 @@
   "name": "window-churn",
   "title": "Windows opened and closed quickly",
   "description": "Windows opened and closed one after another, some used and some closed as soon as their page is ready: on the Mac a window closed with its page still open crashed WebKit's display-link refresh (the soak's proof run 2, 2026-11-12; src-tauri/src/teardown.rs). The harness runs all of it by itself; Termpaper must still run at the end, and the run must leave no crash report.",
+  "watches": ["src-tauri/src/teardown.rs", "src-tauri/src/crash.rs"],
+  "dependsOn": ["app-shell", "pane-core", "rust-core", "webview"],
   "steps": [
     {
       "id": "start",

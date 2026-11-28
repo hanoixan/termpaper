@@ -66,6 +66,8 @@ pub mod code {
     pub const CLOSED: i64 = -32001;
     /// The method ran and failed.
     pub const FAILED: i64 = -32002;
+    /// The page that was to answer went before it did (its window's page reloaded).
+    pub const PAGE_GONE: i64 = -32003;
 }
 
 /// A JSON-RPC error object.
@@ -510,6 +512,16 @@ impl Peer {
                 Err(RpcError::new(code::CLOSED, "the connection closed"))
             }
         }
+    }
+
+    /// Answers every request still waiting with `error` at once, as when what was to answer them is gone;
+    /// how many there were.
+    pub fn fail_pending(&self, error: &RpcError) -> usize {
+        let waiting: Vec<_> = lock(&self.pending).drain().collect();
+        for (_, tx) in &waiting {
+            let _ = tx.send(Err(error.clone()));
+        }
+        waiting.len()
     }
 
     /// Sends a notification (no response).

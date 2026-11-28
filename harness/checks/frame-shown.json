@@ -2,6 +2,8 @@
   "name": "frame-shown",
   "title": "Every key typed is shown at once (WSLg)",
   "description": "Under WSLg Termpaper turns WebKit's DMA-BUF renderer off (it hung the GPU), and WebKit then shows a frame only once the next is drawn: in a quiet shell the last key typed stayed off the screen until another event (the owner's report of 2026-11-18). Termpaper follows each terminal drawing with one more frame there (src/late-frames.ts). This types 8 keys at a bare prompt, then captures the window as the X server holds it (xwd: no window is focused or raised) and counts the characters on the screen. Run with --auto-only; WSL only.",
+  "watches": ["src/late-frames.ts", "harness/checks/assets/frame_shown.py"],
+  "dependsOn": ["xterm", "keys", "pane-core", "app-shell", "rust-core", "webview"],
   "steps": [
     {
       "id": "shown",

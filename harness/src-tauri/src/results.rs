@@ -200,6 +200,10 @@ pub struct StepLine {
     pub not_run: bool,
     /// A manual step a run's `--manual` filter leaves out: not asked, neither passed nor failed.
     pub not_rechecked: bool,
+    /// A manual step the regression schedule does not take in this run: stable, and not due.
+    pub not_due: bool,
+    /// What the regression schedule says of the step (regression.rs): active and why, due, or not due.
+    pub regression: Option<String>,
 }
 
 /// What the summary says of a manual step in an --auto-only run.
@@ -207,6 +211,9 @@ pub const NOT_RUN: &str = "manual: not run (--auto-only)";
 
 /// What the summary says of a manual step a `--manual` run leaves out.
 pub const NOT_RECHECKED: &str = "not rechecked";
+
+/// What the summary says of a manual step the regression schedule leaves out.
+pub const NOT_DUE: &str = "regression: not due";
 
 /// The summary header's line for a `--manual` filter: "cursor-look only", "look, cursor-look only".
 pub fn manual_header(ids: &[String]) -> String {
@@ -221,7 +228,9 @@ fn cell(text: &str) -> String {
 pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> String {
     let here: Vec<&StepLine> = steps
         .iter()
-        .filter(|s| !s.skipped_here && !s.release_only && !s.not_run && !s.not_rechecked)
+        .filter(|s| {
+            !s.skipped_here && !s.release_only && !s.not_run && !s.not_rechecked && !s.not_due
+        })
         .collect();
     let release = steps.iter().filter(|s| s.release_only).count();
     let elsewhere = steps.iter().filter(|s| s.skipped_here).count();
@@ -233,9 +242,16 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
         .iter()
         .filter(|s| s.not_rechecked && !s.not_run && !s.skipped_here && !s.release_only)
         .count();
+    let not_due = steps
+        .iter()
+        .filter(|s| {
+            s.not_due && !s.not_rechecked && !s.not_run && !s.skipped_here && !s.release_only
+        })
+        .count();
     let apart: Vec<String> = [
         (not_run, NOT_RUN.to_string()),
         (not_rechecked, format!("manual: {NOT_RECHECKED} (--manual)")),
+        (not_due, NOT_DUE.to_string()),
         (elsewhere, "not on this platform".into()),
         (release, "for the release tests only: --release".into()),
     ]
@@ -277,6 +293,8 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
             NOT_RUN.to_string()
         } else if s.not_rechecked {
             NOT_RECHECKED.to_string()
+        } else if s.not_due {
+            NOT_DUE.to_string()
         } else {
             s.answer
                 .as_ref()
@@ -320,6 +338,23 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
             cell(&note),
             s.shots.join(", ")
         ));
+    }
+    let planned: Vec<&StepLine> = steps.iter().filter(|s| s.regression.is_some()).collect();
+    if !planned.is_empty() {
+        out.push_str(
+            "
+## Regression schedule
+
+",
+        );
+        for s in planned {
+            out.push_str(&format!(
+                "- {}: {}
+",
+                s.id,
+                cell(s.regression.as_deref().unwrap_or_default())
+            ));
+        }
     }
     let failing: Vec<&StepLine> = steps
         .iter()
@@ -444,6 +479,8 @@ mod tests {
                 release_only: false,
                 not_run: false,
                 not_rechecked: false,
+                not_due: false,
+                regression: None,
                 earlier: Vec::new(),
             },
             StepLine {
@@ -595,6 +632,55 @@ mod tests {
         assert_eq!(
             manual_header(&["look".into(), "cursor-look".into()]),
             "look, cursor-look only"
+        );
+    }
+
+    #[test]
+    fn the_regression_schedule_is_in_the_summary() {
+        let steps = vec![
+            StepLine {
+                id: "echo".into(),
+                title: "Echo".into(),
+                kind: "auto".into(),
+                checks: Some((1, 1)),
+                answer: Some(Answer {
+                    verdict: "pass".into(),
+                    choice: None,
+                    text: None,
+                    note: None,
+                }),
+                regression: Some("active: changed code since abc1234: src/a.ts".into()),
+                ..StepLine::default()
+            },
+            StepLine {
+                id: "look".into(),
+                title: "Look".into(),
+                kind: "manual".into(),
+                not_due: true,
+                regression: Some("regression: next due 2026-12-03".into()),
+                ..StepLine::default()
+            },
+        ];
+        let text = summary("Smoke: windows", &[], &steps);
+        assert!(
+            text.contains(
+                "1 passed, 0 failed, 0 skipped, 0 not answered, of 1 (1 regression: not due)"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("| 2 | Look (look) | manual | regression: not due |"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "## Regression schedule
+
+- echo: active: changed code since abc1234: src/a.ts
+- look: regression: next due 2026-12-03
+"
+            ),
+            "{text}"
         );
     }
 

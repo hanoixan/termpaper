@@ -2,6 +2,8 @@
   "name": "full-screen",
   "title": "Full screen mode: the bar hides while maximized",
   "description": "Hand check of Settings' Hide menu bar when maximized (src/full-screen.ts): off by default; on, a maximized window's bar (tabs, + and [+], window sets, the gear, the window buttons) hides and the panes have its room. The mouse resting at the top edge for an eighth of a second slides it in over the panes, whose size stays; a second after the mouse has left it, it slides out. No key shows it. In Windows' system frame DWM's caption buttons are off while it hides, and the bar has Termpaper's own. The automatic steps maximize the window without activating it (Windows: window.maximizeQuietly; elsewhere Termpaper's own maximize) and move the mouse through the page's own events (ui.hover); the manual ones use the real mouse.",
+  "watches": ["src/full-screen.ts", "src-tauri/src/frame.rs", "src-tauri/src/zoom.rs", "src/styles/titlebar.css"],
+  "dependsOn": ["settings", "app-shell", "rust-core", "webview"],
   "steps": [
     {
       "id": "hidden",
@@ -133,6 +135,7 @@
     },
     {
       "id": "mac-full-screen",
+      "watches": ["src/full-screen.ts", "src/main.ts", "src/frame.ts", "src-tauri/src/zoom.rs", "src-tauri/src/frame.rs", "src/styles/titlebar.css"],
       "title": "macOS: full screen and a zoom that fills the screen",
       "text": "With the setting on: the green button's Enter Full Screen hides the bar; the mouse at the top of the screen shows macOS's menu bar and Termpaper's bar below it, and both go again. Exit full screen: the bar is back. Then Option-click the green button (zoom) on a screen the window fills: the bar hides too.",
       "kind": "manual",

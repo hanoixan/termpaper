@@ -2,6 +2,8 @@
   "name": "keyboard",
   "title": "Keyboard navigation and Settings > Keyboard",
   "description": "Everything in Termpaper from the keyboard: Settings and Pane Settings opened by their keys, every Settings control reached with Tab alone and showing the keyboard's ring, Esc backing out; Termpaper's own key bindings changed in Settings > Keyboard, acting as bound, and its clash questions. Through the page's own events, with no window focused (run with -AutoOnly), and by hand.",
+  "watches": ["src/key-bindings.ts", "src/tab-focus-mode.ts", "src/pane-navigator.ts", "src/pane-config.ts", "src/pane-menu.ts", "src/pane-right-click.ts", "src/context-menu.ts", "src/styles/settings.css", "src/styles/dialogs.css", "src/styles/menus.css", "src/styles/titlebar.css"],
+  "dependsOn": ["keys", "settings", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",

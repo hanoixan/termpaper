@@ -2,6 +2,8 @@
   "name": "bg-arrows",
   "title": "The background's arrows: the previous and next file in its folder",
   "description": "Settings' and Pane Settings' arrows over the background's file (src/background-files.ts; src-tauri/src/background_files.rs background_next_file): the previous and next image, or page (.html, .htm), in the current file's own folder, alphabetically (case-insensitive, 2 before 10), hidden files and a folder's README.html passed over, looping past either end. The steps check, on a folder of three images and three pages the harness makes in the run's profile (harness.files): next and previous walk the images in Settings and loop; the pages, as file:// addresses without the old query, and the page shows; the arrows are off with why for an http(s) address and for no file; and in Pane Settings, from the window's file, the folder's next and previous become the pane's own. Run with --auto-only: no window takes the focus. Without it, two hand steps follow: the arrows' look and keyboard, and a real folder by hand.",
+  "watches": ["src/background-files.ts", "src-tauri/src/background_files.rs", "src/pane-config.ts", "src/styles/settings.css", "harness/checks/assets/background-check.png"],
+  "dependsOn": ["background-core", "settings", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",

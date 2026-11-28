@@ -2,6 +2,8 @@
   "name": "screen-space",
   "title": "Screen space backgrounds: one picture across the desktop, each window its part",
   "description": "Settings' Screen space (src/screen-space.ts, src-tauri/src/screen_space.rs): the background image or webpage is sized to cover the desktop's bounding box (every monitor) and offset by the window's place, so each window shows its own part of one picture. The automatic steps move the window and read where its background's picture is (background.screen): in screen space, where the desktop's box says (`consistent`), and moved by as much as the window, the other way (`movedBy`, CSS px); and against an outside truth: the picture's top left on the desktop against where the system has the window's page (`background.truth`, not Termpaper's own reading), and two overlapping windows' snapshots showing the same pixels at the same desktop points (`background.match`); for the image, then for a webpage (assets/screen_page.html, local, network access off), in a new window too, and back in the window's own space with Screen space off. Run with --auto-only: no window takes the focus. Without it, hand steps follow for what only eyes can judge: two windows side by side showing one unbroken picture, a drag that keeps the picture still on the screen, minimise and restore, and Settings' row.",
+  "watches": ["src-tauri/src/kwin.rs", "src/styles/panes.css", "src/styles/settings.css", "harness/checks/assets/screen_grid.png", "harness/checks/assets/screen_page.html"],
+  "dependsOn": ["background-core", "settings", "app-shell", "rust-core", "webview"],
   "steps": [
     {
       "id": "start",

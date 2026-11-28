@@ -2,6 +2,8 @@
   "name": "gpu-backgrounds",
   "title": "GPU webpage backgrounds: each page runs, cheaply, and sound only when asked",
   "description": "The twenty pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; and white noise at any level sets off no onsets; the quality scales the render target against the window's device pixels and a resize drag remakes it only once it ends; each star group lights in turn on onsets, the fireflies' sync rises during an onset's envelope, and the murmuration's birds never change in number; each page holds its frame rate cap on WebGL2 at the default quality with its target the window's size by the device's pixels and the quality, answers an onset of each band group within 100 ms and is back to its no-sound look 10 s after, and draws nothing while hidden, with a shot of each; and every page draws the same pixels in two windows at a forced moment, without sound and with the same sound events, each window drawing only its own part, which lines up with the whole. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
+  "watches": ["backgrounds/*.html", "backgrounds/ship.json", "src-tauri/src/ship_backgrounds.rs", "src-tauri/src/system_sound.rs", "src-tauri/src/system_sound_mac.rs", "src-tauri/src/file_dialog.rs", "src/styles/settings.css"],
+  "dependsOn": ["backgrounds-kit", "background-core", "settings", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",
@@ -12451,6 +12453,7 @@
     },
     {
       "id": "by-hand-mac-permission",
+      "watches": ["src-tauri/src/system_sound_mac.rs", "src-tauri/src/system_sound.rs", "src/background-page.ts"],
       "title": "By hand (Mac): the screen recording permission",
       "text": "The first time a sound-reactive page listens with the setting on, macOS asks to let Termpaper record the screen and its audio. Refuse: the page moves by itself, and nothing else is asked until the setting is turned off and on again. Allow it in System Settings, then turn the setting off and on: the page reacts to the music.",
       "kind": "manual",
@@ -12470,6 +12473,7 @@
     },
     {
       "id": "by-hand-browse",
+      "watches": ["src-tauri/src/file_dialog.rs", "src-tauri/src/background_page.rs", "src/background-page.ts", "src/settings-panel.ts", "src/styles/settings.css", "backgrounds/*.html"],
       "title": "By hand: Browse...",
       "text": "Open Settings, Background type Webpage, and click Browse... beside the address. The system's file dialog opens in the backgrounds folder installed with Termpaper, showing the eighteen pages. Pick one: the address field holds its file:// address and the page shows behind the panes. Browse... again and cancel: nothing changes.",
       "kind": "manual",

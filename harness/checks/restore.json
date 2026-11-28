@@ -2,6 +2,8 @@
   "name": "restore",
   "title": "Window restore",
   "description": "Hand check of restore-nov7 on each platform: the launch window, Restore Last State (buffers, folders, shells, and each pane's last command typed but not run, a TUI's input never), window positions, window sets, Load..., the Settings, and the look. The harness does nearly all of it; a hand step is only what needs your eye on the system itself. Each step sets up what it needs, and one that does not apply here skips itself.",
+  "watches": ["src/last-command.ts", "src/window-sets.ts", "src/window-set-manager.ts", "src/scrollback.ts", "src/edge-split.ts", "src/drag-cursor.ts", "src/activity-glyph.ts", "src/screen-summary.ts", "src/mini-split.ts", "src/tab-look.ts", "src/tab-fit.ts", "src-tauri/src/window_sets.rs", "src-tauri/src/file_dialog.rs", "src-tauri/src/kwin.rs", "src-tauri/src/frame.rs", "src-tauri/src/chrome.rs", "src-tauri/src/scrollbar.rs", "src/styles/dialogs.css", "src/styles/titlebar.css", "src/styles/panes.css", "src/styles/pane-header.css", "src/styles/tab-status.css", "harness/checks/assets/background-check.png"],
+  "dependsOn": ["settings", "keys", "xterm", "background-core", "pane-core", "app-shell", "rust-core", "webview"],
   "steps": [
     {
       "id": "frame-system",
@@ -477,6 +479,7 @@
     },
     {
       "id": "dialog-glance",
+      "watches": ["src/launch-popup.ts", "src/window-sets.ts", "src-tauri/src/file_dialog.rs", "src-tauri/src/window_sets.rs", "src/styles/dialogs.css"],
       "title": "The system's file dialog appears",
       "text": "Press Load... in Termpaper's launch window. Your system's own open dialog appears (Explorer's, the Mac's, the desktop's), in the window sets' folder, showing window sets. Press Cancel.",
       "kind": "manual",
@@ -642,6 +645,7 @@
     },
     {
       "id": "look-windows-title-bar",
+      "watches": ["index.html", "src/frame.ts", "src/chrome.ts", "src/tab-manager.ts", "src/tab-look.ts", "src-tauri/src/frame.rs", "src-tauri/src/chrome.rs", "src/styles/titlebar.css", "src/styles/tokens.css"],
       "title": "The title row with the tabs: the same as a normal Windows title bar (it doesn't change colour on focus)",
       "text": "Termpaper's System frame on Windows has the tabs in the title row with Windows' own buttons. Put Termpaper beside Notepad or File Explorer, click each in turn, and compare the title rows, active and inactive: a normal Windows title bar keeps its colour on focus. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
       "kind": "manual",
@@ -654,6 +658,7 @@
     },
     {
       "id": "look-mac-traffic-lights",
+      "watches": ["index.html", "src/frame.ts", "src/chrome.ts", "src/tab-manager.ts", "src/tab-look.ts", "src-tauri/src/frame.rs", "src-tauri/src/chrome.rs", "src/styles/titlebar.css", "src/styles/tokens.css"],
       "title": "macOS's own title bar: like Terminal's and TextEdit's",
       "text": "Termpaper's System frame is macOS's plain title bar, with the tab strip below it and nothing of the page under it. Put Termpaper beside Terminal or TextEdit and compare the title bar and its traffic lights: height, size, place. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
       "kind": "manual",
@@ -666,6 +671,7 @@
     },
     {
       "id": "look-linux-title-bar",
+      "watches": ["index.html", "src/frame.ts", "src/chrome.ts", "src/tab-manager.ts", "src/tab-look.ts", "src-tauri/src/frame.rs", "src-tauri/src/chrome.rs", "src-tauri/src/backend.rs", "src/styles/titlebar.css", "src/styles/tokens.css"],
       "title": "The desktop's own title bar: like Dolphin's or Konsole's (KDE), or another app's on WSLg",
       "text": "Termpaper's System frame on Linux is the desktop's own title bar (its window manager's decorations), with the tab strip below it. Put Termpaper beside Dolphin or Konsole (KDE), or another app on WSLg, and compare the title bar: height, buttons, colours, active and inactive. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
       "kind": "manual",

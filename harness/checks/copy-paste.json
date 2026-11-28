@@ -3,6 +3,8 @@
   "title": "Copy and paste: the keys on each platform, a key page first, bracketed paste, the multi-line question, OSC 52",
   "description": "The copy and paste keys (src/keys/clipboard-keys.ts): Ctrl+Shift+C and V, Ctrl+Insert and Shift+Insert, Ctrl+C with a selection, Ctrl+V on Windows (a setting), Cmd+C, Cmd+V and Cmd+A on the Mac, where Ctrl+C and Ctrl+V are always the program's. They are offered to the pane's key page first (RFC 7.4) and act only when it leaves them; taken ahead of the keyboard modes, the program reads none of them under win32-input-mode (Windows) or kitty flags 11 (elsewhere). Bracketed paste wraps a paste; without it a multi-line paste asks first (src/paste-warning.ts, a setting). A program sets the clipboard with OSC 52 and cannot read it (src/osc52.ts). Settings' Shift+right-click goes to the program, and Shift+drag past mouse reporting. A text field takes the same keys. The automatic steps act through the page's own events, with no window focused (run with -AutoOnly), and use a clipboard of the check's own (app.checkClipboard) but for the system step, which the harness allows only under --auto-only (systemClipboard) and which puts the clipboard's text back. The manual steps use the real keyboard and mouse.",
   "systemClipboard": true,
+  "watches": ["src/clipboard.ts", "src/paste-warning.ts", "src/osc52.ts", "src/primary-selection.ts", "src/page-clipboard.ts", "src/context-menu.ts", "src/selection-cursor.ts", "src/pane-right-click.ts", "src/pane-menu.ts", "src/pane-config.ts", "src-tauri/src/clipboard.rs", "src-tauri/src/edit_menu.rs", "src/styles/dialogs.css", "src/styles/menus.css", "harness/checks/assets/clipboard_probe.py", "harness/checks/assets/osc52_probe.py", "harness/checks/assets/mouse_reader.py", "harness/checks/assets/page_field_probe.py"],
+  "dependsOn": ["keys", "settings", "xterm", "pages", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",
@@ -2433,6 +2435,7 @@
     },
     {
       "id": "real-keys-mac",
+      "watches": ["src/keys/clipboard-keys.ts", "src/clipboard.ts", "src/context-menu.ts", "src/pane-config.ts", "src-tauri/src/edit_menu.rs", "src-tauri/src/clipboard.rs"],
       "title": "macOS: Cmd keys and the Edit menu",
       "text": "Click the pane. Type echo one two, Return. Select 'one two' with the mouse, press Cmd+C, then Cmd+V: the text is typed at the prompt. Cmd+A selects the whole pane. Ctrl+C with text selected interrupts (^C), copying nothing. From the menu bar, Edit > Copy, Edit > Paste and Edit > Select All do the same in the pane, and in Pane Settings' Initial command field (the pane's gear) Cmd+C, Cmd+V, Cmd+A and the menu work on the field. Run python3 \"{{checks}}/assets/page_field_probe.py\", click its field and type: Cmd+A and Edit > Select All select the field's text (not the terminal's), Cmd+C and Cmd+V copy and paste there. No \"Allow Paste\" alert shows.",
       "kind": "manual",
@@ -2454,6 +2457,7 @@
     },
     {
       "id": "primary",
+      "watches": ["src/primary-selection.ts", "src/clipboard.ts", "src/paste-warning.ts", "src-tauri/src/clipboard.rs", "harness/checks/assets/mouse_reader.py"],
       "title": "Linux: the primary selection",
       "text": "Select text in the pane: middle-click in another program (a text editor) pastes it. Select text in another program, then middle-click in the pane: it is typed at the prompt. While a program reads the mouse (python3 \"{{checks}}/assets/mouse_reader.py\"), a middle click is its own, and Shift+middle-click pastes.",
       "kind": "manual",
