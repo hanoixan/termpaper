@@ -916,7 +916,7 @@
     {
       "id": "screen-plans",
       "title": "In screen space, windows loaded at different times and of different sizes draw the same movers, and a page's movers do not change with its quality",
-      "text": "Each page with movers in turn at one forced moment, outside screen space at first: the page loads in the first window, a second window opens a little later (loading it later), is resized to 600 x 400 after it has loaded, and then the background goes into screen space (both windows take seed 413 without loading the page again). The page's plan (the movers it has and where they are: the aquarium's fish, the night city's cars, the ant farm's ants, the flocks', swarms' and motes' counts, the storm's trees, the games' state) is then the same in both windows, compared as the page's own data, not its pixels: what a window made from its seed as it loaded is made again when the seed changes, and nothing depends on when or how a window loaded. Then the same again after the quality is raised from 50% to 100% (its tier from 1 to 3): a tier changes how finely things are drawn, never which exist or where. (The plant and civilization are not among them.)",
+      "text": "Each page with movers in turn at one forced moment, outside screen space at first: the page loads in the first window, a second window opens a little later (loading it later), is resized to 600 x 400 after it has loaded, and then the background goes into screen space (both windows take seed 413 without loading the page again). The page's plan (the movers it has and where they are: the aquarium's fish, the night city's cars, the ant farm's ants, the flocks', swarms' and motes' counts, the storm's trees, the games' state, civilization's buildings and movers) is then the same in both windows, compared as the page's own data, not its pixels: what a window made from its seed as it loaded is made again when the seed changes, and nothing depends on when or how a window loaded. Then the same again after the quality is raised from 50% to 100% (its tier from 1 to 3): a tier changes how finely things are drawn, never which exist or where. Civilization at 1890 too: its plan is its growth reading and fingerprints of the parts standing (every building, chimney, rooftop's plant, spire, colonnade, buttress and scaffold) and of its movers. (The plant is not among them.)",
       "kind": "auto",
       "run": [
         {
@@ -2731,6 +2731,174 @@
             "timeoutMs": 15000,
             "sameAs": {
               "name": "plan-paper-flight",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html?t=2026-06-21T22:30:00Z&year=1890"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "civilization",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-civilization"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-civilization",
               "fields": [
                 "info.extra.plan"
               ]
