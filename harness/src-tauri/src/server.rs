@@ -1,7 +1,9 @@
 //! The harness's listener: 127.0.0.1 on a free port, with the run's token. Each Termpaper it starts
 //! connects back here (a restarted one again); the newest connection is the one requests go to. What
 //! Termpaper tells (hello, its log lines, its windows' pages ready and gone) goes to the run's sink,
-//! which logs it and shows it.
+//! which logs it and shows it. Should Termpaper recycle a window's page (recycle.rs, past its memory
+//! threshold) while a request waits, the page that was to answer is gone: the request fails at once,
+//! saying so, instead of waiting out its timeout.
 
 use serde_json::{json, Value};
 use std::net::TcpListener;
@@ -11,6 +13,18 @@ use termpaper_harness_protocol::{self as wire, Handler, Peer, RpcError};
 
 /// Where what Termpaper tells goes: an event's type and fields.
 pub type Sink = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+/// What a request lost to a recycle answers.
+pub const RELOADED: &str = "the window's page reloaded (recycle)";
+
+/// The window a Termpaper log line says is being recycled (recycle.rs: "recycle: window <label>'s page
+/// at <n> MB: its process ended, ..."), if it says that.
+pub fn recycled_window(line: &str) -> Option<&str> {
+    let rest = line.split_once("recycle: window ")?.1;
+    let (label, after) = rest.split_once("'s page at ")?;
+    (after.contains("its process ended") && !label.is_empty() && !label.contains(' '))
+        .then_some(label)
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -199,7 +213,23 @@ impl Handler for FromTermpaper {
         };
         let label = params["label"].as_str().map(str::to_string);
         match (method, label) {
-            ("log", _) => (link.sink)("termpaper.log", params),
+            ("log", _) => {
+                let recycled = params["line"]
+                    .as_str()
+                    .and_then(recycled_window)
+                    .map(str::to_string);
+                (link.sink)("termpaper.log", params);
+                if let Some(label) = recycled.filter(|_| link.is_current(self.1)) {
+                    let peer = lock(&link.state).peer.clone();
+                    let error =
+                        RpcError::new(wire::code::PAGE_GONE, format!("{RELOADED}: window {label}"));
+                    let failed = peer.map_or(0, |p| p.fail_pending(&error));
+                    (link.sink)(
+                        "termpaper.page.recycled",
+                        json!({ "window": label, "requestsFailed": failed }),
+                    );
+                }
+            }
             (other, _) if !link.is_current(self.1) => (link.sink)(
                 "termpaper.previous.notification",
                 json!({ "method": other, "params": params }),
@@ -318,6 +348,59 @@ mod tests {
                 .code,
             wire::code::CLOSED
         );
+    }
+
+    /// A Termpaper end whose page never answers `pane.waitFor` (it was recycled under it).
+    struct Lost;
+    impl Handler for Lost {
+        fn request(&self, _: &str, _: Value) -> Result<Value, RpcError> {
+            std::thread::sleep(Duration::from_secs(6));
+            Ok(json!(null))
+        }
+    }
+
+    #[test]
+    fn a_request_lost_to_a_recycle_fails_at_once() {
+        let line = "2026-11-28 10:00:00.000Z [7] info recycle: window main's page at 812 MB: its process ended, the page comes back from its saved session";
+        assert_eq!(recycled_window(line), Some("main"));
+        assert_eq!(
+            recycled_window("recycle: window termpaper-3's page at 800 MB: its process ended"),
+            Some("termpaper-3")
+        );
+        assert_eq!(
+            recycled_window("recycle: window main deferred (focused)"),
+            None
+        );
+        assert_eq!(
+            recycled_window("recycle: off (TERMPAPER_RECYCLE_MB=0)"),
+            None
+        );
+        let (link, heard) = link();
+        let app = Peer::start(
+            wire::connect(&link.url, &link.token).unwrap(),
+            Arc::new(Lost),
+        )
+        .unwrap();
+        assert!(until(|| link.connected()));
+        let asking = link.clone();
+        let started = Instant::now();
+        let waiting = std::thread::spawn(move || {
+            asking.request("pane.waitFor", json!({}), Duration::from_secs(250))
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        app.notify("log", json!({ "line": line }));
+        let error = waiting.join().unwrap().unwrap_err();
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(error.code, wire::code::PAGE_GONE);
+        assert_eq!(error.message, format!("{RELOADED}: window main"));
+        assert!(until(
+            || lock(&heard).contains(&"termpaper.page.recycled".to_string())
+        ));
+        app.close();
     }
 
     #[test]

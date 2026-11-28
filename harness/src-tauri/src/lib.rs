@@ -296,7 +296,7 @@ impl Session {
             unfocused: args.unfocused,
             output: Some(dir.join("termpaper-output.txt")),
             disclaim: false,
-            env: check.env.clone().into_iter().collect(),
+            env: check_env(&check),
             remove_env: agent_env::own(),
         };
         let lines = step_lines(
@@ -729,6 +729,18 @@ impl runner::Target for Session {
     fn newest_window(&self) -> Option<String> {
         self.link.newest_window()
     }
+}
+
+/// Termpaper's environment in a check list's run: the list's `env`, and the memory recycle off
+/// (TERMPAPER_RECYCLE_MB=0, src-tauri/src/recycle.rs) unless the list sets it, as the recycle checks do.
+/// A recycle reloads a window's page as it pleases, and a run's windows count as idle, so it could take
+/// the page a step's command waits on. Soak runs keep it (soak/engine.rs): it is part of what they test.
+fn check_env(check: &CheckList) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = check.env.clone().into_iter().collect();
+    if !check.env.contains_key("TERMPAPER_RECYCLE_MB") {
+        env.push(("TERMPAPER_RECYCLE_MB".into(), "0".into()));
+    }
+    env
 }
 
 /// The folder a check list is in.
@@ -1430,6 +1442,23 @@ mod tests {
         assert!(
             text.contains("(tabs-look) | manual | not rechecked |"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn a_check_run_has_the_recycle_off_unless_its_list_tests_it() {
+        let checks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../checks");
+        let smoke = CheckList::load(&checks.join("smoke.json")).unwrap();
+        assert!(check_env(&smoke).contains(&("TERMPAPER_RECYCLE_MB".into(), "0".into())));
+        let recycle = CheckList::load(&checks.join("recycle.json")).unwrap();
+        let env = check_env(&recycle);
+        let set: Vec<&(String, String)> = env
+            .iter()
+            .filter(|(k, _)| k == "TERMPAPER_RECYCLE_MB")
+            .collect();
+        assert_eq!(
+            set,
+            [&("TERMPAPER_RECYCLE_MB".to_string(), "40".to_string())]
         );
     }
 
