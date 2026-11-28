@@ -3639,25 +3639,30 @@ Kit.start({
     // Lives are planned in a worker running this script's own planning code (to the page's start), so
     // the window's thread never waits for one; where a worker cannot run, on the page.
     const planner = (() => {
-      let worker = null, failed = k.num('syncplan', 0) > 0;
+      let worker = null, failed = k.num('syncplan', 0) > 0, why = failed ? 'asked to plan on the page' : null;
       const done = new Map(), asked = new Set();
       const keyOf = (seed, n, tag) => `${seed}|${tag}|${n}`;
       const start = () => {
         try {
           const a = PLAN_SOURCE.indexOf('// ---- end of the kit ----'), b = PLAN_SOURCE.indexOf('\nKit.start({');
           if (a < 0 || b < 0) throw new Error('no planning code');
-          const code = PLAN_SOURCE.slice(a, b) + '\nonmessage = (e) => { const { seed, n, genome, tag } = e.data; postMessage({ seed, n, tag, life: lifeOf(seed, n, genome) }); };\n';
+          // (the kit's own seeded randomness and shader texts, which the planning code uses: the worker has no kit)
+          const kit = `const Kit = { rand: ${Kit.rand.toString()}, stream: ${Kit.stream.toString()}, glsl: ${JSON.stringify(Kit.glsl)} };\n`;
+          const code = kit + PLAN_SOURCE.slice(a, b) + '\nonmessage = (e) => { const { seed, n, genome, tag } = e.data; postMessage({ seed, n, tag, life: lifeOf(seed, n, genome) }); };\n';
           worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
           worker.onmessage = (e) => {
             done.set(keyOf(e.data.seed, e.data.n, e.data.tag), e.data.life);
             while (done.size > 3) done.delete(done.keys().next().value);
           };
-          worker.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); failed = true; asked.clear(); if (worker) worker.terminate(); worker = null; };
+          worker.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); why = String((e && e.message) || 'the worker failed'); failed = true; asked.clear(); if (worker) worker.terminate(); worker = null; };
         } catch (e) {
+          why = String(e && e.message || e);
           failed = true;
         }
       };
       return {
+        /** Where lives are planned: in the worker, or on the page and why. */
+        where: () => (failed ? `on the page: ${why}` : worker ? 'in a worker' : 'not yet'),
         /** Life n of the seed's species with genome g, once planned (null until then). */
         get(seed, n, g, tag = '') {
           const key = keyOf(seed, n, tag);
@@ -4112,7 +4117,7 @@ Kit.start({
         shown = {
           jumps, intersections: crossings, normals, falls, dof: dofReading, petals: petalsReading, strategies: strategiesReading, forms: formsReading, pace, rateChange, plantDays: +plantDays.toFixed(5), organs: now.organs, length: +now.length.toFixed(4),
           archetype: g.genome.name, life: n, age: +age.toFixed(4), plantDay: +(age * lifespan).toFixed(2), lifespan, rate, mutations: g.genome.mutations,
-          plan: real ? planPrint(g, age) : null, planning: !real, parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure: real ? structure : null, energy: g.life.energy,
+          plan: real ? planPrint(g, age) : null, planning: !real, planner: planner.where(), parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure: real ? structure : null, energy: g.life.energy,
           sun: { alt: +sun.alt.toFixed(1), az: +sun.az.toFixed(1) }, moon: { alt: +moon.alt.toFixed(1), az: +moon.az.toFixed(1), lit: +moon.lit.toFixed(3) }, lean: +leanH.toFixed(3), lat, lon: +lon.toFixed(2), facing,
           quick, spur: +spur.toFixed(2), open: +open.toFixed(2), drop: +drop.toFixed(2),
         };
