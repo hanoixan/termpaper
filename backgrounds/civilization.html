@@ -2223,7 +2223,10 @@ void main() {
     float brace = lines(su - vL.y, 4.0, 0.09, pxs) * step(0.0, vL.y);
     float board = lines(vL.y - 0.15, 2.0, 0.3, pxs) * 0.8;
     float a = clamp(max(max(pole, ledger), max(brace * 0.8, board)), 0.0, 1.0);
-    if (n.y > 0.5 || a < 0.35 || vL.y > wallTop) discard;
+    // Where the lattice is finer than the pixels its coverage averages out: the pixels kept by an ordered
+    // threshold of that coverage, fixed to the scaffold (the same in every window and at every quality).
+    float thr = mix(0.35, hash13(floor(vW * 6.0)), smoothstep(0.03, 0.12, pxs));
+    if (n.y > 0.5 || a < thr || vL.y > wallTop) discard;
     vec3 sc = mix(vec3(0.5, 0.48, 0.45), vec3(0.55, 0.42, 0.26), step(0.5, board));
     float ssh = shadowAt(vW, n);
     vec3 slit = sc * (uSunCol * max(dot(n, uSunDir), 0.0) * ssh + uSkyCol * 0.8);
@@ -2808,7 +2811,10 @@ Kit.start({
     // (With a digest of what was last drawn, worked out only when asked: the parts', movers' and glows'
     // numbers, to tell two windows' frames apart.)
     let drawnCounts = [0, 0, 0, 0];
-    k.info(() => ({ ...shown, digest: (() => { let h = 0x811c9dc5; const f = (arr, n) => { for (let i = 0; i < n; i++) h = Math.imul(h ^ Math.round(arr[i] * 100), 0x01000193); }; f(boxData, drawnCounts[0] * 16); f(rndData, drawnCounts[1] * 16); f(moverData, drawnCounts[2] * 12); f(glowData, drawnCounts[3] * 8); return (h >>> 0).toString(16); })() }));
+    // (The plan, as the harness compares it across windows and qualities: the growth reading, and
+    // fingerprints of the parts standing and the movers now, worked out only when asked.)
+    const fp = (arr, n, w) => { let h = 0x811c9dc5; for (let i = 0; i < n * w; i++) h = Math.imul(h ^ Math.round(arr[i] * 100), 0x01000193); return (h >>> 0).toString(16); };
+    k.info(() => ({ ...shown, plan: shown.plan && { ...shown.plan, parts: drawnCounts[0] + drawnCounts[1], partsPrint: fp(boxData, drawnCounts[0], 16) + fp(rndData, drawnCounts[1], 16), movers: drawnCounts[2], moversPrint: fp(moverData, drawnCounts[2], 12) }, digest: (() => { let h = 0x811c9dc5; const f = (arr, n) => { for (let i = 0; i < n; i++) h = Math.imul(h ^ Math.round(arr[i] * 100), 0x01000193); }; f(boxData, drawnCounts[0] * 16); f(rndData, drawnCounts[1] * 16); f(moverData, drawnCounts[2] * 12); f(glowData, drawnCounts[3] * 8); return (h >>> 0).toString(16); })() }));
     let lastPace = null, paceChange = null;
     // (The lens as it was last set: its taps' spacing against what each tap reads, and its bloom's kind.)
     let lensReading = null, lensTest = null;
@@ -2918,8 +2924,7 @@ Kit.start({
         const litShare = night * [0.25, 0.25, 0.22, 0.2, 0.22, 0.2, 0.22, 0.26, 0.3, 0.34, 0.38][era] * (localHour > 1 && localHour < 5 && lightMode === 'clock' ? 0.45 : 1);
         // The parts are a function of the date (and a sound's pulse): built again only when either moves, as
         // a time held at an era, a forced moment or a slow time scale between frames leaves them.
-        const partsKey = pulses.length ? null : `${k.seed}|${loop}|${year}|${k.tier}`;
-        const detail = k.tier >= 1;
+        const partsKey = pulses.length ? null : `${k.seed}|${loop}|${year}`;
         let standing = partsMemo.standing, rising = partsMemo.rising, landmarks = partsMemo.landmarks, wallsUp = partsMemo.wallsUp;
         const rebuilt = !partsKey || partsKey !== partsMemo.key;
         if (rebuilt) {
@@ -2947,12 +2952,12 @@ Kit.start({
               const roofH = roofNow * (fw / 10);
               const cs = Math.cos(lot.rot), sn = Math.sin(lot.rot);
               const at = (lx, lz) => [lot.x + cs * lx - sn * lz, lot.z + sn * lx + cs * lz];
-              if (style === 'timber' && detail && hNow > 5) {
+              if (style === 'timber' && hNow > 5) {
                 // A jetty: the upper storeys oversailing the ground floor's.
                 part(boxList, lot.x, lot.y, lot.z, lot.rot, fw - 0.9, 3.2, fd - 0.9, 0, 0, st.mat, prog, lot.seed, pl, 1, v);
                 part(boxList, lot.x, lot.y + 3, lot.z, lot.rot, fw, hNow - 3, fd, roofH, st.ridge, st.mat, prog, lot.seed, pl, 1, v, ov * smooth(0.85, 1, prog));
               } else part(boxList, lot.x, lot.y, lot.z, lot.rot, fw, hNow, fd, roofH, st.ridge, st.mat, prog, lot.seed, pl, 1, v, ov * smooth(0.85, 1, prog));
-              if (detail && prog >= 1) {
+              if (prog >= 1) {
                 // Chimneys up through a pitched roof; a flat roof's plant, and on an old block a water tank.
                 if (CHIMNEYS[style]) for (let c2 = 0; c2 < (v < 0.5 ? 1 : 2); c2++) {
                   const [x2, z2] = at((c2 ? -1 : 1) * fw * 0.3, (v - 0.5) * fd * 0.2);
@@ -2966,7 +2971,7 @@ Kit.start({
                 if (style === 'office' && h > 140) part(rndList, lot.x, lot.y + hNow + h * 0.22, lot.z, 0, 2.2, 1, 2.2, h * 0.12, 0, 10, 1, lot.seed, pl, 1, v, 100);
               }
               // Scaffolding round what is rising: poles, ledgers and boards, open between them.
-              if (prog < 1 && era >= 3 && detail) part(boxList, lot.x, lot.y, lot.z, lot.rot, fw + 1.6, hNow + 1.6, fd + 1.6, 0, 0, 23, prog, lot.seed, 0, 1, v);
+              if (prog < 1 && era >= 3) part(boxList, lot.x, lot.y, lot.z, lot.rot, fw + 1.6, hNow + 1.6, fd + 1.6, 0, 0, 23, prog, lot.seed, 0, 1, v);
               if (st.setback && h > 70 && prog > 0.7) {
                 const sh2 = h * 0.22 * smooth(0.7, 1, prog);
                 part(boxList, lot.x, lot.y + hNow, lot.z, lot.rot, fw * 0.62, sh2, fd * 0.62, 0, 0, st.mat, prog, lot.seed + 0.5, pl, 1, v);
@@ -3012,14 +3017,14 @@ Kit.start({
             if (prog > 0.4) for (let c2 = 0; c2 < 18; c2++) {
               const side2 = c2 < 9 ? -1 : 1, t2 = (c2 % 9) / 8 - 0.5;
               const [x2, z2] = at(side2 * lm.w * 0.27, t2 * lm.d * 0.78);
-              part(rndList, x2, y0 + 3, z2, 0, 1.5, 11 * smooth(0.4, 0.8, prog), 1.5, 0, -1, 15, prog, 0.2, pl, 1, 0.3, detail ? 0 : 100);
+              part(rndList, x2, y0 + 3, z2, 0, 1.5, 11 * smooth(0.4, 0.8, prog), 1.5, 0, -1, 15, prog, 0.2, pl, 1, 0.3);
             }
             if (prog > 0.85) part(boxList, lm.x, y0 + 14, lm.z, lm.rot + Math.PI / 2, lm.d * 0.86, 0.9, lm.w * 0.62, 4.5, 1, 15, 1, 0.2, pl, 1, 0.3, 0.6);
             } else if (g.kind === 'cathedral') {
               // The nave rises over the decades, the tower and its spire last.
               const nave = smooth(0, 0.7, prog), tower = smooth(0.4, 1, prog);
               part(boxList, lm.x, y0, lm.z, lm.rot + Math.PI / 2, lm.d * 0.95, Math.max(2, 30 * nave), lm.w * 0.42, 14 * smooth(0.6, 0.75, prog), 1, 16, nave, 0.4, pl, 1, 0.5);
-              if (detail) for (let b2 = 0; b2 < 14; b2++) {
+              for (let b2 = 0; b2 < 14; b2++) {
               // Buttresses down both sides of the nave.
               const side2 = b2 < 7 ? -1 : 1, t2 = ((b2 % 7) / 6 - 0.5) * lm.d * 0.82;
               const [x2, z2] = at(side2 * (lm.w * 0.21 + 1.2), t2);
