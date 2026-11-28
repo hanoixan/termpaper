@@ -908,7 +908,11 @@ mod tests {
         // Frames heard: kept in order, those older than RECENT dropped; a capture told to stop keeps none.
         state().recent.clear();
         let stop = AtomicBool::new(false);
-        let frame = |at: u64| Frame { bands: vec![0.0; BANDS], level: 0.0, at };
+        let frame = |at: u64| Frame {
+            bands: vec![0.0; BANDS],
+            level: 0.0,
+            at,
+        };
         for at in (0..30_000).step_by(1000) {
             keep_heard(&frame(at), &stop);
         }
