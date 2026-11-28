@@ -9,6 +9,7 @@ mod agent_env;
 mod checklist;
 mod clipboard;
 mod layout;
+mod regression;
 mod results;
 mod runner;
 mod server;
@@ -72,6 +73,23 @@ pub struct Args {
     /// A --manual given too is checked first, as a run's start checks it
     #[arg(long)]
     pub list_manual: bool,
+    /// Every step, whatever the regression schedule says (regression.rs): by default a run takes the
+    /// active steps and the due ones, and asks no manual step that is stable and not due
+    #[arg(long)]
+    pub all: bool,
+    /// The regression schedule's plan for the check list (or, with --check naming a folder, every list in
+    /// it): each step active (with why), due or not due, and what a run would take. No window opens. Exits
+    /// 3 when a single list has nothing to run
+    #[arg(long)]
+    pub plan: bool,
+    /// Another folder of results the history is read from, besides --results, the main checkout's and its
+    /// worktrees' harness-results (more than once for several)
+    #[arg(long)]
+    pub history: Vec<PathBuf>,
+    /// The regression report written to this file (Markdown), for every list in --check's folder and every
+    /// platform in the history; no window opens
+    #[arg(long)]
+    pub regression_report: Option<PathBuf>,
     /// The load and soak test's plan (harness/soak/soak.json), run instead of a check list: three windows
     /// looping as fast as they can, sampled, and reported on (reference/designs/soak-test.md). Unfocused
     #[arg(long)]
@@ -125,10 +143,37 @@ pub(crate) fn manual_filter(args: &Args, check: &CheckList) -> Result<Option<Vec
     check.manual_filter(ids).map(Some)
 }
 
-/// Whether a run asks `step`: every automatic step; a manual one unless --auto-only, or a --manual
-/// filter that leaves it out.
-pub(crate) fn asks(step: &checklist::Step, auto_only: bool, manual: Option<&[String]>) -> bool {
-    step.kind == Kind::Auto || (!auto_only && manual.is_none_or(|ids| ids.contains(&step.id)))
+/// Whether a run asks `step`: every automatic step; a manual one unless --auto-only, a --manual filter
+/// that leaves it out, or (without a filter) the regression schedule's plan, which leaves it out when it is
+/// stable and not due.
+pub(crate) fn asks(
+    step: &checklist::Step,
+    auto_only: bool,
+    manual: Option<&[String]>,
+    plan: Option<&regression::CheckPlan>,
+) -> bool {
+    step.kind == Kind::Auto
+        || (!auto_only
+            && match manual {
+                Some(ids) => ids.contains(&step.id),
+                None => plan.is_none_or(|p| p.runs(&step.id)),
+            })
+}
+
+/// What the regression schedule says of step `id` in the summary and the window.
+fn regression_text(plan: &regression::CheckPlan, id: &str) -> Option<String> {
+    let s = plan.step(id).filter(|s| s.here)?;
+    let mut text = s.text(&plan.platform);
+    if plan.all {
+        text.push_str(" (--all: run)");
+    } else if s.runs
+        && s.stable()
+        && s.kind == Kind::Auto
+        && !matches!(s.status, regression::Status::Due { .. })
+    {
+        text.push_str(" (runs: its check runs)");
+    }
+    Some(text)
 }
 
 /// Each step's line in the summary, before the run.
@@ -138,6 +183,7 @@ pub(crate) fn step_lines(
     release: bool,
     auto_only: bool,
     manual: Option<&[String]>,
+    plan: Option<&regression::CheckPlan>,
 ) -> Vec<StepLine> {
     check
         .steps
@@ -154,7 +200,12 @@ pub(crate) fn step_lines(
             skipped_here: !s.applies(platform),
             release_only: s.applies(platform) && !s.here(platform, release),
             not_run: auto_only && s.kind == Kind::Manual,
-            not_rechecked: !auto_only && !asks(s, auto_only, manual),
+            not_rechecked: !auto_only && manual.is_some() && !asks(s, auto_only, manual, None),
+            not_due: s.kind == Kind::Manual
+                && !auto_only
+                && manual.is_none()
+                && !asks(s, auto_only, None, plan),
+            regression: plan.and_then(|p| regression_text(p, &s.id)),
             ..StepLine::default()
         })
         .collect()
@@ -175,6 +226,10 @@ pub struct Session {
     fake_user: Option<Value>,
     /// The manual steps a --manual filter asks (every one without it).
     manual: Option<Vec<String>>,
+    /// The regression schedule's plan (none: every step, as a scripted user's run or --all's).
+    plan: Option<regression::CheckPlan>,
+    /// The commit Termpaper's checkout is at, and whether it had uncommitted changes.
+    commit: Option<(String, bool)>,
     finished: Mutex<bool>,
     /// Held by each of the run's actions (a step's run, an answer, a restart, Finish): one at a time, so
     /// Finish waits for what is in flight, and nothing starts Termpaper again after it.
@@ -185,11 +240,17 @@ pub struct Session {
 impl Session {
     fn new(
         args: Args,
+        plan: Option<regression::CheckPlan>,
         app: Arc<OnceLock<tauri::AppHandle>>,
         area: Option<(f64, f64, f64, f64)>,
     ) -> Result<Session, String> {
         let check = CheckList::load(args.check.as_deref().ok_or("no --check")?)?;
         let manual = manual_filter(&args, &check)?;
+        let commit = args
+            .check
+            .as_deref()
+            .and_then(check_dir)
+            .and_then(|d| regression::head_commit(&d));
         let platform = Platform::here();
         let label = platform_label(args.platform.as_deref(), &platform);
         let stamp = results::stamp(SystemTime::now());
@@ -244,7 +305,12 @@ impl Session {
             args.release,
             args.auto_only,
             manual.as_deref(),
+            plan.as_ref(),
         );
+        let schedule: serde_json::Map<String, Value> = lines
+            .iter()
+            .filter_map(|l| Some((l.id.clone(), json!(l.regression.clone()?))))
+            .collect();
         lock(&results).event(
             "run.start",
             json!({
@@ -252,7 +318,8 @@ impl Session {
                 "platform": label, "os": platform.os, "wsl": platform.wsl,
                 "harness": env!("CARGO_PKG_VERSION"), "unfocused": args.unfocused,
                 "fakeUser": args.fake_user.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                "release": args.release, "autoOnly": args.auto_only, "manual": manual,
+                "release": args.release, "autoOnly": args.auto_only, "manual": manual, "all": args.all,
+                "commit": commit.as_ref().map(|c| &c.0), "dirty": commit.as_ref().map(|c| c.1), "regression": schedule,
                 "steps": check.steps.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "here": s.here(&platform, args.release) })).collect::<Vec<_>>(),
             }),
         );
@@ -269,6 +336,8 @@ impl Session {
             lines: Mutex::new(lines),
             fake_user,
             manual,
+            plan,
+            commit,
             finished: Mutex::new(false),
             actions: Mutex::new(()),
             harness_bounds,
@@ -355,7 +424,12 @@ impl Session {
 
     /// Whether the run asks `step` (asks).
     fn asks(&self, step: &checklist::Step) -> bool {
-        asks(step, self.args.auto_only, self.manual.as_deref())
+        asks(
+            step,
+            self.args.auto_only,
+            self.manual.as_deref(),
+            self.plan.as_ref(),
+        )
     }
 
     fn line_of(&self, id: &str) -> Result<(usize, &checklist::Step), String> {
@@ -441,7 +515,12 @@ impl Session {
         }
         if !self.asks(step) {
             return Err(format!(
-                "step {id} is a manual one: not rechecked (--manual)"
+                "step {id} is a manual one: {}",
+                if self.manual.is_some() {
+                    "not rechecked (--manual)"
+                } else {
+                    results::NOT_DUE
+                }
             ));
         }
         let mut outcome = runner::Outcome::default();
@@ -489,6 +568,14 @@ impl Session {
                 ),
             ),
             ("Run", self.stamp.clone()),
+            (
+                "Commit",
+                match &self.commit {
+                    Some((c, true)) => format!("{c} (with uncommitted changes)"),
+                    Some((c, false)) => c.clone(),
+                    None => "not known".into(),
+                },
+            ),
             ("Termpaper", termpaper),
             ("Profile", self.launch.profile.display().to_string()),
             (
@@ -505,6 +592,16 @@ impl Session {
         if let Some(ids) = &self.manual {
             header.push(("Manual", results::manual_header(ids)));
         }
+        header.push((
+            "Selection",
+            match &self.plan {
+                _ if self.args.all => "every step (--all)".into(),
+                Some(_) => {
+                    "the regression schedule: active and due steps (--all runs every one)".into()
+                }
+                None => "every step (a scripted user's run)".into(),
+            },
+        ));
         let text = results::summary(
             &format!("{}: {}", self.check.title, self.label),
             &header,
@@ -634,6 +731,120 @@ impl runner::Target for Session {
     }
 }
 
+/// The folder a check list is in.
+fn check_dir(path: &Path) -> Option<PathBuf> {
+    std::path::absolute(path)
+        .ok()?
+        .parent()
+        .map(Path::to_path_buf)
+}
+
+/// What the regression schedule reads for a check list at `path`: the history (results.rs's folders, from
+/// this checkout, the main one and its worktrees, and --history), its commits, and the repository.
+fn regression_context(args: &Args, path: &Path) -> regression::Context {
+    let roots = check_dir(path).and_then(|d| regression::checkout_roots(&d));
+    let dirs = regression::history_dirs(
+        &args.results,
+        roots.as_ref().map(|(_, main)| main.as_path()),
+        &args.history,
+    );
+    let index = args.results.join("regression-index.json");
+    let mut history =
+        regression::load_history(&dirs, args.results.is_dir().then_some(index.as_path()));
+    regression::Commits::new(&dirs).fill(&mut history);
+    regression::Context {
+        history,
+        repo: roots.map(|(root, _)| regression::Repo::new(root)),
+        now: SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64),
+    }
+}
+
+/// --plan and --regression-report: the plan of each list (`path`, or every list in it), printed, or the
+/// report written; the exit code (3: a single list with nothing to run).
+fn plan_only(args: &Args, path: &Path) -> Result<i32, String> {
+    let files: Vec<PathBuf> = if path.is_dir() {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let name = p.file_name().unwrap_or_default().to_string_lossy();
+                name.ends_with(".json") && !name.ends_with(".fake.json")
+            })
+            .collect();
+        files.sort();
+        files
+    } else {
+        vec![path.to_path_buf()]
+    };
+    let first = files.first().ok_or("no check lists there")?;
+    let mut ctx = regression_context(args, first);
+    let here = platform_label(args.platform.as_deref(), &Platform::here());
+    let mut plans = Vec::new();
+    for file in &files {
+        let check = CheckList::load(file)?;
+        if args.regression_report.is_some() {
+            let labels: std::collections::BTreeSet<String> = ctx
+                .history
+                .iter()
+                .filter(|r| r.check == check.name)
+                .map(|r| r.platform.clone())
+                .collect();
+            for label in labels {
+                plans.push(regression::plan(
+                    &mut ctx,
+                    &check,
+                    file,
+                    &label,
+                    args.release,
+                    args.all,
+                ));
+            }
+        } else {
+            plans.push(regression::plan(
+                &mut ctx,
+                &check,
+                file,
+                &here,
+                args.release,
+                args.all,
+            ));
+        }
+    }
+    if let Some(report) = &args.regression_report {
+        let dirs = regression::history_dirs(
+            &args.results,
+            check_dir(first)
+                .and_then(|d| regression::checkout_roots(&d))
+                .as_ref()
+                .map(|(_, main)| main.as_path()),
+            &args.history,
+        );
+        let checks: Vec<(CheckList, PathBuf)> = files
+            .iter()
+            .filter_map(|f| Some((CheckList::load(f).ok()?, f.clone())))
+            .collect();
+        let replayed = match &ctx.repo {
+            Some(repo) => regression::replay(&ctx.history, &checks, &repo.root),
+            None => Default::default(),
+        };
+        let text = regression::report(&plans, &replayed, &dirs, ctx.history.len(), ctx.now);
+        std::fs::write(report, text).map_err(|e| format!("{}: {e}", report.display()))?;
+        println!("{}", report.display());
+        return Ok(0);
+    }
+    for plan in &plans {
+        print!("{}", plan.listing());
+    }
+    Ok(if plans.len() == 1 && !plans[0].selected() {
+        3
+    } else {
+        0
+    })
+}
+
 /// --list-manual's output: a line per manual step, `id: title`.
 pub(crate) fn manual_list(check: &CheckList) -> String {
     check
@@ -674,6 +885,20 @@ fn harness_init(session: State) -> Value {
         "fakeUser": session.fake_user,
         "autoOnly": session.args.auto_only,
         "manual": session.manual,
+        "notAsked": lock(&session.lines).iter().map(|l| {
+            if l.kind != "manual" || l.skipped_here || l.release_only {
+                None
+            } else if l.not_run {
+                Some(results::NOT_RUN)
+            } else if l.not_rechecked {
+                Some(results::NOT_RECHECKED)
+            } else if l.not_due {
+                Some(results::NOT_DUE)
+            } else {
+                None
+            }
+        }).collect::<Vec<_>>(),
+        "regression": lock(&session.lines).iter().map(|l| l.regression.clone()).collect::<Vec<_>>(),
     })
 }
 
@@ -873,6 +1098,13 @@ pub fn run() {
         print!("{}", manual_list(&check));
         std::process::exit(0);
     }
+    // The regression schedule's plan, or its report: no window.
+    if args.plan || args.regression_report.is_some() {
+        let Some(path) = args.check.clone() else {
+            fail("--plan and --regression-report read check lists: give --check (a list, or their folder)");
+        };
+        std::process::exit(plan_only(&args, &path).unwrap_or_else(|e| fail(&e)));
+    }
     let plan = match (&args.check, &args.soak) {
         (Some(check), None) => ("check list", check.clone()),
         (None, Some(soak)) => ("soak plan", soak.clone()),
@@ -905,6 +1137,24 @@ pub fn run() {
             fail(&e);
         }
     }
+    // The steps the run takes: the regression schedule's, unless --all or a scripted user's run.
+    let check_plan = match &args.check {
+        Some(path) if args.fake_user.is_none() => {
+            let check = CheckList::load(path).unwrap_or_else(|e| fail(&e));
+            let label = platform_label(args.platform.as_deref(), &Platform::here());
+            let mut ctx = regression_context(&args, path);
+            let plan = regression::plan(&mut ctx, &check, path, &label, args.release, args.all);
+            eprint!("{}", plan.listing());
+            if !plan.selected() {
+                fail(&format!(
+                    "{} on {label}: nothing to run, every step stable and not due (--all runs it)",
+                    check.name
+                ));
+            }
+            Some(plan)
+        }
+        _ => None,
+    };
     // A run of the automatic steps alone, or a soak, has no one at it: nothing of it takes the focus.
     args.unfocused |= args.auto_only || args.soak.is_some();
     #[cfg(target_os = "macos")]
@@ -961,6 +1211,7 @@ pub fn run() {
             }
             let session = Arc::new(Session::new(
                 args.clone(),
+                check_plan.clone(),
                 slot.clone(),
                 work_area(&handle),
             )?);
@@ -1125,11 +1376,11 @@ mod tests {
             wsl: false,
         };
         let manual = ["cursor-look".to_string()];
-        let lines = step_lines(&check, &windows, false, false, Some(&manual));
+        let lines = step_lines(&check, &windows, false, false, Some(&manual), None);
         for (step, line) in check.steps.iter().zip(&lines) {
             let named = step.id == "cursor-look";
             assert_eq!(
-                asks(step, false, Some(&manual)),
+                asks(step, false, Some(&manual), None),
                 step.kind == Kind::Auto || named
             );
             assert_eq!(
@@ -1141,10 +1392,10 @@ mod tests {
             assert!(!line.not_run);
         }
         // Without a filter, or under --auto-only, nothing is "not rechecked".
-        assert!(step_lines(&check, &windows, false, false, None)
+        assert!(step_lines(&check, &windows, false, false, None, None)
             .iter()
             .all(|l| !l.not_rechecked));
-        assert!(step_lines(&check, &windows, false, true, None)
+        assert!(step_lines(&check, &windows, false, true, None, None)
             .iter()
             .all(|l| !l.not_rechecked && (l.kind == "auto" || l.not_run)));
         // The summary: the others not rechecked, neither failed nor unanswered.

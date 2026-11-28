@@ -2,6 +2,8 @@
   "name": "command-history",
   "title": "Previous commands in the pane menu",
   "description": "Hand check of Remember previous commands: off by default; on, each pane keeps the last 16 unique commands typed at its shell's prompt, as the shell marks them (OSC 133 B to C), in the pane menu's Previous Commands dropdown; one chosen is typed at the prompt as a paste, never run; they are saved with the pane and back after a restart; off again, the menu has none. The shell is given prompt marks by the check itself (PowerShell's prompt and Enter key, bash's PS1 and PS0, zsh's PS1 and preexec), as a shell integration does; then (own-hook) a plain shell as Termpaper starts it, marked by Termpaper's own prompt hook.",
+  "watches": ["src/command-history.ts", "src/pane-menu.ts", "src/pane-right-click.ts", "src/context-menu.ts", "src/last-command.ts", "src/styles/menus.css"],
+  "dependsOn": ["settings", "keys", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "off-by-default",
@@ -121,6 +123,7 @@
     },
     {
       "id": "the-look",
+      "watches": ["src/pane-menu.ts", "src/command-history.ts", "src/pane-right-click.ts", "src/styles/menus.css"],
       "title": "The dropdown's look",
       "text": "In the capture of the second step (or Settings > Remember previous commands on, then Shift+right click in a pane whose shell marks its prompts): Previous Commands with its arrow, its commands indented under it in the terminal's font, a long one cut with an ellipsis, the menu inside the window.",
       "kind": "manual",

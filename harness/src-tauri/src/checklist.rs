@@ -145,6 +145,13 @@ pub struct CheckList {
     /// only with this, and only under --auto-only, where no one is at the desktop to be copying.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub system_clipboard: bool,
+    /// The source paths the list covers, as globs from the repository's root (`*` within a segment, `**`
+    /// across them): a change to one makes its stable steps active again (regression.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watches: Vec<String>,
+    /// The shared paths it depends on, by name (regression.rs SHARED): a change to one does too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
     pub steps: Vec<Step>,
 }
 
@@ -189,6 +196,12 @@ pub struct Step {
     /// (runner.rs). What the check stands for rests on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required: Option<String>,
+    /// The source paths this step covers, in place of its list's `watches` (regression.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watches: Option<Vec<String>>,
+    /// Runs every run, however long it has passed (regression.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -335,6 +348,18 @@ fn check_platforms(what: &str, list: &Option<Vec<String>>) -> Result<(), String>
     }
 }
 
+fn check_watches(what: &str, globs: &[String]) -> Result<(), String> {
+    match globs
+        .iter()
+        .find(|g| g.trim().is_empty() || g.contains('\\') || g.starts_with('/') || g.contains(".."))
+    {
+        Some(g) => Err(format!(
+            "{what}: {g:?} is not a path from the repository's root, with forward slashes"
+        )),
+        None => Ok(()),
+    }
+}
+
 impl CheckList {
     /// Reads and checks a check list.
     pub fn load(path: &Path) -> Result<CheckList, String> {
@@ -358,6 +383,15 @@ impl CheckList {
         }
         if self.steps.is_empty() {
             return Err("no steps".into());
+        }
+        check_watches("watches", &self.watches)?;
+        for name in &self.depends_on {
+            if !crate::regression::SHARED.iter().any(|g| g.name == name) {
+                let names: Vec<&str> = crate::regression::SHARED.iter().map(|g| g.name).collect();
+                return Err(format!(
+                    "dependsOn: no shared paths {name} (one of {names:?})"
+                ));
+            }
         }
         let mut seen = HashSet::new();
         // A {{name}} in an expect, filled in when the step runs.
@@ -399,6 +433,12 @@ impl CheckList {
                 }
             }
             check_platforms(&what, &step.platforms)?;
+            if let Some(watches) = &step.watches {
+                if watches.is_empty() {
+                    return Err(format!("{what}: watches names no path"));
+                }
+                check_watches(&what, watches)?;
+            }
             if let Some(why) = &step.required {
                 if why.trim().is_empty() {
                     return Err(format!("{what}: required says why"));
@@ -589,6 +629,16 @@ mod tests {
                     json!([{ "id": "a", "title": "T", "text": "x", "kind": "manual", "colour": 1 }]),
                 ),
                 "unknown field",
+            ),
+            (
+                json!({ "name": "smoke", "title": "S", "dependsOn": ["nowhere"], "steps": [auto("a")] })
+                    .to_string(),
+                "no shared paths nowhere",
+            ),
+            (
+                json!({ "name": "smoke", "title": "S", "watches": ["src\\a.ts"], "steps": [auto("a")] })
+                    .to_string(),
+                "not a path from the repository's root",
             ),
         ];
         for (text, want) in cases {

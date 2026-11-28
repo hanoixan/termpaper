@@ -2,6 +2,8 @@
   "name": "font-keys",
   "title": "Font size keys: Ctrl++, Ctrl+- and Ctrl+0 (Cmd's on macOS)",
   "description": "The font size keys zoom the focused pane a point a press, as a Ctrl+wheel step does, and Ctrl+0 puts back the Settings size; on macOS they take Cmd instead. Whatever keyboard mode the program asked for (win32-input-mode on Windows, kitty flags 11 elsewhere, which report every key and its release), the program reads nothing of them, press or release: harness/checks/assets/keys_probe.py prints every key event it reads. The automatic steps press keys in the pane through its own input (pane.key) and read its font size (pane.input), with no window focused (run with -AutoOnly). The manual steps are the real keyboard and the wheel, and on macOS a release after Cmd+=.",
+  "watches": ["src/wheel-zoom.ts", "src/key-bindings.ts", "harness/checks/assets/keys_probe.py"],
+  "dependsOn": ["keys", "settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",

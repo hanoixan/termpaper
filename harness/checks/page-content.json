@@ -2,6 +2,8 @@
   "name": "page-content",
   "title": "Allow Page Content: Ask First, Always, Ignore",
   "description": "Settings' Allow Page Content (it replaced Always allow content from programs): Always shows a program's content without asking; Ask First asks once each time a program runs, its output held until answered; Ignore never asks or shows, and the pane says so once a run, at its top where the consent bar asks. A probe program sends content items and a canvas page; the pane's content, consent bar, notice and consent are read through the page (run with -AutoOnly), and looked at by hand.",
+  "watches": ["src/styles/panes.css", "harness/checks/assets/page_content_probe.py"],
+  "dependsOn": ["pages", "settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",

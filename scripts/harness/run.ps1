@@ -3,8 +3,9 @@
 # profile) to its left. Both take the focus, as any app the user starts: the user is at them. Builds both
 # first unless -NoBuild.
 #
-#   powershell -File scripts\harness\run.ps1 [-Check smoke] [-NoBuild] [-Platform windows] [-Results <folder>] [-Target <folder>] [-Release] [-AutoOnly | -Manual <id,id>]
+#   powershell -File scripts\harness\run.ps1 [-Check smoke] [-NoBuild] [-Platform windows] [-Results <folder>] [-Target <folder>] [-Release] [-AutoOnly | -Manual <id,id>] [-All]
 #   powershell -File scripts\harness\run.ps1 -Check ui-design -ListManual
+#   powershell -File scripts\harness\run.ps1 -Check ui-design|all -Plan [-Release] [-All]
 #
 # -Release runs the steps kept for the release tests too (a step's "release": the file dialog's, for now),
 # which are skipped otherwise.
@@ -17,6 +18,13 @@
 # is not one of the check's manual steps is refused before anything starts, naming them; not with -AutoOnly.
 # -ListManual prints the check's manual steps (id: title) and starts nothing; it builds nothing either, so
 # it reads the check with the harness already built.
+#
+# The regression schedule (README.md "Dev harness"): a run takes the steps that are active (new, not yet
+# stable, failed of late, or what they cover changed since their last pass, each with its reason) and the
+# stable ones that are due (a week since their last pass here, or -Release); a stable manual step that is
+# not due is not asked ("regression: not due"). Before it starts, the run prints that plan; a check with
+# nothing to run is not started. -All runs every step. -Plan prints the plan alone, for the check or, with
+# -Check all, every one, and starts and builds nothing (it reads the check with the harness already built).
 #
 # -Target is where Termpaper's dev-harness build goes and runs from: a folder of src-tauri\target
 # (build.ps1's -Target), for a run beside a dev-harness Termpaper already running from the usual one.
@@ -32,7 +40,9 @@ param(
   [switch]$Release,
   [switch]$AutoOnly,
   [string[]]$Manual = @(),
-  [switch]$ListManual
+  [switch]$ListManual,
+  [switch]$All,
+  [switch]$Plan
 )
 $ErrorActionPreference = 'Stop'
 if ($Target -notmatch '^src-tauri[\\/]target[\\/][A-Za-z0-9._-]+$') { Write-Error "-Target '$Target': a folder in src-tauri\target, as src-tauri\target\dev-harness-check (a bare name would land at the repository's root)" }
@@ -59,6 +69,22 @@ if ($ListManual) {
   exit 0
 }
 if (-not $Results) { $Results = Join-Path $repo 'harness-results' }
+# The regression schedule's plan, printed: the harness's --plan, which opens no window. Its exit code: 0,
+# or 3 when the check has nothing to run.
+function Show-Plan {
+  $target = if ($Check -eq 'all') { Join-Path $repo 'harness\checks' } else { $checkFile }
+  foreach ($f in @($harness, $target)) { if (-not (Test-Path $f)) { Write-Error "missing: $f (build with scripts\harness\build.ps1)" } }
+  New-Item -ItemType Directory -Force $Results | Out-Null
+  $list = @('--check', $target, '--plan', '--results', $Results, '--platform', $Platform)
+  if ($Release) { $list += '--release' }
+  if ($All) { $list += '--all' }
+  Write-Host -NoNewline (& $harness @list | Out-String)
+  $LASTEXITCODE
+}
+if ($Plan) {
+  $code = Show-Plan
+  exit $(if ($code -eq 3) { 0 } else { $code })
+}
 if (-not $NoBuild) {
   & (Join-Path $PSScriptRoot 'build.ps1') -Target $Target
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -67,11 +93,18 @@ $termpaper = Join-Path $repo (Join-Path $Target 'release\termpaper.exe')
 foreach ($f in @($harness, $termpaper, $checkFile)) { if (-not (Test-Path $f)) { Write-Error "missing: $f (build with scripts\harness\build.ps1)" } }
 # A -Manual filter's mistakes, said here: the harness started below has no console to say them in.
 if ($Manual.Count -gt 0) { Get-ManualSteps $Manual | Out-Null }
+$code = Show-Plan
+if ($code -eq 3) {
+  Write-Host "nothing to run: every step of $Check is stable and not due on $Platform (-All runs it)"
+  exit 0
+}
+if ($code -ne 0) { Write-Error "the harness could not plan the run ($code)" }
 New-Item -ItemType Directory -Force $Results | Out-Null
 $argList = @('--check', "`"$checkFile`"", '--termpaper', "`"$termpaper`"", '--results', "`"$Results`"", '--platform', $Platform)
 if ($Release) { $argList += '--release' }
 if ($AutoOnly) { $argList += '--auto-only' }
 if ($Manual.Count -gt 0) { $argList += @('--manual', ($Manual -join ',')) }
+if ($All) { $argList += '--all' }
 $proc = Start-Process -FilePath $harness -ArgumentList $argList -WorkingDirectory $repo -PassThru
 Write-Host "harness started (pid $($proc.Id)) with $checkFile"
 if ($Manual.Count -gt 0) { Write-Host "manual steps asked: $($Manual -join ', ') (the others: not rechecked)" }

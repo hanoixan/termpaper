@@ -2,6 +2,8 @@
   "name": "smoke",
   "title": "Smoke check",
   "description": "The harness's own run, on each platform: Termpaper starts from a scratch profile beside the check list, connects back, takes commands, shows its windows, Settings and log, and starts again with the same profile. The harness runs all of it by itself; you only look at Termpaper and the harness at the end.",
+  "watches": ["src-tauri/src/crash.rs", "src/styles/settings.css", "src/styles/titlebar.css"],
+  "dependsOn": ["settings", "xterm", "pane-core", "app-shell", "rust-core", "webview"],
   "steps": [
     {
       "id": "connected",

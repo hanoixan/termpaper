@@ -2,6 +2,8 @@
   "name": "glamify",
   "title": "glamify",
   "description": "examples/glamify.py runs bash (WSL's, on Windows) inside a Termpaper pane; the harness types commands whose output has shapes (a table, a commit graph, a diagram, a full-screen top) and captures the window after each, to see them upgraded in place.",
+  "watches": ["examples/glamify.py", "examples/glamify_lib/**"],
+  "dependsOn": ["pages", "settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",

@@ -2,6 +2,8 @@
   "name": "update-restore",
   "title": "Every window back after an update",
   "description": "Hand check of the restore after an update: Termpaper saves and closes for an update (as an installer, the in-app updater or Restart after a package's upgrade ask), and its next start brings every window back at once as it was, with no launch window: its place and size, tabs, splits, each pane's folder and history, tab titles, a free window and a set's window alike, the set's window still in its set even though its set was saved without its latest tab. The harness does nearly all of it; the hand steps are what needs your eye, and the real installers (release tests).",
+  "watches": ["src/updates.ts", "src-tauri/src/updates.rs", "src/window-sets.ts", "src/window-set-manager.ts", "src-tauri/src/window_sets.rs", "src-tauri/src/kwin.rs", "src/scrollback.ts", "src/styles/dialogs.css"],
+  "dependsOn": ["settings", "xterm", "pane-core", "app-shell", "rust-core", "webview"],
   "steps": [
     {
       "id": "windows-before",
@@ -108,6 +110,7 @@
     },
     {
       "id": "real-update",
+      "watches": ["src/updates.ts", "src-tauri/src/updates.rs", "src-tauri/src/installer.rs", "src-tauri/src/flatpak.rs", "src-tauri/src/appimage.rs", "src-tauri/src/desktop_entry.rs", "src-tauri/windows/**", "src-tauri/linux/**", "src/window-session.ts", "src-tauri/src/session.rs", "src-tauri/src/window_sets.rs", "src/settings-panel.ts"],
       "title": "A real update brings the windows back",
       "text": "With an installed copy of the previous release (Windows: its installer; a .deb or .rpm, or the app in Applications): open two windows, one in a set, with output in their panes. Then update it as a user does: Settings > Updates > Install and restart; or run the new installer over it (Windows, NSIS and MSI); or upgrade the package (sudo apt install ./termpaper_*.deb, or dnf) or drag the new app into Applications, then Settings > Updates > Restart. Each time every window comes back at once, as it was, with its history.",
       "kind": "manual",

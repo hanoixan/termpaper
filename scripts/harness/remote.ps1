@@ -1,6 +1,6 @@
 # The dev harness on another machine, from Windows over SSH: perfbox (Linux, KDE) or the Mac.
 #
-#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly | -Manual <id,id>]
+#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly | -Manual <id,id>] [-All]
 #   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action start -Soak [-SoakMinutes 1440] [-SampleMinutes 5]
 #                                              [-FirstReportMinutes 60] [-ReportMinutes 60] [-WarmupMinutes 60]
 #
@@ -16,9 +16,13 @@
 #            -Manual a,b: run.sh --manual a,b, only those manual steps asked (every automatic one runs, the
 #            other manual ones are "not rechecked"); run.sh refuses an id the check has no manual step by,
 #            naming them, before anything starts there. run.ps1 -Check <name> -ListManual lists them here.
+#            The run takes the regression schedule's steps (run.sh prints its plan, and starts nothing if the
+#            check has nothing to run there); -All: run.sh --all, every step.
 #            -Soak: the load and soak test instead (scripts/soak.sh --no-build --detach), with its minutes.
 #   stop     the soak test running there ends early, writing its report (scripts/soak.sh --stop).
-#   collect  that machine's harness-results, copied into this repository's harness-results.
+#   collect  that machine's harness-results, copied into this repository's harness-results, with each harness
+#            clone's reflog there (harness-results\<platform>\reflogs\), which gives the regression schedule
+#            the commit of a run whose log does not say it.
 #
 # Settings, as parameters or environment variables (as scripts\ci.ps1 -Mac takes them):
 #   -MacHost  TERMPAPER_MAC_HOST  the Mac, as ssh takes it (user@host)
@@ -36,6 +40,7 @@ param(
   [string]$Dir = 'termpaper-harness',
   [switch]$AutoOnly,
   [string[]]$Manual = @(),
+  [switch]$All,
   [switch]$Soak,
   [double]$SoakMinutes = 1440,
   [double]$SampleMinutes = 5,
@@ -110,12 +115,27 @@ switch ($Action) {
     }
     $autoOnlyArg = if ($AutoOnly) { ' --auto-only' } else { '' }
     $manualArg = if ($Manual.Count -gt 0) { " --manual '$($Manual -join ',')'" } else { '' }
-    Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg$manualArg"
+    $allArg = if ($All) { ' --all' } else { '' }
+    Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg$manualArg$allArg"
   }
   'collect' {
     New-Item -ItemType Directory -Force (Join-Path $repo 'harness-results') | Out-Null
     cmd /c "$sshLine `"tar -C $dir -cf - harness-results`" | tar -C `"$repo`" -xf -"
     if ($LASTEXITCODE -ne 0) { throw 'copying the results failed' }
-    Write-Host "collected into $(Join-Path $repo 'harness-results')"
+    # Each harness clone's HEAD over time (its reflog), so the regression schedule knows the commit of a run
+    # whose log does not say it: <results>\<platform>\reflogs\<clone>.txt.
+    $platform = if ($Target -eq 'mac') { 'mac' } else { 'perfbox' }
+    $reflogs = Join-Path $repo "harness-results\$platform\reflogs"
+    New-Item -ItemType Directory -Force $reflogs | Out-Null
+    # No double quotes in it: Windows PowerShell drops them from a native program's arguments.
+    $lines = & $sshExe @sshOptions $remote 'for d in termpaper-harness*; do if [ -d $d/.git ]; then echo clone: $d; git -C $d reflog --date=unix --format=%H%x20%gd; fi; done; true'
+    if ($LASTEXITCODE -ne 0) { throw 'reading the clones'' reflogs failed' }
+    $name = $null; $text = @{}
+    foreach ($line in $lines) {
+      if ($line -match '^clone: ([A-Za-z0-9._-]+)$') { $name = $Matches[1]; $text[$name] = New-Object System.Collections.Generic.List[string] }
+      elseif ($name) { $text[$name].Add($line) }
+    }
+    foreach ($n in $text.Keys) { [IO.File]::WriteAllLines((Join-Path $reflogs "$n.txt"), $text[$n]) }
+    Write-Host "collected into $(Join-Path $repo 'harness-results') (and $($text.Count) clones' reflogs)"
   }
 }

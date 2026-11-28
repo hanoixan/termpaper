@@ -2,6 +2,8 @@
   "name": "ui-design",
   "title": "The UI design changes: buttons, tabs, panes, Settings' search, cursors",
   "description": "NEXT.md's UI Design Changes, measured where they can be (gaps, fonts, sizes and the strip's height, the corner radius, colours, the ellipses, the view on hover with its timings, Pane Settings' slides, the search's finds and dividers, the field menus, the cursors' styles, blink and defaults from the start) through the page's own events, with no window focused (run with -AutoOnly), and looked at by hand for the rest.",
+  "watches": ["src/tab-look.ts", "src/tab-fit.ts", "src/tab-hover.ts", "src/tab-drag.ts", "src/strip-wheel.ts", "src/tab-focus-mode.ts", "src/cursor-style.ts", "src/pane-config.ts", "src/context-menu.ts", "src/clipboard.ts", "src/mini-split.ts", "src-tauri/src/frame.rs", "src/styles/*.css", "harness/checks/assets/background_page.html"],
+  "dependsOn": ["settings", "keys", "xterm", "background-core", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",
@@ -1219,6 +1221,7 @@
     },
     {
       "id": "tabs-look",
+      "watches": ["src/tab-manager.ts", "src/tab-look.ts", "src/tab-fit.ts", "src/titles.ts", "src/set-text.ts", "src/text-centre.ts", "src/styles/titlebar.css", "src/styles/tab-status.css", "src/styles/tokens.css"],
       "title": "The tabs' look",
       "kind": "manual",
       "text": "Open three tabs; in one, set a long title (PowerShell: $host.ui.RawUI.WindowTitle = 'a very long title for the ellipsis check'; bash or zsh: printf '\\e]0;a very long title for the ellipsis check\\a'). Look at the strip: each tab's two upper corners rounded, the lower ones square, a 2 px line of the title bar above the tabs; the title on top, larger, and below it, smaller, the shell; the activity glyph at the right of each tab you have not selected, where its close button would be, as big (move the mouse over such a tab: its close button shows there instead, so a click where the glyph was closes it; 12.8 px at the default sizes); the selected tab shows its close button and no glyph; with Show tab activity off, the other tabs show neither until hovered; the selected tab shows no title, it has the focused pane's dotted line round its top and sides (the same colour, width and dots, along both corners, open at its bottom), and every other tab a 1 px solid outline in the selected tab's background colour, and its colour runs on into its pane bar below (at 100 %, 150 % and 200 % scale where you can); the long title shows its start and its end with an ellipsis between, cut to the tab's width. Open tabs until they do not fit: each keeps its width, the tab bar fades out at an edge where tabs are out of view and scrolls with Shift+wheel, and the selected tab is always brought into view whole (click one half out of view, choose one with the keyboard: Alt+Up from a pane, then Alt+Left/Right; open a new one; drag one along: held near an edge, the strip scrolls under it, faster nearer the edge, and after the drop the moved tab shows whole). Clicking a tab half out of view brings it into view without showing the tab that slides under the mouse. In Settings, under View tab on hover: Tab title size (0 hides the titles), Tab shell size (0 hides the shell line; both at 0 leave 8 px tabs) and Tab width (16 to 256 px) change the tabs at once, and the strip grows and shrinks with the sizes, the tabs still 2 px below its top and running into the pane bar; the close button never taller than the shell line.",
@@ -1235,6 +1238,7 @@
     },
     {
       "id": "hover-feel",
+      "watches": ["src/tab-manager.ts", "src/tab-hover.ts", "src/strip-wheel.ts", "src/background-page.ts", "src/pane-backdrop.ts", "src/styles/titlebar.css"],
       "title": "View tab on hover with the real mouse",
       "kind": "manual",
       "text": "With several tabs, move the mouse over each: its panes show at once, with no flicker of spaced-out letters as they appear, and the selected tab stays selected (its pane keeps the keyboard). Set a webpage background (Settings, Background: Webpage) and hover again: only the hovered tab's text shows, none of the selected tab's through it; the same with an image background below 100 % opacity; off the strip, the selected tab's text is back at once. Move off the strip: the selected tab's panes again. Open tabs until the strip overflows, hold the mouse still over it and turn the wheel with Shift: the view does not flash through the tabs passing under the mouse, and shows the one under it once you stop. Turn View tab on hover off in Settings (under Show tab activity): hovering changes nothing.",
@@ -1248,6 +1252,7 @@
     },
     {
       "id": "pane-settings-look",
+      "watches": ["src/pane-config.ts", "src/pane-header.ts", "src/settings-panel.ts", "src/styles/settings.css", "src/styles/dialogs.css"],
       "title": "Pane Settings' slide-in and slide-out",
       "kind": "manual",
       "text": "Press a pane's gear: Pane Settings slide in from the pane's right, under its bar, as Settings slides in from the window's right, with the same header (its title, and a × that closes them). In a narrow pane they take the pane's width. The pane's text does not move as they open or close: they lie over it. Press the gear again, Escape, the ×, or click outside: each time they slide back out to the right at the same speed as Settings does, not vanishing at once.",
@@ -1264,6 +1269,7 @@
     },
     {
       "id": "search-feel",
+      "watches": ["src/settings-search.ts", "src/settings-panel.ts", "src/context-menu.ts", "src/styles/settings.css", "src/styles/menus.css"],
       "title": "Settings' search by hand",
       "kind": "manual",
       "text": "Open Settings and type in the search right of its title: colour, panel, picture, transparency, caret. Each shows only what it finds, a line between what lies in different sections, Color override opened where it finds something in it. Escape clears the field (the panel stays); Escape again closes it. The field shows no engine clear button, suggestions or spelling marks, and a right click in it shows Termpaper's own Cut, Copy, Paste, Select All: select some text, Copy, then paste it in a pane: it is the text, and Settings stayed open. The same in Pane Settings' Starting folder.",
@@ -1277,6 +1283,7 @@
     },
     {
       "id": "cursor-look",
+      "watches": ["src/cursor-style.ts", "src/split-view.ts", "src/main.ts", "src/mini-split.ts", "src/settings.ts", "src/settings-panel.ts"],
       "title": "The cursors by hand",
       "kind": "manual",
       "text": "Click into Termpaper's pane first, so its window is the active one (with the harness's window active, every pane shows the Unfocused Cursor). Without touching Settings: the pane with the keyboard shows a Blinking Vertical Line (half a second on, half off), and after a split the other pane a Faint Vertical Line. Then in Settings, between Mini split rows and Hide scroll bar, try each Focused Cursor (Block, Vertical Line, Blinking Vertical Line) and each Unfocused Cursor (Invisible, Block outline, Faint Vertical Line, Vertical Line), closing Settings to look (while it is open it has the keyboard). Click into the other pane: the styles go with the focus.",
