@@ -2290,7 +2290,9 @@ Kit.start({
         const surfAt = (x) => across(ground.surf, x);
         const roles = rolesFor(plan, st.done);
         const tier = k.tier;
-        const cap = [140, 300, 560, MAX_SPRITES][tier];
+        // (the same share of the colony shown whatever the tier: in screen space every window draws its part
+        // of the same farm)
+        const cap = 300;
 
         // ---- The nest's pieces into the mask.
         let np = 0;

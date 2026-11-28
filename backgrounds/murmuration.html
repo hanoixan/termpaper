@@ -1276,7 +1276,8 @@ Kit.start({
     return {
       draw(t) {
         // The birds: the setting's count, more or fewer by the quality's tier (and never changing with it).
-        const birds = Math.min(65536, Math.round(k.num('birds', 32768, 1024, 65536) * k.tiered(0.5, 1, 1.25, 1.5)));
+        // (the setting's count alone, whatever the tier: in screen space every window draws its part of the same scene)
+        const birds = Math.min(65536, Math.round(k.num('birds', 32768, 1024, 65536)));
         const flocks = Math.round(k.num('flocks', 1, 1, 3));
         const wind = k.num('wind', 1, 0, 2);
         const [top, mid, low] = DUSKS[String(k.param('dusk', 'amber'))] || DUSKS.amber;
@@ -1311,7 +1312,7 @@ Kit.start({
           }
         }
         const split = k.gate('low', 0.5);
-        shown = { birds, drawn: birds, flocks, split: +split.toFixed(2) };
+        shown = { plan: `${birds}|${flocks}`, birds, drawn: birds, flocks, split: +split.toFixed(2) };
         gl.viewport(0, 0, k.width, k.height);
         gl.disable(gl.BLEND);
         gl.useProgram(sky);

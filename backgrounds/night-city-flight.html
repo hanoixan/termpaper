@@ -2426,8 +2426,11 @@ Kit.start({
     };
     make(k.width, k.height);
     // The seed turns and flips the route, and starts it somewhere round the loop.
-    const flipX = k.rand(k.seed, 'flip') < 0.5, swap = k.rand(k.seed, 'swap') < 0.5, start = Math.floor(k.rand(k.seed, 'start') * route.length);
+    // (read from the seed each time: a window that joins screen space takes seed 413 without loading again,
+    // and its route must then be every other window's)
+    let flipX = false, swap = false, start = 0, routeFor = null;
     const node = (i) => {
+      if (routeFor !== k.seed) { routeFor = k.seed; flipX = k.rand(k.seed, 'flip') < 0.5; swap = k.rand(k.seed, 'swap') < 0.5; start = Math.floor(k.rand(k.seed, 'start') * route.length); }
       let [x, z] = route[mod(i + start, route.length)];
       if (swap) [x, z] = [z, x];
       if (flipX) x = PERIOD - 1 - x;
@@ -2529,7 +2532,7 @@ Kit.start({
      */
     let parkedFor = '', parked = [];
     const parkedNear = (cb, R) => {
-      const key = `${cb[0]},${cb[1]},${R}`;
+      const key = `${k.seed},${cb[0]},${cb[1]},${R}`;
       if (key === parkedFor) return parked;
       parkedFor = key;
       parked = [];
@@ -2595,7 +2598,11 @@ Kit.start({
         };
         for (const c of carCounts) { c[0] = 0; c[1] = 0; }
         const fineWithin = k.tiered(30, 50, 80, 110);
+        // The plan's signature: every car's place, heading and model (to a centimetre), the same in every window
+        // that draws this moment (the harness compares windows' in screen space).
+        let plan = 0x811c9dc5;
         const addCar = (x, z, heading, paint, model, braking, lit) => {
+          for (const v of [x * 100, z * 100, heading * 1000, model, paint, braking]) plan = Math.imul(plan ^ (Math.round(v) | 0), 0x01000193);
           const [rx, rz] = rel(x, z);
           const d = Math.hypot(rx, rz);
           if (d > 330) return;
@@ -2664,7 +2671,8 @@ Kit.start({
           }
         }
         // The parked cars, dark.
-        for (const p of parkedNear(camBlock, k.tiered(1, 1, 2, 3))) addCar(p[0], p[1], p[2], p[3], p[4], 0, false);
+        // (two blocks round, whatever the tier: in screen space every window draws its part of the same street)
+        for (const p of parkedNear(camBlock, 2)) addCar(p[0], p[1], p[2], p[3], p[4], 0, false);
         // The street lamps' heads (every LAMPS_AT along each side of each street near the camera), their
         // reflections; the signals at the corners, their lamps and the states the furniture shows.
         const colOf = (g) => (g === 'g' ? [0.1, 1.8, 0.8] : g === 'a' ? [2.2, 1.1, 0.05] : [2.4, 0.08, 0.05]);
@@ -2727,7 +2735,7 @@ Kit.start({
           }
         }
         const nCars = carCounts.reduce((s, c) => s + c[0] + c[1], 0);
-        shown = { metres: Math.round(dist), cars: moving, parked: nCars - moving, lights: nLight, glows: nGlow, runs: nRun, drones: +drones.toFixed(2), block: camBlock.map((v) => mod(v, PERIOD)) };
+        shown = { plan: (plan >>> 0).toString(16), metres: Math.round(dist), cars: moving, parked: nCars - moving, lights: nLight, glows: nGlow, runs: nRun, drones: +drones.toFixed(2), block: camBlock.map((v) => mod(v, PERIOD)) };
         // The scene into its own picture.
         gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
         gl.viewport(0, 0, scene.w, scene.h);
@@ -2786,7 +2794,8 @@ Kit.start({
         gl.uniform1f(prop.u.uDensity, k.num('density', 1, 0.2, 1));
         gl.uniform1f(prop.u.uHeight, k.num('height', 1, 0.3, 2));
         gl.uniform2fv(prop.u.uSig, sigData);
-        const pr = k.tiered(1, 2, 3, 3);
+        // (three blocks round, whatever the tier: the same furniture in every window)
+        const pr = 3;
         const cells = (2 * pr + 1) ** 2;
         gl.uniform1i(prop.u.uR, pr);
         gl.uniform1i(prop.u.uAwnings, 0);

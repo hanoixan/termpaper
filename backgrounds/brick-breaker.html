@@ -1468,7 +1468,7 @@ Kit.start({
           if (e.group === 'low' && e.strength > 0.7 && e.age < 8) power = { age: e.age, x: 20 + k.rand(k.seed, Math.round(e.t), 'x') * (FIELD_W - 40) };
         }
         const multi = k.gate('high', 0.35);
-        shown = { round: Math.floor(time / ROUND), score: g.score, lives: g.lives, bricks: g.bricks.length, multi: +multi.toFixed(2) };
+        shown = { plan: `${Math.floor(time / ROUND)}|${g.score}|${g.lives}|${g.bricks.length}`, round: Math.floor(time / ROUND), score: g.score, lives: g.lives, bricks: g.bricks.length, multi: +multi.toFixed(2) };
         const W = k.width;
         const x0 = Math.floor((W - FIELD_W) / 2);
         let n = 0;

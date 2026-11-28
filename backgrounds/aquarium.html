@@ -4,17 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aquarium</title>
-<meta name="description" content="An aquarium seen close through its front glass, lit from above and shaded by the physics of light: sand of fine grains and gentle ripples, rocks, tape grass and sword plants under the caustics the lights make through the rippled surface; the surface seen from below, the lamps through its window and a mirror of the tank beyond it; light shafts and the water's own colour, red absorbed first; bubbles that rise at their real speed, swelling, the larger zigzagging and wobbling, each ringed silver; and freshwater tropical fish of the kinds the seed chose (twelve, each an original after a common aquarium fish: deep-bodied angels, discus, gouramis and barbs, torpedo-shaped tetras, danios, rasboras, rainbowfish, guppies and mollies, a slender pencilfish), schooling and wandering: each shaped by its kind, its scales catching the lamps and its silver mirroring the water, iridescent where its kind is, its own bars, stripes, spots and gradients, a lateral line, gill covers that work as it breathes, wet eyes whose pupils shift behind the cornea, fins of thin membrane on jointed rays that the light shines through, lit by the lamps and the caustics running over it; each swimming by a wave that runs down its body to its tail, faster as it goes faster, bent and banking into its turns, its tail flexing after its body, its dorsal and anal fins rippling, its pectorals sculling as it hovers. Every 3 to 6 minutes, on a seeded schedule, they are fed: flakes tumble down from the surface, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A low onset in the sound makes the fish near where the balance puts it dart away, a high one sends a burst of bubbles from the airstone, onsets push the schools along, and loudness kept up sets off a feeding frenzy. Settings: fish, kinds of fish, light, plants, bubbles, light rays, sound strength.">
+<meta name="description" content="An aquarium seen close through its front glass, lit from above and shaded by the physics of light: sand of fine grains and gentle ripples, rocks, tape grass and sword plants under the caustics the lights make through the rippled surface; the surface seen from below, the lamps through its window and a mirror of the tank beyond it; light shafts and the water's own colour, red absorbed first; bubbles that rise at their real speed, swelling, the larger zigzagging and wobbling, each ringed silver; and freshwater tropical fish of the kinds the seed chose (twelve, each an original after a common aquarium fish: deep-bodied angels, discus, gouramis and barbs, torpedo-shaped tetras, danios, rasboras, rainbowfish, guppies and mollies, a slender pencilfish), schooling and wandering: each shaped by its kind, its scales catching the lamps and its silver mirroring the water, iridescent where its kind is, its own bars, stripes, spots and gradients, a lateral line, gill covers that work as it breathes, wet eyes whose pupils shift behind the cornea, fins of thin membrane on jointed rays that the light shines through, lit by the lamps and the caustics running over it; each swimming by a wave that runs down its body to its tail, faster as it goes faster, bent and banking into its turns, its tail flexing after its body, its dorsal and anal fins rippling, its pectorals sculling as it hovers. Every 3 to 6 minutes, on a seeded schedule, they are fed: flakes tumble down from the surface, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A low onset in the sound makes the fish near where the balance puts it dart away, a high one sends a burst of bubbles from the airstone, onsets push the schools along, and loudness kept up sets off a feeding frenzy. Settings: fish, kinds of fish, tank scale (the tank, its sand, rocks, plants, bubbles and feeding up to eight times larger round fish of the same size swimming at the same speed, so they take that much longer to cross it), light, plants, bubbles, light rays, depth of field (the fish's depths sharp, the near sand and the back of the tank soft, lights out of focus soft discs), sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0b3a4c}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
 {"id": "fish", "label": "Fish", "type": "range", "min": 4, "max": 80, "step": 1, "live": true, "default": 30},
 {"id": "kinds", "label": "Kinds of fish", "type": "range", "min": 1, "max": 8, "step": 1, "live": true, "default": 5},
+{"id": "tank", "label": "Tank scale", "type": "range", "min": 1, "max": 8, "step": 0.1, "scale": "log", "stops": [1, 1.5, 2, 3, 4, 6, 8], "default": 1, "live": true},
 {"id": "light", "label": "Light", "type": "choice", "options": [{"value": "day", "label": "Daylight"}, {"value": "actinic", "label": "Blue"}, {"value": "warm", "label": "Warm"}], "default": "day", "live": true},
 {"id": "plants", "label": "Plants", "type": "switch", "default": true, "live": true},
 {"id": "bubbles", "label": "Bubbles", "type": "range", "min": 0, "max": 2, "step": 0.05, "live": true, "default": 1},
 {"id": "rays", "label": "Light rays", "type": "switch", "default": true, "live": true},
+{"id": "dof", "label": "Depth of field", "type": "switch", "default": true, "live": true},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
 </script>
@@ -1181,8 +1183,14 @@ vec3 curl(vec3 p) {
 // The tank, in metres: x across (-W..W), y up from the sand's foot (0..H, the water's surface at H), z
 // from the front glass (0) back (-D). The camera looks in through the front glass, near it, the glass
 // filling the view: the water's surface seen from below along the top, the sand along the bottom.
-const W = 1.0, H = 1.0, D = 0.75;
-const MAX_FISH = 96, MAX_FLAKES = 24, BUBBLES = 220;
+// Tank scale (the setting, followed live: each frame's) makes the tank, its sand,
+// rocks, plants, bubbles' paths, caustics and feeding that many times larger round fish of the same size
+// swimming at the same speed, so they take that much longer to cross it; the camera frames it whole.
+// (Its id is "tank": the kit's own "scale" query parameter is the render target's.)
+let S = 1, W = 1, H = 1, D = 0.75;
+/** The tank's size for Tank scale `s`. */
+const tankFor = (s) => { S = s; W = 1.0 * s; H = 1.0 * s; D = 0.75 * s; };
+const MAX_FISH = 96, MAX_FLAKES = 24, BUBBLES = 220, MAX_ROCKS = 16;
 const PLANTS = 14, LEAVES = 12;
 
 const WATER = `
@@ -1198,13 +1206,20 @@ float tnoise3(vec3 x) {
   vec2 rg = textureLod(uNoise, (uv + 0.5) / 256.0, 0.0).yx;
   return mix(rg.x, rg.y, f.z);
 }
-const float W = ${W.toFixed(2)}, H = ${H.toFixed(2)}, D = ${D.toFixed(2)};
+// The tank's half-width, height, depth and its scale (Tank scale), each frame's.
+uniform vec4 uTank;
+#define W uTank.x
+#define H uTank.y
+#define D uTank.z
+#define S uTank.w
 uniform vec3 uLightCol;
 uniform vec4 uCaustic;
 uniform float uSeedF;
 // The surface's ripples: a few wave trains, each a phase of its own (so they never jump), and fine noise
 // carried along with them. Its height and slope at a point of the surface.
 vec3 surfaceAt(vec2 xz) {
+  // (the ripples as large against the tank as it is large: the caustics they make scale with it)
+  xz /= S;
   float h = 0.0; vec2 g = vec2(0.0);
   for (int i = 0; i < 4; i++) {
     float fi = float(i);
@@ -1224,8 +1239,8 @@ vec3 surfaceAt(vec2 xz) {
 // focused into bright threads (the ripples' curvature, as the light bends through them), drifting,
 // softer the deeper they fall.
 float caustic(vec3 p) {
-  float depth = max(0.0, H - p.y);
-  vec2 q = p.xz * 6.5 + vec2(p.y * 0.3, 0.0);
+  float depth = max(0.0, H - p.y) / S;
+  vec2 q = (p.xz * 6.5 + vec2(p.y * 0.3, 0.0)) / S;
   float c = 0.0;
   for (int i = 0; i < 3; i++) {
     float fi = float(i);
@@ -1239,7 +1254,9 @@ float caustic(vec3 p) {
 // brighter toward the lit surface.
 // (How much of the way from the eye to a point in the tank is water: the part behind the front glass.)
 float inWater(vec3 p, vec3 eye) { return length(p - eye) * (-p.z) / max(eye.z - p.z, 1e-4); }
+// (the water's colour measured against the tank, so a larger tank looks as clear as the first)
 vec3 waterTint(vec3 col, float dist, float depthBelow) {
+  dist /= S; depthBelow /= S;
   vec3 absorb = exp(-vec3(0.42, 0.11, 0.07) * (dist * 1.1 + depthBelow * 0.7));
   float lift = 0.6 + 0.6 * clamp(1.0 - depthBelow, 0.0, 1.0);
   vec3 scatter = vec3(0.012, 0.055, 0.075) * uLightCol * lift;
@@ -1256,7 +1273,7 @@ out vec4 o;
 uniform vec3 uEye, uF, uR, uU;
 uniform vec2 uTan;
 uniform mat4 uViewProj;
-uniform vec4 uRocks[6];
+uniform vec4 uRocks[${MAX_ROCKS}];
 uniform int uSteps, uRockN;
 uniform float uShafts;
 // (Every loop here runs to a uniform's count, not a constant's: a constant-bound loop is unrolled when
@@ -1264,8 +1281,9 @@ uniform float uShafts;
 ${WATER}
 float sandH(vec2 xz) {
   // Dunes from the current, ripples on them, and grain.
-  float dune = 0.06 + 0.03 * (tnoise2(xz * 1.3 + uSeedF) * 0.67 + tnoise2(xz * 2.6 + uSeedF + 17.0) * 0.33);
-  float rip = 0.004 * sin(xz.x * 26.0 + 2.0 * tnoise2(xz * 3.0) + xz.y * 6.0) * smoothstep(0.02, 0.06, dune - 0.04);
+  // (the bed and its dunes as large as the tank; the ripples and the grain their own size)
+  float dune = (0.06 + 0.03 * (tnoise2(xz / S * 1.3 + uSeedF) * 0.67 + tnoise2(xz / S * 2.6 + uSeedF + 17.0) * 0.33)) * S;
+  float rip = 0.004 * sin(xz.x * 26.0 + 2.0 * tnoise2(xz * 3.0) + xz.y * 6.0) * smoothstep(0.02, 0.06, dune / S - 0.04);
   return dune + rip + 0.0012 * tnoise2(xz * 140.0);
 }
 // A rock: a squashed sphere, its surface broken by noise only near it (far off, the sphere's distance is
@@ -1299,7 +1317,7 @@ vec3 rockNormal(vec3 p, int i) {
 // dimmer and bluer for the water above it.
 vec3 lightAt(vec3 p, vec3 n) {
   float down = max(0.0, H - p.y);
-  vec3 through = exp(-vec3(0.42, 0.11, 0.07) * down * 0.8);
+  vec3 through = exp(-vec3(0.42, 0.11, 0.07) * down / S * 0.8);
   return uLightCol * through * (max(n.y, 0.0) * (0.5 + 1.0 * caustic(p)) + 0.1);
 }
 void main() {
@@ -1308,6 +1326,8 @@ void main() {
   float tIn = d.z < 0.0 ? -uEye.z / d.z : -1.0;
   vec3 col = vec3(0.01, 0.012, 0.015);
   float depth = 1.0;
+  // (the distance from the eye to what the ray meets, in alpha, for the lens)
+  float dist = 1e3;
   if (tIn > 0.0) {
     vec3 p0 = uEye + d * tIn;
     float tBack = (-D - p0.z) / d.z;
@@ -1333,7 +1353,7 @@ void main() {
       albedo = mix(albedo, vec3(0.28, 0.24, 0.2), step(0.9, hash12(floor(g) + 3.0)) * fine);
       albedo *= 0.75 + 0.25 * tnoise2(vec2(p0.x * 8.0, p0.y * 60.0));
       float below = max(0.0, sandH(p0.xz) - p0.y);
-      surf = albedo * uLightCol * 0.5 * exp(-below * 14.0);
+      surf = albedo * uLightCol * 0.5 * exp(-below / S * 14.0);
       t = 0.0; hit = p0;
     } else if (mat >= 0.0) {
       hit = p0 + d * t;
@@ -1395,22 +1415,23 @@ void main() {
       }
     }
     col = waterTint(surf, t, max(0.0, H - hit.y));
+    dist = tIn + t;
     // Light shafts: the lights' rays through the moving surface, seen along the ray: bright where the
     // ripples focus them, slanting a little, fading with depth.
     float sh = 0.0;
     int N = uSteps / 8 + 2;
     for (int i = 0; i < N; i++) {
-      float s = (float(i) + 0.5) / float(N) * min(t, 1.4);
+      float s = (float(i) + 0.5) / float(N) * min(t, 1.4 * S);
       vec3 p = p0 + d * s;
       vec2 at = p.xz + vec2(0.18, 0.06) * (H - p.y);
-      sh += pow(caustic(vec3(at.x * 0.3, H, at.y * 0.3)), 2.0) * smoothstep(-0.2, H, p.y) * exp(-(H - p.y) * 1.1);
+      sh += pow(caustic(vec3(at.x * 0.3, H, at.y * 0.3)), 2.0) * smoothstep(-0.2 * S, H, p.y) * exp(-(H - p.y) / S * 1.1);
     }
-    col += uLightCol * vec3(0.5, 0.82, 1.0) * sh / float(N) * min(t, 1.4) * 0.22 * uShafts;
+    col += uLightCol * vec3(0.5, 0.82, 1.0) * sh / float(N) * min(t, 1.4 * S) / S * 0.22 * uShafts;
     vec4 c = uViewProj * vec4(hit, 1.0);
     depth = clamp(c.z / c.w * 0.5 + 0.5, 0.0, 0.999999);
   }
   gl_FragDepth = depth;
-  o = vec4(col, 1.0);
+  o = vec4(col, dist);
 }`;
 
 // The plants: each a cluster of leaves from its crown in the sand: tape grass (long ribbons, twisting,
@@ -1430,7 +1451,14 @@ void main() {
   vec3 hl = hash33(vec3(id, float(leaf) * 1.31, 9.0));
   float kind = step(0.62, h.z);
   float sideX = (h.x < 0.5 ? -1.0 : 1.0) * (0.3 + 0.62 * fract(h.x * 2.0)) * (W - 0.08);
-  vec3 base = vec3(sideX, 0.055, -0.22 - h.y * (D - 0.3));
+  vec3 base = vec3(sideX, 0.055 * S, -0.22 * S - h.y * (D - 0.3 * S));
+  if (id >= ${PLANTS}.0) {
+    // A larger tank's more plants: in clumps of eight over its whole floor, each round a place of its own.
+    float clump = floor((id - ${PLANTS}.0) / 8.0);
+    vec3 hc = hash33(vec3(clump * 2.3, 11.0, clump * 0.7));
+    vec2 at = vec2((hc.x * 2.0 - 1.0) * (W - 0.3), -0.25 * S - hc.y * (D - 0.5 * S));
+    base = vec3(at.x + (h.x - 0.5) * 1.0, 0.055 * S, at.y + (h.y - 0.5) * 0.7);
+  }
   int knot = gl_VertexID >> 1;
   float s = float(knot) / 23.0;
   float side = float(gl_VertexID & 1) * 2.0 - 1.0;
@@ -1439,7 +1467,7 @@ void main() {
   float tall, width, lean;
   if (kind < 0.5) {
     // Tape grass: tall ribbons.
-    tall = (0.45 + 0.5 * hl.x) * H * (0.7 + 0.3 * h.z);
+    tall = (0.45 + 0.5 * hl.x) * (0.7 + 0.3 * h.z);
     width = 0.009 + 0.004 * hl.y;
     lean = 0.06 + 0.08 * hl.z;
   } else {
@@ -1480,11 +1508,11 @@ void main() {
   float vein = exp(-abs(vLeaf.y) * 18.0) * 0.25 + 0.06 * sin(vLeaf.y * 30.0);
   vec3 albedo = vCol * (1.0 + vein) * (0.85 + 0.15 * tnoise2(vec2(vLeaf.x * 60.0, vLeaf.y * 4.0)));
   float down = max(0.0, H - vW.y);
-  vec3 lit = uLightCol * exp(-vec3(0.42, 0.11, 0.07) * down * 0.8);
+  vec3 lit = uLightCol * exp(-vec3(0.42, 0.11, 0.07) * down / S * 0.8);
   float front = max(dot(n, vec3(0.0, 1.0, 0.0)), 0.0), back = max(-dot(n, vec3(0.0, 1.0, 0.0)), 0.0);
   vec3 col = albedo * lit * (front * (0.5 + 1.3 * caustic(vW)) + back * 0.55 * vec3(0.9, 1.2, 0.6) + 0.12);
   col += lit * pow(max(dot(reflect(-v, n), vec3(0.0, 1.0, 0.0)), 0.0), 30.0) * 0.08;
-  o = vec4(waterTint(col, inWater(vW, uEye), down), 1.0);
+  o = vec4(waterTint(col, inWater(vW, uEye), down), length(vW - uEye));
 }`;
 
 // A fish: its body a mesh along x (nose +x, the tail's foot at -0.32), shaped by its kind (deep-bodied,
@@ -1765,7 +1793,7 @@ void main() {
   vec3 v = normalize(uEye - vW);
   if (dot(n, v) < 0.0) n = -n;
   float down = max(0.0, H - vW.y);
-  vec3 lit = uLightCol * exp(-vec3(0.42, 0.11, 0.07) * down * 0.8);
+  vec3 lit = uLightCol * exp(-vec3(0.42, 0.11, 0.07) * down / S * 0.8);
   vec3 l = normalize(vec3(0.15, 1.0, 0.25));
   float ca = caustic(vW);
   float ndv = max(dot(n, v), 0.0);
@@ -1862,7 +1890,12 @@ void main() {
     }
   }
   col = waterTint(col, inWater(vW, uEye), down);
-  o = vec4(col * alpha, alpha);
+  // (a body writes its distance from the eye in alpha, for the lens; a fin, see-through, its coverage, the
+  // blend keeping the distance of what is behind it)
+  o = fin == 0 ? vec4(col, length(vW - uEye)) : vec4(col * alpha, alpha);
+  // (the third pass: a fin's own distance written where it is more than faintly there, so the lens keeps
+  // it as sharp as its fish)
+  if (uPass == 2) { if (alpha < 0.18) discard; o = vec4(0.0, 0.0, 0.0, length(vW - uEye)); }
 }`;
 
 // Bubbles: each a little sphere of air: the light it bends darkens its middle a little and rings its edge
@@ -1911,16 +1944,61 @@ void main() {
     o = vec4(vCol.rgb, 1.0);
   }
 }`;
-// The last pass: the scene's light to the screen (ACES), a lens's slight vignette, a fine grain.
+// The last pass: the lens (with Depth of field: the fish's depths sharp, the near sand at the front glass
+// and the back of the tank softer), the scene's light to the screen (ACES), a slight vignette, a fine grain.
+// Each point's blur grows with how far its inverse distance lies outside the band of the fish's (a lens
+// focused in the middle of the swimming space, deep enough to hold it), by the tank's scale, so a tank
+// of any size is softened alike. Each tap is read from the scene blurred to about the taps' spacing (its
+// mipmap), so a small bright light out of focus (a bubble, a glint, the lamps' reflection) spreads into a
+// soft disc, never a ring of dots.
 const POST_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uScene;
+uniform vec2 uTexel;
+uniform vec4 uLens;
+uniform float uTapLod;
+uniform int uSamples;
 ${Kit.glsl.noise}
 ${Kit.glsl.frag}
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+// uLens: the inverse focus distance (1/m), the band's half-width each side of it (1/m), the blur's pixels
+// for each 1/m beyond the band, the largest blur (px).
+float coc(float dist) { return clamp((abs(1.0 / max(dist, 0.05) - uLens.x) - uLens.y) * uLens.z, 0.0, uLens.w); }
+// (a point the scene left undefined or out of range, at a rare grazing angle, taken from its neighbours:
+// never a dark speck, nor a dark disc where the lens spreads it)
+bool bad(vec4 c) { return !(all(greaterThanEqual(c.rgb, vec3(0.0))) && all(lessThan(c.rgb, vec3(6.0e4))) && c.a >= 0.0 && c.a < 6.0e4); }
 void main() {
-  vec3 col = texture(uScene, vUv).rgb;
+  vec4 c0 = texture(uScene, vUv);
+  if (bad(c0)) {
+    vec4 n = vec4(0.0); float k = 0.0;
+    for (int j = 0; j < 4; j++) {
+      vec4 q = texture(uScene, vUv + vec2(j == 0 ? 1.0 : j == 1 ? -1.0 : 0.0, j == 2 ? 1.0 : j == 3 ? -1.0 : 0.0) * uTexel);
+      if (!bad(q)) { n += q; k += 1.0; }
+    }
+    c0 = k > 0.0 ? n / k : vec4(0.0, 0.0, 0.0, 1e3);
+  }
+  vec3 col = c0.rgb;
+  if (uSamples > 1) {
+    float r0 = coc(c0.a);
+    vec3 sum = c0.rgb;
+    float wsum = 1.0;
+    for (int i = 1; i < 64; i++) {
+      if (i >= uSamples) break;
+      float fi = float(i);
+      float rad = sqrt(fi / float(uSamples)) * uLens.w;
+      vec2 off = vec2(cos(fi * 2.39996), sin(fi * 2.39996)) * rad;
+      vec4 sm = textureLod(uScene, vUv + off * uTexel, uTapLod);
+      if (bad(sm)) continue;
+      float rs = coc(sm.a);
+      // Counted where its own blur reaches here, or it is behind and this point is blurred (so the near
+      // blurs over the far, and the sharp fish keep their edges against a soft back).
+      float w = smoothstep(rad - 1.0, rad + 0.5, sm.a < c0.a ? rs : min(rs, r0));
+      sum += sm.rgb * w;
+      wsum += w;
+    }
+    col = sum / wsum;
+  }
   vec2 c = vUv - 0.5;
   col *= 1.0 - 0.25 * dot(c, c);
   col = pow(aces(col * 1.15), vec3(1.0 / 2.2));
@@ -2109,8 +2187,17 @@ Kit.start({
     const post = k.program(Kit.glsl.screen, POST_FS);
     // The noise the shaders read: 256 x 256 values from the seed (red), and the same moved by (37, 17)
     // (green) for the 3D noise's next slice; bound to unit 3 for every program.
+    // (made again whenever the seed changes: a window that joins screen space takes seed 413 without loading
+    // again, and its tank must then be every other window's, not the one it was made with)
     const noiseTex = gl.createTexture();
-    {
+    let madeFor = null;
+    let kinds = [];
+    const madeForSeed = () => {
+      if (madeFor === k.seed) return;
+      madeFor = k.seed;
+      // The species of this tank (from the seed).
+      kinds = SPECIES.map((sp, i) => [Kit.rand(k.seed, 'species', i), i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+      crossingFor = -1;
       const v = new Uint8Array(256 * 256 * 4);
       const at = (x, y) => Math.floor(Kit.rand(k.seed, 'noise', (y & 255) * 256 + (x & 255)) * 256);
       for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
@@ -2125,12 +2212,7 @@ Kit.start({
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
       gl.activeTexture(gl.TEXTURE0);
-    }
-    // The species of this tank (from the seed), each its mesh.
-    const kinds = (() => {
-      const order = SPECIES.map((sp, i) => [Kit.rand(k.seed, 'species', i), i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
-      return order;
-    })();
+    };
     // Every kind's fish in one buffer, each kind its own stretch of it, written whole once a frame: a buffer
     // written again within a frame, after a draw that reads it, can reach that draw under some engines
     // (WebKit's on Metal, at times Chromium's), and two draws of one moment would differ.
@@ -2182,8 +2264,10 @@ Kit.start({
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
       const tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, fmt, w, h, 0, gl.RGBA, floatTarget ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      // (with its mipmaps' levels, for the lens's taps: each level a smooth spread of the scene)
+      const levels = 1 + Math.floor(Math.log2(Math.max(w, h)));
+      gl.texStorage2D(gl.TEXTURE_2D, levels, fmt, w, h);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       const out = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, out);
@@ -2193,13 +2277,56 @@ Kit.start({
     };
     make(k.width, k.height);
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    /**
+     * Where fish i is at progress st along its path (a school's, its own place in the school added, or its
+     * own), in a tank `scale` times the first: the path as large as the tank and as long to ride (its period
+     * that many times longer), so the fish swims at the same speed whatever the tank's size.
+     */
+    const swimAt = (key, i, school, st, scale) => {
+      const c = k.path(k.seed, key, st, { size: [scale * 0.75, scale * 0.32, scale * 0.75 * 0.32], period: 45 * scale });
+      const own = school ? k.path(k.seed, `own${i}`, st, { size: [0.12, 0.06, 0.08], period: 9 }) : [0, 0, 0];
+      return [c[0] + own[0], scale * 0.5 + c[1] + own[1], -scale * 0.75 * 0.5 + c[2] + own[2]];
+    };
+    /**
+     * The reading of a crossing: the first fish's mean speed along its path (m/s, over two of its slowest
+     * cycles) and the time it takes to cross the tank's width at it, in this tank and in a tank of scale
+     * 1; and whether the speed is the same and the crossing that many times longer.
+     */
+    let crossingFor = -1, crossing = null;
+    const crossingAt = () => {
+      const sp = kinds[0], spec = SPECIES[sp];
+      const key = spec.school ? `school${sp}` : 'fish0';
+      const pace = 0.5 + 0.3 * k.rand(k.seed, 'fish', 0, 'pace');
+      const speedAt = (scale) => {
+        const span = 2 * 45 * scale, n = Math.round(span / 0.25);
+        let len = 0, prev = swimAt(key, 0, spec.school, 0, scale);
+        for (let j = 1; j <= n; j++) {
+          const q = swimAt(key, 0, spec.school, (j / n) * span * pace, scale);
+          len += Math.hypot(q[0] - prev[0], q[1] - prev[1], q[2] - prev[2]);
+          prev = q;
+        }
+        return len / span;
+      };
+      const speed = speedAt(S), speed1 = speedAt(1);
+      const cross = (2 * W) / speed, cross1 = 2 / speed1;
+      return {
+        tank: +S.toFixed(2), swimSpeed: +speed.toFixed(4), crossSeconds: +cross.toFixed(1), swimSpeedAt1: +speed1.toFixed(4), crossSecondsAt1: +cross1.toFixed(1),
+        scales: Math.abs(speed / speed1 - 1) < 0.03 && Math.abs(cross / cross1 / S - 1) < 0.03,
+      };
+    };
     let shown = {};
     k.info(() => shown);
     return {
       resize(w, h) { make(w, h); },
       draw(t) {
+        // The tank's size by Tank scale, this frame's; and the reading of a crossing in it (worked out once a scale).
+        madeForSeed();
+        tankFor(k.num('tank', 1, 1, 8));
+        if (crossingFor !== S) { crossingFor = S; crossing = crossingAt(); }
         const light = LIGHTS[String(k.param('light', 'day'))] || LIGHTS.day;
-        const count = Math.min(MAX_FISH, Math.round(k.num('fish', 30, 4, 80) * k.tiered(0.6, 1, 1, 1.2)));
+        // (the count the setting's alone: in screen space every window, whatever its quality and so its tier,
+        // draws its part of the same tank with the same fish; a tier changes only how finely each is drawn)
+        const count = Math.min(MAX_FISH, Math.round(k.num('fish', 30, 4, 80)));
         const varieties = Math.round(k.num('kinds', 5, 1, 8));
         // Onsets: low ones make the fish near a point the balance places dart away; high ones send a burst
         // of bubbles from the airstone; every onset pushes the schools along their paths (slowly back);
@@ -2207,7 +2334,7 @@ Kit.start({
         const push = 3 * k.pushes({ rise: 0.3, life: 9 });
         const startles = [], bursts = [];
         for (const e of k.events()) {
-          if (e.group === 'low') startles.push({ at: [e.pan * 0.7, 0.3 + 0.5 * k.rand(k.seed, Math.round(e.t), 'y'), -0.35], amount: e.strength * k.env.push(e.age, { rise: 0.15, life: 4 }) });
+          if (e.group === 'low') startles.push({ at: [e.pan * 0.7 * S, (0.3 + 0.5 * k.rand(k.seed, Math.round(e.t), 'y')) * S, -0.35 * S], amount: e.strength * k.env.push(e.age, { rise: 0.15, life: 4 }) });
           if (e.group === 'high') bursts.push(e);
         }
         const frenzy = k.gate('all', 0.45);
@@ -2219,14 +2346,15 @@ Kit.start({
         const feeds = [];
         for (const m of [fn - 1, fn]) {
           const tf = (m + 0.5 + (k.rand(k.seed, 'feed', m) - 0.5) / 3) * FEED_SLOT;
-          if (t >= tf && t < tf + 60) feeds.push({ m, tf, x: (k.rand(k.seed, 'feedx', m) - 0.5) * 1.2, z: -0.2 - 0.3 * k.rand(k.seed, 'feedz', m) });
+          if (t >= tf && t < tf + 60) feeds.push({ m, tf, x: (k.rand(k.seed, 'feedx', m) - 0.5) * 1.2 * S, z: (-0.2 - 0.3 * k.rand(k.seed, 'feedz', m)) * S });
         }
         const flakes = [];
         for (const f of feeds) for (let j = 0; j < MAX_FLAKES; j++) {
           const r = (key) => k.rand(k.seed, 'flake', f.m, j, key);
           const age = t - f.tf - 0.05 * j;
           if (age < 0) continue;
-          const pos = [f.x + (r('x') - 0.5) * 0.25 + 0.05 * Math.sin(age * 1.3 + j), H - 0.01 - Math.min(H - 0.08, age * (0.02 + 0.02 * r('v'))), f.z + (r('z') - 0.5) * 0.15];
+          // (spread as the tank is large; sinking at their own speed)
+          const pos = [f.x + (r('x') - 0.5) * 0.25 * S + 0.05 * Math.sin(age * 1.3 + j), H - 0.01 - Math.min(H - 0.08 * S, age * (0.02 + 0.02 * r('v'))), f.z + (r('z') - 0.5) * 0.15 * S];
           flakes.push({ f, j, pos, age, eatenAt: Infinity });
         }
         // The fish: each its species, school, place on its path; going for food; startled.
@@ -2244,21 +2372,11 @@ Kit.start({
           const T = 2.5 + 2.5 * r('rhythm');
           const st = t * pace + pace * 0.3 * T / (2 * Math.PI) * Math.sin(k.phase(T) + r('rhythmAt') * 6.28) + push;
           const speed = 1 + 0.3 * Math.cos(k.phase(T) + r('rhythmAt') * 6.28) + 3 * k.pushes({ rise: 0.3, life: 9 }) / 3;
-          const c = k.path(k.seed, key, st, { size: [W * 0.75, H * 0.32, D * 0.32], period: 45 });
-          const own = spec.school ? k.path(k.seed, `own${i}`, st, { size: [0.12, 0.06, 0.08], period: 9 }) : [0, 0, 0];
-          let pos = [c[0] + own[0], H * 0.5 + c[1] + own[1], -D * 0.5 + c[2] + own[2]];
-          const ahead = (() => {
-            const c2 = k.path(k.seed, key, st + 0.3, { size: [W * 0.75, H * 0.32, D * 0.32], period: 45 });
-            const o2 = spec.school ? k.path(k.seed, `own${i}`, st + 0.3, { size: [0.12, 0.06, 0.08], period: 9 }) : [0, 0, 0];
-            return [c2[0] + o2[0], H * 0.5 + c2[1] + o2[1], -D * 0.5 + c2[2] + o2[2]];
-          })();
+          let pos = swimAt(key, i, spec.school, st, S);
+          const ahead = swimAt(key, i, spec.school, st + 0.3, S);
           let dir = ahead.map((v, q) => v - pos[q]);
           // Its turn: how the way ahead bends (from a point further on), for the body's curve.
-          const further = (() => {
-            const c3 = k.path(k.seed, key, st + 0.6, { size: [W * 0.75, H * 0.32, D * 0.32], period: 45 });
-            const o3 = spec.school ? k.path(k.seed, `own${i}`, st + 0.6, { size: [0.12, 0.06, 0.08], period: 9 }) : [0, 0, 0];
-            return [c3[0] + o3[0], H * 0.5 + c3[1] + o3[1], -D * 0.5 + c3[2] + o3[2]];
-          })();
+          const further = swimAt(key, i, spec.school, st + 0.6, S);
           const d2 = further.map((v, q) => v - ahead[q]);
           const yaw1 = Math.atan2(-dir[2], dir[0]), yaw2 = Math.atan2(-d2[2], d2[0]);
           let turn = ((yaw2 - yaw1 + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
@@ -2267,9 +2385,10 @@ Kit.start({
           const flake = flakes.find((fl) => fl.j === i % MAX_FLAKES && i < MAX_FLAKES);
           if (flake) {
             const react = 1.5 + 2.5 * r('react');
-            const meet = react + 2.0 + 0.6 * (i % 7);
+            // (it swims to it at its own speed: further, the larger the tank)
+            const meet = react + (2.0 + 0.6 * (i % 7)) * S;
             const a = flake.age;
-            const toward = clamp((a - react) / 1.5, 0, 1) * (1 - clamp((a - meet - 1.0) / 3.0, 0, 1));
+            const toward = clamp((a - react) / 1.5, 0, 1) * (1 - clamp((a - meet - 1.0) / (3.0 * S), 0, 1));
             const sm = toward * toward * (3 - 2 * toward);
             if (a > meet) flake.eatenAt = flake.f.tf + 0.05 * flake.j + meet;
             const goal = flake.pos;
@@ -2287,11 +2406,11 @@ Kit.start({
           // A frenzy: rushing up toward the surface and darting round there, each on its own quick loop.
           if (frenzy > 0.01) {
             const a = k.phase(2.3 + 1.7 * r('loop')) + r('phase') * 6.28;
-            const goal = [(r('fx') - 0.5) * 1.2 + 0.18 * Math.cos(a), H * 0.78 + 0.06 * Math.sin(a * 2), -D * 0.5 + (r('fz') - 0.5) * 0.4 + 0.12 * Math.sin(a)];
+            const goal = [(r('fx') - 0.5) * 1.2 * S + 0.18 * Math.cos(a), H * 0.78 + 0.06 * Math.sin(a * 2), -D * 0.5 + (r('fz') - 0.5) * 0.4 * S + 0.12 * Math.sin(a)];
             pos = pos.map((v, q) => v + (goal[q] - v) * frenzy);
             dir = dir.map((v, q) => v * (1 - frenzy) + [-Math.sin(a), Math.cos(a * 2) * 0.3, Math.cos(a)][q] * frenzy);
           }
-          pos = [clamp(pos[0], -W + 0.08, W - 0.08), clamp(pos[1], 0.12, H - 0.06), clamp(pos[2], -D + 0.08, -0.08)];
+          pos = [clamp(pos[0], -W + 0.08, W - 0.08), clamp(pos[1], 0.12 * S, H - 0.06), clamp(pos[2], -D + 0.08, -0.08)];
           const yaw = Math.atan2(-dir[2], dir[0]);
           const pitch = clamp(Math.atan2(dir[1], Math.hypot(dir[0], dir[2])), -0.5, 0.5);
           // Its beat: the body's wave's phase, from how far it has gone (so it beats faster as it goes
@@ -2309,11 +2428,12 @@ Kit.start({
         let nd = 0;
         // (a dot's fourth colour: a bubble's 1 and its wobble, a flake's turn below 0.5)
         const dot = (p, size, col, a) => { if (nd < dotData.length / 8) { dotData.set([...p, size, ...col, a], nd * 8); nd++; } };
-        const stone = [-W * 0.7, 0.08, -D * 0.75];
+        const stone = [-W * 0.7, 0.08 * S, -D * 0.75];
         const rate = k.num('bubbles', 1, 0, 2);
         const slotLen = 0.05;
         const slot = Math.floor(t / slotLen);
-        for (let sn = slot - Math.floor(4 / slotLen); sn <= slot; sn++) {
+        // (as far back as a bubble takes to rise to the surface: longer, the taller the tank)
+        for (let sn = slot - Math.ceil((H / 0.2 + 0.5) / slotLen); sn <= slot; sn++) {
           if (k.rand(k.seed, 'bubble', sn) > 0.25 * rate) continue;
           const age = t - (sn + k.rand(k.seed, 'bubbleAt', sn)) * slotLen;
           if (age < 0) continue;
@@ -2335,7 +2455,11 @@ Kit.start({
             const big = k.rand(k.seed, Math.round(e.t), 's', j);
             const y = stone[1] + age * (0.22 + 0.12 * big);
             if (y > H - 0.005) continue;
-            dot([stone[0] + (k.rand(k.seed, Math.round(e.t), 'x', j) - 0.5) * 0.05 + (0.006 + 0.01 * big) * Math.sin(age * 11 + j), y, stone[2] + (k.rand(k.seed, Math.round(e.t), 'z', j) - 0.5) * 0.05], (0.003 + 0.008 * big) * 2.2, [0.85, 0.95, 1.0].map((v) => v * light[0]), 1 + (0.5 + 0.49 * big * Math.sin(age * 25 + j)) * 0.98);
+            // (in a tall tank a burst's bubbles dissolve before they reach the surface: an onset's effect
+            // ends within its 10 s)
+            const fade = 1 - Math.min(1, Math.max(0, (age - 8) / 1.5));
+            if (fade <= 0) continue;
+            dot([stone[0] + (k.rand(k.seed, Math.round(e.t), 'x', j) - 0.5) * 0.05 + (0.006 + 0.01 * big) * Math.sin(age * 11 + j), y, stone[2] + (k.rand(k.seed, Math.round(e.t), 'z', j) - 0.5) * 0.05], (0.003 + 0.008 * big) * 2.2 * fade, [0.85, 0.95, 1.0].map((v) => v * light[0]), 1 + (0.5 + 0.49 * big * Math.sin(age * 25 + j)) * 0.98);
           }
         }
         let eaten = 0;
@@ -2346,18 +2470,22 @@ Kit.start({
           const tint = [[0.75, 0.42, 0.18], [0.6, 0.5, 0.2], [0.7, 0.25, 0.15]][fl.j % 3];
           dot(fl.pos, 0.01, tint.map((v, q) => v * light[q] * 0.7), (fl.age * (0.3 + 0.1 * (fl.j % 5)) % 1) * 0.49);
         }
-        shown = { fish: count, kinds: kinds.slice(0, varieties).map((x) => SPECIES[x].name), feeding: feeds.length > 0, flakes: flakes.length, eaten, startled: startles.length, bursts: bursts.length, frenzy: +frenzy.toFixed(2) };
+        // The plan's signature: every fish's place and heading this frame (to a millimetre), the same in every
+        // window that draws this moment (the harness compares windows' in screen space).
+        let plan = 0x811c9dc5;
+        for (const f of fish) for (const v of [f.sp, f.data[0], f.data[1], f.data[2], f.data[4]]) plan = Math.imul(plan ^ (Math.round(v * 1000) | 0), 0x01000193);
+        shown = { plan: (plan >>> 0).toString(16), crossing, fish: count, kinds: kinds.slice(0, varieties).map((x) => SPECIES[x].name), feeding: feeds.length > 0, flakes: flakes.length, eaten, startled: startles.length, bursts: bursts.length, frenzy: +frenzy.toFixed(2) };
         // The camera, outside the front glass, drifting a little.
         // The camera: just outside the front glass, the glass filling the view (its frame out of it),
         // drifting a little.
         const aspect = k.width / k.height;
-        const dist = 1.1;
+        const dist = 1.1 * S;
         const half = Math.min(0.93 * H / 2, 0.93 * W / aspect);
         const fovy = 2 * Math.atan(half / dist);
-        const eye = [0.04 * Math.sin(k.phase(70)), 0.47 + 0.015 * Math.sin(k.phase(53)), dist];
-        const look = [0.03 * Math.sin(k.phase(70) + 0.6), 0.47, -D * 0.5];
+        const eye = [0.04 * S * Math.sin(k.phase(70)), (0.47 + 0.015 * Math.sin(k.phase(53))) * S, dist];
+        const look = [0.03 * S * Math.sin(k.phase(70) + 0.6), 0.47 * S, -D * 0.5];
         const view = Kit.m4.lookAt(eye, look, [0, 1, 0]);
-        const proj = Kit.m4.perspective(fovy, aspect, 0.1, 20);
+        const proj = Kit.m4.perspective(fovy, aspect, 0.1, 20 * S);
         const vp = Kit.m4.multiply(proj, view);
         const F = (() => { const v = look.map((x, q) => x - eye[q]); const l = Math.hypot(...v); return v.map((x) => x / l); })();
         let R = [-F[2], 0, F[0]];
@@ -2369,15 +2497,18 @@ Kit.start({
           gl.uniform3fv(prog.u.uLightCol, light);
           gl.uniform4fv(prog.u.uCaustic, caustic);
           gl.uniform1f(prog.u.uSeedF, seedF);
+          gl.uniform4f(prog.u.uTank, W, H, D, S);
           gl.activeTexture(gl.TEXTURE3);
           gl.bindTexture(gl.TEXTURE_2D, noiseTex);
           gl.activeTexture(gl.TEXTURE0);
           gl.uniform1i(prog.u.uNoise, 3);
         };
         // The rocks, from the seed.
-        const rocks = new Float32Array(24);
-        const nRocks = 2 + Math.floor(k.rand(k.seed, 'rocks') * 4);
-        for (let q = 0; q < nRocks; q++) rocks.set([(k.rand(k.seed, 'rock', q, 'x') - 0.5) * 1.6, 0.05, -0.25 - 0.4 * k.rand(k.seed, 'rock', q, 'z'), 0.06 + 0.1 * k.rand(k.seed, 'rock', q, 'r')], q * 4);
+        // The rocks, from the seed: as many again for each first tank's worth of floor (16 at most, whatever
+        // the tier: the scene is the same in every window), each its own size.
+        const rocks = new Float32Array(MAX_ROCKS * 4);
+        const nRocks = Math.min(Math.round((2 + Math.floor(k.rand(k.seed, 'rocks') * 4)) * S * S), 16);
+        for (let q = 0; q < nRocks; q++) rocks.set([(k.rand(k.seed, 'rock', q, 'x') - 0.5) * 1.6 * S, 0.05 * S, (-0.25 - 0.4 * k.rand(k.seed, 'rock', q, 'z')) * S, 0.06 + 0.1 * k.rand(k.seed, 'rock', q, 'r')], q * 4);
         gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
         gl.viewport(0, 0, target.w, target.h);
         k.slice();
@@ -2404,7 +2535,8 @@ Kit.start({
           gl.uniform4f(plants.u.uSway, k.phase(6.3), k.phase(9.1), k.phase(4.4), 0);
           gl.uniform1f(plants.u.uPush, k.pushes({ rise: 0.12, life: 4, rock: 1.5 }));
           gl.bindVertexArray(null);
-          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 48, PLANTS * LEAVES);
+          // (more for each first tank's worth of floor, in clumps with open sand between, 240 at most)
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 48, Math.min(Math.round(PLANTS + 8 * (S * S - 1)), 240) * LEAVES);
         }
         gl.useProgram(fishProg);
         common(fishProg);
@@ -2417,9 +2549,11 @@ Kit.start({
         gl.bindBuffer(gl.ARRAY_BUFFER, fishBuf);
         gl.bufferData(gl.ARRAY_BUFFER, fishData, gl.DYNAMIC_DRAW);
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
-        for (const pass of [0, 1]) {
+        // (the bodies; the fins' colours blended over them; the fins' distance for the lens, with Depth of field)
+        for (const pass of k.flag('dof', true) ? [0, 1, 2] : [0, 1]) {
           gl.uniform1i(fishProg.u.uPass, pass);
-          if (pass) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.disable(gl.CULL_FACE); }
+          if (pass === 1) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false); gl.disable(gl.CULL_FACE); }
+          if (pass === 2) { gl.disable(gl.BLEND); gl.depthMask(false); gl.colorMask(false, false, false, true); }
           for (let sp = 0; sp < SPECIES.length; sp++) {
             if (!counts[sp]) continue;
             const spec = SPECIES[sp];
@@ -2430,14 +2564,14 @@ Kit.start({
             gl.bindVertexArray(meshes[sp].vao);
             gl.drawArraysInstanced(gl.TRIANGLES, 0, meshes[sp].count, counts[sp]);
           }
-          if (pass) { gl.disable(gl.BLEND); gl.depthMask(true); }
+          if (pass) { gl.disable(gl.BLEND); gl.depthMask(true); gl.colorMask(true, true, true, true); }
         }
         if (nd) {
           gl.bindBuffer(gl.ARRAY_BUFFER, dotBuf);
           gl.bufferSubData(gl.ARRAY_BUFFER, 0, dotData, 0, nd * 8);
           gl.bindBuffer(gl.ARRAY_BUFFER, null);
           gl.enable(gl.BLEND);
-          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
           gl.depthMask(false);
           gl.useProgram(dots);
           gl.uniformMatrix4fv(dots.u.uViewProj, false, vp);
@@ -2459,6 +2593,28 @@ Kit.start({
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, target.tex);
         gl.uniform1i(post.u.uScene, 0);
+        // The lens: with Depth of field, focused on the swimming space's middle (in inverse distance), its
+        // band as deep as most of the fish's depths, the rest blurred by how far outside it (the scale
+        // making a larger tank's blur the same); its taps by the tier; off, one tap and no mipmaps (no cost).
+        const dofOn = k.flag('dof', true);
+        const swimNear = dist + 0.2 * D, swimFar = dist + 0.8 * D;
+        const invFocus = 0.5 * (1 / swimNear + 1 / swimFar), band = 0.36 * (1 / swimNear - 1 / swimFar);
+        const maxBlur = 6 * target.h / 540, perInv = 70 * S * target.h / 540;
+        const taps = dofOn ? k.tiered(10, 20, 32, 48) : 1;
+        const spacing = maxBlur * Math.sqrt(Math.PI / taps);
+        const tapLod = clamp(Math.log2(Math.max(1, spacing * 0.75)), 0, 4);
+        if (dofOn) gl.generateMipmap(gl.TEXTURE_2D);
+        gl.uniform2f(post.u.uTexel, 1 / target.w, 1 / target.h);
+        gl.uniform4f(post.u.uLens, invFocus, band, perInv, maxBlur);
+        gl.uniform1f(post.u.uTapLod, tapLod);
+        gl.uniform1i(post.u.uSamples, taps);
+        // The reading: the blur (px at 540 rows) at the fish (their mean) and at the back of the tank (its
+        // glass, down the middle) and the sand at the front glass; on, the fish sharper than the back.
+        const blurAt = (d) => (dofOn ? Math.min(maxBlur, Math.max(0, (Math.abs(1 / d - invFocus) - band) * perInv)) * 540 / target.h : 0);
+        const fishBlur = fish.reduce((sum, f) => sum + blurAt(Math.hypot(f.data[0] - eye[0], f.data[1] - eye[1], f.data[2] - eye[2])), 0) / Math.max(1, fish.length);
+        const backBlur = blurAt(dist + D), nearBlur = blurAt(dist);
+        shown.dof = { on: dofOn, focus: +(1 / invFocus).toFixed(2), fishBlur: +fishBlur.toFixed(2), backBlur: +backBlur.toFixed(2), nearBlur: +nearBlur.toFixed(2),
+          fishSharper: dofOn ? backBlur > fishBlur + 1 && nearBlur > fishBlur + 1 : Math.abs(backBlur - fishBlur) < 0.01, taps, tapLod: dofOn ? +tapLod.toFixed(2) : 0 };
         k.fullscreen();
       },
     };

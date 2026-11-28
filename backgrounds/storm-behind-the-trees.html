@@ -1620,7 +1620,8 @@ Kit.start({
         const drift = k.phase(1005) + 0.05 * k.pushes({ rise: 0.4, life: 9 });
         // The trees: each bone's bend from its tree's wind, worked out exactly (see `response`), and from
         // each onset its impulse response (it swings and settles); the bones' matrices from the root up.
-        const trees = k.flag('trees', true) ? k.tiered(3, 4, 6, 6) : 0;
+        // (four whatever the tier: in screen space every window draws its part of the same scene)
+        const trees = k.flag('trees', true) ? 4 : 0;
         const f = trees ? plant(aspect, trees) : null;
         if (f) {
           const events = k.events();
@@ -1664,7 +1665,7 @@ Kit.start({
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
         }
-        shown = { strikes: key, since: +Math.min(99, since).toFixed(2), listening, gust: +gust.toFixed(2), heavy: +heavy.toFixed(2), trees, bones: f ? f.bones.length : 0 };
+        shown = { plan: `${trees}|${key}|${f ? f.bones.length : 0}`, strikes: key, since: +Math.min(99, since).toFixed(2), listening, gust: +gust.toFixed(2), heavy: +heavy.toFixed(2), trees, bones: f ? f.bones.length : 0 };
         gl.bindFramebuffer(gl.FRAMEBUFFER, cloudFbo);
         gl.viewport(0, 0, cw, ch);
         gl.disable(gl.BLEND);
@@ -1740,7 +1741,7 @@ Kit.start({
         gl.uniform1f(rain.u.uGust, Math.min(1.5, gust));
         gl.uniform1f(rain.u.uPx, k.height);
         gl.bindVertexArray(null);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(DROPS * 0.6 * rainy * (1 + heavy) * k.tiered(0.6, 1, 1.15, 1.3)));
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(DROPS * 0.6 * rainy * (1 + heavy)));
         gl.disable(gl.BLEND);
       },
     };

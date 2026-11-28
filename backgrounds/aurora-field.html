@@ -1290,7 +1290,8 @@ Kit.start({
     k.info(() => shown);
     return {
       draw(t) {
-        const motes = Math.min(65536, Math.round(k.num('motes', 49152, 1024, 65536) * k.tiered(0.5, 1, 1.2, 1.35)));
+        // (the setting's count alone, whatever the tier: in screen space every window draws its part of the same scene)
+        const motes = Math.min(65536, Math.round(k.num('motes', 49152, 1024, 65536)));
         const curtains = Math.round(k.num('curtains', 3, 1, 3));
         const [green, rose, violet] = COLOURS[String(k.param('colours', 'classic'))] || COLOURS.classic;
         // Which life each kind of mote is in, exactly (the count kept small, so the shader can hash it).
@@ -1305,7 +1306,7 @@ Kit.start({
           if (f > fold[c]) { fold[c] = f; foldX[c] = e.pan * SPAN * 0.6 + (k.rand(k.seed, Math.round(e.t), 'dir') < 0.5 ? -1 : 1) * 30 * e.age; }
         }
         const second = k.gate('high', 0.35);
-        shown = { motes, curtains, violet: +second.toFixed(2) };
+        shown = { plan: `${motes}|${curtains}`, motes, curtains, violet: +second.toFixed(2) };
         const eye = [0, 3, 30];
         const at = [Math.sin(k.phase(628)) * 20, 48, -150];
         const aspect = k.width / k.height;

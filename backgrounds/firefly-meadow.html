@@ -1313,7 +1313,8 @@ Kit.start({
     const turn = (s, period) => 2 * Math.PI * ((((s % period) + period) % period) / period);
     return {
       draw(t) {
-        const flies = Math.min(49152, Math.round(k.num('flies', 24576, 256, 49152) * k.tiered(0.5, 1, 1.25, 1.5)));
+        // (the setting's count alone, whatever the tier: in screen space every window draws its part of the same scene)
+        const flies = Math.min(49152, Math.round(k.num('flies', 24576, 256, 49152)));
         const moon = k.flag('moon', true) ? 1 : 0;
         // The air carries them along, pushed on by each onset (slowly back).
         const s = t + 4 * k.pushes({ rise: 0.3, life: 9 });
@@ -1326,7 +1327,7 @@ Kit.start({
         for (const e of k.events()) beat = Math.max(beat, k.env.push(e.age, { rise: 0.25, life: 6 }));
         const sync = own + (1 - own) * k.strength * beat;
         const swirl = k.gate('mid', 0.4);
-        shown = { flies, lit, dark: darkFor, swirl: +swirl.toFixed(2), sync: +sync.toFixed(3), syncUp: sync > own + 0.05 };
+        shown = { plan: `${flies}`, flies, lit, dark: darkFor, swirl: +swirl.toFixed(2), sync: +sync.toFixed(3), syncUp: sync > own + 0.05 };
         const eye = [Math.sin(k.phase(209)) * 1.5, 1.1, 8];
         const at = [0, 1.0, -10];
         const aspect = k.width / k.height;
