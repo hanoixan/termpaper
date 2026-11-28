@@ -3852,9 +3852,10 @@ Kit.start({
         const a = PLAN_SOURCE.indexOf('// ---- end of the kit ----'), b = PLAN_SOURCE.indexOf('\nKit.start({');
         if (a < 0 || b < 0) throw new Error('no planning code');
         // (the kit's own seeded randomness and shader texts, which the planning code uses: the worker has no
-        // kit; and each worker ends itself once it has answered, its memory let go before the page reads it)
+        // kit; and each worker ends itself once it has answered, its memory let go before the page reads it,
+        // a life's mesh and veins handed over, not copied)
         const kit = `const Kit = { rand: ${Kit.rand.toString()}, stream: ${Kit.stream.toString()}, glsl: ${JSON.stringify(Kit.glsl)} };\n`;
-        const code = kit + PLAN_SOURCE.slice(a, b) + '\nonmessage = (e) => { const d = e.data; if (d.job) postMessage({ id: d.id, result: READINGS[d.job](...d.args) }); else postMessage({ seed: d.seed, n: d.n, tag: d.tag, life: plannedLife(d.seed, d.n, d.genome) }); close(); };\n';
+        const code = kit + PLAN_SOURCE.slice(a, b) + '\nonmessage = (e) => { const d = e.data; if (d.job) postMessage({ id: d.id, result: READINGS[d.job](...d.args) }); else { const life = plannedLife(d.seed, d.n, d.genome); postMessage({ seed: d.seed, n: d.n, tag: d.tag, life }, [life.mesh.data.buffer, life.mesh.index.buffer, life.veins.buffer]); } close(); };\n';
         url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
         return url;
       };
