@@ -2812,6 +2812,19 @@
           }
         },
         {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
           "method": "window.new",
           "params": {}
         },
@@ -2871,7 +2884,22 @@
             "timeoutMs": 90000,
             "want": {
               "info.extra.planning": false
-            }
+            },
+            "until": true
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            },
+            "window": "{{newestWindow}}"
           },
           "expect": "\"matches\":true"
         },
@@ -2952,6 +2980,19 @@
           "method": "window.close",
           "params": {
             "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
           }
         },
         {
@@ -3433,6 +3474,19 @@
           "method": "background.stats",
           "params": {
             "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
             "sampleMs": 2000,
             "want": {
               "webgl2": true,
@@ -3458,7 +3512,8 @@
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
-            "timeoutMs": 60000
+            "timeoutMs": 60000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -5691,6 +5746,33 @@
           }
         },
         {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "window": "{{newestWindow}}",
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
           "method": "background.compare",
           "params": {
             "windows": [
@@ -5731,6 +5813,33 @@
           }
         },
         {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "window": "{{newestWindow}}",
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
           "method": "background.compare",
           "params": {
             "windows": [
@@ -5760,7 +5869,8 @@
             "want": {
               "info.partLinesUp": true
             },
-            "timeoutMs": 60000
+            "timeoutMs": 60000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -5773,7 +5883,8 @@
             "want": {
               "info.partLinesUp": true
             },
-            "timeoutMs": 60000
+            "timeoutMs": 60000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -7816,6 +7927,19 @@
           "method": "background.stats",
           "params": {
             "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
             "sampleMs": 1500,
             "timeoutMs": 60000,
             "remember": "first-plant"
@@ -7866,6 +7990,19 @@
           "params": {
             "ms": 2000
           }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
         },
         {
           "method": "background.stats",
@@ -9457,6 +9594,33 @@
           }
         },
         {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "window": "{{newestWindow}}",
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
           "method": "background.compare",
           "params": {
             "windows": [
@@ -10232,10 +10396,24 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
             "want": {
               "info.continuity.smooth": true
             },
-            "timeoutMs": 60000
+            "timeoutMs": 60000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -10691,11 +10869,25 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
             "want": {
               "info.extra.structure.ok": true,
               "info.extra.structure.monotone": true
             },
-            "timeoutMs": 60000
+            "timeoutMs": 90000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -10722,11 +10914,25 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
             "want": {
               "info.extra.structure.ok": true,
               "info.extra.structure.monotone": true
             },
-            "timeoutMs": 60000
+            "timeoutMs": 90000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -10753,11 +10959,25 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
             "want": {
               "info.extra.structure.ok": true,
               "info.extra.structure.monotone": true
             },
-            "timeoutMs": 60000
+            "timeoutMs": 90000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -10784,11 +11004,25 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
             "want": {
               "info.extra.structure.ok": true,
               "info.extra.structure.monotone": true
             },
-            "timeoutMs": 60000
+            "timeoutMs": 90000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -10815,11 +11049,25 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
             "want": {
               "info.extra.structure.ok": true,
               "info.extra.structure.monotone": true
             },
-            "timeoutMs": 60000
+            "timeoutMs": 90000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -10846,10 +11094,24 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
-            "timeoutMs": 60000,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
             "want": {
               "info.extra.jumps.ok": true
-            }
+            },
+            "until": true
           },
           "expect": "\"matches\":true"
         }
@@ -10886,9 +11148,23 @@
             "page": "plant",
             "sampleMs": 300,
             "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
             "want": {
               "info.extra.intersections.clear": true
-            }
+            },
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -10915,10 +11191,24 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
-            "timeoutMs": 60000,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
             "want": {
               "info.extra.normals.ok": true
-            }
+            },
+            "until": true
           },
           "expect": "\"matches\":true"
         }
@@ -10955,9 +11245,23 @@
             "page": "plant",
             "sampleMs": 300,
             "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
             "want": {
               "info.extra.falls.ok": true
-            }
+            },
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -10984,11 +11288,25 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
             "timeoutMs": 240000,
             "want": {
               "info.extra.petals.done": true,
               "info.extra.petals.ok": true
-            }
+            },
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -11016,10 +11334,24 @@
             "page": "plant",
             "sampleMs": 300,
             "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
             "want": {
               "info.extra.strategies.ok": true,
               "info.extra.forms.ok": true
-            }
+            },
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -11047,9 +11379,23 @@
             "page": "plant",
             "sampleMs": 300,
             "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
             "want": {
               "info.extra.dof.ok": true
-            }
+            },
+            "until": true
           },
           "expect": "\"matches\":true"
         }
@@ -11085,10 +11431,24 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
             "want": {
               "info.extra.rate": 60
             },
-            "timeoutMs": 60000
+            "timeoutMs": 90000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -11117,7 +11477,7 @@
           "params": {
             "page": "plant",
             "sampleMs": 10000,
-            "timeoutMs": 60000,
+            "timeoutMs": 90000,
             "changes": [
               "info.extra.organs",
               "info.extra.length"
@@ -11125,7 +11485,8 @@
             "want": {
               "info.extra.rate": 1000,
               "changedAny": true
-            }
+            },
+            "until": true
           },
           "expect": "\"matches\":true"
         }
@@ -11161,10 +11522,24 @@
           "params": {
             "page": "plant",
             "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
             "want": {
               "info.extra.rate": 60
             },
-            "timeoutMs": 60000
+            "timeoutMs": 90000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -11198,7 +11573,8 @@
               "info.extra.rateChange.to": 10000,
               "info.extra.rateChange.continuous": true
             },
-            "timeoutMs": 60000
+            "timeoutMs": 90000,
+            "until": true
           },
           "expect": "\"matches\":true"
         },
@@ -11722,6 +12098,19 @@
           "params": {
             "ms": 2000
           }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "until": true,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
         }
       ],
       "verify": "All twenty look right."

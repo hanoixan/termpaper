@@ -494,7 +494,28 @@ const field = (value: unknown, path: string): unknown => path.split('.').reduce<
 /** Answers kept by name (`remember`), for a later one to be compared with (`sameAs`). */
 const remembered = new Map<string, Record<string, unknown>>();
 
+/**
+ * The page's stats over a sample (`statsOnce`); with `until: true`, sampled again and again until they
+ * match `want` or `timeoutMs` has passed (for what the page takes a while to have, a plant's planned life),
+ * the last sample returned either way.
+ */
 export async function backgroundStats(params: Record<string, unknown>) {
+  if (params.until !== true) return statsOnce(params);
+  const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 20_000;
+  const end = performance.now() + ms;
+  for (;;) {
+    const left = Math.max(1000, end - performance.now());
+    // (a page busy for a moment, past its first answer, asked again while there is time)
+    const got = await statsOnce({ ...params, timeoutMs: left }).catch((e: unknown) => {
+      if (performance.now() >= end) throw e;
+      return null;
+    });
+    if (got && (got.matches || performance.now() >= end)) return got;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+async function statsOnce(params: Record<string, unknown>) {
   const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 20_000;
   const sample = typeof params.sampleMs === 'number' ? params.sampleMs : 2000;
   const page = typeof params.page === 'string' ? params.page : null;

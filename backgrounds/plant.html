@@ -1874,7 +1874,7 @@ function lifeOf(seed, n, g, clearing = true) {
     energy += income * 0.9;
     gathered += income * 0.9;
     // (a plant of so many parts grows no more: its parts' budget, for its plan's and its drawing's cost)
-    if (parts.length > 1100) break;
+    if (parts.length > 760) break;
     for (const ap of apices.filter((a) => !a.done)) {
       const ready = !!F && gathered >= g.need * 4 && energy > F.size * F.size * 0.25;
       if (ap.kind === 'crown') {
@@ -3323,7 +3323,7 @@ const CLEAR_STAGES = [0.04, 0.065, 0.09, 0.115, 0.14, 0.19, 0.24, 0.29, 0.34, 0.
 /** A life's planning stages: the even ones, each flower as it opens, fully open and wilting, and the leaves' falls. */
 function stagesOf(life) {
   const out = [...CLEAR_STAGES];
-  const add = (t) => { if (t > 0.01 && t < 0.99 && out.every((a) => Math.abs(a - t) > 0.008)) out.push(t); };
+  const add = (t) => { if (t > 0.01 && t < 0.99 && out.every((a) => Math.abs(a - t) > 0.012)) out.push(t); };
   for (const q of life.parts) {
     if (q.role === 'receptacle' && Number.isFinite(q.open)) { add(q.open - 0.01); add(q.open + 0.018); add(q.open + 0.035); if (Number.isFinite(q.fade)) add(q.fade + 0.01); }
     // (and a petal as it wilts, just before it falls)
