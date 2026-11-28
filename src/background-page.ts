@@ -158,11 +158,15 @@ export function setBackgroundWindowLabel(label: string): void {
   windowLabel = label;
 }
 
-/** What a page is handed through its runtime (`termpaperParams`): its quality, its settings' values, its seed. */
+/**
+ * What a page is handed through its runtime (`termpaperParams`): its quality, its settings' values, its seed;
+ * and whether it is in screen space (then every window's page shares one opening time: the Rust side's).
+ */
 interface PageParams {
   quality: number;
   values: Record<string, ParamValue>;
   seed: number;
+  screen: boolean;
 }
 
 /**
@@ -173,7 +177,7 @@ interface PageParams {
 export function paramsFor(s: Settings, source: string, pane: string | null, label = windowLabel): PageParams {
   const own = optionsOf(s.backgroundPageOptions, source);
   const screen = s.backgroundScreenSpace && !screenSpaceOff();
-  return { quality: own.quality ?? DEFAULT_QUALITY, values: own.values ?? {}, seed: seedOf(label, pane, screen) };
+  return { quality: own.quality ?? DEFAULT_QUALITY, values: own.values ?? {}, seed: seedOf(label, pane, screen), screen };
 }
 
 /**

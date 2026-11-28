@@ -128,8 +128,8 @@ describe('a page\'s params', () => {
 
   it('are its options for the address, with its seed', () => {
     const s = settings({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/sky.html', backgroundPageOptions: { 'C:/bg/sky.html': { quality: 0.3, values: { lat: 10 } } } });
-    expect(paramsFor(s, 'C:/bg/sky.html', null, 'main')).toEqual({ quality: 0.3, values: { lat: 10 }, seed: seedOf('main', null, false) });
-    expect(paramsFor(s, 'C:/bg/other.html', 'p', 'main')).toEqual({ quality: DEFAULT_QUALITY, values: {}, seed: seedOf('main', 'p', false) });
+    expect(paramsFor(s, 'C:/bg/sky.html', null, 'main')).toEqual({ quality: 0.3, values: { lat: 10 }, seed: seedOf('main', null, false), screen: false });
+    expect(paramsFor(s, 'C:/bg/other.html', 'p', 'main')).toEqual({ quality: DEFAULT_QUALITY, values: {}, seed: seedOf('main', 'p', false), screen: false });
     expect(paramsFor({ ...s, backgroundScreenSpace: true }, 'C:/bg/sky.html', 'p', 'main').seed).toBe(413);
   });
 

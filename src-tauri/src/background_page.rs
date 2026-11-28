@@ -792,8 +792,24 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// The runtime every HTML page Termpaper serves is given (see the module's notes); `offline` takes WebRTC
 /// and connecting links out too.
+/// When a page opened, in milliseconds since the epoch: now, or in screen space (`screen`) the time the
+/// first window opened that page (`source`) in this run of Termpaper, so every window's page keeps one
+/// clock from one opening and their parts line up.
+fn opened_at(source: &str, screen: bool, now: u64) -> u64 {
+    static FIRST: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    if !screen {
+        return now;
+    }
+    let mut first = FIRST
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *first.entry(source.to_string()).or_insert(now)
+}
+
 /// A page's start for its runtime (`termpaperParams`): its quality (0 to 1; the pages' own default
-/// 0.5), its settings' values that hold, and its seed (413 when none is given), as JSON.
+/// 0.5), its settings' values that hold, its seed (413 when none is given) and, when given, when it
+/// opened (`opened_at`), as JSON.
 fn boot(given: Option<&serde_json::Value>) -> String {
     let quality = given
         .and_then(|b| b["quality"].as_f64())
@@ -817,7 +833,14 @@ fn boot(given: Option<&serde_json::Value>) -> String {
             }
         }
     }
-    serde_json::json!({ "quality": quality, "seed": seed, "values": values }).to_string()
+    let mut out = serde_json::json!({ "quality": quality, "seed": seed, "values": values });
+    if let Some(at) = given
+        .and_then(|b| b["opened"].as_f64())
+        .filter(|t| t.is_finite() && *t > 0.0)
+    {
+        out["opened"] = serde_json::json!(at);
+    }
+    out.to_string()
 }
 
 /// The settings a page declares (its `<script type="application/termpaper-params">`, JSON), or null
@@ -1668,8 +1691,17 @@ pub async fn background_page_open(
     let broad = Broad::of(&window);
     let opened = open(&label, &source, network, home.as_deref(), &broad).await;
     if opened.is_ok() {
+        // (when it opened: now, or in screen space when the first window opened it)
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let screen = boot.as_ref().is_some_and(|b| b["screen"] == true);
+        let mut given = boot.clone().unwrap_or_else(|| serde_json::json!({}));
+        if given.is_object() {
+            given["opened"] = serde_json::json!(opened_at(&source, screen, now));
+        }
         if let Some(page) = lock().pages.get_mut(&label) {
-            page.boot = self::boot(boot.as_ref());
+            page.boot = self::boot(Some(&given));
         }
     }
     match &opened {
@@ -1848,6 +1880,21 @@ mod tests {
             r.contains("termpaperParams") && r.contains("\"lat\":51.5"),
             "{r}"
         );
+    }
+
+    #[test]
+    fn a_page_opens_now_or_in_screen_space_when_its_first_window_opened_it() {
+        assert_eq!(opened_at("C:/bg/a.html", false, 1000), 1000);
+        assert_eq!(opened_at("C:/bg/a.html", true, 2000), 2000);
+        assert_eq!(opened_at("C:/bg/a.html", true, 5000), 2000);
+        assert_eq!(opened_at("C:/bg/b.html", true, 7000), 7000);
+        assert_eq!(opened_at("C:/bg/a.html", false, 9000), 9000);
+        let b: serde_json::Value =
+            serde_json::from_str(&boot(Some(&serde_json::json!({ "opened": 1234.0 })))).unwrap();
+        assert_eq!(b["opened"], 1234.0);
+        let b: serde_json::Value =
+            serde_json::from_str(&boot(Some(&serde_json::json!({ "opened": "x" })))).unwrap();
+        assert!(b.get("opened").is_none());
     }
 
     #[test]

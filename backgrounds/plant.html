@@ -10,9 +10,9 @@
 <script type="application/termpaper-params">
 [
 {"id": "rate", "label": "Growth rate (times real time)", "type": "range", "min": 1, "max": 100000, "scale": "log", "stops": [1, 10, 60, 300, 1000, 10000, 100000], "default": 60, "live": true, "clock": true},
-{"id": "lat", "label": "Latitude (north +), for the sun", "type": "range", "min": -90, "max": 90, "step": 0.01, "live": true},
-{"id": "lon", "label": "Longitude (east +), for the sun", "type": "range", "min": -180, "max": 180, "step": 0.01, "live": true},
-{"id": "deg", "label": "Facing (degrees from north; unset, the window's own toward the equator)", "type": "range", "min": 0, "max": 359, "step": 1, "live": true},
+{"id": "strategy", "label": "Mutation strategy", "type": "choice", "options": [{"value": "growth", "label": "Growth Variation"}, {"value": "genome", "label": "Genome Variation"}, {"value": "species", "label": "Species Variation"}], "default": "genome", "live": true},
+{"id": "phototropism", "label": "Phototropism", "type": "switch", "default": true, "live": true},
+{"id": "dof", "label": "Depth of field", "type": "switch", "default": true, "live": true},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
 </script>
@@ -95,6 +95,20 @@ const Kit = (() => {
   /** The exact local time, in milliseconds since the epoch plus the local offset (or the forced time). */
   const now = () => (forced !== null ? forced
     : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
+  /**
+   * When the page opened, as `now` reads (local): Termpaper's (in screen space the first window's, so all
+   * windows' pages keep one), or the `opened` parameter (an ISO date or milliseconds since the epoch), or
+   * the forced time, or the page's own first look at the clock.
+   */
+  const openedHost = given && Number.isFinite(given.opened) ? given.opened : null;
+  let openedAt = null;
+  const opened = () => {
+    if (openedAt !== null) return openedAt;
+    const q = query.get('opened');
+    const utc = q ? (/^-?\d+$/.test(q) ? Number(q) : Date.parse(q)) : openedHost;
+    openedAt = Number.isFinite(utc) && utc !== null ? utc - new Date(utc).getTimezoneOffset() * 60000 : forced !== null ? forced : now();
+    return openedAt;
+  };
   const html = document.documentElement;
   /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
   const state = {
@@ -724,13 +738,16 @@ vec3 curl(vec3 p) {
       /**
        * A clock running at the rate setting `id` (a range the manifest marks `clock`), in seconds: kept
        * where it was at each change of rate (Termpaper saves the change's real time, `<id>-t0`, and the
-       * clock's time then, `<id>-c0`), so it never jumps; `now x rate` before any change.
+       * clock's time then, `<id>-c0`), so it never jumps; `now x rate` before any change. `at`: the clock
+       * at another moment (local ms), by the same rate and change.
        */
-      clock: (id, rate) => {
+      clock: (id, rate, at = frameAt) => {
         const r = num(id, rate);
-        const utc = frameAt + new Date(frameAt).getTimezoneOffset() * 60000;
+        const utc = at + new Date(at).getTimezoneOffset() * 60000;
         return num(`${id}-c0`, 0) + (utc - num(`${id}-t0`, 0)) / 1000 * r;
       },
+      /** When the page opened (local ms, as `now`): see `opened` above. */
+      opened,
       /**
        * How many cycles of `period` seconds have begun: it steps up exactly as `loop(period)` goes back to
        * 0 (a page that counts cycles itself would step at another moment than its loop's: a jump).
@@ -1197,80 +1214,176 @@ const rotAxis = (k, a) => {
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const smooth01 = (x) => { const c = clamp(x, 0, 1); return c * c * (3 - 2 * c); };
 
-// ---- The archetypes: hand-tuned genomes the seed mutates ----
+// ---- The genome: drawn from the gene space by the seed (no stored kinds) ----
+// A species is a draw of every gene from its distribution, the genes drawn together where they go
+// together in plants (a monocot's parallel veins with its flowers in threes; a palmately compound leaf
+// with paired leaves below and dense flower clusters; a woody shrub with many petals and hips; forking
+// stems with leathery leaves and berries). What it is called is only what it is nearest (formOf).
 // habit: rosette (a crown of leaves, flowers on scapes), erect (one main stem), branching (a shrub).
-// phyllo: alternate (a spiral at the golden angle), distichous, opposite, decussate, whorled (whorl).
-// leaf: venation, size, petiole (its share of the leaf), vein genes (primaries, spread, secondaries,
-// their angle and length, where along the midrib they are longest, tertiaries), smoothness, aspect
-// (a parallel leaf's width), leaflets (compound), cup, twist, droop, juvenile roundness, shrinking
-// toward the tips, shade's gain, fleshy. flower: inflorescence, count, merosity, tepals (sepals coloured
-// as the petals), zygomorphy, size, petal and sepal vein genes and smoothness, cup and recurve,
-// stamens a whorl, their length, the style's, how it nods; colours. fruit: capsule, berry, seedhead.
-const ARCHETYPES = [
-  { name: 'tulip', vernation: 'convolute', aestivation: 'involute', habit: 'rosette', phyllo: 'distichous', internode: 0.006, nodes: 4, leaf: { venation: 'parallel', size: 0.6, petiole: 0, aspect: 0.22, lines: 11, smoothness: 0.85, cup: 0.35, twist: 0.25, droop: 0.25, juvenile: 0.2, tipShrink: 0.3, shadeGain: 0.2 }, flower: { inflo: 'single', count: 1, merosity: 3, tepals: true, size: 0.3, fan: 9, spread: 0.85, petalSmooth: 0.95, cup: 0.55, recurve: -0.1, stamens: 6, stamenLen: 0.35, styleLen: 0.25, nod: 0.05, scape: 0.55 }, fruit: 'capsule', lifespan: 70, need: 0.5, colours: 'warm' },
-  { name: 'lily', vernation: 'conduplicate', aestivation: 'conduplicate', habit: 'erect', phyllo: 'alternate', internode: 0.07, nodes: 12, leaf: { venation: 'parallel', size: 0.32, petiole: 0, aspect: 0.14, lines: 7, smoothness: 0.6, cup: 0.25, twist: 0.4, droop: 0.4, juvenile: 0.2, tipShrink: 0.45, shadeGain: 0.15 }, flower: { inflo: 'raceme', count: 3, merosity: 3, tepals: true, size: 0.34, fan: 7, spread: 0.55, petalSmooth: 0.35, cup: 0.15, recurve: 0.55, stamens: 6, stamenLen: 0.62, styleLen: 0.6, nod: 0.75, pedicel: 0.12 }, fruit: 'capsule', lifespan: 95, need: 0.6, colours: 'any' },
-  { name: 'orchid', vernation: 'conduplicate', aestivation: 'involute', habit: 'rosette', phyllo: 'distichous', internode: 0.006, nodes: 5, leaf: { venation: 'parallel', size: 0.45, petiole: 0, aspect: 0.4, lines: 13, smoothness: 1, cup: 0.3, twist: 0.1, droop: 0.5, juvenile: 0.1, tipShrink: 0.1, shadeGain: 0.2 }, flower: { inflo: 'raceme', count: 5, merosity: 3, tepals: true, zygo: true, size: 0.19, fan: 9, spread: 0.8, petalSmooth: 0.9, cup: 0.1, recurve: 0.1, stamens: 0, stamenLen: 0, styleLen: 0.2, nod: 1.0, pedicel: 0.06, scape: 0.6 }, fruit: 'capsule', lifespan: 120, need: 0.45, colours: 'cool' },
-  { name: 'allium', vernation: 'convolute', aestivation: 'involute', habit: 'rosette', phyllo: 'distichous', internode: 0.006, nodes: 5, leaf: { venation: 'parallel', size: 0.5, petiole: 0, aspect: 0.08, lines: 5, smoothness: 0.4, cup: 0.6, twist: 0.5, droop: 0.55, juvenile: 0.1, tipShrink: 0.2, shadeGain: 0.1 }, flower: { inflo: 'umbel', sphere: true, count: 18, merosity: 3, tepals: true, size: 0.07, fan: 5, spread: 0.45, petalSmooth: 0.3, cup: 0.2, recurve: 0.2, stamens: 6, stamenLen: 0.5, styleLen: 0.45, nod: 0, pedicel: 0.1, scape: 0.75 }, fruit: 'seedhead', lifespan: 80, need: 0.55, colours: 'cool' },
-  { name: 'geranium', vernation: 'plicate', aestivation: 'plicate', habit: 'branching', phyllo: 'alternate', internode: 0.05, nodes: 7, lateral: { angle: 0.6, perNode: 1, dominance: 3, maxOrder: 2, prob: 0.25 }, leaf: { margin: { scallop: 0.13, serrate: 0.03, teeth: 2 }, venation: 'palmate', size: 0.2, petiole: 0.6, primaries: 7, spread: 1.25, secondaries: 3, secAngle: 0.7, secLength: 0.35, secPeak: 0.5, tertiary: 0.3, smoothness: 0.35, cup: 0.3, twist: 0.05, droop: 0.2, juvenile: 0.4, tipShrink: 0.35, shadeGain: 0.3 }, flower: { inflo: 'umbel', count: 5, merosity: 5, size: 0.13, fan: 9, spread: 0.85, petalSmooth: 0.95, cup: 0.2, recurve: 0, stamens: 10, stamenLen: 0.3, styleLen: 0.3, nod: 0.2, pedicel: 0.1, peduncle: 0.18 }, fruit: 'capsule', lifespan: 90, need: 0.5, colours: 'warm' },
-  { name: 'rose', vernation: 'conduplicate', aestivation: 'plicate', habit: 'branching', phyllo: 'alternate', internode: 0.07, nodes: 6, lateral: { angle: 0.7, perNode: 1, dominance: 2, maxOrder: 2, prob: 0.3 }, leaf: { margin: { serrate: 0.07, teeth: 2 }, venation: 'compound', size: 0.13, petiole: 0.25, leaflets: 5, secondaries: 6, secAngle: 0.8, secLength: 0.32, secPeak: 0.4, tertiary: 0.15, smoothness: 0.7, cup: 0.25, twist: 0.05, droop: 0.15, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.2 }, flower: { inflo: 'single', count: 1, merosity: 5, size: 0.15, fan: 11, spread: 0.95, petalSmooth: 1, cup: 0.45, recurve: -0.05, stamens: 20, stamenLen: 0.2, styleLen: 0.12, nod: 0.15, whorls: 4 }, fruit: 'berry', lifespan: 120, need: 0.6, colours: 'warm' },
-  { name: 'salvia', vernation: 'revolute', aestivation: 'conduplicate', habit: 'erect', phyllo: 'decussate', internode: 0.06, nodes: 9, leaf: { margin: { scallop: 0.06, serrate: 0.02, teeth: 2 }, venation: 'pinnate', size: 0.22, petiole: 0.2, secondaries: 7, secAngle: 0.85, secLength: 0.34, secPeak: 0.35, tertiary: 0.25, smoothness: 0.65, cup: 0.25, twist: 0.05, droop: 0.2, juvenile: 0.4, tipShrink: 0.5, shadeGain: 0.25 }, flower: { inflo: 'spike', count: 12, merosity: 5, zygo: true, size: 0.09, fan: 7, spread: 0.6, petalSmooth: 0.6, cup: 0.3, recurve: 0.3, stamens: 2, stamenLen: 0.35, styleLen: 0.5, nod: 1.1 }, fruit: 'seedhead', lifespan: 80, need: 0.5, colours: 'cool' },
-  { name: 'primrose', vernation: 'revolute', aestivation: 'plicate', habit: 'rosette', phyllo: 'alternate', internode: 0.005, nodes: 11, leaf: { margin: { scallop: 0.04, serrate: 0.02, teeth: 3 }, venation: 'pinnate', size: 0.26, petiole: 0.1, secondaries: 8, secAngle: 0.95, secLength: 0.3, secPeak: 0.6, tertiary: 0.35, smoothness: 0.9, cup: 0.15, twist: 0.1, droop: 0.15, juvenile: 0.5, tipShrink: 0.1, shadeGain: 0.2 }, flower: { margin: { notch: 0.22 }, inflo: 'umbel', count: 6, merosity: 5, size: 0.12, fan: 9, spread: 0.8, petalSmooth: 0.75, cup: 0.1, recurve: 0, stamens: 5, stamenLen: 0.15, styleLen: 0.15, nod: 0.2, pedicel: 0.08, scape: 0.3 }, fruit: 'capsule', lifespan: 60, need: 0.4, colours: 'any' },
-  { name: 'vetch', vernation: 'conduplicate', aestivation: 'conduplicate', habit: 'erect', phyllo: 'alternate', internode: 0.07, nodes: 11, lateral: { angle: 0.5, perNode: 1, dominance: 4, maxOrder: 1, prob: 0.2 }, leaf: { venation: 'compound', size: 0.1, petiole: 0.1, leaflets: 9, secondaries: 4, secAngle: 0.7, secLength: 0.28, secPeak: 0.5, tertiary: 0, smoothness: 0.85, cup: 0.2, twist: 0.1, droop: 0.25, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.2 }, flower: { inflo: 'raceme', count: 7, merosity: 5, zygo: true, size: 0.08, fan: 7, spread: 0.7, petalSmooth: 0.9, cup: 0.35, recurve: 0.2, stamens: 10, stamenLen: 0.25, styleLen: 0.25, nod: 0.9, pedicel: 0.03 }, fruit: 'capsule', lifespan: 70, need: 0.45, colours: 'cool' },
-  { name: 'begonia', vernation: 'involute', aestivation: 'involute', habit: 'erect', phyllo: 'distichous', internode: 0.08, nodes: 7, leaf: { margin: { scallop: 0.05, serrate: 0.05, teeth: 2 }, venation: 'palmate', size: 0.3, petiole: 0.4, primaries: 5, spread: 1.0, secondaries: 4, secAngle: 0.8, secLength: 0.4, secPeak: 0.35, tertiary: 0.3, smoothness: 0.8, cup: 0.2, twist: 0.2, droop: 0.3, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.35 }, flower: { inflo: 'umbel', count: 6, merosity: 4, size: 0.1, fan: 9, spread: 0.85, petalSmooth: 1, cup: 0.25, recurve: 0, stamens: 12, stamenLen: 0.15, styleLen: 0.12, nod: 0.5, pedicel: 0.07, peduncle: 0.15 }, fruit: 'capsule', lifespan: 110, need: 0.5, colours: 'warm' },
-  { name: 'echeveria', vernation: 'involute', aestivation: 'involute', habit: 'rosette', phyllo: 'alternate', internode: 0.004, nodes: 26, leaf: { venation: 'parallel', size: 0.2, petiole: 0, aspect: 0.45, lines: 3, smoothness: 0.75, cup: 0.5, twist: 0, droop: 0.05, juvenile: 0.2, tipShrink: 0.0, shadeGain: 0.3, fleshy: true }, flower: { inflo: 'raceme', count: 6, merosity: 5, size: 0.07, fan: 5, spread: 0.5, petalSmooth: 0.45, cup: 0.6, recurve: 0, stamens: 10, stamenLen: 0.25, styleLen: 0.25, nod: 0.8, pedicel: 0.03, scape: 0.4 }, fruit: 'capsule', lifespan: 120, need: 0.65, colours: 'warm' },
-  { name: 'fern', vernation: 'circinate', aestivation: 'involute', habit: 'rosette', phyllo: 'alternate', internode: 0.005, nodes: 9, fern: true, leaf: { margin: { scallop: 0.22 }, venation: 'compound', size: 0.5, petiole: 0.3, leaflets: 15, secondaries: 5, secAngle: 0.8, secLength: 0.3, secPeak: 0.4, tertiary: 0.2, smoothness: 0.3, cup: 0.1, twist: 0.1, droop: 0.45, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.2 }, flower: null, fruit: 'none', lifespan: 120, need: 99, colours: 'any' },
-  { name: 'hibiscus', vernation: 'plicate', aestivation: 'plicate', habit: 'branching', phyllo: 'alternate', internode: 0.08, nodes: 6, lateral: { angle: 0.65, perNode: 1, dominance: 2, maxOrder: 2, prob: 0.3 }, leaf: { margin: { serrate: 0.07, teeth: 2 }, venation: 'palmate', size: 0.22, petiole: 0.3, primaries: 3, spread: 0.6, secondaries: 5, secAngle: 0.8, secLength: 0.35, secPeak: 0.3, tertiary: 0.2, smoothness: 0.7, cup: 0.15, twist: 0.1, droop: 0.2, juvenile: 0.4, tipShrink: 0.3, shadeGain: 0.3 }, flower: { inflo: 'single', count: 1, merosity: 5, size: 0.3, fan: 13, spread: 1.0, petalSmooth: 0.95, cup: 0.15, recurve: 0.05, stamens: 24, stamenLen: 0.55, styleLen: 0.6, nod: 0.35 }, fruit: 'capsule', lifespan: 120, need: 0.65, colours: 'warm' },
-  { name: 'campanula', vernation: 'involute', aestivation: 'plicate', habit: 'erect', phyllo: 'alternate', internode: 0.06, nodes: 9, leaf: { margin: { scallop: 0.05, serrate: 0.02, teeth: 2 }, venation: 'pinnate', size: 0.18, petiole: 0.15, secondaries: 6, secAngle: 0.7, secLength: 0.24, secPeak: 0.4, tertiary: 0.2, smoothness: 0.5, cup: 0.15, twist: 0.15, droop: 0.2, juvenile: 0.5, tipShrink: 0.45, shadeGain: 0.25 }, flower: { inflo: 'raceme', count: 5, merosity: 5, size: 0.12, fan: 7, spread: 0.6, petalSmooth: 0.55, cup: 0.85, recurve: -0.25, stamens: 5, stamenLen: 0.3, styleLen: 0.5, nod: 1.2, pedicel: 0.05 }, fruit: 'capsule', lifespan: 75, need: 0.5, colours: 'cool' },
-];
-// How a leaf lies in its bud (vernation) and a petal in its flower's bud (aestivation): the shader's
-// fold kinds (none, conduplicate, involute, revolute, convolute, plicate, circinate).
+// phyllo: alternate (the golden angle), distichous, opposite, decussate, whorled, opposite-alternate
+// (paired below, then alternate), dichotomous (each stem forking in two, a pair of leaves at the fork).
+// leaf: venation (parallel, pinnate, palmate, compound (pinnate leaflets), palmcompound (leaflets from
+// the petiole's tip)), size, petiole, vein genes, smoothness, margin, cup, twist, droop, fleshy (thick,
+// leathery), and its finish (look). flower: inflorescence (single, raceme, spike, umbel, capitulum (a
+// composite head), cluster (dense, terminal)), count, size, and its petals (petals: how many, whorled or
+// spiralled, their shape, how they vary round the flower, how they open, their colours along them).
+// fruit: its type, size, ripe colour, how many to a cluster, and fruit set (the share of flowers that set
+// fruit; the rest wither and drop). hormone: growth hormone's activity over the life (a curve: its peak
+// and breadth) and each structure's sensitivity to it. wood: 1 woody and stiff, 0 pliable (drooping
+// under its own weight; the most pliable a vine, over the pot's rim and along the table).
 const FOLDS = ['none', 'conduplicate', 'involute', 'revolute', 'convolute', 'plicate', 'circinate'];
 const HUES = { warm: [[0.92, 0.2, 0.28], [1.0, 0.72, 0.15], [1.0, 0.46, 0.14], [0.95, 0.42, 0.62], [0.97, 0.93, 0.88], [0.85, 0.1, 0.16]], cool: [[0.58, 0.3, 0.88], [0.32, 0.42, 0.92], [0.95, 0.44, 0.7], [0.97, 0.94, 0.95], [0.7, 0.5, 0.95], [0.45, 0.25, 0.7]] };
 HUES.any = HUES.warm.concat(HUES.cool);
+const FRUIT_TYPES = ['berry', 'aggregate', 'pod', 'drupe', 'pome', 'capsule', 'achene'];
+const RIPE = { berry: [[0.2, 0.25, 0.55], [0.72, 0.1, 0.12], [0.08, 0.06, 0.1], [0.95, 0.95, 0.9]], aggregate: [[0.78, 0.08, 0.2], [0.12, 0.05, 0.12]], pod: [[0.8, 0.15, 0.08], [0.95, 0.75, 0.1], [0.35, 0.55, 0.18]], drupe: [[0.55, 0.05, 0.12], [0.95, 0.6, 0.2], [0.25, 0.1, 0.25]], pome: [[0.8, 0.22, 0.12], [0.85, 0.12, 0.08], [0.7, 0.75, 0.2]], capsule: [[0.45, 0.4, 0.22], [0.5, 0.36, 0.2]], achene: [[0.2, 0.17, 0.13], [0.5, 0.42, 0.3]] };
+const MAX_SEED = 2147483647;
+// How much each fruit swells from its ovary as it sets (times its own size gene).
+const FRUIT_SWELL = { berry: 2.0, aggregate: 2.3, pod: 2.4, drupe: 2.6, pome: 3.0, capsule: 1.6, achene: 0.7 };
+/** The window's species: every gene drawn from the seed. */
+function speciesOf(seed) {
+  const R = (...k) => Kit.rand(seed, 'gene', ...k);
+  const pick = (k, opts) => { let u = R(k), t = 0; const sum = opts.reduce((s2, o) => s2 + o[1], 0); for (const [v, w] of opts) { t += w / sum; if (u <= t) return v; } return opts[opts.length - 1][0]; };
+  const span = (k, lo, hi) => lo + (hi - lo) * R(k);
+  const g = { mutations: [] };
+  // Body plan: a fern; else its habit, its leaves' veins, how they sit.
+  const fern = R('fern') < 0.09;
+  g.fern = fern;
+  g.habit = fern ? 'rosette' : pick('habit', [['rosette', 0.3], ['erect', 0.35], ['branching', 0.35]]);
+  const rosette = g.habit === 'rosette';
+  const ven = fern ? 'compound' : rosette ? pick('ven', [['parallel', 0.45], ['pinnate', 0.25], ['palmate', 0.15], ['compound', 0.15]])
+    : pick('ven', [['pinnate', 0.32], ['palmate', 0.18], ['compound', 0.22], ['palmcompound', 0.14], ['parallel', 0.14]]);
+  const monocot = ven === 'parallel';
+  g.phyllo = rosette ? pick('phyllo', [['alternate', 0.7], ['distichous', 0.3]])
+    : ven === 'palmcompound' ? pick('phyllo', [['opposite-alternate', 0.55], ['opposite', 0.2], ['alternate', 0.25]])
+    : g.habit === 'branching' ? pick('phyllo', [['alternate', 0.45], ['opposite', 0.15], ['decussate', 0.1], ['dichotomous', 0.18], ['opposite-alternate', 0.06], ['distichous', 0.06]])
+    : pick('phyllo', [['alternate', 0.5], ['opposite', 0.15], ['decussate', 0.1], ['opposite-alternate', 0.12], ['distichous', 0.08], ['whorled', 0.05]]);
+  const forked = g.phyllo === 'dichotomous';
+  // Wood: woody shrubs, pliable herbs; now and then a vine.
+  g.wood = g.habit === 'branching' ? span('wood', 0.35, 1) : rosette ? span('wood', 0.2, 0.6) : (R('vine') < 0.12 ? span('wood', 0, 0.1) : span('wood', 0.2, 0.9));
+  g.vernation = fern ? 'circinate' : pick('vern', [['conduplicate', 0.3], ['involute', 0.2], ['revolute', 0.15], ['convolute', 0.15], ['plicate', ven === 'palmate' ? 0.4 : 0.05]]);
+  g.aestivation = pick('aest', [['conduplicate', 0.2], ['involute', 0.2], ['convolute', 0.25], ['plicate', 0.2], ['none', 0.15]]);
+  g.internode = rosette ? span('inter', 0.004, 0.007) : forked ? span('inter', 0.05, 0.08) : span('inter', 0.04, 0.09);
+  g.nodes = rosette ? Math.round(span('nodes', 6, 14)) : forked ? Math.round(span('nodes', 3, 4)) : g.wood < 0.15 ? Math.round(span('nodes', 12, 18)) : Math.round(span('nodes', 5, 9));
+  g.lateral = g.habit === 'branching' && !forked ? { angle: span('latA', 0.5, 0.9), perNode: 1, dominance: Math.round(span('latD', 2, 4)), maxOrder: 2, prob: span('latP', 0.2, 0.4) } : g.habit === 'erect' && R('latE') < 0.4 ? { angle: span('latA', 0.5, 0.8), perNode: 1, dominance: 3, maxOrder: 1, prob: span('latP', 0.1, 0.25) } : null;
+  // Leaves.
+  const L = g.leaf = { venation: ven, cup: span('cup', 0.1, 0.4), twist: span('twist', 0, 0.3), droop: span('droop', 0.1, 0.45), juvenile: span('juv', 0.1, 0.5), tipShrink: span('tipS', 0, 0.45), shadeGain: span('shade', 0.1, 0.35) };
+  L.fleshy = !fern && (forked ? R('fleshy') < 0.65 : rosette && monocot ? R('fleshy') < 0.25 : R('fleshy') < 0.05);
+  if (ven === 'parallel') Object.assign(L, { size: L.fleshy ? span('size', 0.15, 0.25) : span('size', 0.3, 0.6), petiole: 0, aspect: L.fleshy ? span('asp', 0.3, 0.45) : span('asp', 0.08, 0.4), lines: Math.round(span('lines', 5, 13)), smoothness: span('smooth', 0.4, 1) });
+  else if (ven === 'palmate') Object.assign(L, { size: span('size', 0.18, 0.32), petiole: span('pet', 0.3, 0.6), primaries: 3 + 2 * Math.round(span('prim', 0, 2)), spread: span('spr', 0.6, 1.3), secondaries: Math.round(span('sec', 3, 5)), secAngle: span('secA', 0.6, 0.9), secLength: span('secL', 0.3, 0.42), secPeak: span('secP', 0.3, 0.5), tertiary: span('ter', 0.2, 0.3), smoothness: span('smooth', 0.35, 0.8) });
+  else if (ven === 'compound' || ven === 'palmcompound') Object.assign(L, { size: fern ? span('size', 0.4, 0.55) : span('size', 0.1, 0.2), petiole: fern ? span('pet', 0.25, 0.35) : span('pet', 0.15, 0.35), leaflets: fern ? Math.round(span('lfl', 13, 17)) : ven === 'palmcompound' ? 5 + 2 * Math.round(span('lfl', 0, 2)) : 3 + 2 * Math.round(span('lfl', 1, 3)), secondaries: Math.round(span('sec', 4, 7)), secAngle: span('secA', 0.65, 0.9), secLength: ven === 'palmcompound' ? span('secL', 0.14, 0.2) : span('secL', 0.25, 0.34), secPeak: span('secP', 0.35, 0.5), tertiary: span('ter', 0, 0.2), smoothness: fern ? span('smooth', 0.25, 0.35) : span('smooth', 0.55, 0.85) });
+  else Object.assign(L, { size: span('size', 0.15, 0.3), petiole: span('pet', 0.1, 0.25), secondaries: Math.round(span('sec', 5, 9)), secAngle: span('secA', 0.65, 0.95), secLength: span('secL', 0.24, 0.36), secPeak: span('secP', 0.3, 0.6), tertiary: span('ter', 0.15, 0.35), smoothness: span('smooth', 0.5, 0.9) });
+  if (forked) Object.assign(L, { venation: 'parallel', petiole: 0, size: span('size', 0.12, 0.18), aspect: span('asp', 0.22, 0.32), lines: 3, smoothness: 0.95 });
+  // (its margin: entire, crenate, serrate, lobed; a fern's pinnae lobed)
+  const serrate = ven === 'palmcompound' ? R('marg') < 0.85 : ven === 'compound' && g.habit === 'branching' ? R('marg') < 0.7 : R('marg') < 0.35;
+  L.margin = fern ? { scallop: 0.22 } : monocot || forked || L.fleshy ? null : serrate ? { serrate: span('serr', 0.04, 0.08), teeth: Math.round(span('teeth', 2, 3)) } : R('cren') < 0.4 ? { scallop: span('scal', 0.03, 0.13), serrate: 0.02, teeth: 2 } : null;
+  L.look = [forked || L.fleshy ? span('gloss', 0.6, 0.9) : span('gloss', 0.1, 0.85), ven === 'palmate' && R('zonal') < 0.3 ? span('zon', 0.5, 0.9) : 0, span('sheen', 0, 0.4)];
+  // Flowers (none for a fern).
+  if (fern) g.flower = null;
+  else {
+    const F = g.flower = {};
+    F.inflo = forked ? 'cluster' : ven === 'palmcompound' && R('clu') < 0.6 ? 'cluster' : pick('inflo', rosette ? [['single', 0.35], ['raceme', 0.2], ['umbel', 0.25], ['spike', 0.1], ['capitulum', 0.1]] : [['single', 0.25], ['raceme', 0.2], ['spike', 0.12], ['umbel', 0.13], ['capitulum', 0.15], ['cluster', 0.08]]);
+    const head = F.inflo === 'capitulum', clustered = F.inflo === 'cluster';
+    F.count = F.inflo === 'single' || head ? 1 : clustered ? Math.round(forked ? span('cnt', 3, 5) : span('cnt', 10, 22)) : F.inflo === 'umbel' ? Math.round(span('cnt', 5, 18)) : Math.round(span('cnt', 3, 12));
+    F.sphere = F.inflo === 'umbel' && F.count > 12 && R('sph') < 0.6;
+    F.size = head ? span('fsize', 0.18, 0.32) : clustered ? span('fsize', 0.03, 0.05) : F.inflo === 'single' ? span('fsize', 0.13, 0.3) : F.inflo === 'umbel' ? span('fsize', 0.06, 0.13) : span('fsize', 0.07, 0.19);
+    F.scape = rosette ? span('scape', 0.3, 0.7) : 0;
+    F.peduncle = span('ped', 0.06, 0.18); F.pedicel = span('pedi', 0.03, 0.12);
+    F.nod = forked || clustered ? 0 : span('nod', 0, 1.2);
+    F.merosity = monocot ? 3 : forked ? 4 : pick('mer', [[4, 0.2], [5, 0.8]]);
+    F.tepals = monocot;
+    // Its petals: how many, spiralled or whorled; their shape; how they vary round it; how they open.
+    const woody = g.wood > 0.6 && g.habit === 'branching';
+    const spiral = !monocot && !head && !clustered && !forked && R('spiral') < (woody ? 0.45 : 0.08);
+    F.petals = {
+      layout: head ? 'rays' : spiral ? 'spiral' : 'whorls',
+      count: head ? Math.round(span('rays', 13, 34)) : spiral ? Math.round(span('pcount', 16, 30)) : clustered || forked ? 0 : F.merosity * (monocot ? 2 : R('dbl') < 0.15 ? 2 : 1),
+      wide: head ? span('pwide', 0.25, 0.4) : span('pwide', 0.5, 1.6),
+      fan: Math.round(span('fan', 5, 13)), spread: span('pspread', 0.45, 1.0), smooth: span('psmooth', 0.88, 1),
+      open: head ? 1 : pick('open', [[1, 0.45], [0.85, 0.15], [0.45, 0.15], [0.24, 0.15], [0.12, 0.1]]),
+      cup: span('pcup', 0.1, 0.4), droop: pick('pdroop', [[0.1, 0.5], [0.35, 0.2], [1.6, 0.15], [-0.3, 0.15]]), roll: span('roll', 0, 0.3),
+      zygo: !head && !spiral && R('zygo') < 0.18, alternate: !head && R('alt') < 0.15, notch: R('notch') < 0.12 ? span('notchD', 0.12, 0.25) : 0,
+      column: !head && !spiral && R('col') < 0.12 ? (R('colK') < 0.5 ? 'staminal' : 'stout') : null,
+      gradient: span('grad', 0.25, 0.9),
+    };
+    F.fan = F.petals.fan; F.spread = F.petals.spread; F.petalSmooth = F.petals.smooth; F.cup = F.petals.cup; F.recurve = 0;
+    F.stamens = clustered ? 0 : head ? 0 : Math.round(span('stam', F.merosity, spiral ? 30 : 12));
+    F.stamenLen = span('stamL', 0.15, 0.6); F.styleLen = span('styL', 0.12, 0.6);
+    F.sepalLen = span('sepL', 0.3, 0.6); F.sepalReflex = span('sepR', 0, 0.6);
+    F.look = [span('pgloss', 0.15, 0.6), 0, spiral ? span('psheen', 0.5, 0.9) : span('psheen', 0, 0.35)];
+  }
+  // Fruit.
+  const head = g.flower && g.flower.inflo === 'capitulum';
+  const woodyRose = g.flower && g.flower.petals.layout === 'spiral';
+  const ftype = !g.flower ? null : head ? 'achene' : forked ? 'berry' : woodyRose && R('hip') < 0.6 ? 'pome' : pick('ftype', FRUIT_TYPES.map((t) => [t, t === 'achene' ? 0.05 : 1]));
+  g.fruit = ftype && { type: ftype, size: span('fsz', 0.5, 1.6), cluster: ftype === 'berry' || ftype === 'aggregate' ? Math.round(span('fcl', 1, 4)) : 1, set: span('fset', 0.35, 1), colour: forked && R('white') < 0.7 ? [0.95, 0.95, 0.9] : (RIPE[ftype] || RIPE.berry)[Math.floor(R('ripe') * (RIPE[ftype] || RIPE.berry).length)] };
+  // Growth hormone: its activity over the life (peak, breadth) and each structure's sensitivity.
+  g.hormone = { peak: span('hPeak', 0.15, 0.6), width: span('hW', 0.15, 0.4), sens: { internode: span('hsI', 0, 0.8), leaf: span('hsL', 0, 0.6), flower: span('hsF', 0, 0.5), fruit: span('hsR', 0, 0.6), branch: span('hsB', 0, 0.8) } };
+  g.lifespan = Math.round(span('life', 45, 120));
+  g.need = span('need', 0.4, 0.65);
+  // Colours.
+  const hues = HUES[pick('pal', [['warm', 1], ['cool', 1], ['any', 1]])];
+  const hue = (k) => hues[Math.floor(R('hue', k) * hues.length)];
+  g.tip = forked || (g.flower && g.flower.inflo === 'cluster') ? [0.82, 0.86, 0.6] : hue(0);
+  g.base = R('two') < 0.4 ? hue(1) : g.tip.map((v) => v * 0.8 + 0.18);
+  if (head) { g.tip = [[1, 0.78, 0.1], [0.98, 0.6, 0.08], [0.95, 0.85, 0.2]][Math.floor(R('ray') * 3)]; g.base = g.tip.map((v) => v * 0.85); }
+  g.green = L.fleshy && !forked ? [0.38, 0.5, 0.44] : [[0.15, 0.34, 0.09], [0.11, 0.29, 0.13], [0.2, 0.36, 0.11], [0.24, 0.38, 0.18], [0.3, 0.4, 0.16]][Math.floor(R('green') * 5)];
+  g.stem = g.wood > 0.7 && g.habit === 'branching' ? [0.3, 0.24, 0.16] : g.green.map((v) => v * 0.85 + 0.03);
+  g.name = formOf(g);
+  return g;
+}
+/**
+ * What a genome is nearest of the forms named (or '' if none): a tulip (a crown of parallel-veined leaves,
+ * one cupped flower of six tepals on a scape), a sunflower (an erect stem, a large composite head), cannabis
+ * (palmately compound, toothed leaves, paired then alternate, dense terminal flower clusters), a rose (a
+ * woody shrub, pinnately compound toothed leaves, many-petalled spiralled flowers, hips), a fern (fronds
+ * uncoiling, no flowers), mistletoe (forking stems, paired leathery leaves, small white berries).
+ */
+function formOf(g) {
+  const F = g.flower, L = g.leaf;
+  if (g.fern) return 'fern';
+  if (g.phyllo === 'dichotomous' && L.fleshy && g.fruit && g.fruit.type === 'berry' && g.fruit.colour[0] > 0.85) return 'mistletoe';
+  if (!F) return '';
+  if (F.inflo === 'capitulum' && g.habit === 'erect' && F.size >= 0.2) return 'sunflower';
+  if (L.venation === 'palmcompound' && L.margin && L.margin.serrate && g.phyllo === 'opposite-alternate' && F.inflo === 'cluster') return 'cannabis';
+  if (g.habit === 'rosette' && L.venation === 'parallel' && !L.fleshy && F.inflo === 'single' && F.tepals && F.petals.count === 6 && F.petals.open <= 0.45) return 'tulip';
+  if (g.habit === 'branching' && L.venation === 'compound' && L.margin && L.margin.serrate && F.petals.layout === 'spiral' && g.wood >= 0.6 && g.fruit && g.fruit.type === 'pome') return 'rose';
+  return '';
+}
 // The genes a mutation may move, each a path into the genome, by how much at most (a share of it).
 const MUTABLE = [
   ['internode', 0.3], ['leaf.size', 0.25], ['leaf.petiole', 0.4], ['leaf.spread', 0.2], ['leaf.secAngle', 0.15], ['leaf.secLength', 0.3],
   ['leaf.secPeak', 0.3], ['leaf.smoothness', 0.35], ['leaf.cup', 0.5], ['leaf.twist', 0.5], ['leaf.droop', 0.4], ['leaf.aspect', 0.3],
-  ['flower.size', 0.25], ['flower.spread', 0.2], ['flower.petalSmooth', 0.35], ['flower.cup', 0.4], ['flower.recurve', 0.5], ['flower.stamenLen', 0.3],
-  ['flower.nod', 0.4], ['need', 0.3],
+  ['flower.size', 0.25], ['flower.spread', 0.2], ['flower.petalSmooth', 0.1], ['flower.cup', 0.4], ['flower.stamenLen', 0.3],
+  ['flower.nod', 0.4], ['need', 0.3], ['wood', 0.25], ['hormone.peak', 0.3], ['hormone.width', 0.3], ['hormone.sens.internode', 0.5],
+  ['hormone.sens.leaf', 0.5], ['fruit.size', 0.3], ['fruit.set', 0.3], ['flower.petals.wide', 0.25], ['flower.petals.cup', 0.4],
 ];
 const getGene = (g, path) => path.split('.').reduce((o, k) => (o ? o[k] : undefined), g);
 const setGene = (g, path, v) => { const ks = path.split('.'); const o = ks.slice(0, -1).reduce((x, k) => x && x[k], g); if (o && typeof o[ks[ks.length - 1]] === 'number') o[ks[ks.length - 1]] = v; };
-const LIMITS = { 'leaf.smoothness': [0, 1], 'flower.petalSmooth': [0, 1], 'leaf.secPeak': [0.1, 0.9] };
+const LIMITS = { 'leaf.smoothness': [0, 1], 'flower.petalSmooth': [0.85, 1], 'leaf.secPeak': [0.1, 0.9], wood: [0, 1], 'fruit.set': [0, 1], 'hormone.peak': [0.05, 0.9] };
 const nudge = (g, path, share, f) => {
   const v = getGene(g, path);
   if (typeof v !== 'number') return;
-  // A gene that may cross zero (a petal's recurve) moves by an amount; every other by a share of itself,
-  // so a length or a size never turns negative.
-  let w = path === 'flower.recurve' ? v + share * 0.3 * f : v * (1 + share * f);
+  let w = v * (1 + share * f);
   const lim = LIMITS[path];
   if (lim) w = clamp(w, lim[0], lim[1]);
   setGene(g, path, w);
 };
-/** The window's species: an archetype from the seed, its genes mutated by the seed within their ranges. */
-function speciesOf(seed) {
-  const a = ARCHETYPES[Math.floor(Kit.rand(seed, 'archetype') * ARCHETYPES.length)];
-  const g = JSON.parse(JSON.stringify(a));
-  for (const [path, share] of MUTABLE) nudge(g, path, share * 0.6, Kit.rand(seed, 'gene', path) * 2 - 1);
-  g.lifespan = Math.round(clamp(a.lifespan * (0.85 + 0.3 * Kit.rand(seed, 'life')), 40, 120));
-  const hues = HUES[a.colours] || HUES.any;
-  const pick = (k) => hues[Math.floor(Kit.rand(seed, 'hue', k) * hues.length)];
-  g.tip = pick(0);
-  g.base = Kit.rand(seed, 'two') < 0.4 ? pick(1) : g.tip.map((v) => v * 0.8 + 0.18);
-  g.green = a.leaf.fleshy ? [0.38, 0.5, 0.44] : [[0.15, 0.34, 0.09], [0.11, 0.29, 0.13], [0.2, 0.36, 0.11], [0.24, 0.38, 0.18]][Math.floor(Kit.rand(seed, 'green') * 4)];
-  g.stem = g.green.map((v) => v * 0.85 + 0.03);
-  if (a.name === 'lily' || a.name === 'tulip') g.fruitColour = [0.5, 0.45, 0.22];
-  return g;
-}
-/** The mutation life `c` brings: its gene, its push, how many lives it lasts (3 to 6). */
-const mutationOf = (seed, c) => ({ gene: MUTABLE[Math.floor(Kit.rand(seed, 'mut', c, 'g') * MUTABLE.length)][0], f: Kit.rand(seed, 'mut', c, 'f') * 2 - 1, lasts: 3 + Math.floor(Kit.rand(seed, 'mut', c, 'w') * 4), from: c });
-/** The genome of life `n`: the species with every mutation still running (those of the last six lives). */
-function genomeOf(species, seed, n) {
+/** The mutations life `c` brings (one to three): each its gene, its push, how many lives it lasts (3 to 8). */
+const mutationsOf = (seed, c) => Array.from({ length: 1 + Math.floor(Kit.rand(seed, 'mut', c, 'n') * 3) }, (_, j) => ({ gene: MUTABLE[Math.floor(Kit.rand(seed, 'mut', c, j, 'g') * MUTABLE.length)][0], f: Kit.rand(seed, 'mut', c, j, 'f') * 2 - 1, lasts: 3 + Math.floor(Kit.rand(seed, 'mut', c, j, 'w') * 6), from: c }));
+/**
+ * The genome of life `n` by the mutation strategy: `growth`, the species' own every life (only its growth
+ * varies, seeded by the life's start); `genome`, the species with every mutation still running (each life
+ * brings one to three, each lasting three to eight lives, overlapping; at most 16 at once, the newest
+ * kept); `species`, a whole new draw, from the seed plus the life's start (seconds since the epoch, UTC)
+ * modulo the largest seed.
+ */
+function genomeOf(species, seed, n, strategy = 'genome', start = 0) {
+  if (strategy === 'species') { const g = speciesOf((seed + start) % MAX_SEED); g.drawnFrom = (seed + start) % MAX_SEED; return g; }
   const g = JSON.parse(JSON.stringify(species));
+  if (strategy === 'growth') return g;
   const active = [];
-  for (let c = n - 6; c <= n; c++) {
-    const m = mutationOf(seed, c);
-    if (c + m.lasts <= n) continue;
+  for (let c = n; c >= n - 8 && active.length < 16; c--) for (const m of mutationsOf(seed, c)) {
+    if (c + m.lasts <= n || active.length >= 16) continue;
     const share = (MUTABLE.find((x) => x[0] === m.gene) || [0, 0.3])[1];
     nudge(g, m.gene, share, m.f);
     active.push({ gene: m.gene, by: +m.f.toFixed(2), since: c, until: c + m.lasts - 1 });
@@ -1513,16 +1626,6 @@ function capsule(kind, part, out) {
  * when it is born, grows, dies and (a leaf, a petal) falls, as fractions of the life; its colours; and a
  * sheet's lamina (veins and outline).
  */
-// Each archetype's finish: [glossy (0 matte to 1 waxy), a zonal band, sheen], its leaves' and petals'.
-const LOOKS = {
-  tulip: { leaf: [0.6, 0, 0.1], petal: [0.6, 0, 0.1] }, lily: { leaf: [0.7, 0, 0], petal: [0.5, 0, 0.15] },
-  orchid: { leaf: [0.9, 0, 0], petal: [0.45, 0, 0.3] }, allium: { leaf: [0.6, 0, 0.1], petal: [0.3, 0, 0.2] },
-  geranium: { leaf: [0.15, 0.8, 0.25], petal: [0.2, 0, 0.3] }, rose: { leaf: [0.75, 0, 0], petal: [0.15, 0, 0.8] },
-  salvia: { leaf: [0.1, 0, 0.5], petal: [0.2, 0, 0.3] }, primrose: { leaf: [0.2, 0, 0.3], petal: [0.3, 0, 0.3] },
-  vetch: { leaf: [0.4, 0, 0.1], petal: [0.3, 0, 0.2] }, begonia: { leaf: [0.8, 0, 0], petal: [0.5, 0, 0.1] },
-  echeveria: { leaf: [0.35, 0, 0.2], petal: [0.4, 0, 0.1] }, fern: { leaf: [0.3, 0, 0.1], petal: [0.3, 0, 0] },
-  hibiscus: { leaf: [0.85, 0, 0], petal: [0.5, 0, 0.2] }, campanula: { leaf: [0.3, 0, 0.2], petal: [0.4, 0, 0.2] },
-};
 function lifeOf(seed, n, g, clearing = true) {
   const r = Kit.stream((seed ^ Math.imul(n + 1, 0x9e3779b1)) >>> 0);
   const jit = (s) => (r() - 0.5) * 2 * s;
@@ -1532,15 +1635,19 @@ function lifeOf(seed, n, g, clearing = true) {
   const when = (s) => START + SPAN * s / STEPS;
   const L = g.leaf;
   const senesce = 0.68 + 0.06 * r();
+  // Growth hormone: how active it is at a share of the life (a bump at its peak, as broad as its width),
+  // and a structure grown then larger or smaller by its sensitivity to it.
+  const hormone = (t) => Math.exp(-(((t - g.hormone.peak) / g.hormone.width) ** 2));
+  const byHormone = (what, t) => 1 + (g.hormone.sens[what] || 0) * (hormone(t) - 0.5);
   // Where fallen parts lie: on the soil round the plant's foot.
   // (pointing in toward the foot, as a leaf blown against the rim lies.)
   const ground = () => { const a = r() * Math.PI * 2, d = 0.1 + 0.12 * Math.sqrt(r()); return { at: [Math.cos(a) * d, -0.036 + 0.004 * r(), Math.sin(a) * d], turn: Math.atan2(Math.cos(a), Math.sin(a)) + (r() - 0.5) * 0.8, flip: r() < 0.3 }; };
-  const leafArea = (size, venation) => size * size * (venation === 'parallel' ? (L.aspect || 0.2) * 1.3 : venation === 'compound' ? 0.6 : 0.5);
+  const leafArea = (size, venation) => size * size * (venation === 'parallel' ? (L.aspect || 0.2) * 1.3 : venation === 'compound' || venation === 'palmcompound' ? 0.6 : 0.5);
   // A leaf's genes at its place and age: smaller toward the tips, a juvenile's rounder and shorter-
   // veined, a shaded (lower) one larger and broader; the same vein rules throughout.
-  const leafGenes = (posFrac, juvenile) => {
+  const leafGenes = (posFrac, juvenile, t = 0.3) => {
     const lg = { ...L };
-    lg.size = L.size * (1 - (L.tipShrink || 0) * posFrac * posFrac) * (1 + (L.shadeGain || 0) * (1 - posFrac) * 0.4) * (juvenile ? 0.7 : 1);
+    lg.size = L.size * (1 - (L.tipShrink || 0) * posFrac * posFrac) * (1 + (L.shadeGain || 0) * (1 - posFrac) * 0.4) * (juvenile ? 0.7 : 1) * byHormone('leaf', t);
     if (juvenile) { lg.smoothness = L.smoothness + (1 - L.smoothness) * (L.juvenile || 0); lg.secLength = (L.secLength || 0.3) * (1 - 0.3 * (L.juvenile || 0)); }
     lg.secLength = (lg.secLength ?? L.secLength ?? 0.3) * (1 + (L.shadeGain || 0) * (1 - posFrac) * 0.5);
     return lg;
@@ -1551,7 +1658,7 @@ function lifeOf(seed, n, g, clearing = true) {
   const blade = (parent, u, rest, lg, kind, birth, colour) => add({ kind: 1, role: 'blade', parent, u, rest, size: [lg.size, lg.size], own: leafArea(lg.size, kind), birth, dur: 0.07, colour, cup: lg.cup, twist: lg.twist * (r() < 0.5 ? -1 : 1), droop: lg.droop * (0.8 + 0.4 * r()), fleshy: !!lg.fleshy, falls: true, ground: ground(), foldKind: FOLDS.indexOf(g.vernation || 'none'), ...laminaOf(kind === 'compound' ? 'leaflet' : kind, lg, r, lg.smoothness, kind === 'parallel' ? 0.06 : 0.075) });
   // A leaf at a node: its petiole (if it has one), its blade, or (compound) a rachis of leaflets.
   const leafAt = (node, az, tilt, posFrac, juvenile, birth) => {
-    const lg = leafGenes(posFrac, juvenile);
+    const lg = leafGenes(posFrac, juvenile, birth);
     const colour = g.green.map((v) => v * (0.88 + 0.24 * r()));
     const area = leafArea(lg.size, L.venation);
     leafCount++;
@@ -1571,8 +1678,17 @@ function lifeOf(seed, n, g, clearing = true) {
       const tipL = { ...lg, size: lg.size * (g.fern ? 0.4 : 1.05) };
       const b = blade(at, 1, rot(0.05, 0, 0), tipL, 'compound', birth + 0.004 * pairs + 0.006, colour);
       if (first < 0) first = b;
+    } else if (L.venation === 'palmcompound') {
+      // Leaflets fanned from the petiole's tip in the leaf's plane, the middle one longest.
+      const n2 = L.leaflets || 7;
+      for (let j = 0; j < n2; j++) {
+        const sj = n2 > 1 ? j / (n2 - 1) * 2 - 1 : 0;
+        const ls = { ...lg, size: lg.size * (1 - 0.5 * Math.abs(sj) ** 1.4) };
+        const b = blade(at, 1, mul3(rot(-0.3 + jit(0.08), 0, 0), rotZ(sj * 1.25 + jit(0.05))), ls, 'compound', birth + 0.002 * Math.abs(sj), colour);
+        if (first < 0) first = b;
+      }
     } else first = blade(at, L.petiole > 0.02 ? 1 : 1, L.petiole > 0.02 ? rot(-0.3 + jit(0.12), jit(0.08), jit(0.08)) : rot(tilt, az, jit(0.12)), lg, L.venation, birth, colour);
-    if (first >= 0) leaves.push({ id: first, area: area * (L.venation === 'compound' ? (L.leaflets || 5) * 0.5 : 1), born: birth, height: 0 });
+    if (first >= 0) leaves.push({ id: first, area: area * (L.venation === 'compound' || L.venation === 'palmcompound' ? (L.leaflets || 5) * 0.5 : 1), born: birth, height: 0 });
     return first;
   };
   // A flower at the end of `stalk`: receptacle, sepals, petals, stamens, pistil, each part placed by the
@@ -1581,84 +1697,87 @@ function lifeOf(seed, n, g, clearing = true) {
   let flowers = 0, firstFlower = null, leafAreaAtFlower = 0, areaNow = 0;
   const flowerAt = (stalk, birth, size) => {
     flowers++;
+    size *= byHormone('flower', birth);
+    // A bud first (its sepals closed round its petals, growing), then open: the sepals roll back and the
+    // petals unfurl and grow out of it; it fades, and its fruit sets (or, unfertilised, it withers and
+    // drops).
     const open = birth + 0.035;
     const fade = Math.min(senesce + 0.12, open + 0.13 + 0.05 * r());
-    const rec = add({ kind: 3, role: 'receptacle', parent: stalk, u: 1, rest: rot((F.nod || 0) * 0.5 + jit(0.06), jit(0.4)), size: [size * 0.08, size * 0.07], own: size * size * 0.6, birth, dur: 0.05, colour: g.stem, florets: 0, open });
+    const PC = F.petals, head = F.inflo === 'capitulum';
+    const fertile = !!g.fruit && r() < g.fruit.set;
+    const rec = add({ kind: 3, role: 'receptacle', parent: stalk, u: 1, rest: rot((F.nod || 0) * 0.5 + jit(0.06), jit(0.4)), size: head ? [size * 0.32, size * 0.06] : [size * 0.08, size * 0.07], own: size * size * 0.6, birth, dur: 0.05, colour: head ? [0.3, 0.19, 0.07] : g.stem, florets: head ? 4 : 0, disc: head ? 1 : 0, open, fade, ...(fertile || head ? {} : { falls: true, ground: ground(), withers: true }) });
     if (rec < 0) return;
     const P = (q) => add({ parent: rec, own: 0, open, fade, ...q });
     const m = F.merosity;
-    // A petal (or a tepal): where it grows on the receptacle (u, higher nearer the middle), its angle
-    // round it, its length and width, how far it opens of a flat flower's (openBy), how it is cupped
-    // across, curved back along its length (droop: back if more than 0, in if less), turned about its
-    // midrib, and the fold it lay in in the bud.
-    const petal = (o) => P({ kind: 2, role: 'petal', u: o.u ?? 0.55, whorl: o.whorl || 0, openBy: o.openBy ?? 1, roll: o.roll ?? 0.3, rest: rot(0.06 + (o.tilt || 0), o.az, 0), size: [o.len, o.len * (o.wide ?? 1)], birth: o.birth ?? birth + 0.004, dur: 0.06, colour: o.colour ?? g.tip, colour2: o.colour2 ?? g.base, closed: o.closed ?? 0.05, opened: 0, cupG: (o.cup ?? F.cup) * (0.9 + 0.2 * r()), droop: o.droop ?? 0.15, recurve: o.recurve ?? F.recurve, twist: jit(0.12), falls: true, ground: ground(), lip: !!o.lip, foldKind: FOLDS.indexOf(o.fold || g.aestivation || 'none'), ...laminaOf('fan', o.genes || F, r, o.smooth ?? Math.max(0.88, F.petalSmooth), 0.085, o.margin || F.margin) });
-    const sepals = (len, wide, reflex) => { for (let i = 0; i < m; i++) P({ kind: 1, role: 'sepal', u: 0.3, rest: rot(0.1 + reflex, i / m * Math.PI * 2 + jit(0.05), jit(0.06)), size: [len * (1 + jit(0.06)), len * wide], birth, dur: 0.05, colour: g.green, closed: 0.05, opened: 0, cup: 0.2, twist: 0, droop: 0.1, foldKind: 1, ...laminaOf('fan', { fan: 3, spread: 0.3 }, r, 0.5, 0.07) }); };
-    const form = F.form || g.name;
-    if (form === 'rose') {
-      // A rose: many petals in a spiral (each the golden angle round from the last), the outer broad,
-      // open and their tips curled back, the inner smaller, more cupped and more upright, round the
-      // middle; from a pointed bud, its long sepals turning back.
-      sepals(size * 0.55, 0.35, 0.3);
-      const n = 5 * (F.whorls || 4) + Math.floor(r() * 4);
+    // A petal (or a tepal, or a composite head's ray): where it grows on the receptacle (u, higher nearer
+    // the middle; rim, out at the disc's edge), its angle round it, its length and width, how far it
+    // opens of a flat flower's (openBy), how closed it lies in the bud (closed: the outer less), how it is
+    // cupped across, curved back along its length (droop), turned about its midrib, its colours along it
+    // and the fold it lay in in the bud.
+    const petal = (o) => P({ kind: 2, role: 'petal', u: o.u ?? 0.55, rim: o.rim || 0, whorl: o.whorl || 0, openBy: o.openBy ?? 1, roll: o.roll ?? 0.3, rest: rot(0.06 + (o.tilt || 0), o.az, 0), size: [o.len, o.len * (o.wide ?? 1)], birth: o.birth ?? birth + 0.004, dur: 0.06, colour: o.colour ?? g.tip, colour2: o.colour2 ?? g.base, gradient: PC.gradient, closed: o.closed ?? 0.05, opened: 0, cupG: (o.cup ?? PC.cup) * (0.9 + 0.2 * r()), droop: o.droop ?? PC.droop, recurve: 0, twist: jit(0.12), falls: true, ground: ground(), lip: !!o.lip, foldKind: FOLDS.indexOf(o.fold || g.aestivation || 'none'), ...laminaOf('fan', o.genes || PC, r, o.smooth ?? PC.smooth, 0.085, o.margin || (PC.notch ? { notch: PC.notch } : null)) });
+    // Sepals (a head's bracts, in rows): closed round the bud, then rolling back as it opens.
+    const sepals = (n, len, wide, reflex, rows = 1) => { for (let k2 = 0; k2 < rows; k2++) for (let i = 0; i < n; i++) P({ kind: 1, role: 'sepal', u: head ? 0.15 + 0.15 * k2 : 0.3, rim: head ? 0.9 - 0.15 * k2 : 0, rest: rot(0.08 + reflex * 0.3, (i + 0.5 * k2) / n * Math.PI * 2 + jit(0.05), jit(0.06)), size: [len * (1 + jit(0.06)) * (1 - 0.15 * k2), len * wide], birth, dur: 0.05, colour: g.green, closed: 0.04, opened: 0, reflex, cup: 0.35, twist: 0, droop: 0.1, foldKind: 1, ...laminaOf('fan', { fan: 3, spread: 0.3 }, r, 0.6, 0.07) }); };
+    if (head) {
+      // A composite head: its bracts in rows, its ray florets round the disc's rim; the disc's florets are
+      // its own surface (a golden-angle spiral of them, the shader's).
+      sepals(Math.max(8, Math.round(PC.count * 0.6)), size * 0.2, 0.45, 0.9, 2);
+      for (let i = 0; i < PC.count; i++) petal({ az: i * 2.39996 + jit(0.03), len: size * 0.55 * (1 + jit(0.06)), wide: PC.wide, u: 0.12, rim: 0.97, whorl: i % 2, openBy: 1, closed: 0.04, cup: 0.12, droop: 0.12, roll: 0.05, smooth: 1, genes: { fan: 5, spread: 0.3 } });
+    } else if (PC.count === 0) {
+      // Apetalous (a dense cluster's small flowers): only the calyx, closed round the pistil.
+      sepals(m, size * 0.7, 0.6, -0.2);
+    } else if (PC.layout === 'spiral') {
+      // Petals in a spiral (each the golden angle round from the last): the outer broad, open and their
+      // tips curled back, the inner smaller, more cupped and more upright round the middle, all nested
+      // in the bud from the outside in.
+      sepals(5, size * F.sepalLen * 1.1, 0.35, F.sepalReflex + 0.3);
+      const n = PC.count;
       for (let i = 0; i < n; i++) {
         const t = i / (n - 1);
-        petal({ az: i * 2.39996 + jit(0.05), len: size * (1 - 0.42 * t) * (1 + jit(0.05)), wide: 1.3 - 0.2 * t, u: 0.4 + 0.55 * t, openBy: 1 - 0.85 * t, cup: 0.15 + 0.35 * t, droop: 0.7 * (1 - t) * (1 - t) - 0.2 * t, roll: 0.1, smooth: 1, birth: birth + 0.004 + 0.0004 * i });
+        petal({ az: i * 2.39996 + jit(0.05), len: size * (1 - 0.42 * t) * (1 + jit(0.05)), wide: PC.wide * (1.1 - 0.25 * t), u: 0.4 + 0.55 * t, openBy: PC.open * (1 - 0.85 * t), closed: 0.02 + 0.1 * (1 - t), cup: PC.cup * (0.6 + 1.4 * t), droop: Math.abs(PC.droop) * 2 * (1 - t) * (1 - t) - 0.2 * t, roll: 0.1, smooth: 1, birth: birth + 0.004 + 0.0004 * i });
       }
-    } else if (form === 'tulip') {
-      // A tulip: six tepals in two whorls, deep cups opening only so far, a cup of them.
-      for (let w = 0; w < 2; w++) for (let i = 0; i < 3; i++) petal({ az: (i + 0.5 * w) / 3 * Math.PI * 2 + jit(0.05), len: size * (1 - 0.05 * w), wide: 1.3, u: 0.5 + 0.1 * w, whorl: w, openBy: 0.24 - 0.06 * w, cup: 0.28, droop: 0.35, roll: 0.1, smooth: 1 });
-    } else if (form === 'lily') {
-      // A lily: six narrow tepals from a trumpet, their ends curled right back.
-      for (let w = 0; w < 2; w++) for (let i = 0; i < 3; i++) petal({ az: (i + 0.5 * w) / 3 * Math.PI * 2 + jit(0.05), len: size * (1 + jit(0.05)), wide: 0.62 - 0.06 * w, u: 0.5 + 0.08 * w, whorl: w, openBy: 0.45, cup: 0.2, droop: 1.7, roll: 0.05 });
-    } else if (form === 'orchid') {
-      // An orchid: three narrow sepals, two broad petals beside the column, and the lip below it, cupped
-      // and ruffled forward.
-      for (let i = 0; i < 3; i++) petal({ az: i / 3 * Math.PI * 2 + jit(0.04), len: size * 0.95, wide: 0.5, u: 0.5, openBy: 1, cup: 0.2, droop: 0.1, roll: 0.05, birth });
-      for (const side of [-1, 1]) petal({ az: Math.PI / 3 * side + jit(0.04), len: size * 0.9, wide: 1.25, u: 0.62, whorl: 1, openBy: 1, cup: 0.15, droop: 0.05, roll: 0.05 });
-      petal({ az: Math.PI + jit(0.04), len: size * 0.85, wide: 1.15, u: 0.7, whorl: 1, openBy: 0.55, cup: 0.55, droop: -0.6, roll: 0, lip: true, colour: g.base, colour2: g.tip, genes: { fan: (F.fan || 9) + 2, spread: Math.min(1.3, F.spread * 1.25) }, margin: { scallop: 0.08, serrate: 0.03, teeth: 3 } });
-    } else if (form === 'allium') {
-      // An allium's floret: six small pointed tepals, a star.
-      for (let i = 0; i < 6; i++) petal({ az: i / 6 * Math.PI * 2 + jit(0.05), len: size, wide: 0.45, u: 0.5 + 0.05 * (i % 2), whorl: i % 2, openBy: 0.7, cup: 0.3, droop: 0.1, roll: 0.1 });
-    } else if (form === 'campanula') {
-      // A bellflower: five broad petals as one bell, only their lobes turning out at its rim.
-      sepals(size * 0.35, 0.25, 0.6);
-      for (let i = 0; i < m; i++) petal({ az: (i + 0.5) / m * Math.PI * 2 + jit(0.04), len: size * (1 + jit(0.04)), wide: 1.6, u: 0.5, openBy: 0.12, cup: 0.35, droop: 0.3, roll: 0, smooth: 1 });
-    } else if (form === 'hibiscus') {
-      // A hibiscus: five broad overlapping petals opening flat round a long column of stamens.
-      sepals(size * 0.3, 0.35, 0.2);
-      for (let i = 0; i < m; i++) petal({ az: (i + 0.5) / m * Math.PI * 2 + jit(0.04), len: size * (1 + jit(0.05)), wide: 1.35, u: 0.5, openBy: 0.9, cup: 0.1, droop: 0.25, roll: 0.15, smooth: 1 });
     } else {
-      // Sepals (in a tepalled flower, the outer tepals), then a whorl or two of petals between them (a
-      // zygomorphic flower's lowest a lip, larger).
-      if (F.tepals) for (let i = 0; i < m; i++) petal({ az: i / m * Math.PI * 2 + jit(0.05), len: size * (1 + jit(0.05)), birth });
-      else sepals(size * 0.4, 1, 0);
-      const whorls = F.whorls || 1;
+      // Whorls: the sepals (in a tepalled flower, the outer whorl of tepals), then the petals between them;
+      // each whorl inside the one before (opening less, a little higher, closed tighter in the bud); round
+      // the flower a lip (zygomorphy), or alternate petals narrower; a column of the style or of stamens.
+      if (!F.tepals) sepals(m, size * F.sepalLen, 0.45 + 0.4 * r(), F.sepalReflex);
+      const whorls = Math.max(1, Math.round(PC.count / m));
       for (let w = 0; w < whorls; w++) for (let i = 0; i < m; i++) {
-        const lip = !!F.zygo && i === Math.floor(m / 2) && w === 0;
-        petal({ az: (i + 0.5 + w * 0.25) / m * Math.PI * 2 + jit(0.05), len: size * (lip ? 1.25 : 1) * (1 - 0.12 * w) * (1 + jit(0.05)), lip, colour: lip ? g.base : g.tip, colour2: lip ? g.tip : g.base, u: 0.55 + 0.1 * (w + (F.tepals ? 1 : 0)), whorl: w + (F.tepals ? 1 : 0), openBy: 1 - 0.22 * (w + (F.tepals ? 1 : 0)), genes: lip ? { fan: F.fan + 2, spread: Math.min(1.3, F.spread * 1.25) } : F });
+        const lip = PC.zygo && i === Math.floor(m / 2) && w === whorls - 1;
+        const alt = PC.alternate && i % 2 === 1;
+        petal({ az: (i + 0.5 * (w % 2) + (F.tepals ? 0 : 0.5)) / m * Math.PI * 2 + jit(0.05), len: size * (lip ? 1.2 : 1) * (1 - 0.08 * w) * (alt ? 0.82 : 1) * (1 + jit(0.05)), wide: PC.wide * (alt ? 0.6 : 1) * (lip ? 1.15 : 1), u: 0.5 + 0.08 * w, whorl: w, openBy: PC.open * (1 - 0.18 * w) * (lip ? 0.7 : 1), closed: 0.03 + 0.05 * (whorls - 1 - w), lip, colour: lip ? g.base : g.tip, colour2: lip ? g.tip : g.base, droop: lip ? -0.4 : PC.droop, cup: lip ? PC.cup * 1.8 : PC.cup, genes: lip ? { fan: PC.fan + 2, spread: Math.min(1.3, PC.spread * 1.25) } : PC });
       }
     }
-    // Stamens: a filament and its anther each.
-    const column = form === 'hibiscus';
-    for (let i = 0; i < (column ? 0 : F.stamens || 0); i++) {
-      const az = (i + 0.25) / Math.max(1, F.stamens) * Math.PI * 2 + jit(0.1);
+    // Stamens: a filament and its anther each (on a staminal column, along it instead).
+    const column = PC.column === 'staminal';
+    // (as many as a flower its size has room for)
+    const nStamens = Math.min(F.stamens || 0, Math.max(3, Math.round(size * 45)), F.count > 6 ? 5 : 40);
+    for (let i = 0; i < (column ? 0 : nStamens); i++) {
+      const az = (i + 0.25) / Math.max(1, nStamens) * Math.PI * 2 + jit(0.1);
       const len = size * F.stamenLen * (1 + jit(0.08));
-      const fil = P({ kind: 0, role: 'filament', u: 0.7, rest: rot(0.25 + F.recurve * 0.3 + jit(0.06), az, 0), size: [len, size * 0.012], birth: birth + 0.015, dur: 0.05, colour: g.base.map((v) => v * 0.45 + 0.45), tipRatio: 0.7 });
+      const fil = P({ kind: 0, role: 'filament', u: 0.7, rest: rot(0.25 + jit(0.06), az, 0), size: [len, size * 0.012], birth: birth + 0.015, dur: 0.05, colour: g.base.map((v) => v * 0.45 + 0.45), tipRatio: 0.7 });
       if (fil >= 0) add({ kind: 3, role: 'anther', parent: fil, u: 1, rest: rot(1.2 + jit(0.25), jit(0.3)), size: [size * 0.02, size * 0.055], own: 0, birth: birth + 0.02, dur: 0.04, open, fade, colour: [0.82, 0.58, 0.14], florets: 2 });
     }
-    // The pistil: its ovary (the fruit to be), the style above it, the stigma's lobes at its tip.
-    const fruit = g.fruit;
-    const ovary = P({ kind: 3, role: 'ovary', u: 0.9, rest: rot(jit(0.04), 0), size: [size * 0.05, size * 0.09], birth: birth + 0.01, dur: 0.05, colour: g.green.map((v) => v * 0.8 + 0.1), florets: 3, fruit, fruitColour: fruit === 'berry' ? [0.75, 0.12, 0.08] : fruit === 'seedhead' ? [0.42, 0.33, 0.2] : g.fruitColour || [0.45, 0.42, 0.2] });
+    // The pistil: its ovary (the fruit to be: one, or a cluster of them), the style above it, the
+    // stigma's lobes at its tip (a dense cluster's flower: two long hairs).
+    const fr = g.fruit;
+    const ftype = fr ? fr.type : 'capsule';
+    const nFruit = head ? 0 : fertile ? fr.cluster || 1 : 1;
+    const fsize = (fr ? fr.size : 1) * byHormone('fruit', birth);
+    let ovary = -1;
+    for (let k2 = 0; k2 < nFruit; k2++) {
+      const o = P({ kind: 3, role: 'ovary', u: 0.9, rest: nFruit > 1 ? rot(0.5 + jit(0.1), k2 / nFruit * Math.PI * 2 + jit(0.2)) : rot(jit(0.04), 0), size: [size * 0.05 * (nFruit > 1 ? 0.8 : 1), size * 0.09 * (nFruit > 1 ? 0.8 : 1)], birth: birth + 0.01, dur: 0.05, colour: g.green.map((v) => v * 0.8 + 0.1), florets: 3, fruit: fertile ? ftype : null, fruitShape: r(), swellBy: fsize, fruitColour: fr ? fr.colour : [0.45, 0.42, 0.2] });
+      if (ovary < 0) ovary = o;
+    }
     if (ovary >= 0) {
-      // (an orchid's style is its column, stout and curved forward over the lip; a hibiscus's carries
-      // the stamens along it)
-      const orchid = form === 'orchid';
-      const style = add({ kind: 0, role: 'style', parent: ovary, u: 1, rest: rot(orchid ? 0.35 : jit(0.05), orchid ? Math.PI : 0), size: [size * (orchid ? 0.32 : F.styleLen), size * (orchid ? 0.06 : column ? 0.03 : 0.014)], own: 0, birth: birth + 0.015, dur: 0.05, open, fade, colour: orchid ? g.base.map((v) => v * 0.5 + 0.45) : column ? g.tip.map((v) => v * 0.7 + 0.25) : g.green.map((v) => v * 0.6 + 0.35), tipRatio: orchid ? 0.9 : 0.8 });
+      // (a stout column, curved forward over the lip; a staminal column carrying the stamens along it)
+      const stout = PC.column === 'stout', clustered = F.inflo === 'cluster';
+      const style = add({ kind: 0, role: 'style', parent: ovary, u: 1, rest: rot(stout ? 0.35 : jit(0.05), stout ? Math.PI : 0), size: [size * (stout ? 0.32 : clustered ? 0.9 : F.styleLen), size * (stout ? 0.06 : column ? 0.03 : clustered ? 0.02 : 0.014)], own: 0, birth: birth + 0.015, dur: 0.05, open, fade, colour: stout ? g.base.map((v) => v * 0.5 + 0.45) : column ? g.tip.map((v) => v * 0.7 + 0.25) : clustered ? [0.92, 0.9, 0.82] : g.green.map((v) => v * 0.6 + 0.35), tipRatio: stout ? 0.9 : 0.8 });
       if (style >= 0 && column) for (let i = 0; i < (F.stamens || 0); i++) {
         const fil = add({ kind: 0, role: 'filament', parent: style, u: 0.5 + 0.45 * (i / F.stamens), rest: rot(1.1 + jit(0.2), i * 2.39996, 0), size: [size * 0.06, size * 0.006], own: 0, birth: birth + 0.016, dur: 0.05, open, fade, colour: g.tip.map((v) => v * 0.6 + 0.3), tipRatio: 0.7 });
         if (fil >= 0) add({ kind: 3, role: 'anther', parent: fil, u: 1, rest: rot(1.2 + jit(0.25), jit(0.3)), size: [size * 0.02, size * 0.04], own: 0, birth: birth + 0.02, dur: 0.04, open, fade, colour: [0.86, 0.64, 0.16], florets: 2 });
       }
-      if (style >= 0) for (let i = 0; i < 3; i++) add({ kind: 3, role: 'stigma', parent: style, u: 1, rest: rot(0.7, i / 3 * Math.PI * 2 + jit(0.1)), size: [size * 0.018, size * 0.035], own: 0, birth: birth + 0.02, dur: 0.04, open, fade, colour: [0.9, 0.86, 0.6], florets: 3 });
+      if (style >= 0 && !clustered) for (let i = 0; i < (size < 0.1 ? 1 : 3); i++) add({ kind: 3, role: 'stigma', parent: style, u: 1, rest: rot(0.7, i / 3 * Math.PI * 2 + jit(0.1)), size: [size * 0.018, size * 0.035], own: 0, birth: birth + 0.02, dur: 0.04, open, fade, colour: [0.9, 0.86, 0.6], florets: 3 });
+      if (style >= 0 && clustered) add({ kind: 0, role: 'style', parent: ovary, u: 1, rest: rot(0.5, Math.PI), size: [size * 0.9, size * 0.02], own: 0, birth: birth + 0.015, dur: 0.05, open, fade, colour: [0.92, 0.9, 0.82], tipRatio: 0.8 });
     }
     if (firstFlower === null) { firstFlower = birth; leafAreaAtFlower = areaNow; }
   };
@@ -1670,7 +1789,7 @@ function lifeOf(seed, n, g, clearing = true) {
     let axis = at;
     if (scape) for (let i = 0; i < 4; i++) { const id = internode(axis, scape / 4 * (0.9 + 0.2 * r()), i ? jit(0.05) : 0.12 + jit(0.1), i ? jit(0.2) : r() * 6.28, t + 0.006 * i); if (id >= 0) axis = id; }
     const t0 = t + (scape ? 0.026 : 0.005);
-    if (F.inflo === 'single') {
+    if (F.inflo === 'single' || F.inflo === 'capitulum') {
       const ped = internode(axis, (F.peduncle || 0.08) * (0.9 + 0.2 * r()), jit(0.06), jit(0.3), t0);
       if (ped >= 0) flowerAt(ped, t0 + 0.02, size * (0.9 + 0.2 * r()));
     } else if (F.inflo === 'umbel') {
@@ -1686,14 +1805,16 @@ function lifeOf(seed, n, g, clearing = true) {
         if (p >= 0) flowerAt(p, t0 + 0.02 + 0.002 * i, fit * (0.9 + 0.2 * r()));
       }
     } else {
-      // A raceme (flowers on pedicels) or a spike (sitting on the axis), opening from the foot up.
-      const spike = F.inflo === 'spike';
+      // A raceme (flowers on pedicels), a spike (sitting on the axis) or a dense cluster (small flowers
+      // packed on short internodes among bracts), opening from the foot up.
+      const spike = F.inflo === 'spike', dense = F.inflo === 'cluster';
       for (let i = 0; i < F.count; i++) {
-        const id = internode(axis, (spike ? Math.max(0.026, F.size * 0.45) : Math.max(0.06, F.size * 1.1)) * (0.9 + 0.2 * r()), jit(0.04), jit(0.2), t0 + 0.004 * i);
+        const id = internode(axis, (dense ? Math.max(0.012, F.size * 0.5) : spike ? Math.max(0.026, F.size * 0.45) : Math.max(0.06, F.size * 1.1)) * (0.9 + 0.2 * r()), jit(0.04), jit(0.2), t0 + 0.004 * i);
         if (id < 0) break;
         axis = id;
+        if (dense && L.venation === 'palmcompound' && i % 2 === 0) blade(id, 1, rot(0.8 + jit(0.1), i * 2.39996), { ...L, size: L.size * 0.3, secLength: (L.secLength || 0.18) }, 'compound', t0 + 0.004 * i + 0.002, g.green);
         if (i === F.count - 1) { flowerAt(axis, t0 + 0.02 + 0.006 * i, size * 0.85); break; }
-        const p = internode(axis, spike ? 0.006 : (F.pedicel || 0.05) * (0.9 + 0.2 * r()), (spike ? 1.3 : 0.9) + jit(0.12), i * 2.39996 + jit(0.15), t0 + 0.004 * i + 0.002);
+        const p = internode(axis, spike || dense ? 0.006 : (F.pedicel || 0.05) * (0.9 + 0.2 * r()), (spike ? 1.3 : dense ? 1.0 : 0.9) + jit(0.12), i * 2.39996 + jit(0.15), t0 + 0.004 * i + 0.002);
         if (p >= 0) flowerAt(p, t0 + 0.02 + 0.006 * i, size * (0.9 + 0.2 * r()));
       }
     }
@@ -1710,13 +1831,15 @@ function lifeOf(seed, n, g, clearing = true) {
     if (p === 'distichous') return [ap.az + node * Math.PI];
     if (p === 'opposite') return [ap.az, ap.az + Math.PI];
     if (p === 'decussate') return [ap.az + node * Math.PI / 2, ap.az + node * Math.PI / 2 + Math.PI];
+    if (p === 'opposite-alternate') return node < 4 ? [ap.az + node * Math.PI / 2, ap.az + node * Math.PI / 2 + Math.PI] : [ap.az + node * 2.39996];
+    if (p === 'dichotomous') return [ap.az + Math.PI / 2, ap.az - Math.PI / 2];
     if (p === 'whorled') { const k = 3; return Array.from({ length: k }, (_, j) => ap.az + node * Math.PI / k + j * 2 * Math.PI / k); }
     return [ap.az + node * 2.39996];
   };
-  const maxNodes = (ap) => Math.max(2, Math.round(g.nodes * (ap.order ? 0.55 : 1)));
+  const maxNodes = (ap) => (g.phyllo === 'dichotomous' ? (ap.order >= g.nodes ? 1 : 2) : Math.max(2, Math.round(g.nodes * (ap.order ? 0.55 : 1))));
   const metamer = (ap, s) => {
-    const len = crown ? g.internode : g.internode * (ap.order ? 0.8 : 1) * (0.85 + 0.3 * r());
-    const id = add({ kind: 0, role: 'stem', crown: crown, parent: ap.at, u: 1, rest: rot(ap.order && ap.nodes === 0 ? (g.lateral ? g.lateral.angle : 0.5) : jit(0.05), ap.nodes === 0 && ap.order ? ap.az : jit(0.25)), size: [len, 0], own: 0, birth: when(s), dur: 0.045, colour: g.stem });
+    const len = (crown ? g.internode : g.internode * (ap.order ? 0.8 : 1) * (0.85 + 0.3 * r())) * byHormone('internode', when(s));
+    const id = add({ kind: 0, role: 'stem', crown: crown, parent: ap.at, u: 1, rest: rot(ap.order && ap.nodes === 0 ? (ap.fork ? 0.42 : g.lateral ? g.lateral.angle : 0.5) : jit(0.05), ap.nodes === 0 && ap.order ? ap.az : jit(0.25)), size: [len, 0], own: 0, birth: when(s), dur: 0.045, colour: g.stem });
     if (id < 0) return false;
     ap.at = id; ap.height += len;
     const node = ap.nodes++;
@@ -1724,6 +1847,11 @@ function lifeOf(seed, n, g, clearing = true) {
     for (const az0 of phylloAz(ap, node)) {
       const tilt = crown ? (L.fleshy ? 0.2 + 1.1 * Math.min(1, node / 20) : L.venation === 'parallel' ? 0.35 + 0.3 * r() : L.venation === 'compound' ? 0.45 + 0.35 * r() : 0.8 + 0.4 * r()) : 0.85 + jit(0.15);
       leafAt(id, az0 + jit(0.1), tilt, posFrac, ap.order === 0 && node < 2, when(s) + 0.004);
+    }
+    // (a forking stem: at each node it forks in two, each going on at an angle from the other)
+    if (g.phyllo === 'dichotomous' && ap.order < g.nodes) {
+      apices.push({ at: id, order: ap.order + 1, kind: 'veg', nodes: 0, az: ap.az + Math.PI, height: ap.height, done: false, fork: true });
+      ap.order++; ap.nodes = 0; ap.fork = true;
     }
     return true;
   };
@@ -1739,6 +1867,8 @@ function lifeOf(seed, n, g, clearing = true) {
     areaNow = area;
     energy += income * 0.9;
     gathered += income * 0.9;
+    // (a plant of so many parts grows no more: its parts' budget, for its plan's and its drawing's cost)
+    if (parts.length > 1100) break;
     for (const ap of apices.filter((a) => !a.done)) {
       const ready = !!F && gathered >= g.need * 4 && energy > F.size * F.size * 0.25;
       if (ap.kind === 'crown') {
@@ -1750,7 +1880,7 @@ function lifeOf(seed, n, g, clearing = true) {
         }
         continue;
       }
-      if (ready && (ap.order > 0 || ap.nodes >= Math.min(4, maxNodes(ap))) && r() < 0.5) {
+      if (ready && (g.phyllo === 'dichotomous' ? ap.order >= g.nodes && ap.nodes >= 1 : ap.order > 0 || ap.nodes >= Math.min(4, maxNodes(ap))) && r() < 0.5) {
         energy -= F.size * F.size * 0.25;
         inflorescence(ap.at, t, 0);
         ap.done = true;
@@ -1760,7 +1890,7 @@ function lifeOf(seed, n, g, clearing = true) {
       if (energy >= cost && ap.nodes < maxNodes(ap)) { energy -= cost; metamer(ap, s); }
       else if (ap.nodes >= maxNodes(ap) && !F) ap.done = true;
       const lat = g.lateral;
-      if (lat && ap.order < lat.maxOrder && ap.nodes >= lat.dominance && energy > 0.012 && r() < lat.prob) {
+      if (lat && ap.order < lat.maxOrder && ap.nodes >= lat.dominance && energy > 0.012 && r() < lat.prob * byHormone('branch', t)) {
         const from = parts[ap.at].parent;
         const node = from >= 0 ? from : ap.at;
         const az = r() * 6.28;
@@ -1795,49 +1925,122 @@ function lifeOf(seed, n, g, clearing = true) {
     if (q.role === 'ovary') q.dies = 0.95;
     if (q.kind === 0 && (q.role === 'stem' || q.role === 'rachis' || q.role === 'petiole')) q.dies = 0.93 + 0.04 * r();
     if (q.role === 'receptacle') q.dies = 0.95;
+    if (q.withers) { q.dies = (q.fade || 0.8) + 0.02; q.fallsAt = (q.fade || 0.8) + 0.035 + 0.01 * r(); }
   }
   const fruits = parts.filter((q) => q.role === 'ovary').length;
-  // Where what falls will lie: flat on the soil, each clear of the stems' foot and of those fallen before
-  // it (its footprint a strip as long as it is, and about half as wide, as dried a little smaller); a
-  // long one lies across rather than toward the foot if it must. When the soil has no room left, the
-  // next lies a little above those (a new layer, 2 mm higher).
-  let layer = 0, placed = [];
-  const fallers = parts.map((q, i) => i).filter((i) => parts[i].fallsAt !== undefined && parts[i].ground).sort((a, b) => parts[a].fallsAt - parts[b].fallsAt);
-  const SOIL = 0.215, FOOT = 0.016;
-  for (const i of fallers) {
-    const q = parts[i];
-    const len = q.size[0] * 0.6, w = len * 0.3;
-    let spot = null;
-    for (let t = 0; t < 40 && !spot; t++) {
-      const ca = r() * Math.PI * 2, cd = Math.sqrt(r()) * (SOIL - w), da = r() * Math.PI * 2;
-      const c = [Math.cos(ca) * cd, 0, Math.sin(ca) * cd], dir = [Math.cos(da), 0, Math.sin(da)];
-      const A = c.map((v, j) => v - dir[j] * len / 2), B = c.map((v, j) => v + dir[j] * len / 2);
-      if (Math.hypot(A[0], A[2]) > SOIL - w * 0.5 || Math.hypot(B[0], B[2]) > SOIL - w * 0.5) continue;
-      if (segSeg(A, B, [0, 0, 0], [0, 0, 0]) < FOOT + w) continue;
-      if (placed.some((p2) => segSeg(A, B, p2.A, p2.B) < p2.w + w)) continue;
-      spot = { A, B, dir };
+  // Where what falls will lie: on whatever is directly beneath where it falls from (the soil in the pot,
+  // the pot's rim, or the table round the pot), flat, turned as it hung, each clear of those that fell
+  // before it on that surface (moved the least it must, round where it would have landed); a stack of
+  // them where there is no room left, each a little above those beneath.
+  {
+    const pot = potOf(seed);
+    const plan = { parts, senesce, pot, wood: g.wood };
+    const fallers = parts.map((q, i) => i).filter((i) => parts[i].fallsAt !== undefined && parts[i].ground).sort((a, b) => parts[a].fallsAt - parts[b].fallsAt);
+    const placed = { soil: [], rim: [], table: [] };
+    let posed = null, posedAt = -1;
+    const soilR = pot.top - 0.02, rimOut = pot.top + pot.lip;
+    const surfaceAt = (rad) => (rad < soilR ? 'soil' : rad <= rimOut ? 'rim' : 'table');
+    for (const i of fallers) {
+      const q = parts[i];
+      // (the plant as it is when this one falls: posed again only every half a percent of the life)
+      const when = Math.round((q.fallsAt - 0.001) / 0.005) * 0.005;
+      if (when !== posedAt) { posed = poseLife(plan, Math.max(0.001, when), { spur: 0, open: 0, drop: 0, sway: 0, air: 0, lean: null, leanBy: 0, fallFor: 1e-4 }); posedAt = when; }
+      const w = posed.world[i];
+      const len = q.size[0] * 0.6, wid = len * 0.3;
+      const ax = [w.basis[1], w.basis[7]], al = Math.hypot(ax[0], ax[1]);
+      const dir = al > 1e-4 ? [ax[0] / al, 0, ax[1] / al] : [Math.cos(r() * 6.28), 0, Math.sin(r() * 6.28)];
+      const from = [w.pivot[0] + w.basis[1] * w.len * 0.5, w.pivot[2] + w.basis[7] * w.len * 0.5];
+      const surf0 = surfaceAt(Math.hypot(from[0], from[1]));
+      // (its footprint: a strip from A along dir, as long as it is and about half as wide)
+      const strip = (c, d) => { const A = [c[0] - d[0] * len / 2, 0, c[1] - d[2] * len / 2]; return { A, B: [A[0] + d[0] * len, 0, A[2] + d[2] * len] }; };
+      const fits = (surf, c, d) => {
+        const { A, B } = strip(c, d);
+        const ra = Math.hypot(A[0], A[2]), rb = Math.hypot(B[0], B[2]), rc = Math.hypot(c[0], c[1]);
+        if (surf === 'soil' && (Math.max(ra, rb) > soilR - wid * 0.6 || segSeg(A, B, [0, 0, 0], [0, 0, 0]) < 0.016 + wid)) return false;
+        if (surf === 'rim' && (rc < soilR || rc > rimOut)) return false;
+        if (surf === 'table' && (segSeg(A, B, [0, 0, 0], [0, 0, 0]) < rimOut + wid + 0.004)) return false;
+        return !placed[surf].some((p2) => p2.layer === 0 && segSeg(A, B, p2.A, p2.B) < p2.wid + wid);
+      };
+      let spot = null;
+      for (let t = 0; t < 48 && !spot; t++) {
+        // (round where it would land: a widening spiral of tries, and a turn)
+        const ra = t === 0 ? 0 : 0.012 * Math.sqrt(t), aa = t * 2.39996;
+        const c = [from[0] + Math.cos(aa) * ra, from[1] + Math.sin(aa) * ra];
+        const turnBy = t < 24 ? 0 : (t - 24) * 0.26;
+        const d = [dir[0] * Math.cos(turnBy) - dir[2] * Math.sin(turnBy), 0, dir[0] * Math.sin(turnBy) + dir[2] * Math.cos(turnBy)];
+        const surf = surfaceAt(Math.hypot(c[0], c[1]));
+        if (surf !== surf0 && t < 24) continue;
+        if (fits(surf, c, d)) spot = { surf, c, d, layer: 0 };
+      }
+      if (!spot) {
+        // (no room: on top of those beneath, as many layers up as there are already)
+        const surf = surf0 === 'rim' ? (Math.hypot(from[0], from[1]) < pot.top ? 'soil' : 'table') : surf0;
+        const n = placed[surf].length;
+        let c = from;
+        if (surf === 'soil') { const rr = Math.hypot(c[0], c[1]); const lim = soilR - len * 0.6; if (rr > lim) c = c.map((v) => v * lim / rr); }
+        if (surf === 'table') { const rr = Math.hypot(c[0], c[1]); const lim = rimOut + len * 0.6 + 0.01; if (rr < lim) c = c.map((v) => v * lim / Math.max(rr, 1e-6)); }
+        spot = { surf, c, d: dir, layer: 1 + Math.floor(n / 6) };
+      }
+      const { A, B } = strip(spot.c, spot.d);
+      placed[spot.surf].push({ A, B, wid, layer: spot.layer });
+      const y0 = spot.surf === 'soil' ? -0.037 : spot.surf === 'rim' ? pot.rim + 0.0015 : pot.base + 0.0015;
+      q.ground = { at: [A[0], y0 + 0.002 * spot.layer, A[2]], turn: Math.atan2(-spot.d[0], -spot.d[2]), flip: false, on: spot.surf, from };
     }
-    if (!spot) {
-      layer++; placed = [];
-      const da = r() * Math.PI * 2, dir = [Math.cos(da), 0, Math.sin(da)], side = [-dir[2], 0, dir[0]];
-      const A = side.map((v, j) => v * (FOOT + w + 0.01) - dir[j] * len / 2);
-      spot = { A, B: A.map((v, j) => v + dir[j] * len), dir };
-    }
-    placed.push({ A: spot.A, B: spot.B, w });
-    // (it lies from its foot, A, along dir: its length the lie's turn carries along -z)
-    q.ground = { at: [spot.A[0], -0.037 + 0.002 * layer, spot.A[2]], turn: Math.atan2(-spot.dir[0], -spot.dir[2]), flip: false };
   }
   // Each part's look: its species' finish (its leaves waxy or matte, a zonal leaf's band, hairs' or a
   // velvet petal's sheen).
-  const look = LOOKS[g.name] || {};
   for (const q of parts) {
-    const k2 = q.role === 'petal' ? look.petal : q.kind === 1 ? look.leaf : null;
+    const k2 = q.role === 'petal' ? g.flower && g.flower.look : q.kind === 1 ? g.leaf.look : null;
     if (k2) { q.gloss = k2[0]; q.zonal = q.role === 'blade' ? k2[1] : 0; q.sheen = k2[2]; }
   }
+  // Each flower's cone, the lattice its petals open within: its apex the receptacle, its axis the
+  // flower's, as wide as its petals open and as long as they are. Where two flowers' cones would pass
+  // through each other as they open, both are pressed: each petal turned toward the other opens only as
+  // far as leaves room (the cone deformed on that side), the more the deeper they meet.
+  {
+    const plan = { parts, senesce, pot: potOf(seed), wood: g.wood };
+    const recs = parts.map((q, i) => i).filter((i) => parts[i].role === 'receptacle' && !parts[i].disc);
+    const petalsOf = new Map(recs.map((i) => [i, parts[i].kids.filter((k) => parts[k].role === 'petal')]));
+    const STILL0 = { spur: 0, open: 0, drop: 0, sway: 0, air: 0, lean: null, leanBy: 0, fallFor: 1e-4 };
+    const poses = new Map();
+    const poseAt = (t) => { const k = Math.round(t / 0.01) * 0.01; if (!poses.has(k)) poses.set(k, poseLife(plan, Math.min(0.98, k), STILL0)); return poses.get(k); };
+    for (const i of recs) {
+      const q = parts[i], full = (q.open || 0) + 0.035;
+      const pose = poseAt(full);
+      const w = pose.world[i];
+      if (!w || w.scale <= 0) continue;
+      const myLen = Math.max(0, ...petalsOf.get(i).map((k) => parts[k].size[0]));
+      if (!myLen) continue;
+      for (const j of recs) {
+        if (j === i) continue;
+        const o = parts[j];
+        // (only flowers open at the same time)
+        if (Math.abs((o.open || 0) - (q.open || 0)) > 0.12) continue;
+        const wj = pose.world[j];
+        if (!wj || wj.scale <= 0) continue;
+        const otherLen = Math.max(0, ...petalsOf.get(j).map((k) => parts[k].size[0]));
+        const d = Math.hypot(wj.pivot[0] - w.pivot[0], wj.pivot[1] - w.pivot[1], wj.pivot[2] - w.pivot[2]);
+        if (d >= myLen + otherLen || d < 1e-6) continue;
+        const u = [0, 1, 2].map((k2) => (wj.pivot[k2] - w.pivot[k2]) / d);
+        // (its share of the room between them, by its length)
+        const room = d * myLen / (myLen + otherLen);
+        for (const k of petalsOf.get(i)) {
+          const wp = pose.world[k];
+          if (!wp) continue;
+          const dir = [wp.basis[1], wp.basis[4], wp.basis[7]];
+          const toward = dir[0] * u[0] + dir[1] * u[1] + dir[2] * u[2];
+          if (toward <= 0.2) continue;
+          const reach = parts[k].size[0] * toward;
+          if (reach <= room) continue;
+          parts[k].press = Math.min(parts[k].press ?? 1, clamp(room / reach, 0.2, 1));
+        }
+      }
+    }
+  }
   // Room between organs: moved apart where any would pass through each other (clearLife).
-  const life = { parts, senesce, pot: potOf(seed) };
+  const life = { parts, senesce, pot: potOf(seed), wood: g.wood };
   const clear = clearing ? clearLife(life) : { moves: 0, left: 0 };
-  return { parts, senesce, pot: life.pot, clear, energy: { firstFlower, leafAreaAtFlower: +leafAreaAtFlower.toFixed(4), gathered: +gathered.toFixed(3), flowers, fruits, leaves: leafCount } };
+  return { parts, senesce, pot: life.pot, wood: g.wood, name: g.name, clear, energy: { firstFlower, leafAreaAtFlower: +leafAreaAtFlower.toFixed(4), gathered: +gathered.toFixed(3), flowers, fruits, leaves: leafCount } };
 }
 
 /** The meshes for a life's parts, all in one buffer: each vertex in its part's own frame. */
@@ -1864,7 +2067,11 @@ function meshOf(parts, pot) {
       if (q.fleshy) lam(-1, 10, 12);
     } else if (q.kind === 3) {
       if (q.role === 'anther' || q.role === 'stigma') capsule(3, id, out);
-      else dome(1, 3, id, out, 7, 18);
+      else if (q.role === 'ovary') {
+        const pts = [];
+        for (let a2 = 0; a2 <= 14; a2++) for (let b2 = 0; b2 <= 22; b2++) pts.push([[a2 / 14, b2 / 22, 0], [0, 0, 2], [a2 / 14, b2 / 22]]);
+        grid(out, pts, 14, 22, id, 3);
+      } else dome(1, 3, id, out, q.disc ? 12 : 7, q.disc ? 40 : 18);
     }
   });
   // The pot (its part the last but one), the soil (the same part), and the surface it stands on.
@@ -1911,46 +2118,12 @@ function potOf(seed) {
   return { top, foot: top * (0.62 + 0.2 * r('taper')), base: -0.3 - 0.16 * r('h'), rim: 0.02 + 0.03 * r('rim'), lip: 0.01 + 0.03 * r('lip'), bottom: 0, ...finishes[Math.floor(r('finish') * finishes.length)] };
 }
 
-// ---- Where: the place, guessed from the time zone when not set (as the sky page guesses it) ----
-const ZONES = {
-  'America/New_York': [40.71, -74.01], 'America/Detroit': [42.33, -83.05], 'America/Toronto': [43.65, -79.38],
-  'America/Chicago': [41.88, -87.63], 'America/Winnipeg': [49.9, -97.14], 'America/Denver': [39.74, -104.99],
-  'America/Edmonton': [53.55, -113.49], 'America/Phoenix': [33.45, -112.07], 'America/Los_Angeles': [34.05, -118.24],
-  'America/Vancouver': [49.28, -123.12], 'America/Anchorage': [61.22, -149.9], 'Pacific/Honolulu': [21.31, -157.86],
-  'America/Halifax': [44.65, -63.57], 'America/St_Johns': [47.56, -52.71], 'America/Mexico_City': [19.43, -99.13],
-  'America/Havana': [23.11, -82.37], 'America/Bogota': [4.71, -74.07], 'America/Caracas': [10.48, -66.9],
-  'America/Lima': [-12.05, -77.04], 'America/Santiago': [-33.45, -70.67], 'America/Sao_Paulo': [-23.55, -46.63],
-  'America/Argentina/Buenos_Aires': [-34.6, -58.38], 'America/Montevideo': [-34.9, -56.19],
-  'Europe/London': [51.51, -0.13], 'Europe/Dublin': [53.35, -6.26], 'Europe/Lisbon': [38.72, -9.14],
-  'Europe/Madrid': [40.42, -3.7], 'Europe/Paris': [48.86, 2.35], 'Europe/Brussels': [50.85, 4.35],
-  'Europe/Amsterdam': [52.37, 4.9], 'Europe/Berlin': [52.52, 13.4], 'Europe/Zurich': [47.38, 8.54],
-  'Europe/Rome': [41.9, 12.5], 'Europe/Vienna': [48.21, 16.37], 'Europe/Prague': [50.08, 14.44],
-  'Europe/Warsaw': [52.23, 21.01], 'Europe/Budapest': [47.5, 19.04], 'Europe/Stockholm': [59.33, 18.07],
-  'Europe/Oslo': [59.91, 10.75], 'Europe/Copenhagen': [55.68, 12.57], 'Europe/Helsinki': [60.17, 24.94],
-  'Europe/Athens': [37.98, 23.73], 'Europe/Bucharest': [44.43, 26.1], 'Europe/Istanbul': [41.01, 28.98],
-  'Europe/Kiev': [50.45, 30.52], 'Europe/Kyiv': [50.45, 30.52], 'Europe/Moscow': [55.76, 37.62],
-  'Africa/Casablanca': [33.57, -7.59], 'Africa/Lagos': [6.52, 3.38], 'Africa/Cairo': [30.04, 31.24],
-  'Africa/Nairobi': [-1.29, 36.82], 'Africa/Johannesburg': [-26.2, 28.05], 'Asia/Jerusalem': [31.77, 35.21],
-  'Asia/Riyadh': [24.71, 46.68], 'Asia/Tehran': [35.69, 51.39], 'Asia/Dubai': [25.2, 55.27],
-  'Asia/Karachi': [24.86, 67.01], 'Asia/Kolkata': [22.57, 88.36], 'Asia/Calcutta': [22.57, 88.36],
-  'Asia/Kathmandu': [27.72, 85.32], 'Asia/Dhaka': [23.81, 90.41], 'Asia/Yekaterinburg': [56.84, 60.61],
-  'Asia/Almaty': [43.24, 76.95], 'Asia/Novosibirsk': [55.01, 82.93], 'Asia/Bangkok': [13.76, 100.5],
-  'Asia/Jakarta': [-6.21, 106.85], 'Asia/Singapore': [1.35, 103.82], 'Asia/Hong_Kong': [22.32, 114.17],
-  'Asia/Shanghai': [31.23, 121.47], 'Asia/Taipei': [25.03, 121.57], 'Asia/Manila': [14.6, 120.98],
-  'Asia/Seoul': [37.57, 126.98], 'Asia/Tokyo': [35.68, 139.69], 'Asia/Vladivostok': [43.12, 131.89],
-  'Australia/Perth': [-31.95, 115.86], 'Australia/Darwin': [-12.46, 130.84], 'Australia/Adelaide': [-34.93, 138.6],
-  'Australia/Brisbane': [-27.47, 153.03], 'Australia/Sydney': [-33.87, 151.21], 'Australia/Melbourne': [-37.81, 144.96],
-  'Australia/Hobart': [-42.88, 147.33], 'Pacific/Auckland': [-36.85, 174.76],
-};
-function guessPlace() {
-  let zone = '';
-  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { zone = ''; }
-  if (ZONES[zone]) return ZONES[zone];
-  // The zone's offset from UTC, 15 degrees an hour; a temperate latitude on its side of the equator.
-  const lon = -new Date(Date.UTC(2026, 0, 1)).getTimezoneOffset() / 4;
-  const south = /^(Australia|Antarctica|Pacific\/(Auckland|Chatham|Fiji|Tongatapu))|America\/(Argentina|Santiago|Sao_Paulo|Montevideo|Asuncion|La_Paz|Lima)/.test(zone);
-  return [south ? -33 : 40, Math.max(-180, Math.min(180, lon))];
-}
+// ---- Where: New York City's latitude, and the longitude the local clock keeps ----
+// The sun stands where it would at the local time at 40.71 N: the longitude is the time zone's own (15
+// degrees an hour of its offset from UTC, summer time included), so the sun is due south at noon by the
+// local clock.
+const LATITUDE = 40.71;
+const longitudeAt = (utcMs) => -new Date(utcMs).getTimezoneOffset() / 4;
 
 
 // A leaf or a petal as it lies in the bud or sheath, `c` from folded (1) to open (0): its point in the
@@ -2122,6 +2295,21 @@ const hwAt = (rows, y) => { const f = clamp(y / 1.2, 0, 1) * 32, i = Math.min(31
 const PART_GLSL = `
 ${LAMINA_GLSL}
 vec4 part(int i, int k) { return texelFetch(uParts, ivec2(k, i), 0); }
+// A fruit's surface (its foot at the origin, its length along y, about 1 by 1 before its sizes), at the
+// angle t from its foot (0 to pi) and f round it, by its type (0 berry, 1 aggregate, 2 pod (a pea's,
+// or with v over a half a pepper's), 3 drupe, 4 pome, 5 capsule, 6 achene) and its own variation v.
+vec3 fruitAt(float t, float f, int type, float v) {
+  float a = 0.5 * (1.0 - cos(t)), r = 0.5, len = 1.0, sx = 1.0;
+  if (type == 0) { r = 0.5 * (1.0 - 0.22 * exp(-pow((3.14159 - t) / 0.28, 2.0))); len = 0.95; }
+  else if (type == 1) { float d = max(0.0, cos(t * 11.0) * cos(f * 7.0 + t * 3.0)); r = 0.5 * (1.0 + 0.11 * d * d) * (1.0 - 0.15 * a * a); len = 1.15; }
+  else if (type == 2 && v < 0.5) { r = 0.4 * (1.0 + 0.16 * abs(sin(a * 12.566))) * sin(min(1.0, a * 1.15) * 3.14159) / max(sin(t), 0.05); sx = 0.5; len = 3.0; }
+  else if (type == 2) { r = 0.55 * (1.0 - 0.6 * pow(a, 1.6)) * (1.0 + 0.1 * cos(3.0 * f)); len = 2.0; }
+  else if (type == 3) { float g = abs(mod(f + 3.14159, 6.28318) - 3.14159); r = 0.5 * (1.0 - 0.1 * exp(-pow(g / 0.2, 2.0))); len = 1.0; }
+  else if (type == 4) { r = 0.52 * (1.0 + 0.08 * a - 0.3 * exp(-pow(t / 0.32, 2.0)) - 0.32 * exp(-pow((3.14159 - t) / 0.42, 2.0))); len = 0.85; }
+  else if (type == 5) { r = 0.42 * (1.0 + 0.12 * cos(5.0 * f)) * (1.0 - 0.3 * a * a); len = 1.3; }
+  else { r = 0.26 * (1.0 + 0.08 * cos(2.0 * f)); len = 0.7; }
+  return vec3(r * sin(t) * cos(f) * sx, a * len, r * sin(t) * sin(f));
+}
 // Rodrigues: v turned by angle a about the unit axis k.
 vec3 turn(vec3 v, vec3 k, float a) { float c = cos(a), s = sin(a); return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c); }
 void placePart(int i, vec3 pos, vec3 nrm, float kindF, out vec3 w, out vec3 n, out vec3 tu, out vec3 tv) {
@@ -2154,9 +2342,25 @@ void placePart(int i, vec3 pos, vec3 nrm, float kindF, out vec3 w, out vec3 n, o
     local = p * S;
     ln = cross(px * S, py * S) * nrm.y;
     tu = m * (px * S); tv = m * (py * S);
+  } else if (nrm.z > 1.5) {
+    // A fruit (or the ovary it grows from): its surface function at the vertex's angles; its normal
+    // the cross product of the function's partials.
+    float t = pos.x * 3.14159265, f = pos.y * 6.2831853, h = 0.004;
+    int type = int(ex.x + 0.5);
+    if (ex.x < -0.5) type = 0;
+    vec3 S = vec3(bx.w, by.w, bx.w) * a.w;
+    vec3 p = fruitAt(t, f, type, ex.y);
+    vec3 pt = fruitAt(t + h, f, type, ex.y) - fruitAt(t - h, f, type, ex.y);
+    vec3 pf = fruitAt(t, f + h, type, ex.y) - fruitAt(t, f - h, type, ex.y);
+    local = p * S;
+    ln = cross(pf * S, pt * S);
+    if (length(ln) < 1e-9 || dot(ln, p * S - vec3(0.0, local.y, 0.0)) < 0.0) ln = -ln;
+    if (length(ln) < 1e-9) ln = vec3(0.0, t < 1.57 ? -1.0 : 1.0, 0.0);
   } else {
     local = pos * vec3(bx.w, by.w, bx.w) * a.w;
     ln = nrm / vec3(max(bx.w, 1e-3), max(by.w, 1e-3), max(bx.w, 1e-3));
+    // (a dome's flat across: its own x and z, for its surface's relief)
+    tu = m * vec3(bx.w * a.w, 0.0, 0.0); tv = m * vec3(0.0, 0.0, bx.w * a.w);
   }
   w = a.xyz + m * local;
   n = normalize(m * ln + 1e-9);
@@ -2248,6 +2452,7 @@ uniform sampler2D uVeins;
 uniform int uTaps;
 uniform float uBase;
 uniform vec2 uPot;
+uniform float uDay;
 ${Kit.glsl.noise}
 const float PI = 3.14159265;
 float ggx(float nh, float a) { float a2 = a * a; float d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (PI * d * d); }
@@ -2275,8 +2480,8 @@ float veinAt(vec2 p, int count, out float ridge) {
 }
 // A lamina's normal with a height field over its planar place added (its gradient there from the
 // height's and the place's own screen differences), by its surface's partials.
-vec3 relief(vec3 n, float hgt) {
-  vec2 ux = dFdx(vUv), uy = dFdy(vUv);
+vec3 reliefAt(vec3 n, float hgt, vec2 uv) {
+  vec2 ux = dFdx(uv), uy = dFdy(uv);
   float det = ux.x * uy.y - ux.y * uy.x;
   if (abs(det) < 1e-12 || dot(vTu, vTu) < 1e-14) return n;
   float hx = dFdx(hgt), hy = dFdy(hgt);
@@ -2287,6 +2492,7 @@ vec3 relief(vec3 n, float hgt) {
   b /= l;
   return dot(b, n) < 0.0 ? -b : b;
 }
+vec3 relief(vec3 n, float hgt) { return reliefAt(n, hgt, vUv); }
 float shadowed(vec4 s) {
   vec3 p = s.xyz / s.w * 0.5 + 0.5;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 1.0;
@@ -2357,10 +2563,37 @@ void main() {
       // An anther: pollen, grainy.
       albedo *= 0.75 + 0.5 * hash13(floor(vLocal * 60.0));
       rough = 0.9;
+    } else if (what > 3.5 && what < 4.5) {
+      // A composite head's disc: its florets in a golden-angle spiral (each a small dome; the outer
+      // ones open, yellow, the inner still buds, dark), their relief from their own heights.
+      vec2 p = vLocal.xz;
+      float rr = length(p), N = 520.0;
+      float k0 = floor(rr * rr * N), best = 9.0;
+      for (int j = -14; j <= 14; j++) {
+        float k = k0 + float(j);
+        if (k < 0.0) continue;
+        float ang = k * 2.3999632, rad = sqrt((k + 0.5) / N);
+        best = min(best, length(p - rad * vec2(cos(ang), sin(ang))));
+      }
+      float cell = 0.55 / sqrt(N), bump = max(0.0, 1.0 - best / cell);
+      n = reliefAt(n, bump * bump * 0.004, p);
+      float ring = smoothstep(0.72, 0.86, rr) * (1.0 - vCol.w);
+      albedo = mix(vCol.rgb * (0.6 + 0.5 * bump), vec3(0.85, 0.62, 0.1) * (0.7 + 0.4 * bump), ring);
+      rough = 0.75;
+    } else if (what > 9.5) {
+      // A fruit's skin, by its type: a berry's bloom, an aggregate's druplets, a pod's and a drupe's
+      // gloss, a pome's freckles, a capsule's and an achene's dry husk.
+      int ft = int(what - 9.5);
+      float f2 = vLocal.y * 6.2831853;
+      if (ft == 0) { rough = 0.4; sheen = 0.5; }
+      else if (ft == 1) { rough = 0.35; albedo *= 0.85 + 0.3 * hash12(floor(vLocal.xy * vec2(22.0, 30.0))); }
+      else if (ft == 2 || ft == 3) rough = 0.18;
+      else if (ft == 4) { rough = 0.3; albedo *= 0.92 + 0.12 * step(0.94, hash12(floor(vLocal.xy * vec2(60.0, 90.0)))); }
+      else { rough = 0.8; albedo *= 0.85 + 0.15 * cos(f2 * 5.0); }
     } else if (what > 2.5) {
-      // An ovary, a stigma, a fruit: smooth and glossy (a capsule's ridges, a berry's sheen).
+      // A stigma, an ovary yet to set: smooth.
       albedo *= 0.9 + 0.1 * cos(atan(vLocal.z, vLocal.x) * 5.0);
-      rough = 0.25;
+      rough = 0.3;
     } else rough = 0.5;
   } else if (kind == 4) {
     // The pot: its finish (clay or glaze), the clay's grain.
@@ -2383,7 +2616,9 @@ void main() {
   vec3 col = vec3(0.0);
   float shade = shadowed(vShadow);
   vec3 lights[3] = vec3[3](uKey, uFill, uRim);
-  vec3 tints[3] = vec3[3](uKeyCol * shade, vec3(0.32, 0.38, 0.5), vec3(1.1, 1.1, 1.25));
+  // (the studio's fill and rim, and the room's own light, dim by night: the moon is the light then)
+  float room = mix(0.16, 1.0, uDay);
+  vec3 tints[3] = vec3[3](uKeyCol * shade, vec3(0.32, 0.38, 0.5) * room, vec3(1.1, 1.1, 1.25) * room);
   for (int i = 0; i < 3; i++) {
     vec3 l = normalize(lights[i]);
     float nl = max(dot(n, l), 0.0), nv = max(dot(n, v), 1e-3);
@@ -2403,29 +2638,63 @@ void main() {
       col += tints[i] * through * (pow(back, 1.5) * 0.22 + pow(max(dot(-l, v), 0.0), 6.0) * back * 0.35);
     }
   }
-  col += albedo * mix(vec3(0.05, 0.04, 0.035), vec3(0.08, 0.09, 0.11), 0.5 + 0.5 * n.y);
-  o = vec4(col, 1.0);
+  col += albedo * mix(vec3(0.05, 0.04, 0.035), vec3(0.08, 0.09, 0.11), 0.5 + 0.5 * n.y) * room;
+  float dist = length(uEye - vW) / 40.0;
+  o = vec4(col, dist);
 }`;
 
 const BACK_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform vec3 uTone;
+uniform vec2 uGrain;
+${Kit.glsl.noise}
 void main() {
   vec2 c = vUv - vec2(0.5, 0.42);
   vec3 col = uTone * (1.0 - 0.75 * smoothstep(0.1, 0.85, length(c * vec2(1.2, 1.0))));
   col *= mix(0.75, 1.0, smoothstep(0.0, 0.35, vUv.y));
+  // (a studio's paper backdrop: a fine grain of its own fibres)
+  col *= 0.94 + 0.12 * noise2(vUv * uGrain);
+  // (the backdrop far behind: its distance the farthest the scene's alpha holds)
   o = vec4(col, 1.0);
 }`;
 const POST_FS = `
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uScene;
+uniform int uSamples;
+uniform vec2 uTexel;
+uniform float uFocus, uDepth, uAperture, uMaxBlur, uTapLod;
+// Depth of field: how blurred a point is (its circle of confusion, px), none within the plant's own
+// depth round the focus, more the farther before or behind it.
+float coc(float a) { return clamp((abs(a * 40.0 - uFocus) - uDepth) * uAperture, 0.0, uMaxBlur); }
 ${Kit.glsl.noise}
 ${Kit.glsl.frag}
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
-  vec3 col = texture(uScene, vUv).rgb;
+  vec4 c0 = texture(uScene, vUv);
+  vec3 col = c0.rgb;
+  if (uSamples > 1) {
+    // Taps on a golden-angle disc, each read from the scene blurred to about their spacing (its
+    // mipmap): an out-of-focus highlight spreads into a soft disc, never a ring of copies of itself.
+    // (at an edge the resolved samples mix the near and the far: the nearest round it decides)
+    float a0 = min(c0.a, min(min(texture(uScene, vUv + vec2(uTexel.x, 0.0)).a, texture(uScene, vUv - vec2(uTexel.x, 0.0)).a), min(texture(uScene, vUv + vec2(0.0, uTexel.y)).a, texture(uScene, vUv - vec2(0.0, uTexel.y)).a)));
+    float r0 = coc(a0);
+    vec3 sum = c0.rgb;
+    float wsum = 1.0;
+    for (int i = 1; i < 48; i++) {
+      if (i >= uSamples) break;
+      float fi = float(i);
+      float rad = sqrt(fi / float(uSamples)) * uMaxBlur;
+      vec4 sp = textureLod(uScene, vUv + vec2(cos(fi * 2.39996), sin(fi * 2.39996)) * rad * uTexel, uTapLod);
+      float rs = coc(sp.a);
+      // (a point in front spreads over what is behind it by its own blur; one behind only by this one's)
+      float w = smoothstep(rad - 1.0, rad + 0.5, sp.a < a0 ? rs : min(rs, r0));
+      sum += sp.rgb * w;
+      wsum += w;
+    }
+    col = sum / wsum;
+  }
   col = aces(col * 0.9);
   col = pow(col, vec3(1.0 / 2.2));
   // A grain finer than a pixel's step of light, so gradients do not band.
@@ -2453,6 +2722,30 @@ function sunAt(ms, lat, lon) {
   const alt = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H));
   const az = Math.atan2(-Math.cos(dec) * Math.sin(H), Math.sin(dec) * Math.cos(phi) - Math.cos(dec) * Math.cos(H) * Math.sin(phi));
   return { alt: alt / RAD, az: rev(az / RAD) };
+}
+/**
+ * The moon's altitude and azimuth (degrees) and the share of its face lit (0 new to 1 full) at UTC `ms`,
+ * from lat, lon: its ecliptic place by its main terms (to a degree or so), its phase by its elongation
+ * from the sun.
+ */
+function moonAt(ms, lat, lon) {
+  const d = ms / 86400000 + 2440587.5 - 2451545.0;
+  const T = d / 36525;
+  const eps = (23.439291 - 0.0130042 * T) * RAD;
+  const L = rev(218.316 + 13.176396 * d), M = rev(134.963 + 13.064993 * d) * RAD, F = rev(93.272 + 13.22935 * d) * RAD;
+  const lam = (L + 6.289 * Math.sin(M)) * RAD, beta = 5.128 * Math.sin(F) * RAD;
+  const ra = Math.atan2(Math.sin(lam) * Math.cos(eps) - Math.tan(beta) * Math.sin(eps), Math.cos(lam));
+  const dec = Math.asin(Math.sin(beta) * Math.cos(eps) + Math.cos(beta) * Math.sin(eps) * Math.sin(lam));
+  const gmst = rev(280.46061837 + 360.98564736629 * d + 0.000387933 * T * T);
+  const H = (rev(gmst + lon) * RAD) - ra;
+  const phi = lat * RAD;
+  const alt = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H));
+  const az = Math.atan2(-Math.cos(dec) * Math.sin(H), Math.sin(dec) * Math.cos(phi) - Math.cos(dec) * Math.cos(H) * Math.sin(phi));
+  // (the sun's ecliptic longitude, for the elongation)
+  const g = rev(357.528 + 0.9856003 * d) * RAD;
+  const sunLam = rev(280.46 + 0.9856474 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * RAD;
+  const elong = Math.acos(Math.cos(beta) * Math.cos(lam - sunLam));
+  return { alt: alt / RAD, az: rev(az / RAD), lit: (1 - Math.cos(elong)) / 2 };
 }
 /** A direction of the sky in the scene: the window looks out `facing` (the scene's -z), x to its right. */
 const sceneDir = (alt, az, facing) => { const rho = (az - facing) * RAD, a = alt * RAD; return [Math.sin(rho) * Math.cos(a), Math.sin(a), -Math.cos(rho) * Math.cos(a)]; };
@@ -2538,8 +2831,9 @@ function poseLife(life, age, opts) {
     const fade = q.fade !== undefined ? ease((age - q.fade + 0.03 * (opts.drop || 0)) / 0.03) : 0;
     let rest = q.rest;
     if (q.role === 'blade') rest = mul3(rest, rotX(-0.9 * (1 - grownEase) + 0.6 * dying));
-    else if (q.role === 'petal') rest = mul3(mul3(rest, rotX(q.closed + ((q.opened - q.closed) * bloom + (1.45 + 0.25 * q.recurve) * bloom) * (q.openBy ?? 1) + 0.5 * fade)), rotY(q.roll || 0));
-    else if (q.role === 'sepal') rest = mul3(rest, rotX(q.closed + 1.2 * bloom));
+    // (a petal opens within its flower's cone, as far as a neighbour's cone pressing it lets it)
+    else if (q.role === 'petal') rest = mul3(mul3(rest, rotX(q.closed + ((q.opened - q.closed) * bloom + (1.45 + 0.25 * q.recurve) * bloom) * (q.openBy ?? 1) * (q.press ?? 1) + 0.5 * fade)), rotY(q.roll || 0));
+    else if (q.role === 'sepal') rest = mul3(rest, rotX(q.closed + (1.2 + (q.reflex || 0)) * bloom));
     let basis, b = [0, 0], th = 0, mainOf = false, refBasis = null, refB = [0, 0], refTh = 0;
     const tube = q.role === 'stem' || q.role === 'rachis' || q.role === 'petiole';
     // Carrying on its parent's axis: a turn of less than 0.35 rad from it is grown as a bend, not a kink.
@@ -2582,8 +2876,24 @@ function poseLife(life, age, opts) {
       }
       const r0 = radiusOf(load[i]);
       const across = Math.sqrt(Math.max(0, 1 - Yw[1] * Yw[1]));
-      const sag = clamp(0.0003 * load[i] * q.size[0] / (r0 * r0) * across, 0, q.role === 'rachis' ? 0.1 : 0.35);
+      const pliant = 1.6 - 1.4 * (life.wood ?? 0.5);
+      const sag = clamp(0.0003 * load[i] * q.size[0] / (r0 * r0) * across * pliant, 0, q.role === 'rachis' ? 0.1 : 0.2 + 0.4 * (1 - (life.wood ?? 0.5)));
       if (sag > 0) { const g = mv3(tm3(refStart), [0, -1, 0]); const l = Math.hypot(g[0], g[2]) || 1; v[0] += g[0] / l * sag; v[1] += g[2] / l * sag; }
+      // A vine (the most pliable stem): too weak to stand, it grows out over the soil and up over the
+      // pot's rim, hangs down its side, and runs along the table: each stem bends toward the way the
+      // surface beneath it leads, a smooth blend of the three by where it starts (never a turn at once).
+      if (q.role === 'stem' && !q.crown && (life.wood ?? 0.5) < 0.15 && life.pot && q.parent >= 0) {
+        const pot = life.pot, rad = Math.hypot(pivot[0], pivot[2]);
+        const yw = [refStart[1], refStart[4], refStart[7]], yl = Math.hypot(yw[0], yw[2]);
+        const out = rad > 0.01 ? [pivot[0] / rad, 0, pivot[2] / rad] : yl > 1e-4 ? [yw[0] / yl, 0, yw[2] / yl] : [1, 0, 0];
+        const inside = 1 - smooth01((rad - (pot.top - 0.05)) / (pot.lip + 0.08));
+        const low = smooth01((pot.base + 0.08 - pivot[1]) / 0.06);
+        const rise = pivot[1] < pot.rim + 0.05 ? 0.7 : 0.05;
+        const want = out.map((o2, j) => inside * (o2 + (j === 1 ? rise : 0)) + (1 - inside) * ((1 - low) * (o2 * 0.35 - (j === 1 ? 1 : 0)) + low * o2));
+        const wl = mv3(tm3(refStart), want), wn = Math.hypot(...wl) || 1;
+        const turnTo = Math.acos(clamp(wl[1] / wn, -1, 1)), dl = Math.hypot(wl[0], wl[2]);
+        if (dl > 1e-5) { v[0] = (q.avoid ? q.avoid[0] : 0) + wl[0] / dl * turnTo * 0.85; v[1] = (q.avoid ? q.avoid[1] : 0) + wl[2] / dl * turnTo * 0.85; }
+      }
       refTh = Math.hypot(v[0], v[1]);
       refB = refTh > 1e-9 ? [v[0] / refTh, v[1] / refTh] : [0, 0];
       refBasis = refStart;
@@ -2602,6 +2912,12 @@ function poseLife(life, age, opts) {
     } else { basis = mul3(base, rest); refBasis = mul3(refBase, rest); }
     // A lateral grows from its parent stem's surface, not its axis: moved out by the parent's radius
     // there, as far as it leans from the parent's tangent (a part carrying on the axis is not moved).
+    if (parent && q.rim && P[q.parent].role === 'receptacle') {
+      const pr = (parent.sx || 0) * parent.scale * q.rim;
+      const t = [base[1], base[4], base[7]], d = [basis[1], basis[4], basis[7]];
+      const k2 = d[0] * t[0] + d[1] * t[1] + d[2] * t[2], dl = Math.hypot(d[0] - k2 * t[0], d[1] - k2 * t[1], d[2] - k2 * t[2]) || 1;
+      pivot = pivot.map((v, j) => v + (d[j] - k2 * t[j]) / dl * pr);
+    }
     if (parent && P[q.parent].kind === 0 && !carries) {
       const pr = (parent.sx || 0) * parent.scale * (1 + ((parent.tip || 1) - 1) * q.u);
       const t = [base[1], base[4], base[7]], d = [basis[1], basis[4], basis[7]];
@@ -2644,12 +2960,12 @@ function poseLife(life, age, opts) {
       scale *= 1 - 0.7 * ease((age - dies) / 0.03);
     } else if (q.kind === 3) {
       const set = q.role === 'ovary' ? ease((age - (q.fade || 2) - 0.01) / 0.06) : 0;
-      if (set > 0.5) fruits++;
-      const swell = q.role === 'ovary' ? 1 + (q.fruit === 'berry' ? 2.2 : q.fruit === 'seedhead' ? 1.1 : 1.5) * set * (q.swellBy ?? 1) : 1;
+      if (set > 0.5 && q.fruit) fruits++;
+      const swell = q.role === 'ovary' && q.fruit ? 1 + (FRUIT_SWELL[q.fruit] ?? 1.5) * set * (q.swellBy ?? 1) : 1;
       scale *= grownEase * swell * (q.role === 'anther' || q.role === 'stigma' ? (0.3 + 0.7 * bloom) * (1 - 0.6 * ease((age - dies) / 0.03)) : 1);
       sx = q.size[0]; sy = q.size[1];
     } else {
-      scale *= (q.role === 'petal' ? grownEase * (0.5 + 0.5 * bloom) * (1 - 0.2 * fade) : grownEase * (1 - 0.2 * dying)) * (1 - 0.4 * fall);
+      scale *= (q.role === 'petal' ? grownEase * (0.3 + 0.7 * bloom) * (1 - 0.2 * fade) : grownEase * (1 - 0.2 * dying)) * (1 - 0.4 * fall);
       sx = q.size[1]; sy = q.size[0];
       tip = q.role === 'petal' ? 1 - bloom : q.role === 'sepal' ? 0.6 * (1 - bloom) : 1 - ease((age - q.birth) / (q.dur * 1.25));
       // (a fallen one lies flat on what it fell on: unfolded, its cup, twist and droop let go)
@@ -2664,8 +2980,8 @@ function poseLife(life, age, opts) {
     scales[i] = scale * Math.max(sx, sy);
     looks[i] = { dying, fade, fall, bloom };
     if (scale > 0) { organs += Math.min(1, growth[i]) >= 0.5 ? 1 : 0; length += q.kind === 0 ? sy : (q.kind === 3 ? 0 : scale * sy); }
-    if (scale > 0) {
-      alive++;
+    if (scale > 0) alive++;
+    if (scale > 0 && !(fall > 0)) {
       const end = q.kind === 0 ? arcAt(w, 1).at : [pivot[0] + basis[1] * len, pivot[1] + basis[4] * len, pivot[2] + basis[7] * len];
       // (a stalk from its foot to its end; a leaf or a petal round its middle, as wide as half its length)
       const half = q.kind === 1 || q.kind === 2 ? len * 0.5 : q.kind === 3 ? len * 0.5 : 0;
@@ -2677,10 +2993,10 @@ function poseLife(life, age, opts) {
     let c = q.colour;
     if (q.role === 'blade' || q.role === 'sepal') c = c.map((v, j) => { const y2 = v + (yellow[j] - v) * Math.min(1, dying * 1.5); return y2 + (brown[j] - y2) * clamp(dying * 1.6 - 0.6 + fall, 0, 1); });
     else if (q.role === 'petal') c = c.map((v, j) => v + (brown[j] * 1.4 - v) * (0.3 * fade + 0.5 * fall));
-    else if (q.role === 'ovary') { const set = ease((age - (q.fade || 2) - 0.01) / 0.06); c = c.map((v, j) => v + (q.fruitColour[j] - v) * set); }
+    else if (q.role === 'ovary' && q.fruit) { const set = ease((age - (q.fade || 2) - 0.01) / 0.06); c = c.map((v, j) => v + (q.fruitColour[j] - v) * set); }
     if (axisRole(q) || q.role === 'receptacle') c = c.map((v, j) => v + (brown[j] - v) * ease((age - dies) / 0.04) * 0.85);
     const c2 = q.colour2 || q.colour;
-    const code = q.kind === 3 ? (q.role === 'ovary' && q.fruit === 'berry' ? 3 : q.florets || 0) : q.kind === 1 || q.kind === 2 ? Math.min(SEG, q.segs.length) + 100 * (q.foldKind || 0) : 0;
+    const code = q.kind === 3 ? (q.role === 'ovary' && q.fruit ? 10 + FRUIT_TYPES.indexOf(q.fruit) : q.florets || 0) : q.kind === 1 || q.kind === 2 ? Math.min(SEG, q.segs.length) + 100 * (q.foldKind || 0) : 0;
     // texel 0: pivot, scale; 1-3: the basis's columns, with the x, y sizes and a tube's taper or a
     // lamina's fold; 4, 5: colours (how far it has died; what its surface is); 6: a tube's bend (its
     // direction and angle) or a lamina's shape (cup, twist, droop, fleshy).
@@ -2693,7 +3009,8 @@ function poseLife(life, age, opts) {
     out.set([c2[0], c2[1], c2[2], code], o + 20);
     if (q.kind === 0) out.set([b[0], b[1], th, 0], o + 24);
     else if (q.kind === 1 || q.kind === 2) out.set(laminaShape(q, fall), o + 24);
-    else out.set([0, 0, 0, 0], o + 24);
+    else if (q.role === 'ovary' && q.fruit) out.set([FRUIT_TYPES.indexOf(q.fruit), q.fruitShape || 0, ease((age - (q.fade || 2) - 0.01) / 0.06), 0], o + 24);
+    else out.set([-1, 0, 0, 0], o + 24);
     out.set([q.gloss ?? 0.4, q.zonal || 0, q.sheen || 0, q.fleshy ? 1 : 0], o + 28);
   };
   if (only) {
@@ -2958,6 +3275,7 @@ function inPot(life, g, pose) {
   const hit = (p, r0) => {
     const r = r0 + more;
     const rad = Math.hypot(p[0], p[2]), y = p[1];
+    if (y < pot.base + r) return true;
     if (y > rim + r) return false;
     if (y < -0.04 + r) {
       const outer = y < -0.06 ? foot + (top - 0.012 - foot) * clamp((y - base) / (-0.06 - base), 0, 1) : top + lip;
@@ -3001,7 +3319,7 @@ function stagesOf(life) {
   const out = [...CLEAR_STAGES];
   const add = (t) => { if (t > 0.01 && t < 0.99 && out.every((a) => Math.abs(a - t) > 0.008)) out.push(t); };
   for (const q of life.parts) {
-    if (q.role === 'receptacle' && Number.isFinite(q.open)) { add(q.open + 0.018); add(q.open + 0.035); }
+    if (q.role === 'receptacle' && Number.isFinite(q.open)) { add(q.open - 0.01); add(q.open + 0.018); add(q.open + 0.035); if (Number.isFinite(q.fade)) add(q.fade + 0.01); }
     // (and a petal as it wilts, just before it falls)
     if (q.role === 'petal' && Number.isFinite(q.fade)) add(Math.min(q.fade + 0.025, (q.fallsAt ?? 2) - 0.002));
   }
@@ -3193,6 +3511,69 @@ Kit.start({
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     // The scene, multisampled (by the tier), resolved into a texture for the last pass.
     let target = null;
+    // Depth of field (the setting, on by default): focused on the plant's middle as the camera dollies,
+    // the aperture keeping all of the plant's depth sharp, the backdrop and the far table soft; off, the
+    // scene as it is (no mipmaps made, no taps).
+    let lensAt = null, dofReading = null;
+    const lens = (on) => {
+      const L2 = lensAt;
+      const dof = on && L2 && k.flag('dof', true);
+      gl.uniform2f(post.u.uTexel, 1 / target.w, 1 / target.h);
+      if (!dof) { gl.uniform1i(post.u.uSamples, 1); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); return; }
+      const taps = k.tiered(8, 12, 20, 28);
+      const maxBlur = Math.max(1, 6 * target.h / 540);
+      const spacing = maxBlur * Math.sqrt(Math.PI / taps);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.uniform1i(post.u.uSamples, taps);
+      gl.uniform1f(post.u.uFocus, L2.focus);
+      gl.uniform1f(post.u.uDepth, L2.depth);
+      gl.uniform1f(post.u.uAperture, 14 * target.h / 540 / Math.max(0.3, L2.focus));
+      gl.uniform1f(post.u.uMaxBlur, maxBlur);
+      gl.uniform1f(post.u.uTapLod, clamp(Math.log2(Math.max(1, spacing * 0.75)), 0, 4));
+    };
+    // The harness's reading (`dofread`): the picture through the lens with depth of field on and off, and
+    // how sharp it is in the plant's box and in the backdrop above it (the mean of its light's second
+    // differences): on, the plant as sharp as off and the backdrop softer; off, both as they are.
+    const readDof = (lo, hi, view, proj) => {
+      const w = target.w, h = target.h;
+      const fbo = gl.createFramebuffer(), tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.viewport(0, 0, w, h);
+      // (the plant's box on the screen: its bounds' corners projected)
+      const vp = Kit.m4.multiply(proj, view);
+      let x0 = 1, x1 = 0, y0 = 1, y1 = 0;
+      for (let c = 0; c < 8; c++) {
+        const p = [c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]];
+        const cl = [0, 1, 2, 3].map((r) => vp[r] * p[0] + vp[4 + r] * p[1] + vp[8 + r] * p[2] + vp[12 + r]);
+        const sx = (cl[0] / cl[3]) * 0.5 + 0.5, sy = (cl[1] / cl[3]) * 0.5 + 0.5;
+        x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+      }
+      const box = [Math.max(0, x0), Math.min(1, x1), Math.max(0, y0), Math.min(1, y1)];
+      const px = new Uint8Array(w * h * 4);
+      const sharp = () => {
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        const lum = (x, y) => { const q = (y * w + x) * 4; return 0.3 * px[q] + 0.59 * px[q + 1] + 0.11 * px[q + 2]; };
+        let pin = 0, nin = 0, pout = 0, nout = 0;
+        for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x += 2) {
+          const l = Math.abs(4 * lum(x, y) - lum(x - 1, y) - lum(x + 1, y) - lum(x, y - 1) - lum(x, y + 1));
+          const inside = x / w > box[0] && x / w < box[1] && y / h > box[2] && y / h < box[3];
+          if (inside) { pin += l; nin++; } else if (y / h > 0.6) { pout += l; nout++; }
+        }
+        return { plant: +(pin / Math.max(1, nin)).toFixed(3), backdrop: +(pout / Math.max(1, nout)).toFixed(3) };
+      };
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, target.tex);
+      lens(true); k.fullscreen(); const on = sharp();
+      lens(false); k.fullscreen(); const off = sharp();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fbo); gl.deleteTexture(tex);
+      gl.viewport(0, 0, k.width, k.height);
+      return { on, off, box: box.map((v) => +v.toFixed(3)), ok: on.plant >= 0.8 * off.plant && on.backdrop <= 0.7 * off.backdrop };
+    };
     const make = (w, h) => {
       if (target) { gl.deleteRenderbuffer(target.colour); gl.deleteRenderbuffer(target.depth); gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex); gl.deleteFramebuffer(target.out); }
       const samples = Math.min(gl.getParameter(gl.MAX_SAMPLES), k.tiered(1, 4, 4, 8));
@@ -3225,34 +3606,44 @@ Kit.start({
     const ease = smooth01;
     const radius = radiusOf;
 
-    // The species (the window's), and each life's plan, mesh and framing: a memo of the last.
-    let species = null, speciesSeed = null, potShape = null, frame = null;
-    // The camera, fixed for the window, framed for its species at its fullest (and its pot): from the
-    // species' own life, unmutated, with room to spare for a mutation's growth.
-    const frameFor = () => {
-      const life = lifeOf(k.seed, -1, species, false);
+    // The species (the window's), its pot; each life's plan, mesh and framing: a memo of the last.
+    let species = null, speciesSeed = null, potShape = null;
+    // The camera's framing through a life: the plant's reach (the living plant's bounds) at 41 moments
+    // of it, each the largest so far (the camera only pulls back as it grows), from the pot's rim alone
+    // at its start; in its last moments, as the plant goes, back to the rim, where the next life starts.
+    const FRAMES = 40;
+    const framesOf = (life) => {
       const still = { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor: 0.01, fill: false };
-      let lo = [-0.15, -0.04, -0.15], hi = [0.15, 0.15, 0.15];
-      for (const a of [0.35, 0.5, 0.65, 0.8]) {
-        const f = poseAll(life, a, still);
-        lo = lo.map((v, j) => Math.min(v, f.lo[j])); hi = hi.map((v, j) => Math.max(v, f.hi[j]));
-      }
-      return { lo: lo.map((v) => v * 1.05), hi: hi.map((v) => v * 1.05) };
+      let lo = [-0.08, -0.04, -0.08], hi = [0.08, 0.06, 0.08];
+      return Array.from({ length: FRAMES + 1 }, (_, i) => {
+        if (life.parts.length) {
+          const f = poseAll(life, Math.min(0.98, i / FRAMES), still);
+          lo = lo.map((v, j) => Math.min(v, f.lo[j])); hi = hi.map((v, j) => Math.max(v, f.hi[j]));
+        }
+        return { lo: lo.slice(), hi: hi.slice() };
+      });
+    };
+    const frameAt = (frames, age) => {
+      const x = clamp(age, 0, 1) * FRAMES, i = Math.min(FRAMES - 1, Math.floor(x)), f = smooth01(x - i);
+      const a = frames[i], b = frames[i + 1];
+      const end = smooth01((age - 0.986) / 0.012);
+      const mix = (u, v, rest) => u.map((w, j) => (w + (v[j] - w) * f) * (1 - end) + rest[j] * end);
+      return { lo: mix(a.lo, b.lo, [-0.08, -0.04, -0.08]), hi: mix(a.hi, b.hi, [0.08, 0.06, 0.08]) };
     };
     // Lives are planned in a worker running this script's own planning code (to the page's start), so
     // the window's thread never waits for one; where a worker cannot run, on the page.
     const planner = (() => {
       let worker = null, failed = k.num('syncplan', 0) > 0;
       const done = new Map(), asked = new Set();
-      const keyOf = (seed, n) => `${seed}|${n}`;
+      const keyOf = (seed, n, tag) => `${seed}|${tag}|${n}`;
       const start = () => {
         try {
           const a = PLAN_SOURCE.indexOf('// ---- end of the kit ----'), b = PLAN_SOURCE.indexOf('\nKit.start({');
           if (a < 0 || b < 0) throw new Error('no planning code');
-          const code = PLAN_SOURCE.slice(a, b) + '\nonmessage = (e) => { const { seed, n, genome } = e.data; postMessage({ seed, n, life: lifeOf(seed, n, genome) }); };\n';
+          const code = PLAN_SOURCE.slice(a, b) + '\nonmessage = (e) => { const { seed, n, genome, tag } = e.data; postMessage({ seed, n, tag, life: lifeOf(seed, n, genome) }); };\n';
           worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
           worker.onmessage = (e) => {
-            done.set(keyOf(e.data.seed, e.data.n), e.data.life);
+            done.set(keyOf(e.data.seed, e.data.n, e.data.tag), e.data.life);
             while (done.size > 3) done.delete(done.keys().next().value);
           };
           worker.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); failed = true; asked.clear(); if (worker) worker.terminate(); worker = null; };
@@ -3262,17 +3653,17 @@ Kit.start({
       };
       return {
         /** Life n of the seed's species with genome g, once planned (null until then). */
-        get(seed, n, g) {
-          const key = keyOf(seed, n);
+        get(seed, n, g, tag = '') {
+          const key = keyOf(seed, n, tag);
           if (done.has(key)) return done.get(key);
           if (!failed && !worker) start();
           if (failed) { const life = lifeOf(seed, n, g); done.set(key, life); while (done.size > 3) done.delete(done.keys().next().value); return life; }
-          if (!asked.has(key)) { asked.add(key); worker.postMessage({ seed, n, genome: g }); }
+          if (!asked.has(key)) { asked.add(key); worker.postMessage({ seed, n, genome: g, tag }); }
           return null;
         },
       };
     })();
-    let grown = null, waiting = null;
+    let grown = null, waiting = null, clockOpen = null;
     // A mesh on the GPU: its vertices, its triangles' indices, and the vertex arrays for the scene and the
     // shadow; and let go of again.
     const layout = [['aPos', 3], ['aNrm', 3], ['aUv', 2], ['aPart', 2]];
@@ -3292,13 +3683,19 @@ Kit.start({
     const potAlone = () => {
       if (waiting && waiting.seed === k.seed) return waiting;
       if (waiting) letGo(waiting);
-      waiting = { seed: k.seed, n: -2, planning: true, genome: { name: species.name, mutations: [] }, life: { parts: [], energy: null }, tips: [], tipsEnding: 0, ...drawable(meshOf([], potShape)) };
+      waiting = { seed: k.seed, n: -2, planning: true, genome: { name: species.name, mutations: [] }, life: { parts: [], energy: null }, frames: framesOf({ parts: [] }), tips: [], tipsEnding: 0, ...drawable(meshOf([], potShape)) };
       return waiting;
     };
-    const lifeFor = (n) => {
-      if (grown && grown.n === n) return grown;
-      const genome = genomeOf(species, k.seed, n);
-      const life = planner.get(k.seed, n, genome);
+    // Each life's genome by the mutation strategy, and the key its growth is planned from: its number,
+    // or (growth and species variation) its start, in seconds since the epoch (UTC): the page's opening,
+    // and the lives before it at the default rate.
+    const startOf = (m) => { const o = k.opened(); return Math.floor((o + new Date(o).getTimezoneOffset() * 60000) / 1000 + m * species.lifespan * 86400 / 60); };
+    const genomeFor = (m, strategy) => genomeOf(species, k.seed, m, strategy, startOf(m));
+    const keyFor = (m, strategy) => (strategy === 'genome' ? m : startOf(m));
+    const lifeFor = (n, strategy) => {
+      if (grown && grown.n === n && grown.strategy === strategy) return grown;
+      const genome = genomeFor(n, strategy);
+      const life = planner.get(k.seed, keyFor(n, strategy), genome, strategy);
       if (!life) return null;
       const mesh = meshOf(life.parts, potShape);
       if (grown) letGo(grown);
@@ -3313,7 +3710,7 @@ Kit.start({
       // (a bud aborted for want of room is not there)
       P.forEach((q, i) => { if (!q.aborted && stemAxis(q) && !q.kids.some((c) => !P[c].aborted && stemAxis(P[c]))) tips.push(i); });
       const organ = (i) => P[i].kids.some((c) => !P[c].aborted && ['petiole', 'blade', 'receptacle'].includes(P[c].role));
-      grown = { n, genome, life, tips, tipsEnding: tips.filter(organ).length, ...drawable(mesh) };
+      grown = { n, strategy, genome, life, frames: framesOf(life), tips, tipsEnding: tips.filter(organ).length, ...drawable(mesh) };
       return grown;
     };
 
@@ -3351,6 +3748,126 @@ Kit.start({
     // open, open), for each way a bud folds: each normal (the cross product of the function's partials)
     // against the normal of the surface's own places a step apart (their edges' cross product) and
     // against the page's own copy of the function; and how far the normals turn as the blade unfurls.
+    // The harness's reading (`falls`): every leaf and petal that has fallen by the end of the life rests on
+    // the surface directly beneath where it fell from: the soil inside the pot, the pot's rim, or the
+    // table round it, at that surface's height (within 2 mm, or the layers it lies on), and no farther from
+    // beneath its place on the plant than its own length and 5 cm.
+    let falls = null;
+    const measureFalls = (g, lifespan) => {
+      const P = g.life.parts, pot = g.life.pot;
+      const age = 0.984, pose = poseLife(g.life, age, { ...STILL, fallFor: 10 / (lifespan * 1440) });
+      const soilR = pot.top - 0.02, rimOut = pot.top + pot.lip;
+      const count = { soil: 0, rim: 0, table: 0 };
+      let worstHeight = 0, worstDrift = 0, bad = null;
+      P.forEach((q, i) => {
+        const w = pose.world[i];
+        if (!q.ground || q.fallsAt === undefined || !w || !(w.fall >= 1) || w.scale <= 0) return;
+        const mid = [w.pivot[0] + w.basis[1] * w.len * 0.5, w.pivot[2] + w.basis[7] * w.len * 0.5];
+        const end = [w.pivot[0] + w.basis[1] * w.len, w.pivot[2] + w.basis[7] * w.len];
+        const rads = [Math.hypot(w.pivot[0], w.pivot[2]), Math.hypot(mid[0], mid[1]), Math.hypot(end[0], end[1])];
+        // (where it lies: all of it over the soil, all beyond the rim, or across the rim, resting on it)
+        const on = Math.max(...rads) < soilR ? 'soil' : Math.min(...rads) > rimOut ? 'table' : 'rim';
+        count[on]++;
+        const surfY = on === 'soil' ? -0.037 : on === 'rim' ? pot.rim + 0.0015 : pot.base + 0.0015;
+        const height = Math.abs(w.pivot[1] - surfY) - 0.002 * Math.max(0, Math.round((w.pivot[1] - surfY) / 0.002));
+        const drift = Math.hypot(mid[0] - q.ground.from[0], mid[1] - q.ground.from[1]) - (q.size[0] * 0.6 + 0.05);
+        if (height > worstHeight) worstHeight = height;
+        if (drift > worstDrift) worstDrift = drift;
+        if ((height > 0.002 || drift > 0 || on !== q.ground.on) && !bad) bad = { part: i, role: q.role, on, planned: q.ground.on, height: +height.toFixed(4), drift: +drift.toFixed(3) };
+      });
+      falls = { life: g.n, fallen: count.soil + count.rim + count.table, ...count, worstHeight: +worstHeight.toFixed(4), worstDrift: +Math.max(0, worstDrift).toFixed(3), bad, ok: !bad };
+    };
+    // The harness's reading (`petals`): no petal passing through another, nor any flower's parts through
+    // another flower's, over many seeds' lives (this window's seed and the next eleven, each planned as
+    // the page plans it) at their check stages and as each flower opens, is fully open and wilts.
+    let petalsReading = null;
+    const petalPart = (q) => ['petal', 'sepal', 'receptacle', 'filament', 'anther', 'style', 'stigma', 'ovary'].includes(q.role);
+    const flowerOf = (P, i) => { for (let x = i; x >= 0; x = P[x].parent) if (P[x].role === 'receptacle') return x; return -1; };
+    const measurePetals = () => {
+      if (!petalsReading) petalsReading = { seeds: [], stages: 0, pairs: 0, first: [], ok: false, done: false };
+      const R2 = petalsReading;
+      if (R2.done) return;
+      const seed = (k.seed + R2.seeds.length) >>> 0;
+      const sp = speciesOf(seed), g2 = genomeOf(sp, seed, 0);
+      const life = planner.get(seed, 0, g2, 'petals');
+      if (!life) return;
+      const P = life.parts;
+      const ages = new Set(CHECK_STAGES);
+      for (const q of P) if (q.role === 'receptacle' && Number.isFinite(q.open)) for (const t of [q.open - 0.01, q.open + 0.02, q.open + 0.035, (q.fade || 1) + 0.01]) if (t > 0 && t < 0.98) ages.add(+t.toFixed(3));
+      let pairs = 0;
+      for (const a of ages) {
+        for (const [x, y] of intersections(life, poseLife(life, a, STILL), 0, 50)) {
+          if (y < 0 || !petalPart(P[x]) || !petalPart(P[y])) continue;
+          const fx = flowerOf(P, x), fy = flowerOf(P, y);
+          const kind = P[x].role === 'petal' && P[y].role === 'petal' ? 'petal-petal' : fx !== fy ? 'flower-flower' : null;
+          if (!kind) continue;
+          pairs++;
+          if (R2.first.length < 6) R2.first.push({ seed, age: a, kind, a: `${x} ${P[x].role}`, b: `${y} ${P[y].role}` });
+        }
+      }
+      R2.seeds.push({ seed, flowers: P.filter((q) => q.role === 'receptacle').length, stages: ages.size, pairs });
+      R2.stages += ages.size; R2.pairs += pairs;
+      if (R2.seeds.length >= 12) { R2.done = true; R2.ok = R2.pairs === 0; }
+    };
+    // The harness's reading (`strategies`): the mutation strategies doing as they say, for this window's
+    // seed over its first lives: growth variation the same genome every life, its growth (its plan) not;
+    // genome variation mutations overlapping, never more than 16 at once, the genome moving life to life;
+    // species variation each life's genome drawn whole from the seed plus its start (UTC seconds) modulo
+    // the largest seed, a different one each life.
+    let strategiesReading = null;
+    const measureStrategies = () => {
+      const gene = (g2) => JSON.stringify({ ...g2, mutations: [], drawnFrom: 0 });
+      const lives = [0, 1, 2];
+      const growth = lives.map((m) => genomeFor(m, 'growth')), plans = lives.map((m) => lifeOf(k.seed, keyFor(m, 'growth'), growth[m], false));
+      const sameGenome = growth.every((g2) => gene(g2) === gene(growth[0]));
+      const plansDiffer = plans[1].parts.length !== plans[0].parts.length || JSON.stringify(plans[1].parts[3] && plans[1].parts[3].rest) !== JSON.stringify(plans[0].parts[3] && plans[0].parts[3].rest);
+      let most = 0, overlapping = false, moved = false;
+      let last = null;
+      for (let m = 0; m < 200; m++) {
+        const g2 = genomeFor(m, 'genome');
+        most = Math.max(most, g2.mutations.length);
+        if (last && g2.mutations.some((x) => last.mutations.some((y) => y.since === x.since && y.gene === x.gene))) overlapping = true;
+        if (last && gene(g2) !== gene(last)) moved = true;
+        last = g2;
+      }
+      const species = lives.map((m) => genomeFor(m, 'species'));
+      const drawn = lives.every((m) => species[m].drawnFrom === (k.seed + startOf(m)) % MAX_SEED && gene(species[m]) === gene(speciesOf((k.seed + startOf(m)) % MAX_SEED)));
+      const differ = gene(species[0]) !== gene(species[1]) && gene(species[1]) !== gene(species[2]);
+      strategiesReading = {
+        growth: { sameGenome, plansDiffer, ok: sameGenome && plansDiffer },
+        genome: { mostAtOnce: most, overlapping, moved, ok: most <= 16 && most >= 6 && overlapping && moved },
+        species: { drawn, differ, starts: lives.map((m) => startOf(m)), ok: drawn && differ },
+      };
+      strategiesReading.ok = strategiesReading.growth.ok && strategiesReading.genome.ok && strategiesReading.species.ok;
+    };
+    // The harness's reading (`forms`): each named form reachable in the gene space: the first seed whose
+    // species is nearest it, and its plan showing the form (a tulip's one six-tepalled flower on a scape
+    // from a crown; a sunflower's composite head; cannabis's palmately compound leaves and dense
+    // clusters; a rose's many-petalled flowers on a woody shrub; a fern's uncoiling fronds and no flowers;
+    // mistletoe's forking stems and white berries).
+    let formsReading = null;
+    const measureForms = () => {
+      const want = ['tulip', 'sunflower', 'cannabis', 'rose', 'fern', 'mistletoe'];
+      const found = {};
+      for (let s = 1; s <= 40000 && Object.keys(found).length < want.length; s++) {
+        const nm = speciesOf(s).name;
+        if (nm && !found[nm]) found[nm] = s;
+      }
+      const shows = (nm, s) => {
+        const g2 = speciesOf(s), life = lifeOf(s, 0, g2, false), P = life.parts;
+        const kids = (i, role) => P[i].kids.filter((c) => P[c].role === role).length;
+        const recs = P.map((q, i) => i).filter((i) => P[i].role === 'receptacle');
+        if (nm === 'tulip') return recs.length >= 1 && recs.every((i) => kids(i, 'petal') === 6) && P.some((q) => q.crown);
+        if (nm === 'sunflower') return recs.some((i) => P[i].disc && kids(i, 'petal') >= 12);
+        if (nm === 'cannabis') return P.some((q, i) => q.role === 'petiole' && P[i].kids.filter((c) => P[c].role === 'blade').length >= 5) && recs.length >= 8;
+        if (nm === 'rose') return recs.some((i) => kids(i, 'petal') >= 15) && g2.wood >= 0.6;
+        if (nm === 'fern') return recs.length === 0 && P.some((q) => (q.curl || 0) >= 1);
+        if (nm === 'mistletoe') return P.filter((q) => q.role === 'stem' && q.parent >= 0 && P[q.parent].kids.filter((c) => P[c].role === 'stem').length === 2).length >= 4 && P.some((q) => q.role === 'ovary' && q.fruit === 'berry' && q.fruitColour[0] > 0.85);
+        return false;
+      };
+      formsReading = { forms: want.map((nm) => ({ form: nm, seed: found[nm] || null, shows: found[nm] ? shows(nm, found[nm]) : false })) };
+      formsReading.ok = formsReading.forms.every((f) => f.seed && f.shows);
+    };
     let normals = null;
     const measureNormals = () => {
       const np = k.program(NORMALS_VS, null, ['vP', 'vNormal']);
@@ -3453,23 +3970,24 @@ Kit.start({
       }
       jumps = { moments: pick.length, worst: +worst.toFixed(2), step: +step.toFixed(5), at: at === null ? null : +at.toFixed(6), part: which, role: which === null ? null : P[which].role, ok: worst < 3 };
     };
-    const guessedPlace = guessPlace();
     let shown = {};
     k.info(() => shown);
     return {
       resize(w, h) { make(w, h); },
       draw() {
         const rate = k.num('rate', 60, 1, 100000);
-        const lat = k.num('lat', guessedPlace[0], -90, 90), lon = k.num('lon', guessedPlace[1], -180, 180);
-        const ownFacing = (lat < 0 ? 0 : 180) + Math.round((k.rand(k.seed, 'facing') - 0.5) * 120);
-        const facing = ((k.num('deg', ownFacing) % 360) + 360) % 360;
         // Plant time: real time by the rate, from a start of the seed's own; the life it is in and how far.
         const utcMs = k.now() + new Date(k.now()).getTimezoneOffset() * 60000;
-        if (speciesSeed !== k.seed) { species = speciesOf(k.seed); potShape = potOf(k.seed); speciesSeed = k.seed; grown = null; frame = frameFor(); }
+        // (the camera looks north, at New York City's latitude, the longitude the clock keeps)
+        const lat = LATITUDE, lon = longitudeAt(utcMs), facing = 0;
+        if (speciesSeed !== k.seed) { species = speciesOf(k.seed); potShape = potOf(k.seed); speciesSeed = k.seed; grown = null; }
         const lifespan = species.lifespan;
         // Plant time: the rate's clock (kept where it was at each change of rate, so the same plant goes
-        // on, faster or slower, from where it is), from a start of the seed's own.
-        const plantDays = k.clock('rate', 60) / 86400 + k.rand(k.seed, 'start') * lifespan;
+        // on, faster or slower, from where it is), from the page's opening (Termpaper's; in screen space
+        // every window's first): its first life starts then, each next one when the last ends.
+        if (clockOpen === null) clockOpen = k.clock('rate', 60, k.opened());
+        const plantDays = Math.max(0, k.clock('rate', 60) - clockOpen) / 86400;
+        const strategy = ['growth', 'genome', 'species'].includes(k.param('strategy', 'genome')) ? k.param('strategy', 'genome') : 'genome';
         // (A reading: at a change of rate, how far the plant's time moved then, in plant-days: the clock
         // with the old rate and anchor against the new one's start, at the moment of the change.)
         const anchor = [rate, k.num('rate-t0', 0), k.num('rate-c0', 0)];
@@ -3487,11 +4005,11 @@ Kit.start({
         const from = k.num('agefrom', -1, -1, 0.999);
         if (from >= 0 && loadedAt === null) loadedAt = k.now();
         const age = forced >= 0 ? forced : from >= 0 ? Math.min(0.999, from + (k.now() - loadedAt) * rate / (lifespan * 86400000)) : (plantDays - n * lifespan) / lifespan;
-        const real = lifeFor(n);
+        const real = lifeFor(n, strategy);
         const g = real || potAlone();
         k.ready(!!real);
         // (the next life asked for well before it is due)
-        if (real && age > 0.6) planner.get(k.seed, n + 1, genomeOf(species, k.seed, n + 1));
+        if (real && age > 0.6) planner.get(k.seed, keyFor(n + 1, strategy), genomeFor(n + 1, strategy), strategy);
         // Sound, while the growth is quick enough to show it: low onsets spur the leaves on, middle ones
         // open the buds, high ones hurry the petals off; every onset knocks the plant.
         const quick = rate >= 250;
@@ -3518,6 +4036,8 @@ Kit.start({
           weight += Math.exp(-j / 4);
         }
         lean = lean.map((v) => v / weight);
+        // (Phototropism off: it grows to its genome's own upright form)
+        if (!k.flag('phototropism', true)) lean = [0, 0, 0];
         const leanH = Math.hypot(lean[0], lean[2]);
         // Its pose and look now.
         // A leaf or a petal falls over ten plant-minutes (plant time: a time-lapse shows it as it is).
@@ -3546,55 +4066,71 @@ Kit.start({
         const sun = sunAt(utcMs, lat, lon);
         const day = smooth01((sun.alt + 4) / 14);
         const sunDir = sceneDir(Math.max(sun.alt, 2), sun.az, facing);
-        const nightDir = [0.35, 0.85, 0.4];
+        // By night the moon: where it really is, cool and dim, the same every night (not by its phase);
+        // with it below the horizon, the night sky's own light from above, as dim.
+        const moon = moonAt(utcMs, lat, lon);
+        const moonUp = smooth01((moon.alt + 2) / 8);
+        const moonDir = sceneDir(Math.max(moon.alt, 2), moon.az, facing);
+        const nightDir = moonDir.map((v, j) => v * moonUp + [0.1, 0.99, 0.1][j] * (1 - moonUp));
         const key = sunDir.map((v, j) => v * day + nightDir[j] * (1 - day));
         const kl = Math.hypot(...key);
         const keyDir = key.map((v) => v / kl);
         const low = 1 - smooth01(sun.alt / 25);
-        const keyCol = [3.3, 2.95 - 0.6 * low, 2.5 - 1.1 * low].map((v, j) => v * day + [0.35, 0.42, 0.6][j] * (1 - day));
+        const moonLight = 0.34;
+        const keyCol = [3.3, 2.95 - 0.6 * low, 2.5 - 1.1 * low].map((v, j) => v * day + [0.55, 0.66, 0.95][j] * moonLight * (1 - day));
         if (real && k.num('intersections', 0) > 0 && (!crossings || crossings.life !== n)) measureCrossings(g);
         if (k.num('normals', 0) > 0 && !normals) measureNormals();
+        if (real && k.num('falls', 0) > 0 && (!falls || falls.life !== n)) measureFalls(g, lifespan);
+        if (k.num('petals', 0) > 0) measurePetals();
+        if (k.num('strategies', 0) > 0 && !strategiesReading) measureStrategies();
+        if (k.num('forms', 0) > 0 && !formsReading) measureForms();
         if (real && k.num('jumps', 0) > 0 && (!jumps || jumps.life !== n)) { measureJumps(g, lifespan); jumps.life = n; }
         // Its pace: the share of a life a real minute takes, and how much it grows in the next 10 real
         // seconds at this rate (organs grown in, length gained), worked out from the plan.
         const ahead = poseAll(g.life, Math.min(0.999, age + 10 * rate / (lifespan * 86400)), { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor, fill: false });
         const pace = { lifeAMinute: +(60 * rate / (lifespan * 86400)).toFixed(6), realLife: +(lifespan * 86400 / rate / 3600).toFixed(2), organsIn10s: ahead.organs - now.organs, lengthIn10s: +(ahead.length - now.length).toFixed(4) };
         shown = {
-          jumps, intersections: crossings, normals, pace, rateChange, plantDays: +plantDays.toFixed(5), organs: now.organs, length: +now.length.toFixed(4),
+          jumps, intersections: crossings, normals, falls, dof: dofReading, petals: petalsReading, strategies: strategiesReading, forms: formsReading, pace, rateChange, plantDays: +plantDays.toFixed(5), organs: now.organs, length: +now.length.toFixed(4),
           archetype: g.genome.name, life: n, age: +age.toFixed(4), plantDay: +(age * lifespan).toFixed(2), lifespan, rate, mutations: g.genome.mutations,
           planning: !real, parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure: real ? structure : null, energy: g.life.energy,
-          sun: { alt: +sun.alt.toFixed(1), az: +sun.az.toFixed(1) }, lean: +leanH.toFixed(3), lat: +lat.toFixed(2), lon: +lon.toFixed(2), facing,
+          sun: { alt: +sun.alt.toFixed(1), az: +sun.az.toFixed(1) }, moon: { alt: +moon.alt.toFixed(1), az: +moon.az.toFixed(1), lit: +moon.lit.toFixed(3) }, lean: +leanH.toFixed(3), lat, lon: +lon.toFixed(2), facing,
           quick, spur: +spur.toFixed(2), open: +open.toFixed(2), drop: +drop.toFixed(2),
         };
-        // The camera: fixed for the life, framed for the plant at its fullest and its pot.
-        const lo = frame.lo, hi = frame.hi;
+        // The camera: dollied in close on the pot as the plant starts, and pulled back as it grows to keep
+        // all of it in frame (a vine's reach over the rim and along the table too), smoothly, by the
+        // plant's own growth.
+        const { lo, hi } = frameAt(g.frames, age);
         const aspect = k.width / k.height;
         const fovy = 0.6;
         // (the grown plant, soil to top, about two thirds of the picture's height, the pot below it, at least
         // its rim and a little of its side; and the plant's width, and the pot's, within its width)
-        const cx = 0, plantH = hi[1] + 0.04;
-        const halfW = Math.max(hi[0], -lo[0], potShape.top + potShape.lip) * 1.06;
+        const cx = 0, plantH = hi[1] - Math.min(lo[1], -0.04);
+        const halfW = Math.max(hi[0], -lo[0], potShape.top + potShape.lip + 0.03) * 1.06;
         const H = Math.max(plantH / 0.78, 2 * halfW / aspect);
-        const viewTop = hi[1] + 0.05 * H, viewBottom = Math.min(viewTop - H, -0.12);
+        const viewTop = hi[1] + 0.05 * H, viewBottom = Math.min(viewTop - H, -0.12, lo[1] - 0.04);
         const cy = (viewTop + viewBottom) / 2, halfH = (viewTop - viewBottom) / 2;
         const dist = halfH / Math.tan(fovy / 2) + Math.max(hi[2], 0.2) * 0.15;
-        let eye = [cx, cy + dist * 0.18, dist], at = [cx, cy, 0], near = 0.05;
-        // (`closeup=flower`, `bud` or `leaf`, for a look: the camera on the largest open flower, a bud or the
-        // largest grown leaf now)
+        // (looking down on the soil the closer it is)
+        let eye = [cx, cy + dist * (0.18 + 0.5 * Math.exp(-H / 0.45)), dist], at = [cx, cy, 0], near = 0.02;
+        // (`closeup=flower`, `bud`, `first`, `fruit` or `leaf`, for a look: the camera on the largest open
+        // flower, a bud, the first flower, the largest fruit or the largest grown leaf now)
         const close = real ? k.param('closeup', '') : '';
-        if (close === 'flower' || close === 'leaf' || close === 'bud') {
-          let best = -1, size = 0;
+        if (close === 'flower' || close === 'leaf' || close === 'bud' || close === 'fruit' || close === 'first') {
+          let best = -1, size = 0, bestBy = 0;
           P.forEach((q, i) => {
             const w = now.world[i];
             if (!w || w.scale <= 0 || w.fall > 0) return;
-            const s2 = close === 'bud' ? (q.role === 'receptacle' && now.looks[i].bloom < 0.25 && now.growth[i] > 0.6 ? w.scale * (1 + now.looks[i].bloom) : 0) : close === 'flower' ? (q.role === 'receptacle' && now.looks[i].bloom > 0.3 && now.looks[i].fade < 0.05 ? P.filter((c) => c.parent === i && c.role === 'petal').reduce((m, c) => Math.max(m, c.size[0]), 0) * w.scale * now.looks[i].bloom ** 4 : 0)
+            const s2 = close === 'first' ? (q.role === 'receptacle' ? 1 / (1 + q.birth) : 0) : close === 'fruit' ? (q.role === 'ovary' && q.fruit ? w.scale * q.size[1] : 0) : close === 'bud' ? (q.role === 'receptacle' && now.looks[i].bloom < 0.25 && now.growth[i] > 0.6 ? w.scale * (1 + now.looks[i].bloom) : 0) : close === 'flower' ? (q.role === 'receptacle' && now.looks[i].bloom > 0.3 && now.looks[i].fade < 0.05 ? P.filter((c) => c.parent === i && c.role === 'petal').reduce((m, c) => Math.max(m, c.size[0]), 0) * w.scale * now.looks[i].bloom ** 4 : 0)
               : (q.role === 'blade' && now.growth[i] > 0.95 ? w.len : 0);
-            if (s2 > size) { size = s2; best = i; }
+            // (the nearest the room of those alike: nothing of the plant between it and the camera)
+            const near2 = s2 * (1 + 2 * Math.max(0, w.pivot[2]));
+            if (near2 > bestBy) { bestBy = near2; size = s2; best = i; }
           });
           if (best >= 0) {
             const w = now.world[best];
             at = close !== 'leaf' ? w.pivot : w.pivot.map((v, j) => v + w.basis[3 * j + 1] * w.len * 0.5);
-            const d = (close === 'bud' ? 0.05 : size * (close === 'flower' ? 1.5 : 0.75)) / Math.tan(fovy / 2);
+            const firstSize = close === 'first' && best >= 0 ? P.filter((c) => c.parent === best && c.role === 'petal').reduce((m, c) => Math.max(m, c.size[0]), 0) * now.world[best].scale * (0.3 + 0.7 * now.looks[best].bloom) : 0;
+            const d = (close === 'bud' ? 0.07 : close === 'first' ? Math.max(0.07, firstSize * 1.7) : close === 'fruit' ? size * 2.2 : size * (close === 'flower' ? 1.5 : 0.75)) / Math.tan(fovy / 2);
             // (a flower from half way between its axis and the room's side, a leaf at its face)
             let dir = close !== 'leaf' ? [w.basis[1], w.basis[4], w.basis[7]] : [w.basis[2], w.basis[5], w.basis[8]];
             if (dir[2] + 0.5 * dir[1] < 0) dir = dir.map((v) => -v);
@@ -3606,6 +4142,11 @@ Kit.start({
           }
         }
         const view = Kit.m4.lookAt(eye, at, [0, 1, 0]);
+        {
+          const mid = [0, 1, 2].map((j) => (lo[j] + hi[j]) / 2);
+          lensAt = { focus: Math.hypot(eye[0] - mid[0], eye[1] - mid[1], eye[2] - mid[2]), depth: Math.max(0.05, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2) };
+          if (close) lensAt = { focus: Math.hypot(eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]), depth: Math.max(0.03, Math.hypot(eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]) * 0.7) };
+        }
         const proj = Kit.m4.perspective(fovy, aspect, near, 60);
         // The shadow pass, from the key light: an orthographic box round the scene.
         const box = Math.max(1.4, (hi[1] - potShape.base) * 0.8);
@@ -3631,7 +4172,8 @@ Kit.start({
         k.slice();
         gl.disable(gl.DEPTH_TEST);
         gl.useProgram(back);
-        gl.uniform3fv(back.u.uTone, [0.07, 0.064, 0.06]);
+        gl.uniform2f(back.u.uGrain, 900, 900 * k.height / Math.max(1, k.width));
+        gl.uniform3fv(back.u.uTone, [0.07, 0.064, 0.06].map((v) => v * (0.35 + 0.65 * day)));
         gl.bindVertexArray(null);
         k.fullscreen();
         gl.enable(gl.DEPTH_TEST);
@@ -3652,6 +4194,7 @@ Kit.start({
         gl.uniformMatrix4fv(prog.u.uLight, false, lightVP);
         gl.uniform3fv(prog.u.uEye, eye);
         gl.uniform2fv(prog.u.uPot, [potShape.foot, potShape.top]);
+        gl.uniform1f(prog.u.uDay, day);
         gl.uniform3fv(prog.u.uKey, keyDir);
         gl.uniform3fv(prog.u.uKeyCol, keyCol);
         gl.uniform3fv(prog.u.uFill, [0.7, 0.3, 0.6]);
@@ -3672,7 +4215,9 @@ Kit.start({
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, target.tex);
         gl.uniform1i(post.u.uScene, 0);
+        lens(true);
         k.fullscreen();
+        if (k.num('dofread', 0) > 0 && real && !dofReading) dofReading = readDof(lo, hi, view, proj);
       },
     };
   },
