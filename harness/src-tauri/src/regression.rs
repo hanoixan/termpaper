@@ -416,7 +416,7 @@ fn windows_worktree(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::spawn::helper("git");
     command.arg("-C").arg(dir);
     if let Some((git_dir, root)) = windows_worktree(dir) {
         command
@@ -568,6 +568,59 @@ pub fn parse_reflog(text: &str) -> Vec<(i64, String)> {
         .collect()
 }
 
+/// Checkout `dir`'s HEAD reflog, read from its file (`<git folder>/logs/HEAD`, a worktree's in its own git
+/// folder) and given as `git reflog --date=unix --format="%H %gd"` gives it, newest first. No git is run:
+/// a history read for every check list's run touches every checkout, and reading the files costs nothing.
+pub fn head_reflog(dir: &Path) -> Option<String> {
+    let dot = dir.join(".git");
+    let git_dir = if dot.is_dir() {
+        dot
+    } else {
+        let text = std::fs::read_to_string(&dot).ok()?;
+        let target = text
+            .trim()
+            .strip_prefix("gitdir:")?
+            .trim()
+            .replace('\\', "/");
+        let path = PathBuf::from(&target);
+        if path.is_absolute() && path.exists() {
+            path
+        } else if let Some((drive, rest)) = target.split_once(":/").filter(|(d, _)| d.len() == 1) {
+            // A worktree made on Windows, read under WSL.
+            PathBuf::from(format!("/mnt/{}/{rest}", drive.to_lowercase()))
+        } else {
+            dir.join(target)
+        }
+    };
+    let text = std::fs::read_to_string(git_dir.join("logs").join("HEAD")).ok()?;
+    Some(reflog_lines(&text))
+}
+
+/// A reflog file's lines (`<old> <new> <name> <<email>> <time> <zone>\t<message>`) as `%H HEAD@{<time>}`
+/// lines, newest first, as `git reflog` shows them: an entry whose new hash is all zeros (HEAD's branch
+/// renamed or deleted: "Branch: renamed refs/heads/master to refs/heads/main") points at no commit, and git
+/// leaves it out, so this does too. A line's CR (a file written with CRLF) and its message, tabs and all,
+/// are not read.
+pub fn reflog_lines(text: &str) -> String {
+    let mut out: Vec<String> = text
+        .lines()
+        .filter_map(|line| {
+            let head = line.trim_end_matches('\r').split('\t').next()?.trim_end();
+            let mut words = head.split(' ');
+            let _old = words.next()?;
+            let new = words.next()?;
+            let rest: Vec<&str> = head.rsplitn(3, ' ').collect();
+            let time: i64 = rest.get(1)?.parse().ok()?;
+            let real = new.len() >= 7
+                && new.chars().all(|c| c.is_ascii_hexdigit())
+                && new.chars().any(|c| c != '0');
+            real.then(|| format!("{new} HEAD@{{{time}}}"))
+        })
+        .collect();
+    out.reverse();
+    out.join("\n")
+}
+
 /// The commit HEAD was at, at `time`, from a reflog (newest first).
 pub fn commit_at(reflog: &[(i64, String)], time: i64) -> Option<String> {
     reflog
@@ -618,7 +671,7 @@ impl<'a> Commits<'a> {
                 .into_iter()
                 .flatten()
                 .filter(|p| !checkout.is_empty() && p.join(".git").exists())
-                .find_map(|p| git(&p, &["reflog", "--date=unix", "--format=%H %gd"]))
+                .find_map(|p| head_reflog(&p))
                 .or_else(|| {
                     self.dirs.iter().find_map(|d| {
                         std::fs::read_to_string(
@@ -1533,6 +1586,52 @@ mod tests {
         let run = parse_log("windows", "smoke", "20251108-190005Z", &scripted).unwrap();
         assert!(!run.verdicts.contains_key("look"));
         assert!(parse_log("windows", "smoke", "x", "{}").is_none());
+    }
+
+    #[test]
+    fn a_reflog_file_reads_as_git_gives_it() {
+        let a = "aaa1111aaa1111aaa1111aaa1111aaa1111aaa11";
+        let b = "bbb2222bbb2222bbb2222bbb2222bbb2222bbb22";
+        let c = "ccc3333ccc3333ccc3333ccc3333ccc3333ccc33";
+        let zero = "0".repeat(40);
+        let file = [
+            format!("{zero} {a} Sean Dunn <s@x> 100 -0500\tclone: from x"),
+            // CRLF, and a tab in the message.
+            format!("{a} {b} Sean Dunn <s@x> 200 -0500\tcommit: a\tb\r"),
+            // HEAD's branch renamed, in the same second as the entry before it: no commit, left out.
+            format!("{b} {zero} Sean Dunn <s@x> 200 -0400\tBranch: renamed refs/heads/master to refs/heads/main"),
+            // Two entries in one second: the later one is HEAD from that second on.
+            format!("{b} {a} Sean Dunn <s@x> 300 -0500\tcheckout: moving from main to x"),
+            format!("{a} {c} Sean Dunn <s@x> 300 -0500\tcheckout: moving from x to y"),
+            // No message at all.
+            format!("{c} {b} Sean Dunn <s@x> 400 -0500"),
+            String::new(),
+        ]
+        .join("\n");
+        let log = parse_reflog(&reflog_lines(&file));
+        assert_eq!(log.len(), 5, "{log:?}");
+        let at = |t| commit_at(&log, t);
+        assert_eq!(at(99), None);
+        assert_eq!(at(150).as_deref(), Some(a));
+        assert_eq!(at(250).as_deref(), Some(b));
+        assert_eq!(at(300).as_deref(), Some(c));
+        assert_eq!(at(1000).as_deref(), Some(b));
+        // This checkout's own (or TERMPAPER_TEST_REFLOG_CHECKOUT's), against git: the same commit at every
+        // time either knows of, and between.
+        let here = std::env::var_os("TERMPAPER_TEST_REFLOG_CHECKOUT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        if let (Some(file), Some(git)) = (
+            head_reflog(&here),
+            git(&here, &["reflog", "--date=unix", "--format=%H %gd"]),
+        ) {
+            let (file, git) = (parse_reflog(&file), parse_reflog(&git));
+            for &(t, _) in file.iter().chain(&git) {
+                for t in [t - 1, t, t + 1] {
+                    assert_eq!(commit_at(&file, t), commit_at(&git, t), "at {t}");
+                }
+            }
+        }
     }
 
     #[test]

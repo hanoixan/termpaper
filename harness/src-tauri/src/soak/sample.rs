@@ -244,7 +244,7 @@ pub fn command(dir: &Path, pid: u32, span: f64, started: Option<SystemTime>) -> 
         /// CREATE_NO_WINDOW: a console program started by this GUI one opens no window, which could take
         /// the focus.
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut c = Command::new("powershell.exe");
+        let mut c = crate::spawn::helper("powershell.exe");
         c.args([
             "-NoProfile",
             "-NonInteractive",
@@ -275,7 +275,7 @@ pub fn command(dir: &Path, pid: u32, span: f64, started: Option<SystemTime>) -> 
         .into_iter()
         .find(|p| Path::new(p).is_file())
         .unwrap_or("python3");
-        let mut c = Command::new(python);
+        let mut c = crate::spawn::helper(python);
         c.arg("-I")
             .arg(dir.join("sample.py"))
             .arg("--pid")
@@ -389,7 +389,7 @@ mod tests {
     fn the_macs_webkit_services_are_the_runs_by_their_responsible_process() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../soak");
         for python in ["python3", "python"] {
-            if let Ok(out) = Command::new(python)
+            if let Ok(out) = crate::spawn::helper(python)
                 .arg("-I")
                 .arg(dir.join("sample.py"))
                 .arg("--check")

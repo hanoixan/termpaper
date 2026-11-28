@@ -745,7 +745,7 @@ impl Soak {
         #[cfg_attr(windows, allow(unused_mut))]
         let mut pids = vec![root];
         #[cfg(target_os = "linux")]
-        if let Ok(out) = std::process::Command::new("pgrep")
+        if let Ok(out) = crate::spawn::helper("pgrep")
             .args(["-P", &root.to_string()])
             .output()
         {
@@ -756,7 +756,7 @@ impl Soak {
             );
         }
         #[cfg(target_os = "macos")]
-        if let Ok(out) = std::process::Command::new("pgrep")
+        if let Ok(out) = crate::spawn::helper("pgrep")
             .args(["-f", "com.apple.WebKit.WebContent"])
             .output()
         {
@@ -769,7 +769,7 @@ impl Soak {
         let mut text = String::new();
         for pid in pids {
             #[cfg(target_os = "linux")]
-            let out = std::process::Command::new("timeout")
+            let out = crate::spawn::helper("timeout")
                 .args([
                     "60",
                     "gdb",
@@ -782,7 +782,7 @@ impl Soak {
                 ])
                 .output();
             #[cfg(target_os = "macos")]
-            let out = std::process::Command::new("sample")
+            let out = crate::spawn::helper("sample")
                 .args([&pid.to_string(), "3"])
                 .output();
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -2049,12 +2049,12 @@ impl Soak {
     #[cfg(target_os = "macos")]
     fn watch_front(&self) {
         let front = || -> Option<u32> {
-            let out = std::process::Command::new("lsappinfo")
+            let out = crate::spawn::helper("lsappinfo")
                 .arg("front")
                 .output()
                 .ok()?;
             let asn = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            let info = std::process::Command::new("lsappinfo")
+            let info = crate::spawn::helper("lsappinfo")
                 .args(["info", "-only", "pid", &asn])
                 .output()
                 .ok()?;
@@ -2335,12 +2335,12 @@ impl Awake {
         #[cfg(not(windows))]
         {
             let mut command = if cfg!(target_os = "macos") {
-                let mut c = std::process::Command::new("/usr/bin/caffeinate");
+                let mut c = crate::spawn::helper("/usr/bin/caffeinate");
                 c.args(["-dims", "-w", &std::process::id().to_string()]);
                 Some(c)
             } else if soak.platform.wsl {
                 let ps = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
-                let mut c = std::process::Command::new(if Path::new(ps).is_file() {
+                let mut c = crate::spawn::helper(if Path::new(ps).is_file() {
                     ps
                 } else {
                     "powershell.exe"
