@@ -597,18 +597,24 @@ pub fn head_reflog(dir: &Path) -> Option<String> {
 }
 
 /// A reflog file's lines (`<old> <new> <name> <<email>> <time> <zone>\t<message>`) as `%H HEAD@{<time>}`
-/// lines, newest first.
+/// lines, newest first, as `git reflog` shows them: an entry whose new hash is all zeros (HEAD's branch
+/// renamed or deleted: "Branch: renamed refs/heads/master to refs/heads/main") points at no commit, and git
+/// leaves it out, so this does too. A line's CR (a file written with CRLF) and its message, tabs and all,
+/// are not read.
 pub fn reflog_lines(text: &str) -> String {
     let mut out: Vec<String> = text
         .lines()
         .filter_map(|line| {
-            let head = line.split('\t').next()?;
+            let head = line.trim_end_matches('\r').split('\t').next()?.trim_end();
             let mut words = head.split(' ');
             let _old = words.next()?;
             let new = words.next()?;
             let rest: Vec<&str> = head.rsplitn(3, ' ').collect();
             let time: i64 = rest.get(1)?.parse().ok()?;
-            (new.len() >= 7).then(|| format!("{new} HEAD@{{{time}}}"))
+            let real = new.len() >= 7
+                && new.chars().all(|c| c.is_ascii_hexdigit())
+                && new.chars().any(|c| c != '0');
+            real.then(|| format!("{new} HEAD@{{{time}}}"))
         })
         .collect();
     out.reverse();
@@ -1584,24 +1590,47 @@ mod tests {
 
     #[test]
     fn a_reflog_file_reads_as_git_gives_it() {
-        let file = "0000000000000000000000000000000000000000 aaa1111aaa1111aaa1111aaa1111aaa1111aaa11 Sean Dunn <s@x> 100 -0500\tclone: from x\n\
-                    aaa1111aaa1111aaa1111aaa1111aaa1111aaa11 bbb2222bbb2222bbb2222bbb2222bbb2222bbb22 Sean Dunn <s@x> 200 -0500\tcheckout: moving from a to b\n";
-        let lines = reflog_lines(file);
-        assert_eq!(
-            lines,
-            "bbb2222bbb2222bbb2222bbb2222bbb2222bbb22 HEAD@{200}\naaa1111aaa1111aaa1111aaa1111aaa1111aaa11 HEAD@{100}"
-        );
-        assert_eq!(
-            commit_at(&parse_reflog(&lines), 150).as_deref(),
-            Some("aaa1111aaa1111aaa1111aaa1111aaa1111aaa11")
-        );
-        // This checkout's own, as git has it.
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let a = "aaa1111aaa1111aaa1111aaa1111aaa1111aaa11";
+        let b = "bbb2222bbb2222bbb2222bbb2222bbb2222bbb22";
+        let c = "ccc3333ccc3333ccc3333ccc3333ccc3333ccc33";
+        let zero = "0".repeat(40);
+        let file = [
+            format!("{zero} {a} Sean Dunn <s@x> 100 -0500\tclone: from x"),
+            // CRLF, and a tab in the message.
+            format!("{a} {b} Sean Dunn <s@x> 200 -0500\tcommit: a\tb\r"),
+            // HEAD's branch renamed, in the same second as the entry before it: no commit, left out.
+            format!("{b} {zero} Sean Dunn <s@x> 200 -0400\tBranch: renamed refs/heads/master to refs/heads/main"),
+            // Two entries in one second: the later one is HEAD from that second on.
+            format!("{b} {a} Sean Dunn <s@x> 300 -0500\tcheckout: moving from main to x"),
+            format!("{a} {c} Sean Dunn <s@x> 300 -0500\tcheckout: moving from x to y"),
+            // No message at all.
+            format!("{c} {b} Sean Dunn <s@x> 400 -0500"),
+            String::new(),
+        ]
+        .join("\n");
+        let log = parse_reflog(&reflog_lines(&file));
+        assert_eq!(log.len(), 5, "{log:?}");
+        let at = |t| commit_at(&log, t);
+        assert_eq!(at(99), None);
+        assert_eq!(at(150).as_deref(), Some(a));
+        assert_eq!(at(250).as_deref(), Some(b));
+        assert_eq!(at(300).as_deref(), Some(c));
+        assert_eq!(at(1000).as_deref(), Some(b));
+        // This checkout's own (or TERMPAPER_TEST_REFLOG_CHECKOUT's), against git: the same commit at every
+        // time either knows of, and between.
+        let here = std::env::var_os("TERMPAPER_TEST_REFLOG_CHECKOUT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
         if let (Some(file), Some(git)) = (
             head_reflog(&here),
             git(&here, &["reflog", "--date=unix", "--format=%H %gd"]),
         ) {
-            assert_eq!(parse_reflog(&file), parse_reflog(&git));
+            let (file, git) = (parse_reflog(&file), parse_reflog(&git));
+            for &(t, _) in file.iter().chain(&git) {
+                for t in [t - 1, t, t + 1] {
+                    assert_eq!(commit_at(&file, t), commit_at(&git, t), "at {t}");
+                }
+            }
         }
     }
 
