@@ -1209,6 +1209,19 @@ export class SettingsPanel {
     else this.open();
   }
 
+  /**
+   * The Open Settings key: opens the panel; open already, the keyboard goes to its search (Escape alone
+   * closes the panel).
+   */
+  openOrSearch(): void {
+    if (!this.isOpen) {
+      this.open();
+      return;
+    }
+    this.searchInput.focus({ preventScroll: true });
+    this.searchInput.select();
+  }
+
   /** The search emptied: every setting shows again. */
   private clearSearch(): void {
     this.searchInput.value = '';

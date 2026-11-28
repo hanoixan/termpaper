@@ -6,6 +6,7 @@
  * Alt+Down, or a pane taking the keyboard, goes back to the panes.
  */
 import { bindings } from './key-bindings';
+import { BAR_KEYS_EVENT } from './full-screen';
 
 export type NewButtonMode = 'tab' | 'window';
 
@@ -65,11 +66,14 @@ export class TabFocusMode {
 
     this.keys = new AbortController();
     document.addEventListener('keydown', (e) => this.onKey(e), { capture: true, signal: this.keys.signal });
+    // A bar hidden in full screen mode shows while the keyboard is in it (full-screen.ts).
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: true }));
   }
 
   exit(): void {
     if (!this.active) return;
     this.active = false;
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: false }));
 
     // Remove visual indicator
     this.unmarkTabs();

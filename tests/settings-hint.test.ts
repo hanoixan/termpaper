@@ -16,3 +16,18 @@ describe('Allow Page Content (RFC 11)', () => {
     expect(panel.element.textContent).not.toContain('Always allow content from programs');
   });
 });
+
+describe('the Open Settings key (main.ts: openOrSearch)', () => {
+  it('opens Settings, and pressed again leaves it open with the keyboard in its search: only Esc closes it', () => {
+    const panel = new SettingsPanel(vi.fn());
+    document.body.appendChild(panel.element);
+    panel.openOrSearch();
+    expect(panel.element.classList.contains('settings-panel-open')).toBe(true);
+    panel.openOrSearch();
+    expect(panel.element.classList.contains('settings-panel-open')).toBe(true);
+    expect(document.activeElement).toBe(panel.element.querySelector('.settings-search'));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(panel.element.classList.contains('settings-panel-open')).toBe(false);
+    panel.element.remove();
+  });
+});

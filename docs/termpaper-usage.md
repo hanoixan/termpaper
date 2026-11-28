@@ -34,7 +34,7 @@ The tab row then has the system's title bar colour, and **Window chrome color** 
 
 ### Full screen mode
 
-With Settings' **Hide menu bar when maximized** on (it is off by default), a maximized window hides its bar (its tabs, **+** and **[+]**, window sets, the gear and the window buttons), and its panes have the room: only the pane bars are at the top. On the Mac, macOS's full screen and a zoom that fills the screen hide it too. Rest the mouse at the window's top edge for an eighth of a second and the bar slides in over the panes, whose size stays as it is; it slides out again once the mouse has been off it for a second (while a list of its own shows, such as **+**'s shells, it stays). No key shows it: the top edge alone does. In the system's frame on Windows, the system's window buttons are off while the bar hides, and the bar that slides in has Termpaper's own minimize, restore and close buttons. On macOS and Linux the system's title bar above it, when the window has one, stays as the system has it (macOS's full screen hides its own).
+With Settings' **Hide menu bar when maximized** on (it is off by default), a maximized window hides its bar (its tabs, **+** and **[+]**, window sets, the gear and the window buttons), and its panes have the room: only the pane bars are at the top. On the Mac, macOS's full screen and a zoom that fills the screen hide it too. Rest the mouse at the window's top edge for an eighth of a second and the bar slides in over the panes, whose size stays as it is; it slides out again once the mouse has been off it for a second (while a list of its own shows, such as **+**'s shells, it stays). The keyboard in the bar shows it too: **Alt+Up** from the top pane to the tabs, or Tab to one of the bar's controls; it shows at once and stays while the keyboard is there, and slides out as soon as the keyboard is back in a pane (**Escape**, **Enter** on a tab, a click in a pane). In the system's frame on Windows, the system's window buttons are off while the bar hides, and the bar that slides in has Termpaper's own minimize, restore and close buttons. On macOS and Linux the system's title bar above it, when the window has one, stays as the system has it (macOS's full screen hides its own).
 
 ---
 
@@ -505,7 +505,7 @@ The files are written with sorted keys and fixed indentation, so the same state 
 
 ## Keyboard Shortcuts
 
-Everything in Termpaper can be done from the keyboard. **Tab** and **Shift+Tab** move through Settings, Pane Settings, the launch window, Window Sets and every dialog; the arrows move in lists, menus and sliders; **Enter** or **Space** chooses; **Escape** backs out of a menu, a question, Pane Settings, Settings or a dialog. Wherever the keyboard is, a blue ring shows it.
+Everything in Termpaper can be done from the keyboard. **Tab** and **Shift+Tab** move through Settings, Pane Settings, the launch window, Window Sets and every dialog; the arrows move in lists, menus and sliders; **Enter** or **Space** chooses; **Escape** backs out of a menu, a question, Pane Settings, Settings or a dialog. The keys that open Settings, Pane Settings and Window Sets only open them; **Escape** alone closes them. Wherever the keyboard is, a blue ring shows it.
 
 The keys below are the defaults. Each of Termpaper's own keys can be changed in **Settings > Keyboard** (below).
 
@@ -515,15 +515,15 @@ These shortcuts work wherever the keyboard is: a pane, a page in it, the tab str
 
 | Shortcut | Action |
 |----------|--------|
-| `Ctrl+,` (Mac: `Cmd+,`) | Open or close Settings |
-| `Ctrl+Shift+,` (Mac: `Cmd+Shift+,`) | Open the focused pane's Pane Settings |
+| `Ctrl+,` (Mac: `Cmd+,`) | Open Settings (open already: its search takes the keyboard) |
+| `Ctrl+Shift+,` (Mac: `Cmd+Shift+,`) | Open the focused pane's Pane Settings (open already: they take the keyboard) |
 | `Ctrl+Shift+O` (Mac: `Cmd+Shift+O`) | Open Window Sets |
+| `Escape` | Close Settings, Pane Settings or Window Sets (after a field's menu, a key question or the search's text, which it closes or clears first) |
 | `Ctrl+Shift+T` (Mac: `Cmd+T`) | New tab in the default shell |
 | `Ctrl+Shift+W` (Mac: `Cmd+W`) | Close the tab |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next tab, previous tab |
 | `Ctrl+Shift+N` (Mac: `Cmd+N`) | New window in the default shell |
 | `Alt+F11` | Toggle maximize / restore |
-| `Escape` | Close settings panel |
 
 ### Settings > Keyboard
 

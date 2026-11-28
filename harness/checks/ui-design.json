@@ -1029,6 +1029,37 @@
           "expect": "\"blinkAway\":\\[\"blur window before\"\\],\"blinkOk\":true"
         },
         {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 3000,
+            "tugMs": 450
+          },
+          "expect": "\"blinkAway\":\\[\"blur window before\",.*\"blur window \\d+\".*\\],\"blinkOk\":true"
+        },
+        {
+          "method": "ui.focusStandIn",
+          "params": {
+            "on": true
+          },
+          "expect": "\"hasFocus\":true"
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "live": true,
+            "ms": 3000,
+            "tugMs": 450
+          },
+          "expect": "\"blinkOk\":true,.*\"kind\":\"webgl\",\"live\":\\{\"focused\":true,\"paused\":false,.*\"options\":\\{\"blink\":true,\"inactive\":\"faintBar\",\"interval\":500,\"style\":\"bar\"\\}"
+        },
+        {
+          "method": "ui.focusStandIn",
+          "params": {
+            "on": false
+          }
+        },
+        {
           "method": "settings.set",
           "params": {
             "key": "focusedCursor",

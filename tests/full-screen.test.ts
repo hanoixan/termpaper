@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const invoke = vi.fn(async (_cmd: string, _args?: unknown) => undefined);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown) => invoke(cmd, args) }));
 
-import { FullScreen } from '../src/full-screen';
+import { BAR_KEYS_EVENT, FullScreen } from '../src/full-screen';
 
 /** full-screen.ts's REVEAL_MS and HIDE_MS. */
 const REVEAL_MS = 125;
@@ -31,6 +31,7 @@ describe('full screen mode', () => {
     full = new FullScreen(bar);
   });
   afterEach(() => {
+    full.dispose();
     vi.useRealTimers();
     document.body.replaceChildren();
     root().remove('tp-bar-hidden', 'tp-bar-shown');
@@ -106,5 +107,53 @@ describe('full screen mode', () => {
     for (const key of ['Alt', 'F10', 'Escape', 'F11']) document.dispatchEvent(new KeyboardEvent('keydown', { key }));
     vi.advanceTimersByTime(HIDE_MS);
     expect(full.state.shown).toBe(false);
+  });
+
+  it("shows while the keyboard is in the bar (the tab strip's focus mode), and hides as it leaves for a pane", () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: true }));
+    expect(root().contains('tp-bar-shown')).toBe(true);
+    expect(full.state.keys).toBe(true);
+    // The mouse's delay is not the keyboard's: still shown however long, even with the mouse in and out.
+    enter(bar);
+    leave(bar);
+    vi.advanceTimersByTime(HIDE_MS * 3);
+    expect(root().contains('tp-bar-shown')).toBe(true);
+    // Back to a pane (Esc, Enter on a tab, a click): hidden at once.
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: false }));
+    expect(root().contains('tp-bar-shown')).toBe(false);
+    expect(root().contains('tp-bar-hidden')).toBe(true);
+  });
+
+  it("shows while one of the bar's controls has the keyboard (Tab into it), and hides once the focus is out of it", () => {
+    const pane = document.createElement('textarea');
+    document.body.appendChild(pane);
+    const gear = document.createElement('button');
+    bar.appendChild(gear);
+    full.setOn(true);
+    full.setMaximized(true);
+    // Focused by a press of the mouse: the mouse's (it hides a second after the mouse leaves, as ever).
+    gear.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    gear.focus();
+    expect(root().contains('tp-bar-shown')).toBe(false);
+    pane.focus();
+    // Reached with Tab: the keyboard's.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+    gear.focus();
+    expect(root().contains('tp-bar-shown')).toBe(true);
+    pane.focus();
+    vi.advanceTimersByTime(0);
+    expect(root().contains('tp-bar-shown')).toBe(false);
+  });
+
+  it('shows at once when the bar hides while the keyboard is already in it, and is left alone when it does not hide', () => {
+    full.setOn(true);
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: true }));
+    expect(root().contains('tp-bar-shown')).toBe(false);
+    full.setMaximized(true);
+    expect(root().contains('tp-bar-shown')).toBe(true);
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: false }));
+    expect(root().contains('tp-bar-shown')).toBe(false);
   });
 });
