@@ -117,6 +117,16 @@ powershell -File scripts/release/build-windows.ps1 -Version 0.2.0
 
 It builds the release program and both installers, signs the updater's bundles, and puts in `release/windows/<version>/`: `Termpaper_<version>_x64-setup.exe` and `Termpaper_<version>_x64_en-US.msi`, their updater signatures (`.sig`), and `latest.json` for that release (`scripts/release/latest-json.mjs`), whose URLs are the GitHub release `v<version>`'s assets. Tauri fetches NSIS and WiX the first time. A plain `npx tauri build` builds the program alone, as before (`src-tauri/tauri.release.conf.json`, which the script adds, turns the installers and the updater's files on).
 
+### Which backgrounds ship
+
+`backgrounds/ship.json` names the backgrounds the installers ship, by file name in `backgrounds/`: pages and images alike (every installer: NSIS, MSI, `.deb`, `.rpm`, AppImage, Flatpak, the Mac's app and disk image). `README.html`, the pages' guide, always ships. It is a JSON object with a `comment` and the `ship` list:
+
+```json
+{ "comment": "...", "ship": ["aquarium.html", "gyroid.html"] }
+```
+
+Every cargo build of the app stages those files, and nothing else, into `target/ship-backgrounds/` at the repository's root (`src-tauri/src/ship_backgrounds.rs`, from `build.rs`), and the release scripts bundle that folder instead of the whole one (`src-tauri/tauri.ship.conf.json`, which `scripts/release/build-*` add). A file listed but not in the folder fails the build, naming it; a background in the folder but not listed is left out, and the build says so (a cargo warning). Development and dev-harness builds keep every page of the folder. Settings' **Browse...** and the background's arrows read the folder the app has, so an installed Termpaper offers the shipped ones alone.
+
 What the installers do beyond Tauri's own is in `src-tauri/windows/`: `hooks.nsh` (the NSIS installer's and uninstaller's steps), `English.nsh` (their text) and `fragments.wxs` (the MSI's steps). The steps themselves are `termpaper.exe --installer list|close|kill|relaunch|forget <install folder>` (`src-tauri/src/installer.rs`), which touch only the processes whose program is exactly `termpaper.exe` in that folder (not its uninstaller, nor any other file there); the app's side (saving and quitting when asked, the restore at the next start, the updater) is `src-tauri/src/updates.rs` and `src/updates.ts`.
 
 ### Linux

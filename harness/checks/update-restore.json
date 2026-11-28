@@ -1,9 +1,9 @@
 {
   "name": "update-restore",
   "title": "Every window back after an update",
-  "description": "Hand check of the restore after an update: Termpaper saves and closes for an update (as an installer, the in-app updater or Restart after a package's upgrade ask), and its next start brings every window back at once as it was, with no launch window: its place and size, tabs, splits, each pane's folder and history, tab titles, a free window and a set's window alike, the set's window still in its set even though its set was saved without its latest tab. The harness does nearly all of it; the hand steps are what needs your eye, and the real installers (release tests).",
-  "watches": ["src/updates.ts", "src-tauri/src/updates.rs", "src/window-sets.ts", "src/window-set-manager.ts", "src-tauri/src/window_sets.rs", "src-tauri/src/kwin.rs", "src/scrollback.ts", "src/styles/dialogs.css"],
-  "dependsOn": ["settings", "xterm", "pane-core", "app-shell", "rust-core", "webview"],
+  "description": "Hand check of the restore after an update: Termpaper saves and closes for an update (as an installer, the in-app updater or Restart after a package's upgrade ask), and its next start brings every window back at once as it was, with no launch window: its place and size, tabs, splits, each pane's folder and history, tab titles, a free window and a set's window alike, the set's window still in its set even though its set was saved without its latest tab. The harness does nearly all of it; the hand steps are what needs your eye, and the real installers (release tests). Settings' background is a webpage throughout: before the update, after it and after Restore Last State, every pane is see-through to it (background.state's seeThrough) and the page is what is drawn (background.render).",
+  "watches": ["src/updates.ts", "src-tauri/src/updates.rs", "src/window-sets.ts", "src/window-set-manager.ts", "src-tauri/src/window_sets.rs", "src-tauri/src/kwin.rs", "src/scrollback.ts", "src/styles/dialogs.css", "harness/checks/assets/background_page.html"],
+  "dependsOn": ["settings", "background-core", "xterm", "pane-core", "app-shell", "rust-core", "webview"],
   "steps": [
     {
       "id": "windows-before",
@@ -35,6 +35,7 @@
         { "method": "pane.run", "params": { "window": "{{newestWindow}}", "command": "echo kept-{{run}}-free-window" } },
         { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "^kept-{{run}}-free-window", "timeoutMs": 10000 } },
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
+        { "method": "ui.waitFor", "params": { "selector": ".wsm-actions .wsm-button", "text": "New", "timeoutMs": 10000 } },
         { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-name-input" } },
         { "method": "ui.set", "params": { "selector": ".wsm-windows label.wsm-check:nth-child(2) input", "value": false } },
@@ -57,9 +58,28 @@
       "record": ["state"]
     },
     {
+      "id": "background-before",
+      "title": "The windows over a background page",
+      "text": "Settings' background set to the check's webpage (network access off): in both windows every pane is see-through to it (its own colour clear, its terminal's viewport clear, its renderer drawing over the background), its terminals drawn again since the background showed (a frame drawn before stays opaque on WebKitGTK's screen, though the page's snapshot has it clear), and the page is what the windows draw behind the panes.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "backgroundPageNetwork", "value": false } },
+        { "method": "settings.set", "params": { "key": "backgroundPageUrl", "value": "file:///{{checks}}/assets/background_page.html?tag=restore" }, "platforms": ["windows"] },
+        { "method": "settings.set", "params": { "key": "backgroundPageUrl", "value": "file://{{checks}}/assets/background_page.html?tag=restore" }, "platforms": ["linux", "macos"] },
+        { "method": "settings.set", "params": { "key": "backgroundType", "value": "webpage" }, "expect": "webpage" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "background.state", "params": { "want": { "shown": true, "seeThrough": true, "redrawn": true } }, "expect": "\"matches\":true" },
+        { "method": "background.render", "params": {}, "expect": "\"matched\":true" },
+        { "method": "background.state", "params": { "window": "{{newestWindow}}", "want": { "shown": true, "seeThrough": true, "redrawn": true } }, "expect": "\"matches\":true" },
+        { "method": "background.render", "params": { "window": "{{newestWindow}}" }, "expect": "\"matched\":true" }
+      ],
+      "verify": "Both windows show the page's red behind their panes.",
+      "shots": { "windows": "all" }
+    },
+    {
       "id": "back-after-update",
       "title": "Closed for an update, and back at once as they were",
-      "text": "Termpaper saves and closes as for an update (the dev harness's app.quit with update, as an installer's ask and an update's restart do), and the harness starts it again with the same profile. No launch window: both windows come back at once, where they were and at their sizes, the first with all three tabs (the one its set never saw too), its split, its pane's folder and every pane's history; and the first is still in After Update.",
+      "text": "Termpaper saves and closes as for an update (the dev harness's app.quit with update, as an installer's ask and an update's restart do), and the harness starts it again with the same profile. No launch window: both windows come back at once, where they were and at their sizes, the first with all three tabs (the one its set never saw too), its split, its pane's folder and every pane's history; and the first is still in After Update. Each pane is as see-through to the background page as before the update, in both windows.",
       "kind": "auto",
       "required": "the restore after an update is the feature: it must come back on every platform",
       "run": [
@@ -77,12 +97,17 @@
         { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "^kept-{{run}}-free-window", "timeoutMs": 15000 } },
         { "method": "ui.query", "params": { "window": "{{newestWindow}}", "selector": ".titlebar-tab" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
+        { "method": "ui.waitFor", "params": { "selector": ".wsm-actions .wsm-button", "text": "New", "timeoutMs": 10000 } },
         { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-windows .wsm-meta" } },
         { "method": "ui.query", "params": { "selector": ".wsm-windows .wsm-meta" }, "expect": "3 tabs · this window · in After Update" },
         { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Cancel" } },
         { "method": "ui.click", "params": { "selector": ".wsm-close" } },
-        { "method": "log.read", "expect": "2 windows saved to come back" }
+        { "method": "log.read", "expect": "2 windows saved to come back" },
+        { "method": "background.state", "params": { "want": { "shown": true, "seeThrough": true, "redrawn": true } }, "expect": "\"matches\":true" },
+        { "method": "background.render", "params": {}, "expect": "\"matched\":true" },
+        { "method": "background.state", "params": { "window": "{{newestWindow}}", "want": { "shown": true, "seeThrough": true, "redrawn": true } }, "expect": "\"matches\":true" },
+        { "method": "background.render", "params": { "window": "{{newestWindow}}" }, "expect": "\"matched\":true" }
       ],
       "verify": "The captures show both windows as they were before: the first's three tabs, the split, the history in each pane.",
       "shots": { "windows": "all" },
@@ -100,6 +125,32 @@
       ],
       "verify": "The launch window shows, offering the last state.",
       "shots": { "windows": "main" }
+    },
+    {
+      "id": "background-after-restore",
+      "title": "Restore Last State, then the background changed",
+      "text": "From the launch window, Restore Last State: every pane see-through to the page again. Then Settings' background set to an image, and back to the page: each time every pane lets it through.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.click", "params": { "selector": ".launch-last" } },
+        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "background.state", "params": { "want": { "shown": true, "seeThrough": true, "redrawn": true } }, "expect": "\"matches\":true" },
+        { "method": "background.render", "params": {}, "expect": "\"matched\":true" },
+        { "method": "settings.set", "params": { "key": "backgroundImagePath", "value": "{{checks}}/assets/background-check.png" } },
+        { "method": "settings.set", "params": { "key": "backgroundType", "value": "image" }, "expect": "image" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "background.state", "params": { "want": { "image": true, "seeThrough": true, "redrawn": true } }, "expect": "\"matches\":true" },
+        { "method": "background.state", "params": { "window": "{{newestWindow}}", "want": { "image": true, "seeThrough": true, "redrawn": true } }, "expect": "\"matches\":true" },
+        { "method": "settings.set", "params": { "key": "backgroundType", "value": "webpage" }, "expect": "webpage" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "background.state", "params": { "want": { "shown": true, "seeThrough": true, "redrawn": true } }, "expect": "\"matches\":true" },
+        { "method": "background.render", "params": {}, "expect": "\"matched\":true" },
+        { "method": "background.state", "params": { "window": "{{newestWindow}}", "want": { "shown": true, "seeThrough": true, "redrawn": true } }, "expect": "\"matches\":true" },
+        { "method": "background.render", "params": { "window": "{{newestWindow}}" }, "expect": "\"matched\":true" }
+      ],
+      "verify": "The page behind the panes after the restore, then the image, then the page again.",
+      "shots": { "windows": "all" }
     },
     {
       "id": "the-look",

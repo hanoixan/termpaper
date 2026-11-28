@@ -8,7 +8,35 @@ fn main() {
     println!("cargo:rerun-if-changed=tauri.windows.conf.json");
     contract();
     identifier();
+    ship_backgrounds();
     tauri_build::build()
+}
+
+#[path = "src/ship_backgrounds.rs"]
+#[allow(dead_code)]
+mod ship;
+
+/// The backgrounds the installers ship (backgrounds/ship.json, and README.html), staged into the repository's
+/// target/ship-backgrounds, which the release builds bundle (tauri.ship.conf.json); a development build
+/// bundles the whole folder. A listed file that is missing fails the build; one left out is said.
+fn ship_backgrounds() {
+    println!("cargo:rerun-if-changed=../backgrounds");
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let root = Path::new(&manifest).join("..");
+    match ship::stage(
+        &root.join("backgrounds"),
+        &root.join("target").join("ship-backgrounds"),
+    ) {
+        Ok(staged) => {
+            for name in staged.left_out {
+                println!("cargo:warning=backgrounds/{name} is not in backgrounds/ship.json: left out of the installers");
+            }
+        }
+        Err(e) => {
+            eprintln!("backgrounds/ship.json: {e}");
+            std::process::exit(1);
+        }
+    }
 }
 
 /// contract.json, written out for both sides: `$OUT_DIR/contract.rs` (crate::contract) and

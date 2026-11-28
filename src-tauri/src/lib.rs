@@ -84,6 +84,9 @@ mod session;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 mod sessionbus;
 mod shell;
+// build.rs stages the installers' backgrounds with it; compiled here for its tests.
+#[cfg(test)]
+mod ship_backgrounds;
 pub mod spawn;
 mod stall;
 mod system_sound;
