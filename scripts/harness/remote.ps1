@@ -1,6 +1,7 @@
 # The dev harness on another machine, from Windows over SSH: perfbox (Linux, KDE) or the Mac.
 #
 #   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly | -Manual <id,id>] [-All]
+#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action start -Plan [-Check smoke|all] [-All]
 #   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action start -Soak [-SoakMinutes 1440] [-SampleMinutes 5]
 #                                              [-FirstReportMinutes 60] [-ReportMinutes 60] [-WarmupMinutes 60]
 #
@@ -17,7 +18,8 @@
 #            other manual ones are "not rechecked"); run.sh refuses an id the check has no manual step by,
 #            naming them, before anything starts there. run.ps1 -Check <name> -ListManual lists them here.
 #            The run takes the regression schedule's steps (run.sh prints its plan, and starts nothing if the
-#            check has nothing to run there); -All: run.sh --all, every step.
+#            check has nothing to run there); -All: run.sh --all, every step. -Plan: run.sh --plan, the
+#            regression schedule's plan there (for -Check all, every check list), printed here; no window opens.
 #            -Soak: the load and soak test instead (scripts/soak.sh --no-build --detach), with its minutes.
 #   stop     the soak test running there ends early, writing its report (scripts/soak.sh --stop).
 #   collect  that machine's harness-results, copied into this repository's harness-results, with each harness
@@ -41,6 +43,7 @@ param(
   [switch]$AutoOnly,
   [string[]]$Manual = @(),
   [switch]$All,
+  [switch]$Plan,
   [switch]$Soak,
   [double]$SoakMinutes = 1440,
   [double]$SampleMinutes = 5,
@@ -116,6 +119,10 @@ switch ($Action) {
     $autoOnlyArg = if ($AutoOnly) { ' --auto-only' } else { '' }
     $manualArg = if ($Manual.Count -gt 0) { " --manual '$($Manual -join ',')'" } else { '' }
     $allArg = if ($All) { ' --all' } else { '' }
+    if ($Plan) {
+      Remote "bash '$dir/scripts/harness/run.sh' --no-build --plan --check '$Check' --platform $platform$allArg"
+      return
+    }
     Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg$manualArg$allArg"
   }
   'collect' {
