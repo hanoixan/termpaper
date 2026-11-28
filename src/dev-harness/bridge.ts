@@ -298,9 +298,13 @@ function paneKey(leaf: ViewLeaf, params: Params) {
     Object.defineProperty(e, 'which', { get: () => keyCode });
     return e;
   };
+  const before = document.activeElement;
   textarea.dispatchEvent(event('keydown'));
   // The release has its keyCode too, as the browser's does (win32-input-mode sends it: keys/win32-input.ts).
-  textarea.dispatchEvent(event('keyup'));
+  // A press that moved the keyboard (Alt+Up to the tab strip) has its release where the keyboard went, as the
+  // browser's does, not in the pane, whose release would take the keyboard back.
+  const after = document.activeElement;
+  (after !== before ? after ?? document.body : textarea).dispatchEvent(event('keyup'));
   return { key: keyName };
 }
 
