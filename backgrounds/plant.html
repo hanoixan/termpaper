@@ -1210,17 +1210,17 @@ const ARCHETYPES = [
   { name: 'tulip', vernation: 'convolute', aestivation: 'involute', habit: 'rosette', phyllo: 'distichous', internode: 0.006, nodes: 4, leaf: { venation: 'parallel', size: 0.6, petiole: 0, aspect: 0.22, lines: 11, smoothness: 0.85, cup: 0.35, twist: 0.25, droop: 0.25, juvenile: 0.2, tipShrink: 0.3, shadeGain: 0.2 }, flower: { inflo: 'single', count: 1, merosity: 3, tepals: true, size: 0.3, fan: 9, spread: 0.85, petalSmooth: 0.95, cup: 0.55, recurve: -0.1, stamens: 6, stamenLen: 0.35, styleLen: 0.25, nod: 0.05, scape: 0.55 }, fruit: 'capsule', lifespan: 70, need: 0.5, colours: 'warm' },
   { name: 'lily', vernation: 'conduplicate', aestivation: 'conduplicate', habit: 'erect', phyllo: 'alternate', internode: 0.07, nodes: 12, leaf: { venation: 'parallel', size: 0.32, petiole: 0, aspect: 0.14, lines: 7, smoothness: 0.6, cup: 0.25, twist: 0.4, droop: 0.4, juvenile: 0.2, tipShrink: 0.45, shadeGain: 0.15 }, flower: { inflo: 'raceme', count: 3, merosity: 3, tepals: true, size: 0.34, fan: 7, spread: 0.55, petalSmooth: 0.35, cup: 0.15, recurve: 0.55, stamens: 6, stamenLen: 0.62, styleLen: 0.6, nod: 0.75, pedicel: 0.12 }, fruit: 'capsule', lifespan: 95, need: 0.6, colours: 'any' },
   { name: 'orchid', vernation: 'conduplicate', aestivation: 'involute', habit: 'rosette', phyllo: 'distichous', internode: 0.006, nodes: 5, leaf: { venation: 'parallel', size: 0.45, petiole: 0, aspect: 0.4, lines: 13, smoothness: 1, cup: 0.3, twist: 0.1, droop: 0.5, juvenile: 0.1, tipShrink: 0.1, shadeGain: 0.2 }, flower: { inflo: 'raceme', count: 5, merosity: 3, tepals: true, zygo: true, size: 0.19, fan: 9, spread: 0.8, petalSmooth: 0.9, cup: 0.1, recurve: 0.1, stamens: 0, stamenLen: 0, styleLen: 0.2, nod: 1.0, pedicel: 0.06, scape: 0.6 }, fruit: 'capsule', lifespan: 120, need: 0.45, colours: 'cool' },
-  { name: 'allium', vernation: 'convolute', aestivation: 'involute', habit: 'rosette', phyllo: 'distichous', internode: 0.006, nodes: 5, leaf: { venation: 'parallel', size: 0.5, petiole: 0, aspect: 0.08, lines: 5, smoothness: 0.4, cup: 0.6, twist: 0.5, droop: 0.55, juvenile: 0.1, tipShrink: 0.2, shadeGain: 0.1 }, flower: { inflo: 'umbel', count: 18, merosity: 3, tepals: true, size: 0.07, fan: 5, spread: 0.45, petalSmooth: 0.3, cup: 0.2, recurve: 0.2, stamens: 6, stamenLen: 0.5, styleLen: 0.45, nod: 0, pedicel: 0.1, scape: 0.75 }, fruit: 'seedhead', lifespan: 80, need: 0.55, colours: 'cool' },
-  { name: 'geranium', vernation: 'plicate', aestivation: 'plicate', habit: 'branching', phyllo: 'alternate', internode: 0.05, nodes: 7, lateral: { angle: 0.6, perNode: 1, dominance: 3, maxOrder: 2, prob: 0.25 }, leaf: { venation: 'palmate', size: 0.2, petiole: 0.6, primaries: 7, spread: 1.25, secondaries: 3, secAngle: 0.7, secLength: 0.35, secPeak: 0.5, tertiary: 0.3, smoothness: 0.55, cup: 0.3, twist: 0.05, droop: 0.2, juvenile: 0.4, tipShrink: 0.35, shadeGain: 0.3 }, flower: { inflo: 'umbel', count: 5, merosity: 5, size: 0.13, fan: 9, spread: 0.85, petalSmooth: 0.95, cup: 0.2, recurve: 0, stamens: 10, stamenLen: 0.3, styleLen: 0.3, nod: 0.2, pedicel: 0.1, peduncle: 0.18 }, fruit: 'capsule', lifespan: 90, need: 0.5, colours: 'warm' },
-  { name: 'rose', vernation: 'conduplicate', aestivation: 'plicate', habit: 'branching', phyllo: 'alternate', internode: 0.07, nodes: 6, lateral: { angle: 0.7, perNode: 1, dominance: 2, maxOrder: 2, prob: 0.3 }, leaf: { venation: 'compound', size: 0.13, petiole: 0.25, leaflets: 5, secondaries: 6, secAngle: 0.8, secLength: 0.32, secPeak: 0.4, tertiary: 0.15, smoothness: 0.7, cup: 0.25, twist: 0.05, droop: 0.15, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.2 }, flower: { inflo: 'single', count: 1, merosity: 5, size: 0.2, fan: 11, spread: 0.95, petalSmooth: 1, cup: 0.45, recurve: -0.05, stamens: 20, stamenLen: 0.2, styleLen: 0.12, nod: 0.15, whorls: 2 }, fruit: 'berry', lifespan: 120, need: 0.6, colours: 'warm' },
-  { name: 'salvia', vernation: 'revolute', aestivation: 'conduplicate', habit: 'erect', phyllo: 'decussate', internode: 0.06, nodes: 9, leaf: { venation: 'pinnate', size: 0.22, petiole: 0.2, secondaries: 7, secAngle: 0.85, secLength: 0.34, secPeak: 0.35, tertiary: 0.25, smoothness: 0.65, cup: 0.25, twist: 0.05, droop: 0.2, juvenile: 0.4, tipShrink: 0.5, shadeGain: 0.25 }, flower: { inflo: 'spike', count: 12, merosity: 5, zygo: true, size: 0.09, fan: 7, spread: 0.6, petalSmooth: 0.6, cup: 0.3, recurve: 0.3, stamens: 2, stamenLen: 0.35, styleLen: 0.5, nod: 1.1 }, fruit: 'seedhead', lifespan: 80, need: 0.5, colours: 'cool' },
-  { name: 'primrose', vernation: 'revolute', aestivation: 'plicate', habit: 'rosette', phyllo: 'alternate', internode: 0.005, nodes: 11, leaf: { venation: 'pinnate', size: 0.26, petiole: 0.1, secondaries: 8, secAngle: 0.95, secLength: 0.3, secPeak: 0.6, tertiary: 0.35, smoothness: 0.9, cup: 0.15, twist: 0.1, droop: 0.15, juvenile: 0.5, tipShrink: 0.1, shadeGain: 0.2 }, flower: { inflo: 'umbel', count: 6, merosity: 5, size: 0.12, fan: 9, spread: 0.8, petalSmooth: 0.75, cup: 0.1, recurve: 0, stamens: 5, stamenLen: 0.15, styleLen: 0.15, nod: 0.2, pedicel: 0.08, scape: 0.3 }, fruit: 'capsule', lifespan: 60, need: 0.4, colours: 'any' },
+  { name: 'allium', vernation: 'convolute', aestivation: 'involute', habit: 'rosette', phyllo: 'distichous', internode: 0.006, nodes: 5, leaf: { venation: 'parallel', size: 0.5, petiole: 0, aspect: 0.08, lines: 5, smoothness: 0.4, cup: 0.6, twist: 0.5, droop: 0.55, juvenile: 0.1, tipShrink: 0.2, shadeGain: 0.1 }, flower: { inflo: 'umbel', sphere: true, count: 18, merosity: 3, tepals: true, size: 0.07, fan: 5, spread: 0.45, petalSmooth: 0.3, cup: 0.2, recurve: 0.2, stamens: 6, stamenLen: 0.5, styleLen: 0.45, nod: 0, pedicel: 0.1, scape: 0.75 }, fruit: 'seedhead', lifespan: 80, need: 0.55, colours: 'cool' },
+  { name: 'geranium', vernation: 'plicate', aestivation: 'plicate', habit: 'branching', phyllo: 'alternate', internode: 0.05, nodes: 7, lateral: { angle: 0.6, perNode: 1, dominance: 3, maxOrder: 2, prob: 0.25 }, leaf: { margin: { scallop: 0.13, serrate: 0.03, teeth: 2 }, venation: 'palmate', size: 0.2, petiole: 0.6, primaries: 7, spread: 1.25, secondaries: 3, secAngle: 0.7, secLength: 0.35, secPeak: 0.5, tertiary: 0.3, smoothness: 0.35, cup: 0.3, twist: 0.05, droop: 0.2, juvenile: 0.4, tipShrink: 0.35, shadeGain: 0.3 }, flower: { inflo: 'umbel', count: 5, merosity: 5, size: 0.13, fan: 9, spread: 0.85, petalSmooth: 0.95, cup: 0.2, recurve: 0, stamens: 10, stamenLen: 0.3, styleLen: 0.3, nod: 0.2, pedicel: 0.1, peduncle: 0.18 }, fruit: 'capsule', lifespan: 90, need: 0.5, colours: 'warm' },
+  { name: 'rose', vernation: 'conduplicate', aestivation: 'plicate', habit: 'branching', phyllo: 'alternate', internode: 0.07, nodes: 6, lateral: { angle: 0.7, perNode: 1, dominance: 2, maxOrder: 2, prob: 0.3 }, leaf: { margin: { serrate: 0.07, teeth: 2 }, venation: 'compound', size: 0.13, petiole: 0.25, leaflets: 5, secondaries: 6, secAngle: 0.8, secLength: 0.32, secPeak: 0.4, tertiary: 0.15, smoothness: 0.7, cup: 0.25, twist: 0.05, droop: 0.15, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.2 }, flower: { inflo: 'single', count: 1, merosity: 5, size: 0.15, fan: 11, spread: 0.95, petalSmooth: 1, cup: 0.45, recurve: -0.05, stamens: 20, stamenLen: 0.2, styleLen: 0.12, nod: 0.15, whorls: 4 }, fruit: 'berry', lifespan: 120, need: 0.6, colours: 'warm' },
+  { name: 'salvia', vernation: 'revolute', aestivation: 'conduplicate', habit: 'erect', phyllo: 'decussate', internode: 0.06, nodes: 9, leaf: { margin: { scallop: 0.06, serrate: 0.02, teeth: 2 }, venation: 'pinnate', size: 0.22, petiole: 0.2, secondaries: 7, secAngle: 0.85, secLength: 0.34, secPeak: 0.35, tertiary: 0.25, smoothness: 0.65, cup: 0.25, twist: 0.05, droop: 0.2, juvenile: 0.4, tipShrink: 0.5, shadeGain: 0.25 }, flower: { inflo: 'spike', count: 12, merosity: 5, zygo: true, size: 0.09, fan: 7, spread: 0.6, petalSmooth: 0.6, cup: 0.3, recurve: 0.3, stamens: 2, stamenLen: 0.35, styleLen: 0.5, nod: 1.1 }, fruit: 'seedhead', lifespan: 80, need: 0.5, colours: 'cool' },
+  { name: 'primrose', vernation: 'revolute', aestivation: 'plicate', habit: 'rosette', phyllo: 'alternate', internode: 0.005, nodes: 11, leaf: { margin: { scallop: 0.04, serrate: 0.02, teeth: 3 }, venation: 'pinnate', size: 0.26, petiole: 0.1, secondaries: 8, secAngle: 0.95, secLength: 0.3, secPeak: 0.6, tertiary: 0.35, smoothness: 0.9, cup: 0.15, twist: 0.1, droop: 0.15, juvenile: 0.5, tipShrink: 0.1, shadeGain: 0.2 }, flower: { margin: { notch: 0.22 }, inflo: 'umbel', count: 6, merosity: 5, size: 0.12, fan: 9, spread: 0.8, petalSmooth: 0.75, cup: 0.1, recurve: 0, stamens: 5, stamenLen: 0.15, styleLen: 0.15, nod: 0.2, pedicel: 0.08, scape: 0.3 }, fruit: 'capsule', lifespan: 60, need: 0.4, colours: 'any' },
   { name: 'vetch', vernation: 'conduplicate', aestivation: 'conduplicate', habit: 'erect', phyllo: 'alternate', internode: 0.07, nodes: 11, lateral: { angle: 0.5, perNode: 1, dominance: 4, maxOrder: 1, prob: 0.2 }, leaf: { venation: 'compound', size: 0.1, petiole: 0.1, leaflets: 9, secondaries: 4, secAngle: 0.7, secLength: 0.28, secPeak: 0.5, tertiary: 0, smoothness: 0.85, cup: 0.2, twist: 0.1, droop: 0.25, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.2 }, flower: { inflo: 'raceme', count: 7, merosity: 5, zygo: true, size: 0.08, fan: 7, spread: 0.7, petalSmooth: 0.9, cup: 0.35, recurve: 0.2, stamens: 10, stamenLen: 0.25, styleLen: 0.25, nod: 0.9, pedicel: 0.03 }, fruit: 'capsule', lifespan: 70, need: 0.45, colours: 'cool' },
-  { name: 'begonia', vernation: 'involute', aestivation: 'involute', habit: 'erect', phyllo: 'distichous', internode: 0.08, nodes: 7, leaf: { venation: 'palmate', size: 0.3, petiole: 0.4, primaries: 5, spread: 1.0, secondaries: 4, secAngle: 0.8, secLength: 0.4, secPeak: 0.35, tertiary: 0.3, smoothness: 0.8, cup: 0.2, twist: 0.2, droop: 0.3, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.35 }, flower: { inflo: 'umbel', count: 6, merosity: 4, size: 0.1, fan: 9, spread: 0.85, petalSmooth: 1, cup: 0.25, recurve: 0, stamens: 12, stamenLen: 0.15, styleLen: 0.12, nod: 0.5, pedicel: 0.07, peduncle: 0.15 }, fruit: 'capsule', lifespan: 110, need: 0.5, colours: 'warm' },
+  { name: 'begonia', vernation: 'involute', aestivation: 'involute', habit: 'erect', phyllo: 'distichous', internode: 0.08, nodes: 7, leaf: { margin: { scallop: 0.05, serrate: 0.05, teeth: 2 }, venation: 'palmate', size: 0.3, petiole: 0.4, primaries: 5, spread: 1.0, secondaries: 4, secAngle: 0.8, secLength: 0.4, secPeak: 0.35, tertiary: 0.3, smoothness: 0.8, cup: 0.2, twist: 0.2, droop: 0.3, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.35 }, flower: { inflo: 'umbel', count: 6, merosity: 4, size: 0.1, fan: 9, spread: 0.85, petalSmooth: 1, cup: 0.25, recurve: 0, stamens: 12, stamenLen: 0.15, styleLen: 0.12, nod: 0.5, pedicel: 0.07, peduncle: 0.15 }, fruit: 'capsule', lifespan: 110, need: 0.5, colours: 'warm' },
   { name: 'echeveria', vernation: 'involute', aestivation: 'involute', habit: 'rosette', phyllo: 'alternate', internode: 0.004, nodes: 26, leaf: { venation: 'parallel', size: 0.2, petiole: 0, aspect: 0.45, lines: 3, smoothness: 0.75, cup: 0.5, twist: 0, droop: 0.05, juvenile: 0.2, tipShrink: 0.0, shadeGain: 0.3, fleshy: true }, flower: { inflo: 'raceme', count: 6, merosity: 5, size: 0.07, fan: 5, spread: 0.5, petalSmooth: 0.45, cup: 0.6, recurve: 0, stamens: 10, stamenLen: 0.25, styleLen: 0.25, nod: 0.8, pedicel: 0.03, scape: 0.4 }, fruit: 'capsule', lifespan: 120, need: 0.65, colours: 'warm' },
-  { name: 'fern', vernation: 'circinate', aestivation: 'involute', habit: 'rosette', phyllo: 'alternate', internode: 0.005, nodes: 9, fern: true, leaf: { venation: 'compound', size: 0.5, petiole: 0.3, leaflets: 15, secondaries: 5, secAngle: 0.8, secLength: 0.3, secPeak: 0.4, tertiary: 0.2, smoothness: 0.3, cup: 0.1, twist: 0.1, droop: 0.45, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.2 }, flower: null, fruit: 'none', lifespan: 120, need: 99, colours: 'any' },
-  { name: 'hibiscus', vernation: 'plicate', aestivation: 'plicate', habit: 'branching', phyllo: 'alternate', internode: 0.08, nodes: 6, lateral: { angle: 0.65, perNode: 1, dominance: 2, maxOrder: 2, prob: 0.3 }, leaf: { venation: 'palmate', size: 0.22, petiole: 0.3, primaries: 3, spread: 0.6, secondaries: 5, secAngle: 0.8, secLength: 0.35, secPeak: 0.3, tertiary: 0.2, smoothness: 0.7, cup: 0.15, twist: 0.1, droop: 0.2, juvenile: 0.4, tipShrink: 0.3, shadeGain: 0.3 }, flower: { inflo: 'single', count: 1, merosity: 5, size: 0.3, fan: 13, spread: 1.0, petalSmooth: 0.95, cup: 0.15, recurve: 0.05, stamens: 24, stamenLen: 0.55, styleLen: 0.6, nod: 0.35 }, fruit: 'capsule', lifespan: 120, need: 0.65, colours: 'warm' },
-  { name: 'campanula', vernation: 'involute', aestivation: 'plicate', habit: 'erect', phyllo: 'alternate', internode: 0.06, nodes: 9, leaf: { venation: 'pinnate', size: 0.18, petiole: 0.15, secondaries: 6, secAngle: 0.7, secLength: 0.24, secPeak: 0.4, tertiary: 0.2, smoothness: 0.5, cup: 0.15, twist: 0.15, droop: 0.2, juvenile: 0.5, tipShrink: 0.45, shadeGain: 0.25 }, flower: { inflo: 'raceme', count: 5, merosity: 5, size: 0.12, fan: 7, spread: 0.6, petalSmooth: 0.55, cup: 0.85, recurve: -0.25, stamens: 5, stamenLen: 0.3, styleLen: 0.5, nod: 1.2, pedicel: 0.05 }, fruit: 'capsule', lifespan: 75, need: 0.5, colours: 'cool' },
+  { name: 'fern', vernation: 'circinate', aestivation: 'involute', habit: 'rosette', phyllo: 'alternate', internode: 0.005, nodes: 9, fern: true, leaf: { margin: { scallop: 0.22 }, venation: 'compound', size: 0.5, petiole: 0.3, leaflets: 15, secondaries: 5, secAngle: 0.8, secLength: 0.3, secPeak: 0.4, tertiary: 0.2, smoothness: 0.3, cup: 0.1, twist: 0.1, droop: 0.45, juvenile: 0.3, tipShrink: 0.3, shadeGain: 0.2 }, flower: null, fruit: 'none', lifespan: 120, need: 99, colours: 'any' },
+  { name: 'hibiscus', vernation: 'plicate', aestivation: 'plicate', habit: 'branching', phyllo: 'alternate', internode: 0.08, nodes: 6, lateral: { angle: 0.65, perNode: 1, dominance: 2, maxOrder: 2, prob: 0.3 }, leaf: { margin: { serrate: 0.07, teeth: 2 }, venation: 'palmate', size: 0.22, petiole: 0.3, primaries: 3, spread: 0.6, secondaries: 5, secAngle: 0.8, secLength: 0.35, secPeak: 0.3, tertiary: 0.2, smoothness: 0.7, cup: 0.15, twist: 0.1, droop: 0.2, juvenile: 0.4, tipShrink: 0.3, shadeGain: 0.3 }, flower: { inflo: 'single', count: 1, merosity: 5, size: 0.3, fan: 13, spread: 1.0, petalSmooth: 0.95, cup: 0.15, recurve: 0.05, stamens: 24, stamenLen: 0.55, styleLen: 0.6, nod: 0.35 }, fruit: 'capsule', lifespan: 120, need: 0.65, colours: 'warm' },
+  { name: 'campanula', vernation: 'involute', aestivation: 'plicate', habit: 'erect', phyllo: 'alternate', internode: 0.06, nodes: 9, leaf: { margin: { scallop: 0.05, serrate: 0.02, teeth: 2 }, venation: 'pinnate', size: 0.18, petiole: 0.15, secondaries: 6, secAngle: 0.7, secLength: 0.24, secPeak: 0.4, tertiary: 0.2, smoothness: 0.5, cup: 0.15, twist: 0.15, droop: 0.2, juvenile: 0.5, tipShrink: 0.45, shadeGain: 0.25 }, flower: { inflo: 'raceme', count: 5, merosity: 5, size: 0.12, fan: 7, spread: 0.6, petalSmooth: 0.55, cup: 0.85, recurve: -0.25, stamens: 5, stamenLen: 0.3, styleLen: 0.5, nod: 1.2, pedicel: 0.05 }, fruit: 'capsule', lifespan: 75, need: 0.5, colours: 'cool' },
 ];
 // How a leaf lies in its bud (vernation) and a petal in its flower's bud (aestivation): the shader's
 // fold kinds (none, conduplicate, involute, revolute, convolute, plicate, circinate).
@@ -1364,7 +1364,7 @@ function skeletonOf(kind, g, r) {
  * round its veins (a disc round each, as wide as the water it carries), and the convex hull of that, the
  * two mixed by `smoothness` (1 the hull's rounded convexity, 0 the flesh following the veins close).
  */
-const K_OUT = 48;
+const K_OUT = 128;
 function outlineOf(segs, smoothness, phiMax, flesh) {
   const pts = [];
   for (const [x0, y0, x1, y1, w0, w1] of segs) {
@@ -1389,8 +1389,43 @@ function outlineOf(segs, smoothness, phiMax, flesh) {
   const round = phis.map((phi, i) => Math.max(tight[i], rayToHull(hull, Math.sin(phi), Math.cos(phi))));
   const out = phis.map((_, i) => tight[i] + (round[i] - tight[i]) * smoothness);
   // Lightly smoothed; closing to the foot at the ends.
-  for (let pass = 0; pass < 2; pass++) { const c = out.slice(); for (let i = 1; i < K_OUT - 1; i++) out[i] = 0.25 * c[i - 1] + 0.5 * c[i] + 0.25 * c[i + 1]; }
+  // (as smooth at any count of rays: the passes grow with its square)
+  const passes = Math.round(2 * (K_OUT / 48) ** 2);
+  for (let pass = 0; pass < passes; pass++) { const c = out.slice(); for (let i = 1; i < K_OUT - 1; i++) out[i] = 0.25 * c[i - 1] + 0.5 * c[i] + 0.25 * c[i + 1]; }
   return out;
+}
+/**
+ * A lamina's margin, cut into its outline (polar, round its foot): between the ends of the veins that
+ * reach it, a scallop (deepest midway between two, as a crenate or lobed leaf's), and along it fine
+ * teeth leaning toward the tip (a serrate leaf's), so many to a vein's end; and a notch at the tip (a
+ * notched petal's). `margin`: { scallop, teeth, serrate, notch }, each a share of the radius.
+ */
+function marginOf(out, segs, phiMax, margin) {
+  if (!margin) return out;
+  const at = (phi) => outlineAt(out, phiMax, phi);
+  // (the veins' ends near the margin, by angle)
+  const ends = [];
+  for (const sg of segs) {
+    const x = sg[2], y = sg[3], phi = Math.atan2(x, y), rr = Math.hypot(x, y);
+    if (Math.abs(phi) < phiMax * 0.97 && rr > 0.6 * at(phi)) ends.push(phi);
+  }
+  ends.sort((a, b) => a - b);
+  const tips = ends.filter((p, i) => i === 0 || p - ends[i - 1] > 0.03);
+  const res = out.slice();
+  for (let i = 0; i < K_OUT; i++) {
+    const phi = (i / (K_OUT - 1) * 2 - 1) * phiMax;
+    let a = -phiMax, b = phiMax;
+    for (const t of tips) { if (t <= phi) a = t; else { b = t; break; } }
+    const f = (phi - a) / Math.max(1e-6, b - a);
+    // (only along the margin proper: not where it closes to the foot)
+    const edge = Math.min(1, (phiMax - Math.abs(phi)) / (phiMax * 0.12));
+    let k = 1;
+    if (margin.scallop) k *= 1 - margin.scallop * Math.sin(Math.PI * f) ** 2 * edge;
+    if (margin.serrate) { const t = (f * (margin.teeth || 3)) % 1; k *= 1 - margin.serrate * (1 - t) ** 1.5 * edge; }
+    if (margin.notch) k *= 1 - margin.notch * Math.exp(-((phi / (phiMax * 0.12)) ** 2));
+    res[i] = out[i] * k;
+  }
+  return res;
 }
 function convexHull(points) {
   const p = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -1415,15 +1450,27 @@ function rayToHull(hull, dx, dy) {
 /** The radius of an outline at angle phi. */
 const outlineAt = (out, phiMax, phi) => { const f = clamp((phi / phiMax + 1) / 2, 0, 1) * (K_OUT - 1); const i = Math.min(K_OUT - 2, Math.floor(f)); return out[i] + (out[i + 1] - out[i]) * (f - i); };
 /** A lamina: its veins, its outline, its sweep of angles, from its genes. */
-function laminaOf(kind, g, r, smoothness, flesh) {
+function laminaOf(kind, g, r, smoothness, flesh, margin = g.margin) {
   const segs = skeletonOf(kind, g, r);
   const phiMax = kind === 'palmate' ? Math.min(2.6, (g.spread || 1) + 1.1) : kind === 'parallel' ? 1.45 : kind === 'fan' ? Math.min(2.2, (g.spread || 0.8) + 0.9) : 1.9;
-  const outline = outlineOf(segs, smoothness, phiMax, flesh);
+  const outline = marginOf(outlineOf(segs, smoothness, phiMax, flesh), segs, phiMax, margin);
   return { venation: kind, segs: segs.sort((a, b) => b[4] - a[4]).slice(0, SEG * 3), outline, phiMax, hw: halfWidths(outline, phiMax) };
 }
 
 // ---- Shapes, each in its part's frame (y along it, x across, z its face's normal) ----
-function pushV(out, p, n, uv, part, kind) { out.push(p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], part, kind); }
+// A mesh being built: its vertices (10 floats each) and the triangles' indices into them.
+const meshOut = () => ({ v: [], i: [], n: 0 });
+/** One vertex, its own (a lone triangle's corner). */
+function pushV(out, p, n, uv, part, kind) { out.v.push(p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], part, kind); out.i.push(out.n++); }
+/** A grid of (nu + 1) x (nv + 1) points [p, n, uv], each vertex once, two triangles a cell. */
+function grid(out, pts, nu, nv, part, kind) {
+  const first = out.n;
+  for (const [p, n, uv] of pts) { out.v.push(p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], part, kind); out.n++; }
+  for (let a = 0; a < nu; a++) for (let b = 0; b < nv; b++) {
+    const i0 = first + a * (nv + 1) + b, i1 = i0 + nv + 1;
+    out.i.push(i0, i1, i1 + 1, i0, i1 + 1, i0 + 1);
+  }
+}
 /** A grid over u in [0,1], v in [-1,1], its points from f(u, v); normals by differences. */
 function sheet(f, nu, nv, kind, part, out) {
   const pts = [];
@@ -1438,21 +1485,14 @@ function sheet(f, nu, nv, kind, part, out) {
     n = l > 1e-9 ? n.map((x) => x / l) : [0, 0, 1];
     pts.push([p, n, [u, v]]);
   }
-  const put = (q) => pushV(out, q[0], q[1], q[2], part, kind);
-  for (let a = 0; a < nu; a++) for (let b = 0; b < nv; b++) {
-    const i0 = a * (nv + 1) + b, i1 = i0 + nv + 1;
-    put(pts[i0]); put(pts[i1]); put(pts[i1 + 1]);
-    put(pts[i0]); put(pts[i1 + 1]); put(pts[i0 + 1]);
-  }
+  grid(out, pts, nu, nv, part, kind);
 }
 /** A tube along y from 0 to 1, radius 1 (the shader tapers it to its part's tip radius). */
 function tube(sides, rings, kind, part, out) {
   const at = (y, k) => { const a = k / sides * Math.PI * 2; return [[Math.cos(a), y, Math.sin(a)], [Math.cos(a), 0, Math.sin(a)], [k / sides, y]]; };
-  for (let r = 0; r < rings; r++) for (let k = 0; k < sides; k++) {
-    const y0 = r / rings, y1 = (r + 1) / rings;
-    const q = [at(y0, k), at(y1, k), at(y1, k + 1), at(y0, k), at(y1, k + 1), at(y0, k + 1)];
-    for (const v of q) pushV(out, v[0], v[1], v[2], part, kind);
-  }
+  const pts = [];
+  for (let r = 0; r <= rings; r++) for (let k = 0; k <= sides; k++) pts.push(at(r / rings, k));
+  grid(out, pts, rings, sides, part, kind);
 }
 /** A dome of radius 1 and height h along y, its rim `foot` up the y axis (a negative h hangs down). */
 function dome(h, kind, part, out, nu = 6, nv = 14) {
@@ -1473,6 +1513,16 @@ function capsule(kind, part, out) {
  * when it is born, grows, dies and (a leaf, a petal) falls, as fractions of the life; its colours; and a
  * sheet's lamina (veins and outline).
  */
+// Each archetype's finish: [glossy (0 matte to 1 waxy), a zonal band, sheen], its leaves' and petals'.
+const LOOKS = {
+  tulip: { leaf: [0.6, 0, 0.1], petal: [0.6, 0, 0.1] }, lily: { leaf: [0.7, 0, 0], petal: [0.5, 0, 0.15] },
+  orchid: { leaf: [0.9, 0, 0], petal: [0.45, 0, 0.3] }, allium: { leaf: [0.6, 0, 0.1], petal: [0.3, 0, 0.2] },
+  geranium: { leaf: [0.15, 0.8, 0.25], petal: [0.2, 0, 0.3] }, rose: { leaf: [0.75, 0, 0], petal: [0.15, 0, 0.8] },
+  salvia: { leaf: [0.1, 0, 0.5], petal: [0.2, 0, 0.3] }, primrose: { leaf: [0.2, 0, 0.3], petal: [0.3, 0, 0.3] },
+  vetch: { leaf: [0.4, 0, 0.1], petal: [0.3, 0, 0.2] }, begonia: { leaf: [0.8, 0, 0], petal: [0.5, 0, 0.1] },
+  echeveria: { leaf: [0.35, 0, 0.2], petal: [0.4, 0, 0.1] }, fern: { leaf: [0.3, 0, 0.1], petal: [0.3, 0, 0] },
+  hibiscus: { leaf: [0.85, 0, 0], petal: [0.5, 0, 0.2] }, campanula: { leaf: [0.3, 0, 0.2], petal: [0.4, 0, 0.2] },
+};
 function lifeOf(seed, n, g, clearing = true) {
   const r = Kit.stream((seed ^ Math.imul(n + 1, 0x9e3779b1)) >>> 0);
   const jit = (s) => (r() - 0.5) * 2 * s;
@@ -1512,7 +1562,7 @@ function lifeOf(seed, n, g, clearing = true) {
       // Leaflets in pairs along a rachis, one at its tip; a fern's frond unfurls.
       const pairs = Math.floor(((L.leaflets || 5) - 1) / 2);
       for (let i = 0; i < pairs; i++) {
-        const seg = add({ kind: 0, role: 'rachis', parent: at, u: 1, rest: at === node ? rot(tilt, az, 0) : rot(0.05 + jit(0.03), jit(0.05)), size: [lg.size * (g.fern ? 0.24 : 0.55) * (1 - 0.04 * i), 0], own: 0, birth: birth + 0.004 * i, dur: 0.05, colour: g.stem, curl: g.fern ? 1 : 0.2 });
+        const seg = add({ kind: 0, role: 'rachis', parent: at, u: 1, rest: at === node ? rot(tilt, az, 0) : rot(0.05 + jit(0.03), jit(0.05)), size: [lg.size * (g.fern ? 0.24 : 0.55) * (1 - 0.04 * i), 0], own: 0, birth: birth + 0.004 * i, dur: 0.05, colour: g.stem, curl: g.fern ? 1 + 1.2 * i / Math.max(1, pairs - 1) : 0.2 });
         if (seg < 0) break;
         at = seg;
         const ls = { ...lg, size: lg.size * (1 - 0.5 * Math.pow(i / Math.max(1, pairs), 2) * (g.fern ? 1 : 0.4)) * (g.fern ? 0.6 : 1) };
@@ -1537,22 +1587,60 @@ function lifeOf(seed, n, g, clearing = true) {
     if (rec < 0) return;
     const P = (q) => add({ parent: rec, own: 0, open, fade, ...q });
     const m = F.merosity;
-    const petal = (az, len, tilt, lip, birth2, colour, colour2, whorl = 0) => P({ kind: 2, role: 'petal', u: 0.55 + 0.1 * whorl, whorl, openBy: 1 - 0.22 * whorl, roll: 0.3, rest: rot(0.06 + tilt, az, 0), size: [len, len], birth: birth2, dur: 0.06, colour, colour2, closed: 0.05, opened: 0, cupG: F.cup * (0.85 + 0.3 * r()), recurve: F.recurve, twist: jit(0.12), falls: true, ground: ground(), lip, foldKind: FOLDS.indexOf(g.aestivation || 'none'), ...laminaOf('fan', lip ? { fan: F.fan + 2, spread: Math.min(1.3, F.spread * 1.25) } : F, r, F.petalSmooth, 0.085) });
-    // Sepals: a whorl (in a tepalled flower coloured as its petals).
-    for (let i = 0; i < m; i++) {
-      const az = i / m * Math.PI * 2 + jit(0.05);
-      if (F.tepals) petal(az, size * (1 + jit(0.05)), 0, false, birth, g.tip, g.base);
-      else P({ kind: 1, role: 'sepal', u: 0.3, rest: rot(0.1, az, jit(0.06)), size: [size * 0.4 * (1 + jit(0.06)), size * 0.4], birth, dur: 0.05, colour: g.green, closed: 0.05, opened: 0, cup: 0.2, twist: 0, droop: 0.1, foldKind: 1, ...laminaOf('fan', { fan: 3, spread: 0.3 }, r, 0.5, 0.07) });
-    }
-    // Petals: the next whorl or two, between the sepals (a zygomorphic flower's lowest a lip, larger).
-    const whorls = F.whorls || 1;
-    for (let w = 0; w < whorls; w++) for (let i = 0; i < m; i++) {
-      const az = (i + 0.5 + w * 0.25) / m * Math.PI * 2 + jit(0.05);
-      const lip = !!F.zygo && i === Math.floor(m / 2) && w === 0;
-      petal(az, size * (lip ? 1.25 : 1) * (1 - 0.12 * w) * (1 + jit(0.05)), 0, lip, birth + 0.004, lip ? g.base : g.tip, lip ? g.tip : g.base, w + (F.tepals ? 1 : 0));
+    // A petal (or a tepal): where it grows on the receptacle (u, higher nearer the middle), its angle
+    // round it, its length and width, how far it opens of a flat flower's (openBy), how it is cupped
+    // across, curved back along its length (droop: back if more than 0, in if less), turned about its
+    // midrib, and the fold it lay in in the bud.
+    const petal = (o) => P({ kind: 2, role: 'petal', u: o.u ?? 0.55, whorl: o.whorl || 0, openBy: o.openBy ?? 1, roll: o.roll ?? 0.3, rest: rot(0.06 + (o.tilt || 0), o.az, 0), size: [o.len, o.len * (o.wide ?? 1)], birth: o.birth ?? birth + 0.004, dur: 0.06, colour: o.colour ?? g.tip, colour2: o.colour2 ?? g.base, closed: o.closed ?? 0.05, opened: 0, cupG: (o.cup ?? F.cup) * (0.9 + 0.2 * r()), droop: o.droop ?? 0.15, recurve: o.recurve ?? F.recurve, twist: jit(0.12), falls: true, ground: ground(), lip: !!o.lip, foldKind: FOLDS.indexOf(o.fold || g.aestivation || 'none'), ...laminaOf('fan', o.genes || F, r, o.smooth ?? Math.max(0.88, F.petalSmooth), 0.085, o.margin || F.margin) });
+    const sepals = (len, wide, reflex) => { for (let i = 0; i < m; i++) P({ kind: 1, role: 'sepal', u: 0.3, rest: rot(0.1 + reflex, i / m * Math.PI * 2 + jit(0.05), jit(0.06)), size: [len * (1 + jit(0.06)), len * wide], birth, dur: 0.05, colour: g.green, closed: 0.05, opened: 0, cup: 0.2, twist: 0, droop: 0.1, foldKind: 1, ...laminaOf('fan', { fan: 3, spread: 0.3 }, r, 0.5, 0.07) }); };
+    const form = F.form || g.name;
+    if (form === 'rose') {
+      // A rose: many petals in a spiral (each the golden angle round from the last), the outer broad,
+      // open and their tips curled back, the inner smaller, more cupped and more upright, round the
+      // middle; from a pointed bud, its long sepals turning back.
+      sepals(size * 0.55, 0.35, 0.3);
+      const n = 5 * (F.whorls || 4) + Math.floor(r() * 4);
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1);
+        petal({ az: i * 2.39996 + jit(0.05), len: size * (1 - 0.42 * t) * (1 + jit(0.05)), wide: 1.3 - 0.2 * t, u: 0.4 + 0.55 * t, openBy: 1 - 0.85 * t, cup: 0.15 + 0.35 * t, droop: 0.7 * (1 - t) * (1 - t) - 0.2 * t, roll: 0.1, smooth: 1, birth: birth + 0.004 + 0.0004 * i });
+      }
+    } else if (form === 'tulip') {
+      // A tulip: six tepals in two whorls, deep cups opening only so far, a cup of them.
+      for (let w = 0; w < 2; w++) for (let i = 0; i < 3; i++) petal({ az: (i + 0.5 * w) / 3 * Math.PI * 2 + jit(0.05), len: size * (1 - 0.05 * w), wide: 1.3, u: 0.5 + 0.1 * w, whorl: w, openBy: 0.24 - 0.06 * w, cup: 0.28, droop: 0.35, roll: 0.1, smooth: 1 });
+    } else if (form === 'lily') {
+      // A lily: six narrow tepals from a trumpet, their ends curled right back.
+      for (let w = 0; w < 2; w++) for (let i = 0; i < 3; i++) petal({ az: (i + 0.5 * w) / 3 * Math.PI * 2 + jit(0.05), len: size * (1 + jit(0.05)), wide: 0.62 - 0.06 * w, u: 0.5 + 0.08 * w, whorl: w, openBy: 0.45, cup: 0.2, droop: 1.7, roll: 0.05 });
+    } else if (form === 'orchid') {
+      // An orchid: three narrow sepals, two broad petals beside the column, and the lip below it, cupped
+      // and ruffled forward.
+      for (let i = 0; i < 3; i++) petal({ az: i / 3 * Math.PI * 2 + jit(0.04), len: size * 0.95, wide: 0.5, u: 0.5, openBy: 1, cup: 0.2, droop: 0.1, roll: 0.05, birth });
+      for (const side of [-1, 1]) petal({ az: Math.PI / 3 * side + jit(0.04), len: size * 0.9, wide: 1.25, u: 0.62, whorl: 1, openBy: 1, cup: 0.15, droop: 0.05, roll: 0.05 });
+      petal({ az: Math.PI + jit(0.04), len: size * 0.85, wide: 1.15, u: 0.7, whorl: 1, openBy: 0.55, cup: 0.55, droop: -0.6, roll: 0, lip: true, colour: g.base, colour2: g.tip, genes: { fan: (F.fan || 9) + 2, spread: Math.min(1.3, F.spread * 1.25) }, margin: { scallop: 0.08, serrate: 0.03, teeth: 3 } });
+    } else if (form === 'allium') {
+      // An allium's floret: six small pointed tepals, a star.
+      for (let i = 0; i < 6; i++) petal({ az: i / 6 * Math.PI * 2 + jit(0.05), len: size, wide: 0.45, u: 0.5 + 0.05 * (i % 2), whorl: i % 2, openBy: 0.7, cup: 0.3, droop: 0.1, roll: 0.1 });
+    } else if (form === 'campanula') {
+      // A bellflower: five broad petals as one bell, only their lobes turning out at its rim.
+      sepals(size * 0.35, 0.25, 0.6);
+      for (let i = 0; i < m; i++) petal({ az: (i + 0.5) / m * Math.PI * 2 + jit(0.04), len: size * (1 + jit(0.04)), wide: 1.6, u: 0.5, openBy: 0.12, cup: 0.35, droop: 0.3, roll: 0, smooth: 1 });
+    } else if (form === 'hibiscus') {
+      // A hibiscus: five broad overlapping petals opening flat round a long column of stamens.
+      sepals(size * 0.3, 0.35, 0.2);
+      for (let i = 0; i < m; i++) petal({ az: (i + 0.5) / m * Math.PI * 2 + jit(0.04), len: size * (1 + jit(0.05)), wide: 1.35, u: 0.5, openBy: 0.9, cup: 0.1, droop: 0.25, roll: 0.15, smooth: 1 });
+    } else {
+      // Sepals (in a tepalled flower, the outer tepals), then a whorl or two of petals between them (a
+      // zygomorphic flower's lowest a lip, larger).
+      if (F.tepals) for (let i = 0; i < m; i++) petal({ az: i / m * Math.PI * 2 + jit(0.05), len: size * (1 + jit(0.05)), birth });
+      else sepals(size * 0.4, 1, 0);
+      const whorls = F.whorls || 1;
+      for (let w = 0; w < whorls; w++) for (let i = 0; i < m; i++) {
+        const lip = !!F.zygo && i === Math.floor(m / 2) && w === 0;
+        petal({ az: (i + 0.5 + w * 0.25) / m * Math.PI * 2 + jit(0.05), len: size * (lip ? 1.25 : 1) * (1 - 0.12 * w) * (1 + jit(0.05)), lip, colour: lip ? g.base : g.tip, colour2: lip ? g.tip : g.base, u: 0.55 + 0.1 * (w + (F.tepals ? 1 : 0)), whorl: w + (F.tepals ? 1 : 0), openBy: 1 - 0.22 * (w + (F.tepals ? 1 : 0)), genes: lip ? { fan: F.fan + 2, spread: Math.min(1.3, F.spread * 1.25) } : F });
+      }
     }
     // Stamens: a filament and its anther each.
-    for (let i = 0; i < (F.stamens || 0); i++) {
+    const column = form === 'hibiscus';
+    for (let i = 0; i < (column ? 0 : F.stamens || 0); i++) {
       const az = (i + 0.25) / Math.max(1, F.stamens) * Math.PI * 2 + jit(0.1);
       const len = size * F.stamenLen * (1 + jit(0.08));
       const fil = P({ kind: 0, role: 'filament', u: 0.7, rest: rot(0.25 + F.recurve * 0.3 + jit(0.06), az, 0), size: [len, size * 0.012], birth: birth + 0.015, dur: 0.05, colour: g.base.map((v) => v * 0.45 + 0.45), tipRatio: 0.7 });
@@ -1562,7 +1650,14 @@ function lifeOf(seed, n, g, clearing = true) {
     const fruit = g.fruit;
     const ovary = P({ kind: 3, role: 'ovary', u: 0.9, rest: rot(jit(0.04), 0), size: [size * 0.05, size * 0.09], birth: birth + 0.01, dur: 0.05, colour: g.green.map((v) => v * 0.8 + 0.1), florets: 3, fruit, fruitColour: fruit === 'berry' ? [0.75, 0.12, 0.08] : fruit === 'seedhead' ? [0.42, 0.33, 0.2] : g.fruitColour || [0.45, 0.42, 0.2] });
     if (ovary >= 0) {
-      const style = add({ kind: 0, role: 'style', parent: ovary, u: 1, rest: rot(jit(0.05), 0), size: [size * F.styleLen, size * 0.014], own: 0, birth: birth + 0.015, dur: 0.05, open, fade, colour: g.green.map((v) => v * 0.6 + 0.35), tipRatio: 0.8 });
+      // (an orchid's style is its column, stout and curved forward over the lip; a hibiscus's carries
+      // the stamens along it)
+      const orchid = form === 'orchid';
+      const style = add({ kind: 0, role: 'style', parent: ovary, u: 1, rest: rot(orchid ? 0.35 : jit(0.05), orchid ? Math.PI : 0), size: [size * (orchid ? 0.32 : F.styleLen), size * (orchid ? 0.06 : column ? 0.03 : 0.014)], own: 0, birth: birth + 0.015, dur: 0.05, open, fade, colour: orchid ? g.base.map((v) => v * 0.5 + 0.45) : column ? g.tip.map((v) => v * 0.7 + 0.25) : g.green.map((v) => v * 0.6 + 0.35), tipRatio: orchid ? 0.9 : 0.8 });
+      if (style >= 0 && column) for (let i = 0; i < (F.stamens || 0); i++) {
+        const fil = add({ kind: 0, role: 'filament', parent: style, u: 0.5 + 0.45 * (i / F.stamens), rest: rot(1.1 + jit(0.2), i * 2.39996, 0), size: [size * 0.06, size * 0.006], own: 0, birth: birth + 0.016, dur: 0.05, open, fade, colour: g.tip.map((v) => v * 0.6 + 0.3), tipRatio: 0.7 });
+        if (fil >= 0) add({ kind: 3, role: 'anther', parent: fil, u: 1, rest: rot(1.2 + jit(0.25), jit(0.3)), size: [size * 0.02, size * 0.04], own: 0, birth: birth + 0.02, dur: 0.04, open, fade, colour: [0.86, 0.64, 0.16], florets: 2 });
+      }
       if (style >= 0) for (let i = 0; i < 3; i++) add({ kind: 3, role: 'stigma', parent: style, u: 1, rest: rot(0.7, i / 3 * Math.PI * 2 + jit(0.1)), size: [size * 0.018, size * 0.035], own: 0, birth: birth + 0.02, dur: 0.04, open, fade, colour: [0.9, 0.86, 0.6], florets: 3 });
     }
     if (firstFlower === null) { firstFlower = birth; leafAreaAtFlower = areaNow; }
@@ -1587,7 +1682,7 @@ function lifeOf(seed, n, g, clearing = true) {
       const fit = Math.min(size, pedicel * sep / 1.4);
       for (let i = 0; i < F.count; i++) {
         const ring = Math.sqrt((i + 0.5) / F.count);
-        const p = internode(ped, pedicel * (0.9 + 0.2 * r()), 0.15 + 0.85 * ring + jit(0.06), i * 2.39996 + jit(0.1), t0 + 0.004);
+        const p = internode(ped, pedicel * (0.9 + 0.2 * r()), 0.15 + (F.sphere ? 2.5 : 0.85) * ring + jit(0.06), i * 2.39996 + jit(0.1), t0 + 0.004);
         if (p >= 0) flowerAt(p, t0 + 0.02 + 0.002 * i, fit * (0.9 + 0.2 * r()));
       }
     } else {
@@ -1732,6 +1827,13 @@ function lifeOf(seed, n, g, clearing = true) {
     // (it lies from its foot, A, along dir: its length the lie's turn carries along -z)
     q.ground = { at: [spot.A[0], -0.037 + 0.002 * layer, spot.A[2]], turn: Math.atan2(-spot.dir[0], -spot.dir[2]), flip: false };
   }
+  // Each part's look: its species' finish (its leaves waxy or matte, a zonal leaf's band, hairs' or a
+  // velvet petal's sheen).
+  const look = LOOKS[g.name] || {};
+  for (const q of parts) {
+    const k2 = q.role === 'petal' ? look.petal : q.kind === 1 ? look.leaf : null;
+    if (k2) { q.gloss = k2[0]; q.zonal = q.role === 'blade' ? k2[1] : 0; q.sheen = k2[2]; }
+  }
   // Room between organs: moved apart where any would pass through each other (clearLife).
   const life = { parts, senesce, pot: potOf(seed) };
   const clear = clearing ? clearLife(life) : { moves: 0, left: 0 };
@@ -1740,7 +1842,7 @@ function lifeOf(seed, n, g, clearing = true) {
 
 /** The meshes for a life's parts, all in one buffer: each vertex in its part's own frame. */
 function meshOf(parts, pot) {
-  const out = [];
+  const out = meshOut();
   parts.forEach((q, id) => {
     if (q.kind === 0) tube(q.role === 'filament' || q.role === 'style' ? 5 : 9, q.role === 'stem' || q.role === 'rachis' || q.role === 'petiole' ? 10 : 2, 0, id, out);
     else if (q.kind === 1 || q.kind === 2) {
@@ -1756,14 +1858,9 @@ function meshOf(parts, pot) {
           const [hw, dhw] = hwAt(q.hw, y);
           pts.push([[x, y, hw], [dhw, side, 0], [x, y]]);
         }
-        const put = (p) => pushV(out, p[0], p[1], p[2], id, q.kind);
-        for (let a2 = 0; a2 < nu; a2++) for (let b2 = 0; b2 < nv; b2++) {
-          const i0 = a2 * (nv + 1) + b2, i1 = i0 + nv + 1;
-          put(pts[i0]); put(pts[i1]); put(pts[i1 + 1]);
-          put(pts[i0]); put(pts[i1 + 1]); put(pts[i0 + 1]);
-        }
+        grid(out, pts, nu, nv, id, q.kind);
       };
-      lam(1, q.kind === 2 ? 12 : 14, q.kind === 2 ? 18 : 22);
+      lam(1, q.kind === 2 ? 14 : 16, q.kind === 2 ? 36 : 44);
       if (q.fleshy) lam(-1, 10, 12);
     } else if (q.kind === 3) {
       if (q.role === 'anther' || q.role === 'stigma') capsule(3, id, out);
@@ -1781,7 +1878,7 @@ function meshOf(parts, pot) {
       const nl = Math.hypot(...nn) || 1;
       const P = (rr, y, a) => [Math.cos(a) * rr, y, Math.sin(a) * rr];
       const N = (a) => [Math.cos(a) * nn[0] / nl, nn[1] / nl, Math.sin(a) * nn[0] / nl];
-      const put = (p0, nv, u, v) => out.push(...p0, ...nv, u, v, part, kind);
+      const put = (p0, nv, u, v) => pushV(out, p0, nv, [u, v], part, kind);
       put(P(r0, y0, a0), N(a0), k / sides, i); put(P(r1, y1, a0), N(a0), k / sides, i + 1); put(P(r1, y1, a1), N(a1), (k + 1) / sides, i + 1);
       put(P(r0, y0, a0), N(a0), k / sides, i); put(P(r1, y1, a1), N(a1), (k + 1) / sides, i + 1); put(P(r0, y0, a1), N(a1), (k + 1) / sides, i);
     }
@@ -1792,28 +1889,7 @@ function meshOf(parts, pot) {
   // The surface: a wide disc at the pot's foot, fading into the dark.
   lathe([[6, pot.base], [0, pot.base]], 6, potPart);
   void bottom;
-  return new Float32Array(out);
-}
-/** A sheet whose f(u, v) gives [x, y, z, planar x, planar y]: the planar ones go to the shader as uv. */
-function sheetPlanar(f, nu, nv, kind, part, out) {
-  const pts = [];
-  for (let a = 0; a <= nu; a++) for (let b = 0; b <= nv; b++) {
-    const u = a / nu, v = b / nv * 2 - 1;
-    const p = f(u, v);
-    const d = 0.004;
-    const ua = f(Math.max(0, u - d), v), ub = f(Math.min(1, u + d), v), va = f(u, Math.max(-1, v - d)), vb = f(u, Math.min(1, v + d));
-    const eu = [0, 1, 2].map((i) => ub[i] - ua[i]), ev = [0, 1, 2].map((i) => vb[i] - va[i]);
-    let n = [eu[1] * ev[2] - eu[2] * ev[1], eu[2] * ev[0] - eu[0] * ev[2], eu[0] * ev[1] - eu[1] * ev[0]];
-    const l = Math.hypot(...n);
-    n = l > 1e-9 ? n.map((x) => x / l) : [0, 0, 1];
-    pts.push([[p[0], p[1], p[2]], n, [p[3], p[4]]]);
-  }
-  const put = (q) => pushV(out, q[0], q[1], q[2], part, kind);
-  for (let a = 0; a < nu; a++) for (let b = 0; b < nv; b++) {
-    const i0 = a * (nv + 1) + b, i1 = i0 + nv + 1;
-    put(pts[i0]); put(pts[i1]); put(pts[i1 + 1]);
-    put(pts[i0]); put(pts[i1 + 1]); put(pts[i0 + 1]);
-  }
+  return { data: new Float32Array(out.v), index: new Uint32Array(out.i) };
 }
 /** Each sheet's veins as texels (SEG a part, two texels each: x0, y0, x1, y1; w0, w1), widest first. */
 function veinTexels(parts) {
@@ -2048,11 +2124,12 @@ ${LAMINA_GLSL}
 vec4 part(int i, int k) { return texelFetch(uParts, ivec2(k, i), 0); }
 // Rodrigues: v turned by angle a about the unit axis k.
 vec3 turn(vec3 v, vec3 k, float a) { float c = cos(a), s = sin(a); return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c); }
-void placePart(int i, vec3 pos, vec3 nrm, float kindF, out vec3 w, out vec3 n) {
+void placePart(int i, vec3 pos, vec3 nrm, float kindF, out vec3 w, out vec3 n, out vec3 tu, out vec3 tv) {
   vec4 a = part(i, 0), bx = part(i, 1), by = part(i, 2), bz = part(i, 3), ex = part(i, 6);
   mat3 m = mat3(bx.xyz, by.xyz, bz.xyz);
   int kind = int(kindF + 0.5);
   vec3 local, ln;
+  tu = vec3(0.0); tv = vec3(0.0);
   if (kind == 0) {
     // A tube: radius r0 at its foot to r0 x tip at its end, along an arc of angle ex.z toward ex.xy.
     float L = by.w * a.w, r = bx.w * a.w * mix(1.0, bz.w, pos.y);
@@ -2076,6 +2153,7 @@ void placePart(int i, vec3 pos, vec3 nrm, float kindF, out vec3 w, out vec3 n) {
     vec3 S = vec3(bx.w, by.w, bx.w) * a.w;
     local = p * S;
     ln = cross(px * S, py * S) * nrm.y;
+    tu = m * (px * S); tv = m * (py * S);
   } else {
     local = pos * vec3(bx.w, by.w, bx.w) * a.w;
     ln = nrm / vec3(max(bx.w, 1e-3), max(by.w, 1e-3), max(bx.w, 1e-3));
@@ -2090,17 +2168,20 @@ in vec2 aUv;
 in vec2 aPart;
 uniform sampler2D uParts;
 uniform mat4 uView, uProj, uLight;
-out vec3 vW, vN, vLocal;
+out vec3 vW, vN, vLocal, vTu, vTv;
 out vec2 vUv;
 out vec4 vShadow;
 flat out vec4 vCol, vCol2;
 flat out float vKind, vBend;
 flat out int vPart;
+flat out vec4 vLook;
 ${PART_GLSL}
 void main() {
   int i = int(aPart.x + 0.5);
-  vec3 w, n;
-  placePart(i, aPos, aNrm, aPart.y, w, n);
+  vec3 w, n, tu, tv;
+  placePart(i, aPos, aNrm, aPart.y, w, n, tu, tv);
+  vTu = tu; vTv = tv;
+  vLook = part(i, 7);
   vLocal = aPos;
   vPart = i;
   vBend = 0.0;
@@ -2123,8 +2204,8 @@ uniform mat4 uLight;
 ${PART_GLSL}
 void main() {
   int i = int(aPart.x + 0.5);
-  vec3 w, n;
-  placePart(i, aPos, aNrm, aPart.y, w, n);
+  vec3 w, n, tu, tv;
+  placePart(i, aPos, aNrm, aPart.y, w, n, tu, tv);
   gl_Position = (part(i, 0).w <= 0.0) ? vec4(2.0, 2.0, 2.0, 1.0) : uLight * vec4(w, 1.0);
 }`;
 // The normals reading: the lamina function, run on the GPU for sampled points of a leaf, its place and
@@ -2153,18 +2234,20 @@ const DEPTH_FS = `out vec4 o;\nvoid main() { o = vec4(1.0); }`;
 // leaves and petals; each lamina's own veins, the petals' colours from their foot to their edge, the
 // pot's finish, the soil and the surface.
 const PLANT_FS = `
-in vec3 vW, vN, vLocal;
+in vec3 vW, vN, vLocal, vTu, vTv;
 in vec2 vUv;
 in vec4 vShadow;
 flat in vec4 vCol, vCol2;
 flat in float vKind, vBend;
 flat in int vPart;
+flat in vec4 vLook;
 out vec4 o;
 uniform vec3 uEye, uKey, uKeyCol, uFill, uRim;
 uniform sampler2D uShadowMap;
 uniform sampler2D uVeins;
 uniform int uTaps;
 uniform float uBase;
+uniform vec2 uPot;
 ${Kit.glsl.noise}
 const float PI = 3.14159265;
 float ggx(float nh, float a) { float a2 = a * a; float d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (PI * d * d); }
@@ -2172,9 +2255,11 @@ float smith(float nv, float nl, float a) { float k = a * 0.5; return nv / (nv * 
 float segDist(vec2 p, vec2 a, vec2 b, out float h) { vec2 pa = p - a, ba = b - a; h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0); return length(pa - ba * h); }
 // How near one of the lamina's own veins the point is, 0 to 1: the skeleton its outline was grown from,
 // each segment as wide as the water it carries.
-float veinAt(vec2 p, int count) {
+// (and ridge, its height there: a rounded ridge along each vein, as high as the vein is wide)
+float veinAt(vec2 p, int count, out float ridge) {
   float px = max(fwidth(p.x), fwidth(p.y)) * 0.7;
   float best = 0.0;
+  ridge = 0.0;
   for (int j = 0; j < ${SEG}; j++) {
     if (j >= count) break;
     vec4 s = texelFetch(uVeins, ivec2(j * 2, vPart), 0);
@@ -2183,8 +2268,24 @@ float veinAt(vec2 p, int count) {
     float d = segDist(p, s.xy, s.zw, h);
     float wid = mix(w.x, w.y, h) * 0.5;
     best = max(best, 1.0 - smoothstep(wid, wid + px, d));
+    float r = 1.0 - smoothstep(0.0, wid * 2.6 + 0.004, d);
+    ridge = max(ridge, r * r * (3.0 - 2.0 * r) * min(1.0, wid * 40.0 + 0.25));
   }
   return best;
+}
+// A lamina's normal with a height field over its planar place added (its gradient there from the
+// height's and the place's own screen differences), by its surface's partials.
+vec3 relief(vec3 n, float hgt) {
+  vec2 ux = dFdx(vUv), uy = dFdy(vUv);
+  float det = ux.x * uy.y - ux.y * uy.x;
+  if (abs(det) < 1e-12 || dot(vTu, vTu) < 1e-14) return n;
+  float hx = dFdx(hgt), hy = dFdy(hgt);
+  float hu = (hx * uy.y - ux.y * hy) / det, hv = (ux.x * hy - uy.x * hx) / det;
+  vec3 b = cross(vTu + hu * n, vTv + hv * n);
+  float l = length(b);
+  if (l < 1e-12) return n;
+  b /= l;
+  return dot(b, n) < 0.0 ? -b : b;
 }
 float shadowed(vec4 s) {
   vec3 p = s.xyz / s.w * 0.5 + 0.5;
@@ -2205,9 +2306,13 @@ void main() {
   vec3 v = normalize(uEye - vW);
   int kind = int(vKind + 0.5);
   if (dot(n, v) < 0.0 && kind <= 3) n = -n;
+  bool front = gl_FrontFacing;
   vec3 albedo = vCol.rgb;
-  float rough = 0.55, thin = 0.0;
+  float rough = 0.55, thin = 0.0, sheen = 0.0;
   vec3 through = vec3(0.0);
+  // (each species' finish: vLook.x glossy, 0 matte to 1 waxy; .y a zonal leaf's band; .z a velvet's or
+  // hairs' sheen)
+  float gloss = vLook.x;
   if (kind == 0) {
     // A stem, a petiole, a filament: its vascular bundles as faint ridges along it, a fine bloom.
     float ridge = 0.5 + 0.5 * cos(vUv.x * 6.2831853 * 8.0);
@@ -2217,24 +2322,35 @@ void main() {
   } else if (kind == 1) {
     // A leaf or a sepal: its veins lighter and raised, the lamina between finely mottled, waxy above;
     // light through it greener, less through the veins.
-    float vein = veinAt(vUv, int(vCol2.w + 0.5) % 100);
+    float ridge;
+    float vein = veinAt(vUv, int(vCol2.w + 0.5) % 100, ridge);
+    // (its veins sunk into its upper face and standing out beneath, its cells a fine grain)
+    float cells = noise2(vUv * vec2(260.0, 220.0));
+    n = relief(n, (dot(vN, v) > 0.0 ? -1.0 : 1.0) * ridge * 0.003 + cells * 0.00003);
     albedo *= 0.9 + 0.16 * noise2(vUv * vec2(90.0, 60.0)) + 0.06 * noise2(vUv * 14.0);
-    albedo = mix(albedo, albedo * 1.4 + vec3(0.03, 0.04, 0.0), vein * 0.7);
-    n = normalize(n + 0.16 * vein * normalize(cross(n, vec3(0.0, 1.0, 0.0)) + 1e-3));
-    rough = 0.4; thin = 1.0;
-    through = albedo * vec3(1.05, 1.5, 0.55) * (1.0 - 0.5 * vein);
+    // (a zonal leaf: a dark band round it, part way out)
+    float rr = length(vUv);
+    albedo = mix(albedo, albedo * vec3(0.38, 0.24, 0.2), min(1.0, vLook.y * 1.15) * exp(-pow((rr - 0.5) / 0.13, 2.0)) * (0.8 + 0.2 * noise2(vUv * 30.0)));
+    albedo = mix(albedo, albedo * 1.35 + vec3(0.03, 0.04, 0.0), vein * 0.6);
+    rough = mix(0.7, 0.3, gloss); thin = 1.0; sheen = vLook.z;
+    // (a fleshy leaf lets little light through)
+    through = albedo * vec3(1.0, 1.55, 0.5) * (1.0 - 0.55 * vein) * (1.0 - 0.8 * vLook.w);
   } else if (kind == 2) {
     // A petal: from its foot's colour to its tip's, its veins a deeper shade, its fine cells catching
     // the light; wilting, it dulls.
     vec3 tip = vCol.rgb, foot = vCol2.rgb;
     float u = length(vUv);
     albedo = mix(foot, tip, smoothstep(0.0, 0.55, u));
-    float vein = veinAt(vUv, int(vCol2.w + 0.5) % 100);
-    albedo = mix(albedo, albedo * vec3(0.76, 0.68, 0.8), vein * 0.5);
-    albedo *= 0.93 + 0.1 * noise2(vUv * vec2(160.0, 120.0));
+    float ridge;
+    float vein = veinAt(vUv, int(vCol2.w + 0.5) % 100, ridge);
+    // (fine veins fanning out, a little deeper in colour and in relief; the cells' grain)
+    float fan = 0.5 + 0.5 * cos(atan(vUv.x, max(vUv.y, 1e-3)) * 70.0 + noise2(vUv * 9.0) * 3.0);
+    n = relief(n, (ridge * 0.6 + fan * 0.25 * smoothstep(0.05, 0.3, u)) * 0.0012 + noise2(vUv * vec2(300.0, 260.0)) * 0.00008);
+    albedo = mix(albedo, albedo * vec3(0.72, 0.62, 0.78), vein * 0.45 + fan * 0.08);
+    albedo *= 0.94 + 0.08 * noise2(vUv * vec2(160.0, 120.0));
     albedo = mix(albedo, albedo * vec3(0.7, 0.55, 0.4), vCol.w * 0.6);
-    rough = 0.55; thin = 1.0;
-    through = albedo * 1.35;
+    rough = mix(0.75, 0.35, gloss); thin = 1.0; sheen = vLook.z;
+    through = albedo * 1.45;
   } else if (kind == 3) {
     float what = vCol2.w;
     if (what > 1.5 && what < 2.5) {
@@ -2252,11 +2368,15 @@ void main() {
     rough = vCol2.w;
   } else if (kind == 5) {
     albedo = vec3(0.12, 0.08, 0.05) * (0.6 + 0.8 * hash12(floor(vW.xz * 300.0)));
+    // (darker toward the pot's wall, in its shade)
+    albedo *= 0.55 + 0.45 * smoothstep(uPot.y - 0.02, uPot.y - 0.11, length(vW.xz));
     rough = 0.95;
   } else if (kind == 6) {
     // The surface the pot stands on: dark, its grain, fading into the studio's dark away from the pot.
     float d = length(vW.xz);
     albedo = vec3(0.045, 0.038, 0.033) * (0.85 + 0.15 * noise2(vW.xz * vec2(3.0, 40.0))) * exp(-d * d * 1.2);
+    // (the pot's soft contact shadow round its foot: the light from the room it hides)
+    albedo *= 0.25 + 0.75 * smoothstep(uPot.x - 0.01, uPot.x + 0.22, d);
     rough = 0.85;
   }
   // Light: the key (with its shadow), the fill, the rim; a soft sky above and the warm floor below.
@@ -2273,8 +2393,15 @@ void main() {
     float F = 0.04 + 0.96 * pow(1.0 - vh, 5.0);
     float spec = ggx(nh, a) * smith(nv, nl, a) * F / max(4.0 * nv * nl, 1e-3);
     if (thin > 0.0) spec = min(spec, 0.6) * smoothstep(0.03, 0.35, nv);
-    col += tints[i] * (albedo / PI * nl * (1.0 - F) + spec * nl);
-    if (thin > 0.0) col += tints[i] * through * pow(max(dot(-n, l), 0.0), 1.5) * 0.18;
+    // (a leaf or a petal: the light wraps into it, scattered within, and a velvet or hairs catch it
+    // at the edges; light through it from behind, more toward the eye)
+    float wrap = thin > 0.0 ? max(0.0, (dot(n, l) + 0.35) / 1.35) : nl;
+    col += tints[i] * (albedo / PI * wrap * (1.0 - F) + spec * nl);
+    if (thin > 0.0) {
+      col += tints[i] * albedo * sheen * pow(1.0 - nv, 3.0) * wrap * 0.6;
+      float back = max(dot(-n, l), 0.0);
+      col += tints[i] * through * (pow(back, 1.5) * 0.22 + pow(max(dot(-l, v), 0.0), 6.0) * back * 0.35);
+    }
   }
   col += albedo * mix(vec3(0.05, 0.04, 0.035), vec3(0.08, 0.09, 0.11), 0.5 + 0.5 * n.y);
   o = vec4(col, 1.0);
@@ -2338,7 +2465,7 @@ const A0 = 0.0015 * 0.0015, PIPE = 0.00022;
 // (no stem thicker than about 22 mm across: the pipe model's growth eased off toward that)
 const R_MAX = 0.011;
 const radiusOf = (load) => R_MAX * Math.tanh(Math.sqrt(A0 + PIPE * load) / R_MAX);
-const PART_TEXELS = 7;
+const PART_TEXELS = 8;
 const axisRole = (q) => q.kind === 0 && (q.role === 'stem' || q.role === 'rachis' || q.role === 'petiole');
 const tm3 = (m) => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 const mv3 = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
@@ -2505,6 +2632,13 @@ function poseLife(life, age, opts) {
       const r0 = Math.min(cap, radiusOf(load[i])), r1 = Math.min(cap, radiusOf(load[i] - (q.role === 'petiole' ? 0 : q.size[0] * 0.02 * growth[i])));
       sx = r0 * ease(growth[i] * 3); tip = Math.min(1, r1 / r0); sy = q.size[0] * grownEase;
       radii[i] = [r0, r1];
+      // (a fern's young frond, a crozier: its coiled rachis stout and long enough to coil from the
+      // first, slimming and lengthening as it uncoils)
+      if (q.role === 'rachis' && (q.curl || 0) >= 1) {
+        const young = (1 - grownEase) * ease(growth[i] * 4);
+        sx = Math.max(sx, 0.0045 * young); tip = Math.max(tip, Math.min(1, young * 3));
+        sy = q.size[0] * (grownEase + 0.4 * young);
+      }
     } else if (q.kind === 0) {
       sy = q.size[0] * grownEase * (0.35 + 0.65 * bloom); tip = q.tipRatio || 1; sx = q.size[1] * ease(grownEase * 3);
       scale *= 1 - 0.7 * ease((age - dies) / 0.03);
@@ -2533,7 +2667,10 @@ function poseLife(life, age, opts) {
     if (scale > 0) {
       alive++;
       const end = q.kind === 0 ? arcAt(w, 1).at : [pivot[0] + basis[1] * len, pivot[1] + basis[4] * len, pivot[2] + basis[7] * len];
-      for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], pivot[j] - len * 0.6, end[j]); hi[j] = Math.max(hi[j], pivot[j] + len * 0.6, end[j]); }
+      // (a stalk from its foot to its end; a leaf or a petal round its middle, as wide as half its length)
+      const half = q.kind === 1 || q.kind === 2 ? len * 0.5 : q.kind === 3 ? len * 0.5 : 0;
+      const mid = pivot.map((v, j) => (v + end[j]) / 2);
+      for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], pivot[j], end[j], mid[j] - half); hi[j] = Math.max(hi[j], pivot[j], end[j], mid[j] + half); }
     }
     if (!out) return;
     const yellow = [0.66, 0.58, 0.16], brown = [0.32, 0.2, 0.1];
@@ -2557,6 +2694,7 @@ function poseLife(life, age, opts) {
     if (q.kind === 0) out.set([b[0], b[1], th, 0], o + 24);
     else if (q.kind === 1 || q.kind === 2) out.set(laminaShape(q, fall), o + 24);
     else out.set([0, 0, 0, 0], o + 24);
+    out.set([q.gloss ?? 0.4, q.zonal || 0, q.sheen || 0, q.fleshy ? 1 : 0], o + 28);
   };
   if (only) {
     // (only those parts, in order, parents first, the rest as in the pose it starts from)
@@ -2567,7 +2705,9 @@ function poseLife(life, age, opts) {
   return { world, radii, growth, scales, looks, organs, length, alive, fallen, fruits, lo, hi, load };
 }
 /** A lamina's shape parameters for its surface function: cup, twist, droop, fleshy. */
-const laminaShape = (q, fall = 0) => [(q.cupG ?? q.cup ?? 0.2) * (1 - 0.92 * fall), (q.twist || 0) * (1 - fall), (q.droop ?? 0.15) * (1 - fall), q.fleshy ? 1 : 0];
+// (A lamina's own z is its lower face (abaxial): its cup turns its edges up, toward its upper face, and
+// its droop its tip down, so both go in against z.)
+const laminaShape = (q, fall = 0) => [-(q.cupG ?? q.cup ?? 0.2) * (1 - 0.92 * fall), (q.twist || 0) * (1 - fall), -(q.droop ?? 0.15) * (1 - fall), q.fleshy ? 1 : 0];
 
 
 // ---- Room between organs ----
@@ -3092,12 +3232,12 @@ Kit.start({
     const frameFor = () => {
       const life = lifeOf(k.seed, -1, species, false);
       const still = { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor: 0.01, fill: false };
-      let lo = [-0.4, potShape.base, -0.4], hi = [0.4, 0.3, 0.4];
-      for (const a of [0.45, 0.6, 0.72]) {
+      let lo = [-0.15, -0.04, -0.15], hi = [0.15, 0.15, 0.15];
+      for (const a of [0.35, 0.5, 0.65, 0.8]) {
         const f = poseAll(life, a, still);
         lo = lo.map((v, j) => Math.min(v, f.lo[j])); hi = hi.map((v, j) => Math.max(v, f.hi[j]));
       }
-      return { lo: lo.map((v) => v * 1.08), hi: hi.map((v) => v * 1.08) };
+      return { lo: lo.map((v) => v * 1.05), hi: hi.map((v) => v * 1.05) };
     };
     // Lives are planned in a worker running this script's own planning code (to the page's start), so
     // the window's thread never waits for one; where a worker cannot run, on the page.
@@ -3133,14 +3273,26 @@ Kit.start({
       };
     })();
     let grown = null, waiting = null;
+    // A mesh on the GPU: its vertices, its triangles' indices, and the vertex arrays for the scene and the
+    // shadow; and let go of again.
+    const layout = [['aPos', 3], ['aNrm', 3], ['aUv', 2], ['aPart', 2]];
+    const drawable = (mesh) => {
+      const buf = k.buffer(mesh.data), ibuf = gl.createBuffer();
+      const vao = k.mesh(prog, [{ buffer: buf, layout }]), dvao = k.mesh(depthProg, [{ buffer: buf, layout }]);
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibuf);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.index, gl.STATIC_DRAW);
+      gl.bindVertexArray(dvao);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibuf);
+      gl.bindVertexArray(null);
+      return { buf, ibuf, vao, dvao, count: mesh.index.length };
+    };
+    const letGo = (d) => { gl.deleteBuffer(d.buf); gl.deleteBuffer(d.ibuf); gl.deleteVertexArray(d.vao); gl.deleteVertexArray(d.dvao); };
     // The pot alone, while the life it holds is being planned.
     const potAlone = () => {
       if (waiting && waiting.seed === k.seed) return waiting;
-      if (waiting) { gl.deleteBuffer(waiting.buf); gl.deleteVertexArray(waiting.vao); gl.deleteVertexArray(waiting.dvao); }
-      const mesh = meshOf([], potShape);
-      const buf = k.buffer(mesh);
-      const layout = [['aPos', 3], ['aNrm', 3], ['aUv', 2], ['aPart', 2]];
-      waiting = { seed: k.seed, n: -2, planning: true, genome: { name: species.name, mutations: [] }, life: { parts: [], energy: null }, tips: [], tipsEnding: 0, buf, count: mesh.length / 10, vao: k.mesh(prog, [{ buffer: buf, layout }]), dvao: k.mesh(depthProg, [{ buffer: buf, layout }]) };
+      if (waiting) letGo(waiting);
+      waiting = { seed: k.seed, n: -2, planning: true, genome: { name: species.name, mutations: [] }, life: { parts: [], energy: null }, tips: [], tipsEnding: 0, ...drawable(meshOf([], potShape)) };
       return waiting;
     };
     const lifeFor = (n) => {
@@ -3149,9 +3301,7 @@ Kit.start({
       const life = planner.get(k.seed, n, genome);
       if (!life) return null;
       const mesh = meshOf(life.parts, potShape);
-      if (grown) { gl.deleteBuffer(grown.buf); gl.deleteVertexArray(grown.vao); gl.deleteVertexArray(grown.dvao); }
-      const buf = k.buffer(mesh);
-      const layout = [['aPos', 3], ['aNrm', 3], ['aUv', 2], ['aPart', 2]];
+      if (grown) letGo(grown);
       gl.bindTexture(gl.TEXTURE_2D, veinTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SEG * 2, MAX_PARTS, 0, gl.RGBA, gl.FLOAT, veinTexels(life.parts));
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -3163,7 +3313,7 @@ Kit.start({
       // (a bud aborted for want of room is not there)
       P.forEach((q, i) => { if (!q.aborted && stemAxis(q) && !q.kids.some((c) => !P[c].aborted && stemAxis(P[c]))) tips.push(i); });
       const organ = (i) => P[i].kids.some((c) => !P[c].aborted && ['petiole', 'blade', 'receptacle'].includes(P[c].role));
-      grown = { n, genome, life, tips, tipsEnding: tips.filter(organ).length, buf, count: mesh.length / 10, vao: k.mesh(prog, [{ buffer: buf, layout }]), dvao: k.mesh(depthProg, [{ buffer: buf, layout }]) };
+      grown = { n, genome, life, tips, tipsEnding: tips.filter(organ).length, ...drawable(mesh) };
       return grown;
     };
 
@@ -3178,11 +3328,6 @@ Kit.start({
       path = { key, dirs };
       return dirs;
     };
-    // The harness's reading (`jumps`): that no part pops in or jumps in plant time (a frame at a fast rate
-    // samples plant time far apart, as a time-lapse does; the growth itself is continuous). Round each
-    // moment a part starts, grows in, opens, fades, dies or falls, and 200 more through the life: the
-    // plant a plant-minute either side, and the change across it (how far any part's foot moved, how
-    // much its length and size changed) against the changes over the plant-minutes before and after.
     // The harness's reading (`intersections`): the life's organs, as planned, posed at stages of it
     // other than those it was planned at, held still, leaning full to each side and swaying (an onset's
     // knock, the room's air): any two passing through each other, or one into its pot or soil (their
@@ -3277,6 +3422,11 @@ Kit.start({
         ok: maxErr < 2 && jsErr < 0.5 && posErr < 1e-4 && Math.min(...folding) > 10 && changes.none < 1e-3,
       };
     };
+    // The harness's reading (`jumps`): that no part pops in or jumps in plant time (a frame at a fast rate
+    // samples plant time far apart, as a time-lapse does; the growth itself is continuous). Round each
+    // moment a part starts, grows in, opens, fades, dies or falls, and 200 more through the life: the
+    // plant a plant-minute either side, and the change across it (how far any part's foot moved, how
+    // much its length and size changed) against the changes over the plant-minutes before and after.
     let jumps = null;
     let lastRate = null, rateChange = null;
     let loadedAt = null;
@@ -3374,7 +3524,7 @@ Kit.start({
         const fallFor = 10 / (lifespan * 1440);
         const now = poseAll(g.life, age, { spur, open, drop, sway, lean: [lean[0], 0, lean[2]], leanBy: 0.05 * leanH, fallFor, fill: true });
         // The pot, the soil and the surface (the pot's part).
-        { const o = (MAX_PARTS - 1) * PART_TEXELS * 4; const p = potShape; partData.set([0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, ...p.c, 0, ...p.c, p.rough, 0, 0, 0, 0], o); }
+        { const o = (MAX_PARTS - 1) * PART_TEXELS * 4; const p = potShape; partData.set([0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, ...p.c, 0, ...p.c, p.rough, 0, 0, 0, 0, 0, 0, 0, 0], o); }
         gl.bindTexture(gl.TEXTURE_2D, partTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, PART_TEXELS, MAX_PARTS, 0, gl.RGBA, gl.FLOAT, partData);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -3420,13 +3570,43 @@ Kit.start({
         const lo = frame.lo, hi = frame.hi;
         const aspect = k.width / k.height;
         const fovy = 0.6;
-        const cx = (lo[0] + hi[0]) / 2, cy = (Math.min(lo[1], potShape.base) + hi[1]) / 2;
-        const halfH = (hi[1] - Math.min(lo[1], potShape.base)) / 2 * 1.04;
-        const halfW = Math.max(hi[0] - cx, cx - lo[0], potShape.top + 0.05) * 1.04;
-        const dist = Math.max(halfH / Math.tan(fovy / 2), halfW / (Math.tan(fovy / 2) * aspect)) + Math.max(hi[2], 0.3) * 0.6;
-        const eye = [cx, cy + dist * 0.18, dist];
-        const view = Kit.m4.lookAt(eye, [cx, cy, 0], [0, 1, 0]);
-        const proj = Kit.m4.perspective(fovy, aspect, 0.05, 60);
+        // (the grown plant, soil to top, about two thirds of the picture's height, the pot below it, at least
+        // its rim and a little of its side; and the plant's width, and the pot's, within its width)
+        const cx = 0, plantH = hi[1] + 0.04;
+        const halfW = Math.max(hi[0], -lo[0], potShape.top + potShape.lip) * 1.06;
+        const H = Math.max(plantH / 0.78, 2 * halfW / aspect);
+        const viewTop = hi[1] + 0.05 * H, viewBottom = Math.min(viewTop - H, -0.12);
+        const cy = (viewTop + viewBottom) / 2, halfH = (viewTop - viewBottom) / 2;
+        const dist = halfH / Math.tan(fovy / 2) + Math.max(hi[2], 0.2) * 0.15;
+        let eye = [cx, cy + dist * 0.18, dist], at = [cx, cy, 0], near = 0.05;
+        // (`closeup=flower`, `bud` or `leaf`, for a look: the camera on the largest open flower, a bud or the
+        // largest grown leaf now)
+        const close = real ? k.param('closeup', '') : '';
+        if (close === 'flower' || close === 'leaf' || close === 'bud') {
+          let best = -1, size = 0;
+          P.forEach((q, i) => {
+            const w = now.world[i];
+            if (!w || w.scale <= 0 || w.fall > 0) return;
+            const s2 = close === 'bud' ? (q.role === 'receptacle' && now.looks[i].bloom < 0.25 && now.growth[i] > 0.6 ? w.scale * (1 + now.looks[i].bloom) : 0) : close === 'flower' ? (q.role === 'receptacle' && now.looks[i].bloom > 0.3 && now.looks[i].fade < 0.05 ? P.filter((c) => c.parent === i && c.role === 'petal').reduce((m, c) => Math.max(m, c.size[0]), 0) * w.scale * now.looks[i].bloom ** 4 : 0)
+              : (q.role === 'blade' && now.growth[i] > 0.95 ? w.len : 0);
+            if (s2 > size) { size = s2; best = i; }
+          });
+          if (best >= 0) {
+            const w = now.world[best];
+            at = close !== 'leaf' ? w.pivot : w.pivot.map((v, j) => v + w.basis[3 * j + 1] * w.len * 0.5);
+            const d = (close === 'bud' ? 0.05 : size * (close === 'flower' ? 1.5 : 0.75)) / Math.tan(fovy / 2);
+            // (a flower from half way between its axis and the room's side, a leaf at its face)
+            let dir = close !== 'leaf' ? [w.basis[1], w.basis[4], w.basis[7]] : [w.basis[2], w.basis[5], w.basis[8]];
+            if (dir[2] + 0.5 * dir[1] < 0) dir = dir.map((v) => -v);
+            dir = close !== 'leaf' ? [dir[0] * 0.45, dir[1] * 0.45 + 0.35, dir[2] * 0.45 + 0.85] : [dir[0] * 0.8, dir[1] * 0.8 + 0.15, dir[2] * 0.8 + 0.35];
+            const dl = Math.hypot(...dir);
+            dir = dir.map((v) => v / dl);
+            eye = at.map((v, j) => v + dir[j] * d);
+            near = Math.max(0.002, d * 0.05);
+          }
+        }
+        const view = Kit.m4.lookAt(eye, at, [0, 1, 0]);
+        const proj = Kit.m4.perspective(fovy, aspect, near, 60);
         // The shadow pass, from the key light: an orthographic box round the scene.
         const box = Math.max(1.4, (hi[1] - potShape.base) * 0.8);
         const lightView = Kit.m4.lookAt(keyDir.map((v, j) => v * 6 + [cx, cy, 0][j]), [cx, cy, 0], Math.abs(keyDir[1]) > 0.98 ? [0, 0, 1] : [0, 1, 0]);
@@ -3443,7 +3623,7 @@ Kit.start({
         gl.uniform1i(depthProg.u.uParts, 0);
         gl.uniformMatrix4fv(depthProg.u.uLight, false, lightVP);
         gl.bindVertexArray(g.dvao);
-        gl.drawArrays(gl.TRIANGLES, 0, g.count);
+        gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0);
         gl.colorMask(true, true, true, true);
         // The scene.
         gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
@@ -3471,13 +3651,14 @@ Kit.start({
         gl.uniformMatrix4fv(prog.u.uProj, false, proj);
         gl.uniformMatrix4fv(prog.u.uLight, false, lightVP);
         gl.uniform3fv(prog.u.uEye, eye);
+        gl.uniform2fv(prog.u.uPot, [potShape.foot, potShape.top]);
         gl.uniform3fv(prog.u.uKey, keyDir);
         gl.uniform3fv(prog.u.uKeyCol, keyCol);
         gl.uniform3fv(prog.u.uFill, [0.7, 0.3, 0.6]);
         gl.uniform3fv(prog.u.uRim, [0.2, 0.5, -0.9]);
         gl.uniform1f(prog.u.uBase, potShape.base);
         gl.bindVertexArray(g.vao);
-        gl.drawArrays(gl.TRIANGLES, 0, g.count);
+        gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0);
         gl.bindVertexArray(null);
         gl.disable(gl.DEPTH_TEST);
         // Resolve the samples, then light to the screen.
