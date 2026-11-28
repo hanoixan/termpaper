@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../backgrounds/*.html": null,
+      "../target/ship-backgrounds/*": "backgrounds/"
+    }
+  }
+}

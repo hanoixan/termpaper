@@ -20,7 +20,15 @@ const kit = readFileSync(resolve(__dirname, '../scripts/backgrounds/kit.js'), 'u
 
 describe('the GPU backgrounds', () => {
   it('are the twenty pages, and nothing else', () => {
-    expect(readdirSync(dir).filter((n) => n !== 'README.html').sort()).toEqual(PAGES.map((p) => `${p}.html`).sort());
+    expect(readdirSync(dir).filter((n) => n !== 'README.html' && n !== 'ship.json').sort()).toEqual(PAGES.map((p) => `${p}.html`).sort());
+  });
+
+  it('say in ship.json which of them the installers ship, each one there (src-tauri/src/ship_backgrounds.rs)', () => {
+    const list = JSON.parse(readFileSync(resolve(dir, 'ship.json'), 'utf8')) as { comment: string; ship: string[] };
+    expect(Object.keys(list).sort()).toEqual(['comment', 'ship']);
+    expect(list.comment).toMatch(/README\.html/);
+    expect(new Set(list.ship).size).toBe(list.ship.length);
+    for (const name of list.ship) expect(readdirSync(dir)).toContain(name);
   });
 
   it('come with their guide, README.html, made from docs/backgrounds.md (scripts/backgrounds/readme.mjs)', () => {
