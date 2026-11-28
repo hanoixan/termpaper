@@ -3973,6 +3973,8 @@ Kit.start({
       const genome = genomeFor(n, strategy);
       const life = planner.get(k.seed, keyFor(n, strategy), genome, strategy);
       if (!life) return null;
+      // (a life drawn before and let go of, come back to: its mesh made again, here, as rarely as that)
+      if (!life.mesh) { life.mesh = meshOf(life.parts, potShape); life.veins = veinTexels(life.parts); }
       const mesh = life.mesh;
       if (grown) letGo(grown);
       gl.bindTexture(gl.TEXTURE_2D, veinTex);
@@ -3987,6 +3989,8 @@ Kit.start({
       P.forEach((q, i) => { if (!q.aborted && stemAxis(q) && !q.kids.some((c) => !P[c].aborted && stemAxis(P[c]))) tips.push(i); });
       const organ = (i) => P[i].kids.some((c) => !P[c].aborted && ['petiole', 'blade', 'receptacle'].includes(P[c].role));
       grown = { n, strategy, genome, life, frames: life.frames, tips, tipsEnding: tips.filter(organ).length, ...drawable(mesh) };
+      // (its mesh and veins on the GPU now: not kept here as well)
+      life.mesh = null; life.veins = null;
       return grown;
     };
 
