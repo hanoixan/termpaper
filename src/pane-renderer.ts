@@ -256,6 +256,11 @@ export class PaneRenderer<P = unknown> implements BudgetMember {
     return this.addon;
   }
 
+  /** Whether its text is drawn over a background (the addon's, and the next one's). */
+  get transparentBackground(): boolean {
+    return this.transparent;
+  }
+
   setTransparentBackground(on: boolean): void {
     this.transparent = on;
     this.addon?.setTransparentBackground(on);
