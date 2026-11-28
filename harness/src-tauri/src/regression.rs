@@ -1005,7 +1005,9 @@ impl CheckPlan {
             } else {
                 "manual"
             };
-            let text = if s.here {
+            let text = if s.here && s.runs && matches!(s.status, Status::NotDue { .. }) {
+                format!("{} (runs: its check runs)", s.text(&self.platform))
+            } else if s.here {
                 s.text(&self.platform)
             } else {
                 "not on this platform".into()
