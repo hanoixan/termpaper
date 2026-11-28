@@ -2083,7 +2083,10 @@ function meshOf(parts, pot) {
         }
         grid(out, pts, nu, nv, id, q.kind);
       };
-      lam(1, q.kind === 2 ? 14 : 16, q.kind === 2 ? 36 : 44);
+      // (a petal or sepal as finely as its size asks: a small one, of a many-petalled flower, more coarsely,
+      // the same at every quality; most of a flowering plant's mesh is its petals)
+      const fine = q.kind === 2 ? clamp((q.size[0] || 0.08) / 0.08, 0.45, 1) : 1;
+      lam(1, q.kind === 2 ? Math.round(14 * fine) : 16, q.kind === 2 ? Math.round(36 * fine) : 44);
       if (q.fleshy) lam(-1, 10, 12);
     } else if (q.kind === 3) {
       if (q.role === 'anther' || q.role === 'stigma') capsule(3, id, out);
