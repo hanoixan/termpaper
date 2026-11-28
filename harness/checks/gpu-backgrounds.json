@@ -914,6 +914,1878 @@
       "verify": "One window again, the sky behind its pane."
     },
     {
+      "id": "screen-plans",
+      "title": "In screen space, windows loaded at different times and of different sizes draw the same movers, and a page's movers do not change with its quality",
+      "text": "Each page with movers in turn at one forced moment, outside screen space at first: the page loads in the first window, a second window opens a little later (loading it later), is resized to 600 x 400 after it has loaded, and then the background goes into screen space (both windows take seed 413 without loading the page again). The page's plan (the movers it has and where they are: the aquarium's fish, the night city's cars, the ant farm's ants, the flocks', swarms' and motes' counts, the storm's trees, the games' state) is then the same in both windows, compared as the page's own data, not its pixels: what a window made from its seed as it loaded is made again when the seed changes, and nothing depends on when or how a window loaded. Then the same again after the quality is raised from 50% to 100% (its tier from 1 to 3): a tier changes how finely things are drawn, never which exist or where. (The plant and civilization are not among them.)",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aquarium.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "aquarium",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aquarium",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-aquarium"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aquarium",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-aquarium",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "night-city-flight.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "night-city-flight",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "night-city-flight",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-night-city-flight"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "night-city-flight",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-night-city-flight",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "murmuration",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-murmuration"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-murmuration",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "firefly-meadow",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "firefly-meadow",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-firefly-meadow"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "firefly-meadow",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-firefly-meadow",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "swarm-surface.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "swarm-surface",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "swarm-surface",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-swarm-surface"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "swarm-surface",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-swarm-surface",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aurora-field.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "aurora-field",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aurora-field",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-aurora-field"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aurora-field",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-aurora-field",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "storm-behind-the-trees.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "storm-behind-the-trees",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "storm-behind-the-trees",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-storm-behind-the-trees"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "storm-behind-the-trees",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-storm-behind-the-trees",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "ant-farm.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 8000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.digest"
+            ],
+            "want": true,
+            "page": "ant-farm",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-ant-farm"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "ant-farm",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-ant-farm",
+              "fields": [
+                "info.extra.digest"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "brick-breaker.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "brick-breaker",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "brick-breaker",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-brick-breaker"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "brick-breaker",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-brick-breaker",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "vector-shooter.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "vector-shooter",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "vector-shooter",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-vector-shooter"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "vector-shooter",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-vector-shooter",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "paper-flight.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "paper-flight",
+            "sampleMs": 800
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "paper-flight",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "remember": "plan-paper-flight"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "paper-flight",
+            "sampleMs": 600,
+            "timeoutMs": 15000,
+            "sameAs": {
+              "name": "plan-paper-flight",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
       "id": "page-sky-through-the-screen",
       "title": "The sky through the screen: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
@@ -1525,6 +3397,108 @@
         }
       ],
       "verify": "Behind the pane: a lit aquarium: sand, plants, bubbles, caustics and schools of bright tropical fish.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "aquarium-tank-3",
+      "title": "Aquarium at Tank scale 3: its fish swim at the same speed and take 3 times as long to cross, and it holds its frame rate cap, its depth of field keeping the fish sharper than the back of the tank",
+      "text": "The aquarium picked through Browse... with Tank scale 3 in its address, at the default quality (50%): the tank, its sand, rocks, plants, bubbles and feeding 3 times larger round fish of the same size. Its reading of a crossing (the first fish's mean speed along its path, and the time to cross the tank's width at it, here and in a tank of scale 1) finds the speed the same and the crossing 3 times as long; it draws at its frame rate cap (at least 80% of it, and not over) on WebGL2. With Depth of field on (its default), its reading of the lens finds the fish (their mean blur) sharper than the back of the tank and the sand at the front glass.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aquarium.html?gputime=1&tank=3&t=2026-12-21T23:00:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aquarium",
+            "sampleMs": 2000,
+            "want": {
+              "webgl2": true,
+              "underCap": true,
+              "holdsCap": true,
+              "moving": true,
+              "info.gl": "webgl2",
+              "info.error": null,
+              "info.extra.crossing.tank": 3,
+              "info.extra.crossing.scales": true,
+              "info.extra.dof.on": true,
+              "info.extra.dof.fishSharper": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "Behind the pane: the aquarium at Tank scale 3: a larger tank, its fish smaller in it, clumps of plants over its floor.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "aquarium-tank-8",
+      "title": "Aquarium at Tank scale 8: its fish swim at the same speed and take 8 times as long to cross, and it holds its frame rate cap, with Depth of field off everything as sharp",
+      "text": "The aquarium picked through Browse... with Tank scale 8 in its address, at the default quality (50%): the tank, its sand, rocks, plants, bubbles and feeding 8 times larger round fish of the same size. Its reading of a crossing (the first fish's mean speed along its path, and the time to cross the tank's width at it, here and in a tank of scale 1) finds the speed the same and the crossing 8 times as long; it draws at its frame rate cap (at least 80% of it, and not over) on WebGL2. With Depth of field off, its reading finds the fish and the back of the tank equally sharp (no blur, one tap, no mipmaps).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aquarium.html?gputime=1&tank=8&dof=0&t=2026-12-21T23:00:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aquarium",
+            "sampleMs": 2000,
+            "want": {
+              "webgl2": true,
+              "underCap": true,
+              "holdsCap": true,
+              "moving": true,
+              "info.gl": "webgl2",
+              "info.error": null,
+              "info.extra.crossing.tank": 8,
+              "info.extra.crossing.scales": true,
+              "info.extra.dof.on": false,
+              "info.extra.dof.fishSharper": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "Behind the pane: the aquarium at Tank scale 8: a larger tank, its fish smaller in it, clumps of plants over its floor.",
       "shots": {
         "windows": "main"
       }
