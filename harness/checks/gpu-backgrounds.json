@@ -307,7 +307,7 @@
     {
       "id": "sound-shared",
       "title": "Two windows hearing the same sound find the same onsets at the same times, the second opened later",
-      "text": "The made-up sound, Backgrounds may react to sound on, the aquarium as the background (live time). A second window opens four seconds later, and the background goes into screen space. The capture runs once for both windows (both wanting it), each frame stamped by one clock and sent to both; the later window is handed the last seconds' frames as it comes to want sound. Each window's page lists the onsets it found in a stretch of four seconds that ended at least a second ago, with their times and strengths (info.extra.heard): the two lists are the same, read until they are taken in the same stretch (at most 8 times).",
+      "text": "The made-up sound, Backgrounds may react to sound on, the aquarium as the background (live time). A second window opens four seconds later, and the background goes into screen space. The capture runs once for both windows (both wanting it), each frame stamped by one clock and sent to both; the later window is handed the last seconds' frames as it comes to want sound. Each window's page lists the onsets it found in a stretch of four seconds that ended at least a second ago, with their times and strengths (info.extra.heard): the two lists are the same, read until they are taken in the same stretch (at most 8 times). Then the murmuration again, as the steps after this one have it.",
       "kind": "auto",
       "run": [
         {
@@ -442,6 +442,24 @@
           "method": "harness.wait",
           "params": {
             "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
           }
         }
       ],
