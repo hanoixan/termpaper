@@ -460,8 +460,9 @@ async function main() {
     const ids = tabManager.tabIds();
     const at = tabManager.activeTab !== null ? ids.indexOf(tabManager.activeTab) : -1;
     switch (action) {
-      case 'openSettings': settingsPanel.toggle(); break;
-      case 'openWindowSets': setManager.toggle(); break;
+      // Open only: a key never closes them (Escape alone does); open already, Settings' search takes the keyboard.
+      case 'openSettings': settingsPanel.openOrSearch(); break;
+      case 'openWindowSets': setManager.openOnly(); break;
       case 'newTab': { const { path, name } = await shell(); await tabManager.createTab(path, name); break; }
       case 'newWindow': { const { path, name } = await shell(); if (path !== null) await tabManager.createWindow(path, name); break; }
       case 'closeTab': if (tabManager.activeTab !== null) await tabManager.closeTab(tabManager.activeTab); break;

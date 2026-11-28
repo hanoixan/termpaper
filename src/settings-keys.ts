@@ -39,7 +39,8 @@ export class KeyboardSettings {
     const hint = document.createElement('div');
     hint.className = 'settings-hint';
     hint.textContent = 'Change takes the next key you press (Esc leaves it as it was). A key Termpaper already uses elsewhere '
-      + 'must be unbound there first; a key programs commonly use is kept only once you confirm.';
+      + 'must be unbound there first; a key programs commonly use is kept only once you confirm. The keys that open Settings, '
+      + 'Pane Settings and Window Sets only open them: Esc closes them.';
     section.appendChild(hint);
     for (const def of ACTIONS) section.appendChild(this.row(def));
     const all = document.createElement('button');

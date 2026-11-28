@@ -505,7 +505,7 @@ The files are written with sorted keys and fixed indentation, so the same state 
 
 ## Keyboard Shortcuts
 
-Everything in Termpaper can be done from the keyboard. **Tab** and **Shift+Tab** move through Settings, Pane Settings, the launch window, Window Sets and every dialog; the arrows move in lists, menus and sliders; **Enter** or **Space** chooses; **Escape** backs out of a menu, a question, Pane Settings, Settings or a dialog. Wherever the keyboard is, a blue ring shows it.
+Everything in Termpaper can be done from the keyboard. **Tab** and **Shift+Tab** move through Settings, Pane Settings, the launch window, Window Sets and every dialog; the arrows move in lists, menus and sliders; **Enter** or **Space** chooses; **Escape** backs out of a menu, a question, Pane Settings, Settings or a dialog. The keys that open Settings, Pane Settings and Window Sets only open them; **Escape** alone closes them. Wherever the keyboard is, a blue ring shows it.
 
 The keys below are the defaults. Each of Termpaper's own keys can be changed in **Settings > Keyboard** (below).
 
@@ -515,15 +515,15 @@ These shortcuts work wherever the keyboard is: a pane, a page in it, the tab str
 
 | Shortcut | Action |
 |----------|--------|
-| `Ctrl+,` (Mac: `Cmd+,`) | Open or close Settings |
-| `Ctrl+Shift+,` (Mac: `Cmd+Shift+,`) | Open the focused pane's Pane Settings |
+| `Ctrl+,` (Mac: `Cmd+,`) | Open Settings (open already: its search takes the keyboard) |
+| `Ctrl+Shift+,` (Mac: `Cmd+Shift+,`) | Open the focused pane's Pane Settings (open already: they take the keyboard) |
 | `Ctrl+Shift+O` (Mac: `Cmd+Shift+O`) | Open Window Sets |
+| `Escape` | Close Settings, Pane Settings or Window Sets (after a field's menu, a key question or the search's text, which it closes or clears first) |
 | `Ctrl+Shift+T` (Mac: `Cmd+T`) | New tab in the default shell |
 | `Ctrl+Shift+W` (Mac: `Cmd+W`) | Close the tab |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next tab, previous tab |
 | `Ctrl+Shift+N` (Mac: `Cmd+N`) | New window in the default shell |
 | `Alt+F11` | Toggle maximize / restore |
-| `Escape` | Close settings panel |
 
 ### Settings > Keyboard
 

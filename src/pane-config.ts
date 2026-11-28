@@ -64,6 +64,16 @@ function closePaneConfig(): void {
   panel.addEventListener('transitionend', (e) => { if (e.target === panel) gone(); });
 }
 
+/**
+ * The pane settings shown in `container` take the keyboard again (their first control), as the Open Pane
+ * Settings key does while they show: true when they were shown there.
+ */
+export function focusPaneConfigIn(container: HTMLElement): boolean {
+  if (!open || !container.contains(open) || closing.has(open)) return false;
+  open.querySelector<HTMLElement>('select, input, button:not(.settings-close)')?.focus({ preventScroll: true });
+  return true;
+}
+
 /** Closes the pane settings shown in `container`, as Escape does; whether they were shown there (the pane's gear toggles them). */
 export function closePaneConfigIn(container: HTMLElement): boolean {
   if (!open || !closeOpen || !container.contains(open)) return false;
