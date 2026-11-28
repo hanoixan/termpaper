@@ -3016,7 +3016,7 @@ function poseLife(life, age, opts) {
     else if (q.role === 'ovary' && q.fruit) { const set = ease((age - (q.fade || 2) - 0.01) / 0.06); c = c.map((v, j) => v + (q.fruitColour[j] - v) * set); }
     if (axisRole(q) || q.role === 'receptacle') c = c.map((v, j) => v + (brown[j] - v) * ease((age - dies) / 0.04) * 0.85);
     const c2 = q.colour2 || q.colour;
-    const code = q.kind === 3 ? (q.role === 'ovary' && q.fruit ? 10 + FRUIT_TYPES.indexOf(q.fruit) : q.florets || 0) : q.kind === 1 || q.kind === 2 ? Math.min(SEG, q.segs.length) + 100 * (q.foldKind || 0) : 0;
+    const code = q.kind === 3 ? (q.role === 'ovary' && q.fruit ? 10 + FRUIT_TYPES.indexOf(q.fruit) : q.florets || 0) : q.kind === 1 || q.kind === 2 ? Math.min(SEG, q.segN ?? q.segs.length) + 100 * (q.foldKind || 0) : 0;
     // texel 0: pivot, scale; 1-3: the basis's columns, with the x, y sizes and a tube's taper or a
     // lamina's fold; 4, 5: colours (how far it has died; what its surface is); 6: a tube's bend (its
     // direction and angle) or a lamina's shape (cup, twist, droop, fleshy).
@@ -3524,6 +3524,8 @@ const plannedLife = (seed, n, g) => {
   life.frames = framesOf(life);
   life.mesh = meshOf(life.parts, potOf(seed));
   life.veins = veinTexels(life.parts);
+  // (the veins' segments, in the texels now, kept only as their count: most of what a life weighs)
+  for (const q of life.parts) if (q.segs) { q.segN = q.segs.length; delete q.segs; }
   return life;
 };
 const READINGS = { crossings: readCrossings, petals: readPetals, strategies: readStrategies, forms: readForms, jumps: readJumps };
@@ -3975,7 +3977,7 @@ Kit.start({
       const life = planner.get(k.seed, keyFor(n, strategy), genome, strategy);
       if (!life) return null;
       // (a life drawn before and let go of, come back to: its mesh made again, here, as rarely as that)
-      if (!life.mesh) { life.mesh = meshOf(life.parts, potShape); life.veins = veinTexels(life.parts); }
+      if (!life.mesh) life.mesh = meshOf(life.parts, potShape);
       const mesh = life.mesh;
       if (grown) letGo(grown);
       gl.bindTexture(gl.TEXTURE_2D, veinTex);
@@ -3990,8 +3992,8 @@ Kit.start({
       P.forEach((q, i) => { if (!q.aborted && stemAxis(q) && !q.kids.some((c) => !P[c].aborted && stemAxis(P[c]))) tips.push(i); });
       const organ = (i) => P[i].kids.some((c) => !P[c].aborted && ['petiole', 'blade', 'receptacle'].includes(P[c].role));
       grown = { n, strategy, genome, life, frames: life.frames, tips, tipsEnding: tips.filter(organ).length, ...drawable(mesh) };
-      // (its mesh and veins on the GPU now: not kept here as well)
-      life.mesh = null; life.veins = null;
+      // (its mesh on the GPU now: not kept here as well)
+      life.mesh = null;
       return grown;
     };
 
