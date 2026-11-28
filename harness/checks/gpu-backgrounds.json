@@ -916,7 +916,7 @@
     {
       "id": "screen-plans",
       "title": "In screen space, windows loaded at different times and of different sizes draw the same movers, and a page's movers do not change with its quality",
-      "text": "Each page with movers in turn at one forced moment, outside screen space at first: the page loads in the first window, a second window opens a little later (loading it later), is resized to 600 x 400 after it has loaded, and then the background goes into screen space (both windows take seed 413 without loading the page again). The page's plan (the movers it has and where they are: the aquarium's fish, the night city's cars, the ant farm's ants, the flocks', swarms' and motes' counts, the storm's trees, the games' state) is then the same in both windows, compared as the page's own data, not its pixels: what a window made from its seed as it loaded is made again when the seed changes, and nothing depends on when or how a window loaded. Then the same again after the quality is raised from 50% to 100% (its tier from 1 to 3): a tier changes how finely things are drawn, never which exist or where. (The plant and civilization are not among them.)",
+      "text": "Each page with movers in turn at one forced moment, outside screen space at first: the page loads in the first window, a second window opens a little later (loading it later), is resized to 600 x 400 after it has loaded, and then the background goes into screen space (both windows take seed 413 without loading the page again). The page's plan (the movers it has and where they are: the aquarium's fish, the night city's cars, the ant farm's ants, the flocks', swarms' and motes' counts, the storm's trees, the games' state, the plant's plan: its genome, every part and how far into its life it is) is then the same in both windows, compared as the page's own data, not its pixels: what a window made from its seed as it loaded is made again when the seed changes, and nothing depends on when or how a window loaded. Then the same again after the quality is raised from 50% to 100% (its tier from 1 to 3): a tier changes how finely things are drawn, never which exist or where. (Civilization is not among them.) The plant also shares one opening time in screen space: its clock runs from the first window's.",
       "kind": "auto",
       "run": [
         {
@@ -2772,6 +2772,186 @@
           "params": {
             "key": "backgroundScreenSpace",
             "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-06-21T22:30:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 700,
+            "y": 140,
+            "width": 600,
+            "height": 400
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\"",
+          "require": true
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 600,
+            "timeoutMs": 90000,
+            "want": {
+              "info.extra.planning": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.compare",
+          "params": {
+            "windows": [
+              "main",
+              "{{newestWindow}}"
+            ],
+            "fields": [
+              "info.page",
+              "info.seed",
+              "info.extra.plan"
+            ],
+            "want": true,
+            "page": "plant",
+            "sampleMs": 3000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 600,
+            "timeoutMs": 90000,
+            "remember": "plan-plant"
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 600,
+            "timeoutMs": 90000,
+            "sameAs": {
+              "name": "plan-plant",
+              "fields": [
+                "info.extra.plan"
+              ]
+            },
+            "want": {
+              "info.tier": 3,
+              "sameAsKept": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "input[data-page-option=\"quality\"]",
+            "value": 0.5
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
           }
         },
         {
@@ -10738,6 +10918,137 @@
             "timeoutMs": 60000,
             "want": {
               "info.extra.normals.ok": true
+            }
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "The plant behind the pane."
+    },
+    {
+      "id": "plant-round3",
+      "title": "The plant: falls rest where they land, petals never meet, the strategies and forms as said, depth of field",
+      "text": "The plant's round-3 readings. Falls: by its life's end every fallen leaf and petal rests on the surface directly beneath where it fell from (the soil in the pot, the pot's rim, or the table round it), at that surface's height, no farther from beneath its place on the plant than its own length and 5 cm. Petals: over twelve seeds' lives, each planned as the page plans it, at seven check stages and as each flower opens, is fully open and wilts, no petal passes through another and no flower's parts through another flower's. Strategies: growth variation keeps the genome every life and varies only its growth; genome variation's mutations overlap, at most 16 at once (and as many as 6), the genome moving life to life; species variation draws each life's genome whole from the seed plus the life's start (seconds since the epoch, UTC) modulo the largest seed. Forms: a tulip, a sunflower (a composite head), cannabis, a rose, a fern and mistletoe each reachable in the gene space: a seed whose species is nearest it, and its plan showing the form. Depth of field: with it on the plant is as sharp as with it off and the backdrop softer; with it off, both as they are.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-21T23:00:00Z&falls=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "want": {
+              "info.extra.falls.ok": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-21T23:00:00Z&petals=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 240000,
+            "want": {
+              "info.extra.petals.done": true,
+              "info.extra.petals.ok": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-21T23:00:00Z&strategies=1&forms=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "want": {
+              "info.extra.strategies.ok": true,
+              "info.extra.forms.ok": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html?t=2026-12-21T23:00:00Z&age=0.5&dofread=1"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 90000,
+            "want": {
+              "info.extra.dof.ok": true
             }
           },
           "expect": "\"matches\":true"

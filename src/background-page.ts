@@ -167,6 +167,8 @@ interface PageParams {
   values: Record<string, ParamValue>;
   seed: number;
   screen: boolean;
+  /** In screen space, the shared opening time (ms since the epoch), once the Rust side has said it. */
+  opened?: number;
 }
 
 /**
@@ -324,8 +326,13 @@ export class BackgroundPage {
     const params = s && wanted ? paramsFor(s, wanted.source, this.pane) : null;
     const key = wanted && params ? `${wanted.network ? 'on' : 'off'} ${wanted.source} ${startValues(wanted.source, params.values)}` : null;
     if (key === this.key && !retry) {
-      // The same page: its quality, its live settings and its seed told to it as they change.
-      if (params) this.tellParams(params);
+      // The same page: its quality, its live settings and its seed told to it as they change; in screen
+      // space with the opening every window's page shares (the first to open or join it).
+      if (params && params.screen && wanted) {
+        invoke<number>('background_page_opened', { source: wanted.source })
+          .then((opened) => { if (key === this.key) this.tellParams({ ...params, opened }); })
+          .catch(() => this.tellParams(params));
+      } else if (params) this.tellParams(params);
       return;
     }
     this.key = key;

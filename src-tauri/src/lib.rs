@@ -1571,6 +1571,7 @@ fn app_commands() -> (
         background_page::background_page_open,
         background_page::background_page_close,
         background_page::background_page_manifest,
+        background_page::background_page_opened,
         background_page::pick_background_page,
         background_files::background_next_file,
         system_sound::background_sound,

@@ -807,6 +807,16 @@ fn opened_at(source: &str, screen: bool, now: u64) -> u64 {
     *first.entry(source.to_string()).or_insert(now)
 }
 
+/// The opening a page at `source` shares in screen space (`opened_at`): the first window's to open it or
+/// join screen space with it, for a window that joins without loading the page again.
+#[tauri::command]
+pub fn background_page_opened(source: String) -> u64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    opened_at(&source, true, now)
+}
+
 /// A page's start for its runtime (`termpaperParams`): its quality (0 to 1; the pages' own default
 /// 0.5), its settings' values that hold, its seed (413 when none is given) and, when given, when it
 /// opened (`opened_at`), as JSON.

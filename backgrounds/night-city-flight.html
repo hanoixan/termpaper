@@ -98,18 +98,22 @@ const Kit = (() => {
   const now = () => (forced !== null ? forced
     : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
   /**
-   * When the page opened, as `now` reads (local): Termpaper's (in screen space the first window's, so all
-   * windows' pages keep one), or the `opened` parameter (an ISO date or milliseconds since the epoch), or
-   * the forced time, or the page's own first look at the clock.
+   * When the page opened, as `now` reads (local): the `opened` parameter (an ISO date or milliseconds
+   * since the epoch), or the forced time, or Termpaper's (in screen space the one every window's page
+   * shares, told as it joins), or the page's own first look at the clock.
    */
   const openedHost = given && Number.isFinite(given.opened) ? given.opened : null;
-  let openedAt = null;
+  let openedOwn = null;
+  const localAt = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
   const opened = () => {
-    if (openedAt !== null) return openedAt;
     const q = query.get('opened');
-    const utc = q ? (/^-?\d+$/.test(q) ? Number(q) : Date.parse(q)) : openedHost;
-    openedAt = Number.isFinite(utc) && utc !== null ? utc - new Date(utc).getTimezoneOffset() * 60000 : forced !== null ? forced : now();
-    return openedAt;
+    const asked = q ? (/^-?\d+$/.test(q) ? Number(q) : Date.parse(q)) : NaN;
+    if (Number.isFinite(asked)) return localAt(asked);
+    if (forced !== null) return forced;
+    if (given && Number.isFinite(given.opened)) return localAt(given.opened);
+    if (openedHost !== null) return localAt(openedHost);
+    if (openedOwn === null) openedOwn = now();
+    return openedOwn;
   };
   const html = document.documentElement;
   /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */

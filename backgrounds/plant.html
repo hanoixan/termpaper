@@ -96,18 +96,22 @@ const Kit = (() => {
   const now = () => (forced !== null ? forced
     : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
   /**
-   * When the page opened, as `now` reads (local): Termpaper's (in screen space the first window's, so all
-   * windows' pages keep one), or the `opened` parameter (an ISO date or milliseconds since the epoch), or
-   * the forced time, or the page's own first look at the clock.
+   * When the page opened, as `now` reads (local): the `opened` parameter (an ISO date or milliseconds
+   * since the epoch), or the forced time, or Termpaper's (in screen space the one every window's page
+   * shares, told as it joins), or the page's own first look at the clock.
    */
   const openedHost = given && Number.isFinite(given.opened) ? given.opened : null;
-  let openedAt = null;
+  let openedOwn = null;
+  const localAt = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
   const opened = () => {
-    if (openedAt !== null) return openedAt;
     const q = query.get('opened');
-    const utc = q ? (/^-?\d+$/.test(q) ? Number(q) : Date.parse(q)) : openedHost;
-    openedAt = Number.isFinite(utc) && utc !== null ? utc - new Date(utc).getTimezoneOffset() * 60000 : forced !== null ? forced : now();
-    return openedAt;
+    const asked = q ? (/^-?\d+$/.test(q) ? Number(q) : Date.parse(q)) : NaN;
+    if (Number.isFinite(asked)) return localAt(asked);
+    if (forced !== null) return forced;
+    if (given && Number.isFinite(given.opened)) return localAt(given.opened);
+    if (openedHost !== null) return localAt(openedHost);
+    if (openedOwn === null) openedOwn = now();
+    return openedOwn;
   };
   const html = document.documentElement;
   /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
@@ -3664,6 +3668,19 @@ Kit.start({
       };
     })();
     let grown = null, waiting = null, clockOpen = null;
+    // The plan's fingerprint (info.extra.plan), for the harness to compare windows by: the life's genome
+    // and plan (every part's role, parent, size and timing) and how far into it the plant is; a hash of
+    // them, the same in every window that shows the same plant.
+    const planPrint = (g2, age) => {
+      if (!g2.print) {
+        let h = 0x811c9dc5;
+        const mix = (v) => { for (const ch of String(v)) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193); };
+        mix(g2.strategy); mix(g2.n); mix(JSON.stringify({ ...g2.genome, mutations: g2.genome.mutations.length }));
+        for (const q of g2.life.parts) { mix(q.role); mix(q.parent); mix(q.size.map((v) => v.toFixed(4)).join()); mix(q.birth.toFixed(5)); }
+        g2.print = (h >>> 0).toString(16);
+      }
+      return `${g2.print} ${g2.n} ${age.toFixed(4)}`;
+    };
     // A mesh on the GPU: its vertices, its triangles' indices, and the vertex arrays for the scene and the
     // shadow; and let go of again.
     const layout = [['aPos', 3], ['aNrm', 3], ['aUv', 2], ['aPart', 2]];
@@ -3985,8 +4002,9 @@ Kit.start({
         // Plant time: the rate's clock (kept where it was at each change of rate, so the same plant goes
         // on, faster or slower, from where it is), from the page's opening (Termpaper's; in screen space
         // every window's first): its first life starts then, each next one when the last ends.
-        if (clockOpen === null) clockOpen = k.clock('rate', 60, k.opened());
-        const plantDays = Math.max(0, k.clock('rate', 60) - clockOpen) / 86400;
+        // (kept for the opening it is from: a window joining screen space takes the shared one)
+        if (clockOpen === null || clockOpen.at !== k.opened()) clockOpen = { at: k.opened(), c: k.clock('rate', 60, k.opened()) };
+        const plantDays = Math.max(0, k.clock('rate', 60) - clockOpen.c) / 86400;
         const strategy = ['growth', 'genome', 'species'].includes(k.param('strategy', 'genome')) ? k.param('strategy', 'genome') : 'genome';
         // (A reading: at a change of rate, how far the plant's time moved then, in plant-days: the clock
         // with the old rate and anchor against the new one's start, at the moment of the change.)
@@ -4092,7 +4110,7 @@ Kit.start({
         shown = {
           jumps, intersections: crossings, normals, falls, dof: dofReading, petals: petalsReading, strategies: strategiesReading, forms: formsReading, pace, rateChange, plantDays: +plantDays.toFixed(5), organs: now.organs, length: +now.length.toFixed(4),
           archetype: g.genome.name, life: n, age: +age.toFixed(4), plantDay: +(age * lifespan).toFixed(2), lifespan, rate, mutations: g.genome.mutations,
-          planning: !real, parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure: real ? structure : null, energy: g.life.energy,
+          plan: real ? planPrint(g, age) : null, planning: !real, parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure: real ? structure : null, energy: g.life.energy,
           sun: { alt: +sun.alt.toFixed(1), az: +sun.az.toFixed(1) }, moon: { alt: +moon.alt.toFixed(1), az: +moon.az.toFixed(1), lit: +moon.lit.toFixed(3) }, lean: +leanH.toFixed(3), lat, lon: +lon.toFixed(2), facing,
           quick, spur: +spur.toFixed(2), open: +open.toFixed(2), drop: +drop.toFixed(2),
         };
