@@ -126,8 +126,10 @@ const Kit = (() => {
     // of its picture wait).
     ready: true,
     // The page's thread held up: the longest wait between two frames it drew (wall time, ms), from a
-    // second after it first had its scene, while it runs; ok while under 200 ms.
-    held: { worstMs: 0, ok: true },
+    // second after it first had its scene, while it runs; ok while under 200 ms. With it, how long the
+    // frame before took to draw (`drawMs`: the rest of the wait was the thread's other work) and which
+    // frame it was (`frame`).
+    held: { worstMs: 0, drawMs: 0, frame: 0, ok: true },
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -1098,14 +1100,14 @@ vec3 curl(vec3 p) {
         raf = requestAnimationFrame(frame);
       }, Math.max(0, due - performance.now() - 4));
     };
-    let heldFrom = null, lastWall = null;
+    let heldFrom = null, lastWall = null, lastDraw = 0;
     const frame = (now) => {
       raf = 0;
       if (!running) return;
       {
         const wall = performance.now();
         if (heldFrom === null && state.ready) heldFrom = wall + 1000;
-        if (heldFrom !== null && wall > heldFrom && lastWall !== null && wall - lastWall > state.held.worstMs) state.held = { worstMs: Math.round(wall - lastWall), ok: wall - lastWall < 200 };
+        if (heldFrom !== null && wall > heldFrom && lastWall !== null && wall - lastWall > state.held.worstMs) state.held = { worstMs: Math.round(wall - lastWall), drawMs: Math.round(lastDraw), frame: state.drawn, ok: wall - lastWall < 200 };
         lastWall = wall;
       }
       resized();
@@ -1150,6 +1152,7 @@ vec3 curl(vec3 p) {
         return still(String((e && e.message) || e), 'failed');
       }
       state.drawn++;
+      if (lastWall !== null) lastDraw = performance.now() - lastWall;
       due = Math.max(due + interval, now + interval * 0.5);
       plan();
     };
@@ -3812,50 +3815,61 @@ Kit.start({
     // Lives are planned in a worker running this script's own planning code (to the page's start), so
     // the window's thread never waits for one; where a worker cannot run, on the page.
     const planner = (() => {
-      let worker = null, failed = k.num('syncplan', 0) > 0, why = failed ? 'asked to plan on the page' : null;
-      const done = new Map(), asked = new Set(), jobs = new Map();
-      let url = null;
+      // Each plan and each reading in a worker of its own, let go of (its memory with it) once it answers:
+      // the plans one at a time, the readings one at a time beside them. (A page's process holding much
+      // memory is recycled by Termpaper: planning's and the readings' passing memory never all held at
+      // once.) On the page only when asked; a plan whose worker fails thrice is planned on the page, a
+      // reading's says so in its reading, never run on the page, where on WebKitGTK it would hold up the
+      // whole window.
+      const onPage = k.num('syncplan', 0) > 0;
+      let failed = onPage, why = onPage ? 'asked to plan on the page' : null, url = null, fails = 0, used = false;
+      const done = new Map(), asked = new Set(), jobs = new Map(), errors = [];
       const keyOf = (seed, n, tag) => `${seed}|${tag}|${n}`;
-      const start = () => {
-        try {
-          const a = PLAN_SOURCE.indexOf('// ---- end of the kit ----'), b = PLAN_SOURCE.indexOf('\nKit.start({');
-          if (a < 0 || b < 0) throw new Error('no planning code');
-          // (the kit's own seeded randomness and shader texts, which the planning code uses: the worker has no kit)
-          const kit = `const Kit = { rand: ${Kit.rand.toString()}, stream: ${Kit.stream.toString()}, glsl: ${JSON.stringify(Kit.glsl)} };\n`;
-          const code = kit + PLAN_SOURCE.slice(a, b) + '\nonmessage = (e) => { const d = e.data; if (d.job) { postMessage({ id: d.id, result: READINGS[d.job](...d.args) }); return; } const { seed, n, genome, tag } = d; postMessage({ seed, n, tag, life: plannedLife(seed, n, genome) }); };\n';
-          url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-          worker = new Worker(url);
-          worker.onmessage = (e) => {
-            if (e.data.id !== undefined) { jobs.set(e.data.id, e.data.result); return; }
-            done.set(keyOf(e.data.seed, e.data.n, e.data.tag), e.data.life);
-            while (done.size > 3) done.delete(done.keys().next().value);
-          };
-          worker.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); why = String((e && e.message) || 'the worker failed'); failed = true; asked.clear(); if (worker) worker.terminate(); worker = null; };
-        } catch (e) {
-          why = String(e && e.message || e);
-          failed = true;
-        }
+      const failure = (e) => String((e && e.message) || e || 'the worker failed');
+      const source = () => {
+        if (url) return url;
+        const a = PLAN_SOURCE.indexOf('// ---- end of the kit ----'), b = PLAN_SOURCE.indexOf('\nKit.start({');
+        if (a < 0 || b < 0) throw new Error('no planning code');
+        // (the kit's own seeded randomness and shader texts, which the planning code uses: the worker has no kit)
+        const kit = `const Kit = { rand: ${Kit.rand.toString()}, stream: ${Kit.stream.toString()}, glsl: ${JSON.stringify(Kit.glsl)} };\n`;
+        const code = kit + PLAN_SOURCE.slice(a, b) + '\nonmessage = (e) => { const d = e.data; if (d.job) { postMessage({ id: d.id, result: READINGS[d.job](...d.args) }); return; } const { seed, n, genome, tag } = d; postMessage({ seed, n, tag, life: plannedLife(seed, n, genome) }); };\n';
+        url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        return url;
       };
+      // A lane: its tasks one at a time, each in a new worker, ended once it answers or fails.
+      const lane = () => {
+        const queue = [];
+        let busy = false;
+        const pump = () => {
+          if (busy || !queue.length) return;
+          const t = queue.shift();
+          let w;
+          try { w = new Worker(source()); } catch (e) { t.fail(e); pump(); return; }
+          busy = true;
+          used = true;
+          const end = () => { w.terminate(); busy = false; pump(); };
+          w.onmessage = (e) => { t.ok(e.data); end(); };
+          w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); t.fail(e); end(); };
+          w.postMessage(t.msg);
+        };
+        return (msg, ok, fail) => { queue.push({ msg, ok, fail }); pump(); };
+      };
+      const plans = lane(), readings = lane();
       return {
-        /** Where lives are planned: in the worker, or on the page and why. */
-        where: () => (failed ? `on the page: ${why}` : worker ? 'in a worker' : 'not yet'),
+        /** Where lives are planned: in workers, or on the page and why. */
+        where: () => (failed ? `on the page: ${why}` : used ? 'in a worker' : 'not yet'),
+        /** What went wrong in the workers, if anything. */
+        errors: () => errors.slice(-6),
         /**
-         * A heavy reading (READINGS[name] with args) worked out in the worker, by its id: its answer once
-         * it has one (null until then; on the page at once where no worker runs).
+         * A heavy reading (READINGS[name] with args), by its id, worked out in a worker: its answer once it
+         * has one, null until then; { error } if its worker failed. On the page only when asked to plan there.
          */
-        job(id, name, args, own = false) {
+        job(id, name, args) {
           if (jobs.has(id)) return jobs.get(id);
-          if (!failed && !worker) start();
-          if (failed) { jobs.set(id, READINGS[name](...args)); return jobs.get(id); }
+          if (onPage) { jobs.set(id, READINGS[name](...args)); return jobs.get(id); }
           if (!asked.has(`job ${id}`)) {
             asked.add(`job ${id}`);
-            if (own) {
-              // (a long one in a worker of its own, beside the planner, let go of once it answers)
-              const w = new Worker(url);
-              w.onmessage = (e) => { jobs.set(e.data.id, e.data.result); w.terminate(); };
-              w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); jobs.set(id, { error: String((e && e.message) || 'the worker failed') }); w.terminate(); };
-              w.postMessage({ job: name, id, args });
-            } else worker.postMessage({ job: name, id, args });
+            readings({ job: name, id, args }, (d) => jobs.set(id, d.result), (e) => { errors.push(`${name}: ${failure(e)}`); jobs.set(id, { error: failure(e), ok: false, done: true }); });
           }
           return null;
         },
@@ -3863,14 +3877,25 @@ Kit.start({
         get(seed, n, g, tag = '') {
           const key = keyOf(seed, n, tag);
           if (done.has(key)) return done.get(key);
-          if (!failed && !worker) start();
           if (failed) { const life = plannedLife(seed, n, g); done.set(key, life); while (done.size > 3) done.delete(done.keys().next().value); return life; }
-          if (!asked.has(key)) { asked.add(key); worker.postMessage({ seed, n, genome: g, tag }); }
+          if (!asked.has(key)) {
+            asked.add(key);
+            plans({ seed, n, genome: g, tag }, (d) => {
+              done.set(keyOf(d.seed, d.n, d.tag), d.life);
+              while (done.size > 3) done.delete(done.keys().next().value);
+            }, (e) => {
+              errors.push(`planner: ${failure(e)}`);
+              asked.delete(key);
+              if (++fails >= 3) { why = failure(e); failed = true; }
+            });
+          }
           return null;
         },
       };
     })();
     let grown = null, waiting = null, clockOpen = null;
+    // (a life without what is drawn of it, its mesh and veins, to hand a reading's worker)
+    const bare = (life) => ({ ...life, mesh: null, veins: null });
     // The plan's fingerprint (info.extra.plan), for the harness to compare windows by: the life's genome
     // and plan (every part's role, parent, size and timing) and how far into it the plant is; a hash of
     // them, the same in every window that shows the same plant.
@@ -4192,12 +4217,12 @@ Kit.start({
         const moonLight = 0.34;
         const keyCol = [3.3, 2.95 - 0.6 * low, 2.5 - 1.1 * low].map((v, j) => v * day + [0.55, 0.66, 0.95][j] * moonLight * (1 - day));
         // (the heavy readings worked out in the planning worker, the page's thread never held up by them)
-        if (real && k.num('intersections', 0) > 0 && (!crossings || crossings.life !== n)) crossings = planner.job(`crossings ${n}`, 'crossings', [g.life, n]);
+        if (real && k.num('intersections', 0) > 0 && (!crossings || crossings.life !== n)) crossings = planner.job(`crossings ${n}`, 'crossings', [bare(g.life), n]);
         if (k.num('normals', 0) > 0 && !normals) measureNormals();
         if (real && k.num('falls', 0) > 0 && (!falls || falls.life !== n)) measureFalls(g, lifespan);
         if (k.num('petals', 0) > 0 && !petalsReading) {
-          // (twelve seeds' lives, a share of them in each of three workers of their own)
-          const parts = [0, 4, 8].map((j) => planner.job(`petals ${k.seed} ${j}`, 'petals', [(k.seed + j) >>> 0, 4], true));
+          // (twelve seeds' lives, each in a worker of its own in turn)
+          const parts = Array.from({ length: 12 }, (_, j) => planner.job(`petals ${k.seed} ${j}`, 'petals', [(k.seed + j) >>> 0, 1]));
           if (parts.every(Boolean)) {
             petalsReading = { seeds: [], stages: 0, pairs: 0, first: [], error: parts.map((r) => r.error).find(Boolean) || null };
             for (const r of parts) if (!r.error) { petalsReading.seeds.push(...r.seeds); petalsReading.stages += r.stages; petalsReading.pairs += r.pairs; petalsReading.first.push(...r.first); }
@@ -4208,7 +4233,7 @@ Kit.start({
         }
         if (k.num('strategies', 0) > 0 && !strategiesReading) strategiesReading = planner.job(`strategies ${k.seed} ${startOf(0)}`, 'strategies', [k.seed, startBase()]);
         if (k.num('forms', 0) > 0 && !formsReading) formsReading = planner.job('forms', 'forms', []);
-        if (real && k.num('jumps', 0) > 0 && (!jumps || jumps.life !== n)) jumps = planner.job(`jumps ${n}`, 'jumps', [g.life, n, lifespan, k.phase(5.7)]);
+        if (real && k.num('jumps', 0) > 0 && (!jumps || jumps.life !== n)) jumps = planner.job(`jumps ${n}`, 'jumps', [bare(g.life), n, lifespan, k.phase(5.7)]);
         // Its pace: the share of a life a real minute takes, and how much it grows in the next 10 real
         // seconds at this rate (organs grown in, length gained), worked out from the plan.
         const ahead = poseAll(g.life, Math.min(0.999, age + 10 * rate / (lifespan * 86400)), { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor, fill: false });
@@ -4216,7 +4241,7 @@ Kit.start({
         shown = {
           jumps, intersections: crossings, normals, falls, dof: dofReading, petals: petalsReading, strategies: strategiesReading, forms: formsReading, pace, rateChange, plantDays: +plantDays.toFixed(5), organs: now.organs, length: +now.length.toFixed(4),
           archetype: g.genome.name, life: n, age: +age.toFixed(4), plantDay: +(age * lifespan).toFixed(2), lifespan, rate, mutations: g.genome.mutations,
-          plan: real ? planPrint(g, age) : null, planning: !real, planner: planner.where(), parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure: real ? structure : null, energy: g.life.energy,
+          plan: real ? planPrint(g, age) : null, planning: !real, planner: planner.where(), workerErrors: planner.errors(), parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure: real ? structure : null, energy: g.life.energy,
           sun: { alt: +sun.alt.toFixed(1), az: +sun.az.toFixed(1) }, moon: { alt: +moon.alt.toFixed(1), az: +moon.az.toFixed(1), lit: +moon.lit.toFixed(3) }, lean: +leanH.toFixed(3), lat, lon: +lon.toFixed(2), facing,
           quick, spur: +spur.toFixed(2), open: +open.toFixed(2), drop: +drop.toFixed(2),
         };

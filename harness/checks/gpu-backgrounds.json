@@ -11622,10 +11622,21 @@
             "timeoutMs": 240000,
             "want": {
               "info.extra.petals.done": true,
-              "info.extra.petals.ok": true,
-              "info.held.ok": true
+              "info.extra.petals.ok": true
             },
             "until": true
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 30000,
+            "want": {
+              "info.held.ok": true
+            }
           },
           "expect": "\"matches\":true"
         },
@@ -11668,10 +11679,21 @@
             "timeoutMs": 90000,
             "want": {
               "info.extra.strategies.ok": true,
-              "info.extra.forms.ok": true,
-              "info.held.ok": true
+              "info.extra.forms.ok": true
             },
             "until": true
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 300,
+            "timeoutMs": 30000,
+            "want": {
+              "info.held.ok": true
+            }
           },
           "expect": "\"matches\":true"
         },

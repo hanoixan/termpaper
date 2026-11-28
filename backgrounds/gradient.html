@@ -136,8 +136,10 @@ const Kit = (() => {
     // of its picture wait).
     ready: true,
     // The page's thread held up: the longest wait between two frames it drew (wall time, ms), from a
-    // second after it first had its scene, while it runs; ok while under 200 ms.
-    held: { worstMs: 0, ok: true },
+    // second after it first had its scene, while it runs; ok while under 200 ms. With it, how long the
+    // frame before took to draw (`drawMs`: the rest of the wait was the thread's other work) and which
+    // frame it was (`frame`).
+    held: { worstMs: 0, drawMs: 0, frame: 0, ok: true },
   };
   let more = () => null;
   window.termpaperInfo = () => ({ ...state, extra: more() });
@@ -1108,14 +1110,14 @@ vec3 curl(vec3 p) {
         raf = requestAnimationFrame(frame);
       }, Math.max(0, due - performance.now() - 4));
     };
-    let heldFrom = null, lastWall = null;
+    let heldFrom = null, lastWall = null, lastDraw = 0;
     const frame = (now) => {
       raf = 0;
       if (!running) return;
       {
         const wall = performance.now();
         if (heldFrom === null && state.ready) heldFrom = wall + 1000;
-        if (heldFrom !== null && wall > heldFrom && lastWall !== null && wall - lastWall > state.held.worstMs) state.held = { worstMs: Math.round(wall - lastWall), ok: wall - lastWall < 200 };
+        if (heldFrom !== null && wall > heldFrom && lastWall !== null && wall - lastWall > state.held.worstMs) state.held = { worstMs: Math.round(wall - lastWall), drawMs: Math.round(lastDraw), frame: state.drawn, ok: wall - lastWall < 200 };
         lastWall = wall;
       }
       resized();
@@ -1160,6 +1162,7 @@ vec3 curl(vec3 p) {
         return still(String((e && e.message) || e), 'failed');
       }
       state.drawn++;
+      if (lastWall !== null) lastDraw = performance.now() - lastWall;
       due = Math.max(due + interval, now + interval * 0.5);
       plan();
     };
