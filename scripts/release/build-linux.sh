@@ -142,7 +142,8 @@ for dir in deb rpm appimage; do
   if [ -d "$bundle/$dir" ]; then rm -r -- "${bundle:?}/$dir"; fi
 done
 
-configs=(--config "$config")
+# The backgrounds the packages ship: backgrounds/ship.json's, as build.rs stages them (tauri.ship.conf.json).
+configs=(--config "$config" --config "$root/src-tauri/tauri.ship.conf.json")
 if [ -n "$extra_config" ]; then
   [ -f "$extra_config" ] || { echo "No such configuration: $extra_config" >&2; exit 2; }
   configs+=(--config "$(cd "$(dirname "$extra_config")" && pwd)/$(basename "$extra_config")")

@@ -101,7 +101,8 @@ try {
         if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
     }
 
-    $configs = @('--config', $configFile)
+    # The backgrounds the installers ship: backgrounds/ship.json's, as build.rs stages them (tauri.ship.conf.json).
+    $configs = @('--config', $configFile, '--config', (Join-Path $root 'src-tauri/tauri.ship.conf.json'))
     if ($ExtraConfig) {
         if (-not (Test-Path -LiteralPath $ExtraConfig)) { throw "No such configuration: $ExtraConfig" }
         $configs += @('--config', (Resolve-Path -LiteralPath $ExtraConfig).Path)

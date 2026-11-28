@@ -10,7 +10,7 @@ import { defaultShellOf, listShells } from './shell-picker';
 import { bindings, tellPagesKeys } from './key-bindings';
 import { APP_ACTION_EVENT, runAppAction } from './app-actions';
 import type { ActionId } from './keys/bindings';
-import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
+import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes, setRedrawTerminals } from './settings';
 import { BackgroundPage, hearSound, setBackgroundWindowLabel, type SoundFrame } from './background-page';
 import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
 import { FullScreen } from './full-screen';
@@ -271,6 +271,12 @@ async function main() {
   /** Whether the strip's height has been told to the frame (window_set_strip_height) in this window. */
   let stripSent = false;
   let keysTold: unknown = getSettings().keyBindings;
+  // The window's background shown or gone: every terminal drawn again over it (settings.ts setRedrawTerminals).
+  setRedrawTerminals(() => tabManager.forEachTerminal((terminal, leaf) => {
+    terminal.refresh(0, terminal.rows - 1);
+    const strip = leaf.miniSplit.terminal;
+    strip?.refresh(0, strip.rows - 1);
+  }));
   setOnSettingsChanged((settings) => {
     // Settings > Keyboard changed: the pages are told which keys are Termpaper's now.
     if (settings.keyBindings !== keysTold) {

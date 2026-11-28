@@ -19,7 +19,7 @@
 import type { PaneBackground } from './layout';
 import { BackgroundPage } from './background-page';
 import { mergePageOptions, withoutRemoved } from './background-options';
-import { applyPaneBackgrounds, overlayColour, setOwnBackgrounds, shownBackgroundColor, transparentPanes, type Settings } from './settings';
+import { applyPaneBackgrounds, backgroundLooksChanged, overlayColour, setOwnBackgrounds, shownBackgroundColor, transparentPanes, type Settings } from './settings';
 import { cover, imagePlacement, onScreenGeometry, screenGeometry, setScreenSpaceWanted } from './screen-space';
 import { invoke } from './invoke';
 import { log } from './log';
@@ -216,8 +216,12 @@ export class PaneBackdrop {
   /** The pane and its mini split's strip as its background has them (the window's: settings.ts). */
   private restyle(): void {
     const image = !!this.own && !!this.image && !this.pageShown;
-    this.container.classList.toggle('tp-pane-image', image);
-    this.container.classList.toggle('tp-pane-page', !!this.own && this.pageShown);
+    const classes = this.container.classList;
+    const was = `${classes.contains('tp-pane-image')} ${classes.contains('tp-pane-page')}`;
+    classes.toggle('tp-pane-image', image);
+    classes.toggle('tp-pane-page', !!this.own && this.pageShown);
+    // Its own background shown or gone: its terminal drawn again once it is composited anew (settings.ts).
+    if (`${image} ${!!this.own && this.pageShown}` !== was) backgroundLooksChanged();
     if (!this.own) {
       applyPaneBackgrounds(this.container);
       return;

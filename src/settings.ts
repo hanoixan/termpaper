@@ -412,6 +412,42 @@ export function updateSettingSaved<K extends keyof Settings>(key: K, value: Sett
 
 let onSettingsChanged: ((settings: Settings) => void) | null = null;
 
+/** What draws the terminals again once the background behind them shows or goes (main.ts). */
+let redrawTerminals: (() => void) | null = null;
+
+/**
+ * The terminals drawn again, in the next frame, once the window's background shows or goes (its page shown,
+ * its image there or not): the panes and their viewports then turn clear or opaque, and WebKitGTK composites
+ * them anew, showing a terminal's WebGL canvas as it last presented a frame. A frame drawn before (when its
+ * renderer turned see-through, as Settings changed) stayed on the screen opaque, the page or image showing
+ * only round the terminal, until the program wrote again; WebKit's own snapshot of the page had it clear.
+ */
+export function setRedrawTerminals(redraw: () => void): void {
+  redrawTerminals = redraw;
+}
+
+let redrawAsked = false;
+/** How often the background has changed its look, and the count the terminals were last drawn again for. */
+let looksChanged = 0;
+let redrawnFor = 0;
+
+export function backgroundLooksChanged(): void {
+  looksChanged++;
+  if (redrawAsked || !redrawTerminals || typeof requestAnimationFrame === 'undefined') return;
+  redrawAsked = true;
+  requestAnimationFrame(() => {
+    redrawAsked = false;
+    const now = looksChanged;
+    redrawTerminals?.();
+    redrawnFor = now;
+  });
+}
+
+/** Whether the terminals have been drawn again since the background last changed its look (the dev harness). */
+export function terminalsRedrawnOverBackground(): boolean {
+  return redrawnFor === looksChanged;
+}
+
 export function setOnSettingsChanged(cb: (settings: Settings) => void): void {
   onSettingsChanged = cb;
 }
@@ -717,10 +753,13 @@ const IMAGE_LAYERS = '.split-view-leaf, .mini-split';
 export function applyPaneBackgrounds(root: ParentNode = document): void {
   const image = !!cachedImageDataUrl && !pageShown;
   const screen = image ? placeScreenImage() : false;
-  document.documentElement.classList.toggle('tp-background-image', image);
+  const html = document.documentElement.classList;
+  const was = `${html.contains('tp-background-image')} ${html.contains('tp-background-page')}`;
+  html.toggle('tp-background-image', image);
   // Over the background webpage the panes are clear (their root has the overlay), and a mini split's strip
   // is clear, its pane's text under it hidden (mini-split.ts): the strip shows the page as the pane does.
-  document.documentElement.classList.toggle('tp-background-page', pageShown);
+  html.toggle('tp-background-page', pageShown);
+  if (`${image} ${pageShown}` !== was) backgroundLooksChanged();
   const layers = [...root.querySelectorAll<HTMLElement>(IMAGE_LAYERS)];
   if (root instanceof HTMLElement && root.matches(IMAGE_LAYERS)) layers.unshift(root);
   for (const layer of layers) {
