@@ -1140,7 +1140,23 @@ mod live {
     /// Two windows' background pages read alike: `background.stats` asked of each window in `windows`
     /// (the rest of `params` its params), and the `fields` (dotted paths into its answer) set side by side:
     /// `same` when each is equal in both, and with `want` (true or false) `matches` when that is what came.
+    /// With `attempts` (at most 10), read again (300 ms apart) until it matches: for a reading that moves
+    /// on now and then (the onsets of a stretch of time), which two windows asked one after the other can
+    /// straddle.
     fn background_compare(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let attempts = params["attempts"].as_u64().unwrap_or(1).clamp(1, 10);
+        let mut answer = background_compare_once(app, params)?;
+        for _ in 1..attempts {
+            if answer["matches"] == json!(true) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            answer = background_compare_once(app, params)?;
+        }
+        Ok(answer)
+    }
+
+    fn background_compare_once(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
         let labels: Vec<&str> = params["windows"]
             .as_array()
             .map(|w| w.iter().filter_map(Value::as_str).collect())
@@ -1160,6 +1176,7 @@ mod live {
                 o.remove("windows");
                 o.remove("fields");
                 o.remove("want");
+                o.remove("attempts");
             }
             each.push(ask_page(app, "background.stats", asked)?);
         }

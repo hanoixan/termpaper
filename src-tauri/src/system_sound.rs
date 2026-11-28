@@ -10,6 +10,14 @@
 //!   captured, and the capture's thread ends.
 //! - A window is given a 32-band spectrum and a loudness level, each 0 to 1, about 30 times a second
 //!   (`EVENT`), and never a sample: its page gets the same through its runtime (background_page.rs).
+//! - Captured once, for every window: each frame is stamped by one clock (`capture_clock`: the wall clock
+//!   when Termpaper first captured, run on by a monotonic one, so it never steps back) and the same frame,
+//!   with the same stamp, goes to every window that wants sound. A window that comes to want it while the
+//!   capture runs is handed the frames of the last `RECENT` first (`background_sound`'s answer), so its
+//!   pages hold the same record of what was heard as every other window's, and the pages' kit finds the
+//!   same onsets at the same times in all of them. Only when the capture itself starts do all windows
+//!   start from nothing together: their first onsets come once the kit's look-back has filled (under a
+//!   second; its slow gates, about two).
 //! - The dev harness may ask for a made-up sound in place of the system's (`synthetic`), where a check can
 //!   have none.
 
@@ -36,6 +44,9 @@ const HIGH_HZ: f32 = 16_000.0;
 const SILENT_AFTER: Duration = Duration::from_millis(60);
 /// How long a capture that could not start waits before it is tried again.
 const RETRY: Duration = Duration::from_secs(5);
+/// The frames kept for a window that comes to want sound while the capture runs: a little more than the
+/// pages' record of what they heard (the kit keeps 20.5 s).
+const RECENT: Duration = Duration::from_millis(21_000);
 /// How many times the system's sound is tried before the capture gives up until no window wants it. Once
 /// on the Mac: each try there may ask for the screen recording permission again.
 const TRIES: u32 = if cfg!(target_os = "macos") { 1 } else { 3 };
@@ -85,6 +96,8 @@ struct State {
     source: Option<&'static str>,
     /// Why the system's sound could not be had, last time it was tried.
     error: Option<String>,
+    /// The frames of the last `RECENT`, oldest first: what a window that comes to want sound is handed.
+    recent: std::collections::VecDeque<Frame>,
 }
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -99,14 +112,47 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 
 /// Window `label` wants sound (`on`) or not; the capture starts with the first window to want it and
-/// stops when none does.
+/// stops when none does. Its answer, when it wants it: the frames of the last `RECENT` (none when the
+/// capture is only starting), oldest first, which no `EVENT` will bring it again: the frames after them
+/// come to it as `EVENT`s.
 #[tauri::command]
-pub fn background_sound(window: tauri::WebviewWindow, on: bool) {
+pub fn background_sound(window: tauri::WebviewWindow, on: bool) -> Vec<Frame> {
     use tauri::Manager;
-    set_wanted(window.app_handle(), window.label(), on);
+    set_wanted(window.app_handle(), window.label(), on)
 }
 
-fn set_wanted(app: &tauri::AppHandle, label: &str, on: bool) {
+/// The clock every frame is stamped by, in milliseconds since the epoch (UTC): the wall clock when it was
+/// first read, run on by a monotonic clock from then, so one capture and the next, and every window, share
+/// it, and it never steps back when the system's clock is set.
+fn capture_clock() -> u64 {
+    static START: OnceLock<(u64, Instant)> = OnceLock::new();
+    let (wall, mono) = START.get_or_init(|| {
+        let wall = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        (wall, Instant::now())
+    });
+    wall + mono.elapsed().as_millis() as u64
+}
+
+/// A frame heard: kept among the recent ones, and the windows to send it to (both at once, under the
+/// state's lock, so a window that comes to want sound either finds it among the recent frames it is
+/// handed or is sent it, never both, never neither).
+fn keep_heard(frame: &Frame, stop: &AtomicBool) -> Vec<String> {
+    let mut s = state();
+    // (a capture told to stop keeps nothing more: the next capture's recent frames are its own)
+    if stop.load(Ordering::SeqCst) {
+        return Vec::new();
+    }
+    s.recent.push_back(frame.clone());
+    let keep_from = frame.at.saturating_sub(RECENT.as_millis() as u64);
+    while s.recent.front().is_some_and(|f| f.at < keep_from) {
+        s.recent.pop_front();
+    }
+    s.wanting.iter().cloned().collect()
+}
+
+fn set_wanted(app: &tauri::AppHandle, label: &str, on: bool) -> Vec<Frame> {
     let mut s = state();
     let changed = if on {
         s.wanting.insert(label.to_string())
@@ -121,6 +167,11 @@ fn set_wanted(app: &tauri::AppHandle, label: &str, on: bool) {
         ));
     }
     reconcile(&mut s, app);
+    if on && s.capture.is_some() {
+        s.recent.iter().cloned().collect()
+    } else {
+        Vec::new()
+    }
 }
 
 /// The window is gone: it wants no sound.
@@ -137,6 +188,7 @@ fn reconcile(s: &mut State, app: &tauri::AppHandle) {
         if let Some(c) = s.capture.take() {
             c.stop.store(true, Ordering::SeqCst);
             s.source = None;
+            s.recent.clear();
             crate::applog::info("sound: no window wants it: the capture stops");
         }
         return;
@@ -237,11 +289,8 @@ fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: Synth) {
             }
             next = (next + FRAME).max(now);
             let mut frame = analyser.frame();
-            frame.at = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64);
-            let wanting: Vec<String> = state().wanting.iter().cloned().collect();
-            for label in wanting {
+            frame.at = capture_clock();
+            for label in keep_heard(&frame, stop) {
                 let _ = app.emit_to(label.as_str(), EVENT, &frame);
             }
             FRAMES.fetch_add(1, Ordering::Relaxed);
@@ -290,6 +339,7 @@ pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json
             if let Some(c) = s.capture.take() {
                 c.stop.store(true, Ordering::SeqCst);
                 s.source = None;
+                s.recent.clear();
             }
             reconcile(&mut s, app);
         }
@@ -299,6 +349,7 @@ pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json
         "capturing": s.source.is_some(),
         "error": s.error,
         "frames": FRAMES.load(Ordering::Relaxed),
+        "recent": s.recent.len(),
         "running": s.capture.is_some(),
         "source": s.source,
         "synthetic": match s.synthetic {
@@ -845,6 +896,35 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_capture_clock_never_steps_back_and_the_recent_frames_are_the_last_seconds_in_order() {
+        let mut last = capture_clock();
+        for _ in 0..200 {
+            let now = capture_clock();
+            assert!(now >= last);
+            last = now;
+        }
+        // Frames heard: kept in order, those older than RECENT dropped; a capture told to stop keeps none.
+        state().recent.clear();
+        let stop = AtomicBool::new(false);
+        let frame = |at: u64| Frame {
+            bands: vec![0.0; BANDS],
+            level: 0.0,
+            at,
+        };
+        for at in (0..30_000).step_by(1000) {
+            keep_heard(&frame(at), &stop);
+        }
+        let kept: Vec<u64> = state().recent.iter().map(|f| f.at).collect();
+        assert_eq!(kept.first(), Some(&8_000));
+        assert_eq!(kept.last(), Some(&29_000));
+        assert!(kept.windows(2).all(|w| w[0] < w[1]));
+        stop.store(true, Ordering::SeqCst);
+        keep_heard(&frame(31_000), &stop);
+        assert_eq!(state().recent.back().map(|f| f.at), Some(29_000));
+        state().recent.clear();
+    }
 
     fn tone(hz: f32, amplitude: f32, rate: u32, n: usize) -> Vec<f32> {
         (0..n)

@@ -19,7 +19,10 @@
  *   page visible: `setMinimized`). A network page in the wrapper has only the first.
  * - Sound: a page Termpaper serves that listens (its runtime's `termpaperSound`) is given the system's
  *   spectrum and level (`hear`, from system_sound.rs) while Settings' "Backgrounds may react to sound" is on
- *   and the window shows; the window wants it captured (`background_sound`) only then.
+ *   and the window shows; the window wants it captured (`background_sound`) only then. Every window is
+ *   sent the same frames with the same stamps; a window that comes to want sound is handed the last
+ *   seconds' frames first, and a page that comes to listen is given the window's (`recentSound`), so every
+ *   page holds the same record of what was heard and finds the same onsets at the same times.
  * - A page that could not be opened, or was left out for safety (background_page.rs `SAFE_MODE`), is said
  *   so in Settings (`report`), which offers to load it again (`apply` with `retry`).
  * - In a box of its own (`BACKGROUND_BOX_ID`) over the panes' area, which clips it: the frame fills the box,
@@ -138,18 +141,62 @@ export const windowBackground = (): BackgroundPage | null => made;
 const hearing = new Set<BackgroundPage>();
 /** What the window last told the Rust side: it wants sound captured. */
 let windowWantsSound = false;
+/** How long the window keeps what it heard: a little more than a page's record (the kit keeps 20.5 s). */
+const RECENT_MS = 21_000;
+/** The frames the window heard in the last RECENT_MS, oldest first, by their stamps. */
+const recentSound: SoundFrame[] = [];
+/** Asked for sound, and the last seconds' frames not yet handed back: the pages wait for them. */
+let soundBackfill = false;
 
-/** The window wants sound while any of its pages does (system_sound.rs captures while any window does). */
+/** A frame kept among the recent ones, in its stamp's place (once: a stamp seen is not kept again). */
+function keepSound(frame: SoundFrame): void {
+  const at = frame.at ?? 0;
+  let i = recentSound.length;
+  while (i > 0 && (recentSound[i - 1]!.at ?? 0) > at) i--;
+  if (i > 0 && recentSound[i - 1]!.at === at) return;
+  recentSound.splice(i, 0, frame);
+  const newest = recentSound[recentSound.length - 1]!.at ?? 0;
+  while (recentSound.length && (recentSound[0]!.at ?? 0) < newest - RECENT_MS) recentSound.shift();
+}
+
+/** Each page that listens given the frames it has not had, in order (none while the backfill is awaited). */
+function passSound(): void {
+  if (soundBackfill) return;
+  for (const page of hearing) page.catchUp(recentSound);
+}
+
+/**
+ * The window wants sound while any of its pages does (system_sound.rs captures while any window does).
+ * Wanting it, it is handed the frames of the last seconds (when the capture already ran): kept, and given
+ * to its pages before the frames that follow.
+ */
 function tellSound(): void {
   const on = hearing.size > 0;
   if (on === windowWantsSound) return;
   windowWantsSound = on;
-  invoke('background_sound', { on }).catch((e) => log.warn('background', 'background_sound failed:', e));
+  if (!on) {
+    recentSound.length = 0;
+    soundBackfill = false;
+    invoke('background_sound', { on }).catch((e) => log.warn('background', 'background_sound failed:', e));
+    return;
+  }
+  soundBackfill = true;
+  invoke<SoundFrame[]>('background_sound', { on })
+    .then((frames) => { for (const f of Array.isArray(frames) ? frames : []) keepSound(f); })
+    .catch((e) => log.warn('background', 'background_sound failed:', e))
+    .finally(() => { soundBackfill = false; passSound(); });
 }
 
 /** A frame of the system's sound (system_sound.rs `EVENT`), for each page of the window that wants it. */
 export function hearSound(frame: SoundFrame): void {
-  for (const page of hearing) page.hear(frame);
+  if (!windowWantsSound) return;
+  // (a frame without a stamp, as none of the capture's is, passed on as it is)
+  if (typeof frame?.at !== 'number') {
+    for (const page of hearing) page.hear(frame);
+    return;
+  }
+  keepSound(frame);
+  passSound();
 }
 
 /** The window's label, for its pages' seed (main.ts sets it). */
@@ -232,6 +279,8 @@ export class BackgroundPage {
   private soundWanted = false;
   /** What the window last told the Rust side: it wants sound captured. */
   private soundOn = false;
+  /** The stamp of the last frame of sound the page was given: it is given the ones after it, in order. */
+  private soundUpTo = -Infinity;
   /** The settings ask for screen space. */
   private screen = false;
   /** A pane's page: the colour over it (the pane's opacity), in its own layer over the frame. */
@@ -520,9 +569,12 @@ export class BackgroundPage {
     const on = !!this.frame && this.soundAllowed && this.soundWanted && !this.hidden();
     if (on === this.soundOn) return;
     this.soundOn = on;
+    // (a page that comes to listen is given the window's recent frames first, as every page has them)
+    this.soundUpTo = -Infinity;
     if (on) hearing.add(this);
     else hearing.delete(this);
     tellSound();
+    passSound();
   }
 
   /** The page's params, told to its runtime when they are not what it has. */
@@ -532,6 +584,17 @@ export class BackgroundPage {
     if (text === this.told || !this.frame) return;
     this.told = text;
     this.frame.contentWindow?.postMessage({ termpaperBackground: 'params', params }, '*');
+  }
+
+  /** The frames of `recent` after the last the page was given, in order (only while it listens: `followSound`). */
+  catchUp(recent: readonly SoundFrame[]): void {
+    if (!this.soundOn) return;
+    for (const frame of recent) {
+      const at = frame.at ?? 0;
+      if (at <= this.soundUpTo) continue;
+      this.soundUpTo = at;
+      this.hear(frame);
+    }
   }
 
   /** A frame of the system's sound, for the page (only while the window wants it: `followSound`). */
