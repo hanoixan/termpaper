@@ -502,7 +502,10 @@ const remembered = new Map<string, Record<string, unknown>>();
 export async function backgroundStats(params: Record<string, unknown>) {
   if (params.until !== true) return statsOnce(params);
   const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 20_000;
-  const end = performance.now() + ms;
+  // (the last try ended in time to answer within timeoutMs: a try's waits for the page, up to 1.5 s a
+  // question, and its sample, kept back from it)
+  const sample = typeof params.sampleMs === 'number' ? params.sampleMs : 2000;
+  const end = performance.now() + Math.max(ms / 2, ms - sample - 5000);
   for (;;) {
     const left = Math.max(1000, end - performance.now());
     // (a page busy for a moment, past its first answer, asked again while there is time)

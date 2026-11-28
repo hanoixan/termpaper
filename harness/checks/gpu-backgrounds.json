@@ -11536,7 +11536,7 @@
     {
       "id": "plant-round3",
       "title": "The plant: falls rest where they land, petals never meet, the strategies and forms as said, depth of field",
-      "text": "The plant's round-3 readings. Falls: by its life's end every fallen leaf and petal rests on the surface directly beneath where it fell from (the soil in the pot, the pot's rim, or the table round it), at that surface's height, no farther from beneath its place on the plant than its own length and 5 cm. Petals: over twelve seeds' lives, each planned as the page plans it, at seven check stages and as each flower opens, is fully open and wilts, no petal passes through another and no flower's parts through another flower's. Strategies: growth variation keeps the genome every life and varies only its growth; genome variation's mutations overlap, at most 16 at once (and as many as 6), the genome moving life to life; species variation draws each life's genome whole from the seed plus the life's start (seconds since the epoch, UTC) modulo the largest seed. Forms: a tulip, a sunflower (a composite head), cannabis, a rose, a fern and mistletoe each reachable in the gene space: a seed whose species is nearest it, and its plan showing the form. Depth of field: with it on the plant is as sharp as with it off and the backdrop softer; with it off, both as they are.",
+      "text": "The plant's round-3 readings. Falls: by its life's end every fallen leaf and petal rests on the surface directly beneath where it fell from (the soil in the pot, the pot's rim, or the table round it), at that surface's height, no farther from beneath its place on the plant than its own length and 5 cm. Petals: over twelve seeds' lives, each planned as the page plans it, at seven check stages and as each flower opens, is fully open and wilts, no petal passes through another and no flower's parts through another flower's. Strategies: growth variation keeps the genome every life and varies only its growth; genome variation's mutations overlap, at most 16 at once (and as many as 6), the genome moving life to life; species variation draws each life's genome whole from the seed plus the life's start (seconds since the epoch, UTC) modulo the largest seed. Forms: a tulip, a sunflower (a composite head), cannabis, a rose, a fern and mistletoe each reachable in the gene space: a seed whose species is nearest it, and its plan showing the form. Depth of field: with it on the plant is as sharp as with it off and the backdrop softer; with it off, both as they are. Through it all the page's own thread is never held up: the heavy readings and the plans are worked out in workers, and no wait between two frames is as long as 200 ms (from a second after the first planned life is drawn).",
       "kind": "auto",
       "run": [
         {
@@ -11622,7 +11622,8 @@
             "timeoutMs": 240000,
             "want": {
               "info.extra.petals.done": true,
-              "info.extra.petals.ok": true
+              "info.extra.petals.ok": true,
+              "info.extra.held.ok": true
             },
             "until": true
           },
@@ -11667,7 +11668,8 @@
             "timeoutMs": 90000,
             "want": {
               "info.extra.strategies.ok": true,
-              "info.extra.forms.ok": true
+              "info.extra.forms.ok": true,
+              "info.extra.held.ok": true
             },
             "until": true
           },

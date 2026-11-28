@@ -3337,6 +3337,180 @@ function stagesOf(life) {
 }
 const CHECK_STAGES = [0.08, 0.18, 0.33, 0.48, 0.62, 0.78, 0.93];
 const STILL = { spur: 0, open: 0, drop: 0, sway: 0, air: 0, lean: null, leanBy: 0, fallFor: 0.0002 };
+
+// The harness's heavy readings, each a function of its arguments alone: run in the planning worker
+// (READINGS, by name), so that none holds up the page's thread; on the page only where no worker runs.
+const lifeStart = (base, species, m) => Math.floor(base + m * species.lifespan * 86400 / 60);
+// The harness's reading (`intersections`): the life's organs, as planned, posed at stages of it other
+// than those it was planned at, held still, leaning full to each side and swaying (an onset's knock, the
+// room's air): any two passing through each other, or one into its pot or soil (their volumes: stems as
+// capsules along their arcs, leaves and petals as meshes of their own surfaces, fruits as spheres), are
+// counted, and there must be none.
+function readCrossings(life, n) {
+  const poses = [['still', STILL], ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => [`lean ${x},${z}`, { ...STILL, lean: [x, 0, z], leanBy: 0.05 }]), ['sway', { ...STILL, sway: 1.5 }], ['air', { ...STILL, air: 1.3 }]];
+  let pairs = 0, checked = 0;
+  const first = [];
+  for (const age of CHECK_STAGES) for (const [name, o] of poses) {
+    const found = intersections(life, poseLife(life, age, o), 0, 50);
+    checked++;
+    pairs += found.length;
+    for (const [a, b] of found) if (first.length < 6) first.push({ age, pose: name, a: `${a} ${life.parts[a].role}`, b: b < 0 ? 'the pot' : `${b} ${life.parts[b].role}` });
+  }
+  return { life: n, stages: CHECK_STAGES, poses: poses.map((p) => p[0]), checked, pairs, first, clear: pairs === 0, plan: life.clear };
+}
+// The harness's reading (`petals`): no petal passing through another, nor any flower's parts through
+// another flower's, over many seeds' lives (this window's seed and the next ones, each planned as the
+// page plans it) at their check stages and as each flower opens, is fully open and wilts. (Only the
+// flowers' parts are posed into volumes and tried against each other: what the reading counts.)
+const petalPart = (q) => ['petal', 'sepal', 'receptacle', 'filament', 'anther', 'style', 'stigma', 'ovary'].includes(q.role);
+const flowerOf = (P, i) => { for (let x = i; x >= 0; x = P[x].parent) if (P[x].role === 'receptacle') return x; return -1; };
+function readPetals(seed0, count) {
+  const R = { seeds: [], stages: 0, pairs: 0, first: [], ok: false, done: false };
+  for (let j = 0; j < count; j++) {
+    const seed = (seed0 + j) >>> 0;
+    const life = lifeOf(seed, 0, genomeOf(speciesOf(seed), seed, 0));
+    const P = life.parts;
+    const only = new Set(P.map((q, i) => i).filter((i) => petalPart(P[i])));
+    const ages = new Set(CHECK_STAGES);
+    for (const q of P) if (q.role === 'receptacle' && Number.isFinite(q.open)) for (const t of [q.open - 0.01, q.open + 0.02, q.open + 0.035, (q.fade || 1) + 0.01]) if (t > 0 && t < 0.98) ages.add(+t.toFixed(3));
+    let pairs = 0;
+    if (only.size) for (const a of ages) {
+      const pose = poseLife(life, a, STILL);
+      const groups = partsOf(volumesOf(life, pose, 0, only));
+      // (only the pairs the reading counts tried: two petals, or parts of two flowers)
+      const seen = new Set();
+      for (const list of gridOf(groups).values()) for (let u = 0; u < list.length; u++) for (let v = u + 1; v < list.length; v++) {
+        const g = groups[list[u]], h = groups[list[v]];
+        const x = Math.min(g.part, h.part), y = Math.max(g.part, h.part), pk = x * 65536 + y;
+        if (seen.has(pk)) continue;
+        seen.add(pk);
+        const kind = P[x].role === 'petal' && P[y].role === 'petal' ? 'petal-petal' : flowerOf(P, x) !== flowerOf(P, y) ? 'flower-flower' : null;
+        if (!kind || !meetParts(life, g, h)) continue;
+        pairs++;
+        if (R.first.length < 6) R.first.push({ seed, age: a, kind, a: `${x} ${P[x].role}`, b: `${y} ${P[y].role}` });
+      }
+    }
+    R.seeds.push({ seed, flowers: P.filter((q) => q.role === 'receptacle').length, stages: ages.size, pairs });
+    R.stages += ages.size; R.pairs += pairs;
+  }
+  R.done = true; R.ok = R.pairs === 0;
+  return R;
+}
+// The harness's reading (`strategies`): the mutation strategies doing as they say, for the window's seed
+// over its first lives (from the opening's UTC seconds, base): growth variation the same genome every
+// life, its growth (its plan) not; genome variation mutations overlapping, never more than 16 at once,
+// the genome moving life to life; species variation each life's genome drawn whole from the seed plus
+// its start (UTC seconds) modulo the largest seed, a different one each life.
+function readStrategies(seed, base) {
+  const species = speciesOf(seed);
+  const startOf = (m) => lifeStart(base, species, m);
+  const genomeFor = (m, strategy) => genomeOf(species, seed, m, strategy, startOf(m));
+  const gene = (g2) => JSON.stringify({ ...g2, mutations: [], drawnFrom: 0 });
+  const lives = [0, 1, 2];
+  const growth = lives.map((m) => genomeFor(m, 'growth')), plans = lives.map((m) => lifeOf(seed, startOf(m), growth[m], false));
+  const sameGenome = growth.every((g2) => gene(g2) === gene(growth[0]));
+  const plansDiffer = plans[1].parts.length !== plans[0].parts.length || JSON.stringify(plans[1].parts[3] && plans[1].parts[3].rest) !== JSON.stringify(plans[0].parts[3] && plans[0].parts[3].rest);
+  let most = 0, overlapping = false, moved = false;
+  let last = null;
+  for (let m = 0; m < 200; m++) {
+    const g2 = genomeFor(m, 'genome');
+    most = Math.max(most, g2.mutations.length);
+    if (last && g2.mutations.some((x) => last.mutations.some((y) => y.since === x.since && y.gene === x.gene))) overlapping = true;
+    if (last && gene(g2) !== gene(last)) moved = true;
+    last = g2;
+  }
+  const drawnOf = lives.map((m) => genomeFor(m, 'species'));
+  const drawn = lives.every((m) => drawnOf[m].drawnFrom === (seed + startOf(m)) % MAX_SEED && gene(drawnOf[m]) === gene(speciesOf((seed + startOf(m)) % MAX_SEED)));
+  const differ = gene(drawnOf[0]) !== gene(drawnOf[1]) && gene(drawnOf[1]) !== gene(drawnOf[2]);
+  const out = {
+    growth: { sameGenome, plansDiffer, ok: sameGenome && plansDiffer },
+    genome: { mostAtOnce: most, overlapping, moved, ok: most <= 16 && most >= 6 && overlapping && moved },
+    species: { drawn, differ, starts: lives.map((m) => startOf(m)), ok: drawn && differ },
+  };
+  out.ok = out.growth.ok && out.genome.ok && out.species.ok;
+  return out;
+}
+// The harness's reading (`forms`): each named form reachable in the gene space: the first seed whose
+// species is nearest it, and its plan showing the form (a tulip's one six-tepalled flower on a scape
+// from a crown; a sunflower's composite head; cannabis's palmately compound leaves and dense clusters;
+// a rose's many-petalled flowers on a woody shrub; a fern's uncoiling fronds and no flowers;
+// mistletoe's forking stems and white berries).
+function readForms() {
+  const want = ['tulip', 'sunflower', 'cannabis', 'rose', 'fern', 'mistletoe'];
+  const found = {};
+  for (let s = 1; s <= 40000 && Object.keys(found).length < want.length; s++) {
+    const nm = speciesOf(s).name;
+    if (nm && !found[nm]) found[nm] = s;
+  }
+  const shows = (nm, s) => {
+    const g2 = speciesOf(s), life = lifeOf(s, 0, g2, false), P = life.parts;
+    const kids = (i, role) => P[i].kids.filter((c) => P[c].role === role).length;
+    const recs = P.map((q, i) => i).filter((i) => P[i].role === 'receptacle');
+    if (nm === 'tulip') return recs.length >= 1 && recs.every((i) => kids(i, 'petal') === 6) && P.some((q) => q.crown);
+    if (nm === 'sunflower') return recs.some((i) => P[i].disc && kids(i, 'petal') >= 12);
+    if (nm === 'cannabis') return P.some((q, i) => q.role === 'petiole' && P[i].kids.filter((c) => P[c].role === 'blade').length >= 5) && recs.length >= 8;
+    if (nm === 'rose') return recs.some((i) => kids(i, 'petal') >= 15) && g2.wood >= 0.6;
+    if (nm === 'fern') return recs.length === 0 && P.some((q) => (q.curl || 0) >= 1);
+    if (nm === 'mistletoe') return P.filter((q) => q.role === 'stem' && q.parent >= 0 && P[q.parent].kids.filter((c) => P[c].role === 'stem').length === 2).length >= 4 && P.some((q) => q.role === 'ovary' && q.fruit === 'berry' && q.fruitColour[0] > 0.85);
+    return false;
+  };
+  const out = { forms: want.map((nm) => ({ form: nm, seed: found[nm] || null, shows: found[nm] ? shows(nm, found[nm]) : false })) };
+  out.ok = out.forms.every((f) => f.seed && f.shows);
+  return out;
+}
+// The harness's reading (`jumps`): that no part pops in or jumps in plant time (a frame at a fast rate
+// samples plant time far apart, as a time-lapse does; the growth itself is continuous). Round each
+// moment a part starts, grows in, opens, fades, dies or falls, and 200 more through the life: the plant
+// a plant-minute either side, and the change across it (how far any part's foot moved, how much its
+// length and size changed) against the changes over the plant-minutes before and after.
+function readJumps(life, n, lifespan, air) {
+  const poseAll = (l, age, opts) => poseLife(l, age, { ...opts, air, out: null });
+  const g = { life };
+  const P = g.life.parts;
+  const dt = 1 / (lifespan * 1440);
+  const fallFor = 10 / (lifespan * 1440);
+  const still = { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor, fill: false };
+  const times = new Set();
+  for (const q of P) for (const t of [q.birth, q.birth + q.dur, q.open, q.open + 0.035, q.fade, q.dies, q.dies + 0.03, q.fallsAt, q.fallsAt + fallFor]) if (Number.isFinite(t) && t > 4 * dt && t < 1 - 4 * dt) times.add(+t.toFixed(9));
+  for (let i = 1; i < 200; i++) times.add(i / 200);
+  for (const t of [0.985, 0.997]) times.add(t);
+  const all = [...times].sort((a, b) => a - b);
+  const pick = all.length > 500 ? all.filter((_, i) => i % Math.ceil(all.length / 500) === 0) : all;
+  const change = (a, b, i) => { const wa = a.world[i], wb = b.world[i]; return Math.hypot(wb.pivot[0] - wa.pivot[0], wb.pivot[1] - wa.pivot[1], wb.pivot[2] - wa.pivot[2]) + Math.abs(wb.len - wa.len) + Math.abs(b.scales[i] - a.scales[i]); };
+  let worst = 0, at = null, which = null, step = 0;
+  for (const t of pick) {
+    const [p0, p1, p2, p3] = [-3, -1, 1, 3].map((m) => poseAll(g.life, t + m * dt, still));
+    for (let i = 0; i < P.length; i++) {
+      const c0 = change(p0, p1, i), c1 = change(p1, p2, i), c2 = change(p2, p3, i);
+      const spike = c1 > 0.004 ? c1 / Math.max((c0 + c2) / 2, 0.002) : 0;
+      if (spike > worst) { worst = spike; at = t; which = i; step = c1; }
+    }
+  }
+  return { life: n, moments: pick.length, worst: +worst.toFixed(2), step: +step.toFixed(5), at: at === null ? null : +at.toFixed(6), part: which, role: which === null ? null : P[which].role, ok: worst < 3 };
+};
+// The camera's framing through a life: the plant's bounds, cumulative, at FRAMES + 1 moments of it
+// (held still, the room's air at rest), worked out with the life where it is planned.
+const FRAMES = 40;
+function framesOf(life) {
+  const still = { spur: 0, open: 0, drop: 0, sway: 0, air: 0, lean: null, leanBy: 0, fallFor: 0.01 };
+  let lo = [-0.08, -0.04, -0.08], hi = [0.08, 0.06, 0.08];
+  return Array.from({ length: FRAMES + 1 }, (_, i) => {
+    if (life.parts.length) {
+      const f = poseLife(life, Math.min(0.98, i / FRAMES), still);
+      lo = lo.map((v, j) => Math.min(v, f.lo[j])); hi = hi.map((v, j) => Math.max(v, f.hi[j]));
+    }
+    return { lo: lo.slice(), hi: hi.slice() };
+  });
+}
+/** A life planned, with its framing, its mesh (in its seed's pot) and its veins' texels. */
+const plannedLife = (seed, n, g) => {
+  const life = lifeOf(seed, n, g);
+  life.frames = framesOf(life);
+  life.mesh = meshOf(life.parts, potOf(seed));
+  life.veins = veinTexels(life.parts);
+  return life;
+};
+const READINGS = { crossings: readCrossings, petals: readPetals, strategies: readStrategies, forms: readForms, jumps: readJumps };
 /**
  * Moves a life's organs apart where any pass through each other, at its planning stages (stagesOf):
  * each round finds who meets whom at every stage, and of each pair moves the later lateral (a leaf
@@ -3617,18 +3791,6 @@ Kit.start({
     // The camera's framing through a life: the plant's reach (the living plant's bounds) at 41 moments
     // of it, each the largest so far (the camera only pulls back as it grows), from the pot's rim alone
     // at its start; in its last moments, as the plant goes, back to the rim, where the next life starts.
-    const FRAMES = 40;
-    const framesOf = (life) => {
-      const still = { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor: 0.01, fill: false };
-      let lo = [-0.08, -0.04, -0.08], hi = [0.08, 0.06, 0.08];
-      return Array.from({ length: FRAMES + 1 }, (_, i) => {
-        if (life.parts.length) {
-          const f = poseAll(life, Math.min(0.98, i / FRAMES), still);
-          lo = lo.map((v, j) => Math.min(v, f.lo[j])); hi = hi.map((v, j) => Math.max(v, f.hi[j]));
-        }
-        return { lo: lo.slice(), hi: hi.slice() };
-      });
-    };
     const frameAt = (frames, age) => {
       const x = clamp(age, 0, 1) * FRAMES, i = Math.min(FRAMES - 1, Math.floor(x)), f = smooth01(x - i);
       const a = frames[i], b = frames[i + 1];
@@ -3640,7 +3802,8 @@ Kit.start({
     // the window's thread never waits for one; where a worker cannot run, on the page.
     const planner = (() => {
       let worker = null, failed = k.num('syncplan', 0) > 0, why = failed ? 'asked to plan on the page' : null;
-      const done = new Map(), asked = new Set();
+      const done = new Map(), asked = new Set(), jobs = new Map();
+      let url = null;
       const keyOf = (seed, n, tag) => `${seed}|${tag}|${n}`;
       const start = () => {
         try {
@@ -3648,9 +3811,11 @@ Kit.start({
           if (a < 0 || b < 0) throw new Error('no planning code');
           // (the kit's own seeded randomness and shader texts, which the planning code uses: the worker has no kit)
           const kit = `const Kit = { rand: ${Kit.rand.toString()}, stream: ${Kit.stream.toString()}, glsl: ${JSON.stringify(Kit.glsl)} };\n`;
-          const code = kit + PLAN_SOURCE.slice(a, b) + '\nonmessage = (e) => { const { seed, n, genome, tag } = e.data; postMessage({ seed, n, tag, life: lifeOf(seed, n, genome) }); };\n';
-          worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+          const code = kit + PLAN_SOURCE.slice(a, b) + '\nonmessage = (e) => { const d = e.data; if (d.job) { postMessage({ id: d.id, result: READINGS[d.job](...d.args) }); return; } const { seed, n, genome, tag } = d; postMessage({ seed, n, tag, life: plannedLife(seed, n, genome) }); };\n';
+          url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+          worker = new Worker(url);
           worker.onmessage = (e) => {
+            if (e.data.id !== undefined) { jobs.set(e.data.id, e.data.result); return; }
             done.set(keyOf(e.data.seed, e.data.n, e.data.tag), e.data.life);
             while (done.size > 3) done.delete(done.keys().next().value);
           };
@@ -3663,12 +3828,32 @@ Kit.start({
       return {
         /** Where lives are planned: in the worker, or on the page and why. */
         where: () => (failed ? `on the page: ${why}` : worker ? 'in a worker' : 'not yet'),
+        /**
+         * A heavy reading (READINGS[name] with args) worked out in the worker, by its id: its answer once
+         * it has one (null until then; on the page at once where no worker runs).
+         */
+        job(id, name, args, own = false) {
+          if (jobs.has(id)) return jobs.get(id);
+          if (!failed && !worker) start();
+          if (failed) { jobs.set(id, READINGS[name](...args)); return jobs.get(id); }
+          if (!asked.has(`job ${id}`)) {
+            asked.add(`job ${id}`);
+            if (own) {
+              // (a long one in a worker of its own, beside the planner, let go of once it answers)
+              const w = new Worker(url);
+              w.onmessage = (e) => { jobs.set(e.data.id, e.data.result); w.terminate(); };
+              w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); jobs.set(id, { error: String((e && e.message) || 'the worker failed') }); w.terminate(); };
+              w.postMessage({ job: name, id, args });
+            } else worker.postMessage({ job: name, id, args });
+          }
+          return null;
+        },
         /** Life n of the seed's species with genome g, once planned (null until then). */
         get(seed, n, g, tag = '') {
           const key = keyOf(seed, n, tag);
           if (done.has(key)) return done.get(key);
           if (!failed && !worker) start();
-          if (failed) { const life = lifeOf(seed, n, g); done.set(key, life); while (done.size > 3) done.delete(done.keys().next().value); return life; }
+          if (failed) { const life = plannedLife(seed, n, g); done.set(key, life); while (done.size > 3) done.delete(done.keys().next().value); return life; }
           if (!asked.has(key)) { asked.add(key); worker.postMessage({ seed, n, genome: g, tag }); }
           return null;
         },
@@ -3713,7 +3898,9 @@ Kit.start({
     // Each life's genome by the mutation strategy, and the key its growth is planned from: its number,
     // or (growth and species variation) its start, in seconds since the epoch (UTC): the page's opening,
     // and the lives before it at the default rate.
-    const startOf = (m) => { const o = k.opened(); return Math.floor((o + new Date(o).getTimezoneOffset() * 60000) / 1000 + m * species.lifespan * 86400 / 60); };
+    // (the opening's UTC seconds; life m starts that and m lifespans at the default rate later)
+    const startBase = () => { const o = k.opened(); return (o + new Date(o).getTimezoneOffset() * 60000) / 1000; };
+    const startOf = (m) => lifeStart(startBase(), species, m);
     const genomeFor = (m, strategy) => genomeOf(species, k.seed, m, strategy, startOf(m));
     const keyFor = (m, strategy) => (strategy === 'genome' ? m : startOf(m));
     const lifeFor = (n, strategy) => {
@@ -3721,10 +3908,10 @@ Kit.start({
       const genome = genomeFor(n, strategy);
       const life = planner.get(k.seed, keyFor(n, strategy), genome, strategy);
       if (!life) return null;
-      const mesh = meshOf(life.parts, potShape);
+      const mesh = life.mesh;
       if (grown) letGo(grown);
       gl.bindTexture(gl.TEXTURE_2D, veinTex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SEG * 2, MAX_PARTS, 0, gl.RGBA, gl.FLOAT, veinTexels(life.parts));
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SEG * 2, MAX_PARTS, 0, gl.RGBA, gl.FLOAT, life.veins);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       // The stems' tips, as planned: every one must end in a leaf or a flower.
@@ -3734,7 +3921,7 @@ Kit.start({
       // (a bud aborted for want of room is not there)
       P.forEach((q, i) => { if (!q.aborted && stemAxis(q) && !q.kids.some((c) => !P[c].aborted && stemAxis(P[c]))) tips.push(i); });
       const organ = (i) => P[i].kids.some((c) => !P[c].aborted && ['petiole', 'blade', 'receptacle'].includes(P[c].role));
-      grown = { n, strategy, genome, life, frames: framesOf(life), tips, tipsEnding: tips.filter(organ).length, ...drawable(mesh) };
+      grown = { n, strategy, genome, life, frames: life.frames, tips, tipsEnding: tips.filter(organ).length, ...drawable(mesh) };
       return grown;
     };
 
@@ -3755,18 +3942,6 @@ Kit.start({
     // volumes: stems as capsules along their arcs, leaves and petals as meshes of their own surfaces,
     // fruits as spheres), are counted, and there must be none.
     let crossings = null;
-    const measureCrossings = (g) => {
-      const poses = [['still', STILL], ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => [`lean ${x},${z}`, { ...STILL, lean: [x, 0, z], leanBy: 0.05 }]), ['sway', { ...STILL, sway: 1.5 }], ['air', { ...STILL, air: 1.3 }]];
-      let pairs = 0, checked = 0;
-      const first = [];
-      for (const age of CHECK_STAGES) for (const [name, o] of poses) {
-        const found = intersections(g.life, poseLife(g.life, age, o), 0, 50);
-        checked++;
-        pairs += found.length;
-        for (const [a, b] of found) if (first.length < 6) first.push({ age, pose: name, a: `${a} ${g.life.parts[a].role}`, b: b < 0 ? 'the pot' : `${b} ${g.life.parts[b].role}` });
-      }
-      crossings = { life: g.n, stages: CHECK_STAGES, poses: poses.map((p) => p[0]), checked, pairs, first, clear: pairs === 0, plan: g.life.clear };
-    };
     // The harness's reading (`normals`): the leaves' and petals' surface function, run on the GPU (its
     // place and normal captured), at points of a blade as it unfurls (folded fully, partly, nearly
     // open, open), for each way a bud folds: each normal (the cross product of the function's partials)
@@ -3805,93 +3980,18 @@ Kit.start({
     // another flower's, over many seeds' lives (this window's seed and the next eleven, each planned as
     // the page plans it) at their check stages and as each flower opens, is fully open and wilts.
     let petalsReading = null;
-    const petalPart = (q) => ['petal', 'sepal', 'receptacle', 'filament', 'anther', 'style', 'stigma', 'ovary'].includes(q.role);
-    const flowerOf = (P, i) => { for (let x = i; x >= 0; x = P[x].parent) if (P[x].role === 'receptacle') return x; return -1; };
-    const measurePetals = () => {
-      if (!petalsReading) petalsReading = { seeds: [], stages: 0, pairs: 0, first: [], ok: false, done: false };
-      const R2 = petalsReading;
-      if (R2.done) return;
-      const seed = (k.seed + R2.seeds.length) >>> 0;
-      const sp = speciesOf(seed), g2 = genomeOf(sp, seed, 0);
-      const life = planner.get(seed, 0, g2, 'petals');
-      if (!life) return;
-      const P = life.parts;
-      const ages = new Set(CHECK_STAGES);
-      for (const q of P) if (q.role === 'receptacle' && Number.isFinite(q.open)) for (const t of [q.open - 0.01, q.open + 0.02, q.open + 0.035, (q.fade || 1) + 0.01]) if (t > 0 && t < 0.98) ages.add(+t.toFixed(3));
-      let pairs = 0;
-      for (const a of ages) {
-        for (const [x, y] of intersections(life, poseLife(life, a, STILL), 0, 50)) {
-          if (y < 0 || !petalPart(P[x]) || !petalPart(P[y])) continue;
-          const fx = flowerOf(P, x), fy = flowerOf(P, y);
-          const kind = P[x].role === 'petal' && P[y].role === 'petal' ? 'petal-petal' : fx !== fy ? 'flower-flower' : null;
-          if (!kind) continue;
-          pairs++;
-          if (R2.first.length < 6) R2.first.push({ seed, age: a, kind, a: `${x} ${P[x].role}`, b: `${y} ${P[y].role}` });
-        }
-      }
-      R2.seeds.push({ seed, flowers: P.filter((q) => q.role === 'receptacle').length, stages: ages.size, pairs });
-      R2.stages += ages.size; R2.pairs += pairs;
-      if (R2.seeds.length >= 12) { R2.done = true; R2.ok = R2.pairs === 0; }
-    };
     // The harness's reading (`strategies`): the mutation strategies doing as they say, for this window's
     // seed over its first lives: growth variation the same genome every life, its growth (its plan) not;
     // genome variation mutations overlapping, never more than 16 at once, the genome moving life to life;
     // species variation each life's genome drawn whole from the seed plus its start (UTC seconds) modulo
     // the largest seed, a different one each life.
     let strategiesReading = null;
-    const measureStrategies = () => {
-      const gene = (g2) => JSON.stringify({ ...g2, mutations: [], drawnFrom: 0 });
-      const lives = [0, 1, 2];
-      const growth = lives.map((m) => genomeFor(m, 'growth')), plans = lives.map((m) => lifeOf(k.seed, keyFor(m, 'growth'), growth[m], false));
-      const sameGenome = growth.every((g2) => gene(g2) === gene(growth[0]));
-      const plansDiffer = plans[1].parts.length !== plans[0].parts.length || JSON.stringify(plans[1].parts[3] && plans[1].parts[3].rest) !== JSON.stringify(plans[0].parts[3] && plans[0].parts[3].rest);
-      let most = 0, overlapping = false, moved = false;
-      let last = null;
-      for (let m = 0; m < 200; m++) {
-        const g2 = genomeFor(m, 'genome');
-        most = Math.max(most, g2.mutations.length);
-        if (last && g2.mutations.some((x) => last.mutations.some((y) => y.since === x.since && y.gene === x.gene))) overlapping = true;
-        if (last && gene(g2) !== gene(last)) moved = true;
-        last = g2;
-      }
-      const species = lives.map((m) => genomeFor(m, 'species'));
-      const drawn = lives.every((m) => species[m].drawnFrom === (k.seed + startOf(m)) % MAX_SEED && gene(species[m]) === gene(speciesOf((k.seed + startOf(m)) % MAX_SEED)));
-      const differ = gene(species[0]) !== gene(species[1]) && gene(species[1]) !== gene(species[2]);
-      strategiesReading = {
-        growth: { sameGenome, plansDiffer, ok: sameGenome && plansDiffer },
-        genome: { mostAtOnce: most, overlapping, moved, ok: most <= 16 && most >= 6 && overlapping && moved },
-        species: { drawn, differ, starts: lives.map((m) => startOf(m)), ok: drawn && differ },
-      };
-      strategiesReading.ok = strategiesReading.growth.ok && strategiesReading.genome.ok && strategiesReading.species.ok;
-    };
     // The harness's reading (`forms`): each named form reachable in the gene space: the first seed whose
     // species is nearest it, and its plan showing the form (a tulip's one six-tepalled flower on a scape
     // from a crown; a sunflower's composite head; cannabis's palmately compound leaves and dense
     // clusters; a rose's many-petalled flowers on a woody shrub; a fern's uncoiling fronds and no flowers;
     // mistletoe's forking stems and white berries).
     let formsReading = null;
-    const measureForms = () => {
-      const want = ['tulip', 'sunflower', 'cannabis', 'rose', 'fern', 'mistletoe'];
-      const found = {};
-      for (let s = 1; s <= 40000 && Object.keys(found).length < want.length; s++) {
-        const nm = speciesOf(s).name;
-        if (nm && !found[nm]) found[nm] = s;
-      }
-      const shows = (nm, s) => {
-        const g2 = speciesOf(s), life = lifeOf(s, 0, g2, false), P = life.parts;
-        const kids = (i, role) => P[i].kids.filter((c) => P[c].role === role).length;
-        const recs = P.map((q, i) => i).filter((i) => P[i].role === 'receptacle');
-        if (nm === 'tulip') return recs.length >= 1 && recs.every((i) => kids(i, 'petal') === 6) && P.some((q) => q.crown);
-        if (nm === 'sunflower') return recs.some((i) => P[i].disc && kids(i, 'petal') >= 12);
-        if (nm === 'cannabis') return P.some((q, i) => q.role === 'petiole' && P[i].kids.filter((c) => P[c].role === 'blade').length >= 5) && recs.length >= 8;
-        if (nm === 'rose') return recs.some((i) => kids(i, 'petal') >= 15) && g2.wood >= 0.6;
-        if (nm === 'fern') return recs.length === 0 && P.some((q) => (q.curl || 0) >= 1);
-        if (nm === 'mistletoe') return P.filter((q) => q.role === 'stem' && q.parent >= 0 && P[q.parent].kids.filter((c) => P[c].role === 'stem').length === 2).length >= 4 && P.some((q) => q.role === 'ovary' && q.fruit === 'berry' && q.fruitColour[0] > 0.85);
-        return false;
-      };
-      formsReading = { forms: want.map((nm) => ({ form: nm, seed: found[nm] || null, shows: found[nm] ? shows(nm, found[nm]) : false })) };
-      formsReading.ok = formsReading.forms.every((f) => f.seed && f.shows);
-    };
     let normals = null;
     const measureNormals = () => {
       const np = k.program(NORMALS_VS, null, ['vP', 'vNormal']);
@@ -3971,34 +4071,19 @@ Kit.start({
     let jumps = null;
     let lastRate = null, rateChange = null;
     let loadedAt = null;
-    const measureJumps = (g, lifespan) => {
-      const P = g.life.parts;
-      const dt = 1 / (lifespan * 1440);
-      const fallFor = 10 / (lifespan * 1440);
-      const still = { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor, fill: false };
-      const times = new Set();
-      for (const q of P) for (const t of [q.birth, q.birth + q.dur, q.open, q.open + 0.035, q.fade, q.dies, q.dies + 0.03, q.fallsAt, q.fallsAt + fallFor]) if (Number.isFinite(t) && t > 4 * dt && t < 1 - 4 * dt) times.add(+t.toFixed(9));
-      for (let i = 1; i < 200; i++) times.add(i / 200);
-      for (const t of [0.985, 0.997]) times.add(t);
-      const all = [...times].sort((a, b) => a - b);
-      const pick = all.length > 500 ? all.filter((_, i) => i % Math.ceil(all.length / 500) === 0) : all;
-      const change = (a, b, i) => { const wa = a.world[i], wb = b.world[i]; return Math.hypot(wb.pivot[0] - wa.pivot[0], wb.pivot[1] - wa.pivot[1], wb.pivot[2] - wa.pivot[2]) + Math.abs(wb.len - wa.len) + Math.abs(b.scales[i] - a.scales[i]); };
-      let worst = 0, at = null, which = null, step = 0;
-      for (const t of pick) {
-        const [p0, p1, p2, p3] = [-3, -1, 1, 3].map((m) => poseAll(g.life, t + m * dt, still));
-        for (let i = 0; i < P.length; i++) {
-          const c0 = change(p0, p1, i), c1 = change(p1, p2, i), c2 = change(p2, p3, i);
-          const spike = c1 > 0.004 ? c1 / Math.max((c0 + c2) / 2, 0.002) : 0;
-          if (spike > worst) { worst = spike; at = t; which = i; step = c1; }
-        }
-      }
-      jumps = { moments: pick.length, worst: +worst.toFixed(2), step: +step.toFixed(5), at: at === null ? null : +at.toFixed(6), part: which, role: which === null ? null : P[which].role, ok: worst < 3 };
-    };
     let shown = {};
+    // The page's thread held up: the longest wait between two frames, from a second after its first
+    // planned life is drawn (the readings and plans worked out in workers, never on it), for the harness.
+    const held = { since: null, last: null, worstMs: 0 };
     k.info(() => shown);
     return {
       resize(w, h) { make(w, h); },
       draw() {
+        {
+          const t = performance.now();
+          if (held.since !== null && t > held.since && held.last !== null) held.worstMs = Math.max(held.worstMs, t - held.last);
+          held.last = t;
+        }
         const rate = k.num('rate', 60, 1, 100000);
         // Plant time: real time by the rate, from a start of the seed's own; the life it is in and how far.
         const utcMs = k.now() + new Date(k.now()).getTimezoneOffset() * 60000;
@@ -4033,6 +4118,7 @@ Kit.start({
         const real = lifeFor(n, strategy);
         const g = real || potAlone();
         k.ready(!!real);
+        if (real && held.since === null) held.since = performance.now() + 1000;
         // (the next life asked for well before it is due)
         if (real && age > 0.6) planner.get(k.seed, keyFor(n + 1, strategy), genomeFor(n + 1, strategy), strategy);
         // Sound, while the growth is quick enough to show it: low onsets spur the leaves on, middle ones
@@ -4103,13 +4189,24 @@ Kit.start({
         const low = 1 - smooth01(sun.alt / 25);
         const moonLight = 0.34;
         const keyCol = [3.3, 2.95 - 0.6 * low, 2.5 - 1.1 * low].map((v, j) => v * day + [0.55, 0.66, 0.95][j] * moonLight * (1 - day));
-        if (real && k.num('intersections', 0) > 0 && (!crossings || crossings.life !== n)) measureCrossings(g);
+        // (the heavy readings worked out in the planning worker, the page's thread never held up by them)
+        if (real && k.num('intersections', 0) > 0 && (!crossings || crossings.life !== n)) crossings = planner.job(`crossings ${n}`, 'crossings', [g.life, n]);
         if (k.num('normals', 0) > 0 && !normals) measureNormals();
         if (real && k.num('falls', 0) > 0 && (!falls || falls.life !== n)) measureFalls(g, lifespan);
-        if (k.num('petals', 0) > 0) measurePetals();
-        if (k.num('strategies', 0) > 0 && !strategiesReading) measureStrategies();
-        if (k.num('forms', 0) > 0 && !formsReading) measureForms();
-        if (real && k.num('jumps', 0) > 0 && (!jumps || jumps.life !== n)) { measureJumps(g, lifespan); jumps.life = n; }
+        if (k.num('petals', 0) > 0 && !petalsReading) {
+          // (twelve seeds' lives, a share of them in each of three workers of their own)
+          const parts = [0, 4, 8].map((j) => planner.job(`petals ${k.seed} ${j}`, 'petals', [(k.seed + j) >>> 0, 4], true));
+          if (parts.every(Boolean)) {
+            petalsReading = { seeds: [], stages: 0, pairs: 0, first: [], error: parts.map((r) => r.error).find(Boolean) || null };
+            for (const r of parts) if (!r.error) { petalsReading.seeds.push(...r.seeds); petalsReading.stages += r.stages; petalsReading.pairs += r.pairs; petalsReading.first.push(...r.first); }
+            petalsReading.first = petalsReading.first.slice(0, 6);
+            petalsReading.done = true;
+            petalsReading.ok = !petalsReading.error && petalsReading.seeds.length === 12 && petalsReading.pairs === 0;
+          }
+        }
+        if (k.num('strategies', 0) > 0 && !strategiesReading) strategiesReading = planner.job(`strategies ${k.seed} ${startOf(0)}`, 'strategies', [k.seed, startBase()]);
+        if (k.num('forms', 0) > 0 && !formsReading) formsReading = planner.job('forms', 'forms', []);
+        if (real && k.num('jumps', 0) > 0 && (!jumps || jumps.life !== n)) jumps = planner.job(`jumps ${n}`, 'jumps', [g.life, n, lifespan, k.phase(5.7)]);
         // Its pace: the share of a life a real minute takes, and how much it grows in the next 10 real
         // seconds at this rate (organs grown in, length gained), worked out from the plan.
         const ahead = poseAll(g.life, Math.min(0.999, age + 10 * rate / (lifespan * 86400)), { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor, fill: false });
@@ -4117,6 +4214,7 @@ Kit.start({
         shown = {
           jumps, intersections: crossings, normals, falls, dof: dofReading, petals: petalsReading, strategies: strategiesReading, forms: formsReading, pace, rateChange, plantDays: +plantDays.toFixed(5), organs: now.organs, length: +now.length.toFixed(4),
           archetype: g.genome.name, life: n, age: +age.toFixed(4), plantDay: +(age * lifespan).toFixed(2), lifespan, rate, mutations: g.genome.mutations,
+          held: { worstMs: Math.round(held.worstMs), ok: held.since !== null && held.worstMs < 200 },
           plan: real ? planPrint(g, age) : null, planning: !real, planner: planner.where(), parts: P.length, alive: now.alive, fallen: now.fallen, fruits: now.fruits, structure: real ? structure : null, energy: g.life.energy,
           sun: { alt: +sun.alt.toFixed(1), az: +sun.az.toFixed(1) }, moon: { alt: +moon.alt.toFixed(1), az: +moon.az.toFixed(1), lit: +moon.lit.toFixed(3) }, lean: +leanH.toFixed(3), lat, lon: +lon.toFixed(2), facing,
           quick, spur: +spur.toFixed(2), open: +open.toFixed(2), drop: +drop.toFixed(2),
