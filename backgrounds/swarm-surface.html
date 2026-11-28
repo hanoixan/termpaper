@@ -1276,7 +1276,8 @@ Kit.start({
     k.info(() => shown);
     return {
       draw(t) {
-        const count = Math.min(65536, Math.round(k.num('swarm', 32768, 1024, 65536) * k.tiered(0.5, 1, 1.25, 1.5)));
+        // (the setting's count alone, whatever the tier: in screen space every window draws its part of the same scene)
+        const count = Math.min(65536, Math.round(k.num('swarm', 32768, 1024, 65536)));
         const morph = k.num('morph', 1, 0.1, 3);
         const shape = ['melt', 'torus', 'lobes'].indexOf(String(k.param('shape', 'melt')));
         const [hueA, hueB] = COLOURS[String(k.param('colour', 'rainbow'))] || COLOURS.rainbow;
@@ -1296,7 +1297,7 @@ Kit.start({
           bulges.set([Math.cos(el) * Math.sin(az) * 1.4, Math.sin(el) * 1.4, Math.cos(el) * Math.cos(az) * 1.4, e.strength * k.env.flash(e.age, 0.25, 4)], n++ * 4);
         }
         const second = k.gate('low', 0.5);
-        shown = { swarm: count, second: +second.toFixed(2), bulges: n };
+        shown = { plan: `${count}|${n}`, swarm: count, second: +second.toFixed(2), bulges: n };
         // The camera's distance and height, and the form's proportions, are the seed's own.
         const r = (key) => k.rand(k.seed, 'form', key);
         const form = [0.95 + 0.6 * r(0), 0.3 + 0.2 * r(1), 0.7 + 0.7 * r(2), 0.8 + 0.5 * r(3)];

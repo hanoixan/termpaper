@@ -1432,7 +1432,7 @@ Kit.start({
         const arc = day ? (hour - 6) / 14 : ((hour + 4) % 24) / 10;
         const sunAt = [0.1 + 0.8 * arc, 0.38 + 0.5 * Math.sin(Math.PI * arc)];
         const night = hour < 5.5 || hour > 20.5 ? 1 : hour < 6.5 ? (6.5 - hour) : hour > 19.5 ? (hour - 19.5) : 0;
-        shown = { flights: seen.length, rate, hour: +hour.toFixed(2), second: +second.toFixed(2) };
+        shown = { plan: `${seen.length}`, flights: seen.length, rate, hour: +hour.toFixed(2), second: +second.toFixed(2) };
         gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
         gl.viewport(0, 0, scene.w, scene.h);
         gl.disable(gl.DEPTH_TEST);
