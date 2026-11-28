@@ -2,6 +2,8 @@
   "name": "pane-overrides",
   "title": "A pane's own background",
   "description": "Hand check of Pane Settings' Background: a pane's own background over the window's, field by field (type, image or webpage, network, opacity, screen space), each \"Use the window's\" until set; a pane's own webpage drawn behind that pane alone, an image of its own on another; kept with the pane through Restore Last State, a restart for an update and a window set; given back to the window's. The webpage is the background-page check's (harness/checks/assets/background_page.html), with network access off.",
+  "watches": ["src/pane-config.ts", "src/window-sets.ts", "src/window-set-manager.ts", "src/tear-off.ts", "src/tab-drag.ts", "src-tauri/src/tear_off.rs", "src-tauri/src/window_sets.rs", "src-tauri/src/updates.rs", "src-tauri/src/file_dialog.rs", "src/styles/settings.css", "src/styles/dialogs.css", "src/styles/panes.css", "backgrounds/gradient.html", "harness/checks/assets/background_page.html", "harness/checks/assets/background-check.png"],
+  "dependsOn": ["background-core", "settings", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "own-page",

@@ -32,7 +32,7 @@ import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
 import type { PaneHeader } from './pane-header';
-import { closePaneConfigIn, openPaneConfig } from './pane-config';
+import { closePaneConfigIn, focusPaneConfigIn, openPaneConfig } from './pane-config';
 import { applyCursor } from './cursor-style';
 import { isPaneMenuKey, wirePaneRightClick } from './pane-right-click';
 import { frameNow } from './frame';
@@ -1310,7 +1310,8 @@ export class SplitViewTree {
       if (event.type === 'keydown') {
         event.preventDefault();
         if (!event.repeat) {
-          if (app === 'openPaneSettings') this.openPaneSettings(leaf);
+          // Open only: shown already, they take the keyboard (Escape alone closes them).
+          if (app === 'openPaneSettings') { if (!focusPaneConfigIn(leaf.container)) this.openPaneSettings(leaf); }
           else runAppAction(app);
         }
       }
@@ -1393,7 +1394,7 @@ export class SplitViewTree {
     if (move) {
       if (move[2]) this.resizeInDirection(leaf, move[1]);
       else this.navigator.move(leaf, iframeId, move[1]);
-    } else if (id === 'openPaneSettings') this.openPaneSettings(leaf);
+    } else if (id === 'openPaneSettings') { if (!focusPaneConfigIn(leaf.container)) this.openPaneSettings(leaf); }
     else if (id === 'paneMenu') this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
     else if (id === 'closePane') this.closePane(leaf);
     else if (id === 'splitRight' || id === 'splitDown') this.requestSplit(leaf, id === 'splitRight' ? 'horizontal' : 'vertical').catch(warnWith('split', 'Could not split the pane:'));

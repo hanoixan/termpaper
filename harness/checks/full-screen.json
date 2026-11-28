@@ -2,6 +2,8 @@
   "name": "full-screen",
   "title": "Full screen mode: the bar hides while maximized",
   "description": "Hand check of Settings' Hide menu bar when maximized (src/full-screen.ts): off by default; on, a maximized window's bar (tabs, + and [+], window sets, the gear, the window buttons) hides and the panes have its room. The mouse resting at the top edge for an eighth of a second slides it in over the panes, whose size stays; a second after the mouse has left it, it slides out. No key shows it. In Windows' system frame DWM's caption buttons are off while it hides, and the bar has Termpaper's own. The automatic steps maximize the window without activating it (Windows: window.maximizeQuietly; elsewhere Termpaper's own maximize) and move the mouse through the page's own events (ui.hover); the manual ones use the real mouse.",
+  "watches": ["src/full-screen.ts", "src-tauri/src/frame.rs", "src-tauri/src/zoom.rs", "src/styles/titlebar.css"],
+  "dependsOn": ["settings", "app-shell", "rust-core", "webview"],
   "steps": [
     {
       "id": "hidden",
@@ -78,6 +80,26 @@
       "verify": "The bar stayed hidden."
     },
     {
+      "id": "tab-keys",
+      "title": "The keyboard in the tab strip shows the bar until it is back in a pane",
+      "text": "Alt+Up from the pane (the top one) takes the keyboard to the tab strip (its focus mode): the hidden bar shows at once, and stays while the keyboard is there, past the mouse's second. Escape takes the keyboard back to the pane: the bar hides at once.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.key", "params": { "key": "ArrowUp", "code": "ArrowUp", "keyCode": 38, "alt": true } },
+        { "method": "harness.wait", "params": { "ms": 200 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab.tab-focused" }, "expect": "^\\[\\{" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "harness.wait", "params": { "ms": 200 } },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab.tab-focused" }, "expect": "^\\[\\]$" },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-hidden" }, "expect": "^\\[\\{" }
+      ],
+      "verify": "The bar showed with the keyboard in the tab strip and hid when it was back in the pane."
+    },
+    {
       "id": "restored",
       "title": "Restored, or the setting off: the bar is back",
       "text": "The window restored: the bar is in its place and the panes below it. Maximized again it hides; the setting turned off, it is back at once, the window still maximized; then the window restored.",
@@ -113,6 +135,7 @@
     },
     {
       "id": "mac-full-screen",
+      "watches": ["src/full-screen.ts", "src/main.ts", "src/frame.ts", "src-tauri/src/zoom.rs", "src-tauri/src/frame.rs", "src/styles/titlebar.css"],
       "title": "macOS: full screen and a zoom that fills the screen",
       "text": "With the setting on: the green button's Enter Full Screen hides the bar; the mouse at the top of the screen shows macOS's menu bar and Termpaper's bar below it, and both go again. Exit full screen: the bar is back. Then Option-click the green button (zoom) on a screen the window fills: the bar hides too.",
       "kind": "manual",

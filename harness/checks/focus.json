@@ -2,6 +2,8 @@
   "name": "focus",
   "title": "Pages' focus: first focus and modal",
   "description": "Input to pages (RFC 7.4; reference/designs/focus-model.md). harness/checks/assets/focus_pages.py shows a first-focus page (it keeps the key x, claims presses on its button and wheel turns down), a modal page, and a first-focus canvas page, and prints what reaches it. The automatic steps type, click and turn the wheel over them through the pane's own input, with no window focused (run with -AutoOnly); the manual step does the same with the real mouse and keyboard.",
+  "watches": ["src/mini-split.ts", "harness/checks/assets/focus_pages.py"],
+  "dependsOn": ["pages", "keys", "settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",

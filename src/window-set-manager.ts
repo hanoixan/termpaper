@@ -60,6 +60,11 @@ export class WindowSetManager {
     else this.open().catch((e) => log.warn('window-set', 'Could not open the window set manager:', e));
   }
 
+  /** The Open Window Sets key: opens it; open already, it keeps the keyboard where it is (Escape closes it). */
+  openOnly(): void {
+    if (!this.isOpen) this.open().catch((e) => log.warn('window-set', 'Could not open the window set manager:', e));
+  }
+
   async open(): Promise<void> {
     if (this.isOpen) return;
     const active = document.activeElement;

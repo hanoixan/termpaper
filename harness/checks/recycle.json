@@ -7,6 +7,8 @@
     "TERMPAPER_RECYCLE_POLL_S": "75",
     "TERMPAPER_RECYCLE_GAP_MIN": "60"
   },
+  "watches": ["src/recycle.ts", "src-tauri/src/recycle.rs", "src-tauri/src/pane_idle.rs", "src/scrollback.ts"],
+  "dependsOn": ["xterm", "pane-core", "app-shell", "rust-core", "webview"],
   "steps": [
     {
       "id": "before",

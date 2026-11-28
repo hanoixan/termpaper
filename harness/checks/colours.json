@@ -2,6 +2,8 @@
   "name": "colours",
   "title": "The colour overrides reach every colour, in every window",
   "description": "The owner's report of 2026-11-21: moving Saturation in one window left some text in another window's Claude Code pane at its old colours, and that window's own overrides did not change them either. The overrides now apply to every colour drawn (the vendored xterm's colour transform, vendor/xterm/PATCHES.md patch 25): the 16 ANSI colours, the 256-colour palette, true colour, the colours a program sets (OSC 4, 10, 11, 12), the cursor and the selection, in the pane and its mini split. The automatic steps read each colour's pixel as the pane's renderer last drew it (pane.colours, src/dev-harness/colour-probe.ts), so a pane that did not repaint fails, and they never take the focus: run with --auto-only. Where the page gets no animation frames (the Mac's unfocused windows), the probe draws once and says so (forced).",
+  "watches": ["src/mini-split.ts", "src/slider.ts", "harness/checks/assets/colour_redraw.py"],
+  "dependsOn": ["settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "setup",

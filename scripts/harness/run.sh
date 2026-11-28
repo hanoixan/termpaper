@@ -4,8 +4,9 @@
 # Termpaper (its dev-harness build, from a scratch profile) to its left; on Wayland the compositor places
 # them itself. Both take the focus, as any app the user starts. Builds both first unless --no-build.
 #
-#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach] [--release] [--auto-only | --manual ID,ID]
+#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach] [--release] [--auto-only | --manual ID,ID] [--all]
 #   bash scripts/harness/run.sh --check ui-design --list-manual
+#   bash scripts/harness/run.sh --check ui-design|all --plan [--release] [--all]
 #   bash scripts/harness/run.sh --soak [--platform NAME] [--results DIR] [--no-build] [--detach] [-- <the harness's soak options>]
 #
 # --release runs the steps kept for the release tests too (a step's "release": the file dialog's, for
@@ -19,6 +20,13 @@
 # id that is not one of the check's manual steps is refused before anything starts, naming them; not with
 # --auto-only. --list-manual prints the check's manual steps (id: title) and starts nothing; it builds
 # nothing either, so it reads the check with the harness already built.
+#
+# The regression schedule (README.md "Dev harness"): a run takes the steps that are active (new, not yet
+# stable, failed of late, or what they cover changed since their last pass, each with its reason) and the
+# stable ones that are due (a week since their last pass here, or --release); a stable manual step that is
+# not due is not asked ("regression: not due"). Before it starts, the run prints that plan; a check with
+# nothing to run is not started. --all runs every step. --plan prints the plan alone, for the check or, with
+# --check all, every one, and starts and builds nothing (it reads the check with the harness already built).
 #
 # --soak runs the load and soak test (harness/soak/soak.json) instead of a check list, unfocused;
 # scripts/soak.sh starts it with its options (what follows --: --soak-minutes, --sample-minutes, ...).
@@ -49,6 +57,8 @@ release=()
 auto_only=()
 manual=()
 list_manual=0
+all=()
+show_plan=0
 soak=0
 extra=()
 while [ $# -gt 0 ]; do
@@ -62,6 +72,8 @@ while [ $# -gt 0 ]; do
     --auto-only) auto_only=(--auto-only); shift ;;
     --manual) manual=(--manual "${2:?--manual needs step ids, as a,b}"); shift 2 ;;
     --list-manual) list_manual=1; build=0; shift ;;
+    --all) all=(--all); shift ;;
+    --plan) show_plan=1; build=0; shift ;;
     --soak) soak=1; check=soak; shift ;;
     --) shift; extra=("$@"); break ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -108,6 +120,30 @@ if [ "$list_manual" -eq 1 ] || [ ${#manual[@]} -gt 0 ]; then
   if [ "$list_manual" -eq 1 ]; then exec "$harness" --check "$check_file" --list-manual ${manual[@]+"${manual[@]}"}; fi
   "$harness" --check "$check_file" --list-manual "${manual[@]}" > /dev/null || exit 2
 fi
+# The history of the harness's other clones on this machine (remote.ps1 -Dir: ~/termpaper-harness-*), read
+# by the regression schedule too.
+history=()
+case "$(basename "$repo")" in
+  termpaper-harness*)
+    for d in "$(dirname "$repo")"/termpaper-harness*/harness-results; do
+      if [ -d "$d" ] && [ "$d" != "$repo/harness-results" ]; then history+=(--history "$d"); fi
+    done ;;
+esac
+# The regression schedule's plan, printed: the harness's --plan, which opens no window (exit 3: the check
+# has nothing to run).
+if [ "$soak" -eq 0 ]; then
+  planned="$check_file"
+  [ "$check" != all ] || planned="$repo/harness/checks"
+  for f in "$planned" "$harness"; do
+    [ -e "$f" ] || { echo "missing: $f (build with scripts/harness/build.sh)" >&2; exit 2; }
+  done
+  mkdir -p "$results"
+  code=0
+  "$harness" --check "$planned" --plan --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${all[@]+"${all[@]}"} ${history[@]+"${history[@]}"} || code=$?
+  if [ "$show_plan" -eq 1 ]; then [ "$code" -eq 3 ] && exit 0; exit "$code"; fi
+  if [ "$code" -eq 3 ]; then echo "nothing to run: every step of $check is stable and not due on $platform (--all runs it)"; exit 0; fi
+  [ "$code" -eq 0 ] || exit "$code"
+fi
 for f in "$check_file" "$termpaper" "$harness"; do
   [ -f "$f" ] || { echo "missing: $f (build with scripts/harness/build.sh)" >&2; exit 2; }
 done
@@ -116,7 +152,7 @@ results="$(cd "$results" && pwd)"
 output="$results/$platform/harness-output.txt"
 plan=(--check "$check_file")
 [ "$soak" -eq 0 ] || plan=(--soak "$check_file")
-args=("${plan[@]}" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${auto_only[@]+"${auto_only[@]}"} ${manual[@]+"${manual[@]}"} ${extra[@]+"${extra[@]}"})
+args=("${plan[@]}" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${auto_only[@]+"${auto_only[@]}"} ${manual[@]+"${manual[@]}"} ${all[@]+"${all[@]}"} ${history[@]+"${history[@]}"} ${extra[@]+"${extra[@]}"})
 echo "starting the harness on $platform with $check_file"
 [ ${#manual[@]} -eq 0 ] || echo "manual steps asked: ${manual[1]} (the others: not rechecked)"
 echo "results: $results/$platform/$check/<stamp>/"

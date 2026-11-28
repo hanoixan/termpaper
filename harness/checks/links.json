@@ -2,6 +2,8 @@
   "name": "links",
   "title": "Ctrl+click opens links with the system, and nothing of the engine's shows",
   "description": "The owner's report: clicking a web link tried to open it inside the app, showed an error and left the window taking no keyboard or mouse. Every link activation now goes through src/links.ts to the app's commands (src-tauri/src/links.rs: link_check, open_link), which hand it to the system's default handler; the dev harness takes the link instead (app.links), so no browser opens in a check. A Ctrl+click (Cmd+click on the Mac) without moving opens a web link Termpaper finds in the text or an OSC 8 link: http, https and mailto at once; other schemes, and a file: link to a document or a folder, after Termpaper's own question showing the real address or path; never javascript:, vbscript:, data:, a drive's path, Windows' abused handlers, or a file: link to a program, a script or another machine. Pages' links take neither their frame nor the window anywhere. The automatic steps click through the page's own events as the user's own presses (pane.link), with no window focused (run with -AutoOnly); the engine's own dialogs are recorded, never shown. The manual step opens a real link in the real browser.",
+  "watches": ["src/links.ts", "src/link-confirm.ts", "src/click-slop.ts", "src/input-progress.ts", "src-tauri/src/links.rs", "src-tauri/src/link_handlers.rs", "src/styles/dialogs.css", "src/styles/panes.css", "harness/checks/assets/links_probe.py"],
+  "dependsOn": ["pages", "keys", "settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",

@@ -2,6 +2,8 @@
   "name": "shift-enter",
   "title": "Shift+Enter for Claude Code: the keyboard protocols and the capability queries",
   "description": "Claude Code takes Shift+Enter, Alt+Enter and Ctrl+J for a new line (Termpaper sends Ctrl+Enter as Ctrl+J, LF, in every mode) when it comes with its modifier: as CSI 13;2u under the kitty keyboard protocol it turns on once the terminal answers the kitty query (CSI ? u), or as CSI 27;2;13~ under modifyOtherKeys. harness/checks/assets/shift_enter_probe.py asks the queries Claude Code asks, turns on each mode, and prints what Shift+Enter, Ctrl+Enter and Alt+Enter bring; on Windows it reads VT input through ConPTY, as Claude Code's runtime does. The automatic steps press keys through the pane's own input (pane.key), with no window focused (run with -AutoOnly); one runs claude --version where Claude Code is installed. The manual steps are Claude Code itself.",
+  "watches": ["src/xtversion.ts", "src/key-bindings.ts", "harness/checks/assets/shift_enter_probe.py"],
+  "dependsOn": ["keys", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",

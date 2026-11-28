@@ -2,6 +2,8 @@
   "name": "pane-gear",
   "title": "Right click is the terminal's; Shift+right click the pane menu's; the gear Pane Settings'",
   "description": "A plain right click in a pane belongs to the terminal: a program that reads the mouse (harness/checks/assets/mouse_reader.py turns on button reports with SGR coordinates, as Claude Code does) gets exactly one press and one release, and no menu shows; at a shell prompt it does nothing. Shift+right click opens the pane menu at the pointer, with all its items, whether or not the program reads the mouse, and sends the program nothing. Each pane's bar has a gear between the change time and its right edge, which opens the pane's Pane Settings, slid in along the pane's right side under its bar. The automatic steps act through the page's own events, with no window focused (run with -AutoOnly); the manual ones use the real mouse and keyboard.",
+  "watches": ["src/pane-right-click.ts", "src/pane-menu.ts", "src/context-menu.ts", "src/pane-config.ts", "src/preset-ui.ts", "src/clipboard.ts", "src/selection-cursor.ts", "src/audio/menu.ts", "src/audio/window-audio.ts", "src-tauri/src/audio.rs", "src/styles/menus.css", "src/styles/pane-header.css", "src/styles/settings.css", "src/styles/dialogs.css", "src/styles/titlebar.css", "harness/checks/assets/mouse_reader.py"],
+  "dependsOn": ["keys", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
       "id": "start",
@@ -750,6 +752,7 @@
     },
     {
       "id": "look",
+      "watches": ["src/pane-header.ts", "src/icons.ts", "src/pane-config.ts", "src/pane-right-click.ts", "src/pane-menu.ts", "src/context-menu.ts", "src/styles/pane-header.css", "src/styles/settings.css", "src/styles/dialogs.css", "src/styles/menus.css", "src/styles/titlebar.css"],
       "title": "The gear's look",
       "text": "Compare each pane's gear, at its bar's right end, with the Settings gear in the tab strip: the same drawing, dim until the mouse is over it, a rounded square behind it then. Press it: that pane's Pane Settings slide in from the pane's right, under its bar, as Settings slides in from the window's; its × closes them. Off the Mac, press Shift+F10 in a pane (and the menu key, where your keyboard has one): the pane menu opens in the middle of the pane, with its first item marked; the arrows move, Enter chooses, Escape closes it and the pane has the keyboard again.",
       "kind": "manual",
