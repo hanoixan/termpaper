@@ -416,7 +416,7 @@ fn windows_worktree(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::spawn::helper("git");
     command.arg("-C").arg(dir);
     if let Some((git_dir, root)) = windows_worktree(dir) {
         command
@@ -568,6 +568,53 @@ pub fn parse_reflog(text: &str) -> Vec<(i64, String)> {
         .collect()
 }
 
+/// Checkout `dir`'s HEAD reflog, read from its file (`<git folder>/logs/HEAD`, a worktree's in its own git
+/// folder) and given as `git reflog --date=unix --format="%H %gd"` gives it, newest first. No git is run:
+/// a history read for every check list's run touches every checkout, and reading the files costs nothing.
+pub fn head_reflog(dir: &Path) -> Option<String> {
+    let dot = dir.join(".git");
+    let git_dir = if dot.is_dir() {
+        dot
+    } else {
+        let text = std::fs::read_to_string(&dot).ok()?;
+        let target = text
+            .trim()
+            .strip_prefix("gitdir:")?
+            .trim()
+            .replace('\\', "/");
+        let path = PathBuf::from(&target);
+        if path.is_absolute() && path.exists() {
+            path
+        } else if let Some((drive, rest)) = target.split_once(":/").filter(|(d, _)| d.len() == 1) {
+            // A worktree made on Windows, read under WSL.
+            PathBuf::from(format!("/mnt/{}/{rest}", drive.to_lowercase()))
+        } else {
+            dir.join(target)
+        }
+    };
+    let text = std::fs::read_to_string(git_dir.join("logs").join("HEAD")).ok()?;
+    Some(reflog_lines(&text))
+}
+
+/// A reflog file's lines (`<old> <new> <name> <<email>> <time> <zone>\t<message>`) as `%H HEAD@{<time>}`
+/// lines, newest first.
+pub fn reflog_lines(text: &str) -> String {
+    let mut out: Vec<String> = text
+        .lines()
+        .filter_map(|line| {
+            let head = line.split('\t').next()?;
+            let mut words = head.split(' ');
+            let _old = words.next()?;
+            let new = words.next()?;
+            let rest: Vec<&str> = head.rsplitn(3, ' ').collect();
+            let time: i64 = rest.get(1)?.parse().ok()?;
+            (new.len() >= 7).then(|| format!("{new} HEAD@{{{time}}}"))
+        })
+        .collect();
+    out.reverse();
+    out.join("\n")
+}
+
 /// The commit HEAD was at, at `time`, from a reflog (newest first).
 pub fn commit_at(reflog: &[(i64, String)], time: i64) -> Option<String> {
     reflog
@@ -618,7 +665,7 @@ impl<'a> Commits<'a> {
                 .into_iter()
                 .flatten()
                 .filter(|p| !checkout.is_empty() && p.join(".git").exists())
-                .find_map(|p| git(&p, &["reflog", "--date=unix", "--format=%H %gd"]))
+                .find_map(|p| head_reflog(&p))
                 .or_else(|| {
                     self.dirs.iter().find_map(|d| {
                         std::fs::read_to_string(
@@ -1533,6 +1580,29 @@ mod tests {
         let run = parse_log("windows", "smoke", "20251108-190005Z", &scripted).unwrap();
         assert!(!run.verdicts.contains_key("look"));
         assert!(parse_log("windows", "smoke", "x", "{}").is_none());
+    }
+
+    #[test]
+    fn a_reflog_file_reads_as_git_gives_it() {
+        let file = "0000000000000000000000000000000000000000 aaa1111aaa1111aaa1111aaa1111aaa1111aaa11 Sean Dunn <s@x> 100 -0500\tclone: from x\n\
+                    aaa1111aaa1111aaa1111aaa1111aaa1111aaa11 bbb2222bbb2222bbb2222bbb2222bbb2222bbb22 Sean Dunn <s@x> 200 -0500\tcheckout: moving from a to b\n";
+        let lines = reflog_lines(file);
+        assert_eq!(
+            lines,
+            "bbb2222bbb2222bbb2222bbb2222bbb2222bbb22 HEAD@{200}\naaa1111aaa1111aaa1111aaa1111aaa1111aaa11 HEAD@{100}"
+        );
+        assert_eq!(
+            commit_at(&parse_reflog(&lines), 150).as_deref(),
+            Some("aaa1111aaa1111aaa1111aaa1111aaa1111aaa11")
+        );
+        // This checkout's own, as git has it.
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        if let (Some(file), Some(git)) = (
+            head_reflog(&here),
+            git(&here, &["reflog", "--date=unix", "--format=%H %gd"]),
+        ) {
+            assert_eq!(parse_reflog(&file), parse_reflog(&git));
+        }
     }
 
     #[test]

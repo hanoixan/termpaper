@@ -148,7 +148,7 @@ const BY: &str = "Set-Clipboard";
 
 #[cfg(windows)]
 fn powershell(script: &str) -> std::process::Command {
-    let mut c = std::process::Command::new("powershell.exe");
+    let mut c = crate::spawn::helper("powershell.exe");
     c.args(["-NoProfile", "-NonInteractive", "-Command", script]);
     c
 }
@@ -174,7 +174,7 @@ const BY: &str = "pbcopy";
 /// launchd has none (é would come back as Ã©).
 #[cfg(target_os = "macos")]
 fn pb(name: &str) -> std::process::Command {
-    let mut c = std::process::Command::new(name);
+    let mut c = crate::spawn::helper(name);
     c.env("LANG", "en_US.UTF-8").env("LC_ALL", "en_US.UTF-8");
     c
 }
@@ -274,7 +274,7 @@ mod tests {
     fn writes(bytes: usize) -> std::process::Command {
         #[cfg(windows)]
         {
-            let mut c = std::process::Command::new("powershell.exe");
+            let mut c = crate::spawn::helper("powershell.exe");
             c.args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -285,7 +285,7 @@ mod tests {
         }
         #[cfg(not(windows))]
         {
-            let mut c = std::process::Command::new("sh");
+            let mut c = crate::spawn::helper("sh");
             c.args(["-c", &format!("head -c {bytes} /dev/zero | tr '\\0' x")]);
             c
         }
@@ -309,7 +309,7 @@ mod tests {
         let text = "y".repeat(8 << 20);
         #[cfg(windows)]
         let echo = {
-            let mut c = std::process::Command::new("powershell.exe");
+            let mut c = crate::spawn::helper("powershell.exe");
             c.args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -320,7 +320,7 @@ mod tests {
         };
         #[cfg(not(windows))]
         let echo = {
-            let mut c = std::process::Command::new("sh");
+            let mut c = crate::spawn::helper("sh");
             c.args(["-c", "wc -c | tr -d ' '"]);
             c
         };

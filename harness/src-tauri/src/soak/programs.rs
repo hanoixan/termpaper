@@ -288,17 +288,18 @@ pub fn prepare(
     let venv = soak_dir.join(venv_name(platform));
     let python = venv_python(&venv, windows);
     let imports = |python: &Path| {
-        run(Command::new(python).args(["-c", "import termpaper; print(termpaper.__file__)"]))
+        run(crate::spawn::helper(python)
+            .args(["-c", "import termpaper; print(termpaper.__file__)"]))
     };
     if !python.is_file() || imports(&python).is_err() {
         let mut why = Vec::new();
         let made = bases.iter().any(|base| {
             // The client needs 3.10 (`int | None`): the Mac's own python3 is 3.9.
-            if let Err(e) = run(Command::new(base).args(["-c", MIN_PYTHON])) {
+            if let Err(e) = run(crate::spawn::helper(base).args(["-c", MIN_PYTHON])) {
                 why.push(format!("{base}: not Python 3.10 or later ({e})"));
                 return false;
             }
-            match run(Command::new(base)
+            match run(crate::spawn::helper(base)
                 .args(["-m", "venv", "--without-pip", "--clear"])
                 .arg(&venv))
             {
@@ -312,7 +313,7 @@ pub fn prepare(
         if !made {
             return Err(format!("no venv made: {}", why.join("; ")));
         }
-        let site = run(Command::new(&python).args([
+        let site = run(crate::spawn::helper(&python).args([
             "-c",
             "import sysconfig; print(sysconfig.get_paths()['purelib'])",
         ]))?;
@@ -322,7 +323,7 @@ pub fn prepare(
             .map_err(|e| format!("{}: {e}", pth.display()))?;
         imports(&python).map_err(|e| format!("the venv does not import the client: {e}"))?;
     }
-    let picture = run(Command::new(&python)
+    let picture = run(crate::spawn::helper(&python)
         .arg(soak_dir.join("program.py"))
         .arg("--media")
         .arg(files))?;
@@ -531,7 +532,7 @@ mod tests {
         match prepare(&soak, &files, &bases, cfg!(windows), "test") {
             Ok((python, media)) => {
                 assert_eq!(python, venv_python(&soak.join(".venv-test"), cfg!(windows)));
-                let out = Command::new(&python)
+                let out = crate::spawn::helper(&python)
                     .args([
                         "-c",
                         "import termpaper, sys; print(termpaper.__file__); print(sys.prefix)",
@@ -567,7 +568,7 @@ mod tests {
         )
         .unwrap();
         for python in ["python3", "python"] {
-            let Ok(out) = Command::new(python)
+            let Ok(out) = crate::spawn::helper(python)
                 .arg("-I")
                 .arg(soak.join("program.py"))
                 .arg("t")
@@ -583,7 +584,7 @@ mod tests {
             }
             assert!(text.contains("ran ['x']"), "{text}");
             assert_eq!(exit_code(&text, "t"), Some(3), "{text}");
-            let media = Command::new(python)
+            let media = crate::spawn::helper(python)
                 .arg(soak.join("program.py"))
                 .arg("--media")
                 .arg(&dir)
