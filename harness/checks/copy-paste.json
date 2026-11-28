@@ -24,7 +24,7 @@
             "key": "allowPageContent",
             "value": "always"
           },
-          "expect": "true"
+          "expect": "^\"always\"$"
         },
         {
           "method": "settings.set",
