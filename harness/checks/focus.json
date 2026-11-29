@@ -23,7 +23,7 @@
             "key": "allowPageContent",
             "value": "always"
           },
-          "expect": "^\"always\"$"
+          "expect": "^always$"
         },
         {
           "method": "harness.wait",

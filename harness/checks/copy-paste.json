@@ -24,7 +24,7 @@
             "key": "allowPageContent",
             "value": "always"
           },
-          "expect": "^\"always\"$"
+          "expect": "^always$"
         },
         {
           "method": "settings.set",
@@ -2066,7 +2066,7 @@
       "run": [
         {
           "method": "pane.gear",
-          "expect": "\"centred\":true"
+          "expect": "\"slidIn\":true"
         },
         {
           "method": "ui.type",
