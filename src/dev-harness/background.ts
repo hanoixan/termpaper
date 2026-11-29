@@ -122,6 +122,36 @@ function paneSeeThrough(leaf: ViewLeaf) {
   return { page, image, colour, drawsImage, viewport: viewportAlpha, renderer, seeThrough };
 }
 
+/**
+ * Whether the window's page is drawn behind every pane: at points in each pane, the frame is among what is
+ * there and below the pane, as the engine stacks them. (The frame and its box take no pointer and the frame
+ * is inert, so elementsFromPoint passes them by: they are let take it for the reading, in one go, and put
+ * back before anything is drawn.)
+ */
+function behindPanes(leaves: ViewLeaf[], f: HTMLIFrameElement | null): boolean | null {
+  const box = f?.parentElement;
+  if (!f || !box || !leaves.length) return null;
+  const kept = { frame: f.style.pointerEvents, box: box.style.pointerEvents, inert: f.inert };
+  f.inert = false;
+  f.style.pointerEvents = 'auto';
+  box.style.pointerEvents = 'auto';
+  try {
+    return leaves.every((leaf) => {
+      const r = leaf.container.getBoundingClientRect();
+      return [[0.5, 0.5], [0.85, 0.8], [0.1, 0.2]].every(([fx, fy]) => {
+        const at = document.elementsFromPoint(r.left + r.width * fx!, r.top + r.height * fy!);
+        const pane = at.findIndex((el) => leaf.container.contains(el) || el === leaf.container);
+        const page = at.indexOf(f);
+        return pane >= 0 && page > pane;
+      });
+    });
+  } finally {
+    f.style.pointerEvents = kept.frame;
+    box.style.pointerEvents = kept.box;
+    f.inert = kept.inert;
+  }
+}
+
 const rounded = (r: DOMRect) => ({ left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) });
 
 /**
@@ -171,6 +201,10 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
   }
   const saw = serverSaw(leaves(), typeof params.serverPane === 'number' ? params.serverPane : undefined);
   const style = f ? getComputedStyle(f) : null;
+  // The box that clips the frame and stacks it under the window's content (since 2026-11-22 the z-index
+  // is the box's, the frame inside it).
+  const box = f?.parentElement ?? null;
+  const boxStyle = box ? getComputedStyle(box) : null;
   const report = tag ? reports.get(tag) ?? null : null;
   const result: Record<string, unknown> = {
     frame: !!f,
@@ -180,6 +214,9 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
     tabIndex: f?.tabIndex ?? null,
     pointerEvents: style?.pointerEvents ?? null,
     zIndex: style?.zIndex ?? null,
+    boxZIndex: boxStyle?.zIndex ?? null,
+    boxPosition: boxStyle?.position ?? null,
+    behindPanes: behindPanes(leaves(), f),
     display: style?.display ?? null,
     covers: !!(f && area && JSON.stringify(rounded(f.getBoundingClientRect())) === JSON.stringify(rounded(area))),
     shown: document.documentElement.classList.contains('tp-background-page'),
@@ -357,6 +394,11 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
     pageUnitsPerCss: g?.pageUnitsPerCss ?? null,
     picture: picture && { left: round(picture.left), top: round(picture.top), width: round(picture.width), height: round(picture.height) },
     frame: !!f,
+    // The frame drawn (not `display: none`, as while the window is minimised or hidden) and the document
+    // as the engine has it: a frame there but not drawn has no picture.
+    frameDrawn: !!f && f.style.display !== 'none',
+    hiddenWhy: f ? (f.dataset.hiddenWhy ?? '') : null,
+    visibility: document.visibilityState,
     layerSize: layer?.style.backgroundSize ?? null,
     consistent,
     movedBy,
