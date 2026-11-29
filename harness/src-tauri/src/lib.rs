@@ -14,6 +14,7 @@ mod results;
 mod runner;
 mod server;
 mod soak;
+mod spawn;
 mod termpaper;
 
 use checklist::{CheckList, Kind, Platform};
