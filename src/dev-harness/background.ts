@@ -124,14 +124,15 @@ function paneSeeThrough(leaf: ViewLeaf) {
 
 /**
  * Whether the window's page is drawn behind every pane: at points in each pane, the frame is among what is
- * there and below the pane, as the engine stacks them. (The frame and its box take no pointer, so
- * elementsFromPoint passes them by: they are let take it for the reading, in one go, and put back before
- * anything is drawn.)
+ * there and below the pane, as the engine stacks them. (The frame and its box take no pointer and the frame
+ * is inert, so elementsFromPoint passes them by: they are let take it for the reading, in one go, and put
+ * back before anything is drawn.)
  */
 function behindPanes(leaves: ViewLeaf[], f: HTMLIFrameElement | null): boolean | null {
   const box = f?.parentElement;
   if (!f || !box || !leaves.length) return null;
-  const kept = { frame: f.style.pointerEvents, box: box.style.pointerEvents };
+  const kept = { frame: f.style.pointerEvents, box: box.style.pointerEvents, inert: f.inert };
+  f.inert = false;
   f.style.pointerEvents = 'auto';
   box.style.pointerEvents = 'auto';
   try {
@@ -147,6 +148,7 @@ function behindPanes(leaves: ViewLeaf[], f: HTMLIFrameElement | null): boolean |
   } finally {
     f.style.pointerEvents = kept.frame;
     box.style.pointerEvents = kept.box;
+    f.inert = kept.inert;
   }
 }
 
