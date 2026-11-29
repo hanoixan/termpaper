@@ -397,6 +397,7 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
     // The frame drawn (not `display: none`, as while the window is minimised or hidden) and the document
     // as the engine has it: a frame there but not drawn has no picture.
     frameDrawn: !!f && f.style.display !== 'none',
+    hiddenWhy: f ? (f.dataset.hiddenWhy ?? '') : null,
     visibility: document.visibilityState,
     layerSize: layer?.style.backgroundSize ?? null,
     consistent,

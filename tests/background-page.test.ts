@@ -202,6 +202,26 @@ describe('the background page\'s frame', () => {
     state.mockRestore();
   });
 
+  it('is drawn again once its window shows, even when the change is not heard', async () => {
+    bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' }));
+    await flush();
+    vi.useFakeTimers();
+    try {
+      const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(frame()!.style.display).toBe('none');
+      expect(frame()!.dataset.hiddenWhy).toBe('document hidden');
+      // Shown, with no visibilitychange (a new window made hidden, then shown): looked at again within a second.
+      state.mockReturnValue('visible');
+      vi.advanceTimersByTime(1000);
+      expect(frame()!.style.display).toBe('block');
+      expect(frame()!.dataset.hiddenWhy).toBe('');
+      state.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('wants the system sound only while its page listens, Settings lets it and the window shows', async () => {
     const asked = () => invoke.mock.calls.filter(([c]) => c === 'background_sound').map(([, a]) => (a as { on: boolean }).on);
     const said = (f: HTMLIFrameElement, what: string) => window.dispatchEvent(new MessageEvent('message', { data: { termpaperBackground: what }, source: f.contentWindow }));

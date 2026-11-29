@@ -261,6 +261,8 @@ export class BackgroundPage {
   private readonly resize: ResizeObserver | null;
   /** The window is minimised (main.ts asks after a resize; WebKit hides the page itself too). */
   private minimized = false;
+  /** While the page is hidden: the timer that looks again (`showWhileVisible`). */
+  private recheck: ReturnType<typeof setInterval> | null = null;
   /** The colour under the page: the background colour. */
   private backstop = '';
   /** The desktop has been said to be too large for the page's layout (`pagePlacement`'s cap), once. */
@@ -343,6 +345,8 @@ export class BackgroundPage {
     this.soundWanted = false;
     this.followSound();
     this.listening.abort();
+    if (this.recheck !== null) clearInterval(this.recheck);
+    this.recheck = null;
     this.unlistenGeometry();
     this.resize?.disconnect();
   }
@@ -553,6 +557,21 @@ export class BackgroundPage {
     if (!this.frame) return;
     const hidden = this.hidden();
     this.frame.style.display = hidden ? 'none' : 'block';
+    // Why it is not drawn, for the harness (background.screen `hiddenWhy`).
+    this.frame.dataset.hiddenWhy = this.minimized ? 'minimized' : hidden ? 'document hidden' : '';
+    // Hidden, it is looked at again each second as well as at each change heard: a window made hidden and
+    // then shown (as a new one is) whose change was not heard would otherwise keep its page undrawn.
+    if (hidden && this.recheck === null) {
+      this.recheck = setInterval(() => {
+        if (this.frame && this.hidden()) return;
+        if (this.recheck !== null) clearInterval(this.recheck);
+        this.recheck = null;
+        this.showWhileVisible();
+      }, 1000);
+    } else if (!hidden && this.recheck !== null) {
+      clearInterval(this.recheck);
+      this.recheck = null;
+    }
     this.frame.contentWindow?.postMessage({ termpaperBackground: hidden ? 'hide' : 'show' }, '*');
     this.followSound();
   }
