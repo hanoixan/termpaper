@@ -29,6 +29,10 @@
 # -Target is where Termpaper's dev-harness build goes and runs from: a folder of src-tauri\target
 # (build.ps1's -Target), for a run beside a dev-harness Termpaper already running from the usual one.
 #
+# The harness must be a build whose helpers start with no window (f9e5b23, its --features says
+# no-window-helpers): an older one opened a visible terminal window for each git it ran. It is asked first,
+# hidden, before anything else of it runs, -NoBuild or not; an older build is refused.
+#
 # The run's results: <Results>\<Platform>\<Check>\<stamp>\ (harness-results in the repository by default).
 # The harness's own test, unfocused with a scripted user, is scripts\harness\self-test.ps1.
 param(
@@ -54,9 +58,30 @@ if ($Manual.Count -gt 0 -and $AutoOnly) { Write-Error '-Manual asks some manual 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $harness = Join-Path $repo 'harness\target\release\termpaper-harness.exe'
 $checkFile = Join-Path $repo "harness\checks\$Check.json"
+# The harness's build has the no-window helpers (--features), asked with no window of its own: started
+# hidden, its output to a file. An older build does not know --features, or does not list it: refused.
+$script:harnessChecked = $false
+function Assert-Harness {
+  if ($script:harnessChecked) { return }
+  if (-not (Test-Path $harness)) { Write-Error "missing: $harness (build with scripts\harness\build.ps1)" }
+  $out = Join-Path ([IO.Path]::GetTempPath()) "termpaper-harness-features-$PID.txt"
+  $err = "$out.err"
+  $ok = $false
+  try {
+    $p = Start-Process -FilePath $harness -ArgumentList '--features' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    $features = @(if (Test-Path $out) { Get-Content $out })
+    $ok = ($p.ExitCode -eq 0) -and ($features -contains 'no-window-helpers')
+  } finally { Remove-Item -LiteralPath $out, $err -ErrorAction SilentlyContinue }
+  if (-not $ok) {
+    [Console]::Error.WriteLine('this harness was built without the no-window fix (f9e5b23): merge rfc-consolidation and rebuild (run without -NoBuild)')
+    exit 1
+  }
+  $script:harnessChecked = $true
+}
 # The check's manual steps (id: title), with a -Manual filter checked first: the harness's --list-manual,
 # which opens no window. It says what it refuses itself.
 function Get-ManualSteps([string[]]$filter) {
+  Assert-Harness
   foreach ($f in @($harness, $checkFile)) { if (-not (Test-Path $f)) { Write-Error "missing: $f (build with scripts\harness\build.ps1)" } }
   $list = @('--check', $checkFile, '--list-manual')
   if ($filter.Count -gt 0) { $list += @('--manual', ($filter -join ',')) }
@@ -72,6 +97,7 @@ if (-not $Results) { $Results = Join-Path $repo 'harness-results' }
 # The regression schedule's plan, printed: the harness's --plan, which opens no window. Its exit code: 0,
 # or 3 when the check has nothing to run.
 function Show-Plan {
+  Assert-Harness
   $target = if ($Check -eq 'all') { Join-Path $repo 'harness\checks' } else { $checkFile }
   foreach ($f in @($harness, $target)) { if (-not (Test-Path $f)) { Write-Error "missing: $f (build with scripts\harness\build.ps1)" } }
   New-Item -ItemType Directory -Force $Results | Out-Null
@@ -89,6 +115,7 @@ if (-not $NoBuild) {
   & (Join-Path $PSScriptRoot 'build.ps1') -Target $Target
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
+Assert-Harness
 $termpaper = Join-Path $repo (Join-Path $Target 'release\termpaper.exe')
 foreach ($f in @($harness, $termpaper, $checkFile)) { if (-not (Test-Path $f)) { Write-Error "missing: $f (build with scripts\harness\build.ps1)" } }
 # A -Manual filter's mistakes, said here: the harness started below has no console to say them in.
@@ -105,6 +132,7 @@ if ($Release) { $argList += '--release' }
 if ($AutoOnly) { $argList += '--auto-only' }
 if ($Manual.Count -gt 0) { $argList += @('--manual', ($Manual -join ',')) }
 if ($All) { $argList += '--all' }
+Assert-Harness
 $proc = Start-Process -FilePath $harness -ArgumentList $argList -WorkingDirectory $repo -PassThru
 Write-Host "harness started (pid $($proc.Id)) with $checkFile"
 if ($Manual.Count -gt 0) { Write-Host "manual steps asked: $($Manual -join ', ') (the others: not rechecked)" }
