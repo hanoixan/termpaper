@@ -618,20 +618,23 @@ mod win {
         DefSubclassProc(hwnd, msg, wparam, lparam)
     }
 
-    /// For the dev harness: `super::white_columns`, from the desktop's own frames (DXGI Desktop Duplication,
-    /// `duplication`); by one copy of the rows off the screen (GDI) where that cannot be had. Which read it
-    /// was is the thread's `read_by`.
+    /// For the dev harness: `super::white_columns`, by one copy of the rows off the screen (GDI); asked for
+    /// (`super::dxgi_reads`), from the desktop's own frames (DXGI Desktop Duplication, `duplication`) where
+    /// they can be had. Which read it was is the thread's `read_by`.
     #[cfg(feature = "dev-harness")]
     pub fn white_columns(x0: i32, x1: i32, rows: &[i32]) -> Vec<i32> {
-        if let Some(columns) = super::duplication::white_columns(x0, x1, rows) {
-            return columns;
+        if super::DXGI_READS.load(std::sync::atomic::Ordering::SeqCst) {
+            if let Some(columns) = super::duplication::white_columns(x0, x1, rows) {
+                return columns;
+            }
         }
         super::duplication::note_read("gdi");
         gdi_white_columns(x0, x1, rows)
     }
 
     /// `white_columns` by GDI: the rows' block copied off the screen's DC. Each such copy is a read back from
-    /// the compositor, as slow as it makes it (on 2026-11-29, 34 ms a copy on the owner's 4K desktop at 59 Hz).
+    /// the compositor, as slow as it makes it (on 2026-11-29, 34 to 66 ms a copy on the owner's 4K desktop at
+    /// 59 Hz, 11 to 22 before).
     #[cfg(feature = "dev-harness")]
     fn gdi_white_columns(x0: i32, x1: i32, rows: &[i32]) -> Vec<i32> {
         #[link(name = "user32")]
@@ -763,22 +766,34 @@ mod win {
 }
 
 /// For the dev harness, on Windows: the screen read from the desktop's own frames, by DXGI Desktop
-/// Duplication: each frame the compositor makes is handed over as a GPU texture, kept (a GPU copy), and the
-/// rows asked for are copied from it to memory. A read waits at most for the next frame, never for a read
-/// back from the compositor as GDI's copy off the screen's DC does (which grew to two frames a copy on the
-/// owner's desktop: too few readings for a 400 ms drag). It takes no focus, opens no window and draws no
-/// border. Each thread keeps its own duplication (a reader thread its own); one that cannot be made, or is
-/// lost (a mode change, a secure desktop), is made again once, then the caller falls back to GDI.
+/// Duplication, when the harness asks for it (`super::dxgi_reads`, which says why it is not the default):
+/// each frame the compositor makes is handed over as a GPU texture, and the rows asked for are copied from
+/// it, across the output, to memory the CPU reads. A read waits at most for the next frame, never for a
+/// read back from the compositor as GDI's copy off the screen's DC does (which grew to two to three frames
+/// a copy on the owner's desktop: too few readings for a 400 ms drag). It takes no focus, opens no window
+/// and draws no border.
+///
+/// One thread of its own holds the duplication and reads it for every caller, and never ends. A process may
+/// duplicate an output once (a second DuplicateOutput, on another thread, is E_INVALIDARG), and a D3D11 device
+/// released as a thread ends (a thread-local's destructor) deadlocks NVIDIA's driver under the loader lock,
+/// which then holds every thread start and end in the process (the dev harness's requests each run on a
+/// thread of their own: none was answered again). A caller waits a bounded time for its reading
+/// (`ANSWER_WAIT`) and reads by GDI if none comes: never for the duplication to be made, nor for a first
+/// frame. One that cannot be made, or is lost (a mode change, a secure desktop), is made again after a while
+/// (`RETRY_AFTER`), at most `MAKES` times; until then, and after, the callers read by GDI.
 #[cfg(all(windows, feature = "dev-harness"))]
 mod duplication {
-    use std::cell::{Cell, RefCell};
+    use std::cell::Cell;
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
     use windows::core::Interface;
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
     use windows::Win32::Graphics::Direct3D11::{
         D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX,
         D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_FLAG, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
-        D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+        D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
@@ -795,18 +810,152 @@ mod duplication {
         context: ID3D11DeviceContext,
         device: ID3D11Device,
         dup: IDXGIOutputDuplication,
-        frame: Option<ID3D11Texture2D>,
+        band: Option<Band>,
         left: i32,
         top: i32,
         right: i32,
         bottom: i32,
     }
 
+    /// The last frame's rows `top..=bottom`, across the output, in memory the CPU reads.
+    struct Band {
+        staging: ID3D11Texture2D,
+        top: i32,
+        bottom: i32,
+    }
+
     thread_local! {
-        static DUP: RefCell<Option<Dup>> = const { RefCell::new(None) };
-        /// Tries left to make one (made again once after a loss, then GDI).
-        static TRIES: Cell<u32> = const { Cell::new(2) };
         static LAST: Cell<&'static str> = const { Cell::new("none") };
+    }
+
+    /// How long a caller waits for its reading: a frame and a half past `FRAME_WAIT`, the longest a reading
+    /// waits for a new frame.
+    const ANSWER_WAIT: Duration = Duration::from_millis(60);
+    /// How long a reading waits for the desktop's next frame before it reads the last (nothing changed).
+    const FRAME_WAIT: u32 = 33;
+    /// How long the first frame of a new duplication is waited for (by the reader thread alone).
+    const FIRST_FRAME_WAIT: u32 = 250;
+    /// A duplication not made, or lost, is made again no sooner than this.
+    const RETRY_AFTER: Duration = Duration::from_secs(2);
+    /// How many times a duplication is made in all, the first included.
+    const MAKES: u32 = 4;
+
+    /// A reading asked of the reader thread: the rows' block, the rows, until when the caller waits, and
+    /// where the white columns go.
+    struct Ask {
+        x0: i32,
+        width: i32,
+        rows: Vec<i32>,
+        until: Instant,
+        answer: Sender<Option<Vec<i32>>>,
+    }
+
+    /// The reader thread's inbox, the thread started the first time it is asked.
+    fn reader() -> Option<Sender<Ask>> {
+        static INBOX: OnceLock<Option<Mutex<Sender<Ask>>>> = OnceLock::new();
+        INBOX
+            .get_or_init(|| {
+                let (tx, rx) = mpsc::channel();
+                std::thread::Builder::new()
+                    .name("screen-read-dxgi".into())
+                    .spawn(move || serve(&rx))
+                    .map_err(|e| note(format!("the reader thread did not start: {e}")))
+                    .ok()
+                    .map(|_| Mutex::new(tx))
+            })
+            .as_ref()
+            .map(|m| {
+                m.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            })
+    }
+
+    /// The reader thread: answers each reading still waited for, from its one duplication; never ends (its
+    /// duplication is a local, released only when lost, never as a thread ends).
+    fn serve(inbox: &Receiver<Ask>) {
+        let mut dup: Option<Dup> = None;
+        let mut makes = 0;
+        let mut last_try: Option<Instant> = None;
+        while let Ok(ask) = inbox.recv() {
+            if Instant::now() >= ask.until {
+                continue;
+            }
+            let top = ask.rows.iter().copied().min().unwrap_or(0);
+            let bottom = ask.rows.iter().copied().max().unwrap_or(0);
+            // (read from an output the block overlaps, clipped to it: the columns off it are not white, as
+            // GDI reads them black)
+            let x1 = ask.x0 + ask.width;
+            if dup.as_ref().is_some_and(|d| {
+                x1 <= d.left || ask.x0 >= d.right || top < d.top || bottom >= d.bottom
+            }) {
+                note(format!(
+                    "{}..{x1} at {top} is off this output: made again",
+                    ask.x0
+                ));
+                dup = None;
+            }
+            if dup.is_none() {
+                if makes >= MAKES || last_try.is_some_and(|t| t.elapsed() < RETRY_AFTER) {
+                    let _ = ask.answer.send(None);
+                    continue;
+                }
+                makes += 1;
+                last_try = Some(Instant::now());
+                match make(ask.x0, x1, top) {
+                    Ok(made) => dup = Some(made),
+                    Err(_) => {
+                        if makes >= MAKES {
+                            note(format!("not made in {MAKES} tries: GDI from here on"));
+                        }
+                        let _ = ask.answer.send(None);
+                        continue;
+                    }
+                }
+            }
+            let Some(d) = dup.as_mut() else {
+                continue;
+            };
+            let wait = if d.band.is_none() {
+                FIRST_FRAME_WAIT
+            } else {
+                FRAME_WAIT
+            };
+            let x0 = ask.x0.max(d.left);
+            let width = (ask.x0 + ask.width).min(d.right) - x0;
+            match read(d, x0, width, top, bottom, wait) {
+                Ok(bits) => {
+                    let _ = ask
+                        .answer
+                        .send(bits.map(|bits| white_of(&bits, x0, width, top, &ask.rows)));
+                }
+                Err(e) => {
+                    note(format!("a read failed {}: the duplication dropped", hr(&e)));
+                    dup = None;
+                    let _ = ask.answer.send(None);
+                }
+            }
+        }
+    }
+
+    /// The columns (screen px) where every row is near white, from the rows' block's BGRA bytes.
+    fn white_of(bits: &[u8], x0: i32, width: i32, top: i32, rows: &[i32]) -> Vec<i32> {
+        let mut white = vec![true; width as usize];
+        for &y in rows {
+            let at = ((y - top) * width * 4) as usize;
+            let row = &bits[at..at + width as usize * 4];
+            for (i, px) in row.chunks(4).enumerate() {
+                if px[0] < 200 || px[1] < 200 || px[2] < 200 {
+                    white[i] = false;
+                }
+            }
+        }
+        white
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| **w)
+            .map(|(i, _)| x0 + i as i32)
+            .collect()
     }
 
     /// How this thread's last read was had: "dxgi", "gdi" or "none".
@@ -822,24 +971,152 @@ mod duplication {
         windows::core::Error::from_hresult(windows::core::HRESULT(-1))
     }
 
-    /// The duplication of the output that holds the point (x, y), on its own adapter's device.
-    fn make(x: i32, y: i32) -> windows::core::Result<Dup> {
+    /// What the duplication's calls answered, in order (HRESULTs, adapters and outputs tried, how long a
+    /// call took), for background.drag's report and the log; the last `NOTES_KEPT`.
+    static NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    const NOTES_KEPT: usize = 40;
+
+    pub fn note(what: String) {
+        crate::applog::info(&format!("screen read (dxgi): {what}"));
+        let mut notes = NOTES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if notes.len() >= NOTES_KEPT {
+            notes.remove(0);
+        }
+        notes.push(what);
+    }
+
+    /// The notes since the last take, taken.
+    pub fn take_notes() -> Vec<String> {
+        if let Some(line) = take_frames() {
+            note(line);
+        }
+        std::mem::take(
+            &mut *NOTES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    /// The frames the reader thread acquired since last asked: how many, how many timed out (nothing new),
+    /// how many had no new image (the pointer alone), and how old a new image was when acquired (ms).
+    #[derive(Default)]
+    struct Frames {
+        acquired: u32,
+        timeouts: u32,
+        pointer_only: u32,
+        accumulated_max: u32,
+        age_sum_ms: f64,
+        age_max_ms: f64,
+    }
+    static FRAMES: Mutex<Option<Frames>> = Mutex::new(None);
+
+    fn frames<T>(f: impl FnOnce(&mut Frames) -> T) -> T {
+        f(FRAMES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_or_insert_with(Frames::default))
+    }
+
+    fn take_frames() -> Option<String> {
+        let f = FRAMES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()?;
+        let with_image = f.acquired - f.pointer_only;
+        Some(format!(
+            "frames: {} acquired ({} the pointer alone, at most {} accumulated), {} timed out; a new \
+             image {:.1} ms old when acquired (mean), {:.1} at most",
+            f.acquired,
+            f.pointer_only,
+            f.accumulated_max,
+            f.timeouts,
+            if with_image > 0 {
+                f.age_sum_ms / f64::from(with_image)
+            } else {
+                0.0
+            },
+            f.age_max_ms
+        ))
+    }
+
+    /// The performance counter now, and its ticks a second (a frame's LastPresentTime is on it).
+    fn qpc() -> (i64, i64) {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn QueryPerformanceCounter(count: *mut i64) -> i32;
+            fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
+        }
+        let (mut now, mut hz) = (0, 1);
         unsafe {
-            let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+            QueryPerformanceCounter(&mut now);
+            QueryPerformanceFrequency(&mut hz);
+        }
+        (now, hz.max(1))
+    }
+
+    fn hr(e: &windows::core::Error) -> String {
+        format!("0x{:08X}", e.code().0 as u32)
+    }
+
+    /// The duplication of the first output that row `y` from `x0` to `x1` overlaps, on its own adapter's
+    /// device.
+    fn make(x0: i32, x1: i32, y: i32) -> windows::core::Result<Dup> {
+        let began = std::time::Instant::now();
+        let took = || began.elapsed().as_millis();
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1().inspect_err(|e| {
+                note(format!("CreateDXGIFactory1 {}", hr(e)));
+            })?;
             let mut a = 0;
-            while let Ok(adapter) = factory.EnumAdapters1(a) {
-                a += 1;
+            loop {
+                let adapter = match factory.EnumAdapters1(a) {
+                    Ok(adapter) => adapter,
+                    Err(e) => {
+                        note(format!("EnumAdapters1({a}) {} (the end)", hr(&e)));
+                        break;
+                    }
+                };
+                let name = adapter.GetDesc1().map_or_else(
+                    |e| format!("? {}", hr(&e)),
+                    |d| {
+                        String::from_utf16_lossy(&d.Description)
+                            .trim_end_matches(' ')
+                            .to_string()
+                    },
+                );
                 let mut o = 0;
-                while let Ok(output) = adapter.EnumOutputs(o) {
-                    o += 1;
+                loop {
+                    let output = match adapter.EnumOutputs(o) {
+                        Ok(output) => output,
+                        Err(e) => {
+                            note(format!(
+                                "adapter {a} ({name}): EnumOutputs({o}) {} (the end)",
+                                hr(&e)
+                            ));
+                            break;
+                        }
+                    };
                     let desc = output.GetDesc()?;
                     let r = desc.DesktopCoordinates;
-                    if !(x >= r.left && x < r.right && y >= r.top && y < r.bottom) {
+                    let device_name = String::from_utf16_lossy(&desc.DeviceName)
+                        .trim_end_matches(' ')
+                        .to_string();
+                    let at =
+                        format!(
+                        "adapter {a} ({name}) output {o} ({device_name} {},{}..{},{} attached {})",
+                        r.left, r.top, r.right, r.bottom, desc.AttachedToDesktop.as_bool()
+                    );
+                    o += 1;
+                    if !(x1 > r.left && x0 < r.right && y >= r.top && y < r.bottom) {
+                        note(format!("{at}: not at {x0}..{x1}, {y}"));
                         continue;
                     }
                     if desc.Rotation != DXGI_MODE_ROTATION_IDENTITY
                         && desc.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED
                     {
+                        note(format!("{at}: rotated ({})", desc.Rotation.0));
                         return Err(failed());
                     }
                     let mut device = None;
@@ -854,179 +1131,279 @@ mod duplication {
                         Some(&mut device),
                         None,
                         Some(&mut context),
-                    )?;
+                    )
+                    .inspect_err(|e| {
+                        note(format!(
+                            "{at}: D3D11CreateDevice {} in {} ms",
+                            hr(e),
+                            took()
+                        ))
+                    })?;
                     let (Some(device), Some(context)) = (device, context) else {
+                        note(format!("{at}: D3D11CreateDevice gave no device"));
                         return Err(failed());
                     };
-                    let output1: IDXGIOutput1 = output.cast()?;
-                    let dup = output1.DuplicateOutput(&device)?;
+                    let output1: IDXGIOutput1 = output
+                        .cast()
+                        .inspect_err(|e| note(format!("{at}: no IDXGIOutput1 {}", hr(e))))?;
+                    let dup = output1.DuplicateOutput(&device).inspect_err(|e| {
+                        note(format!("{at}: DuplicateOutput {} in {} ms", hr(e), took()));
+                    })?;
+                    note(format!("{at}: DuplicateOutput S_OK in {} ms", took()));
                     return Ok(Dup {
                         context,
                         device,
                         dup,
-                        frame: None,
+                        band: None,
                         left: r.left,
                         top: r.top,
                         right: r.right,
                         bottom: r.bottom,
                     });
                 }
+                a += 1;
             }
+            note(format!("no output holds {x0}..{x1}, {y}"));
             Err(failed())
         }
     }
 
-    /// The next frame, if one comes within `wait_ms`, kept as the last (a GPU copy); Ok(false) for none.
-    fn next(d: &mut Dup, wait_ms: u32) -> windows::core::Result<bool> {
-        unsafe {
-            let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
-            let mut resource: Option<IDXGIResource> = None;
-            match d.dup.AcquireNextFrame(wait_ms, &mut info, &mut resource) {
-                Ok(()) => {}
-                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(false),
-                Err(e) => return Err(e),
-            }
-            let kept = (|| -> windows::core::Result<()> {
-                let Some(resource) = resource else {
-                    return Ok(());
-                };
-                let texture: ID3D11Texture2D = resource.cast()?;
-                if d.frame.is_none() {
-                    let mut desc = D3D11_TEXTURE2D_DESC::default();
-                    texture.GetDesc(&mut desc);
-                    desc.Usage = D3D11_USAGE_DEFAULT;
-                    desc.BindFlags = 0;
-                    desc.CPUAccessFlags = 0;
-                    desc.MiscFlags = 0;
-                    let mut copy = None;
-                    d.device.CreateTexture2D(&desc, None, Some(&mut copy))?;
-                    d.frame = copy;
-                }
-                if let Some(frame) = &d.frame {
-                    d.context.CopyResource(frame, &texture);
-                }
-                Ok(())
-            })();
-            d.dup.ReleaseFrame()?;
-            kept.map(|()| true)
-        }
-    }
-
-    /// The rows' block (x0..x0 + width, top..=bottom) from the last frame, as BGRA bytes, `width` a row.
-    fn block(
-        d: &Dup,
+    /// The rows' block (x0..x0 + width, top..=bottom) as BGRA bytes, `width` a row: from the desktop's next
+    /// frame if one comes within `wait_ms`, else from the last (the screen unchanged since). Only the rows'
+    /// band across the output is copied from a frame, into memory the CPU reads (`Band`): a whole frame
+    /// copied on the GPU each time slowed the page's own frames (a drag's 31 to 35 frames to 20 to 24 on the
+    /// owner's 4K desktop). Ok(None): no frame yet with these rows.
+    fn read(
+        d: &mut Dup,
         x0: i32,
         width: i32,
         top: i32,
         bottom: i32,
-    ) -> windows::core::Result<Vec<u8>> {
-        let height = bottom - top + 1;
+        wait_ms: u32,
+    ) -> windows::core::Result<Option<Vec<u8>>> {
         unsafe {
-            let Some(frame) = &d.frame else {
-                return Err(failed());
+            let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+            let mut resource: Option<IDXGIResource> = None;
+            let began = Instant::now();
+            let fresh = match d.dup.AcquireNextFrame(wait_ms, &mut info, &mut resource) {
+                Ok(()) => true,
+                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                    frames(|f| f.timeouts += 1);
+                    if d.band.is_none() {
+                        note(format!(
+                            "AcquireNextFrame: no first frame in {} ms (waited {wait_ms})",
+                            began.elapsed().as_millis()
+                        ));
+                    }
+                    false
+                }
+                Err(e) => {
+                    note(format!(
+                        "AcquireNextFrame {} in {} ms",
+                        hr(&e),
+                        began.elapsed().as_millis()
+                    ));
+                    return Err(e);
+                }
             };
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: width as u32,
-                Height: height as u32,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_STAGING,
-                BindFlags: 0,
-                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                MiscFlags: 0,
+            if fresh {
+                let (now, hz) = qpc();
+                frames(|f| {
+                    f.acquired += 1;
+                    f.accumulated_max = f.accumulated_max.max(info.AccumulatedFrames);
+                    if info.LastPresentTime == 0 {
+                        f.pointer_only += 1;
+                    } else {
+                        let age = (now - info.LastPresentTime) as f64 * 1000.0 / hz as f64;
+                        f.age_sum_ms += age;
+                        f.age_max_ms = f.age_max_ms.max(age);
+                    }
+                });
+                let copied = (|| -> windows::core::Result<()> {
+                    let Some(resource) = resource else {
+                        return Ok(());
+                    };
+                    let texture: ID3D11Texture2D = resource.cast()?;
+                    if d.band
+                        .as_ref()
+                        .is_none_or(|b| b.top != top || b.bottom != bottom)
+                    {
+                        let mut desc = D3D11_TEXTURE2D_DESC::default();
+                        texture.GetDesc(&mut desc);
+                        if d.band.is_none() {
+                            note(format!(
+                                "first frame: {}x{}, format {}",
+                                desc.Width, desc.Height, desc.Format.0
+                            ));
+                        }
+                        if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
+                            note(format!(
+                                "the desktop's format {} is not BGRA8",
+                                desc.Format.0
+                            ));
+                            return Err(failed());
+                        }
+                        let band = D3D11_TEXTURE2D_DESC {
+                            Width: (d.right - d.left) as u32,
+                            Height: (bottom - top + 1) as u32,
+                            MipLevels: 1,
+                            ArraySize: 1,
+                            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                            SampleDesc: DXGI_SAMPLE_DESC {
+                                Count: 1,
+                                Quality: 0,
+                            },
+                            Usage: D3D11_USAGE_STAGING,
+                            BindFlags: 0,
+                            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                            MiscFlags: 0,
+                        };
+                        let mut staging = None;
+                        d.device.CreateTexture2D(&band, None, Some(&mut staging))?;
+                        let Some(staging) = staging else {
+                            return Err(failed());
+                        };
+                        d.band = Some(Band {
+                            staging,
+                            top,
+                            bottom,
+                        });
+                    }
+                    if let Some(band) = &d.band {
+                        let area = D3D11_BOX {
+                            left: 0,
+                            top: (top - d.top) as u32,
+                            front: 0,
+                            right: (d.right - d.left) as u32,
+                            bottom: (bottom - d.top + 1) as u32,
+                            back: 1,
+                        };
+                        d.context.CopySubresourceRegion(
+                            &band.staging,
+                            0,
+                            0,
+                            0,
+                            0,
+                            &texture,
+                            0,
+                            Some(&area),
+                        );
+                    }
+                    Ok(())
+                })();
+                d.dup.ReleaseFrame()?;
+                copied?;
+            }
+            let Some(band) = d
+                .band
+                .as_ref()
+                .filter(|b| b.top == top && b.bottom == bottom)
+            else {
+                return Ok(None);
             };
-            let mut staging = None;
-            d.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
-            let Some(staging) = staging else {
-                return Err(failed());
-            };
-            let area = D3D11_BOX {
-                left: (x0 - d.left) as u32,
-                top: (top - d.top) as u32,
-                front: 0,
-                right: (x0 - d.left + width) as u32,
-                bottom: (top - d.top + height) as u32,
-                back: 1,
-            };
-            d.context
-                .CopySubresourceRegion(&staging, 0, 0, 0, 0, frame, 0, Some(&area));
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             d.context
-                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                .Map(&band.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
             let row_bytes = width as usize * 4;
-            let mut out = vec![0u8; row_bytes * height as usize];
-            for row in 0..height as usize {
-                let from = (mapped.pData as *const u8).add(row * mapped.RowPitch as usize);
+            let skip = (x0 - d.left) as usize * 4;
+            let height = (bottom - top + 1) as usize;
+            let mut out = vec![0u8; row_bytes * height];
+            for row in 0..height {
+                let from = (mapped.pData as *const u8).add(row * mapped.RowPitch as usize + skip);
                 std::ptr::copy_nonoverlapping(
                     from,
                     out.as_mut_ptr().add(row * row_bytes),
                     row_bytes,
                 );
             }
-            d.context.Unmap(&staging, 0);
-            Ok(out)
+            d.context.Unmap(&band.staging, 0);
+            Ok(Some(out))
         }
     }
 
-    /// `super::white_columns` from the desktop's frames: the latest frame, waiting up to two frames for a
-    /// new one; None where none can be had (the caller reads by GDI).
+    /// `super::white_columns` from the desktop's frames, read on the reader thread: the next frame if one
+    /// comes within `FRAME_WAIT`, else the last; None where no reading came within `ANSWER_WAIT` (the
+    /// duplication not had, not yet made, or slow): the caller reads by GDI.
     pub fn white_columns(x0: i32, x1: i32, rows: &[i32]) -> Option<Vec<i32>> {
-        let (Some(&top), Some(&bottom)) = (rows.iter().min(), rows.iter().max()) else {
+        if rows.is_empty() {
             return Some(Vec::new());
+        }
+        let (answer, answered) = mpsc::channel();
+        let until = Instant::now() + ANSWER_WAIT;
+        reader()?
+            .send(Ask {
+                x0,
+                width: (x1 - x0).max(1),
+                rows: rows.to_vec(),
+                until,
+                answer,
+            })
+            .ok()?;
+        let columns = answered
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .ok()
+            .flatten()?;
+        note_read("dxgi");
+        Some(columns)
+    }
+
+    /// The reader thread started and its duplication made, so the first reading need not wait for either:
+    /// asked, not waited for.
+    pub fn prepare(x0: i32, x1: i32, rows: &[i32]) {
+        let Some(inbox) = reader() else {
+            return;
         };
-        let width = (x1 - x0).max(1);
-        DUP.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            for _ in 0..2 {
-                if slot.as_ref().is_some_and(|d| {
-                    x0 < d.left || x0 + width > d.right || top < d.top || bottom >= d.bottom
-                }) {
-                    *slot = None;
-                }
-                if slot.is_none() {
-                    if TRIES.with(Cell::get) == 0 {
-                        return None;
-                    }
-                    TRIES.with(|t| t.set(t.get() - 1));
-                    *slot = Some(make(x0, top).ok()?);
-                }
-                let d = slot.as_mut()?;
-                // (a new duplication's first frame is the whole desktop: waited for; after it, the next one
-                // if it comes within two frames, else the last, the screen unchanged)
-                let wait = if d.frame.is_none() { 500 } else { 33 };
-                match next(d, wait).and_then(|_| block(d, x0, width, top, bottom)) {
-                    Ok(bits) => {
-                        note_read("dxgi");
-                        let mut white = vec![true; width as usize];
-                        for &y in rows {
-                            let at = ((y - top) * width * 4) as usize;
-                            let row = &bits[at..at + width as usize * 4];
-                            for (i, px) in row.chunks(4).enumerate() {
-                                if px[0] < 200 || px[1] < 200 || px[2] < 200 {
-                                    white[i] = false;
-                                }
-                            }
-                        }
-                        return Some(
-                            white
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, w)| **w)
-                                .map(|(i, _)| x0 + i as i32)
-                                .collect(),
-                        );
-                    }
-                    // (lost: made again, once)
-                    Err(_) => *slot = None,
-                }
-            }
-            None
-        })
+        let (answer, _) = mpsc::channel();
+        let _ = inbox.send(Ask {
+            x0,
+            width: (x1 - x0).max(1),
+            rows: rows.to_vec(),
+            until: Instant::now() + Duration::from_secs(1),
+            answer,
+        });
+    }
+}
+
+/// For the dev harness: the screen read from DXGI's duplication (`dxgi_reads`), else by GDI.
+#[cfg(feature = "dev-harness")]
+static DXGI_READS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the dev harness: the screen read from DXGI's duplication from now on where it can be had (`on`,
+/// Windows), else by GDI, the default. Not the default because reading the duplication changes what it
+/// reads: on the owner's desktop (4K, NVIDIA, Chrome Remote Desktop connected), a drag's page drew 13 to
+/// 24 frames while the duplication's frames were acquired, against 31 to 37 by GDI (with a duplication
+/// made and left idle, too), and the picture then trailed the window by 23 to 78 px against -4 to 9
+/// (2026-11-29, runs 20261129-020244Z to -022755Z), also with a read at most every 33 ms, and with only
+/// the rows' band copied from each frame.
+#[cfg(feature = "dev-harness")]
+pub fn dxgi_reads(on: bool) {
+    DXGI_READS.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// For the dev harness: the screen's reader made ready (Windows: DXGI's reader thread started and its
+/// duplication made for the output under the rows from `x0` to `x1`, screen px, and its first frame had),
+/// without waiting for it, so the readings that follow need not wait; nothing elsewhere.
+#[cfg(feature = "dev-harness")]
+pub fn prepare_read(x0: i32, x1: i32, rows: &[i32]) {
+    #[cfg(windows)]
+    if DXGI_READS.load(std::sync::atomic::Ordering::SeqCst) {
+        duplication::prepare(x0, x1, rows);
+    }
+    #[cfg(not(windows))]
+    let _ = (x0, x1, rows);
+}
+
+/// For the dev harness: what DXGI Desktop Duplication's calls answered since last asked (HRESULTs, the
+/// adapters and outputs tried), taken; none off Windows.
+#[cfg(feature = "dev-harness")]
+pub fn read_notes() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        duplication::take_notes()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
     }
 }
 
