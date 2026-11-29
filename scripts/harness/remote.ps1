@@ -11,7 +11,8 @@
 #            perfbox has no Node: the pages built here (dist-dev-harness, harness/dist; scripts\harness\build.ps1
 #            builds them) are copied with it.
 #   build    scripts/harness/build.sh there. It opens no window.
-#   start    scripts/harness/run.sh --no-build --detach there: the harness and Termpaper open on that machine's
+#   start    (refused when the harness built there lacks the no-window fix: its --features)
+#            scripts/harness/run.sh --no-build --detach there: the harness and Termpaper open on that machine's
 #            desktop. Only once its user has said they are ready. -AutoOnly: run.sh --auto-only, the automatic
 #            steps alone, finished by the harness itself, and neither window takes the focus.
 #            -Manual a,b: run.sh --manual a,b, only those manual steps asked (every automatic one runs, the
@@ -109,6 +110,12 @@ switch ($Action) {
   }
   'start' {
     $platform = if ($Target -eq 'mac') { 'mac' } else { 'perfbox' }
+    # The harness built there has the no-window helpers (its --features; run.sh asks again), else refused.
+    $features = (& $sshExe @sshOptions $remote "$dir/target-harness/harness/release/termpaper-harness --features 2>/dev/null </dev/null | grep -qx no-window-helpers && echo ok || echo old" | Out-String).Trim()
+    if ($features -ne 'ok') {
+      [Console]::Error.WriteLine('this harness was built without the no-window fix (f9e5b23): merge rfc-consolidation and rebuild (run without -NoBuild)')
+      exit 1
+    }
     if ($Soak) {
       # Numbers only go into the command line run there.
       $inv = [Globalization.CultureInfo]::InvariantCulture

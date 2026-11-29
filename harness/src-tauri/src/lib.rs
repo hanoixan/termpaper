@@ -74,6 +74,10 @@ pub struct Args {
     /// A --manual given too is checked first, as a run's start checks it
     #[arg(long)]
     pub list_manual: bool,
+    /// What this build of the harness has, a feature a line (FEATURES), and the harness exits: no window
+    /// opens. The start scripts refuse a build without `no-window-helpers`
+    #[arg(long)]
+    pub features: bool,
     /// Every step, whatever the regression schedule says (regression.rs): by default a run takes the
     /// active steps and the due ones, and asks no manual step that is stable and not due
     #[arg(long)]
@@ -317,7 +321,7 @@ impl Session {
             json!({
                 "check": check.name, "checkFile": args.check.as_deref().map(Path::to_string_lossy), "title": check.title,
                 "platform": label, "os": platform.os, "wsl": platform.wsl,
-                "harness": env!("CARGO_PKG_VERSION"), "unfocused": args.unfocused,
+                "harness": env!("CARGO_PKG_VERSION"), "features": FEATURES, "unfocused": args.unfocused,
                 "fakeUser": args.fake_user.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 "release": args.release, "autoOnly": args.auto_only, "manual": manual, "all": args.all,
                 "commit": commit.as_ref().map(|c| &c.0), "dirty": commit.as_ref().map(|c| c.1), "regression": schedule,
@@ -569,6 +573,14 @@ impl Session {
                 ),
             ),
             ("Run", self.stamp.clone()),
+            (
+                "Harness",
+                format!(
+                    "{} (features: {})",
+                    env!("CARGO_PKG_VERSION"),
+                    FEATURES.join(", ")
+                ),
+            ),
             (
                 "Commit",
                 match &self.commit {
@@ -1083,8 +1095,28 @@ fn soak_stop(app: tauri::AppHandle) -> Result<String, String> {
     Ok(soak.dir().to_string_lossy().into_owned())
 }
 
+/// What this build of the harness has, for `--features` and the summary. `no-window-helpers`: every
+/// helper it starts on Windows has no console window (spawn.rs, f9e5b23); the start scripts refuse a build
+/// without it, as an older one opened a visible terminal window for each git it ran.
+pub const FEATURES: &[&str] = &[
+    "no-window-helpers",
+    "regression-schedule",
+    "manual-filter",
+    "recycle-off-for-checks",
+];
+
+/// `--features`' output: a feature a line.
+pub(crate) fn features_text() -> String {
+    FEATURES.iter().map(|f| format!("{f}\n")).collect()
+}
+
 pub fn run() {
     let mut args = Args::parse();
+    // What this build has: no window, nothing else read or started.
+    if args.features {
+        print!("{}", features_text());
+        std::process::exit(0);
+    }
     // A soak run's folder read again: no window.
     if let Some(dir) = &args.soak_report {
         match soak::engine::report_again(dir) {
@@ -1461,6 +1493,16 @@ mod tests {
             set,
             [&("TERMPAPER_RECYCLE_MB".to_string(), "40".to_string())]
         );
+    }
+
+    #[test]
+    fn the_build_says_it_has_the_no_window_helpers() {
+        let args = Args::try_parse_from(["termpaper-harness", "--features"]).unwrap();
+        assert!(args.features && args.check.is_none() && args.termpaper.is_none());
+        let text = features_text();
+        assert!(text.lines().any(|l| l == "no-window-helpers"), "{text}");
+        assert_eq!(text.lines().count(), FEATURES.len());
+        assert!(text.ends_with('\n'));
     }
 
     #[test]
