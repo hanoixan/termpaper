@@ -422,11 +422,17 @@ mod unix {
             }
             let _one_at_a_time = BindLock::take(path)?;
             if std::fs::symlink_metadata(path).is_ok() {
-                if UnixStream::connect(path).is_ok() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AddrInUse,
-                        format!("another Termpaper listens on {}", path.display()),
-                    ));
+                // Left behind only when nobody listens there (refused): any other failure to connect
+                // (interrupted, out of descriptors) says nothing of the app on it, whose socket stays.
+                match connect_retrying(path) {
+                    Ok(_) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::AddrInUse,
+                            format!("another Termpaper listens on {}", path.display()),
+                        ))
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {}
+                    Err(e) => return Err(e),
                 }
                 std::fs::remove_file(path)?;
             }
@@ -440,6 +446,31 @@ mod unix {
             let (stream, _) = self.0.accept()?;
             same_user(&stream)?;
             Ok(Conn(stream))
+        }
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        /// Tests': the next probes of a socket on this thread fail so (`connect_retrying`), as a full
+        /// descriptor table or a signal would make them.
+        pub(super) static PROBE_FAILS: std::cell::RefCell<Vec<io::ErrorKind>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// A connection to the socket at `path`, tried again while a signal interrupts it.
+    fn connect_retrying(path: &Path) -> io::Result<UnixStream> {
+        loop {
+            #[cfg(test)]
+            if let Some(kind) = PROBE_FAILS.with(|f| f.borrow_mut().pop()) {
+                if kind == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(io::Error::new(kind, "a probe failed (test)"));
+            }
+            match UnixStream::connect(path) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => return other,
+            }
         }
     }
 
@@ -487,7 +518,7 @@ mod unix {
         if let Some(dir) = channel.address.parent() {
             private_dir(dir)?;
         }
-        let stream = UnixStream::connect(&channel.address)?;
+        let stream = connect_retrying(&channel.address)?;
         same_user(&stream)?;
         Ok(Conn(stream))
     }
@@ -1414,6 +1445,29 @@ pub(crate) mod tests {
             .mode();
         assert_eq!(dir & 0o777, 0o700);
         let _ = std::fs::remove_file(&ch.address);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_probe_that_fails_unrefused_never_takes_a_live_socket() {
+        use super::unix::PROBE_FAILS;
+        let ch = test_channel("probe-fails");
+        let live = Listener::bind(&ch).unwrap();
+        // Out of descriptors (or anything but a refusal): the bind fails so, and the app's socket stays.
+        PROBE_FAILS.with(|f| f.borrow_mut().push(io::ErrorKind::Other));
+        let e = Listener::bind(&ch).err().expect("no second listener");
+        assert_eq!(e.kind(), io::ErrorKind::Other, "{e}");
+        assert!(ch.address.exists(), "the live socket is kept");
+        // Interrupted: tried again, and the app is found.
+        PROBE_FAILS.with(|f| f.borrow_mut().push(io::ErrorKind::Interrupted));
+        assert!(taken(&Listener::bind(&ch).err().expect("found")));
+        // The first listener still has its socket: a launch reaches it.
+        let conn = connect(&ch).unwrap();
+        drop(conn);
+        live.accept().unwrap();
+        // Refused (nobody listens any more): the socket left behind is replaced.
+        drop(live);
+        let _again = Listener::bind(&ch).unwrap();
     }
 
     #[test]
