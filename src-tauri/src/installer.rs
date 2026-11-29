@@ -1538,7 +1538,13 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .status()
             .is_ok_and(|s| s.success());
-        if made {
+        // Windows' redirection guard can refuse to follow a junction a user made ("an untrusted mount
+        // point"); then there is no other path to the folder to test.
+        let followed = made && std::fs::metadata(junction.join(BINARY)).is_ok();
+        if made && !followed {
+            std::fs::remove_dir(&junction).unwrap();
+        }
+        if followed {
             assert!(win::is_the_app(
                 &dir,
                 &junction.join(BINARY),
