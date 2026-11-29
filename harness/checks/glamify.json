@@ -56,11 +56,19 @@
         {
           "method": "pane.run",
           "platforms": [
-            "linux",
-            "macos"
+            "linux"
           ],
           "params": {
             "command": "cd \"{{checks}}/../..\" && PYTHONPATH=clients/python/src exec python3 examples/glamify.py -- bash --norc"
+          }
+        },
+        {
+          "method": "pane.run",
+          "platforms": [
+            "macos"
+          ],
+          "params": {
+            "command": "cd \"{{checks}}/../..\" && PYTHONPATH=clients/python/src exec $(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) examples/glamify.py -- bash --norc"
           }
         },
         {
