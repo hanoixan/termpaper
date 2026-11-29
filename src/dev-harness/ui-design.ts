@@ -217,7 +217,8 @@ export function designMetrics() {
     buttonGap: r1(gap.width),
     buttonsTogether: near(gear.left - sets.right, 2, 0.6),
     paneBarMin: slider?.min ?? null,
-    timeAfterHeight: labels.indexOf('Show Time Last Modified') === labels.indexOf('Pane bar height') + 1,
+    // Show Time Last Modified last in Settings > Panes (settings-order.md), after Focused pane min height.
+    timeInPanes: labels.indexOf('Show Time Last Modified') === labels.indexOf('Focused pane min height') + 1,
     timeBoxOff: !!time && !time.checked,
   };
 }
