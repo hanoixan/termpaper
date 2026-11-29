@@ -217,7 +217,8 @@ export function designMetrics() {
     buttonGap: r1(gap.width),
     buttonsTogether: near(gear.left - sets.right, 2, 0.6),
     paneBarMin: slider?.min ?? null,
-    timeAfterHeight: labels.indexOf('Show Time Last Modified') === labels.indexOf('Pane bar height') + 1,
+    // Show Time Last Modified last in Settings > Panes (settings-order.md), after Focused pane min height.
+    timeInPanes: labels.indexOf('Show Time Last Modified') === labels.indexOf('Focused pane min height') + 1,
     timeBoxOff: !!time && !time.checked,
   };
 }
@@ -407,6 +408,74 @@ export function settingsSearch(params: Record<string, unknown>) {
     input.dispatchEvent(new Event('input'));
   }
   return { phrase: params.phrase, found, dividers: seps.filter(Boolean).length, dividersOk, empty };
+}
+
+/**
+ * A settings panel's table of contents (settings-toc.ts) used as the user does, through the page's own events:
+ * Settings' (`panel` "settings") or the open Pane Settings' ("pane"). Each entry shown pressed: its section's
+ * heading at the scroll view's top (`reached`: within 2 px, or the view at its end where the section is too
+ * near it), the entry marked current, and nothing but the view scrolled (`viewOnly`: the window and the box
+ * the panel lies in unscrolled). Then the keyboard: the first entry focused, Down to the second (`downMoves`:
+ * it has the keyboard and is marked), Enter on it gives the keyboard to its section (`enterEnters`). The
+ * names in order (`names`), each two words at most (`shortNames`), every setting's row once (`keysOnce`), and
+ * the panel's and the column's widths.
+ */
+export async function settingsToc(params: Record<string, unknown>) {
+  const pane = params.panel === 'pane';
+  const panel = document.querySelector<HTMLElement>(pane ? '.pane-config:not(.pane-config-closing)' : '.settings-panel');
+  if (!panel) throw new Error(pane ? 'no Pane Settings open' : 'no Settings panel');
+  const view = panel.querySelector<HTMLElement>(pane ? '.pane-config-body' : '.settings-body')!;
+  const toc = panel.querySelector<HTMLElement>(pane ? '.pane-config-toc' : '.settings-toc')!;
+  const entries = [...toc.querySelectorAll<HTMLButtonElement>('.settings-toc-item')].filter((e) => !e.hidden);
+  const names = entries.map((e) => e.textContent ?? '');
+  const holder = panel.parentElement!;
+  const scrolled0 = [window.scrollX, window.scrollY, holder.scrollLeft, holder.scrollTop, panel.scrollTop].join(',');
+  const pad = parseFloat(getComputedStyle(view).paddingTop) || 0;
+  const missed: string[] = [];
+  const unmarked: string[] = [];
+  for (const entry of entries) {
+    entry.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    await frame();
+    const id = entry.dataset.section!;
+    const heading = view.querySelector<HTMLElement>(`[data-section="${id}"] > .settings-group-heading, [data-section="${id}"] > .pane-config-section`);
+    const offset = heading ? heading.getBoundingClientRect().top - view.getBoundingClientRect().top - pad : NaN;
+    const atEnd = view.scrollTop >= view.scrollHeight - view.clientHeight - 1;
+    if (!(Math.abs(offset) <= 2 || (atEnd && offset > 0 && offset < view.clientHeight))) missed.push(`${id}@${Math.round(offset)}`);
+    if (!entry.classList.contains('settings-toc-current')) unmarked.push(id);
+  }
+  const viewOnly = [window.scrollX, window.scrollY, holder.scrollLeft, holder.scrollTop, panel.scrollTop].join(',') === scrolled0;
+  // The keyboard: Down from the first, then Enter (a click with no pointer).
+  let downMoves = false;
+  let enterEnters = false;
+  const was = document.activeElement as HTMLElement | null;
+  if (entries.length > 1) {
+    entries[0]!.focus({ preventScroll: true });
+    entries[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    await frame();
+    downMoves = document.activeElement === entries[1] && entries[1]!.classList.contains('settings-toc-current');
+    entries[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+    await frame();
+    const section = view.querySelector(`[data-section="${entries[1]!.dataset.section}"]`);
+    enterEnters = !!section && section.contains(document.activeElement);
+  }
+  // Back to the top, the keyboard where it was.
+  entries[0]?.click();
+  was?.focus({ preventScroll: true });
+  const keys = [...view.querySelectorAll<HTMLElement>('[data-key]')].map((e) => e.dataset.key);
+  return {
+    current: toc.querySelector<HTMLElement>('.settings-toc-current')?.dataset.section ?? null,
+    downMoves,
+    enterEnters,
+    keysOnce: keys.length > 0 && new Set(keys).size === keys.length,
+    missed,
+    names,
+    panelWidth: Math.round(panel.getBoundingClientRect().width),
+    reachedAll: missed.length === 0 && entries.length > 0,
+    shortNames: names.every((n) => n.trim().split(/\s+/).length <= 2),
+    tocWidth: Math.round(toc.getBoundingClientRect().width),
+    unmarked,
+    viewOnly,
+  };
 }
 
 /** What the bridge reads of xterm's renderer (internals, for this check alone). */

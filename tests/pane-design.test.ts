@@ -70,22 +70,24 @@ describe('Pane Settings', () => {
     expect(seconds(settings)).toBe(seconds(dialogs));
   });
 
-  it('lie along the pane\'s right side from its bar to its bottom, 280 px wide or the pane\'s width', () => {
+  it('lie along the pane\'s right side from its bar to its bottom, 370 px wide or the pane\'s width', () => {
     const pane = { left: 0, top: 36, right: 600, bottom: 436, width: 600 };
-    expect(slidIn({ left: 320, top: 54, right: 600, bottom: 436, width: 280 }, pane, 54)).toBe(true);
+    expect(slidIn({ left: 230, top: 54, right: 600, bottom: 436, width: 370 }, pane, 54)).toBe(true);
+    // As wide as before their table of contents: no.
+    expect(slidIn({ left: 320, top: 54, right: 600, bottom: 436, width: 280 }, pane, 54)).toBe(false);
     // Centred, as they were: no.
-    expect(slidIn({ left: 160, top: 150, right: 440, bottom: 300, width: 280 }, pane, 54)).toBe(false);
+    expect(slidIn({ left: 115, top: 150, right: 485, bottom: 300, width: 370 }, pane, 54)).toBe(false);
     // Still sliding in.
-    expect(slidIn({ left: 460, top: 54, right: 740, bottom: 436, width: 280 }, pane, 54)).toBe(false);
+    expect(slidIn({ left: 460, top: 54, right: 830, bottom: 436, width: 370 }, pane, 54)).toBe(false);
     expect(slidIn({ left: 0, top: 54, right: 200, bottom: 436, width: 200 }, { ...pane, right: 200, width: 200 }, 54)).toBe(true);
   });
 
   it('are styled to slide in from the right, under the bar', () => {
     const dialogs = css('dialogs.css');
-    expect(dialogs).toMatch(/\.pane-config \{[^}]*top: var\(--tp-pane-config-top, 0px\);[^}]*right: 0;[^}]*bottom: 0;[^}]*width: min\(280px, 100%\);[^}]*transform: translateX\(100%\);[^}]*transition: transform 0\.2s ease;/);
+    expect(dialogs).toMatch(/\.pane-config \{[^}]*top: var\(--tp-pane-config-top, 0px\);[^}]*right: 0;[^}]*bottom: 0;[^}]*width: min\(370px, 100%\);[^}]*transform: translateX\(100%\);[^}]*transition: transform 0\.2s ease;/);
     expect(dialogs).toMatch(/\.pane-config\.pane-config-open \{ transform: none; \}/);
-    // The Settings panel's width and slide.
-    expect(css('settings.css')).toMatch(/\.settings-panel \{[^}]*width: 280px;[^}]*transition: right 0\.2s ease;/);
+    // The Settings panel's width (its settings' 280 px and its table of contents' 90) and slide.
+    expect(css('settings.css')).toMatch(/\.settings-panel \{[^}]*width: 370px;[^}]*transition: right 0\.2s ease;/);
   });
 });
 
@@ -93,11 +95,13 @@ describe('Settings\' pane bar', () => {
   const labels = (panel: SettingsPanel) => [...panel.element.querySelectorAll<HTMLElement>('.settings-label, .settings-row > span:not(.settings-mono)')]
     .map((el) => el.textContent ?? '');
 
-  it('offers a bar 10 px high at the least, Show Time Last Modified just after it, off by default', () => {
+  it('offers a bar 10 px high at the least, first in Panes, Show Time Last Modified last there, off by default', () => {
     const panel = new SettingsPanel(vi.fn());
     panel.loadValues(parseSettings('{}'));
     const order = labels(panel);
-    expect(order.indexOf('Show Time Last Modified')).toBe(order.indexOf('Pane bar height') + 1);
+    expect(order.indexOf('Show pane bar only on hover')).toBe(order.indexOf('Pane bar height') + 1);
+    expect(order.indexOf('Show Time Last Modified')).toBe(order.indexOf('Focused pane min height') + 1);
+    expect(order.indexOf('Tab title size')).toBe(order.indexOf('Show Time Last Modified') + 1);
     expect(order).not.toContain('Pane shows change time');
     const slider = panel.element.querySelector<HTMLInputElement>('input[data-setting="paneHeaderHeight"]')!;
     expect(PANE_BAR_MIN_PX).toBe(10);

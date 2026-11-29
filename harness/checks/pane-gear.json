@@ -340,7 +340,7 @@
     {
       "id": "gear",
       "title": "The gear opens Pane Settings, slid in at the pane's right",
-      "text": "The pane's gear sits in its bar, after the change time, at the bar's right end. Pressed, it opens the pane's Pane Settings, sliding in along the pane's right side from under its bar to its bottom, 280 px wide (the pane's width where narrower), and no menu. In a second pane, side by side, its own gear opens that pane's settings, slid in there.",
+      "text": "The pane's gear sits in its bar, after the change time, at the bar's right end. Pressed, it opens the pane's Pane Settings, sliding in along the pane's right side from under its bar to its bottom, 370 px wide, its table of contents at its left (the pane's width where narrower), and no menu. In a second pane, side by side, its own gear opens that pane's settings, slid in there.",
       "kind": "auto",
       "run": [
         {

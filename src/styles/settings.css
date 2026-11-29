@@ -1,11 +1,11 @@
 /* The Settings panel (settings-panel.ts): slides in from the right under the title bar. Its settings
-   scroll under its header, which stays. */
+   scroll under its header, which stays, right of its table of contents (settings-toc.ts). */
 
 .settings-panel {
   position: fixed;
   top: var(--tp-strip-height, 36px);
-  right: -280px;
-  width: 280px;
+  right: -370px;
+  width: 370px;
   height: calc(100vh - var(--tp-strip-height, 36px));
   display: flex;
   flex-direction: column;
@@ -78,6 +78,43 @@
   padding: 8px max(0px, calc(12px - var(--tp-resize-inset, 0px))) 8px 12px;
   margin: 0 var(--tp-resize-inset, 0px) var(--tp-resize-inset, 0px) 0;
 }
+/* The table of contents and the settings' scroll view, side by side under the header. */
+.settings-main { flex: 1; min-height: 0; display: flex; }
+.settings-main > .settings-body { min-width: 0; position: relative; }
+/* The table of contents (settings-toc.ts), in Settings and Pane Settings: a column of section names at the
+   left, the one at the view's top marked. Termpaper's own buttons; the keyboard's ring is everyone's. */
+.settings-toc, .pane-config-toc {
+  flex: none;
+  width: var(--tp-toc-width, 90px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 6px;
+  overflow-y: auto;
+  border-right: 1px solid var(--tp-surface0);
+}
+.settings-toc { margin-bottom: var(--tp-resize-inset, 0px); }
+.settings-toc-item {
+  display: block;
+  width: 100%;
+  padding: 3px 6px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--tp-overlay0);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.settings-toc-item[hidden] { display: none; }
+.settings-toc-item:hover { color: var(--tp-text); background: var(--tp-surface0); }
+.settings-toc-item.settings-toc-current { color: var(--tp-text); background: var(--tp-surface0); }
+/* A section's heading in the scroll view: its name as the table of contents has it. */
+.settings-group-heading { color: var(--tp-overlay0); font-size: 11px; padding: 2px 0 2px; }
+.settings-group[hidden] { display: none; }
+
 /* A control on one line with its label, and one under its label */
 .settings-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 /* A row hidden by the settings it belongs to (Background type's): its flex box hidden too. */

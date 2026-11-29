@@ -13,7 +13,7 @@ const style = (file: string) => readFileSync(resolve(__dirname, '../src/styles',
 
 /** The labels of the panel's settings, in order. */
 function labels(panel: SettingsPanel): string[] {
-  return [...panel.element.querySelectorAll<HTMLElement>('.settings-label, .settings-row > span:not(.settings-mono), .settings-expander')]
+  return [...panel.element.querySelectorAll<HTMLElement>('.settings-label, .settings-row > span:not(.settings-mono), .settings-expander, .settings-page-options-heading')]
     .map((el) => el.textContent ?? '');
 }
 
@@ -49,29 +49,30 @@ afterEach(() => {
 });
 
 describe('the Settings panel\'s order', () => {
-  it('puts the background under Default text color, then the Color override section', () => {
+  it('puts Color override under the colours, then the background in its own section', () => {
     const order = labels(new Panel(vi.fn()));
     const at = (label: string) => order.indexOf(label);
     expect(at('Default text color')).toBeGreaterThan(-1);
     expect(at('Background color')).toBe(at('Default text color') + 1);
-    expect(at('Background type')).toBe(at('Background color') + 1);
+    expect(at('Color override')).toBe(at('Background color') + 1);
+    expect(order.slice(at('Color override') + 1, at('Color override') + 5)).toEqual(['Temperature', 'Saturation', 'Brightness', 'Contrast']);
+    expect(at('Background type')).toBe(at('Contrast') + 1);
     expect(at('Background image')).toBe(at('Background type') + 1);
     expect(at('Background webpage')).toBe(at('Background image') + 1);
-    expect(at('Background has network access')).toBe(at('Background webpage') + 1);
-    expect(at('Backgrounds may react to sound')).toBe(at('Background has network access') + 1);
-    // Screen space is either type's, under both's rows.
-    expect(at('Screen space')).toBe(at('Backgrounds may react to sound') + 1);
-    expect(at('Background opacity')).toBe(at('Screen space') + 1);
-    expect(at('Color override')).toBe(at('Background opacity') + 1);
-    expect(order.slice(at('Color override') + 1, at('Color override') + 5)).toEqual(['Temperature', 'Saturation', 'Brightness', 'Contrast']);
+    expect(at('Background opacity')).toBe(at('Background webpage') + 1);
+    // Page settings (a heading of its own) between the opacity and Screen space, either type's.
+    expect(at('Page settings')).toBe(at('Background opacity') + 1);
+    expect(at('Screen space')).toBe(at('Page settings') + 1);
+    expect(at('Backgrounds may react to sound')).toBe(at('Screen space') + 1);
+    expect(at('Background has network access')).toBe(at('Backgrounds may react to sound') + 1);
     expect(order).not.toContain('Saturation override');
     expect(order).not.toContain('Brightness override');
   });
 
   it('keeps Color override collapsed until its heading is clicked', () => {
     const panel = new Panel(vi.fn());
-    const heading = panel.element.querySelector<HTMLButtonElement>('.settings-expander')!;
-    const section = panel.element.querySelector<HTMLElement>('.settings-section')!;
+    const heading = [...panel.element.querySelectorAll<HTMLButtonElement>('.settings-expander')].find((h) => h.textContent === 'Color override')!;
+    const section = heading.nextElementSibling as HTMLElement;
     expect(section.contains(slider(panel, 'Contrast'))).toBe(true);
     expect(section.hidden).toBe(true);
     expect(heading.getAttribute('aria-expanded')).toBe('false');

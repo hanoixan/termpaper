@@ -156,7 +156,8 @@ describe('Pane settings', () => {
     const setBackground = vi.fn();
     await openPaneConfig(pane(), { background: () => null, setBackground, restart: vi.fn() });
     const field = (key: string) => panel().querySelector<HTMLElement>(`[data-background="${key}"]`)!;
-    expect(panel().querySelector('.pane-config-section')!.textContent).toBe('Background');
+    expect([...panel().querySelectorAll('.pane-config-section')].map((h) => h.textContent)).toEqual(['Shell', 'Background']);
+    expect(field('type').closest('[data-section]')!.getAttribute('data-section')).toBe('background');
     const type = field('type').querySelector('select')!;
     expect(type.value).toBe('');
     expect(type.options[0]!.textContent).toBe("Use the window's");

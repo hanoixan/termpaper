@@ -1,8 +1,8 @@
 {
   "name": "ui-design",
-  "title": "The UI design changes: buttons, tabs, panes, Settings' search, cursors",
-  "description": "NEXT.md's UI Design Changes, measured where they can be (gaps, fonts, sizes and the strip's height, the corner radius, colours, the ellipses, the view on hover with its timings, Pane Settings' slides, the search's finds and dividers, the field menus, the cursors' styles, blink and defaults from the start) through the page's own events, with no window focused (run with -AutoOnly), and looked at by hand for the rest.",
-  "watches": ["src/tab-look.ts", "src/tab-fit.ts", "src/tab-hover.ts", "src/tab-drag.ts", "src/strip-wheel.ts", "src/tab-focus-mode.ts", "src/cursor-style.ts", "src/pane-config.ts", "src/context-menu.ts", "src/clipboard.ts", "src/mini-split.ts", "src-tauri/src/frame.rs", "src/styles/*.css", "harness/checks/assets/background_page.html"],
+  "title": "The UI design changes: buttons, tabs, panes, Settings' search and table of contents, cursors",
+  "description": "NEXT.md's UI Design Changes, measured where they can be (gaps, fonts, sizes and the strip's height, the corner radius, colours, the ellipses, the view on hover with its timings, Pane Settings' slides, the search's finds and dividers, the settings' order and table of contents, the field menus, the cursors' styles, blink and defaults from the start) through the page's own events, with no window focused (run with -AutoOnly), and looked at by hand for the rest.",
+  "watches": ["src/tab-look.ts", "src/tab-fit.ts", "src/tab-hover.ts", "src/tab-drag.ts", "src/strip-wheel.ts", "src/tab-focus-mode.ts", "src/cursor-style.ts", "src/pane-config.ts", "src/settings-toc.ts", "src/settings-panel.ts", "src/context-menu.ts", "src/clipboard.ts", "src/mini-split.ts", "src-tauri/src/frame.rs", "src/styles/*.css", "harness/checks/assets/background_page.html"],
   "dependsOn": ["settings", "keys", "xterm", "background-core", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
@@ -203,7 +203,7 @@
     {
       "id": "tabs",
       "title": "Twelve tabs: their gap, corner, width, fonts and lines, the ellipses, the height, the selected tab and its pane bar",
-      "text": "Eleven more tabs, so the strip overflows. The harness reads every tab: 2 px from the title bar's top (the first 2 px from the strip's left), flush with its bottom; both its upper corners rounded 6 px, the lower ones square; 128 px wide (Settings' Tab width); its title in Tab title size (11 pt), over a line of its shell (and its bell) in Tab shell size (8 pt); its activity glyph in its corner, the close button's place and size: shown on the other tabs (no close button there until hovered), and on the selected tab the close button and no glyph; a title or shell too long for its line cut in the middle, its start and its end kept, an ellipsis between, fitting its line, and the others whole (the first tab's long title among the cut); every tab exactly its width, the strip scrolling where they do not fit, faded at an edge where tabs are out of view, the selected tab whole in view and clear of the fades (a new one, and one chosen from the keyboard); the first tab dragged past the strip's visible end scrolling the strip to its end and dropped last, shown whole; the tab as tall as its two lines and its padding (34 px), the strip 2 px more (or the system's buttons' height where that is more); the close button within the shell line's height; the selected tab's title hidden, the others' shown; every tab outlined round its top and sides, along its corners, open at its bottom: the selected tab in the focused pane's dotted line (its width, style and colour), the others 1 px solid in the selected tab's background; the focused pane's bar in the selected tab's colour. And Settings' ranges: title 0 to 24 pt, shell 0 to 24 pt, width 16 to 256 px; Pane bar height from 10 px, with Show Time Last Modified just after it, off.",
+      "text": "Eleven more tabs, so the strip overflows. The harness reads every tab: 2 px from the title bar's top (the first 2 px from the strip's left), flush with its bottom; both its upper corners rounded 6 px, the lower ones square; 128 px wide (Settings' Tab width); its title in Tab title size (11 pt), over a line of its shell (and its bell) in Tab shell size (8 pt); its activity glyph in its corner, the close button's place and size: shown on the other tabs (no close button there until hovered), and on the selected tab the close button and no glyph; a title or shell too long for its line cut in the middle, its start and its end kept, an ellipsis between, fitting its line, and the others whole (the first tab's long title among the cut); every tab exactly its width, the strip scrolling where they do not fit, faded at an edge where tabs are out of view, the selected tab whole in view and clear of the fades (a new one, and one chosen from the keyboard); the first tab dragged past the strip's visible end scrolling the strip to its end and dropped last, shown whole; the tab as tall as its two lines and its padding (34 px), the strip 2 px more (or the system's buttons' height where that is more); the close button within the shell line's height; the selected tab's title hidden, the others' shown; every tab outlined round its top and sides, along its corners, open at its bottom: the selected tab in the focused pane's dotted line (its width, style and colour), the others 1 px solid in the selected tab's background; the focused pane's bar in the selected tab's colour. And Settings' ranges: title 0 to 24 pt, shell 0 to 24 pt, width 16 to 256 px; Pane bar height from 10 px, with Show Time Last Modified last in Settings > Panes, off.",
       "kind": "auto",
       "run": [
         {
@@ -258,7 +258,7 @@
         },
         {
           "method": "ui.design",
-          "expect": "\"activeTitleHidden\":true.*\"buttonsTogether\":true,\"closeOk\":true,\"cuts\":[1-9][0-9]*,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"othersOutlineOk\":true,\"outline\":.*\"outlineOk\":true.*\"paneBarMin\":\"10\",\"paneBarOk\":true.*\"radiusOk\":true,\"ranges\":\\{\"shell\":\\[0,24\\],\"title\":\\[0,24\\],\"width\":\\[16,256\\]\\}.*\"tabGapOk\":true.*\"timeAfterHeight\":true,\"timeBoxOff\":true,\"titleAbove\":true.*\"widthOk\":true"
+          "expect": "\"activeTitleHidden\":true.*\"buttonsTogether\":true,\"closeOk\":true,\"cuts\":[1-9][0-9]*,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"othersOutlineOk\":true,\"outline\":.*\"outlineOk\":true.*\"paneBarMin\":\"10\",\"paneBarOk\":true.*\"radiusOk\":true,\"ranges\":\\{\"shell\":\\[0,24\\],\"title\":\\[0,24\\],\"width\":\\[16,256\\]\\}.*\"tabGapOk\":true.*\"timeBoxOff\":true,\"timeInPanes\":true,\"titleAbove\":true.*\"widthOk\":true"
         },
         {
           "method": "harness.shot"
@@ -686,7 +686,7 @@
     {
       "id": "pane-settings",
       "title": "The gear's Pane Settings slide in on the pane, and slide out as Settings does",
-      "text": "The pane's gear pressed: Pane Settings slide in along the pane's right side, from under its bar to its bottom, 280 px wide (the pane's width where narrower), and no menu shows. It lies over the pane: the pane's text never moves, the pane never scrolls, and its size in cells stays, through the slide. Closed by Escape, by its × and by a press on the pane, each time it slides out to the right in the Settings panel's time and easing (0.2 s, ease), and goes.",
+      "text": "The pane's gear pressed: Pane Settings slide in along the pane's right side, from under its bar to its bottom, 370 px wide (280 px of settings and its 90 px table of contents; the pane's width where narrower), and no menu shows. It lies over the pane: the pane's text never moves, the pane never scrolls, and its size in cells stays, through the slide. Closed by Escape, by its × and by a press on the pane, each time it slides out to the right in the Settings panel's time and easing (0.2 s, ease), and goes.",
       "kind": "auto",
       "run": [
         {
@@ -749,7 +749,7 @@
           "params": {
             "phrase": "colour"
           },
-          "expect": "\"dividers\":1,\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Window chrome color\".*\"Background color\""
+          "expect": "\"dividers\":1,\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Background color\".*\"Window chrome color\""
         },
         {
           "method": "settings.search",
@@ -800,6 +800,44 @@
             "clear": true
           },
           "expect": "\"dividers\":0,\"dividersOk\":true,\"empty\":true,\"found\":\\[\\]"
+        }
+      ]
+    },
+    {
+      "id": "settings-toc",
+      "watches": ["src/settings-toc.ts", "src/settings-panel.ts", "src/pane-config.ts", "src/styles/settings.css", "src/styles/dialogs.css"],
+      "title": "Settings' and Pane Settings' table of contents: the owner's sections, each pressed scrolls to it",
+      "text": "Settings' table of contents names the owner's sections in order (settings-order.md: Page Content, Keyboard, Clipboard, Cursor, Font, Colors, Background, Panes, Tabs, Window, Startup, Advanced, and Updates where it shows), each two words at most, in a 90 px column of the 370 px panel. Each entry pressed (the page's own click) scrolls its section's heading to the top of the settings' scroll view (or the view to its end, for a section near it), marks the entry, and scrolls nothing else; Down moves the keyboard to the next entry and marks it, Enter gives the keyboard to that section's first control. Every setting's row is there once. The same in a pane's Pane Settings: Shell, then Background.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "settings.toc",
+          "expect": "\"downMoves\":true,\"enterEnters\":true,\"keysOnce\":true,\"missed\":\\[\\],\"names\":\\[\"Page Content\",\"Keyboard\",\"Clipboard\",\"Cursor\",\"Font\",\"Colors\",\"Background\",\"Panes\",\"Tabs\",\"Window\",\"Startup\",\"Advanced\"(,\"Updates\")?\\],\"panelWidth\":370,\"reachedAll\":true,\"shortNames\":true,\"tocWidth\":90,\"unmarked\":\\[\\],\"viewOnly\":true"
+        },
+        {
+          "method": "pane.gear",
+          "expect": "\"slidIn\":true"
+        },
+        {
+          "method": "settings.toc",
+          "params": {
+            "panel": "pane"
+          },
+          "expect": "\"downMoves\":true,\"enterEnters\":true,\"keysOnce\":true,\"missed\":\\[\\],\"names\":\\[\"Shell\",\"Background\"\\],.*\"reachedAll\":true,\"shortNames\":true,\"tocWidth\":90,\"unmarked\":\\[\\],\"viewOnly\":true"
+        },
+        {
+          "method": "pane.settingsClose",
+          "params": {
+            "how": "escape"
+          },
+          "expect": "\"gone\":true"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config",
+            "gone": true
+          }
         }
       ]
     },
@@ -1313,11 +1351,28 @@
       }
     },
     {
+      "id": "settings-toc-look",
+      "watches": ["src/settings-toc.ts", "src/settings-panel.ts", "src/pane-config.ts", "src/styles/settings.css", "src/styles/dialogs.css"],
+      "title": "Settings' and Pane Settings' sections and table of contents by hand",
+      "kind": "manual",
+      "text": "Open Settings: the sections run Page Content, Keyboard, Clipboard, Cursor, Font, Colors, Background, Panes, Tabs, Window, Startup, Advanced (then Updates where Termpaper updates itself), each under its name, and the same names in a column at the panel's left, in Settings' fonts and colours. Click Tabs: its section comes to the top and Tabs is marked; scroll the settings with the wheel: the mark follows the section at the top. Tab to the column (after the search and the ×): each name shows the blue ring; Up and Down move along it, scrolling to each; Enter puts the keyboard in that section. Right click the column: no engine menu. Open a pane's gear: Pane Settings are wider, with Shell and Background in a column at their left, and the same behaviour; nothing in the pane moves.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "As described",
+          "Something else (say what in the note)"
+        ]
+      },
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
       "id": "cursor-look",
       "watches": ["src/cursor-style.ts", "src/split-view.ts", "src/main.ts", "src/mini-split.ts", "src/settings.ts", "src/settings-panel.ts"],
       "title": "The cursors by hand",
       "kind": "manual",
-      "text": "Click into Termpaper's pane first, so its window is the active one (with the harness's window active, every pane shows the Unfocused Cursor). Without touching Settings: the pane with the keyboard shows a Blinking Vertical Line (half a second on, half off), and after a split the other pane a Faint Vertical Line. Then in Settings, between Mini split rows and Hide scroll bar, try each Focused Cursor (Block, Vertical Line, Blinking Vertical Line) and each Unfocused Cursor (Invisible, Block outline, Faint Vertical Line, Vertical Line), closing Settings to look (while it is open it has the keyboard). Click into the other pane: the styles go with the focus.",
+      "text": "Click into Termpaper's pane first, so its window is the active one (with the harness's window active, every pane shows the Unfocused Cursor). Without touching Settings: the pane with the keyboard shows a Blinking Vertical Line (half a second on, half off), and after a split the other pane a Faint Vertical Line. Then in Settings > Cursor (between Clipboard and Font), try each Focused Cursor (Block, Vertical Line, Blinking Vertical Line) and each Unfocused Cursor (Invisible, Block outline, Faint Vertical Line, Vertical Line), closing Settings to look (while it is open it has the keyboard). Click into the other pane: the styles go with the focus.",
       "answer": {
         "type": "choice",
         "options": [
