@@ -14,6 +14,7 @@ pub const NO_WINDOW: u32 = 0x0800_0000;
 
 /// A helper program's command: on Windows, with no console window.
 pub fn helper(program: impl AsRef<OsStr>) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = Command::new(program);
     #[cfg(windows)]
     {
@@ -25,6 +26,7 @@ pub fn helper(program: impl AsRef<OsStr>) -> Command {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use super::*;
     use std::path::Path;
 
