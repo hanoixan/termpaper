@@ -594,7 +594,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
       if (top >= max) break;
     }
     // Color override, opened.
-    const overrides = panel.querySelector<HTMLElement>('.settings-expander')!;
+    const overrides = [...panel.querySelectorAll<HTMLElement>('.settings-expander')].find((h) => h.textContent === 'Color override')!;
     overrides.click();
     overrides.scrollIntoView({ block: 'start' });
     await shot('settings-color-override');

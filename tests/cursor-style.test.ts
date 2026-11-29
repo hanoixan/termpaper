@@ -38,13 +38,15 @@ describe('Settings\' cursor', () => {
     term.dispose();
   });
 
-  it('is a section of its own between Mini split rows and Hide scroll bar, listing the styles in order', () => {
+  it('is a section of its own between Clipboard and Font, listing the styles in order', () => {
     const panel = new SettingsPanel(vi.fn());
     panel.loadValues(parseSettings('{}'));
     const body = panel.element.querySelector('.settings-body')!;
-    const items = [...body.children].map((el) => (el.classList.contains('settings-separator') ? '|' : (el as HTMLElement).dataset.searchLabel ?? (el.textContent ?? '').trim()));
-    const at = items.indexOf('Focused Cursor');
-    expect(items.slice(at - 2, at + 4)).toEqual(['Mini split rows', '|', 'Focused Cursor', 'Unfocused Cursor', '|', 'Hide scroll bar']);
+    const sections = [...body.querySelectorAll<HTMLElement>(':scope > .settings-group')].map((g) => g.dataset.section);
+    expect(sections.slice(sections.indexOf('cursor') - 1, sections.indexOf('cursor') + 2)).toEqual(['clipboard', 'cursor', 'font']);
+    const cursor = body.querySelector<HTMLElement>('.settings-group[data-section="cursor"]')!;
+    expect(cursor.querySelector('.settings-group-heading')!.textContent).toBe('Cursor');
+    expect([...cursor.querySelectorAll<HTMLElement>('[data-search-label]')].map((r) => r.dataset.searchLabel)).toEqual(['Focused Cursor', 'Unfocused Cursor']);
     const options = (label: string) => {
       const row = [...body.querySelectorAll<HTMLElement>('[data-search-label]')].find((r) => r.dataset.searchLabel === label)!;
       const select = row.querySelector('select')!;

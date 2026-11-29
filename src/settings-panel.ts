@@ -13,6 +13,7 @@ import { log, warnWith } from './log';
 import { listShells, shellsByName } from './shell-picker';
 import type { Updates } from './updates';
 import { labelMatches, searchTerms } from './settings-search';
+import { SettingsToc } from './settings-toc';
 import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 import { FOCUSED_CURSORS, UNFOCUSED_CURSORS } from './cursor-style';
 import { TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX } from './tab-look';
@@ -126,6 +127,8 @@ export class SettingsPanel {
   /** The search field in the header, and what says nothing is found. */
   private searchInput!: HTMLInputElement;
   private searchEmpty: HTMLElement | null = null;
+  /** The table of contents at the panel's left (settings-toc.ts). */
+  private toc: SettingsToc;
 
   constructor(onChanged: SettingChanged, platform: PanelPlatform = { windowOpacity: true }) {
     this.onChanged = onChanged;
@@ -170,143 +173,136 @@ export class SettingsPanel {
     this.body = body;
     this.showUnreadable(settingsUnreadable());
     onSettingsUnreadable((why) => this.showUnreadable(why));
+    this.toc = new SettingsToc(body);
 
-    this.addCheckbox(body, 'windowAudioStartsMuted', 'Mute at window start', false);
-    this.addCheckbox(body, 'showLaunchWindow', 'Show launch window at start', false);
-    this.addShellSelect(body);
-    this.addSelect(body, 'allowPageContent', 'Allow Page Content', CONTENT_MODES.map(({ value, label }) => ({ value, label })));
+    // The sections, in the owner's order (settings-order.md), each under its heading and named in the table
+    // of contents at the panel's left (settings-toc.ts).
+    const content = this.addGroup('page-content', 'Page Content');
+    this.addSelect(content, 'allowPageContent', 'Allow Page Content', CONTENT_MODES.map(({ value, label }) => ({ value, label })));
     // RFC 11: say what each lets output do.
-    this.addHint(body, CONTENT_MODES.map((m) => `${m.label}: ${m.note}.`).join(' '));
-
-    this.addSeparator(body);
-
-    // The window: its opacity, where it can be made see-through, its frame (Termpaper's or the system's,
-    // read at start), and its chrome's colour (the platform's until set here; always, in the system's frame).
-    if (platform.windowOpacity) this.addSlider(body, 'windowOpacity', 'Window opacity', 10, 100, 1, percent);
-    this.addSelect(body, 'windowFrame', 'Window frame', [
-      { value: 'termpaper', label: 'Termpaper' },
-      { value: 'system', label: 'System' },
+    this.addHint(content, CONTENT_MODES.map((m) => `${m.label}: ${m.note}.`).join(' '));
+    // How ended line feed content becomes a still (spec 2.6).
+    this.addSelect(content, 'frozenContentCapture', 'Frozen Content Capture', [
+      { value: 'page', label: 'Page render' },
+      { value: 'screen', label: 'Screen capture' },
     ]);
-    // Read when Termpaper starts: said, and said plainly while the choice is not this run's frame.
-    this.frameHint = this.addHint(body, FRAME_HINT);
-    if (platform.mica) this.addCheckbox(body, 'windowMica', 'Mica backdrop', false);
-    this.addCheckbox(body, 'hideBarWhenMaximized', 'Hide menu bar when maximized', false);
-    this.addHint(body, 'Maximized (on the Mac, full screen or zoomed to fill the screen), the bar with the tabs hides. Rest the mouse at the window\'s top edge to show it.');
-    this.addChromeColorPicker(body);
-    if (platform.systemFrame) this.addHint(body, "In the system frame, the title bar is the system's color.");
 
-    this.addSeparator(body);
+    // Termpaper's own key bindings (settings-keys.ts), under a heading that shows them.
+    const keys = this.addGroup('keyboard', 'Keyboard');
+    this.keyboard = new KeyboardSettings(this.addSection(keys, 'Keyboard', 'keyBindings'), (keyBindings) => this.onChanged('keyBindings', keyBindings));
 
-    this.addFontSelect(body);
-    this.addSlider(body, 'fontSize', 'Font size', 8, 32, 1, px);
-    this.addFontPreview(body);
-    this.addSlider(body, 'terminalPadding', 'Terminal padding', 0, 32, 1, px);
+    // Copy and paste: Ctrl+V (not the Mac's, which is always the program's: Cmd+V pastes there), the question
+    // before a multi-line paste (paste-warning.ts), whose a Shift+right click is (pane-right-click.ts), and OSC 52.
+    const clipboard = this.addGroup('clipboard', 'Clipboard');
+    if (keyPlatform() !== 'mac') {
+      this.addSystemCheckbox(clipboard, 'ctrlVPastes', 'Ctrl+V pastes');
+      this.addHint(clipboard, 'Off: Ctrl+V goes to the program. Ctrl+Shift+V and Shift+Insert always paste. System: on for Windows, off for Linux.');
+    }
+    this.addCheckbox(clipboard, 'warnMultiLinePaste', 'Warn before a multi-line paste', false);
+    this.addHint(clipboard, 'Asks first when the program has not asked for bracketed paste, so each line would run as it is pasted.');
+    this.addCheckbox(clipboard, 'shiftRightClickToProgram', 'Shift+right-click goes to the program', false);
+    this.addHint(clipboard, "On: Shift+right-click in a pane's text is the program's. On the pane bar it still opens the pane menu.");
+    this.addCheckbox(clipboard, 'programsSetClipboard', 'Programs may set the clipboard', false);
+    this.addHint(clipboard, 'On: a program may put text on the clipboard (OSC 52), as tmux and Neovim do. It may never read it.');
 
-    this.addSeparator(body);
+    // The cursor (cursor-style.ts): in the pane with the keyboard, and in the others.
+    const cursor = this.addGroup('cursor', 'Cursor');
+    this.addSelect(cursor, 'focusedCursor', 'Focused Cursor', [...FOCUSED_CURSORS]);
+    this.addSelect(cursor, 'unfocusedCursor', 'Unfocused Cursor', [...UNFOCUSED_CURSORS]);
 
-    // The colours: the text's, the background's (a colour, an image over it), then the overrides of the text's.
-    this.addColorPicker(body, 'defaultTextColor', 'Default text color');
-    this.addColorPicker(body, 'backgroundColor', 'Background color');
-    // Behind the panes: an image, or a webpage (background-page.ts), with the opacity of either.
-    this.addSelect(body, 'backgroundType', 'Background type', [
-      { value: 'image', label: 'Image' },
-      { value: 'webpage', label: 'Webpage' },
-    ]);
-    this.bgImageRows = [this.addFilePicker(body, 'backgroundImagePath', 'Background image')];
-    this.bgPageRows = [
-      this.addPageUrl(body),
-      this.addPageOptions(body),
-      this.addCheckbox(body, 'backgroundPageNetwork', 'Background has network access', false),
-      this.addHint(body, 'Off: only the page itself loads, from its folder or address, and nothing else reaches the network. '
-        + 'On: it loads as a page does, but keeps no cookies or storage, and shows no frames from other sites.'),
-      this.addCheckbox(body, 'backgroundSound', 'Backgrounds may react to sound', false),
-      this.addHint(body, 'On: a page that reacts to sound is given what the system plays, as its loudness in 32 bands, '
-        + 'while it shows. Off: nothing is listened to.'),
-    ];
-    this.addScreenSpace(body);
-    this.bgOpacityRow = this.addSlider(body, 'backgroundImageOpacity', 'Background opacity', 0, 100, 1, percent, 1, 12);
+    const font = this.addGroup('font', 'Font');
+    this.addFontSelect(font);
+    this.addFontPreview(font);
+    this.addSlider(font, 'fontSize', 'Font size', 8, 32, 1, px);
+    this.addSlider(font, 'terminalPadding', 'Terminal padding', 0, 32, 1, px);
 
-    const overrides = this.addSection(body, 'Color override');
+    // The colours: the text's, the background's, then the overrides of the text's.
+    const colors = this.addGroup('colors', 'Colors');
+    this.addColorPicker(colors, 'defaultTextColor', 'Default text color');
+    this.addColorPicker(colors, 'backgroundColor', 'Background color');
+    const overrides = this.addSection(colors, 'Color override');
     this.addSlider(overrides, 'overrideTemperature', 'Temperature', -100, 100, 1, (v) => (v / 100).toFixed(2), 100);
     this.addSlider(overrides, 'overrideSaturation', 'Saturation', -100, 100, 1, percent);
     this.addSlider(overrides, 'overrideBrightnessLevel', 'Brightness', 0, 100, 1, percent);
     this.addSlider(overrides, 'overrideContrast', 'Contrast', -100, 100, 1, percent);
 
-    this.addSeparator(body);
+    // Behind the panes: an image, or a webpage (background-page.ts), with the opacity of either; the rows of
+    // the type not chosen hidden.
+    const background = this.addGroup('background', 'Background');
+    this.addSelect(background, 'backgroundType', 'Background type', [
+      { value: 'image', label: 'Image' },
+      { value: 'webpage', label: 'Webpage' },
+    ]);
+    this.bgImageRows = [this.addFilePicker(background, 'backgroundImagePath', 'Background image')];
+    this.bgPageRows = [this.addPageUrl(background)];
+    this.bgOpacityRow = this.addSlider(background, 'backgroundImageOpacity', 'Background opacity', 0, 100, 1, percent, 1, 12);
+    this.bgPageRows.push(this.addPageOptions(background));
+    this.addScreenSpace(background);
+    this.bgPageRows.push(
+      this.addCheckbox(background, 'backgroundSound', 'Backgrounds may react to sound', false),
+      this.addHint(background, 'On: a page that reacts to sound is given what the system plays, as its loudness in 32 bands, '
+        + 'while it shows. Off: nothing is listened to.'),
+      this.addCheckbox(background, 'backgroundPageNetwork', 'Background has network access', false),
+      this.addHint(background, 'Off: only the page itself loads, from its folder or address, and nothing else reaches the network. '
+        + 'On: it loads as a page does, but keeps no cookies or storage, and shows no frames from other sites.'),
+    );
 
-    // 13. Show tab activity
-    this.addCheckbox(body, 'showTabActivity', 'Show tab activity', false);
-    this.addCheckbox(body, 'viewTabOnHover', 'View tab on hover', false);
-    // The tabs' sizes (tab-look.ts): the strip takes its height from the two fonts.
-    this.addSlider(body, 'tabTitleSizePt', 'Tab title size', 0, TAB_TITLE_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
-    this.addSlider(body, 'tabShellSizePt', 'Tab shell size', TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
-    this.addSlider(body, 'tabWidth', 'Tab width', TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, 1, px);
-
-    this.addCheckbox(body, 'equalizePanes', 'Equal pane sizes on split/close', false);
+    const panes = this.addGroup('panes', 'Panes');
     // From PANE_BAR_MIN_PX, where the bar still has its text (a lower one saved is taken as it: parseSettings).
-    this.addSlider(body, 'paneHeaderHeight', 'Pane bar height', PANE_BAR_MIN_PX, 48, 1, px);
-    this.addCheckbox(body, 'paneShowsTimeModified', 'Show Time Last Modified', false);
-    this.addCheckbox(body, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
-    this.addSlider(body, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, offOrPercent);
-    this.addSlider(body, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, offOrPercent);
+    this.addSlider(panes, 'paneHeaderHeight', 'Pane bar height', PANE_BAR_MIN_PX, 48, 1, px);
+    this.addCheckbox(panes, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
+    this.addCheckbox(panes, 'equalizePanes', 'Equal pane sizes on split/close', false);
     // Dragging the strip's top edge sets it too, up to a pane's rows less 2 (mini-split.ts).
-    this.addSlider(body, 'miniSplitRows', 'Mini split rows', 0, 60, 1, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
-
-    this.addSeparator(body);
-
-    // The cursor (cursor-style.ts): in the pane with the keyboard, and in the others.
-    this.addSelect(body, 'focusedCursor', 'Focused Cursor', [...FOCUSED_CURSORS]);
-    this.addSelect(body, 'unfocusedCursor', 'Unfocused Cursor', [...UNFOCUSED_CURSORS]);
-
-    this.addSeparator(body);
-
+    this.addSlider(panes, 'miniSplitRows', 'Mini split rows', 0, 60, 1, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
     // The panes' scroll bar (scroll-bar.ts): each setting is the platform's until set here.
-    this.addSystemCheckbox(body, 'hideScrollbar', 'Hide scroll bar');
-    this.addSlider(body, 'scrollbarWidth', 'Scroll bar width', MIN_WIDTH_PX, MAX_WIDTH_PX, 1, px);
+    this.addSystemCheckbox(panes, 'hideScrollbar', 'Hide scroll bar');
+    this.addSlider(panes, 'scrollbarWidth', 'Scroll bar width', MIN_WIDTH_PX, MAX_WIDTH_PX, 1, px);
+    this.addCheckbox(panes, 'rememberCommands', 'Remember previous commands', false);
+    this.addHint(panes, "On: each pane keeps its last 16 commands, from its shell's prompt marks (OSC 133), in the pane menu. Off: none are kept.");
+    this.addSlider(panes, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, offOrPercent);
+    this.addSlider(panes, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, offOrPercent);
+    this.addCheckbox(panes, 'paneShowsTimeModified', 'Show Time Last Modified', false);
 
-    this.addSeparator(body);
-
-    // Copy and paste: Ctrl+V (not the Mac's, which is always the program's: Cmd+V pastes there), the question
-    // before a multi-line paste (paste-warning.ts), and whose a Shift+right click is (pane-right-click.ts).
-    if (keyPlatform() !== 'mac') {
-      this.addSystemCheckbox(body, 'ctrlVPastes', 'Ctrl+V pastes');
-      this.addHint(body, 'Off: Ctrl+V goes to the program. Ctrl+Shift+V and Shift+Insert always paste. System: on for Windows, off for Linux.');
-    }
-    this.addCheckbox(body, 'warnMultiLinePaste', 'Warn before a multi-line paste', false);
-    this.addHint(body, 'Asks first when the program has not asked for bracketed paste, so each line would run as it is pasted.');
-    this.addCheckbox(body, 'shiftRightClickToProgram', 'Shift+right-click goes to the program', false);
-    this.addHint(body, "On: Shift+right-click in a pane's text is the program's. On the pane bar it still opens the pane menu.");
-    this.addCheckbox(body, 'programsSetClipboard', 'Programs may set the clipboard', false);
-    this.addHint(body, 'On: a program may put text on the clipboard (OSC 52), as tmux and Neovim do. It may never read it.');
-    this.addCheckbox(body, 'rememberCommands', 'Remember previous commands', false);
-    this.addHint(body, "On: each pane keeps its last 16 commands, from its shell's prompt marks (OSC 133), in the pane menu. Off: none are kept.");
-
-    // Termpaper's own key bindings (settings-keys.ts).
-    this.keyboard = new KeyboardSettings(this.addSection(body, 'Keyboard'), (keyBindings) => this.onChanged('keyBindings', keyBindings));
-
-    this.addSeparator(body);
-
-    // 14. Spawn behavior
-    this.addSelect(body, 'spawnBehavior', 'Spawn behavior', [
+    // The tabs' sizes (tab-look.ts: the strip takes its height from the two fonts), and what they do.
+    const tabs = this.addGroup('tabs', 'Tabs');
+    this.addSlider(tabs, 'tabTitleSizePt', 'Tab title size', 0, TAB_TITLE_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
+    this.addSlider(tabs, 'tabShellSizePt', 'Tab shell size', TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
+    this.addSlider(tabs, 'tabWidth', 'Tab width', TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, 1, px);
+    this.addCheckbox(tabs, 'viewTabOnHover', 'View tab on hover', false);
+    this.addCheckbox(tabs, 'showTabActivity', 'Show tab activity', false);
+    this.addSelect(tabs, 'spawnBehavior', 'Spawn behavior', [
       { value: 'newWindow', label: 'New Window' },
       { value: 'newTab', label: 'New Tab' },
     ]);
 
-    this.addSeparator(body);
+    // The window: its opacity, where it can be made see-through, its frame (Termpaper's or the system's,
+    // read at start), and its chrome's colour (the platform's until set here; always, in the system's frame).
+    const win = this.addGroup('window', 'Window');
+    if (platform.windowOpacity) this.addSlider(win, 'windowOpacity', 'Window opacity', 10, 100, 1, percent);
+    this.addSelect(win, 'windowFrame', 'Window frame', [
+      { value: 'termpaper', label: 'Termpaper' },
+      { value: 'system', label: 'System' },
+    ]);
+    // Read when Termpaper starts: said, and said plainly while the choice is not this run's frame.
+    this.frameHint = this.addHint(win, FRAME_HINT);
+    if (platform.mica) this.addCheckbox(win, 'windowMica', 'Mica backdrop', false);
+    this.addChromeColorPicker(win);
+    if (platform.systemFrame) this.addHint(win, "In the system frame, the title bar is the system's color.");
+    this.addCheckbox(win, 'hideBarWhenMaximized', 'Hide menu bar when maximized', false);
+    this.addHint(win, 'Maximized (on the Mac, full screen or zoomed to fill the screen), the bar with the tabs hides. Rest the mouse at the window\'s top edge to show it.');
+
+    const startup = this.addGroup('startup', 'Startup');
+    this.addShellSelect(startup);
+    this.addCheckbox(startup, 'showLaunchWindow', 'Show launch window at start', false);
+    this.addCheckbox(startup, 'windowAudioStartsMuted', 'Mute at window start', false);
 
     // What termpaper.log keeps (applog.rs): warnings and errors, and with this on, what each step did.
-    this.addCheckbox(body, 'detailedLog', 'Detailed log (for bug reports)', false);
-    this.addHint(body, 'Off: the log keeps warnings and errors. On: what each step did too. Applies at once.');
+    const advanced = this.addGroup('advanced', 'Advanced');
+    this.addCheckbox(advanced, 'detailedLog', 'Detailed log (for bug reports)', false);
+    this.addHint(advanced, 'Off: the log keeps warnings and errors. On: what each step did too. Applies at once.');
 
-    this.addSeparator(body);
-
-    if (platform.updates) this.addUpdates(body, platform.updates);
-
-    // Last (spec 2.6): how ended line feed content becomes a still.
-    this.addSelect(body, 'frozenContentCapture', 'Frozen Content Capture', [
-      { value: 'page', label: 'Page render' },
-      { value: 'screen', label: 'Screen capture' },
-    ]);
+    // Where Termpaper updates itself.
+    if (platform.updates) this.addUpdates(platform.updates);
 
     // Said while a search finds nothing.
     const empty = document.createElement('div');
@@ -316,7 +312,11 @@ export class SettingsPanel {
     body.appendChild(empty);
     this.searchEmpty = empty;
 
-    this.el.appendChild(body);
+    // The table of contents at the left, the settings' scroll view at its right.
+    const main = document.createElement('div');
+    main.className = 'settings-main';
+    main.append(this.toc.element, body);
+    this.el.appendChild(main);
   }
 
   /**
@@ -352,8 +352,14 @@ export class SettingsPanel {
           seq.push({ el: child, sep: true, shown: false });
           continue;
         }
-        if (child.classList.contains('settings-updates-section')) {
+        // A section's box: its settings within it; its heading is left out while searching (the dividers
+        // say where what is found lies in different sections).
+        if (child.classList.contains('settings-group')) {
           visit(child);
+          continue;
+        }
+        if (child.classList.contains('settings-group-heading')) {
+          child.classList.toggle(HIDE, searching);
           continue;
         }
         const label = child.dataset.searchLabel;
@@ -399,6 +405,8 @@ export class SettingsPanel {
       }
     }
     if (this.searchEmpty) this.searchEmpty.hidden = !searching || seq.some((item) => !item.sep && item.shown);
+    // The table of contents names only the sections that show something.
+    this.toc.refresh();
   }
 
   get element(): HTMLElement {
@@ -421,6 +429,7 @@ export class SettingsPanel {
     row.appendChild(lbl);
     row.appendChild(select);
     row.dataset.searchLabel = 'Font';
+    row.dataset.key = 'fontFamily';
     parent.appendChild(row);
 
     invoke<string[]>('list_monospace_fonts').then((fonts) => {
@@ -454,6 +463,7 @@ export class SettingsPanel {
     row.appendChild(lbl);
     row.appendChild(select);
     row.dataset.searchLabel = 'Default shell';
+    row.dataset.key = 'defaultShell';
     parent.appendChild(row);
 
     listShells().then((shells) => {
@@ -488,11 +498,10 @@ export class SettingsPanel {
    * Install and restart, or Restart once a newer program is installed over this one. Shown on the platforms
    * with installers (Windows, Linux, macOS).
    */
-  private addUpdates(body: HTMLElement, updates: Updates): void {
-    const parent = document.createElement('div');
-    parent.className = 'settings-updates-section';
+  private addUpdates(updates: Updates): void {
+    const parent = this.addGroup('updates', 'Updates');
+    parent.classList.add('settings-updates-section');
     parent.hidden = true;
-    body.appendChild(parent);
     this.addCheckbox(parent, 'checkForUpdates', 'Check for updates at start', false);
     const row = document.createElement('div');
     row.className = 'settings-row settings-updates';
@@ -514,13 +523,13 @@ export class SettingsPanel {
       button.textContent = view.button === 'install' ? 'Install and restart' : view.button === 'restart' ? 'Restart' : 'Check now';
       button.disabled = view.busy;
       parent.hidden = !view.shown;
-      // Shown or hidden during a search: its dividers again.
+      // Shown or hidden during a search: its dividers again; its entry in the table of contents.
       if (this.searchInput.value) this.applySearch(this.searchInput.value);
+      else this.toc.refresh();
     });
     row.append(text, button);
     row.dataset.searchLabel = 'Updates';
     parent.appendChild(row);
-    this.addSeparator(parent);
     updates.loadStatus().catch(warnWith('update', 'update_status failed:'));
   }
 
@@ -539,10 +548,28 @@ export class SettingsPanel {
   }
 
   /**
-   * A section of settings under a heading that shows and hides it, hidden at first; its settings go in
-   * the element returned.
+   * One of the panel's sections (settings-order.md): a box in the body, with a line between it and the one
+   * before, its heading, and an entry in the table of contents; its settings go in the box returned.
    */
-  private addSection(parent: HTMLElement, title: string): HTMLElement {
+  private addGroup(id: string, title: string): HTMLElement {
+    const group = document.createElement('div');
+    group.className = 'settings-group';
+    group.dataset.section = id;
+    if (this.body.querySelector('.settings-group')) this.addSeparator(group);
+    const heading = document.createElement('div');
+    heading.className = 'settings-group-heading';
+    heading.textContent = title;
+    group.appendChild(heading);
+    this.body.appendChild(group);
+    this.toc.add(id, title, group);
+    return group;
+  }
+
+  /**
+   * A section of settings under a heading that shows and hides it, hidden at first; its settings go in
+   * the element returned. `key`: the setting it holds whole (Settings > Keyboard's), if it does.
+   */
+  private addSection(parent: HTMLElement, title: string, key?: keyof Settings): HTMLElement {
     const heading = document.createElement('button');
     heading.type = 'button';
     heading.className = 'settings-expander';
@@ -556,6 +583,7 @@ export class SettingsPanel {
       heading.setAttribute('aria-expanded', String(!section.hidden));
     });
     heading.dataset.searchLabel = title;
+    if (key) heading.dataset.key = key;
     parent.append(heading, section);
     return section;
   }
@@ -600,6 +628,7 @@ export class SettingsPanel {
     });
 
     row.dataset.searchLabel = label;
+    row.dataset.key = key;
     parent.appendChild(row);
     return row;
   }
@@ -641,6 +670,7 @@ export class SettingsPanel {
       (address) => optionsOf(this.loaded?.backgroundPageOptions, address),
     );
     this.pageOptions = area;
+    area.element.dataset.key = 'backgroundPageOptions';
     parent.appendChild(area.element);
     return area.element;
   }
@@ -702,6 +732,7 @@ export class SettingsPanel {
     this.bgPageError = error;
     row.append(this.fileHead(lbl, this.bgPageArrows), field, hint, error);
     row.dataset.searchLabel = 'Background webpage';
+    row.dataset.key = 'backgroundPageUrl';
     parent.appendChild(row);
     return row;
   }
@@ -764,6 +795,7 @@ export class SettingsPanel {
     row.appendChild(labelRow);
     row.appendChild(input);
     row.dataset.searchLabel = label;
+    row.dataset.key = key;
     parent.appendChild(row);
     return row;
   }
@@ -792,6 +824,7 @@ export class SettingsPanel {
     input.addEventListener('change', () => this.onChanged(key, input.checked));
     row.append(input, lbl, system);
     row.dataset.searchLabel = label;
+    row.dataset.key = key;
     parent.appendChild(row);
   }
 
@@ -826,6 +859,7 @@ export class SettingsPanel {
     row.appendChild(hexLabel);
     row.appendChild(input);
     row.dataset.searchLabel = label;
+    row.dataset.key = key;
     parent.appendChild(row);
   }
 
@@ -860,6 +894,7 @@ export class SettingsPanel {
     this.systemButtons[key] = system;
     row.append(lbl, input, system);
     row.dataset.searchLabel = 'Window chrome color';
+    row.dataset.key = key;
     parent.appendChild(row);
   }
 
@@ -913,6 +948,7 @@ export class SettingsPanel {
     row.appendChild(this.fileHead(lbl, this.bgImageArrows));
     row.appendChild(controlRow);
     row.dataset.searchLabel = label;
+    row.dataset.key = key;
     parent.appendChild(row);
     return row;
   }
@@ -947,6 +983,7 @@ export class SettingsPanel {
     row.appendChild(lbl);
     row.appendChild(select);
     row.dataset.searchLabel = label;
+    row.dataset.key = key;
     parent.appendChild(row);
   }
 
@@ -1070,8 +1107,9 @@ export class SettingsPanel {
       this.shellSelect.value = settings.defaultShell;
     }
     if (this.frameHint) this.frameHint.textContent = frameHintText(settings.windowFrame, !!this.platform.systemFrame);
-    // Rows shown or hidden by these (Background type's): the search's dividers again.
+    // Rows shown or hidden by these (Background type's): the search's dividers again; the table of contents.
     if (this.searchInput.value) this.applySearch(this.searchInput.value);
+    else this.toc.refresh();
   }
 
   /** Show `value` of `key` on its slider; not on one being dragged (its value is the pointer's) unless `always`. */

@@ -11,10 +11,11 @@ describe('Mute at window start (spec 4.4)', () => {
     expect(parseSettings('{"windowAudioStartsMuted":false}').windowAudioStartsMuted).toBe(false);
   });
 
-  it('is the first item in Settings, and changing it saves it', () => {
+  it('is the last item in Settings > Startup, and changing it saves it', () => {
     const changed = vi.fn();
     const panel = new SettingsPanel(changed);
-    const first = panel.element.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const boxes = panel.element.querySelectorAll<HTMLInputElement>('.settings-group[data-section="startup"] input[type="checkbox"]');
+    const first = boxes[boxes.length - 1]!;
     expect(first.parentElement!.textContent).toContain('Mute at window start');
     first.checked = false;
     first.dispatchEvent(new Event('change'));

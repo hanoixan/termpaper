@@ -17,15 +17,15 @@ describe('Frozen Content Capture (spec 2.6)', () => {
     expect(keys[keys.length - 1]).toBe('frozenContentCapture');
   });
 
-  it('is the last control in the panel, with its two methods, and saves a change', () => {
+  it('is in Settings > Page Content after Allow Page Content, with its two methods, and saves a change', () => {
     const changed = vi.fn();
     const panel = new SettingsPanel(changed);
-    const selects = [...panel.element.querySelectorAll('select')];
-    const last = selects[selects.length - 1];
+    const selects = [...panel.element.querySelectorAll('.settings-group[data-section="page-content"] select')];
+    expect(selects).toHaveLength(2);
+    const last = selects[1] as HTMLSelectElement;
     expect(last.parentElement!.textContent).toContain('Frozen Content Capture');
+    expect(selects[0]!.parentElement!.textContent).toContain('Allow Page Content');
     expect([...last.options].map((o) => [o.value, o.textContent])).toEqual([['page', 'Page render'], ['screen', 'Screen capture']]);
-    const controls = [...panel.element.querySelectorAll('input, select')];
-    expect(controls[controls.length - 1]).toBe(last);
     last.value = 'screen';
     last.dispatchEvent(new Event('change'));
     expect(changed).toHaveBeenCalledWith('frozenContentCapture', 'screen');

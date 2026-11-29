@@ -104,12 +104,12 @@ describe('Settings\' search', () => {
     const all = view(p).length;
     type(p, 'color');
     // Color override's heading found: all of it.
-    expect(view(p)).toEqual(['Window chrome color', '|', 'Default text color', 'Background color', 'Color override', 'Temperature', 'Saturation', 'Brightness', 'Contrast']);
+    expect(view(p)).toEqual(['Default text color', 'Background color', 'Color override', 'Temperature', 'Saturation', 'Brightness', 'Contrast', '|', 'Window chrome color']);
     type(p, 'font');
     // The font's keys too, in Settings > Keyboard (its heading shown with them).
-    expect(view(p)).toEqual(['Font', 'Font size', '|', 'Keyboard', 'Font bigger', 'Font smaller', 'Font size from Settings']);
+    expect(view(p)).toEqual(['Keyboard', 'Font bigger', 'Font smaller', 'Font size from Settings', '|', 'Font', 'Font size']);
     type(p, 'opacity mute');
-    expect(view(p)).toEqual(['Mute at window start', '|', 'Window opacity', '|', 'Background opacity']);
+    expect(view(p)).toEqual(['Background opacity', '|', 'Window opacity', '|', 'Mute at window start']);
     type(p, '');
     expect(view(p)).toHaveLength(all);
   });
@@ -128,7 +128,7 @@ describe('Settings\' search', () => {
 
   it('opens a section to show what it found in it', () => {
     const p = panel();
-    const section = p.element.querySelector<HTMLElement>('.settings-section')!;
+    const section = [...p.element.querySelectorAll<HTMLElement>('.settings-expander')].find((h) => h.textContent === 'Color override')!.nextElementSibling as HTMLElement;
     expect(section.hidden).toBe(true);
     type(p, 'saturation');
     expect(view(p)).toEqual(['Color override', 'Saturation']);

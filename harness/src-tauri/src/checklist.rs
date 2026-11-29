@@ -96,6 +96,7 @@ pub const TERMPAPER_METHODS: [&str; 96] = [
     "ui.design",
     "tab.hover",
     "settings.search",
+    "settings.toc",
     "pane.cursor",
     "pane.pageContent",
     "ui.keyWalk",

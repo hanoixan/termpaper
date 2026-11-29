@@ -8,8 +8,9 @@
  * history kept). Folder and command apply when the pane next starts (a
  * restore, a preset, or a shell chosen here).
  *
- * Its Background section is Settings' background for this pane alone (pane-backdrop.ts): the type, the
- * image or the page's address, the page's network access, the opacity and screen space, each "Use the
+ * Its sections (Shell, Background) are named in a table of contents at its left (settings-toc.ts). Its
+ * Background section is Settings' background for this pane alone (pane-backdrop.ts): the type, the image or
+ * the page's address, the page's settings, its network access, the opacity and screen space, each "Use the
  * window's" until set here, and applied at once. The page's address has Settings' Browse... beside it.
  * Over the image and the page, arrows to the previous and next file in its folder (background-files.ts):
  * the pane's own from then on.
@@ -26,6 +27,7 @@ import { invoke } from './invoke';
 import { getSettings } from './settings';
 import { wireSlider } from './slider';
 import type { PaneBackground } from './layout';
+import { SettingsToc } from './settings-toc';
 
 let open: HTMLElement | null = null;
 /** The open panel's close, as Escape closes it (the pane's terminal takes the keyboard back). */
@@ -70,7 +72,7 @@ function closePaneConfig(): void {
  */
 export function focusPaneConfigIn(container: HTMLElement): boolean {
   if (!open || !container.contains(open) || closing.has(open)) return false;
-  open.querySelector<HTMLElement>('select, input, button:not(.settings-close)')?.focus({ preventScroll: true });
+  open.querySelector<HTMLElement>('select, input, button:not(.settings-close):not(.settings-toc-item)')?.focus({ preventScroll: true });
   return true;
 }
 
@@ -97,6 +99,11 @@ interface PaneConfigActions {
   setBackground(own: PaneBackground | null): void;
 }
 
+/** Each background field's setting, under `background` in the pane's layout (PaneBackground). */
+const BACKGROUND_KEYS = {
+  type: 'type', image: 'imagePath', page: 'pageUrl', network: 'pageNetwork', opacity: 'opacity', screen: 'screenSpace',
+} as const satisfies Record<string, keyof PaneBackground>;
+
 /** What each background field says while it is the window's. */
 const WINDOWS = 'Use the window\'s';
 
@@ -104,15 +111,28 @@ const WINDOWS = 'Use the window\'s';
 const fileName = (path: string) => path.replace(/\\/g, '/').split('/').pop() || path;
 
 /**
- * Pane settings' Background, in `panel`: each field the pane's own once set, the window's ("Use the
- * window's") until then; a change applies at once (`actions.setBackground`).
+ * One of Pane Settings' sections (settings-order.md), in `body` (its scroll view): a box with its heading,
+ * named in the table of contents `toc`; its settings go in the box returned.
+ */
+function addGroup(body: HTMLElement, toc: SettingsToc, id: string, title: string): HTMLElement {
+  const group = document.createElement('div');
+  group.className = 'pane-config-group';
+  group.dataset.section = id;
+  const heading = document.createElement('div');
+  heading.className = 'pane-config-section';
+  heading.textContent = title;
+  group.appendChild(heading);
+  body.appendChild(group);
+  toc.add(id, title, group);
+  return group;
+}
+
+/**
+ * Pane settings' Background, in `panel` (its section): each field the pane's own once set, the window's
+ * ("Use the window's") until then; a change applies at once (`actions.setBackground`).
  */
 function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
   const own: PaneBackground = { ...(actions.background() ?? {}) };
-  const heading = document.createElement('div');
-  heading.className = 'pane-config-section';
-  heading.textContent = 'Background';
-  panel.appendChild(heading);
 
   const rows: Record<'type' | 'image' | 'page' | 'network' | 'opacity' | 'screen', HTMLElement> = {} as never;
   /** A field's row, under its label; with `arrows` at the label's right (a box, not a label: a click on the label's text is no arrow's). */
@@ -120,6 +140,7 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
     const el = document.createElement(arrows ? 'div' : 'label');
     el.className = 'pane-config-row';
     el.dataset.background = key;
+    el.dataset.key = `background.${BACKGROUND_KEYS[key]}`;
     const text = document.createElement('span');
     text.textContent = label;
     if (arrows) {
@@ -209,8 +230,6 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
   const pageArrows = new FileArrows('webpage', ownPage);
   row('page', 'Background webpage', pageRow, pageArrows);
 
-  row('network', 'Background has network access', choice('pageNetwork', [['on', 'On'], ['off', 'Off']], onOff));
-
   // The page's quality and its own settings, the pane's over the window's (background-options.ts).
   const options = new PageOptionsArea(
     (address, change) => {
@@ -222,7 +241,10 @@ function addBackground(panel: HTMLElement, actions: PaneConfigActions): void {
     'settings-page-options pane-config-page-options',
   );
   options.element.dataset.background = 'options';
+  options.element.dataset.key = 'background.pageOptions';
   panel.appendChild(options.element);
+
+  row('network', 'Background has network access', choice('pageNetwork', [['on', 'On'], ['off', 'Off']], onOff));
 
   // The opacity: Termpaper's slider; a double click gives the window's back.
   const opacityLabel = document.createElement('span');
@@ -350,15 +372,23 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   header.append(title, close);
   const body = document.createElement('div');
   body.className = 'pane-config-body';
-  panel.append(header, body);
+  // Its table of contents (settings-toc.ts) at the left of its settings.
+  const toc = new SettingsToc(body, 'pane-config-toc');
+  const main = document.createElement('div');
+  main.className = 'pane-config-main';
+  main.append(toc.element, body);
+  panel.append(header, main);
 
-  const row = (label: string, control: HTMLElement) => {
+  // The sections, in the owner's order (settings-order.md).
+  const shellGroup = addGroup(body, toc, 'shell', 'Shell');
+  const row = (key: string, label: string, control: HTMLElement) => {
     const el = document.createElement('label');
     el.className = 'pane-config-row';
+    el.dataset.key = key;
     const text = document.createElement('span');
     text.textContent = label;
     el.append(text, control);
-    body.appendChild(el);
+    shellGroup.appendChild(el);
   };
 
   // The shell: Termpaper's own list (any shell may be chosen, the pane's own included, to restart it).
@@ -372,7 +402,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   shell.className = 'pane-config-shell';
   shell.textContent = current()?.name ?? 'Default';
   shell.addEventListener('click', () => { chooseShell().catch(warnWith('pane', 'Could not change the pane\'s shell:')); });
-  row('Shell', shell);
+  row('shell', 'Shell', shell);
 
   const text = (value: string | null, placeholder: string, set: (v: string | null) => void) => {
     const input = document.createElement('input');
@@ -385,15 +415,16 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     });
     return input;
   };
-  row('Starting folder', text(leaf.startCwd, 'Last folder, else default', (v) => { leaf.startCwd = v; }));
-  row('Initial command', text(leaf.initialCommand, 'None', (v) => { leaf.initialCommand = v; }));
+  row('startCwd', 'Starting folder', text(leaf.startCwd, 'Last folder, else default', (v) => { leaf.startCwd = v; }));
+  row('initialCommand', 'Initial command', text(leaf.initialCommand, 'None', (v) => { leaf.initialCommand = v; }));
 
   const note = document.createElement('div');
   note.className = 'pane-config-note';
   note.textContent = 'Starting folder and initial command apply the next time this pane starts.';
-  body.appendChild(note);
+  shellGroup.appendChild(note);
 
-  addBackground(body, actions);
+  addBackground(addGroup(body, toc, 'background', 'Background'), actions);
+  toc.refresh();
 
   /** The shell list, then the warning; on yes, the chosen shell replaces the pane's. */
   async function chooseShell(): Promise<void> {
@@ -477,8 +508,12 @@ interface Box {
   width: number;
 }
 
-/** The slide-in's width (dialogs.css), or the pane's where it is narrower. */
-const PANEL_PX = 280;
+/**
+ * The slide-in's width (dialogs.css), or the pane's where it is narrower: its settings' 280 px and its table
+ * of contents' 90.
+ * @internal Exported for its tests.
+ */
+export const PANEL_PX = 370;
 
 /**
  * Whether Pane Settings (`panel`'s box) lie as they slide in to in `pane`: along its right side, from the
