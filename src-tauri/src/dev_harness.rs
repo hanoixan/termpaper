@@ -1413,6 +1413,33 @@ mod live {
         let jump = params["jump"].as_f64().unwrap_or(400.0);
         let snap = params["snap"].as_f64();
         let label = window.label().to_string();
+        let size = window
+            .inner_size()
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        let (w, h) = (f64::from(size.width), f64::from(size.height));
+        // The rows read off the screen: across the panes' lower part (no text there), in screen px: from,
+        // to, and the rows.
+        let block = move |inner: (f64, f64)| {
+            let y = (inner.1 + h * 0.7) as i32;
+            (
+                (inner.0 + w * 0.08) as i32,
+                (inner.0 + w * 0.92) as i32,
+                [y, y + 6, y + 12],
+            )
+        };
+        let read_screen = move |inner: (f64, f64)| -> Option<Vec<i32>> {
+            let (x0, x1, rows) = block(inner);
+            crate::screen_space::white_columns(x0, x1, &rows)
+        };
+        // `reader`: "dxgi" reads the screen from DXGI's duplication where it can be had, else by GDI (the
+        // default, screen_space.rs `dxgi_reads` says why).
+        crate::screen_space::dxgi_reads(params["reader"].as_str() == Some("dxgi"));
+        // The screen's reader made ready while the page starts its trace (DXGI's duplication made and its
+        // first frame had), so no reading waits for it.
+        if let Ok(inner) = os_inner(&window) {
+            let (x0, x1, rows) = block(inner);
+            crate::screen_space::prepare_read(x0, x1, &rows);
+        }
         ask_page(
             app,
             "background.trace",
@@ -1424,19 +1451,6 @@ mod live {
             .outer_position()
             .map_err(|e| RpcError::failed(e.to_string()))?
             .to_logical::<f64>(scale);
-        let size = window
-            .inner_size()
-            .map_err(|e| RpcError::failed(e.to_string()))?;
-        let (w, h) = (f64::from(size.width), f64::from(size.height));
-        // The rows read off the screen: across the panes' lower part (no text there), in screen px.
-        let read_screen = move |inner: (f64, f64)| -> Option<Vec<i32>> {
-            let y = (inner.1 + h * 0.7) as i32;
-            crate::screen_space::white_columns(
-                (inner.0 + w * 0.08) as i32,
-                (inner.0 + w * 0.92) as i32,
-                &[y, y + 6, y + 12],
-            )
-        };
         let reference = read_screen(os_inner(&window)?);
         let sign = if dx < 0.0 { -1.0 } else { 1.0 };
         // The readings, on a thread of their own: (when, how far the picture moved with the window).
@@ -1445,20 +1459,24 @@ mod live {
             let (reading, window, reference) = (reading.clone(), window.clone(), reference.clone());
             std::thread::spawn(move || {
                 let mut seen: Vec<(f64, f64)> = Vec::new();
+                // (how many reads, and how long they took in all, ms)
+                let mut reads = (0u32, 0.0);
                 let Some(reference) = reference else {
-                    return seen;
+                    return (seen, crate::screen_space::read_by(), reads);
                 };
                 while reading.load(Ordering::SeqCst) {
                     if let Ok(inner) = os_inner(&window) {
-                        if let Some((s, _)) =
-                            read_screen(inner).and_then(|c| column_shift(&reference, &c))
-                        {
+                        let began = Instant::now();
+                        let columns = read_screen(inner);
+                        reads.0 += 1;
+                        reads.1 += began.elapsed().as_secs_f64() * 1000.0;
+                        if let Some((s, _)) = columns.and_then(|c| column_shift(&reference, &c)) {
                             seen.push((now_ms(), f64::from(s) * sign / scale));
                         }
                     }
                     std::thread::sleep(Duration::from_millis(2));
                 }
-                seen
+                (seen, crate::screen_space::read_by(), reads)
             })
         };
         crate::screen_space::harness_drag(&window, true);
@@ -1511,7 +1529,8 @@ mod live {
         }
         std::thread::sleep(Duration::from_millis(150));
         reading.store(false, Ordering::SeqCst);
-        let seen = reader.join().unwrap_or_default();
+        let (seen, read_by, reads) = reader.join().unwrap_or((Vec::new(), "none", (0, 0.0)));
+        let read_ms = (reads.0 > 0).then(|| (reads.1 / f64::from(reads.0) * 10.0).round() / 10.0);
         std::thread::sleep(Duration::from_millis(150));
         let model = ask_page(
             app,
@@ -1549,6 +1568,37 @@ mod live {
                     / (in_drag.len() - 1) as f64,
             )
         });
+        // `needReadings`: the drag's readings asked for. Fewer, with reads too slow for that many in the
+        // drag, is the screen's reader too slow, said as such: not a lag of the app's; fewer from enough
+        // reads is the picture not found where it was on the screen.
+        if let Some(need) = params["needReadings"].as_u64() {
+            if reference.is_some() && (in_drag.len() as u64) < need {
+                let notes = crate::screen_space::read_notes();
+                let notes = if notes.is_empty() {
+                    "none".to_string()
+                } else {
+                    notes.join("; ")
+                };
+                let ms = read_ms.unwrap_or(f64::INFINITY);
+                let drag_ms = drag_ended - drag_began;
+                return Err(RpcError::failed(if ms * need as f64 > drag_ms {
+                    format!(
+                        "the screen reader was too slow, not the app: {} readings in the {drag_ms:.0} ms \
+                         drag ({need} needed), {ms:.1} ms a read by {read_by} ({} reads); DXGI: {notes}",
+                        in_drag.len(),
+                        reads.0
+                    )
+                } else {
+                    format!(
+                        "{} readings in the drag ({need} needed) of {} reads at {ms:.1} ms by {read_by}: \
+                         the reads were fast enough but did not find the picture's grid lines where they \
+                         were (the picture not shown as before: the app?); DXGI: {notes}",
+                        in_drag.len(),
+                        reads.0
+                    )
+                }));
+            }
+        }
         // The readings' 10th percentile: how far ahead, but for the read noise's outliers (a reading as the
         // screen still shows the window's last place).
         let ahead10 = {
@@ -1558,6 +1608,12 @@ mod live {
         };
         Ok(json!({
             "model": model,
+            // How the screen was read: "dxgi" (the desktop's frames), "gdi" (copies off it) or "none".
+            "readBy": read_by,
+            // The reads' mean time, ms (the reader thread's, through the drag and the 150 ms after).
+            "readMs": read_ms,
+            // What DXGI's calls answered (HRESULTs, adapters and outputs tried), where it was tried.
+            "readNotes": crate::screen_space::read_notes(),
             "screen": reference.as_ref().map(|r| json!({
                 "lines": r.len(),
                 "readings": in_drag.len(),
