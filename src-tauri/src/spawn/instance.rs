@@ -55,6 +55,36 @@ pub fn claim(channel: &Channel, patience: Duration) -> Claim {
     }
 }
 
+/// Why a launch's hand-over came to nothing (`forward`).
+#[derive(Debug, PartialEq)]
+pub enum Handover {
+    /// The app's end was reset before it answered: it went away without reading the launch (an app
+    /// quitting, its listener closed with the launch still waiting to be taken). The channel is
+    /// changing hands: the launch claims it again.
+    Gone,
+    /// Why the app did not take it.
+    Failed(String),
+}
+
+impl std::fmt::Display for Handover {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Handover::Gone => {
+                f.write_str("the running Termpaper went away without taking the launch")
+            }
+            Handover::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+/// Whether a failure on the connection says the app's end closed before it read the launch.
+fn gone(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+    )
+}
+
 /// Hands a launch's `args` (the program first) and folder `cwd` to the app at the other end of
 /// `conn`; Ok once the app has taken them.
 pub fn forward(
@@ -62,8 +92,11 @@ pub fn forward(
     args: Vec<String>,
     cwd: String,
     launch_id: Option<String>,
-) -> Result<(), String> {
-    let mut reader = BufReader::new(conn.try_clone().map_err(|e| e.to_string())?);
+) -> Result<(), Handover> {
+    let mut reader = BufReader::new(
+        conn.try_clone()
+            .map_err(|e| Handover::Failed(e.to_string()))?,
+    );
     let mut writer = conn;
     let launch = ToApp::Launch {
         version: protocol::VERSION,
@@ -71,17 +104,26 @@ pub fn forward(
         cwd,
         launch_id,
     };
-    protocol::write_message(&mut writer, &launch)
-        .map_err(|e| format!("cannot reach the running Termpaper: {e}"))?;
+    protocol::write_message(&mut writer, &launch).map_err(|e| {
+        if gone(&e) {
+            Handover::Gone
+        } else {
+            Handover::Failed(format!("cannot reach the running Termpaper: {e}"))
+        }
+    })?;
     match protocol::read_message::<_, ToCaller>(&mut reader) {
         Ok(Some(ToCaller::Launched)) => Ok(()),
-        Ok(Some(ToCaller::Refused { reason })) => {
-            Err(format!("the running Termpaper refused: {reason}"))
-        }
-        Ok(_) => Err("the running Termpaper did not answer (an older one?)".into()),
-        Err(e) => Err(format!(
-            "the running Termpaper's answer could not be read: {e}"
+        Ok(Some(ToCaller::Refused { reason })) => Err(Handover::Failed(format!(
+            "the running Termpaper refused: {reason}"
+        ))),
+        Ok(_) => Err(Handover::Failed(
+            "the running Termpaper did not answer (an older one?)".into(),
         )),
+        // Reset, not closed: the app never read the launch (it answers before it closes).
+        Err(e) if gone(&e) => Err(Handover::Gone),
+        Err(e) => Err(Handover::Failed(format!(
+            "the running Termpaper's answer could not be read: {e}"
+        ))),
     }
 }
 
@@ -162,17 +204,23 @@ mod tests {
                 let (ch, barrier, app) = (ch.clone(), barrier.clone(), app.clone());
                 std::thread::spawn(move || {
                     barrier.wait();
-                    match claim(&ch, PATIENCE) {
-                        Claim::Listen(listener) => {
-                            std::thread::sleep(serve_after);
-                            server::serve(listener, app);
-                            Ok(true)
-                        }
-                        Claim::Running(conn) => {
-                            forward(conn, vec!["termpaper".into()], "/".into(), None)
-                                .map(|()| false)
-                        }
-                        other => Err(format!("{other:?}")),
+                    // As a launch does (lib.rs `claim_or_hand_over`): an app gone before it took the
+                    // launch, and the channel is claimed again.
+                    loop {
+                        return match claim(&ch, PATIENCE) {
+                            Claim::Listen(listener) => {
+                                std::thread::sleep(serve_after);
+                                server::serve(listener, app);
+                                Ok(true)
+                            }
+                            Claim::Running(conn) => {
+                                match forward(conn, vec!["termpaper".into()], "/".into(), None) {
+                                    Err(Handover::Gone) => continue,
+                                    done => done.map(|()| false).map_err(|e| e.to_string()),
+                                }
+                            }
+                            other => Err(format!("{other:?}")),
+                        };
                     }
                 })
             })
@@ -258,8 +306,26 @@ mod tests {
             panic!("finds it");
         };
         let e = forward(conn, vec!["termpaper".into()], "/".into(), None).unwrap_err();
-        assert!(e.contains("did not answer"), "{e}");
+        assert!(e.to_string().contains("did not answer"), "{e}");
         mute.join().unwrap();
+        ch.remove();
+    }
+
+    #[test]
+    fn an_app_gone_before_it_takes_the_launch_is_told_apart() {
+        // Its listener closed with the launch still waiting: the launch's end is reset.
+        let ch = test_channel("gone");
+        let Claim::Listen(listener) = claim(&ch, PATIENCE) else {
+            panic!("listens");
+        };
+        let Claim::Running(conn) = claim(&ch, PATIENCE) else {
+            panic!("finds it");
+        };
+        drop(listener);
+        let e = forward(conn, vec!["termpaper".into()], "/".into(), None).unwrap_err();
+        assert_eq!(e, Handover::Gone, "{e}");
+        // And the channel is the next launch's.
+        assert!(matches!(claim(&ch, PATIENCE), Claim::Listen(_)));
         ch.remove();
     }
 

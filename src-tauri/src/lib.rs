@@ -1271,37 +1271,62 @@ fn say_and_log(message: &str) {
 /// app; else why not (this run is then an app that hears no later launch). With an app already
 /// listening, the process ends here: a plain launch hands its arguments and folder to it, and a
 /// run -w/-W started (`--spawn-server`) just goes (its caller finds that app).
+///
+/// An app that goes away before it takes the launch (it was quitting) leaves the channel changing
+/// hands: the launch claims it again, for `instance::PATIENCE`, and becomes the app or hands itself to
+/// the next one.
 fn claim_or_hand_over(args: &Args) -> Result<spawn::channel::Listener, String> {
     use spawn::instance::{self, Claim};
     let channel = spawn::channel::launch_channel().map_err(|e| format!("no channel: {e}"))?;
-    match instance::claim(&channel, instance::PATIENCE) {
-        Claim::Listen(listener) => Ok(listener),
-        Claim::Neither(e) => Err(format!("{}: {e}", channel.address.display())),
-        Claim::Running(_) if args.spawn_server => std::process::exit(0),
-        Claim::Running(conn) => hand_over(conn),
+    let deadline = std::time::Instant::now() + instance::PATIENCE;
+    loop {
+        match instance::claim(&channel, instance::PATIENCE) {
+            Claim::Listen(listener) => return Ok(listener),
+            Claim::Neither(e) => return Err(format!("{}: {e}", channel.address.display())),
+            Claim::Running(_) if args.spawn_server => std::process::exit(0),
+            Claim::Running(conn) => {
+                hand_over(conn);
+                if std::time::Instant::now() >= deadline {
+                    return Err(instance::Handover::Gone.to_string());
+                }
+            }
+        }
     }
 }
 
+/// The hand-over under way (`hand_over`), counted: its watch ends the launch only if it is still the
+/// one under way.
+static HANDING_OVER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Hands this launch's arguments and folder to the app at the other end of `conn`, and exits: 0
-/// once the app has taken them, else 1 (saying why).
-fn hand_over(conn: spawn::channel::Conn) -> ! {
+/// once the app has taken them, else 1 (saying why). Returns only when the app went away before it
+/// took the launch (`instance::Handover::Gone`): the caller claims the channel again.
+fn hand_over(conn: spawn::channel::Conn) {
     use spawn::instance;
+    use std::sync::atomic::Ordering;
     // The new window is the user's to see: the app may take the foreground (Windows).
     #[cfg(windows)]
     spawn::client::allow_foreground(conn.peer);
     // An app that takes the launch but never answers does not keep this one; one still
     // starting (it serves from its setup) has as long as a -w caller gives it.
-    std::thread::spawn(|| {
+    let this = HANDING_OVER.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
         std::thread::sleep(spawn::client::START_WAIT);
-        say_and_log("the running Termpaper did not answer");
-        std::process::exit(1);
+        if HANDING_OVER.load(Ordering::SeqCst) == this {
+            say_and_log("the running Termpaper did not answer");
+            std::process::exit(1);
+        }
     });
     let (line, cwd) = instance::this_launch();
     let launch_id = spawn::detach::own_mark().map(str::to_string);
     match instance::forward(conn, line, cwd, launch_id) {
         Ok(()) => std::process::exit(0),
+        Err(instance::Handover::Gone) => {
+            // No longer this hand-over: its watch lets the launch go on.
+            HANDING_OVER.fetch_add(1, Ordering::SeqCst);
+        }
         Err(e) => {
-            say_and_log(&e);
+            say_and_log(&e.to_string());
             std::process::exit(1);
         }
     }
@@ -1319,7 +1344,11 @@ fn launch_from_a_terminal() -> i32 {
         Err(e) => return fail(format!("no channel to Termpaper: {e}")),
     };
     let reachable = match spawn::channel::connect(&channel) {
-        Ok(conn) => hand_over(conn),
+        // Gone before it took the launch: one is started, which claims the channel.
+        Ok(conn) => {
+            hand_over(conn);
+            true
+        }
         Err(e) if spawn::channel::nobody_listens(&e) => true,
         // As before a terminal's launch detached: an app of its own, which hears no later launch.
         Err(e) => {
