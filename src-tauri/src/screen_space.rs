@@ -618,9 +618,22 @@ mod win {
         DefSubclassProc(hwnd, msg, wparam, lparam)
     }
 
-    /// For the dev harness: `super::white_columns`, by one copy of each row off the screen.
+    /// For the dev harness: `super::white_columns`, from the desktop's own frames (DXGI Desktop Duplication,
+    /// `duplication`); by one copy of the rows off the screen (GDI) where that cannot be had. Which read it
+    /// was is the thread's `read_by`.
     #[cfg(feature = "dev-harness")]
     pub fn white_columns(x0: i32, x1: i32, rows: &[i32]) -> Vec<i32> {
+        if let Some(columns) = super::duplication::white_columns(x0, x1, rows) {
+            return columns;
+        }
+        super::duplication::note_read("gdi");
+        gdi_white_columns(x0, x1, rows)
+    }
+
+    /// `white_columns` by GDI: the rows' block copied off the screen's DC. Each such copy is a read back from
+    /// the compositor, as slow as it makes it (on 2026-11-29, 34 ms a copy on the owner's 4K desktop at 59 Hz).
+    #[cfg(feature = "dev-harness")]
+    fn gdi_white_columns(x0: i32, x1: i32, rows: &[i32]) -> Vec<i32> {
         #[link(name = "user32")]
         extern "system" {
             fn GetDC(hwnd: isize) -> isize;
@@ -746,6 +759,288 @@ mod win {
             };
             unsafe { send(hwnd.0 as isize, msg, 0, 0) };
         }
+    }
+}
+
+/// For the dev harness, on Windows: the screen read from the desktop's own frames, by DXGI Desktop
+/// Duplication: each frame the compositor makes is handed over as a GPU texture, kept (a GPU copy), and the
+/// rows asked for are copied from it to memory. A read waits at most for the next frame, never for a read
+/// back from the compositor as GDI's copy off the screen's DC does (which grew to two frames a copy on the
+/// owner's desktop: too few readings for a 400 ms drag). It takes no focus, opens no window and draws no
+/// border. Each thread keeps its own duplication (a reader thread its own); one that cannot be made, or is
+/// lost (a mode change, a secure desktop), is made again once, then the caller falls back to GDI.
+#[cfg(all(windows, feature = "dev-harness"))]
+mod duplication {
+    use std::cell::{Cell, RefCell};
+    use windows::core::Interface;
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+    use windows::Win32::Graphics::Direct3D11::{
+        D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX,
+        D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_FLAG, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
+        D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
+        DXGI_SAMPLE_DESC,
+    };
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
+        DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    };
+
+    /// One output's duplication: its device, the last frame (a GPU copy) and where the output is on the
+    /// desktop.
+    struct Dup {
+        context: ID3D11DeviceContext,
+        device: ID3D11Device,
+        dup: IDXGIOutputDuplication,
+        frame: Option<ID3D11Texture2D>,
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    thread_local! {
+        static DUP: RefCell<Option<Dup>> = const { RefCell::new(None) };
+        /// Tries left to make one (made again once after a loss, then GDI).
+        static TRIES: Cell<u32> = const { Cell::new(2) };
+        static LAST: Cell<&'static str> = const { Cell::new("none") };
+    }
+
+    /// How this thread's last read was had: "dxgi", "gdi" or "none".
+    pub fn last_read() -> &'static str {
+        LAST.with(Cell::get)
+    }
+
+    pub fn note_read(how: &'static str) {
+        LAST.with(|l| l.set(how));
+    }
+
+    fn failed() -> windows::core::Error {
+        windows::core::Error::from_hresult(windows::core::HRESULT(-1))
+    }
+
+    /// The duplication of the output that holds the point (x, y), on its own adapter's device.
+    fn make(x: i32, y: i32) -> windows::core::Result<Dup> {
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+            let mut a = 0;
+            while let Ok(adapter) = factory.EnumAdapters1(a) {
+                a += 1;
+                let mut o = 0;
+                while let Ok(output) = adapter.EnumOutputs(o) {
+                    o += 1;
+                    let desc = output.GetDesc()?;
+                    let r = desc.DesktopCoordinates;
+                    if !(x >= r.left && x < r.right && y >= r.top && y < r.bottom) {
+                        continue;
+                    }
+                    if desc.Rotation != DXGI_MODE_ROTATION_IDENTITY
+                        && desc.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED
+                    {
+                        return Err(failed());
+                    }
+                    let mut device = None;
+                    let mut context = None;
+                    D3D11CreateDevice(
+                        &adapter,
+                        D3D_DRIVER_TYPE_UNKNOWN,
+                        HMODULE::default(),
+                        D3D11_CREATE_DEVICE_FLAG(0),
+                        None,
+                        D3D11_SDK_VERSION,
+                        Some(&mut device),
+                        None,
+                        Some(&mut context),
+                    )?;
+                    let (Some(device), Some(context)) = (device, context) else {
+                        return Err(failed());
+                    };
+                    let output1: IDXGIOutput1 = output.cast()?;
+                    let dup = output1.DuplicateOutput(&device)?;
+                    return Ok(Dup {
+                        context,
+                        device,
+                        dup,
+                        frame: None,
+                        left: r.left,
+                        top: r.top,
+                        right: r.right,
+                        bottom: r.bottom,
+                    });
+                }
+            }
+            Err(failed())
+        }
+    }
+
+    /// The next frame, if one comes within `wait_ms`, kept as the last (a GPU copy); Ok(false) for none.
+    fn next(d: &mut Dup, wait_ms: u32) -> windows::core::Result<bool> {
+        unsafe {
+            let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+            let mut resource: Option<IDXGIResource> = None;
+            match d.dup.AcquireNextFrame(wait_ms, &mut info, &mut resource) {
+                Ok(()) => {}
+                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(false),
+                Err(e) => return Err(e),
+            }
+            let kept = (|| -> windows::core::Result<()> {
+                let Some(resource) = resource else {
+                    return Ok(());
+                };
+                let texture: ID3D11Texture2D = resource.cast()?;
+                if d.frame.is_none() {
+                    let mut desc = D3D11_TEXTURE2D_DESC::default();
+                    texture.GetDesc(&mut desc);
+                    desc.Usage = D3D11_USAGE_DEFAULT;
+                    desc.BindFlags = 0;
+                    desc.CPUAccessFlags = 0;
+                    desc.MiscFlags = 0;
+                    let mut copy = None;
+                    d.device.CreateTexture2D(&desc, None, Some(&mut copy))?;
+                    d.frame = copy;
+                }
+                if let Some(frame) = &d.frame {
+                    d.context.CopyResource(frame, &texture);
+                }
+                Ok(())
+            })();
+            d.dup.ReleaseFrame()?;
+            kept.map(|()| true)
+        }
+    }
+
+    /// The rows' block (x0..x0 + width, top..=bottom) from the last frame, as BGRA bytes, `width` a row.
+    fn block(
+        d: &Dup,
+        x0: i32,
+        width: i32,
+        top: i32,
+        bottom: i32,
+    ) -> windows::core::Result<Vec<u8>> {
+        let height = bottom - top + 1;
+        unsafe {
+            let Some(frame) = &d.frame else {
+                return Err(failed());
+            };
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: width as u32,
+                Height: height as u32,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                MiscFlags: 0,
+            };
+            let mut staging = None;
+            d.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+            let Some(staging) = staging else {
+                return Err(failed());
+            };
+            let area = D3D11_BOX {
+                left: (x0 - d.left) as u32,
+                top: (top - d.top) as u32,
+                front: 0,
+                right: (x0 - d.left + width) as u32,
+                bottom: (top - d.top + height) as u32,
+                back: 1,
+            };
+            d.context
+                .CopySubresourceRegion(&staging, 0, 0, 0, 0, frame, 0, Some(&area));
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            d.context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let row_bytes = width as usize * 4;
+            let mut out = vec![0u8; row_bytes * height as usize];
+            for row in 0..height as usize {
+                let from = (mapped.pData as *const u8).add(row * mapped.RowPitch as usize);
+                std::ptr::copy_nonoverlapping(
+                    from,
+                    out.as_mut_ptr().add(row * row_bytes),
+                    row_bytes,
+                );
+            }
+            d.context.Unmap(&staging, 0);
+            Ok(out)
+        }
+    }
+
+    /// `super::white_columns` from the desktop's frames: the latest frame, waiting up to two frames for a
+    /// new one; None where none can be had (the caller reads by GDI).
+    pub fn white_columns(x0: i32, x1: i32, rows: &[i32]) -> Option<Vec<i32>> {
+        let (Some(&top), Some(&bottom)) = (rows.iter().min(), rows.iter().max()) else {
+            return Some(Vec::new());
+        };
+        let width = (x1 - x0).max(1);
+        DUP.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            for _ in 0..2 {
+                if slot.as_ref().is_some_and(|d| {
+                    x0 < d.left || x0 + width > d.right || top < d.top || bottom >= d.bottom
+                }) {
+                    *slot = None;
+                }
+                if slot.is_none() {
+                    if TRIES.with(Cell::get) == 0 {
+                        return None;
+                    }
+                    TRIES.with(|t| t.set(t.get() - 1));
+                    *slot = Some(make(x0, top).ok()?);
+                }
+                let d = slot.as_mut()?;
+                // (a new duplication's first frame is the whole desktop: waited for; after it, the next one
+                // if it comes within two frames, else the last, the screen unchanged)
+                let wait = if d.frame.is_none() { 500 } else { 33 };
+                match next(d, wait).and_then(|_| block(d, x0, width, top, bottom)) {
+                    Ok(bits) => {
+                        note_read("dxgi");
+                        let mut white = vec![true; width as usize];
+                        for &y in rows {
+                            let at = ((y - top) * width * 4) as usize;
+                            let row = &bits[at..at + width as usize * 4];
+                            for (i, px) in row.chunks(4).enumerate() {
+                                if px[0] < 200 || px[1] < 200 || px[2] < 200 {
+                                    white[i] = false;
+                                }
+                            }
+                        }
+                        return Some(
+                            white
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, w)| **w)
+                                .map(|(i, _)| x0 + i as i32)
+                                .collect(),
+                        );
+                    }
+                    // (lost: made again, once)
+                    Err(_) => *slot = None,
+                }
+            }
+            None
+        })
+    }
+}
+
+/// For the dev harness: how this thread's last `white_columns` read the screen: "dxgi" (the desktop's
+/// frames), "gdi" (copies off the screen), or "none" (not read, or not on Windows).
+#[cfg(feature = "dev-harness")]
+pub fn read_by() -> &'static str {
+    #[cfg(windows)]
+    {
+        duplication::last_read()
+    }
+    #[cfg(not(windows))]
+    {
+        "none"
     }
 }
 

@@ -1446,7 +1446,7 @@ mod live {
             std::thread::spawn(move || {
                 let mut seen: Vec<(f64, f64)> = Vec::new();
                 let Some(reference) = reference else {
-                    return seen;
+                    return (seen, crate::screen_space::read_by());
                 };
                 while reading.load(Ordering::SeqCst) {
                     if let Ok(inner) = os_inner(&window) {
@@ -1458,7 +1458,7 @@ mod live {
                     }
                     std::thread::sleep(Duration::from_millis(2));
                 }
-                seen
+                (seen, crate::screen_space::read_by())
             })
         };
         crate::screen_space::harness_drag(&window, true);
@@ -1511,7 +1511,7 @@ mod live {
         }
         std::thread::sleep(Duration::from_millis(150));
         reading.store(false, Ordering::SeqCst);
-        let seen = reader.join().unwrap_or_default();
+        let (seen, read_by) = reader.join().unwrap_or((Vec::new(), "none"));
         std::thread::sleep(Duration::from_millis(150));
         let model = ask_page(
             app,
@@ -1558,6 +1558,8 @@ mod live {
         };
         Ok(json!({
             "model": model,
+            // How the screen was read: "dxgi" (the desktop's frames), "gdi" (copies off it) or "none".
+            "readBy": read_by,
             "screen": reference.as_ref().map(|r| json!({
                 "lines": r.len(),
                 "readings": in_drag.len(),
