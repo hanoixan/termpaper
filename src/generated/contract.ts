@@ -84,6 +84,7 @@ export const APP_COMMANDS = [
   'offer_tab',
   'retarget_tab',
   'claim_tab',
+  'drop_pointer',
   'run_id',
   'set_window_session',
   'window_ready',

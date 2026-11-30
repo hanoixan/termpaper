@@ -1,0 +1,56 @@
+{
+  "name": "tab-rejoin",
+  "title": "A torn-off tab dropped into another window's tabs",
+  "description": "A tab dragged out of one window and dropped on another window's tab strip joins that window's tabs, where it was dropped, with its shell; no window is opened for it. Where the windows know their places on the screen (Windows, macOS, X11 and so WSLg) the window under the drop's screen point takes it. On Wayland no window knows its place (every one reads 0, 0) and a mouse event's screen point is the dragging window's own, so no window ever matched the drop and the tab could only be torn off (perfbox, KDE Plasma on Wayland); there the window the pointer is over once the drag lets it go, as GDK tells it, takes the tab (src-tauri/src/tear_off.rs `drop_pointer`, src/tab-drag.ts `dropLanding`). A check cannot move the pointer, so the drag is the page's own mouse events (tab.dropOnWindow), and on Wayland the pointer GDK would read after the drop is stood in for over the spot dropped on; GDK's own reading of a real pointer is the hand step's. Run with --auto-only: no window takes the focus.",
+  "watches": ["src/tab-drag.ts", "src/tear-off.ts", "src-tauri/src/tear_off.rs", "src/dev-harness/tab-rejoin.ts"],
+  "dependsOn": ["pane-core", "app-shell", "rust-core", "webview"],
+  "steps": [
+    {
+      "id": "start",
+      "title": "Two windows",
+      "text": "From the launch window, a tab in the Default shell; then a second window, with a tab of its own.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "window.new" },
+        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 20000 } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "\\S", "timeoutMs": 20000 } }
+      ],
+      "verify": "Two windows, each with one tab."
+    },
+    {
+      "id": "rejoin",
+      "title": "A tab dropped on the other window's strip joins its tabs",
+      "text": "A second tab in the first window, which prints REJOINED-TAB, dragged off its window and dropped on the second window's strip over its first tab. The second window takes it, first of its two tabs and selected, its pane's text and shell with it; the first window has one tab left, and no window opened for it.",
+      "kind": "auto",
+      "required": "joining another window's tabs is the feature: it must work on every platform",
+      "run": [
+        { "method": "tab.new", "expect": "\"tabs\":2" },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "tab": 1, "command": "echo REJOINED-TAB" } },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pattern": "^REJOINED-TAB\\s*$", "timeoutMs": 10000 } },
+        {
+          "method": "tab.dropOnWindow",
+          "params": { "window": "main", "from": 1, "target": "{{newestWindow}}", "before": 0 },
+          "expect": "\"dropped\":0,\"newWindows\":\\[\\],\"standIn\":(true|false),\"tabs\":2,\"tabsBefore\":1,"
+        },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "tab": 0, "pattern": "^REJOINED-TAB\\s*$", "timeoutMs": 10000 } },
+        { "method": "ui.query", "params": { "window": "{{newestWindow}}", "selector": ".titlebar-tab" }, "expect": "^\\[(\\{[^{}]*\\},?){2}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "pane.run", "params": { "window": "{{newestWindow}}", "tab": 0, "command": "echo STILL-ITS-SHELL" } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "tab": 0, "pattern": "^STILL-ITS-SHELL\\s*$", "timeoutMs": 10000 } }
+      ],
+      "verify": "The second window has two tabs, the dropped one first, its pane showing REJOINED-TAB and then STILL-ITS-SHELL from the same shell; the first window one tab."
+    },
+    {
+      "id": "real-drag",
+      "title": "A real drag between two windows",
+      "text": "With the two windows side by side (not overlapping), open a second tab in one, drag it by its title out of its window with the mouse and let go over the other window's tab strip, between its tabs. It joins that window's tabs where you let go, with its pane as it was. Then drag it out again and let go over the desktop: it opens in a window of its own there.",
+      "kind": "manual",
+      "answer": { "type": "choice", "options": ["Joined, and torn off again", "Something is off (say what in the note)"] }
+    }
+  ]
+}

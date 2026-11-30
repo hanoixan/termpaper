@@ -154,6 +154,19 @@ pub fn take_dialog_answer() -> Option<std::path::PathBuf> {
     None
 }
 
+/// The pointer `tab.dropOnWindow` stands in for, over window `label` or not, where no window knows its
+/// place on the screen (Wayland, where a check cannot move the pointer): for a few seconds after it asked,
+/// what `drop_pointer` reads in place of GDK's. None in every other build, and when none was asked.
+pub fn drop_pointer(label: &str) -> Option<crate::tear_off::DropPointer> {
+    #[cfg(feature = "dev-harness")]
+    return live::drop_pointer(label);
+    #[cfg(not(feature = "dev-harness"))]
+    {
+        let _ = label;
+        None
+    }
+}
+
 /// A link the app would hand the system's handler (links.rs), taken by the harness instead: true when it
 /// was (a run the harness started, unless it let links through for a hand step with `app.links`), so no
 /// browser opens for a check. False in every other build.
@@ -190,7 +203,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 73] = [
+    const PAGE_METHODS: [&str; 75] = [
         "background.state",
         "background.stats",
         "background.points",
@@ -264,6 +277,8 @@ mod live {
         "ui.hover",
         "ui.appMenu",
         "ui.systemFullScreen",
+        "tab.dropPoint",
+        "tab.tearTo",
     ];
 
     /// How long a page has to answer, beyond the wait a request asks for (timeoutMs).
@@ -310,6 +325,25 @@ mod live {
     pub fn take_dialog_answer() -> Option<std::path::PathBuf> {
         allowed()?;
         lock(&DIALOG_ANSWER).take()
+    }
+
+    /// The pointer `tab.dropOnWindow` stands in for (`drop_pointer`): the window it is over, the point
+    /// (the page's CSS px, and the page's width, so it scales by 1), and until when it holds.
+    #[allow(clippy::type_complexity)]
+    static DROP_POINTER: Mutex<Option<(String, f64, f64, f64, Instant)>> = Mutex::new(None);
+    /// How long a stand-in pointer holds: the drop's tear-off and its announcement come well within it.
+    const DROP_POINTER_HOLDS: Duration = Duration::from_secs(15);
+
+    pub fn drop_pointer(label: &str) -> Option<crate::tear_off::DropPointer> {
+        allowed()?;
+        let held = lock(&DROP_POINTER);
+        let (over, x, y, width, until) = held.as_ref()?;
+        (Instant::now() < *until).then(|| crate::tear_off::DropPointer {
+            over: over == label,
+            x: *x,
+            y: *y,
+            width: *width,
+        })
     }
 
     /// The links the app was asked to open, in order (`take_link`), and whether they go to the system
@@ -580,6 +614,7 @@ mod live {
                     Ok(json!({ "chosen": crate::edit_menu::choose(app, id) }))
                 }
                 "dialog.answer" => dialog_answer(app, &params),
+                "tab.dropOnWindow" => drop_on_window(app, &params),
                 // The links the app was asked to open, taken instead of opened (links.rs).
                 "app.links" => Ok(links(&params)),
                 "log.read" => log_read(&params),
@@ -683,6 +718,116 @@ mod live {
         }
         std::thread::sleep(Duration::from_millis(300));
         Ok(windows(app))
+    }
+
+    /// Whether `window`'s place on the screen is unknown to it (Wayland), as `drop_pointer` finds: there a
+    /// drop is found by the pointer over a window, not by the drop's screen point. GDK's, on the main thread.
+    fn places_unknown(window: &tauri::WebviewWindow) -> Result<bool, RpcError> {
+        #[cfg(target_os = "linux")]
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || {
+                    let _ = tx.send(crate::tear_off::linux::drop_pointer(&w).is_some());
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            rx.recv_timeout(Duration::from_secs(5))
+                .map_err(|_| RpcError::failed("the main thread did not answer"))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = window;
+            Ok(false)
+        }
+    }
+
+    /// `tab.dropOnWindow`: tab `from` of window `window` (main) dragged by the page's own mouse events onto
+    /// window `target`'s strip, over its tab `before` (0; past its last tab for more than it has), and let go;
+    /// then waited for (up to 15 s) until `target` has a tab more. Where the windows' places are known the
+    /// drag's screen point is that spot's (the target's place plus the spot in its page); where they are not
+    /// (Wayland), the pointer is stood in for over that spot of the target (`drop_pointer`), as GDK reads
+    /// it after a real drop there. The windows before and after, the target's tabs before and after, which
+    /// of its tabs is the dropped one (the active one), and whether the pointer was stood in for.
+    fn drop_on_window(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let source = label_of(params).to_string();
+        let target = params["target"]
+            .as_str()
+            .ok_or("tab.dropOnWindow needs a target window")?
+            .to_string();
+        if target == source {
+            return Err(RpcError::failed(
+                "the target is the window the tab is dragged from",
+            ));
+        }
+        let target_window = app
+            .get_webview_window(&target)
+            .ok_or_else(|| RpcError::failed(format!("no window {target}")))?;
+        let from = params["from"].as_u64().unwrap_or(0);
+        let before = params["before"].as_u64().unwrap_or(0);
+        let windows_before: Vec<String> = app.webview_windows().into_keys().collect();
+        let point = ask_page(
+            app,
+            "tab.dropPoint",
+            json!({ "window": target, "before": before }),
+        )?;
+        let (x, y, inner_width) = (
+            point["x"].as_f64().ok_or("tab.dropPoint gave no x")?,
+            point["y"].as_f64().ok_or("tab.dropPoint gave no y")?,
+            point["innerWidth"].as_f64().unwrap_or(0.0),
+        );
+        let tabs_before = point["tabs"].as_u64().unwrap_or(0);
+        let stood_in = places_unknown(&target_window)?;
+        let (screen_x, screen_y) = if stood_in {
+            *lock(&DROP_POINTER) = Some((
+                target.clone(),
+                x,
+                y,
+                inner_width,
+                Instant::now() + DROP_POINTER_HOLDS,
+            ));
+            (x, y)
+        } else {
+            let scale = target_window.scale_factor().unwrap_or(1.0);
+            let place = target_window
+                .outer_position()
+                .map_err(|e| RpcError::failed(e.to_string()))?
+                .to_logical::<f64>(scale);
+            (place.x + x, place.y + y)
+        };
+        let dragged = ask_page(
+            app,
+            "tab.tearTo",
+            json!({ "window": source, "from": from, "screenX": screen_x, "screenY": screen_y }),
+        );
+        let state = || ask_page(app, "ui.state", json!({ "window": target }));
+        let count = |state: &Value| state["tabs"].as_array().map_or(0, |t| t.len() as u64);
+        let asked = Instant::now();
+        let mut after = state()?;
+        while dragged.is_ok()
+            && count(&after) <= tabs_before
+            && asked.elapsed() < Duration::from_secs(15)
+        {
+            std::thread::sleep(Duration::from_millis(100));
+            after = state()?;
+        }
+        // Whatever came of it, a later drop reads GDK again.
+        *lock(&DROP_POINTER) = None;
+        dragged?;
+        // A window opened for the tab instead would show up a moment after.
+        std::thread::sleep(Duration::from_millis(500));
+        let windows_after: Vec<String> = app.webview_windows().into_keys().collect();
+        let tabs = after["tabs"].as_array().cloned().unwrap_or_default();
+        let active = tabs.iter().position(|t| t["active"] == json!(true));
+        Ok(json!({
+            "standIn": stood_in,
+            "tabsBefore": tabs_before,
+            "tabs": tabs.len(),
+            "dropped": active,
+            "windowsBefore": windows_before.len(),
+            "windows": windows_after.len(),
+            "newWindows": windows_after.iter().filter(|w| !windows_before.contains(w)).collect::<Vec<_>>(),
+        }))
     }
 
     /// Ends the page process of `window` as a crash would (crash.rs then reloads its page): WebView2's
