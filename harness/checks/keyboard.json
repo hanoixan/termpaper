@@ -652,7 +652,15 @@
           "method": "os.mouse",
           "params": {
             "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
-          }
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+          },
+          "platforms": ["macos"]
         },
         {
           "method": "ui.waitFor",
@@ -696,7 +704,15 @@
           "method": "os.mouse",
           "params": {
             "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
-          }
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+          },
+          "platforms": ["macos"]
         },
         {
           "method": "ui.waitFor",
