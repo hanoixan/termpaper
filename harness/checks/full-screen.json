@@ -155,12 +155,12 @@
       "id": "mac-full-screen-edge",
       "watches": ["src/full-screen.ts", "src/main.ts", "src/app-menu.ts", "src-tauri/src/edit_menu.rs"],
       "title": "macOS's full screen: the top edge is the system menu bar's, Termpaper's bar does not slide in too",
-      "text": "With the setting on, the window into macOS's full screen: the bar hides, and the mouse resting at the top edge does not slide it in (macOS's menu bar, with Termpaper's menus, comes down there), while the keyboard in the tab strip (Alt+Up from the top pane) still shows it. The menus still compare with the bar. Out of full screen the top edge is Termpaper's again.",
+      "text": "With the setting on, the window taken for in macOS's full screen (ui.systemFullScreen: as the page learns it from the window; an automatic run cannot enter the real one without taking the focus, so the hand step mac-full-screen does): the bar hides, and the mouse resting at the top edge does not slide it in (macOS's menu bar, with Termpaper's menus, comes down there), while the keyboard in the tab strip (Alt+Up from the top pane) still shows it. The menus still compare with the bar. Out of full screen the top edge is Termpaper's again.",
       "kind": "auto",
       "platforms": ["macos"],
       "run": [
         { "method": "settings.set", "params": { "key": "hideBarWhenMaximized", "value": true }, "expect": "true" },
-        { "method": "window.fullScreen", "params": { "on": true }, "expect": "\"fullScreen\":true" },
+        { "method": "ui.systemFullScreen", "params": { "on": true }, "expect": "\"on\":true" },
         { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden.tp-bar-edge-system", "timeoutMs": 5000 } },
         { "method": "ui.hover", "params": { "selector": "#titlebar-reveal" } },
         { "method": "harness.wait", "params": { "ms": 500 } },
@@ -173,7 +173,7 @@
         { "method": "harness.wait", "params": { "ms": 200 } },
         { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
         { "method": "ui.appMenu", "expect": "\"same\":true" },
-        { "method": "window.fullScreen", "params": { "on": false }, "expect": "\"fullScreen\":false" },
+        { "method": "ui.systemFullScreen", "params": { "on": false }, "expect": "\"on\":false" },
         { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden", "gone": true, "timeoutMs": 5000 } },
         { "method": "ui.query", "params": { "selector": "html.tp-bar-edge-system" }, "expect": "^\\[\\]$" },
         { "method": "settings.set", "params": { "key": "hideBarWhenMaximized", "value": false }, "expect": "false" }

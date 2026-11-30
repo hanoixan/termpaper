@@ -111,7 +111,7 @@ pub const TERMPAPER_METHODS: [&str; 101] = [
     "ui.appMenu",
     "app.menu",
     "app.menuChoose",
-    "window.fullScreen",
+    "ui.systemFullScreen",
 ];
 
 /// The harness's own: restart Termpaper (its profile kept), remember the windows' places and find them

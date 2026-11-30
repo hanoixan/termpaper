@@ -60,6 +60,7 @@ import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
 import { appMenuCheck } from './app-menu-check';
+import { SYSTEM_FULL_SCREEN_EVENT } from '../full-screen';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -1294,6 +1295,12 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     }
     case 'ui.select':
       return selectField(root, textOf(params, 'selector'));
+    case 'ui.systemFullScreen': {
+      // The window taken for in macOS's full screen (or out of it), as main.ts would learn it (full-screen.ts).
+      const on = params.on === true;
+      document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: on }));
+      return { on };
+    }
     case 'ui.appMenu':
       // The Mac's menu bar as the app made it, against this window's own bar (app-menu-check.ts).
       return appMenuCheck(document);

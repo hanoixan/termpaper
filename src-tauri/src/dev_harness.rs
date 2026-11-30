@@ -190,7 +190,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 70] = [
+    const PAGE_METHODS: [&str; 71] = [
         "background.state",
         "background.stats",
         "background.points",
@@ -261,6 +261,7 @@ mod live {
         "tab.drag",
         "ui.hover",
         "ui.appMenu",
+        "ui.systemFullScreen",
     ];
 
     /// How long a page has to answer, beyond the wait a request asks for (timeoutMs).
@@ -576,7 +577,6 @@ mod live {
                     let id = params["id"].as_str().ok_or("app.menuChoose needs an id")?;
                     Ok(json!({ "chosen": crate::edit_menu::choose(app, id) }))
                 }
-                "window.fullScreen" => full_screen(app, &params),
                 "dialog.answer" => dialog_answer(app, &params),
                 // The links the app was asked to open, taken instead of opened (links.rs).
                 "app.links" => Ok(links(&params)),
@@ -601,22 +601,6 @@ mod live {
                 let _ = quit(app);
             }
         }
-    }
-
-    /// `window.fullScreen`: the window into the system's full screen (`on`) or out of it, then whether it is.
-    /// macOS's moves it to a space of its own.
-    fn full_screen(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
-        let window = window_of(app, params)?;
-        let on = params["on"].as_bool().ok_or("window.fullScreen needs on")?;
-        window
-            .set_fullscreen(on)
-            .map_err(|e| RpcError::failed(e.to_string()))?;
-        // macOS's goes in (or out) with an animation: until the window says it is.
-        let until = Instant::now() + Duration::from_secs(5);
-        while window.is_fullscreen().unwrap_or(!on) != on && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        Ok(json!({ "fullScreen": window.is_fullscreen().ok() }))
     }
 
     fn label_of(params: &Value) -> &str {

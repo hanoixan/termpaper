@@ -35,6 +35,13 @@ const SYSTEM_EDGE = 'tp-bar-edge-system';
 /** The event tab-focus-mode.ts sends as the tab strip's focus mode starts (detail true) and ends (false). */
 export const BAR_KEYS_EVENT = 'termpaper-bar-keys';
 
+/**
+ * The event that tells the page the window is in the system's full screen (detail true) or out of it, as
+ * main.ts learns from the window: the dev harness's stand-in for macOS's (ui.systemFullScreen), which an
+ * automatic run cannot enter without taking the focus.
+ */
+export const SYSTEM_FULL_SCREEN_EVENT = 'termpaper-system-full-screen';
+
 /** The bar's lists and menus that are its own while they show (its new tab list, its shell picker). */
 const BAR_POPUPS = '#titlebar-new-dropdown.open, .shell-picker';
 
@@ -74,6 +81,11 @@ export class FullScreen {
     // A control of the bar takes the keyboard by a key (Tab), not by the mouse (a press on a button focuses it
     // in some engines): which input came last.
     const { signal } = this.listening;
+    doc.addEventListener(SYSTEM_FULL_SCREEN_EVENT, (e) => {
+      const on = (e as CustomEvent<boolean>).detail === true;
+      this.setSystemEdge(on);
+      this.setMaximized(on);
+    }, { signal });
     doc.addEventListener('keydown', () => { this.byKeys = true; }, { capture: true, signal });
     doc.addEventListener('pointerdown', () => { this.byKeys = false; }, { capture: true, signal });
     doc.addEventListener('mousedown', () => { this.byKeys = false; }, { capture: true, signal });
