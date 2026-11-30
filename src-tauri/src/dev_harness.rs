@@ -215,6 +215,7 @@ mod live {
         "titlebar.metrics",
         "pane.glyph",
         "pane.headerText",
+        "pane.commandHistory",
         "ui.textOffset",
         "tab.new",
         "tab.close",
