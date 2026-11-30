@@ -647,9 +647,76 @@
       "verify": "The flock moving by itself, untroubled by the noise."
     },
     {
+      "id": "sound-gain",
+      "watches": [
+        "src-tauri/src/system_sound.rs"
+      ],
+      "title": "Loud and quiet music give the pages the same range: the sound is levelled before its bands are made",
+      "text": "The made-up music at its own level, then 30 dB quieter (level 0.03), each heard for 5 s: the automatic gain turns the loud one down and the quiet one up (gainDb below 0, then above), and the windows are given bands of the same range from both (the mean of every band over the last 2 s, bandsMean, 0.2 to 0.32 each time; without the gain the quiet music's would be about 0.12, the loud one's 0.39), and the same loudness (levelMean, 0.3 to 0.48). The murmuration hears both. Then the music at its own level again.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": "music",
+            "level": 1
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 5000
+          }
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "expect": "\"bandsMean\":0\\.(2\\d|3[01])\\d*,.*\"capturing\":true,.*\"gainDb\":-[0-9.]+,\"level\":1(\\.0)?,\"levelMean\":0\\.(3\\d|4[0-7])\\d*,.*\"source\":\"synthetic\""
+        },
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": "music",
+            "level": 0.03
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 5000
+          }
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "expect": "\"bandsMean\":0\\.(2\\d|3[01])\\d*,.*\"capturing\":true,.*\"gainDb\":[0-9.]+,\"level\":0\\.03\\d*,\"levelMean\":0\\.(3\\d|4[0-7])\\d*,.*\"source\":\"synthetic\""
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "want": {
+              "heardSome": true,
+              "info.sound": "listening"
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": "music",
+            "level": 1
+          }
+        }
+      ],
+      "verify": "The flock answering the quiet music's beat as it did the loud one's."
+    },
+    {
       "id": "system-sound",
-      "title": "The system's own sound can be captured, and Settings off stops it",
-      "text": "The made-up sound off: the capture opens the system's (WASAPI loopback on Windows, the default sink's monitor through PulseAudio or PipeWire on Linux). Not on the Mac, where it would ask for the screen recording permission (a step by hand). Then Backgrounds may react to sound off: the capture stops.",
+      "title": "The system's own sound can be captured, silent when nothing plays, and Settings off stops it",
+      "text": "The made-up sound off: the capture opens the system's (WASAPI loopback on Windows, the default sink's monitor through PulseAudio or PipeWire on Linux), and with nothing playing on this machine the windows are given silence (every band's mean over the last 2 s under 0.03: the gain raises no hiss). Not on the Mac, where it would ask for the screen recording permission (a step by hand). Then Backgrounds may react to sound off: the capture stops. Last, on every system, the made-up sound off, so the steps by hand hear only the system's sound.",
       "kind": "auto",
       "run": [
         {
@@ -683,6 +750,25 @@
           "require": true
         },
         {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ]
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "expect": "\"bandsMean\":0(\\.0[0-2]\\d*)?,.*\"source\":\"system\"",
+          "platforms": [
+            "windows",
+            "linux"
+          ]
+        },
+        {
           "method": "settings.set",
           "params": {
             "key": "backgroundSound",
@@ -711,6 +797,13 @@
             "timeoutMs": 15000
           },
           "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": false
+          },
+          "expect": "\"running\":false,.*\"synthetic\":false"
         }
       ],
       "verify": "The flock moving by itself again."
@@ -12460,26 +12553,10 @@
       "verify": "All twenty look right."
     },
     {
-      "id": "by-hand-sound",
-      "title": "By hand: the sound-reactive pages follow the system's own sound",
-      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the low, middle or high bands against the others) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. The fireflies flash together on the beat and drift apart after it; the murmuration splits in two on a long bass passage and comes together again, never losing a bird; each star group lights in turn on the beats. In the ant farm a kick scatters the ants of a tunnel, which gather again, and a hi-hat sends a relay of foragers on; a long loud passage brings a swarm of workers out onto the surface, going back in as it ends. In civilization a beat lights a district and sends a surge of traffic through it; a long loud passage brings lanterns and fireworks over the city (bonfires before the age of gunpowder). Set a page's Sound strength to 0: it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
-      "kind": "manual",
-      "run": [
-        {
-          "method": "settings.set",
-          "params": {
-            "key": "backgroundSound",
-            "value": true
-          }
-        }
-      ],
-      "verify": "Each page reacts to the beats as the usage doc says, settles within 10 s of silence, and stops reacting with the setting off."
-    },
-    {
       "id": "by-hand-mac-permission",
       "watches": ["src-tauri/src/system_sound_mac.rs", "src-tauri/src/system_sound.rs", "src/background-page.ts"],
       "title": "By hand (Mac): the screen recording permission",
-      "text": "The first time a sound-reactive page listens with the setting on, macOS asks to let Termpaper record the screen and its audio. Refuse: the page moves by itself, and nothing else is asked until the setting is turned off and on again. Allow it in System Settings, then turn the setting off and on: the page reacts to the music.",
+      "text": "The step forgets the permission first (tccutil reset ScreenCapture com.termpaper.harness: in a harness run the system asks on behalf of Termpaper Harness, the app that started Termpaper) and turns the made-up sound off, then turns the setting on with a sound-reactive page showing: macOS asks to let Termpaper Harness record the screen and system audio. Refuse: the page moves by itself, hearing silence, and nothing else is asked until the setting is turned off and on again (and then nothing, as macOS asks only once). Allow it in System Settings, then turn the setting off and on with music playing: the page reacts to the music (if it still hears nothing, macOS wants the app reopened first: say so in the answer).",
       "kind": "manual",
       "platforms": [
         "macos"
@@ -12489,11 +12566,49 @@
           "method": "settings.set",
           "params": {
             "key": "backgroundSound",
+            "value": false
+          }
+        },
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": false,
+            "resetPermission": "com.termpaper.harness"
+          },
+          "expect": "\"permissionReset\":\\{\"Ok\":null\\},.*\"synthetic\":false"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundSound",
             "value": true
           }
         }
       ],
-      "verify": "Asked once; refused, quiet; allowed, the page reacts."
+      "verify": "Asked once, by the system's own prompt; refused, quiet; allowed, the page reacts."
+    },
+    {
+      "id": "by-hand-sound",
+      "title": "By hand: the sound-reactive pages follow the system's own sound",
+      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (the harness's made-up sound is off: with nothing playing, every page hears silence) (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the low, middle or high bands against the others) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. The fireflies flash together on the beat and drift apart after it; the murmuration splits in two on a long bass passage and comes together again, never losing a bird; each star group lights in turn on the beats. In the ant farm a kick scatters the ants of a tunnel, which gather again, and a hi-hat sends a relay of foragers on; a long loud passage brings a swarm of workers out onto the surface, going back in as it ends. In civilization a beat lights a district and sends a surge of traffic through it; a long loud passage brings lanterns and fireworks over the city (bonfires before the age of gunpowder). Play the same music very quietly, then loud: after a few seconds each page reacts about as much to the one as to the other (the sound is levelled before its bands are made). Lower a page's Sound strength from 1 a step at a time: each step looks about as much weaker as the one before, down to faint at 0.1; at 0 it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
+      "kind": "manual",
+      "run": [
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": false
+          },
+          "expect": "\"synthetic\":false"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundSound",
+            "value": true
+          }
+        }
+      ],
+      "verify": "Each page reacts to the beats as the usage doc says, settles within 10 s of silence, and stops reacting with the setting off."
     },
     {
       "id": "by-hand-browse",

@@ -1,6 +1,9 @@
 //! The Mac's system sound for background pages (system_sound.rs): ScreenCaptureKit's audio of the main
-//! display (macOS 13 and later), which needs the screen recording permission; the system asks for it the
-//! first time, and until it is given nothing is captured. The framework is loaded as it is first used, so
+//! display (macOS 13 and later), which needs the screen recording permission. Termpaper asks for it
+//! (CGRequestScreenCaptureAccess: the system's prompt, the first time) when a page first listens with the
+//! setting on and it is not given yet; until it is given nothing is captured and the pages hear silence.
+//! The system asks on behalf of the app that started Termpaper's process (Termpaper itself, or in a
+//! harness run, Termpaper Harness). The framework is loaded as it is first used, so
 //! a Mac without it starts as ever. The stream's picture is 2 x 2 pixels once a second, and dropped.
 
 use crate::system_sound::Source;
@@ -18,6 +21,21 @@ const SCREEN: isize = 0;
 const AUDIO: isize = 1;
 /// The most samples kept between reads (a second's).
 const MOST: usize = RATE as usize;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+/// What the capture says when the permission is not given.
+pub const NOT_ALLOWED: &str = "the screen recording permission is not given (System Settings, Privacy & Security, Screen & System Audio Recording)";
+
+/// Whether the screen recording permission is given, asking nothing (the dev harness reads it).
+#[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
+pub fn allowed() -> Option<bool> {
+    Some(unsafe { CGPreflightScreenCaptureAccess() })
+}
 
 #[link(name = "CoreMedia", kind = "framework")]
 extern "C" {
@@ -155,6 +173,11 @@ unsafe impl Send for Tap {}
 
 pub fn open() -> Result<Box<dyn Source>, String> {
     framework()?;
+    // Not given yet: asked for (the system's prompt, once; after a refusal it asks no more and this is
+    // false at once). Not given, nothing is captured: the pages hear silence.
+    if !unsafe { CGPreflightScreenCaptureAccess() } && !unsafe { CGRequestScreenCaptureAccess() } {
+        return Err(NOT_ALLOWED.into());
+    }
     let output_class = output_class()?;
     HEARD.lock().unwrap_or_else(|e| e.into_inner()).clear();
     unsafe {
