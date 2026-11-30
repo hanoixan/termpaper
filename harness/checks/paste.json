@@ -374,6 +374,12 @@
           }
         },
         {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
           "method": "ui.type",
           "params": {
             "selector": ".settings-search",

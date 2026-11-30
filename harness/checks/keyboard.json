@@ -637,6 +637,12 @@
           }
         },
         {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
           "method": "ui.scrollTo",
           "params": {
             "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
@@ -646,6 +652,13 @@
           "method": "os.mouse",
           "params": {
             "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-capturing",
+            "timeoutMs": 5000
           }
         },
         {
@@ -683,6 +696,13 @@
           "method": "os.mouse",
           "params": {
             "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-capturing",
+            "timeoutMs": 5000
           }
         },
         {
@@ -744,6 +764,12 @@
           "method": "ui.click",
           "params": {
             "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
           }
         },
         {

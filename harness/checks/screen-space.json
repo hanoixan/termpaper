@@ -376,6 +376,12 @@
           }
         },
         {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
           "method": "ui.query",
           "params": {
             "selector": "[data-setting=\"backgroundScreenSpace\"]"

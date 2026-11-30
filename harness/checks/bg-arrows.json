@@ -625,6 +625,12 @@
           }
         },
         {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
           "method": "settings.set",
           "params": {
             "key": "backgroundType",

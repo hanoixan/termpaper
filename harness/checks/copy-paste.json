@@ -2661,6 +2661,13 @@
           "platforms": ["windows"]
         },
         {
+          "method": "harness.clipboardSet",
+          "params": {
+            "text": "cpr-v-{{run}}"
+          },
+          "platforms": ["windows"]
+        },
+        {
           "method": "os.key",
           "params": {
             "key": "v",
@@ -2826,6 +2833,11 @@
           "params": {
             "off": true
           }
+        },
+        {
+          "method": "harness.clipboardRestore",
+          "params": {},
+          "platforms": ["windows"]
         }
       ]
     },

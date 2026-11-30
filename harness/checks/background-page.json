@@ -1126,6 +1126,12 @@
           }
         },
         {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
           "method": "ui.waitFor",
           "params": {
             "selector": ".settings-page-error:not([hidden]) .settings-error",
