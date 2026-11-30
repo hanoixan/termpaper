@@ -186,7 +186,7 @@
     {
       "id": "settings-walk",
       "title": "Tab alone reaches every control in Settings, each with the keyboard's ring; Esc backs out",
-      "text": "Settings opened by its key, every section opened; every enabled control in it (each setting, the search, each entry of its table of contents, each section's heading, every Keyboard row's Change, Unbind and Default, Reset all keys) is in the Tab order, and the keyboard's ring (2 px) shows on each; then Esc, from the control the walk ended on, closes Settings.",
+      "text": "Settings opened by its key, every fold-out opened (Color override); every enabled control in it (each setting, the search, each entry of its table of contents, each fold-out's heading, every Keyboard row's Change, Unbind and Default, Reset all keys) is in the Tab order, and the keyboard's ring (2 px) shows on each; then Esc, from the control the walk ended on, closes Settings.",
       "kind": "auto",
       "run": [
         {
@@ -615,7 +615,7 @@
       "id": "keyboard-settings-look",
       "title": "Settings from the keyboard, by hand",
       "kind": "manual",
-      "text": "With the mouse left alone: Ctrl+, (Cmd+, on the Mac) opens Settings; pressed again it leaves Settings open, its search taking the keyboard (only Esc closes Settings, Pane Settings and Window Sets). Tab through it: the search, each name in the table of contents at its left (Up and Down move along them, Enter goes into that section), every setting, each section's heading (Enter or Space opens it) and the Keyboard section's buttons take the keyboard in turn, each with a clear blue ring; the arrows change a list or a slider, Space ticks a box. Esc closes Settings, and the pane has the keyboard again. Ctrl+Shift+, (Cmd+Shift+,) opens the pane's Pane Settings with the keyboard in them; Tab through them; Esc closes them. Ctrl+Shift+O (Cmd+Shift+O) opens Window Sets; the arrows and Enter use it; Esc closes it.",
+      "text": "With the mouse left alone: Ctrl+, (Cmd+, on the Mac) opens Settings; pressed again it leaves Settings open, its search taking the keyboard (only Esc closes Settings, Pane Settings and Window Sets). Tab through it: the search, each name in the table of contents at its left (Up and Down move along them, Enter goes into that section), every setting, Color override's heading (Enter or Space opens it) and the Keyboard section's buttons take the keyboard in turn, each with a clear blue ring; the arrows change a list or a slider, Space ticks a box. Esc closes Settings, and the pane has the keyboard again. Ctrl+Shift+, (Cmd+Shift+,) opens the pane's Pane Settings with the keyboard in them; Tab through them; Esc closes them. Ctrl+Shift+O (Cmd+Shift+O) opens Window Sets; the arrows and Enter use it; Esc closes it.",
       "answer": {
         "type": "choice",
         "options": [
@@ -628,7 +628,7 @@
       "id": "keyboard-rebind-look",
       "title": "Settings > Keyboard by hand",
       "kind": "manual",
-      "text": "In Settings, open Keyboard: each of Termpaper's actions with its keys. Change on New tab, then press Ctrl+, : it says Ctrl+, is already Open Settings and offers to unbind it there; Cancel. Change on New tab, then Ctrl+D: it says programs use Ctrl+D (to end input) and asks before keeping it; Cancel. Change on New tab, then Ctrl+Shift+F7: taken at once; close Settings and press Ctrl+Shift+F7 in the pane: a new tab. Default on New tab, then Reset all keys: the defaults again. Search Settings for \"shortcut\": the Keyboard section shows.",
+      "text": "In Settings, the Keyboard section shows each of Termpaper's actions with its keys right under its heading, with no second Keyboard to open. Change on New tab, then press Ctrl+, : it says Ctrl+, is already Open Settings and offers to unbind it there; Cancel. Change on New tab, then Ctrl+D: it says programs use Ctrl+D (to end input) and asks before keeping it; Cancel. Change on New tab, then Ctrl+Shift+F7: taken at once; close Settings and press Ctrl+Shift+F7 in the pane: a new tab. Default on New tab, then Reset all keys: the defaults again. Search Settings for \"shortcut\": the Keyboard section shows.",
       "answer": {
         "type": "choice",
         "options": [

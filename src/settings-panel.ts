@@ -187,9 +187,9 @@ export class SettingsPanel {
       { value: 'screen', label: 'Screen capture' },
     ]);
 
-    // Termpaper's own key bindings (settings-keys.ts), under a heading that shows them.
+    // Termpaper's own key bindings (settings-keys.ts), shown whole under the section's heading.
     const keys = this.addGroup('keyboard', 'Keyboard');
-    this.keyboard = new KeyboardSettings(this.addSection(keys, 'Keyboard', 'keyBindings'), (keyBindings) => this.onChanged('keyBindings', keyBindings));
+    this.keyboard = new KeyboardSettings(this.addBlock(keys, 'Keyboard', 'keyBindings'), (keyBindings) => this.onChanged('keyBindings', keyBindings));
 
     // Copy and paste: Ctrl+V (not the Mac's, which is always the program's: Cmd+V pastes there), the question
     // before a multi-line paste (paste-warning.ts), whose a Shift+right click is (pane-right-click.ts), and OSC 52.
@@ -323,7 +323,7 @@ export class SettingsPanel {
    * Settings' search (the field in the header): with a phrase, only the settings whose label it finds show
    * (settings-search.ts: any of its words, by its stem or a synonym), each with the lines under it (its
    * hint, the font's preview); a section (Color override) shows open with what it finds in it, or whole
-   * where its heading is found. Where what is found is in different sections, a divider shows between
+   * where its heading is found, and a block (Settings > Keyboard's) likewise, by its name. Where what is found is in different sections, a divider shows between
    * them, one between two. An empty phrase shows every setting again, each section as it was.
    */
   applySearch(phrase: string): void {
@@ -363,8 +363,11 @@ export class SettingsPanel {
           continue;
         }
         const label = child.dataset.searchLabel;
-        if (child.classList.contains('settings-expander')) {
-          const section = child.nextElementSibling as HTMLElement | null;
+        // A section (its expander, the box after it) or a block (Settings > Keyboard's: always open): found
+        // whole by its name, else by the rows in it.
+        const block = child.classList.contains('settings-rows');
+        if (block || child.classList.contains('settings-expander')) {
+          const section = block ? child : child.nextElementSibling as HTMLElement | null;
           const whole = labelMatches(label ?? '', terms);
           let any = false;
           for (const row of Array.from(section?.children ?? []) as HTMLElement[]) {
@@ -375,7 +378,7 @@ export class SettingsPanel {
           const show = !searching || whole || any;
           child.classList.toggle(HIDE, !show);
           section?.classList.toggle(HIDE, !show);
-          section?.classList.toggle(OPEN, searching && show);
+          if (!block) section?.classList.toggle(OPEN, searching && show);
           seq.push({ el: child, sep: false, shown: show && natural(child) });
           lastFound = show;
           continue;
@@ -567,9 +570,9 @@ export class SettingsPanel {
 
   /**
    * A section of settings under a heading that shows and hides it, hidden at first; its settings go in
-   * the element returned. `key`: the setting it holds whole (Settings > Keyboard's), if it does.
+   * the element returned.
    */
-  private addSection(parent: HTMLElement, title: string, key?: keyof Settings): HTMLElement {
+  private addSection(parent: HTMLElement, title: string): HTMLElement {
     const heading = document.createElement('button');
     heading.type = 'button';
     heading.className = 'settings-expander';
@@ -583,9 +586,21 @@ export class SettingsPanel {
       heading.setAttribute('aria-expanded', String(!section.hidden));
     });
     heading.dataset.searchLabel = title;
-    if (key) heading.dataset.key = key;
     parent.append(heading, section);
     return section;
+  }
+
+  /**
+   * A block of rows, always shown, its settings in the element returned: found whole by a search for `name`,
+   * else by its rows' own labels. `key`: the setting it holds whole (Settings > Keyboard's).
+   */
+  private addBlock(parent: HTMLElement, name: string, key: keyof Settings): HTMLElement {
+    const block = document.createElement('div');
+    block.className = 'settings-rows';
+    block.dataset.searchLabel = name;
+    block.dataset.key = key;
+    parent.appendChild(block);
+    return block;
   }
 
   /** A line of small text under the control before it. */

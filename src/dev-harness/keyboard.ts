@@ -59,7 +59,7 @@ async function openSettings(): Promise<boolean> {
   return panelOpen();
 }
 
-/** Every section of Settings opened (its expander pressed from the keyboard: Enter on it, as a button takes it). */
+/** Every fold-out of Settings opened (Color override: its expander pressed from the keyboard, Enter on it, as a button takes it). */
 function openSections(panel: HTMLElement): number {
   let opened = 0;
   for (const heading of panel.querySelectorAll<HTMLButtonElement>('.settings-expander[aria-expanded="false"]')) {
@@ -129,8 +129,6 @@ export async function keysCapture(params: Record<string, unknown>) {
   const chord = String(params.chord);
   await openSettings();
   const panel = document.querySelector<HTMLElement>('.settings-panel')!;
-  const keyboard = [...panel.querySelectorAll<HTMLButtonElement>('.settings-expander')].find((h) => h.textContent === 'Keyboard');
-  if (keyboard?.getAttribute('aria-expanded') === 'false') keyboard.click();
   const row = panel.querySelector<HTMLElement>(`.settings-key-row[data-action="${action}"]`);
   if (!row) throw new Error(`no Keyboard row for ${action}`);
   const change = row.querySelector<HTMLButtonElement>('.settings-key-change')!;

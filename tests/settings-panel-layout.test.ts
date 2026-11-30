@@ -69,6 +69,19 @@ describe('the Settings panel\'s order', () => {
     expect(order).not.toContain('Brightness override');
   });
 
+  it('shows Settings > Keyboard\'s key bindings right under its heading, with no fold-out of its own', () => {
+    const panel = new Panel(vi.fn());
+    const group = panel.element.querySelector<HTMLElement>('.settings-group[data-section="keyboard"]')!;
+    expect(group.querySelector('.settings-group-heading')!.textContent).toBe('Keyboard');
+    expect(group.querySelector('.settings-expander, .settings-section')).toBeNull();
+    expect([...panel.element.querySelectorAll('.settings-expander')].map((h) => h.textContent)).not.toContain('Keyboard');
+    const rows = [...group.querySelectorAll<HTMLElement>('.settings-key-row')];
+    expect(rows.length).toBeGreaterThan(3);
+    for (const row of rows) {
+      for (let at: Element | null = row; at && at !== group; at = at.parentElement) expect(at.hasAttribute('hidden')).toBe(false);
+    }
+  });
+
   it('keeps Color override collapsed until its heading is clicked', () => {
     const panel = new Panel(vi.fn());
     const heading = [...panel.element.querySelectorAll<HTMLButtonElement>('.settings-expander')].find((h) => h.textContent === 'Color override')!;
