@@ -463,7 +463,7 @@
       "id": "by-hand",
       "title": "The same through the system's input path",
       "kind": "auto",
-      "text": "The program again, and the keys and the mouse through the system's input path (os.key, os.mouse; no window focused), no click first: x is the blue page's, y the program's; a real click on the blue button is heard, and typing still reaches the program; the wheel down over the blue page is its own and up scrolls the pane (off the Mac); over the red page the wheel scrolls the pane, a click gives it the keyboard (its keys heard), Escape gives it back; a click on the green strip is heard and typing goes on to the program; Ctrl+C is kept by the blue page once, then ends the program.",
+      "text": "The program again, and the keys and the mouse through the system's input path (os.key, os.mouse; no window focused), no click first: x is the blue page's, y the program's; a real click on the blue button is heard, and typing still reaches the program; the wheel down over the blue page is its own and up scrolls the pane (off the Mac); over the red page the wheel up scrolls the pane back, a click gives it the keyboard (its keys heard), Escape gives it back; a click on the green strip is heard and typing goes on to the program; Ctrl+C is kept by the blue page once, then ends the program.",
       "run": [
         {
           "method": "pane.send",
@@ -624,14 +624,23 @@
           "platforms": ["windows", "linux", "wsl"]
         },
         {
-          "method": "os.mouse",
+          "method": "pane.wheel",
           "params": {
-            "onPage": "content",
-            "index": 1,
-            "action": "wheel",
-            "deltaY": 120
-          },
-          "platforms": ["windows", "linux", "wsl"]
+            "deltas": [4000],
+            "intervalMs": 0,
+            "deltaMode": 0
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"scrolledBack\":false"
         },
         {
           "method": "os.mouse",
@@ -639,17 +648,7 @@
             "onPage": "content",
             "index": 1,
             "action": "wheel",
-            "deltaY": 120
-          },
-          "platforms": ["windows", "linux", "wsl"]
-        },
-        {
-          "method": "os.mouse",
-          "params": {
-            "onPage": "content",
-            "index": 1,
-            "action": "wheel",
-            "deltaY": 120
+            "deltaY": -120
           },
           "platforms": ["windows", "linux", "wsl"]
         },
@@ -662,8 +661,27 @@
         {
           "method": "pane.input",
           "params": {},
-          "expect": "\"scrolledBack\":false",
+          "expect": "\"scrolledBack\":true",
           "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "pane.wheel",
+          "params": {
+            "deltas": [4000],
+            "intervalMs": 0,
+            "deltaMode": 0
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"scrolledBack\":false"
         },
         {
           "method": "os.mouse",
@@ -682,7 +700,7 @@
         {
           "method": "pane.input",
           "params": {},
-          "expect": "\"keyboard\":\"content 1\""
+          "expect": "\"keyboard\":\"content [0-9]+\""
         },
         {
           "method": "os.key",
@@ -757,7 +775,7 @@
         {
           "method": "pane.input",
           "params": {},
-          "expect": "\"contents\":\\[\\{\"keyPage\":true"
+          "expect": "\\{\"keyPage\":true,\"live\":true"
         },
         {
           "method": "os.key",

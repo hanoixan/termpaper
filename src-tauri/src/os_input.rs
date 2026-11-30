@@ -16,7 +16,7 @@
 //! - macOS: NSEvents given to the window (`sendEvent:`), and a key with Cmd first to the main menu's key
 //!   equivalents, as NSApplication routes one; no app activation.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// A key: its name as the harness gives it (a KeyboardEvent key: a, =, Enter, F10, ContextMenu ...).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -74,7 +74,8 @@ pub use mac::{key, mouse};
 
 #[cfg(windows)]
 mod windows {
-    use super::{json, Mods, Mouse, Value};
+    use super::{Mods, Mouse, Value};
+    use serde_json::json;
     use std::time::Duration;
 
     #[repr(C)]
