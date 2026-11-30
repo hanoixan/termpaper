@@ -298,6 +298,12 @@
           "require": true
         },
         {
+          "method": "app.clipboardAccess",
+          "params": {},
+          "expect": "\"access\":\"(alwaysAllow|none|x11)\"",
+          "require": true
+        },
+        {
           "method": "harness.clipboardSet",
           "params": {
             "text": "paste-real-{{run}}"
