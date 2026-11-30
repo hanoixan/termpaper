@@ -762,7 +762,7 @@
         {
           "method": "background.sound",
           "params": {},
-          "expect": "\"bandsMean\":0(\\.0[0-2]\\d*)?,.*\"source\":\"system\"",
+          "expect": "\"bandsMean\":0(\\.0|\\.0[0-2]\\d*)?,.*\"source\":\"system\"",
           "platforms": [
             "windows",
             "linux"
