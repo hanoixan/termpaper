@@ -844,7 +844,7 @@
     {
       "id": "field-menu",
       "title": "A field's own menu keeps Settings and Pane Settings open, and its commands work",
-      "text": "With a clipboard of the check's own: in Settings' search, the field's menu (a right click, the page's own events) and its Copy copies the field's text and leaves Settings open; Cut empties the field, Paste puts the text back; Esc with the menu open closes the menu alone. The same in Pane Settings' Starting folder: Copy copies and Pane Settings stay open.",
+      "text": "With a clipboard of the check's own: in Settings' search, the field's menu (a right click, the page's own events) and its Copy copies the field's text and leaves Settings open; Cut empties the field, Paste puts the text back; Esc with the menu open closes the menu alone. The same in Pane Settings' Starting folder: Copy copies and Pane Settings stay open; then Esc takes the field from typing (the press that opened its menu gave it typing) back to selection (settings-keynav.ts), and Esc again closes Pane Settings.",
       "kind": "auto",
       "run": [
         {
@@ -1011,6 +1011,20 @@
             "item": "Select All"
           },
           "expect": "\"paneSettingsOpen\":true"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".pane-config-open input[data-keynav=\"selected\"]"
+          },
+          "expect": "^\\[\\{"
         },
         {
           "method": "ui.key",
