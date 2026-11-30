@@ -12516,7 +12516,7 @@
       "id": "cost",
       "title": "The costliest pages' CPU, and none while minimised",
       "kind": "auto",
-      "text": "Each of the costliest pages (the plant, the aquarium, civilization, the fractal flight, the night city flight, the gyroid) picked through Browse... and drawing: Termpaper's CPU (Windows: its job, the app with its web view's processes and its shells; Linux: its process group, the app and its web processes) over 4 s is under 60% of a core, at the default quality. Minimised (Windows), under 5%. Each reading is in the log, for comparing runs. Not on macOS, where the web view's processes are not Termpaper's to count.",
+      "text": "Each of the costliest pages (the plant, the aquarium, civilization, the fractal flight, the night city flight, the gyroid) picked through Browse... and drawing: Termpaper's CPU (Windows: its job, the app with its web view's processes and its shells; Linux: its process group, the app and its web processes) over 4 s is under 60% of a core on Windows, at the default quality (on Linux it is read for the log: WSLg and VMs draw WebGL in software). Minimised (Windows), under 5%. Each reading is in the log, for comparing runs. Not on macOS, where the web view's processes are not Termpaper's to count.",
       "run": [
         {
           "method": "settings.set",
@@ -12570,7 +12570,15 @@
             "sampleMs": 4000
           },
           "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
-          "platforms": ["windows", "linux", "wsl"]
+          "platforms": ["windows"]
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":",
+          "platforms": ["linux", "wsl"]
         },
         {
           "method": "dialog.answer",
@@ -12602,7 +12610,15 @@
             "sampleMs": 4000
           },
           "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
-          "platforms": ["windows", "linux", "wsl"]
+          "platforms": ["windows"]
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":",
+          "platforms": ["linux", "wsl"]
         },
         {
           "method": "dialog.answer",
@@ -12634,7 +12650,15 @@
             "sampleMs": 4000
           },
           "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
-          "platforms": ["windows", "linux", "wsl"]
+          "platforms": ["windows"]
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":",
+          "platforms": ["linux", "wsl"]
         },
         {
           "method": "dialog.answer",
@@ -12666,7 +12690,15 @@
             "sampleMs": 4000
           },
           "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
-          "platforms": ["windows", "linux", "wsl"]
+          "platforms": ["windows"]
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":",
+          "platforms": ["linux", "wsl"]
         },
         {
           "method": "dialog.answer",
@@ -12698,7 +12730,15 @@
             "sampleMs": 4000
           },
           "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
-          "platforms": ["windows", "linux", "wsl"]
+          "platforms": ["windows"]
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":",
+          "platforms": ["linux", "wsl"]
         },
         {
           "method": "dialog.answer",
@@ -12730,7 +12770,15 @@
             "sampleMs": 4000
           },
           "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
-          "platforms": ["windows", "linux", "wsl"]
+          "platforms": ["windows"]
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":",
+          "platforms": ["linux", "wsl"]
         },
         {
           "method": "window.minimizeQuietly",
