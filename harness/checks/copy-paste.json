@@ -2488,7 +2488,7 @@
         {
           "method": "pane.input",
           "params": {},
-          "expect": "\"selection\":true"
+          "expect": "\"keyboard\":\"terminal\".*\"selection\":true"
         },
         {
           "method": "os.key",
@@ -2618,6 +2618,13 @@
           "params": {
             "text": "cpr-ins-{{run}}"
           }
+        },
+        {
+          "method": "harness.clipboardSet",
+          "params": {
+            "text": "cpr-ins-{{run}}"
+          },
+          "platforms": ["windows"]
         },
         {
           "method": "os.key",
@@ -2796,6 +2803,13 @@
           }
         },
         {
+          "method": "harness.clipboardSet",
+          "params": {
+            "text": "cpr-ins2-{{run}}"
+          },
+          "platforms": ["windows"]
+        },
+        {
           "method": "ui.select",
           "params": {
             "selector": ".pane-config input[placeholder=\"None\"]"
@@ -2811,7 +2825,7 @@
         {
           "method": "harness.wait",
           "params": {
-            "ms": 300
+            "ms": 800
           }
         },
         {
