@@ -52,7 +52,7 @@
     {
       "id": "settings-key",
       "title": "Ctrl+, (Cmd+, on the Mac) opens Settings, and only Esc closes it",
-      "text": "The Open Settings key pressed outside a pane (as the user's key at the page) opens Settings; pressed again, Settings stays open and its search takes the keyboard; Esc closes it. Pressed in a pane, the same.",
+      "text": "The Open Settings key pressed outside a pane (as the user's key at the page) opens Settings; pressed again, Settings stays open and its search takes the keyboard, to type in; Esc gives back its selection (settings-keynav.ts), Settings still open, and Esc again closes it. Pressed in a pane, it opens Settings with its search selected, and one Esc closes it.",
       "kind": "auto",
       "run": [
         {
@@ -119,6 +119,27 @@
           "method": "keys.press",
           "params": {},
           "expect": "\"active\":\\{\"panel\":\"settings\",\"tag\":\"input\"\\}"
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-search[data-keynav=\"typing\"]"
+          },
+          "expect": "^\\[\\{"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".settings-panel",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel-open .settings-search[data-keynav=\"selected\"]"
+          },
+          "expect": "^\\[\\{"
         },
         {
           "method": "ui.key",
