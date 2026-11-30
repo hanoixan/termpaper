@@ -261,9 +261,18 @@ const Kit = (() => {
   let probe = null;
   /** Sound strength: the page's setting `sound`, 0 to 1 (0, no sound for this page). */
   const strength = () => num('sound', 1, 0, 1);
+  /**
+   * How much the sound moves the page, 0 to 1, from Sound strength: an effect's size is seen by its ratio
+   * (a flash twice as bright looks one step brighter, wherever it starts), so the setting is taken in
+   * equal ratios: each 0.1 of it is 3 dB, over STRENGTH_DB in all, and 0 is none. Taken as it is, half
+   * strength would look nearly as strong as full and the setting's whole top half would hardly differ.
+   */
+  const STRENGTH_DB = 30;
+  const amountOf = (s) => (s <= 0 ? 0 : Math.pow(10, -STRENGTH_DB * (1 - Math.min(1, s)) / 20));
+  const amount = () => amountOf(strength());
   /** The events of the last 10 s at `at` (local ms), oldest first, their strength by the page's. */
   const eventsAt = (at) => {
-    const s = strength();
+    const s = amount();
     if (s <= 0) return [];
     let list;
     if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
@@ -295,7 +304,7 @@ const Kit = (() => {
       if (n >= 20) most = Math.max(most, sum / n);
     }
     const v = Math.max(0, Math.min(1, (most - over + 0.05) / 0.1));
-    return v * v * (3 - 2 * v);
+    return v * v * (3 - 2 * v) * amount();
   };
   /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
   const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
@@ -308,7 +317,7 @@ const Kit = (() => {
   const starsAt = (at, s) => {
     const base = [0, 1, 2, 3].map((g) => 0.42 + 0.3 * rand(s, 'starGroup', g));
     const out = [0, 0, 0, 0];
-    const strengthNow = strength();
+    const strengthNow = amount();
     const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
     if (heard) {
       let all;
@@ -768,8 +777,8 @@ vec3 curl(vec3 p) {
       },
       /** The frames heard in the last `ms` (the live trace's). */
       frames: (ms) => framesAt(frameAt, ms),
-      /** Sound strength, 0 to 1. */
-      get strength() { return strength(); },
+      /** How much the sound moves the page, 0 to 1: Sound strength taken in equal ratios (amountOf). */
+      get strength() { return amount(); },
       get seed() { return seed(); },
       get quality() { return quality(); },
       /** The whole scene's size in target pixels (the canvas may hold only a part of it). */
@@ -1184,7 +1193,7 @@ vec3 curl(vec3 p) {
     return { at: f.at, g: raw.map((v, x) => (v + before[x]) / 2) };
   }));
 
-  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, starsAt, get seed() { return seed(); }, get quality() { return quality(); } };
+  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, starsAt, amountOf, get seed() { return seed(); }, get quality() { return quality(); } };
 })();
 // ---- end of the kit ----
 

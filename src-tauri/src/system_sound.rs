@@ -18,8 +18,12 @@
 //!   same onsets at the same times in all of them. Only when the capture itself starts do all windows
 //!   start from nothing together: their first onsets come once the kit's look-back has filled (under a
 //!   second; its slow gates, about two).
+//! - Levelled before it is analysed (`Agc`): a slow automatic gain brings what is heard toward one loudness
+//!   (`TARGET_DB`), so loud and quiet music give the bands the same range and onsets of the same size. Its
+//!   gain is held under `MAX_GAIN_DB`, so silence stays silent and a faint hiss is never raised to music.
 //! - The dev harness may ask for a made-up sound in place of the system's (`synthetic`), where a check can
-//!   have none.
+//!   have none, at a level of its choosing (the gain's check). Only the harness asks for one: with it off,
+//!   the pages are given the system's sound, or nothing.
 
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -37,6 +41,9 @@ const FRAME: Duration = Duration::from_millis(33);
 const FFT_SIZE: usize = 2048;
 /// The fewest FFT bins a band is read from.
 const MIN_BINS: usize = 4;
+/// The level a sound at the gain's target is given, and the dB that move it from 0 to 1.
+const LEVEL_AT: f32 = 0.4;
+const LEVEL_DB: f32 = 40.0;
 /// The bands' range, Hz: low and high edge.
 const LOW_HZ: f32 = 30.0;
 const HIGH_HZ: f32 = 16_000.0;
@@ -50,6 +57,17 @@ const RECENT: Duration = Duration::from_millis(21_000);
 /// How many times the system's sound is tried before the capture gives up until no window wants it. Once
 /// on the Mac: each try there may ask for the screen recording permission again.
 const TRIES: u32 = if cfg!(target_os = "macos") { 1 } else { 3 };
+/// The loudness the automatic gain brings what is heard toward (RMS, dB of full scale).
+const TARGET_DB: f32 = -24.0;
+/// The most the gain raises a quiet sound, and the most it lowers a loud one (dB): silence stays silent,
+/// and a hiss 70 dB down is still far below the bands' floor after it.
+const MAX_GAIN_DB: f32 = 24.0;
+const MIN_GAIN_DB: f32 = -30.0;
+/// How quickly the gain's loudness follows a louder sound (s), and a quieter one: a loud passage is turned
+/// down within a moment, a quiet one brought up over a few seconds (about 3.5 dB a second), so a break in
+/// the music is not raised at once.
+const AGC_ATTACK: f32 = 0.4;
+const AGC_RELEASE: f32 = 1.2;
 
 /// One frame of sound, as a window is given it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -81,7 +99,8 @@ struct Capture {
 enum Synth {
     #[default]
     Off,
-    Music,
+    /// Music at this level (1, its own; 0.03, 30 dB quieter).
+    Music(f32),
     Noise,
 }
 
@@ -110,6 +129,8 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 
 /// The frames sent since Termpaper started (the dev harness reads it).
 static FRAMES: AtomicU64 = AtomicU64::new(0);
+/// The automatic gain's last gain, dB (an f32's bits; the dev harness reads it).
+static GAIN_DB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Window `label` wants sound (`on`) or not; the capture starts with the first window to want it and
 /// stops when none does. Its answer, when it wants it: the frames of the last `RECENT` (none when the
@@ -213,7 +234,10 @@ fn reconcile(s: &mut State, app: &tauri::AppHandle) {
 fn open(synthetic: Synth) -> Result<Box<dyn Source>, String> {
     match synthetic {
         Synth::Off => platform::open(),
-        Synth::Music => Ok(Box::new(Synthetic::default())),
+        Synth::Music(level) => Ok(Box::new(Synthetic {
+            level,
+            ..Synthetic::default()
+        })),
         Synth::Noise => Ok(Box::new(Synthetic {
             noise_only: true,
             ..Synthetic::default()
@@ -259,6 +283,7 @@ fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: Synth) {
             "sound: capturing the {what} sound at {} Hz",
             source.rate()
         ));
+        let mut agc = Agc::new(source.rate());
         let mut analyser = Analyser::new(source.rate());
         let mut samples = Vec::with_capacity(FFT_SIZE);
         let mut next = Instant::now() + FRAME;
@@ -283,6 +308,8 @@ fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: Synth) {
             } else {
                 heard = now;
             }
+            agc.process(&mut samples);
+            GAIN_DB.store(agc.gain_db().to_bits(), Ordering::Relaxed);
             analyser.push(&samples);
             if now < next {
                 continue;
@@ -325,11 +352,17 @@ fn wait(stop: &AtomicBool, how_long: Duration) -> bool {
 /// again), the capture started again if it runs; and what the capture is doing.
 #[cfg(feature = "dev-harness")]
 pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json::Value {
+    // The screen recording permission forgotten for an app (`resetPermission`: its bundle id), so the
+    // system asks again (the Mac's permission step by hand); elsewhere nothing to forget.
+    let reset = params["resetPermission"].as_str().map(reset_permission);
     let mut s = state();
+    let level = params["level"]
+        .as_f64()
+        .map_or(1.0, |l| l.clamp(0.0, 1.0) as f32);
     let asked = match &params["synthetic"] {
-        serde_json::Value::Bool(true) => Some(Synth::Music),
+        serde_json::Value::Bool(true) => Some(Synth::Music(level)),
         serde_json::Value::Bool(false) => Some(Synth::Off),
-        serde_json::Value::String(k) if k == "music" => Some(Synth::Music),
+        serde_json::Value::String(k) if k == "music" => Some(Synth::Music(level)),
         serde_json::Value::String(k) if k == "noise" => Some(Synth::Noise),
         _ => None,
     };
@@ -344,21 +377,146 @@ pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json
             reconcile(&mut s, app);
         }
     }
+    // What the windows were given in the last 2 s: the mean of every band of every frame, and the mean
+    // level (silence, 0).
+    let last = s.recent.back().map_or(0, |f| f.at);
+    let heard: Vec<&Frame> = s.recent.iter().filter(|f| f.at + 2000 > last).collect();
+    // (As f64s rounded to a few places: an f32 widened would read 0.03 as 0.029999999.)
+    let round = |v: f32, places: i32| {
+        let k = 10f64.powi(places);
+        (f64::from(v) * k).round() / k
+    };
+    let mean = |f: &dyn Fn(&Frame) -> f32| {
+        if heard.is_empty() {
+            0.0
+        } else {
+            round(
+                heard.iter().map(|x| f(x)).sum::<f32>() / heard.len() as f32,
+                3,
+            )
+        }
+    };
+    let bands = mean(&|f| f.bands.iter().sum::<f32>() / f.bands.len().max(1) as f32);
+    let level = mean(&|f| f.level);
     // In the keys' order, as either of serde_json's maps writes them.
     serde_json::json!({
+        "bandsMean": bands,
         "capturing": s.source.is_some(),
         "error": s.error,
         "frames": FRAMES.load(Ordering::Relaxed),
+        "gainDb": round(f32::from_bits(GAIN_DB.load(Ordering::Relaxed)), 1),
+        "level": match s.synthetic {
+            Synth::Music(l) => serde_json::json!(round(l, 4)),
+            _ => serde_json::Value::Null,
+        },
+        "levelMean": level,
+        "permissionReset": reset,
         "recent": s.recent.len(),
         "running": s.capture.is_some(),
+        "screenRecording": platform::allowed(),
         "source": s.source,
         "synthetic": match s.synthetic {
             Synth::Off => serde_json::json!(false),
-            Synth::Music => serde_json::json!("music"),
+            Synth::Music(_) => serde_json::json!("music"),
             Synth::Noise => serde_json::json!("noise"),
         },
         "wanting": s.wanting.iter().collect::<Vec<_>>(),
     })
+}
+
+/// The automatic gain: what is heard brought toward `TARGET_DB` before it is analysed, so loud and quiet
+/// music give the same range. Its loudness (mean power) follows the sound, quickly up and slowly down, and
+/// the gain is what brings that loudness to the target, held between `MIN_GAIN_DB` and `MAX_GAIN_DB`: a
+/// sound the same but for its level comes out the same, and silence comes out silent. It starts at the
+/// first sound heard (not from a guess), so the capture's first frames are already levelled.
+struct Agc {
+    /// The loudness followed, mean power; None until something is heard.
+    power: Option<f32>,
+    /// How far it follows each block toward a louder block's power, and toward a quieter one's.
+    up: f32,
+    down: f32,
+    /// The samples of a block (about 10 ms), and the block's power so far.
+    block: usize,
+    sum: f32,
+    n: usize,
+    gain: f32,
+}
+
+impl Agc {
+    fn new(rate: u32) -> Self {
+        let rate = rate.max(8000) as f32;
+        let block = (rate / 100.0) as usize;
+        let dt = block as f32 / rate;
+        Agc {
+            power: None,
+            up: 1.0 - (-dt / AGC_ATTACK).exp(),
+            down: 1.0 - (-dt / AGC_RELEASE).exp(),
+            block,
+            sum: 0.0,
+            n: 0,
+            gain: 1.0,
+        }
+    }
+
+    fn process(&mut self, samples: &mut [f32]) {
+        for s in samples.iter_mut() {
+            let x = if s.is_finite() { *s } else { 0.0 };
+            *s = x * self.gain;
+            self.sum += x * x;
+            self.n += 1;
+            if self.n < self.block {
+                continue;
+            }
+            let p = self.sum / self.n as f32;
+            (self.sum, self.n) = (0.0, 0);
+            let power = match self.power {
+                // It starts at the first block heard.
+                None if p > 0.0 => p,
+                None => continue,
+                Some(was) => was + (p - was) * if p > was { self.up } else { self.down },
+            };
+            self.power = Some(power);
+            self.gain = (db_power(TARGET_DB) / power.max(1e-30))
+                .sqrt()
+                .clamp(db_gain(MIN_GAIN_DB), db_gain(MAX_GAIN_DB));
+        }
+    }
+
+    fn gain_db(&self) -> f32 {
+        20.0 * self.gain.log10()
+    }
+}
+
+fn db_power(db: f32) -> f32 {
+    10f32.powf(db / 10.0)
+}
+
+fn db_gain(db: f32) -> f32 {
+    10f32.powf(db / 20.0)
+}
+
+/// `tccutil reset ScreenCapture <app>` on the Mac: the app's screen recording permission forgotten.
+#[cfg(feature = "dev-harness")]
+fn reset_permission(app: &str) -> Result<(), String> {
+    if app.is_empty()
+        || !app
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    {
+        return Err(format!("not a bundle id: {app}"));
+    }
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    let out = std::process::Command::new("/usr/bin/tccutil")
+        .args(["reset", "ScreenCapture", app])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
 }
 
 /// Samples made into frames: the last FFT_SIZE samples' spectrum in BANDS log-spaced bands, and their
@@ -453,7 +611,13 @@ impl Analyser {
         }
         let rms = (sum / (FFT_SIZE / 4) as f32).sqrt();
         let db = 20.0 * rms.max(1e-9).log10();
-        self.level = ease(self.level, ((db + 60.0) / 60.0).clamp(0.0, 1.0));
+        // After the gain the sound's loudness is about TARGET_DB: that is LEVEL_AT, and each dB louder or
+        // quieter moves it 1/LEVEL_DB (the pages' slow gates open at 0.35 to 0.5: a passage louder than
+        // what came before, kept up).
+        self.level = ease(
+            self.level,
+            (LEVEL_AT + (db - TARGET_DB) / LEVEL_DB).clamp(0.0, 1.0),
+        );
         Frame {
             bands: self.bands.iter().map(|v| round3(*v)).collect(),
             level: round3(self.level),
@@ -517,12 +681,25 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 
 /// Made-up sound for the dev harness, made as the time passes: music (a kick twice a second, a bass line,
 /// a chord and a hiss of hats), or white noise whose level changes every 1.5 s.
-#[derive(Default)]
 struct Synthetic {
     t: u64,
     started: Option<Instant>,
     noise: u32,
     noise_only: bool,
+    /// The music's level: 1, its own.
+    level: f32,
+}
+
+impl Default for Synthetic {
+    fn default() -> Self {
+        Synthetic {
+            t: 0,
+            started: None,
+            noise: 0,
+            noise_only: false,
+            level: 1.0,
+        }
+    }
 }
 
 impl Source for Synthetic {
@@ -534,36 +711,40 @@ impl Source for Synthetic {
         std::thread::sleep(Duration::from_millis(10));
         let started = *self.started.get_or_insert_with(Instant::now);
         let due = (started.elapsed().as_secs_f64() * 48_000.0) as u64;
-        let tau = std::f32::consts::TAU;
         while self.t < due {
-            let t = self.t as f32 / 48_000.0;
-            let beat = t * 2.0 % 1.0;
-            let kick =
-                (tau * (50.0 + 90.0 * (-beat * 30.0).exp()) * beat).sin() * (-beat * 8.0).exp();
-            let bass_hz = [55.0, 55.0, 65.4, 49.0][(t / 2.0) as usize % 4];
-            let bass = (tau * bass_hz * t).sin() * 0.3;
-            let chord: f32 = [220.0, 277.2, 329.6]
-                .iter()
-                .map(|f| (tau * f * t).sin())
-                .sum::<f32>()
-                * 0.06
-                * (0.6 + 0.4 * (tau * 0.25 * t).sin());
-            self.noise = self
-                .noise
-                .wrapping_mul(1_664_525)
-                .wrapping_add(1_013_904_223);
-            let hiss = (self.noise >> 9) as f32 / (1u32 << 23) as f32 - 0.5;
-            if self.noise_only {
-                let level = [0.05, 0.4, 1.0, 0.15, 0.7][(t / 1.5) as usize % 5];
-                out.push((hiss * 2.0 * level).clamp(-1.0, 1.0));
-                self.t += 1;
-                continue;
-            }
-            let hat = hiss * 0.25 * (-((t * 4.0 + 0.5) % 1.0) * 20.0).exp();
-            out.push((kick * 0.6 + bass + chord + hat).clamp(-1.0, 1.0));
-            self.t += 1;
+            out.push(self.next_sample());
         }
         Ok(())
+    }
+}
+
+impl Synthetic {
+    /// The next sample (at 48 kHz).
+    fn next_sample(&mut self) -> f32 {
+        let t = self.t as f32 / 48_000.0;
+        self.t += 1;
+        let tau = std::f32::consts::TAU;
+        self.noise = self
+            .noise
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        let hiss = (self.noise >> 9) as f32 / (1u32 << 23) as f32 - 0.5;
+        if self.noise_only {
+            let level = [0.05, 0.4, 1.0, 0.15, 0.7][(t / 1.5) as usize % 5];
+            return (hiss * 2.0 * level).clamp(-1.0, 1.0);
+        }
+        let beat = t * 2.0 % 1.0;
+        let kick = (tau * (50.0 + 90.0 * (-beat * 30.0).exp()) * beat).sin() * (-beat * 8.0).exp();
+        let bass_hz = [55.0, 55.0, 65.4, 49.0][(t / 2.0) as usize % 4];
+        let bass = (tau * bass_hz * t).sin() * 0.3;
+        let chord: f32 = [220.0, 277.2, 329.6]
+            .iter()
+            .map(|f| (tau * f * t).sin())
+            .sum::<f32>()
+            * 0.06
+            * (0.6 + 0.4 * (tau * 0.25 * t).sin());
+        let hat = hiss * 0.25 * (-((t * 4.0 + 0.5) % 1.0) * 20.0).exp();
+        (kick * 0.6 + bass + chord + hat).clamp(-1.0, 1.0) * self.level
     }
 }
 
@@ -597,6 +778,12 @@ mod platform {
 
     // The interfaces are the capture thread's alone, made and used there (COM's multithreaded apartment).
     unsafe impl Send for Loopback {}
+
+    /// Whether the system lets Termpaper capture its sound without asking: not asked here.
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
+    pub fn allowed() -> Option<bool> {
+        None
+    }
 
     pub fn open() -> Result<Box<dyn Source>, String> {
         unsafe { open_loopback() }
@@ -808,6 +995,12 @@ mod platform {
     // The stream is the capture thread's alone.
     unsafe impl Send for Monitor {}
 
+    /// Whether the system lets Termpaper capture its sound without asking: not asked here.
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
+    pub fn allowed() -> Option<bool> {
+        None
+    }
+
     pub fn open() -> Result<Box<dyn Source>, String> {
         let lib = lib()?;
         let name = CString::new("Termpaper").unwrap();
@@ -881,12 +1074,17 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    pub use crate::system_sound_mac::open;
+    pub use crate::system_sound_mac::{allowed, open};
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod platform {
     use super::Source;
+
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
+    pub fn allowed() -> Option<bool> {
+        None
+    }
 
     pub fn open() -> Result<Box<dyn Source>, String> {
         Err("this system's sound cannot be had".into())
@@ -1062,5 +1260,125 @@ mod tests {
             .iter()
             .fold((1.0f32, 0.0f32), |(l, h), &v| (l.min(v), h.max(v)));
         assert!(hi > 0.5 && hi - lo > 0.1, "{lo}..{hi}");
+    }
+
+    /// `seconds` of the made-up music at `level` through the gain and the analyser, a frame every 33 ms
+    /// (1584 samples): the frames.
+    fn levelled(level: f32, seconds: f32, gain: bool) -> Vec<Frame> {
+        let mut s = Synthetic {
+            level,
+            ..Synthetic::default()
+        };
+        let mut agc = Agc::new(48_000);
+        let mut a = Analyser::new(48_000);
+        let mut frames = Vec::new();
+        for _ in 0..(seconds * 30.3) as usize {
+            let mut buf: Vec<f32> = (0..1584).map(|_| s.next_sample()).collect();
+            if gain {
+                agc.process(&mut buf);
+            }
+            a.push(&buf);
+            frames.push(a.frame());
+        }
+        frames
+    }
+
+    fn mean_band(frames: &[Frame]) -> f32 {
+        frames
+            .iter()
+            .map(|f| f.bands.iter().sum::<f32>() / BANDS as f32)
+            .sum::<f32>()
+            / frames.len() as f32
+    }
+
+    #[test]
+    fn loud_and_quiet_music_give_the_same_bands_once_levelled() {
+        // The same music at its own level and 30 dB quieter: without the gain the quiet one's bands are far
+        // lower; with it, after a few seconds, each band's mean is within a small ratio of the loud one's.
+        let raw_loud = mean_band(&levelled(1.0, 4.0, false)[60..]);
+        let raw_quiet = mean_band(&levelled(0.03, 4.0, false)[60..]);
+        assert!(raw_loud - raw_quiet > 0.2, "{raw_loud} {raw_quiet}");
+        let loud = levelled(1.0, 10.0, true);
+        let quiet = levelled(0.03, 10.0, true);
+        let (loud, quiet) = (&loud[150..], &quiet[150..]);
+        for b in 0..BANDS {
+            let l = loud.iter().map(|f| f.bands[b]).sum::<f32>() / loud.len() as f32;
+            let q = quiet.iter().map(|f| f.bands[b]).sum::<f32>() / quiet.len() as f32;
+            if l > 0.05 || q > 0.05 {
+                assert!(
+                    q / l > 0.95 && q / l < 1.05,
+                    "band {b}: loud {l}, quiet {q}"
+                );
+            }
+        }
+        let (l, q) = (mean_band(loud), mean_band(quiet));
+        assert!((q / l - 1.0).abs() < 0.03, "loud {l}, quiet {q}");
+        // Levelled, the bands have room both ways: not pinned at the top, not lost at the bottom.
+        assert!(l > 0.25 && l < 0.7, "{l}");
+        let level = loud.iter().map(|f| f.level).sum::<f32>() / loud.len() as f32;
+        assert!(level > 0.2 && level < 0.6, "{level}");
+    }
+
+    #[test]
+    fn the_gain_follows_a_change_of_level_within_seconds() {
+        // Loud, then 30 dB quieter: the quiet part's bands come back to the loud part's within about 10 s.
+        let mut s = Synthetic::default();
+        let mut agc = Agc::new(48_000);
+        let mut a = Analyser::new(48_000);
+        let mut means = Vec::new();
+        for i in 0..(30.3 * 25.0) as usize {
+            if i == (30.3 * 8.0) as usize {
+                s.level = 0.03;
+            }
+            let mut buf: Vec<f32> = (0..1584).map(|_| s.next_sample()).collect();
+            agc.process(&mut buf);
+            a.push(&buf);
+            means.push(a.frame().bands.iter().sum::<f32>() / BANDS as f32);
+        }
+        let avg = |r: std::ops::Range<usize>| means[r.clone()].iter().sum::<f32>() / r.len() as f32;
+        let before = avg(150..240);
+        let after = avg(600..750);
+        assert!((after / before - 1.0).abs() < 0.05, "{before} {after}");
+        assert!(agc.gain_db() > 15.0, "{}", agc.gain_db());
+    }
+
+    #[test]
+    fn silence_stays_silent_and_a_faint_hiss_is_not_raised_to_music() {
+        let mut agc = Agc::new(48_000);
+        let mut a = Analyser::new(48_000);
+        for _ in 0..300 {
+            let mut buf = vec![0.0f32; 1584];
+            agc.process(&mut buf);
+            assert!(buf.iter().all(|&x| x == 0.0));
+            a.push(&buf);
+        }
+        let f = a.frame();
+        assert!(f.bands.iter().all(|&b| b == 0.0) && f.level == 0.0, "{f:?}");
+        // White noise 70 dB down: the gain no more than its ceiling, the bands still near nothing.
+        let mut agc = Agc::new(48_000);
+        let mut a = Analyser::new(48_000);
+        let mut n = 11u32;
+        let mut f = a.frame();
+        for _ in 0..300 {
+            let mut buf: Vec<f32> = (0..1584)
+                .map(|_| {
+                    n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    ((n >> 9) as f32 / (1u32 << 23) as f32 - 0.5) * 2.0 * 10f32.powf(-70.0 / 20.0)
+                })
+                .collect();
+            agc.process(&mut buf);
+            a.push(&buf);
+            f = a.frame();
+        }
+        assert!(agc.gain_db() <= MAX_GAIN_DB + 0.01, "{}", agc.gain_db());
+        assert!(f.bands.iter().all(|&b| b < 0.1), "{f:?}");
+        assert!(f.level < 0.1, "{f:?}");
+    }
+
+    #[test]
+    fn the_made_up_sound_is_never_given_unless_the_harness_asks() {
+        // The made-up sound is the harness's alone: Termpaper starts with it off (the system's sound, or
+        // nothing), so a page never hears a beat that is not playing.
+        assert_eq!(State::default().synthetic, Synth::Off);
     }
 }

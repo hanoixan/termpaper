@@ -17,6 +17,7 @@ interface Kit {
   };
   start: (o: Record<string, unknown>) => void;
   starsAt: (at: number, seed: number) => number[] & { lift: number[] };
+  amountOf: (strength: number) => number;
 }
 
 const load = (search = ''): Kit => {
@@ -43,6 +44,18 @@ afterEach(() => {
 });
 
 describe('the kit\'s sound', () => {
+  it('takes Sound strength in equal ratios: each step the same factor, 0 none and 1 all', () => {
+    const kit = load();
+    expect(kit.amountOf(0)).toBe(0);
+    expect(kit.amountOf(1)).toBe(1);
+    // Each 0.1 of the setting is the same ratio (3 dB), wherever it is, so the top half is not wasted.
+    const ratio = (a: number, b: number) => kit.amountOf(b) / kit.amountOf(a);
+    for (const s of [0.1, 0.3, 0.5, 0.8]) expect(ratio(s, s + 0.1)).toBeCloseTo(ratio(0.9, 1), 6);
+    expect(20 * Math.log10(ratio(0.9, 1))).toBeCloseTo(3, 6);
+    expect(kit.amountOf(0.5)).toBeLessThan(0.2);
+    expect(kit.amountOf(0.05)).toBeGreaterThan(0);
+  });
+
   it('finds no onset in white noise, whatever its level and however it changes', () => {
     const kit = load();
     const r = numbers(3);
