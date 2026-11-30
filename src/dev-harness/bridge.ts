@@ -1345,6 +1345,9 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return paneCursor(leafOf(tabs, params).terminal, params);
     case 'ui.textOffset':
       return textOffsetOf(root, params);
+    case 'pane.commandHistory':
+      // What the pane keeps for Previous Commands, and what its next layout save would write of it.
+      return { commands: [...leafOf(tabs, params).commandHistory.commands] };
     case 'pane.headerText':
       return paneHeaderText(leafOf(tabs, params));
     case 'pane.glyph':

@@ -68,6 +68,8 @@ export class CommandHistory {
     this.osc = terminal.parser.registerOscHandler(133, (data) => {
       const buffer = this.terminal.buffer.active;
       const mark = data.charAt(0);
+      // Off: nothing is taken, and what was kept before is forgotten.
+      if (!this.keeping()) this.list = [];
       if (mark === 'B') {
         this.typing = buffer.type === 'normal' ? { row: buffer.baseY + buffer.cursorY, col: buffer.cursorX } : null;
       } else if (mark === 'C') {
@@ -85,6 +87,8 @@ export class CommandHistory {
 
   /** The commands kept, the newest first. */
   get commands(): readonly string[] {
+    // Setting turned off since: what was kept is gone, not just hidden (back on, it starts from nothing).
+    if (this.list.length > 0 && !this.keeping()) this.list = [];
     return this.list;
   }
 
