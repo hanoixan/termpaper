@@ -1621,7 +1621,7 @@
       "id": "claude",
       "title": "Claude Code: Shift+Enter, Alt+Enter and Ctrl+Enter start a new line, through the system",
       "kind": "auto",
-      "text": "Where Claude Code is installed (skipped where it is not): it starts in the pane (a question whether to trust the folder answered yes), a real click puts the keyboard in the pane, and through the system's input path (os.key, no window focused) a word, Shift+Enter, a word, Alt+Enter (Option+Enter on the Mac), a word, Ctrl+Enter, a word. Its prompt then shows the four words on four lines: each key started a new line without sending. Escape twice clears the prompt and Ctrl+C twice leaves, sending nothing.",
+      "text": "Where Claude Code is installed (skipped where it is not): it starts in the pane, in plan mode (where it asks whether to trust the check's folder the step fails: that is the user's to answer), a real click puts the keyboard in the pane, and through the system's input path (os.key, no window focused) a word, Shift+Enter, a word, Alt+Enter (Option+Enter on the Mac), a word, Ctrl+Enter, a word. Its prompt then shows the four words on four lines: each key started a new line without sending. Escape twice clears the prompt and Ctrl+C twice leaves, sending nothing.",
       "run": [
         {
           "method": "app.which",
@@ -1677,21 +1677,9 @@
           "platforms": ["linux", "wsl", "macos"]
         },
         {
-          "method": "harness.wait",
-          "params": {
-            "ms": 8000
-          }
-        },
-        {
-          "method": "pane.text",
-          "params": {
-            "screen": true
-          }
-        },
-        {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "Claude Code v[0-9]|trust",
+            "pattern": "Claude Code v[0-9]|trust this folder",
             "timeoutMs": 60000
           }
         },
@@ -1702,23 +1690,17 @@
           }
         },
         {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          },
+          "expect": "Claude Code v[0-9]"
+        },
+        {
           "method": "os.mouse",
           "params": {
             "selector": ".xterm-screen",
             "at": [0.5, 0.95]
-          }
-        },
-        {
-          "method": "os.key",
-          "params": {
-            "key": "Enter"
-          }
-        },
-        {
-          "method": "pane.waitFor",
-          "params": {
-            "pattern": "Claude Code v[0-9]",
-            "timeoutMs": 60000
           }
         },
         {
