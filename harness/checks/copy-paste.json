@@ -3192,7 +3192,7 @@
         {
           "method": "pane.text",
           "params": {},
-          "expect": "(?m)^C9 clipboard-probe ready[^\\n]*\\nC9 read z$"
+          "expect": "(?m)^C9 clipboard-probe ready[^\\n]*\\n(C9 read (\\\\e\\[574[0-9][0-9][;:0-9]*u)+\\n)*C9 read z$"
         },
         {
           "method": "os.key",

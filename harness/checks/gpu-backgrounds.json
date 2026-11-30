@@ -12537,7 +12537,8 @@
           "params": {
             "sampleMs": 3000
           },
-          "expect": "\"cpuPercent\":"
+          "expect": "\"cpuPercent\":",
+          "platforms": ["windows", "linux", "wsl"]
         },
         {
           "method": "dialog.answer",
