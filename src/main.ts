@@ -6,6 +6,7 @@ import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
+import { dropLanding, overStrip, type DropPointer } from './tab-drag';
 import { defaultShellOf, listShells } from './shell-picker';
 import { bindings, tellPagesKeys } from './key-bindings';
 import { APP_ACTION_EVENT, runAppAction } from './app-actions';
@@ -621,10 +622,22 @@ async function main() {
 
   // Cross-window drag hover — show placeholder in target window's tab bar
   let dragCache: { scaleFactor: number; posX: number; posY: number } | null = null;
+  // Where no window knows its place on the screen (Wayland), the pointer over this window as Rust reads it
+  // (`drop_pointer`); null where the windows' places and the drag's screen point tell (Windows, macOS, X11).
+  const dropPointer = () => invoke<DropPointer | null>('drop_pointer').catch((e) => {
+    log.warn('tab', 'drop_pointer failed:', e);
+    return null;
+  });
+  // Asked once: whether the windows' places are known. Where they are not, a drag's screen point is the
+  // dragging window's own and says nothing of this one, so no placeholder follows it here (Wayland gives
+  // the pointer to the dragging window alone until the drop).
+  let placesKnown: Promise<boolean> | null = null;
 
   const showDropPlaceholder = async ({ screenX, screenY, sourceLabel }: { screenX: number; screenY: number; sourceLabel: string }) => {
     // Don't show placeholder in source window
     if (sourceLabel === win.label) return;
+    placesKnown ??= dropPointer().then((p) => p === null);
+    if (!(await placesKnown)) return;
 
     // Cache window geometry on first event of a drag
     if (!dragCache) {
@@ -636,14 +649,7 @@ async function main() {
     const localX = screenX - dragCache.posX;
     const localY = screenY - dragCache.posY;
 
-    const tabBarRect = tabBar.getBoundingClientRect();
-    const inTabBar =
-      localY >= tabBarRect.top - 20 &&
-      localY <= tabBarRect.bottom + 20 &&
-      localX >= tabBarRect.left &&
-      localX <= tabBarRect.right;
-
-    if (inTabBar) {
+    if (overStrip(localX, localY, tabBar.getBoundingClientRect())) {
       tabManager.showExternalDropPlaceholder(localX);
     } else {
       tabManager.hideExternalDropPlaceholder();
@@ -671,31 +677,36 @@ async function main() {
     // Don't adopt our own drop
     if (sourceLabel === win.label) return;
 
-    // Hit-test: convert physical pixels to logical to match screenX/screenY
-    const scaleFactor = await win.scaleFactor();
-    const pos = (await win.outerPosition()).toLogical(scaleFactor);
-    const size = (await win.outerSize()).toLogical(scaleFactor);
-
-    if (
-      screenX >= pos.x &&
-      screenX <= pos.x + size.width &&
-      screenY >= pos.y &&
-      screenY <= pos.y + size.height
-    ) {
-      const dropIndex = tabManager.getExternalDropIndex() ?? undefined;
-      tabManager.hideExternalDropPlaceholder();
-      dragCache = null;
-      // Windows overlapping where it was dropped all try: the first to claim it takes it.
-      const payload = await tabManager.claimTab(token).catch((e) => {
-        log.warn('tab', 'Could not claim the dropped tab:', e);
-        return null;
-      });
-      if (!payload) return;
-      await emit('tab-drop-accepted', { token });
-      tabManager.openCarriedTab(payload, dropIndex);
-      // A termpaper -w window holding a tab from elsewhere is an ordinary, saved window from now on.
-      windowSession?.keep();
+    const pointer = await dropPointer();
+    if (pointer) {
+      // No window knows its place (Wayland): the pointer is over this window or not, as GTK reads it once
+      // the drag's window let it go; where over the strip, the tab goes where it was dropped.
+      const landing = dropLanding(pointer, window.innerWidth, tabBar.getBoundingClientRect());
+      log.info('tab', `A tab dropped (${sourceLabel}): the pointer ${landing ? `over this window at ${Math.round(landing.x)}, ${Math.round(landing.y)}${landing.inStrip ? ', on its tab strip' : ''}` : 'not over this window'}`);
+      if (!landing) return;
+      if (landing.inStrip) tabManager.showExternalDropPlaceholder(landing.x);
+      else tabManager.hideExternalDropPlaceholder();
+    } else {
+      // Hit-test: convert physical pixels to logical to match screenX/screenY
+      const scaleFactor = await win.scaleFactor();
+      const pos = (await win.outerPosition()).toLogical(scaleFactor);
+      const size = (await win.outerSize()).toLogical(scaleFactor);
+      const inside = screenX >= pos.x && screenX <= pos.x + size.width && screenY >= pos.y && screenY <= pos.y + size.height;
+      if (!inside) return;
     }
+    const dropIndex = tabManager.getExternalDropIndex() ?? undefined;
+    tabManager.hideExternalDropPlaceholder();
+    dragCache = null;
+    // Windows overlapping where it was dropped all try: the first to claim it takes it.
+    const payload = await tabManager.claimTab(token).catch((e) => {
+      log.warn('tab', 'Could not claim the dropped tab:', e);
+      return null;
+    });
+    if (!payload) return;
+    await emit('tab-drop-accepted', { token });
+    tabManager.openCarriedTab(payload, dropIndex);
+    // A termpaper -w window holding a tab from elsewhere is an ordinary, saved window from now on.
+    windowSession?.keep();
   };
   await listen<{
     token: string;

@@ -17,6 +17,53 @@ export function tearOffWindowOrigin(
   return { x: screenX - anchor.x, y: screenY - anchor.y };
 }
 
+/**
+ * Where the pointer is over a window a tab was dropped on, as Rust reads it (`drop_pointer`) where no window
+ * knows its place on the screen (Wayland: every window reads 0, 0, and a mouse event's screen point is the
+ * dragging window's own, so the screen point a drop announces cannot be matched to another window). `over`:
+ * the pointer is over this window; `x`, `y` within its web view in logical px; `width`, the web view's.
+ */
+export interface DropPointer {
+  over: boolean;
+  x: number;
+  y: number;
+  width: number;
+}
+
+/** The tab strip's box (a DOMRect's fields), as the hit tests read it. */
+export interface StripBox {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** How far above and below the strip a drop still lands in it. */
+const STRIP_SLACK_PX = 20;
+
+/** Whether a point in this window's page (CSS px) is over its tab strip, or near enough above or below it. */
+export function overStrip(x: number, y: number, strip: StripBox): boolean {
+  return y >= strip.top - STRIP_SLACK_PX && y <= strip.bottom + STRIP_SLACK_PX && x >= strip.left && x <= strip.right;
+}
+
+/**
+ * Where a tab dropped on this window lands, from the pointer Rust read (`DropPointer`): null when the pointer is
+ * not over this window (another takes it, or a new window opens for it); else the point in the page (CSS px:
+ * the web view's logical px scaled by the page's width over the web view's, which a zoom makes differ) and
+ * whether it is over the strip (then the tab goes where it is dropped, else last).
+ */
+export function dropLanding(
+  pointer: DropPointer,
+  innerWidth: number,
+  strip: StripBox,
+): { x: number; y: number; inStrip: boolean } | null {
+  if (!pointer.over) return null;
+  const scale = pointer.width > 0 && innerWidth > 0 ? innerWidth / pointer.width : 1;
+  const x = pointer.x * scale;
+  const y = pointer.y * scale;
+  return { x, y, inStrip: overStrip(x, y, strip) };
+}
+
 /** How near the strip's edge a dragged tab's pointer scrolls the strip. */
 const EDGE_SCROLL_PX = 40;
 /**

@@ -960,6 +960,23 @@ fn claim_tab(
         .map(|(payload, sessions)| serde_json::json!({ "payload": payload, "sessions": sessions }))
 }
 
+/// Where the pointer is over this window, for a tab dropped on it, where no window knows its place on
+/// the screen (Wayland); None where the windows' places and the drop's screen point tell (the page
+/// hit-tests those). On the main thread (not async): GDK is read there.
+#[tauri::command]
+fn drop_pointer(window: tauri::WebviewWindow) -> Option<tear_off::DropPointer> {
+    if let Some(stand_in) = dev_harness::drop_pointer(window.label()) {
+        return Some(stand_in);
+    }
+    #[cfg(target_os = "linux")]
+    return tear_off::linux::drop_pointer(&window);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 /// This window takes over a session (a torn-off tab): its output comes here now.
 #[tauri::command]
 fn adopt_session(
@@ -1587,6 +1604,7 @@ fn app_commands() -> (
         offer_tab,
         retarget_tab,
         claim_tab,
+        drop_pointer,
         run_id,
         set_window_session,
         window_ready,

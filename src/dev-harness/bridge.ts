@@ -55,6 +55,7 @@ import { invoke } from '../invoke';
 import { slidIn } from '../pane-config';
 import { traceBlinks } from './blink-trace';
 import { keysCapture, keyWalk, keysPress } from './keyboard';
+import { dropPoint, tearTo } from './tab-rejoin';
 import { designMetrics, fieldMenu, focusStandIn, paneCursor, paneSettingsClose, settingsSearch, settingsToc, stripView, tabDrag, tabHover } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
@@ -1323,6 +1324,10 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return paneSettingsClose(params);
     case 'tab.drag':
       return tabDrag(params);
+    case 'tab.dropPoint':
+      return dropPoint(params);
+    case 'tab.tearTo':
+      return tearTo(params);
     case 'tab.keySelect': {
       // Tabs chosen from the keyboard, as tab focus mode does it (Alt+Left and Alt+Right): `steps` to the
       // right, or to the left where negative. The strip as it shows then (ui-design.ts stripView).

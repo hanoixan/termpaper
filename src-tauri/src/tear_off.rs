@@ -151,6 +151,72 @@ pub fn claim_tab(
     })
 }
 
+/// Where the pointer is over a window a tab was dropped on (`drop_pointer`), where no window knows its
+/// place on the screen: Wayland, where every window reads 0, 0 and a mouse event's screen point is the
+/// dragging window's own (its surface's), so the drop's screen point matches no other window (perfbox:
+/// a tab could be torn off but never dropped into another window). There the compositor tells each
+/// window whether the pointer is over it: once the drag's button is let go, the window under the
+/// pointer has it. `over`: this window has it; `x`, `y` in its web view (logical px); `width` the web
+/// view's, so the page can scale to its own CSS px (src/tab-drag.ts `dropLanding`).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct DropPointer {
+    pub over: bool,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+}
+
+#[cfg(target_os = "linux")]
+pub mod linux {
+    use super::DropPointer;
+    use gtk::prelude::*;
+
+    /// The pointer over `window`, as GDK has it, on Wayland; None on X11 (there the windows' places
+    /// are known, and the page hit-tests the drop's screen point). On the main thread.
+    pub fn drop_pointer(window: &tauri::WebviewWindow) -> Option<DropPointer> {
+        let display = gtk::gdk::Display::default()?;
+        if !display.type_().name().contains("Wayland") {
+            return None;
+        }
+        let gtk_window = window.gtk_window().ok()?;
+        let vbox = window.default_vbox().ok()?;
+        let width = f64::from(vbox.allocated_width());
+        let not_over = DropPointer {
+            over: false,
+            x: 0.0,
+            y: 0.0,
+            width,
+        };
+        let (Some(top), Some(pointer)) = (
+            gtk_window.window(),
+            display.default_seat().and_then(|s| s.pointer()),
+        ) else {
+            return Some(not_over);
+        };
+        // The surface the pointer is over (Wayland's pointer focus), and the point in it: walked up to
+        // its toplevel, which must be this window's.
+        let (mut under, mut x, mut y) = pointer.window_at_position_double();
+        loop {
+            match under {
+                Some(w) if w == top => break,
+                Some(w) => {
+                    (x, y) = w.coords_to_parent(x, y);
+                    under = w.parent();
+                }
+                None => return Some(not_over),
+            }
+        }
+        // From the window's own surface to its content (a frame's shadow or border aside).
+        let (x, y) = gtk_window.translate_coordinates(&vbox, x.round() as i32, y.round() as i32)?;
+        Some(DropPointer {
+            over: true,
+            x: f64::from(x),
+            y: f64::from(y),
+            width,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

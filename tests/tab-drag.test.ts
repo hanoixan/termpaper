@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { TabDragController, tearOffWindowOrigin } from '../src/tab-drag';
+import { TabDragController, dropLanding, overStrip, tearOffWindowOrigin } from '../src/tab-drag';
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
   return {
@@ -151,5 +151,33 @@ describe('TabDragController: a drag abandoned', () => {
     const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     document.dispatchEvent(esc);
     expect(esc.defaultPrevented).toBe(false);
+  });
+});
+
+describe('a tab dropped where no window knows its place (Wayland)', () => {
+  const strip = { left: 100, right: 500, top: 0, bottom: 32 };
+
+  it('lands nowhere here when the pointer is over another window', () => {
+    expect(dropLanding({ over: false, x: 0, y: 0, width: 800 }, 800, strip)).toBeNull();
+  });
+
+  it('lands on the strip where the pointer is over it', () => {
+    expect(dropLanding({ over: true, x: 150, y: 16, width: 800 }, 800, strip)).toEqual({ x: 150, y: 16, inStrip: true });
+  });
+
+  it('lands in the window, off the strip, below it', () => {
+    expect(dropLanding({ over: true, x: 150, y: 300, width: 800 }, 800, strip)?.inStrip).toBe(false);
+  });
+
+  it('scales the web view point to the page CSS px (a zoomed page)', () => {
+    // The page zoomed to 200%: 400 CSS px across an 800 px web view.
+    expect(dropLanding({ over: true, x: 300, y: 20, width: 800 }, 400, strip)).toEqual({ x: 150, y: 10, inStrip: true });
+  });
+
+  it('takes the strip with 20 px of slack above and below, never past its ends', () => {
+    expect(overStrip(150, 52, strip)).toBe(true);
+    expect(overStrip(150, 53, strip)).toBe(false);
+    expect(overStrip(99, 16, strip)).toBe(false);
+    expect(overStrip(501, 16, strip)).toBe(false);
   });
 });
