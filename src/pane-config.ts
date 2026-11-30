@@ -28,6 +28,7 @@ import { getSettings } from './settings';
 import { wireSlider } from './slider';
 import type { PaneBackground } from './layout';
 import { SettingsToc } from './settings-toc';
+import { KeyNav } from './settings-keynav';
 
 let open: HTMLElement | null = null;
 /** The open panel's close, as Escape closes it (the pane's terminal takes the keyboard back). */
@@ -425,6 +426,8 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
 
   addBackground(addGroup(body, toc, 'background', 'Background'), actions);
   toc.refresh();
+  // The keys between its controls, and a field's selection and typing (settings-keynav.ts), as Settings has them.
+  const nav = new KeyNav({ root: panel, toc, view: body });
 
   /** The shell list, then the warning; on yes, the chosen shell replaces the pane's. */
   async function chooseShell(): Promise<void> {
@@ -478,10 +481,10 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
       hideFieldMenu();
       return;
     }
-    if (e.key === 'Escape' || (e.key === 'Enter' && e.target instanceof HTMLInputElement)) {
-      e.preventDefault();
-      finish();
-    }
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    // A field being typed in goes back to its selection; else Esc closes the panel.
+    if (!nav.escape()) finish();
   });
   panel.addEventListener('keyup', (e) => e.stopPropagation());
 
@@ -509,8 +512,8 @@ interface Box {
 }
 
 /**
- * The slide-in's width (dialogs.css), or the pane's where it is narrower: its settings' 280 px and its table
- * of contents' 90.
+ * The slide-in's width (dialogs.css), or the pane's where it is narrower: its settings' 272 px and its table
+ * of contents' 98.
  * @internal Exported for its tests.
  */
 export const PANEL_PX = 370;

@@ -686,7 +686,7 @@
     {
       "id": "pane-settings",
       "title": "The gear's Pane Settings slide in on the pane, and slide out as Settings does",
-      "text": "The pane's gear pressed: Pane Settings slide in along the pane's right side, from under its bar to its bottom, 370 px wide (280 px of settings and its 90 px table of contents; the pane's width where narrower), and no menu shows. It lies over the pane: the pane's text never moves, the pane never scrolls, and its size in cells stays, through the slide. Closed by Escape, by its × and by a press on the pane, each time it slides out to the right in the Settings panel's time and easing (0.2 s, ease), and goes.",
+      "text": "The pane's gear pressed: Pane Settings slide in along the pane's right side, from under its bar to its bottom, 370 px wide (272 px of settings and its 98 px table of contents; the pane's width where narrower), and no menu shows. It lies over the pane: the pane's text never moves, the pane never scrolls, and its size in cells stays, through the slide. Closed by Escape, by its × and by a press on the pane, each time it slides out to the right in the Settings panel's time and easing (0.2 s, ease), and goes.",
       "kind": "auto",
       "run": [
         {
@@ -807,12 +807,12 @@
       "id": "settings-toc",
       "watches": ["src/settings-toc.ts", "src/settings-panel.ts", "src/pane-config.ts", "src/styles/settings.css", "src/styles/dialogs.css"],
       "title": "Settings' and Pane Settings' table of contents: the owner's sections, each pressed scrolls to it",
-      "text": "Settings' table of contents names the owner's sections in order (settings-order.md: Page Content, Keyboard, Clipboard, Cursor, Font, Colors, Background, Panes, Tabs, Window, Startup, Advanced, and Updates where it shows), each two words at most, in a 90 px column of the 370 px panel. Each entry pressed (the page's own click) scrolls its section's heading to the top of the settings' scroll view (or the view to its end, for a section near it), marks the entry, and scrolls nothing else; Down moves the keyboard to the next entry and marks it, Enter gives the keyboard to that section's first control. Every setting's row is there once. The same in a pane's Pane Settings: Shell, then Background.",
+      "text": "Settings' table of contents names the owner's sections in order (settings-order.md: Content, Keyboard, Clipboard, Cursor, Font, Colors, Background, Panes, Tabs, Window, Startup, Advanced, and Updates where it shows), each two words at most, in a 98 px column of the 370 px panel. Each entry pressed (the page's own click) scrolls its section's heading to the top of the settings' scroll view (or the view to its end, for a section near it), marks the entry, and scrolls nothing else; Down moves the keyboard to the next entry and marks it, Enter gives the keyboard to that section's first control. Every setting's row is there once. The same in a pane's Pane Settings: Shell, then Background.",
       "kind": "auto",
       "run": [
         {
           "method": "settings.toc",
-          "expect": "\"downMoves\":true,\"enterEnters\":true,\"keysOnce\":true,\"missed\":\\[\\],\"names\":\\[\"Page Content\",\"Keyboard\",\"Clipboard\",\"Cursor\",\"Font\",\"Colors\",\"Background\",\"Panes\",\"Tabs\",\"Window\",\"Startup\",\"Advanced\"(,\"Updates\")?\\],\"panelWidth\":370,\"reachedAll\":true,\"shortNames\":true,\"tocWidth\":90,\"unmarked\":\\[\\],\"viewOnly\":true"
+          "expect": "\"downMoves\":true,\"enterEnters\":true,\"keysOnce\":true,\"missed\":\\[\\],\"names\":\\[\"Content\",\"Keyboard\",\"Clipboard\",\"Cursor\",\"Font\",\"Colors\",\"Background\",\"Panes\",\"Tabs\",\"Window\",\"Startup\",\"Advanced\"(,\"Updates\")?\\],\"panelWidth\":370,\"reachedAll\":true,\"shortNames\":true,\"tocWidth\":98,\"unmarked\":\\[\\],\"viewOnly\":true"
         },
         {
           "method": "pane.gear",
@@ -823,7 +823,7 @@
           "params": {
             "panel": "pane"
           },
-          "expect": "\"downMoves\":true,\"enterEnters\":true,\"keysOnce\":true,\"missed\":\\[\\],\"names\":\\[\"Shell\",\"Background\"\\],.*\"reachedAll\":true,\"shortNames\":true,\"tocWidth\":90,\"unmarked\":\\[\\],\"viewOnly\":true"
+          "expect": "\"downMoves\":true,\"enterEnters\":true,\"keysOnce\":true,\"missed\":\\[\\],\"names\":\\[\"Shell\",\"Background\"\\],.*\"reachedAll\":true,\"shortNames\":true,\"tocWidth\":98,\"unmarked\":\\[\\],\"viewOnly\":true"
         },
         {
           "method": "pane.settingsClose",
@@ -844,7 +844,7 @@
     {
       "id": "field-menu",
       "title": "A field's own menu keeps Settings and Pane Settings open, and its commands work",
-      "text": "With a clipboard of the check's own: in Settings' search, the field's menu (a right click, the page's own events) and its Copy copies the field's text and leaves Settings open; Cut empties the field, Paste puts the text back; Esc with the menu open closes the menu alone. The same in Pane Settings' Starting folder: Copy copies and Pane Settings stay open.",
+      "text": "With a clipboard of the check's own: in Settings' search, the field's menu (a right click, the page's own events) and its Copy copies the field's text and leaves Settings open; Cut empties the field, Paste puts the text back; Esc with the menu open closes the menu alone. The same in Pane Settings' Starting folder: Copy copies and Pane Settings stay open; then Esc takes the field from typing (the press that opened its menu gave it typing) back to selection (settings-keynav.ts), and Esc again closes Pane Settings.",
       "kind": "auto",
       "run": [
         {
@@ -1011,6 +1011,20 @@
             "item": "Select All"
           },
           "expect": "\"paneSettingsOpen\":true"
+        },
+        {
+          "method": "ui.key",
+          "params": {
+            "selector": ".pane-config",
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".pane-config-open input[data-keynav=\"selected\"]"
+          },
+          "expect": "^\\[\\{"
         },
         {
           "method": "ui.key",
@@ -1355,7 +1369,7 @@
       "watches": ["src/settings-toc.ts", "src/settings-panel.ts", "src/pane-config.ts", "src/styles/settings.css", "src/styles/dialogs.css"],
       "title": "Settings' and Pane Settings' sections and table of contents by hand",
       "kind": "manual",
-      "text": "Open Settings: the sections run Page Content, Keyboard, Clipboard, Cursor, Font, Colors, Background, Panes, Tabs, Window, Startup, Advanced (then Updates where Termpaper updates itself), each under its name (Keyboard's key bindings right under its heading, the name shown once), and the same names in a column at the panel's left, in Settings' fonts and colours. Click Tabs: its section comes to the top and Tabs is marked; scroll the settings with the wheel: the mark follows the section at the top. Tab to the column (after the search and the ×): each name shows the blue ring; Up and Down move along it, scrolling to each; Enter puts the keyboard in that section. Right click the column: no engine menu. Open a pane's gear: Pane Settings are wider, with Shell and Background in a column at their left, and the same behaviour; nothing in the pane moves.",
+      "text": "Open Settings: the sections run Content, Keyboard, Clipboard, Cursor, Font, Colors, Background, Panes, Tabs, Window, Startup, Advanced (then Updates where Termpaper updates itself), each under its name (Keyboard's key bindings right under its heading, the name shown once), and the same names in a column at the panel's left, in Settings' fonts and colours. Click Tabs: its section comes to the top and Tabs is marked; scroll the settings with the wheel: the mark follows the section at the top. Tab to the column (after the search and the ×): each name shows the blue ring; Up and Down move along it, scrolling to each; Enter puts the keyboard in that section. Right click the column: no engine menu. Open a pane's gear: Pane Settings are wider, with Shell and Background in a column at their left, and the same behaviour; nothing in the pane moves.",
       "answer": {
         "type": "choice",
         "options": [

@@ -17,7 +17,7 @@ describe('Frozen Content Capture (spec 2.6)', () => {
     expect(keys[keys.length - 1]).toBe('frozenContentCapture');
   });
 
-  it('is in Settings > Page Content after Allow Page Content, with its two methods, and saves a change', () => {
+  it('is in Settings > Content after Allow Page Content, with its two methods, and saves a change', () => {
     const changed = vi.fn();
     const panel = new SettingsPanel(changed);
     const selects = [...panel.element.querySelectorAll('.settings-group[data-section="page-content"] select')];

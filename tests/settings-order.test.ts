@@ -12,7 +12,7 @@ import type { Updates } from '../src/updates';
  * as the table of contents and its heading have it, and its settings in order, each as its key and label.
  */
 const GLOBAL: [string, [string, string][]][] = [
-  ['Page Content', [['allowPageContent', 'Allow Page Content'], ['frozenContentCapture', 'Frozen Content Capture']]],
+  ['Content', [['allowPageContent', 'Allow Page Content'], ['frozenContentCapture', 'Frozen Content Capture']]],
   ['Keyboard', [['keyBindings', 'Keyboard']]],
   ['Clipboard', [
     ['ctrlVPastes', 'Ctrl+V pastes'], ['warnMultiLinePaste', 'Warn before a multi-line paste'],

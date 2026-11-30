@@ -83,13 +83,13 @@ function settings(): { panel: SettingsPanel; view: HTMLElement; toc: HTMLElement
 const current = (toc: HTMLElement) => [...toc.querySelectorAll<HTMLElement>('.settings-toc-current')].map((e) => e.dataset.section);
 
 describe("Settings' table of contents", () => {
-  it('sits left of the settings, under the header, the panel 90 px wider for it', () => {
+  it('sits left of the settings, under the header, its column 98 px wide', () => {
     const { panel, toc, view } = settings();
     const main = panel.element.querySelector('.settings-main')!;
     expect([...main.children]).toEqual([toc, view]);
     expect(toc.tagName).toBe('NAV');
     expect(css('settings.css')).toMatch(/\.settings-panel \{[^}]*right: -370px;[^}]*width: 370px;/);
-    expect(css('settings.css')).toMatch(/\.settings-toc, \.pane-config-toc \{[^}]*width: var\(--tp-toc-width, 90px\);/);
+    expect(css('settings.css')).toMatch(/\.settings-toc, \.pane-config-toc \{[^}]*width: var\(--tp-toc-width, 98px\);/);
   });
 
   it('scrolls the section pressed to the top of the scroll view, and marks it', () => {
@@ -178,7 +178,7 @@ describe("Settings' table of contents", () => {
 });
 
 describe("Pane Settings' table of contents", () => {
-  it('names Shell and Background, scrolls to each, and the slide-in is 90 px wider for it', async () => {
+  it('names Shell and Background, scrolls to each, and its column 98 px wide', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     await openPaneConfig(
@@ -204,7 +204,7 @@ describe("Pane Settings' table of contents", () => {
     expect(document.activeElement).toBe(entry('shell'));
     expect(view.scrollTop).toBe(0);
     expect(heard).not.toHaveBeenCalled();
-    // 280 px of settings and 90 of contents: 370, or the pane's width where narrower.
+    // 272 px of settings and 98 of contents: 370, or the pane's width where narrower.
     expect(PANEL_PX).toBe(370);
     expect(css('dialogs.css')).toMatch(/\.pane-config \{[^}]*width: min\(370px, 100%\);/);
     const pane = { left: 0, top: 30, right: 800, bottom: 600, width: 800 };
