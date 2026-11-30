@@ -1,0 +1,55 @@
+{
+  "name": "os-input",
+  "title": "System input reaches the page with no window focused",
+  "description": "The harness's os.key, os.type and os.mouse (src-tauri/src/os_input.rs) give a window's web view keys and mouse buttons through the system's own input path, below the page, so what the engine does with a real key (its accelerators, the text a key types, its menus) is reached by automatic steps; no window takes the desktop's focus. These steps check that the path reaches the page here: typed text at the shell, a modifier with its key, and a right click. Run with -AutoOnly.",
+  "watches": ["src-tauri/src/os_input.rs", "src-tauri/src/dev_harness.rs"],
+  "dependsOn": [],
+  "steps": [
+    {
+      "id": "start",
+      "title": "A shell in the pane",
+      "text": "The default shell starts.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } }
+      ]
+    },
+    {
+      "id": "type",
+      "title": "A click on the pane, then typed text and Enter, reach the shell",
+      "text": "os.mouse clicks the pane's text (the pane takes the keyboard), os.type types echo os-typed-42 and os.key presses Enter: the shell prints os-typed-42.",
+      "kind": "auto",
+      "run": [
+        { "method": "os.mouse", "params": { "selector": ".xterm-screen" } },
+        { "method": "os.type", "params": { "text": "echo os-typed-42" } },
+        { "method": "os.key", "params": { "key": "Enter" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^os-typed-42", "timeoutMs": 8000 } }
+      ]
+    },
+    {
+      "id": "modifiers",
+      "title": "Windows: a key with Ctrl, Shift and Alt reaches a console program with them",
+      "text": "keys_probe.py reads the console's input records: Ctrl+Enter, Shift+Enter and Alt+Enter, pressed through the system, each reach it with its modifier.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        { "method": "pane.run", "params": { "command": "py \"{{checks}}\\assets\\keys_probe.py\" --tag O1" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^O1 keys-probe ready", "timeoutMs": 30000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "os.key", "params": { "key": "Enter", "ctrl": true } },
+        { "method": "os.key", "params": { "key": "Enter", "shift": true } },
+        { "method": "os.key", "params": { "key": "Enter", "alt": true } },
+        { "method": "pane.text", "params": {} },
+        { "method": "pane.waitFor", "params": { "pattern": "^O1 key down vk=13 sc=28 ch=10 ctrl=1 shift=0 alt=0", "timeoutMs": 8000 } },
+        { "method": "pane.waitFor", "params": { "pattern": "^O1 key down vk=13 sc=28 ch=13 ctrl=0 shift=1 alt=0", "timeoutMs": 8000 } },
+        { "method": "pane.waitFor", "params": { "pattern": "^O1 key down vk=13 sc=28 ch=13 ctrl=0 shift=0 alt=1", "timeoutMs": 8000 } },
+        { "method": "pane.send", "params": { "text": "\u0003" } },
+        { "method": "harness.wait", "params": { "ms": 1000 } }
+      ]
+    }
+  ]
+}

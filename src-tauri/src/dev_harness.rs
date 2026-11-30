@@ -190,7 +190,9 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 69] = [
+    const PAGE_METHODS: [&str; 71] = [
+        "pane.textBox",
+        "pane.pageBox",
         "background.state",
         "background.stats",
         "background.points",
@@ -558,6 +560,11 @@ mod live {
                 "window.move" => move_window(app, &params),
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),
+                // Keys and the mouse through the system's input path to the web view, no focus taken
+                // (os_input.rs).
+                "os.key" => os_key(app, &params),
+                "os.type" => os_type(app, &params),
+                "os.mouse" => os_mouse(app, &params),
                 "background.render" => background_render(app, params),
                 "background.truth" => background_truth(app, params),
                 "background.drag" => background_drag(app, params),
@@ -568,6 +575,7 @@ mod live {
                 "window.captionPresses" => caption_presses(app, &params),
                 "window.captionClick" => caption_click(app, &params),
                 "window.showQuietly" => show_quietly(app, &params),
+                "window.minimizeQuietly" => minimize_quietly(app, &params),
                 "window.captionPaint" => caption_paint(app, &params),
                 "dialog.answer" => dialog_answer(app, &params),
                 // The links the app was asked to open, taken instead of opened (links.rs).
@@ -1045,6 +1053,125 @@ mod live {
         }
     }
 
+    /// os.key: a key through the system's input path to window `window`'s web view (os_input.rs).
+    fn os_key(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let done = crate::os_input::key(&window, params).map_err(RpcError::failed)?;
+        settle(params);
+        Ok(done)
+    }
+
+    /// os.type: text typed a key at a time, through the system's input path.
+    fn os_type(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let text = params["text"].as_str().ok_or("os.type needs a text")?;
+        for c in text.chars() {
+            let mut p = params.clone();
+            p["key"] = json!(c.to_string());
+            crate::os_input::key(&window, &p).map_err(RpcError::failed)?;
+        }
+        settle(params);
+        Ok(json!({ "typed": text.chars().count() }))
+    }
+
+    /// A pause after a system input, for what it does to show (`settleMs`, 150 by default).
+    fn settle(params: &Value) {
+        let ms = params["settleMs"].as_u64().unwrap_or(150).min(5000);
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+
+    /// Where an os.mouse lands, CSS px of the page: element `selector` (the `index`th match, with `text`
+    /// when given) at `at` (fractions of its box, the middle by default), or `x`, `y`.
+    fn page_point(
+        app: &tauri::AppHandle,
+        params: &Value,
+        key: &str,
+    ) -> Result<(f64, f64), RpcError> {
+        let p = if key.is_empty() {
+            params.clone()
+        } else {
+            params[key].clone()
+        };
+        if let (Some(x), Some(y)) = (p["x"].as_f64(), p["y"].as_f64()) {
+            return Ok((x, y));
+        }
+        let at = p["at"].as_array();
+        let fx = at
+            .and_then(|a| a.first())
+            .and_then(Value::as_f64)
+            .unwrap_or(0.5);
+        let fy = at
+            .and_then(|a| a.get(1))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.5);
+        // Text on a pane's screen (`onText`, a regular expression), in pane `pane` of the window.
+        if let Some(text) = p["onText"].as_str() {
+            let mut ask = json!({ "window": label_of(params), "text": text });
+            if !p["pane"].is_null() {
+                ask["pane"] = p["pane"].clone();
+            }
+            let r = ask_page(app, "pane.textBox", ask)?;
+            let n = |k: &str| r[k].as_f64().unwrap_or(0.0);
+            return Ok((n("left") + n("width") * fx, n("top") + n("height") * fy));
+        }
+        // One of a pane's pages (`onPage`: content or canvas, with `index`).
+        if let Some(kind) = p["onPage"].as_str() {
+            let mut ask = json!({ "window": label_of(params), "page": kind, "index": p["index"].as_u64().unwrap_or(0) });
+            if !p["pane"].is_null() {
+                ask["pane"] = p["pane"].clone();
+            }
+            let r = ask_page(app, "pane.pageBox", ask)?;
+            let n = |k: &str| r[k].as_f64().unwrap_or(0.0);
+            return Ok((n("left") + n("width") * fx, n("top") + n("height") * fy));
+        }
+        let selector = p["selector"]
+            .as_str()
+            .ok_or("os.mouse needs a selector, onText, onPage, or x and y")?;
+        let found = ask_page(
+            app,
+            "ui.query",
+            json!({ "window": label_of(params), "selector": selector, "rects": true }),
+        )?;
+        let text = p["text"].as_str();
+        let index = p["index"].as_u64().unwrap_or(0) as usize;
+        let el = found
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["shown"] == json!(true))
+            .filter(|e| text.is_none_or(|t| e["text"].as_str().unwrap_or("").contains(t)))
+            .nth(index)
+            .ok_or_else(|| RpcError::failed(format!("nothing shown matches {selector}")))?;
+        let r = &el["rect"];
+        let n = |k: &str| r[k].as_f64().unwrap_or(0.0);
+        Ok((n("left") + n("width") * fx, n("top") + n("height") * fy))
+    }
+
+    /// os.mouse: a click (or `action`: double, down, up, move, drag to `to`, wheel by `deltaY`) of `button`
+    /// (0 left, 1 middle, 2 right) through the system's input path, with `shift`, `ctrl`, `alt`.
+    fn os_mouse(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let (x, y) = page_point(app, params, "")?;
+        let to = if params["to"].is_object() {
+            Some(page_point(app, params, "to")?)
+        } else {
+            None
+        };
+        let m = crate::os_input::Mouse {
+            x,
+            y,
+            button: params["button"].as_u64().unwrap_or(0).min(2) as u8,
+            action: params["action"].as_str().unwrap_or("click").to_string(),
+            to,
+            delta_y: params["deltaY"].as_f64().unwrap_or(100.0),
+            mods: crate::os_input::Mods::of(params),
+        };
+        let mut done = crate::os_input::mouse(&window, &m, params).map_err(RpcError::failed)?;
+        done["at"] = json!([x.round(), y.round()]);
+        settle(params);
+        Ok(done)
+    }
+
     /// Where `program` is: a path that exists, or a name found on PATH; an error saying it is not here.
     fn which(params: &Value) -> Result<Value, RpcError> {
         let program = params["program"]
@@ -1055,7 +1182,15 @@ mod live {
             path.is_file().then(|| path.to_path_buf())
         } else {
             which::which(program).ok()
-        };
+        }
+        // Or where an installer that does not touch PATH put it, under the home folder (`orHome`:
+        // .local/bin/claude), since the app's own PATH may lack what the user's shell adds.
+        .or_else(|| {
+            let rest = params["orHome"].as_str()?;
+            let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+            let p = std::path::Path::new(&home).join(rest);
+            p.is_file().then_some(p)
+        });
         match found {
             Some(p) => Ok(json!({ "path": p.to_string_lossy() })),
             None => Err(RpcError::failed(format!("{program} is not here"))),
@@ -2037,6 +2172,34 @@ mod live {
             let _ = window;
             Err(RpcError::failed("only on Windows"))
         }
+    }
+
+    /// A window minimized as the system minimizes one, never activating another (Windows: SW_SHOWMINNOACTIVE;
+    /// elsewhere the window's own minimize); then every window, as window.list has them.
+    fn minimize_quietly(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        #[cfg(windows)]
+        {
+            #[link(name = "user32")]
+            extern "system" {
+                fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+            }
+            let hwnd = window
+                .hwnd()
+                .map_err(|e| RpcError::failed(e.to_string()))?
+                .0 as isize;
+            window
+                .run_on_main_thread(move || unsafe {
+                    ShowWindow(hwnd, 7);
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+        }
+        #[cfg(not(windows))]
+        window
+            .minimize()
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        std::thread::sleep(Duration::from_millis(700));
+        Ok(windows(app))
     }
 
     /// A minimized window shown again as it was, never activated (Windows; frame.rs `show_quietly`); then

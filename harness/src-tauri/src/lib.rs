@@ -742,6 +742,10 @@ impl runner::Target for Session {
     fn newest_window(&self) -> Option<String> {
         self.link.newest_window()
     }
+
+    fn cpu_time(&self) -> Option<Duration> {
+        lock(&self.process).as_ref().and_then(Process::cpu_time)
+    }
 }
 
 /// Termpaper's environment in a check list's run: the list's `env`, and the memory recycle off
