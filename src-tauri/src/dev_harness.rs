@@ -254,6 +254,7 @@ mod live {
         "ui.keyWalk",
         "keys.capture",
         "keys.press",
+        "keys.settingsNav",
         "ui.focusStandIn",
         "ui.fieldMenu",
         "pane.settingsClose",

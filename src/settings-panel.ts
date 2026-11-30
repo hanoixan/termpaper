@@ -14,6 +14,7 @@ import { listShells, shellsByName } from './shell-picker';
 import type { Updates } from './updates';
 import { labelMatches, searchTerms } from './settings-search';
 import { SettingsToc } from './settings-toc';
+import { KeyNav } from './settings-keynav';
 import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 import { FOCUSED_CURSORS, UNFOCUSED_CURSORS } from './cursor-style';
 import { TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX } from './tab-look';
@@ -129,6 +130,8 @@ export class SettingsPanel {
   private searchEmpty: HTMLElement | null = null;
   /** The table of contents at the panel's left (settings-toc.ts). */
   private toc: SettingsToc;
+  /** The keys between its controls, and a field's selection and typing (settings-keynav.ts). */
+  private nav: KeyNav;
 
   constructor(onChanged: SettingChanged, platform: PanelPlatform = { windowOpacity: true }) {
     this.onChanged = onChanged;
@@ -177,7 +180,7 @@ export class SettingsPanel {
 
     // The sections, in the owner's order (settings-order.md), each under its heading and named in the table
     // of contents at the panel's left (settings-toc.ts).
-    const content = this.addGroup('page-content', 'Page Content');
+    const content = this.addGroup('page-content', 'Content');
     this.addSelect(content, 'allowPageContent', 'Allow Page Content', CONTENT_MODES.map(({ value, label }) => ({ value, label })));
     // RFC 11: say what each lets output do.
     this.addHint(content, CONTENT_MODES.map((m) => `${m.label}: ${m.note}.`).join(' '));
@@ -317,6 +320,7 @@ export class SettingsPanel {
     main.className = 'settings-main';
     main.append(this.toc.element, body);
     this.el.appendChild(main);
+    this.nav = new KeyNav({ root: this.el, toc: this.toc, view: body, head: search });
   }
 
   /**
@@ -1173,7 +1177,8 @@ export class SettingsPanel {
   }
 
   /**
-   * Open the panel. It takes the keyboard (keys meant for it never reach the terminal that had it), and
+   * Open the panel. It takes the keyboard (keys meant for it never reach the terminal that had it), its search
+   * selected (settings-keynav.ts: a printable key starts a search), and
    * while it is open: Esc closes it and goes no further (never to a shell); a press of any button
    * outside it closes it and goes on to what it lands on; a press in a program's page closes it too.
    */
@@ -1185,7 +1190,8 @@ export class SettingsPanel {
     this.el.classList.add('settings-panel-open');
     const active = document.activeElement;
     this.returnFocus = active && active !== document.body && !this.el.contains(active) ? active : null;
-    this.el.focus({ preventScroll: true });
+    this.nav.focus(this.searchInput);
+    if (document.activeElement !== this.searchInput) this.el.focus({ preventScroll: true });
     this.whileOpen = new AbortController();
     const { signal } = this.whileOpen;
     // Capture on the window: before the terminal (xterm) or anything else hears it.
@@ -1202,6 +1208,8 @@ export class SettingsPanel {
       }
       e.preventDefault();
       e.stopImmediatePropagation();
+      // A field being typed in: back to its selection (settings-keynav.ts).
+      if (this.nav.escape()) return;
       // In the search, with a phrase: Esc clears it first.
       if (document.activeElement === this.searchInput && this.searchInput.value) this.clearSearch();
       else this.close();
@@ -1263,16 +1271,15 @@ export class SettingsPanel {
   }
 
   /**
-   * The Open Settings key: opens the panel; open already, the keyboard goes to its search (Escape alone
-   * closes the panel).
+   * The Open Settings key: opens the panel; open already, the keyboard goes to its search, to type in, its
+   * phrase selected (Escape alone closes the panel).
    */
   openOrSearch(): void {
     if (!this.isOpen) {
       this.open();
       return;
     }
-    this.searchInput.focus({ preventScroll: true });
-    this.searchInput.select();
+    this.nav.typeIn(this.searchInput);
   }
 
   /** The search emptied: every setting shows again. */

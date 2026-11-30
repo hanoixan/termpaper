@@ -4,7 +4,7 @@
  * view (the view alone: nothing around it scrolls, as a pane under Pane Settings never does), and the one
  * whose section is at the view's top is marked as the view scrolls. Termpaper's own buttons, in the Tab order:
  * Up and Down (Home, End) move between them, scrolling to each; Enter or Space on one gives the keyboard to
- * its section's first control.
+ * its section's first control (Right too, and Up from the first goes to the search: settings-keynav.ts).
  */
 
 /** One section: its entry, and the box it scrolls to. */
@@ -155,6 +155,8 @@ export class SettingsToc {
     const shown = this.sections.filter((s) => !s.entry.hidden);
     const at = shown.findIndex((s) => s.entry === document.activeElement);
     if (at < 0 || shown.length === 0) return;
+    // Up from the first: the panel's (settings-keynav.ts: to the search above).
+    if (at === 0 && e.key === 'ArrowUp') return;
     e.preventDefault();
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? shown.length - 1
       : Math.max(0, Math.min(shown.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)));

@@ -54,7 +54,7 @@ import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 import { slidIn } from '../pane-config';
 import { traceBlinks } from './blink-trace';
-import { keysCapture, keyWalk, keysPress } from './keyboard';
+import { keysCapture, keyWalk, keysPress, settingsNav } from './keyboard';
 import { designMetrics, fieldMenu, focusStandIn, paneCursor, paneSettingsClose, settingsSearch, settingsToc, stripView, tabDrag, tabHover } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
@@ -1249,6 +1249,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return keysCapture(params);
     case 'keys.press':
       return keysPress(params);
+    case 'keys.settingsNav':
+      return settingsNav(params);
     case 'pane.pageContent': {
       // Allow Page Content in a pane: its content items, the consent bar, its strip's notice, its consent.
       const leaf = leafOf(tabs, params);

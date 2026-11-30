@@ -102,6 +102,7 @@ pub const TERMPAPER_METHODS: [&str; 97] = [
     "ui.keyWalk",
     "keys.capture",
     "keys.press",
+    "keys.settingsNav",
     "ui.focusStandIn",
     "ui.fieldMenu",
     "pane.settingsClose",

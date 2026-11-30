@@ -197,6 +197,49 @@
       "verify": "Every control reached, a ring on each, Settings closed by Esc."
     },
     {
+      "id": "settings-keynav",
+      "title": "Settings from the arrows: the search selected first, typing searches, Esc back to selection, Up and Down along the settings, Left and Right between them and the table of contents",
+      "text": "Settings opened by its key: its search is selected (the ring, no typing). A letter typed starts typing there and the next ones search (tabs: Tabs shows, Font does not). Esc: the search selected again, the phrase kept; Esc again clears it. Down goes to the first setting and on along every control shown, in order, each scrolled into view, staying on the last; Up goes back. A slider keeps Left and Right. Left from a setting goes to its section in the table of contents, Down along it, Right into that section's first control; Up from the first entry goes to the search. Esc closes Settings.",
+      "kind": "auto",
+      "watches": ["src/settings-keynav.ts", "src/settings-toc.ts", "src/settings-panel.ts"],
+      "run": [
+        {
+          "method": "keys.settingsNav",
+          "expect": "\"closedByEscape\":true,\"controls\":[1-9][0-9]*,\"escClears\":true,\"escSelects\":true,\"lastStays\":true,\"leftToToc\":true,\"openedByKey\":true,\"outOfView\":\\[\\],\"rightToSection\":true,\"searchSelected\":true,\"sliderKeeps\":true,\"typingSearches\":true,\"upMoves\":true,\"upToSearch\":true,\"walkMissed\":\\[\\]"
+        }
+      ],
+      "verify": "Each move lands where described; the search types and searches only once a key starts it."
+    },
+    {
+      "id": "pane-settings-keynav",
+      "title": "Pane Settings from the arrows: a text field selected first, typing on a key or Enter, Esc and Enter back to selection",
+      "text": "The pane's Pane Settings opened: Down from the shell selects Starting folder (the ring, no typing); a letter types in it, and the arrows are then the field's; Esc selects it again, the panel still open; Enter types, Enter again selects (the panel stays). Left goes to Shell in the table of contents, Down to Background, Right to Background type. The field is put back as it was; Esc closes the panel.",
+      "kind": "auto",
+      "watches": ["src/settings-keynav.ts", "src/pane-config.ts"],
+      "run": [
+        {
+          "method": "pane.gear",
+          "expect": "\"slidIn\":true"
+        },
+        {
+          "method": "keys.settingsNav",
+          "params": {
+            "panel": "pane"
+          },
+          "expect": "\"arrowsTheField\":true,\"closedByEscape\":true,\"enterSelects\":true,\"enterTypes\":true,\"escSelects\":true,\"fieldSelected\":true,\"keyTypes\":true,\"leftRight\":true"
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".pane-config",
+            "gone": true,
+            "timeoutMs": 5000
+          }
+        }
+      ],
+      "verify": "Each move lands where described; the field types only once Enter or a key starts it."
+    },
+    {
       "id": "pane-settings-key",
       "title": "Ctrl+Shift+, (Cmd+Shift+, on the Mac) opens the pane's Pane Settings with the keyboard in them; only Esc closes them",
       "text": "In the pane, the Open Pane Settings key: its Pane Settings slide in with the keyboard on their first control. The key again (its press in the pane): they stay open, the keyboard on their first control. Esc closes them.",
@@ -613,9 +656,9 @@
     },
     {
       "id": "keyboard-settings-look",
-      "title": "Settings from the keyboard, by hand",
+      "title": "Settings' selection ring and typing look, by eye",
       "kind": "manual",
-      "text": "With the mouse left alone: Ctrl+, (Cmd+, on the Mac) opens Settings; pressed again it leaves Settings open, its search taking the keyboard (only Esc closes Settings, Pane Settings and Window Sets). Tab through it: the search, each name in the table of contents at its left (Up and Down move along them, Enter goes into that section), every setting, Color override's heading (Enter or Space opens it) and the Keyboard section's buttons take the keyboard in turn, each with a clear blue ring; the arrows change a list or a slider, Space ticks a box. Esc closes Settings, and the pane has the keyboard again. Ctrl+Shift+, (Cmd+Shift+,) opens the pane's Pane Settings with the keyboard in them; Tab through them; Esc closes them. Ctrl+Shift+O (Cmd+Shift+O) opens Window Sets; the arrows and Enter use it; Esc closes it.",
+      "text": "With real keys (where the keys go is checked by settings-keynav and pane-settings-keynav): Ctrl+, (Cmd+, on the Mac) opens Settings, its search showing the blue selection ring and no caret. Type a few letters: they go in, the ring gives way to the field's blue border and a blinking caret. Esc: the ring again, no caret. Down, Left and Right through the settings and the table of contents: the ring on each control is clear and whole (not cut off at a column's edge), the view keeps it in sight, a slider moves with Left and Right, Space or Enter opens a list and ticks a box, and nothing shows the engine's own focus look. In Pane Settings (Ctrl+Shift+,), Down to Starting folder: the ring, no caret; Enter: the caret.",
       "answer": {
         "type": "choice",
         "options": [
@@ -639,9 +682,9 @@
     },
     {
       "id": "keyboard-everywhere",
-      "title": "Nothing needs the mouse",
+      "title": "Wherever the keyboard is shows, by eye",
       "kind": "manual",
-      "text": "Use Termpaper for a minute with the keyboard alone: Alt+arrows between panes, Alt+Up from the top pane to the tabs (then the arrows along them and to + and [+], Enter for a shell list, Esc or Alt+Down back); the menu key or Shift+F10 for the pane menu (arrows, Enter, Esc); the menu key in Settings' search for the field's menu (arrows, Enter, Esc); Ctrl+Shift+T and Ctrl+Shift+W (Cmd+T, Cmd+W) for tabs, Ctrl+Tab between them; the launch window and every dialog (a multi-line paste's question, a link's) answered with Tab, Enter and Esc. Each place the keyboard is shows a ring or a highlight.",
+      "text": "Use Termpaper for a minute with the keyboard alone: panes (Alt+arrows), the tabs (Alt+Up from the top pane), the pane menu (the menu key or Shift+F10), Settings and Pane Settings (the arrows), the launch window and a dialog (a multi-line paste's question). Wherever the keyboard is, a ring or a highlight shows it at a glance; in Settings, a selected control (the ring) and a text field being typed in (caret, blue border) are easy to tell apart. Say in the note anything in the key navigation that felt wrong.",
       "answer": {
         "type": "choice",
         "options": [

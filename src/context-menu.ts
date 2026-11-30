@@ -57,8 +57,9 @@ input, textarea, [contenteditable="true"] { user-select: text; -webkit-user-sele
 img, a { -webkit-user-drag: none; }
 /* The keyboard's place, shown wherever it is (keyboard navigation): a ring on any control it reaches by Tab or the
    arrows, over the controls' own outline: none. Not on a panel focused to take the keys (tabindex -1), a page's
-   frame (its own), or the terminal's input (the cursor shows it). */
-:focus-visible:not([tabindex="-1"]):not(.xterm-helper-textarea):not(iframe) {
+   frame (its own), the terminal's input (the cursor shows it), or a settings field being typed in (its caret
+   and border show it: settings-keynav.ts). */
+:focus-visible:not([tabindex="-1"]):not(.xterm-helper-textarea):not(iframe):not([data-keynav="typing"]) {
   outline: 2px solid var(--tp-focus-ring) !important;
   outline-offset: -2px !important;
 }

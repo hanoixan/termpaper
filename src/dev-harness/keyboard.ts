@@ -7,6 +7,8 @@
  * - `keys.capture`: Settings > Keyboard used as the user does: an action's Change pressed, a key pressed on
  *   it, the question that clash raises read and answered; the bindings saved after.
  * - `keys.press`: a chord pressed at the document (outside a pane), as the user's key; and where the keyboard is.
+ * - `keys.settingsNav`: Settings' (or the open Pane Settings') selection and typing (settings-keynav.ts) used
+ *   from the keyboard: the arrows through the table of contents and the settings, a text field's typing.
  */
 import { getSettings } from '../settings';
 import { bindings } from '../key-bindings';
@@ -171,4 +173,190 @@ export function keysPress(params: Record<string, unknown>) {
   const target = typeof params.selector === 'string' ? document.querySelector(params.selector) ?? document.body : document.body;
   const e = press(target, chord);
   return { action: bindings().actionOfChord(chord), active: active(), chord, taken: e.defaultPrevented };
+}
+
+/** `key` pressed where the keyboard is (and let go); whether something took it. */
+function pressHere(key: string): boolean {
+  const at = document.activeElement ?? document.body;
+  const init: KeyboardEventInit = { key, bubbles: true, cancelable: true };
+  const down = new KeyboardEvent('keydown', init);
+  at.dispatchEvent(down);
+  at.dispatchEvent(new KeyboardEvent('keyup', init));
+  return down.defaultPrevented;
+}
+
+/** Keys the engine would put in the field being typed in (a page's own events put nothing in): put in as it would. */
+function typeHere(text: string): boolean {
+  const field = document.activeElement;
+  if (!(field instanceof HTMLInputElement)) return false;
+  for (const ch of text) {
+    // Typing: the field's own key, which nothing takes.
+    if (pressHere(ch)) return false;
+    field.setRangeText(ch, field.value.length, field.value.length, 'end');
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, data: ch, inputType: 'insertText' }));
+  }
+  return true;
+}
+
+/** The control the keyboard is on, named: its setting's row (`data-key`), a TOC entry (`toc:<id>`), or its class. */
+function where(): string {
+  const el = document.activeElement as HTMLElement | null;
+  if (!el || el === document.body) return 'none';
+  if (el.classList.contains('settings-toc-item')) return `toc:${el.dataset.section}`;
+  const row = el.closest<HTMLElement>('[data-key]')?.dataset.key;
+  return row ?? (String(el.className).split(' ')[0] || el.tagName.toLowerCase());
+}
+
+/** A field's state: selected (read only: no caret, no typing) or typing. */
+const stateOf = (el: Element | null) => (el instanceof HTMLInputElement ? `${el.dataset.keynav ?? 'none'}${el.readOnly ? ':ro' : ''}` : 'not a field');
+
+/**
+ * Settings' keys (settings-keynav.ts), as the user presses them, through the page's own events (`panel`
+ * "settings": Settings opened by its key; "pane": the Pane Settings open):
+ * - Settings: the search selected as it opens (`searchSelected`); a printable key types in it and the next
+ *   keys search (`typingSearches`: Tabs found, Font not); Esc gives back its selection, the phrase kept
+ *   (`escSelects`), Esc again clears it (`escClears`); Down to the first setting, then Down along every
+ *   control shown, in order, each scrolled into the view (`walkMissed`, `outOfView`), staying on the last
+ *   (`lastStays`); Up back (`upMoves`); a slider keeps Left and Right (`sliderKeeps`); Left to the section's
+ *   entry (`leftToToc`), Down along the entries, Right into that section's first control (`rightToSection`);
+ *   Up from the first entry to the search (`upToSearch`).
+ * - Pane Settings: Down from the shell to Starting folder, selected (`fieldSelected`); a key types in it
+ *   (`keyTypes`), the arrows then its own (`arrowsTheField`); Esc selects it again, the panel open
+ *   (`escSelects`); Enter types (`enterTypes`), Enter again selects (`enterSelects`); Left to the entry, Down,
+ *   Right into Background (`leftRight`). The field put back as it was.
+ * With `leave` (the default), Esc after: the panel closed (`closedByEscape`).
+ */
+export async function settingsNav(params: Record<string, unknown>) {
+  const leave = params.leave !== false;
+  if (params.panel === 'pane') {
+    const panel = document.querySelector<HTMLElement>('.pane-config:not(.pane-config-closing)');
+    if (!panel) throw new Error('no Pane Settings open');
+    panel.querySelector<HTMLElement>('.pane-config-shell')?.focus({ preventScroll: true });
+    const start = where();
+    pressHere('ArrowDown');
+    const field = document.activeElement as HTMLInputElement;
+    const was = field.value;
+    const fieldSelected = where() === 'startCwd' && stateOf(field) === 'selected:ro';
+    pressHere('x');
+    const keyTypes = field.value === `${was}x` && stateOf(field) === 'typing';
+    const arrowsTheField = !pressHere('ArrowDown') && document.activeElement === field;
+    pressHere('Escape');
+    await frame();
+    const escSelects = document.activeElement === field && stateOf(field) === 'selected:ro' && panel.classList.contains('pane-config-open');
+    pressHere('Enter');
+    const enterTypes = stateOf(field) === 'typing';
+    pressHere('Enter');
+    const enterSelects = document.activeElement === field && stateOf(field) === 'selected:ro' && panel.classList.contains('pane-config-open');
+    // Back as it was.
+    field.value = was;
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    pressHere('ArrowLeft');
+    const left = where();
+    pressHere('ArrowDown');
+    const down = where();
+    pressHere('ArrowRight');
+    const right = where();
+    const leftRight = left === 'toc:shell' && down === 'toc:background' && right === 'background.type';
+    if (leave) {
+      pressHere('Escape');
+      await pause(300);
+    }
+    return {
+      arrowsTheField, enterSelects, enterTypes, escSelects, fieldSelected, keyTypes, leftRight,
+      path: [start, left, down, right],
+      closedByEscape: leave ? !document.querySelector('.pane-config:not(.pane-config-closing)') : null,
+    };
+  }
+
+  // Settings, closed first: opened by its key, as the user opens it.
+  for (let i = 0; i < 4 && panelOpen(); i++) {
+    pressHere('Escape');
+    await pause(60);
+  }
+  const openedByKey = await openSettings();
+  const panel = document.querySelector<HTMLElement>('.settings-panel')!;
+  const search = panel.querySelector<HTMLInputElement>('.settings-search')!;
+  const view = panel.querySelector<HTMLElement>('.settings-body')!;
+  const toc = panel.querySelector<HTMLElement>('.settings-toc')!;
+  const entries = () => [...toc.querySelectorAll<HTMLElement>('.settings-toc-item')].filter((e) => !e.hidden);
+  const searchSelected = document.activeElement === search && stateOf(search) === 'selected:ro';
+
+  // Typing searches.
+  const firstTaken = pressHere('t');
+  const typed = firstTaken && stateOf(search) === 'typing' && typeHere('abs');
+  await frame();
+  const shownSections = entries().map((e) => e.dataset.section);
+  const typingSearches = typed && search.value === 'tabs' && shownSections.includes('tabs') && !shownSections.includes('font');
+  pressHere('Escape');
+  const escSelects = panelOpen() && document.activeElement === search && stateOf(search) === 'selected:ro' && search.value === 'tabs';
+  pressHere('Escape');
+  await frame();
+  const escClears = panelOpen() && search.value === '' && entries().length > 3;
+
+  // Down along the settings: every control shown, in order, each in the view.
+  const expected = [...view.querySelectorAll<HTMLElement>('input, select, textarea, button, [tabindex]:not([tabindex="-1"])')]
+    .filter((el) => seen(el) && !(el as HTMLButtonElement).disabled && el.tabIndex >= 0);
+  const walkMissed: string[] = [];
+  const outOfView: string[] = [];
+  const box = view.getBoundingClientRect();
+  pressHere('ArrowDown');
+  for (let i = 0; i < expected.length; i++) {
+    const el = expected[i]!;
+    if (document.activeElement !== el) {
+      walkMissed.push(`${i}:${where()}`);
+      el.focus({ preventScroll: true });
+    }
+    const r = el.getBoundingClientRect();
+    if (r.top < box.top - 1 || r.bottom > box.bottom + 1) outOfView.push(where());
+    if (i < expected.length - 1) pressHere('ArrowDown');
+  }
+  const last = expected[expected.length - 1];
+  pressHere('ArrowDown');
+  const lastStays = !!last && document.activeElement === last;
+  pressHere('ArrowUp');
+  const upMoves = document.activeElement === expected[expected.length - 2];
+
+  // A slider keeps Left and Right.
+  const fontSize = panel.querySelector<HTMLInputElement>('input[data-setting="fontSize"]')!;
+  fontSize.focus({ preventScroll: true });
+  const sliderKeeps = !pressHere('ArrowRight') && !pressHere('ArrowLeft') && document.activeElement === fontSize;
+  // Left to the section's entry; along the entries; Right into a section.
+  panel.querySelector<HTMLElement>('.settings-group[data-section="clipboard"] input')!.focus({ preventScroll: true });
+  pressHere('ArrowLeft');
+  const leftToToc = where() === 'toc:clipboard';
+  pressHere('ArrowDown');
+  const nextEntry = where();
+  pressHere('ArrowRight');
+  await frame();
+  const cursorSection = panel.querySelector('.settings-group[data-section="cursor"]');
+  const rightToSection = nextEntry === 'toc:cursor' && !!cursorSection && document.activeElement === cursorSection.querySelector('select');
+  entries()[0]?.focus({ preventScroll: true });
+  pressHere('ArrowUp');
+  const upToSearch = document.activeElement === search && stateOf(search) === 'selected:ro';
+  entries()[0]?.click();
+
+  let escapes = 0;
+  if (leave) {
+    for (; escapes < 3 && panelOpen(); escapes++) {
+      pressHere('Escape');
+      await pause(60);
+    }
+  }
+  return {
+    closedByEscape: leave ? !panelOpen() : null,
+    controls: expected.length,
+    escClears,
+    escSelects,
+    lastStays,
+    leftToToc,
+    openedByKey,
+    outOfView: outOfView.slice(0, 10),
+    rightToSection,
+    searchSelected,
+    sliderKeeps,
+    typingSearches,
+    upMoves,
+    upToSearch,
+    walkMissed: walkMissed.slice(0, 10),
+  };
 }
