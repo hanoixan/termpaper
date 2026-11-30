@@ -190,7 +190,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 69] = [
+    const PAGE_METHODS: [&str; 71] = [
         "background.state",
         "background.stats",
         "background.points",
@@ -260,6 +260,8 @@ mod live {
         "tab.keySelect",
         "tab.drag",
         "ui.hover",
+        "ui.appMenu",
+        "ui.systemFullScreen",
     ];
 
     /// How long a page has to answer, beyond the wait a request asks for (timeoutMs).
@@ -569,6 +571,12 @@ mod live {
                 "window.captionClick" => caption_click(app, &params),
                 "window.showQuietly" => show_quietly(app, &params),
                 "window.captionPaint" => caption_paint(app, &params),
+                // The Mac's menu bar as made (edit_menu.rs), and one of its items chosen as a click would.
+                "app.menu" => Ok(crate::edit_menu::describe(app)),
+                "app.menuChoose" => {
+                    let id = params["id"].as_str().ok_or("app.menuChoose needs an id")?;
+                    Ok(json!({ "chosen": crate::edit_menu::choose(app, id) }))
+                }
                 "dialog.answer" => dialog_answer(app, &params),
                 // The links the app was asked to open, taken instead of opened (links.rs).
                 "app.links" => Ok(links(&params)),

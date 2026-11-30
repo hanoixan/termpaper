@@ -59,7 +59,8 @@ mod crash;
 mod desktop_entry;
 mod dev_harness;
 mod echo_strip;
-#[cfg(target_os = "macos")]
+// Only macOS has a menu bar; elsewhere its menus are made by the tests alone (edit_menu.rs).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod edit_menu;
 pub mod engine;
 pub mod file_dialog;
@@ -1570,6 +1571,8 @@ fn app_commands() -> (
         window_corners_square,
         window_frame,
         window_bar_hidden,
+        edit_menu::app_menu_model,
+        edit_menu::app_menu_items,
         window_set_mica,
         window_set_strip_height,
         window_resize_from_top,
@@ -1929,7 +1932,7 @@ pub fn run() {
     // WebKitGTK's do.
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(crash::terminated);
-    // macOS: the menu bar, its Edit menu's Select All the app's (edit_menu.rs).
+    // macOS: the menu bar, Termpaper's own menus in it and its Edit menu's Select All the app's (edit_menu.rs).
     #[cfg(target_os = "macos")]
     let builder = builder
         .menu(edit_menu::menu)

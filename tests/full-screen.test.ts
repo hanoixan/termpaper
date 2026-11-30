@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const invoke = vi.fn(async (_cmd: string, _args?: unknown) => undefined);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown) => invoke(cmd, args) }));
 
-import { BAR_KEYS_EVENT, FullScreen } from '../src/full-screen';
+import { BAR_KEYS_EVENT, FullScreen, SYSTEM_FULL_SCREEN_EVENT } from '../src/full-screen';
 
 /** full-screen.ts's REVEAL_MS and HIDE_MS. */
 const REVEAL_MS = 125;
@@ -34,7 +34,7 @@ describe('full screen mode', () => {
     full.dispose();
     vi.useRealTimers();
     document.body.replaceChildren();
-    root().remove('tp-bar-hidden', 'tp-bar-shown');
+    root().remove('tp-bar-hidden', 'tp-bar-shown', 'tp-bar-edge-system');
   });
 
   it('hides the bar only with the setting on and the window maximized, and tells the app', () => {
@@ -50,6 +50,46 @@ describe('full screen mode', () => {
     full.setOn(false);
     expect(root().contains('tp-bar-hidden')).toBe(false);
     expect(invoke).toHaveBeenCalledTimes(4);
+  });
+
+  it("in macOS's full screen the top edge is the system's: the mouse there does not show the bar, the keyboard does", () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    full.setSystemEdge(true);
+    expect(root().contains('tp-bar-edge-system')).toBe(true);
+    enter(edge());
+    vi.advanceTimersByTime(REVEAL_MS * 4);
+    expect(root().contains('tp-bar-shown')).toBe(false);
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: true }));
+    expect(root().contains('tp-bar-shown')).toBe(true);
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: false }));
+    expect(root().contains('tp-bar-shown')).toBe(false);
+    // Out of full screen (a zoom that fills the screen): the top edge shows it again.
+    full.setSystemEdge(false);
+    expect(root().contains('tp-bar-edge-system')).toBe(false);
+    leave(edge());
+    enter(edge());
+    vi.advanceTimersByTime(REVEAL_MS);
+    expect(root().contains('tp-bar-shown')).toBe(true);
+  });
+
+  it("the system's full screen told by its event hides the bar and makes the top edge the system's", () => {
+    full.setOn(true);
+    document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: true }));
+    expect(root().contains('tp-bar-hidden')).toBe(true);
+    expect(root().contains('tp-bar-edge-system')).toBe(true);
+    document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: false }));
+    expect(root().contains('tp-bar-hidden')).toBe(false);
+    expect(root().contains('tp-bar-edge-system')).toBe(false);
+  });
+
+  it('a rest at the edge begun before full screen does not show the bar in it', () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    enter(edge());
+    full.setSystemEdge(true);
+    vi.advanceTimersByTime(REVEAL_MS * 4);
+    expect(root().contains('tp-bar-shown')).toBe(false);
   });
 
   it('shows the bar once the mouse has rested at the top edge, not at a pass over it', () => {

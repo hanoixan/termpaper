@@ -6,7 +6,9 @@ import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
-import { defaultShellOf, listShells } from './shell-picker';
+import { defaultShellOf, listShells, type ShellInfo } from './shell-picker';
+import { AppMenu } from './app-menu';
+import { keyPlatform } from './keys/clipboard-keys';
 import { bindings, tellPagesKeys } from './key-bindings';
 import { APP_ACTION_EVENT, runAppAction } from './app-actions';
 import type { ActionId } from './keys/bindings';
@@ -133,6 +135,8 @@ async function main() {
   // here on, then asked, so no change between is missed. Each change the platform makes reaches this
   // window alone (its own target: another window's macOS appearance is that window's).
   const win = getCurrentWindow();
+  /** macOS: the system's menu bar has Termpaper's menus (app-menu.ts). */
+  const mac = keyPlatform() === 'mac';
   // Its background pages' seed is the window's (background-options.ts `seedOf`).
   setBackgroundWindowLabel(win.label);
   let chromeChanged = () => applyChrome(getSettings());
@@ -271,6 +275,8 @@ async function main() {
   /** Whether the strip's height has been told to the frame (window_set_strip_height) in this window. */
   let stripSent = false;
   let keysTold: unknown = getSettings().keyBindings;
+  /** macOS: Termpaper's menus in the system's menu bar (app-menu.ts), once the bar's lists are known (below). */
+  let appMenu: AppMenu | null = null;
   // The window's background shown or gone: every terminal drawn again over it (settings.ts setRedrawTerminals).
   setRedrawTerminals(() => tabManager.forEachTerminal((terminal, leaf) => {
     terminal.refresh(0, terminal.rows - 1);
@@ -282,6 +288,7 @@ async function main() {
     if (settings.keyBindings !== keysTold) {
       keysTold = settings.keyBindings;
       tellPagesKeys();
+      appMenu?.changed();
     }
     applyMica(settings.windowMica);
     onFullScreenSetting(settings.hideBarWhenMaximized);
@@ -409,7 +416,11 @@ async function main() {
     let asking: ReturnType<typeof setTimeout> | null = null;
     const askFilled = () => {
       Promise.all([invoke<boolean>('window_is_maximized'), win.isFullscreen().catch(() => false)])
-        .then(([maximized, full]) => fullScreen.setMaximized(maximized || full))
+        .then(([maximized, full]) => {
+          // macOS's full screen: its menu bar, with Termpaper's menus, comes down at the top edge, not the bar.
+          fullScreen.setSystemEdge(mac && full);
+          fullScreen.setMaximized(maximized || full);
+        })
         .catch(warnWith('window', 'window_is_maximized failed:'));
     };
     askFilled();
@@ -504,10 +515,18 @@ async function main() {
   const newWindowBtn = document.getElementById('titlebar-new-window');
   const dropdown = document.getElementById('titlebar-new-dropdown');
 
+  // What the bar's lists hold, for the menus in macOS's menu bar (app-menu.ts).
+  let menuShells: ShellInfo[] = [];
+  let menuPresets: string[] = [];
+  let menuTemplates: string[] = [];
+  let menuSets: string[] = [];
+
   // Presets: listed in the dropdown for a new window, saved from a pane's menu.
   const refreshPresets = async () => {
     if (!dropdown) return;
-    renderSavedItems(dropdown, 'preset', await listPresets(), (name) => {
+    menuPresets = await listPresets();
+    appMenu?.changed();
+    renderSavedItems(dropdown, 'preset', menuPresets, (name) => {
       openPresetWindow(name).catch((e) => log.warn('preset', 'Could not open a preset:', e));
     }, (name) => {
       deletePreset(name).then(refreshPresets).catch(warnWith('preset', 'Could not delete a preset:'));
@@ -516,7 +535,9 @@ async function main() {
   // Templates: one tab each, listed for both buttons; + adds the tab here, [+] opens it in a new window.
   const refreshTemplates = async () => {
     if (!dropdown) return;
-    renderSavedItems(dropdown, 'template', await listTemplates(), (name) => {
+    menuTemplates = await listTemplates();
+    appMenu?.changed();
+    renderSavedItems(dropdown, 'template', menuTemplates, (name) => {
       const opened = dropdown.dataset.mode === 'window' ? openTemplateWindow(name) : openTemplateTab(name, tabManager);
       Promise.resolve(opened).catch((e) => log.warn('template', 'Could not open a template:', e));
     }, (name) => {
@@ -573,16 +594,27 @@ async function main() {
   setsButton?.addEventListener('mousedown', (e) => e.preventDefault());
   setsButton?.addEventListener('click', () => setManager.toggle());
 
+  // The window sets, for the menus in macOS's menu bar.
+  const refreshMenuSets = async () => {
+    if (!mac) return;
+    menuSets = (await listWindowSets()).map((set) => set.name);
+    appMenu?.changed();
+  };
+
   // settings.json, presets/, templates/ or window-sets/ changed on disk: by hand, or from another window.
   await listen<{ kind: string }>('config-changed', (event) => {
     if (event.payload.kind === 'settings') reloadSettings().catch(warnWith('settings', 'Could not read the settings again:'));
     else if (event.payload.kind === 'presets') refreshPresets().catch(warnWith('preset', 'Could not list the presets:'));
     else if (event.payload.kind === 'templates') refreshTemplates().catch(warnWith('template', 'Could not list the templates:'));
-    else if (event.payload.kind === 'window-sets') setManager.refresh().catch(warnWith('window-set', 'Could not list the window sets:'));
+    else if (event.payload.kind === 'window-sets') {
+      setManager.refresh().catch(warnWith('window-set', 'Could not list the window sets:'));
+      refreshMenuSets().catch(warnWith('window-set', 'Could not list the window sets:'));
+    }
   });
 
+  menuShells = await listShells();
   if (newTabBtn && newWindowBtn && dropdown) {
-    for (const shell of await listShells()) {
+    for (const shell of menuShells) {
       const item = document.createElement('button');
       item.className = 'dropdown-item';
       item.textContent = shell.name;
@@ -617,6 +649,37 @@ async function main() {
 
     await refreshPresets();
     await refreshTemplates();
+  }
+
+  // macOS: the bar's lists and controls in the system's menu bar too, there in full screen, where macOS's menu
+  // bar comes down at the top edge in place of the bar (app-menu.ts, src-tauri/src/edit_menu.rs).
+  if (mac) {
+    const shellNamed = (name: string) => menuShells.find((s) => s.name === name);
+    appMenu = new AppMenu(tabBar, {
+      shells: () => menuShells.map((s) => s.name),
+      templates: () => menuTemplates,
+      presets: () => menuPresets,
+      sets: () => menuSets,
+      currentSet: () => windowSession?.membership?.name ?? null,
+      activeTab: () => tabManager.activeTab,
+    }, {
+      action: (action) => runAppAction(action),
+      closeWindow: () => { win.close().catch(warnWith('window', 'close failed:')); },
+      newTab: (name) => {
+        const shell = shellNamed(name);
+        if (shell) tabManager.createTab(shell.path, shell.name).catch(warnWith('tab', 'Could not open a tab:'));
+      },
+      newWindow: (name) => {
+        const shell = shellNamed(name);
+        if (shell) tabManager.createWindow(shell.path, shell.name).catch(warnWith('tab', 'Could not open a window:'));
+      },
+      templateTab: (name) => { Promise.resolve(openTemplateTab(name, tabManager)).catch(warnWith('template', 'Could not open a template:')); },
+      templateWindow: (name) => { Promise.resolve(openTemplateWindow(name)).catch(warnWith('template', 'Could not open a template:')); },
+      preset: (name) => { openPresetWindow(name).catch(warnWith('preset', 'Could not open a preset:')); },
+      loadSet: (name) => { windowSession?.loadSet(name, false).catch(warnWith('window-set', 'Could not load a window set:')); },
+      selectTab: (id) => { if (tabManager.tabIds().includes(id)) tabManager.switchTab(id); },
+    });
+    await refreshMenuSets();
   }
 
   // Cross-window drag hover — show placeholder in target window's tab bar

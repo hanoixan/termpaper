@@ -22,7 +22,7 @@
  * link in a pane's text pressed as the user would (pane.link: pane-link.ts), a pane's text selected or not
  * (pane.select), a text field's (ui.select), the mouse onto an element or off it (ui.hover), and a clipboard of the check's own in place of the system's, what was
  * copied to it read back (app.checkClipboard), with the Mac's Edit menu's Select All as the app hears it
- * (app.editSelectAll), and the UI design's facts (ui-design.ts: ui.design, tab.hover, settings.search, pane.cursor, with
+ * (app.editSelectAll) and its menu bar against the window's own bar (ui.appMenu), and the UI design's facts (ui-design.ts: ui.design, tab.hover, settings.search, pane.cursor, with
  * ui.focusStandIn the window's focus where no window has it; blink-trace.ts records the blink's timers).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
@@ -59,6 +59,8 @@ import { designMetrics, fieldMenu, focusStandIn, paneCursor, paneSettingsClose, 
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
+import { appMenuCheck } from './app-menu-check';
+import { SYSTEM_FULL_SCREEN_EVENT } from '../full-screen';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -1293,6 +1295,15 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     }
     case 'ui.select':
       return selectField(root, textOf(params, 'selector'));
+    case 'ui.systemFullScreen': {
+      // The window taken for in macOS's full screen (or out of it), as main.ts would learn it (full-screen.ts).
+      const on = params.on === true;
+      document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: on }));
+      return { on };
+    }
+    case 'ui.appMenu':
+      // The Mac's menu bar as the app made it, against this window's own bar (app-menu-check.ts).
+      return appMenuCheck(document);
     case 'app.checkClipboard':
       return useCheckClipboard(params);
     case 'app.editSelectAll':
