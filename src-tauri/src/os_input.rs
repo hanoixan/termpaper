@@ -85,6 +85,15 @@ mod windows {
         y: i32,
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
     type EnumProc = unsafe extern "system" fn(isize, isize) -> i32;
 
     #[link(name = "user32")]
@@ -100,6 +109,7 @@ mod windows {
         fn ScreenToClient(hwnd: isize, point: *mut Point) -> i32;
         fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
         fn IsWindowVisible(hwnd: isize) -> i32;
+        fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
     }
 
     const WM_KEYDOWN: u32 = 0x0100;
@@ -149,9 +159,16 @@ mod windows {
         let all = children(top);
         let names: Vec<String> = all.iter().map(|(_, c)| c.clone()).collect();
         let want = class.unwrap_or("Chrome_RenderWidgetHostHWND");
+        // The web view's own: of those shown, the largest (a window may hold others, as a frame's or one
+        // being made).
+        let area = |h: isize| {
+            let mut r = Rect::default();
+            unsafe { GetClientRect(h, &mut r) };
+            i64::from(r.right - r.left) * i64::from(r.bottom - r.top)
+        };
         all.iter()
-            .rev()
-            .find(|(h, c)| c == want && unsafe { IsWindowVisible(*h) } != 0)
+            .filter(|(h, c)| c == want && unsafe { IsWindowVisible(*h) } != 0)
+            .max_by_key(|(h, _)| area(*h))
             .or_else(|| all.iter().rev().find(|(_, c)| c == want))
             .map(|(h, c)| (*h, c.clone(), names.clone()))
             .ok_or_else(|| format!("no {want} under the window (its children: {names:?})"))
@@ -297,7 +314,8 @@ mod windows {
     /// keyboard sends them) at the web view's window.
     pub fn key(window: &tauri::WebviewWindow, params: &Value) -> Result<Value, String> {
         let name = params["key"].as_str().ok_or("os.key needs a key")?;
-        let (hwnd, class, _) = target(top(window)?, params["target"].as_str())?;
+        let (hwnd, class, names) = target(top(window)?, params["target"].as_str())?;
+        let views = names.iter().filter(|n| **n == class).count();
         let (vk, own) = vk_of(name)?;
         let given = Mods::of(params);
         let mods = Mods {
@@ -357,7 +375,7 @@ mod windows {
         on_main(window, move || unsafe {
             SetKeyboardState(saved.as_ptr());
         })?;
-        Ok(json!({ "key": name, "vk": vk, "target": class, "posted": true }))
+        Ok(json!({ "key": name, "vk": vk, "target": class, "views": views, "posted": true }))
     }
 
     /// A mouse action at (x, y) of the page (CSS px) in the web view's window.
@@ -376,7 +394,8 @@ mod windows {
             ));
         }
         let top_hwnd = top(window)?;
-        let (hwnd, class, _) = target(top_hwnd, params["target"].as_str())?;
+        let (hwnd, class, names) = target(top_hwnd, params["target"].as_str())?;
+        let views = names.iter().filter(|n| **n == class).count();
         let scale = window.scale_factor().unwrap_or(1.0);
         let at = |x: f64, y: f64| {
             // The page fills the window's client area: from its client point to the web view's.
@@ -493,6 +512,6 @@ mod windows {
         })?;
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
-        Ok(json!({ "target": class, "x": p.x, "y": p.y, "pid": pid }))
+        Ok(json!({ "target": class, "views": views, "x": p.x, "y": p.y, "pid": pid }))
     }
 }
