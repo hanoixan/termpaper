@@ -443,7 +443,7 @@
         {
           "method": "ui.query",
           "params": {
-            "selector": "[data-setting=\"allowPageContent\"] option"
+            "selector": "[data-key=\"allowPageContent\"] option"
           },
           "expect": "Ask First.*Always.*Ignore"
         },

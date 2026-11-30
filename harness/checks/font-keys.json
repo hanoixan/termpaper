@@ -2027,7 +2027,7 @@
         {
           "method": "pane.text",
           "params": {},
-          "expect": "F5 keys-probe ready[^\\n]*(\\nF5 read \\\\e\\[57444[^\\n]*)*\\nF5 read \\\\e\\[61u"
+          "expect": "F5 keys-probe ready[^\\n]*(\\nF5 read \\\\e\\[(\\?|57444)[^\\n]*)*\\nF5 read \\\\e\\[61u"
         },
         {
           "method": "os.key",

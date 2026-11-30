@@ -643,7 +643,7 @@
           }
         },
         {
-          "method": "ui.click",
+          "method": "os.mouse",
           "params": {
             "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
           }
@@ -680,7 +680,7 @@
           "platforms": ["windows", "linux", "wsl"]
         },
         {
-          "method": "ui.click",
+          "method": "os.mouse",
           "params": {
             "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
           }

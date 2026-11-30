@@ -2527,7 +2527,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "(?m)[>$#%] ?cpr-one two$",
+            "pattern": "[>$#%] ?cpr-one two$",
             "timeoutMs": 8000
           }
         },
@@ -2629,7 +2629,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "(?m)[>$#%] ?cpr-ins-{{run}}$",
+            "pattern": "[>$#%] ?cpr-ins-{{run}}$",
             "timeoutMs": 8000
           }
         },
@@ -2671,7 +2671,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "(?m)[>$#%] ?cpr-v-{{run}}$",
+            "pattern": "[>$#%] ?cpr-v-{{run}}$",
             "timeoutMs": 8000
           },
           "platforms": ["windows"]
@@ -2928,7 +2928,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "(?m)[>$#%] ?cpr-one two$",
+            "pattern": "[>$#%] ?cpr-one two$",
             "timeoutMs": 8000
           }
         },
