@@ -1243,7 +1243,7 @@
         {
           "method": "ui.set",
           "params": {
-            "selector": "[data-setting=\"backgroundType\"]",
+            "selector": "[data-key=\"backgroundType\"] select",
             "value": "image"
           }
         },
@@ -1270,7 +1270,7 @@
         {
           "method": "ui.set",
           "params": {
-            "selector": "[data-setting=\"backgroundType\"]",
+            "selector": "[data-key=\"backgroundType\"] select",
             "value": "webpage"
           }
         },
