@@ -886,6 +886,18 @@
           "platforms": ["linux", "wsl", "macos"]
         },
         {
+          "method": "harness.wait",
+          "params": {
+            "ms": 8000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          }
+        },
+        {
           "method": "pane.waitFor",
           "params": {
             "pattern": "Claude Code v[0-9]|trust",
@@ -1084,6 +1096,18 @@
             "command": "cd \"{{checks}}\" && \"$(command -v claude || echo \"$HOME/.local/bin/claude\")\" --permission-mode plan"
           },
           "platforms": ["linux", "wsl", "macos"]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 8000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          }
         },
         {
           "method": "pane.waitFor",

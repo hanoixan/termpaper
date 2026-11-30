@@ -43,7 +43,13 @@ fn key_of(key: &str) -> Result<(u16, String, String), String> {
         ("F3", 0x63, 0xF706),
         ("F4", 0x76, 0xF707),
         ("F5", 0x60, 0xF708),
+        ("F6", 0x61, 0xF709),
+        ("F7", 0x62, 0xF70A),
+        ("F8", 0x64, 0xF70B),
+        ("F9", 0x65, 0xF70C),
         ("F10", 0x6D, 0xF70D),
+        ("F11", 0x67, 0xF70E),
+        ("F12", 0x6F, 0xF70F),
     ];
     if let Some((_, code, ch)) = special.iter().find(|(n, _, _)| *n == key) {
         let c = char::from_u32(*ch).unwrap_or(' ').to_string();
