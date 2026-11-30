@@ -74,6 +74,8 @@ mod installer;
 mod kwin;
 mod link_handlers;
 mod links;
+#[cfg(feature = "dev-harness")]
+mod os_input;
 mod pane_idle;
 mod pty;
 mod pty_capture;

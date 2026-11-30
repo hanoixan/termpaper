@@ -111,10 +111,15 @@
     {
       "id": "look",
       "title": "The window's look",
-      "text": "Look over Termpaper's window now: the tab strip, the window buttons, the pane's text and colours, its corners.",
+      "text": "Look over Termpaper's window now: does the tab strip, the window buttons, the pane's text and colours, and its corners look right?",
       "kind": "manual",
-      "answer": { "type": "choice", "options": ["Looks right", "Something is off (say what in the note)"] },
-      "shots": { "windows": "main" }
+      "answer": {
+        "type": "choice",
+        "options": ["Looks right", "Something is off (say what in the note)"]
+      },
+      "shots": {
+        "windows": "main"
+      }
     },
     {
       "id": "harness",

@@ -1,7 +1,7 @@
 {
   "name": "font-keys",
   "title": "Font size keys: Ctrl++, Ctrl+- and Ctrl+0 (Cmd's on macOS)",
-  "description": "The font size keys zoom the focused pane a point a press, as a Ctrl+wheel step does, and Ctrl+0 puts back the Settings size; on macOS they take Cmd instead. Whatever keyboard mode the program asked for (win32-input-mode on Windows, kitty flags 11 elsewhere, which report every key and its release), the program reads nothing of them, press or release: harness/checks/assets/keys_probe.py prints every key event it reads. The automatic steps press keys in the pane through its own input (pane.key) and read its font size (pane.input), with no window focused (run with -AutoOnly). The manual steps are the real keyboard and the wheel, and on macOS a release after Cmd+=.",
+  "description": "The font size keys zoom the focused pane a point a press, as a Ctrl+wheel step does, and Ctrl+0 puts back the Settings size; on macOS they take Cmd instead. Whatever keyboard mode the program asked for (win32-input-mode on Windows, kitty flags 11 elsewhere, which report every key and its release), the program reads nothing of them, press or release: harness/checks/assets/keys_probe.py prints every key event it reads. The automatic steps press keys in the pane through its own input (pane.key) and read its font size (pane.input), with no window focused (run with -AutoOnly). The last steps press the keys and turn the wheel through the system's input path (os.key, os.mouse), as the keyboard and the mouse reach the engine, still with no window focused: the engine's own zoom never takes them.",
   "watches": ["src/wheel-zoom.ts", "src/key-bindings.ts", "harness/checks/assets/keys_probe.py"],
   "dependsOn": ["keys", "settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
@@ -1671,25 +1671,389 @@
     },
     {
       "id": "real-keys",
-      "title": "The real keys, and Ctrl+wheel",
-      "kind": "manual",
-      "text": "Click the pane. Press Ctrl+= (Cmd+= on macOS) three times: the font grows a step each press. Press Ctrl+- (Cmd+-) once: it shrinks a step. Ctrl+wheel up and down still zooms. Press Ctrl+0 (Cmd+0): the font is back at the Settings size. On the number pad, Ctrl++ and Ctrl+- do the same. Nothing is typed at the prompt, and the window itself never zooms (its tabs and title bar keep their size).",
-      "run": [],
-      "shots": [
-        "main"
+      "title": "The real keys, and Ctrl+wheel, through the system",
+      "kind": "auto",
+      "text": "The same keys through the system's input path (os.key: the engine gets them as from the keyboard, with no window focused), after a real click on the pane: Ctrl+= (Cmd+= on macOS) three times grows the font three steps, Ctrl+- one smaller, Ctrl+0 back to the Settings size, and the number pad's Ctrl++ and Ctrl+- do the same; a notch of Ctrl+wheel through the system zooms in, and one back zooms out as far (not on macOS). The engine never zooms the page (its device pixel ratio stays), and nothing is typed at the prompt: echo F9-clean typed after them runs as typed.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "echo F9-mark"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F9-mark",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "at": [0.5, 0.9]
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"fontSize\":14[,}]"
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b.*\"pageZoomed\":false"
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "=",
+            "ctrl": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "=",
+            "ctrl": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "=",
+            "ctrl": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":3,\"fontSize\":17\\b.*\"pageZoomed\":false",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "-",
+            "ctrl": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b.*\"pageZoomed\":false",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "0",
+            "ctrl": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b.*\"pageZoomed\":false",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "NumpadAdd",
+            "ctrl": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b.*\"pageZoomed\":false",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "NumpadSubtract",
+            "ctrl": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b.*\"pageZoomed\":false",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "=",
+            "meta": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "=",
+            "meta": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "=",
+            "meta": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":3,\"fontSize\":17\\b.*\"pageZoomed\":false",
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "-",
+            "meta": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":2,\"fontSize\":16\\b.*\"pageZoomed\":false",
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "0",
+            "meta": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b.*\"pageZoomed\":false",
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "NumpadAdd",
+            "meta": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b.*\"pageZoomed\":false",
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "NumpadSubtract",
+            "meta": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b.*\"pageZoomed\":false",
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "action": "wheel",
+            "deltaY": -100,
+            "ctrl": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":[1-9],\"fontSize\":1[5-9]\\b.*\"pageZoomed\":false",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "action": "wheel",
+            "deltaY": 100,
+            "ctrl": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b.*\"pageZoomed\":false",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.type",
+          "params": {
+            "text": "echo F9-clean"
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F9-clean",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b.*\"pageZoomed\":false"
+        }
       ]
     },
     {
       "id": "real-keys-mac",
-      "title": "macOS: Cmd+= with a program reading every key and its release",
-      "kind": "manual",
-      "platforms": [
-        "macos"
-      ],
-      "text": "macOS sends no release for a key let go while Cmd is down: this checks the next plain key's release still reaches the program. Click the pane and run (it ends after a minute without keys, or at Ctrl+C): python3 \"{{checks}}/assets/keys_probe.py\" --tag F5 --flags 11 (Homebrew's python3 if the system's is missing). Press Cmd+= (Cmd, the command key, not Option: Option+= types a character, read as \\e[8800u): the font grows a step, and the probe prints no line with 61 (it may print Cmd's own press and release, 57444). Let Cmd go, then press and release a plain = with no other key: the probe prints read \\e[61u and then read \\e[61;1:3u, its release (pass if both are there). Press Cmd+0, then Ctrl+C: the probe prints keys-probe done and ends.",
-      "run": [],
-      "shots": [
-        "main"
+      "title": "macOS: Cmd+= through the system, with a program reading every key and its release",
+      "kind": "auto",
+      "platforms": ["macos"],
+      "text": "macOS sends no release for a key let go while Cmd is down: the next plain key's release must still reach the program. keys_probe.py under kitty flags 11; Cmd+= through the system (os.key) grows the font and the probe reads no 61; then a plain = reaches it as its press and its release.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/keys_probe.py\" --tag F5 --flags 11"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F5 keys-probe ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "at": [0.5, 0.9]
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "=",
+            "meta": true
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":1,\"fontSize\":15\\b.*\"pageZoomed\":false"
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "="
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F5 read \\\\e\\[61u",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F5 read \\\\e\\[61;1:3u",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "expect": "F5 keys-probe ready[^\\n]*(\\nF5 read \\\\e\\[(\\?|57444)[^\\n]*)*\\nF5 read \\\\e\\[61u"
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "0",
+            "meta": true
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"fontOffset\":0,\"fontSize\":14\\b.*\"pageZoomed\":false"
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^F5 keys-probe done",
+            "timeoutMs": 8000
+          }
+        }
       ]
     }
   ]

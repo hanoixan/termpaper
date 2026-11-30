@@ -679,6 +679,26 @@ async function paneDrag(leaf: ViewLeaf, params: Params) {
   return { selected: t.getSelection(), reports };
 }
 
+/**
+ * Where text `text` (a regular expression) is on pane `leaf`'s screen, CSS px: the box of its first match's cells,
+ * for os.mouse to press on it through the system (dev_harness.rs).
+ */
+function paneTextBox(leaf: ViewLeaf, params: Params) {
+  const t = leaf.terminal;
+  const screenEl = leaf.container.querySelector<HTMLElement>('.xterm-screen');
+  if (!screenEl) throw new Error('the pane has no screen');
+  const re = new RegExp(textOf(params, 'text'));
+  const b = t.buffer.active;
+  for (let row = 0; row < t.rows; row++) {
+    const m = re.exec(b.getLine(b.viewportY + row)?.translateToString(true) ?? '');
+    if (!m) continue;
+    const box = screenEl.getBoundingClientRect();
+    const cell = cellMetrics(t) ?? { width: box.width / t.cols, height: box.height / t.rows };
+    return { left: box.left + m.index * cell.width, top: box.top + row * cell.height, width: Math.max(1, m[0].length) * cell.width, height: cell.height, cellWidth: cell.width };
+  }
+  throw new Error(`/${re.source}/ is not on the pane's screen`);
+}
+
 /** Pane `leaf`'s text selected (`all`, the whole buffer) or not (`clear`); says how much is selected. */
 function paneSelect(leaf: ViewLeaf, params: Params) {
   if (params.all === true) leaf.terminal.selectAll();
@@ -740,6 +760,9 @@ function paneMenuMuted(leaf: ViewLeaf) {
  * content `n`'s frame), and each content item's state: the key page's outline, its shield shown, its frame
  * focused. A canvas page that is the key page outlines the pane's screen (`canvasKeyPage`).
  */
+/** The page's device pixel ratio as it loaded: the engine's own zoom (Ctrl+= in the browser) would change it. */
+const LOADED_RATIO = typeof window === 'undefined' ? 1 : window.devicePixelRatio;
+
 function inputState(leaf: ViewLeaf) {
   const b = leaf.terminal.buffer.active;
   const frames = [...leaf.container.querySelectorAll<HTMLElement>('.termpaper-content-item')];
@@ -766,6 +789,9 @@ function inputState(leaf: ViewLeaf) {
     bracketedPaste: leaf.terminal.modes.bracketedPasteMode,
     selection: leaf.terminal.hasSelection(),
     pasteWarning: pasteWarningShown(),
+    // Whether the engine zoomed the page (its device pixel ratio moved from the page's load: a real Ctrl+= the
+    // engine took, os.key), which the font size keys must never do.
+    pageZoomed: window.devicePixelRatio !== LOADED_RATIO,
   };
 }
 
@@ -1276,6 +1302,11 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
         notice: notice?.textContent ?? null,
       };
     }
+    case 'pane.textBox':
+      return paneTextBox(leafOf(tabs, params), params);
+    case 'pane.pageBox':
+      // One of a pane's pages' box (content or canvas, `index`), CSS px, for os.mouse (dev_harness.rs).
+      return pageBox(leafOf(tabs, params), params).box;
     case 'pane.input':
       return inputState(leafOf(tabs, params));
     case 'pane.rightClick':

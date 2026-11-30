@@ -786,7 +786,7 @@
     {
       "id": "look",
       "title": "Claude Code follows the slider",
-      "text": "Start Claude Code (claude) in the main window's left pane. Move Settings > Color override > Saturation in the second window back and forth for a while, then in the main window. Claude Code's text (its orange, its greys, its borders and its prompt) must follow each move, as the shell's text does, and keep following; and so must its colours in the mini split, scrolled back.",
+      "text": "Start Claude Code (claude) in the main window's left pane, then move Settings > Color override > Saturation back and forth in each window. Do Claude Code's colours (its orange, greys, borders and prompt) follow each move as the shell's do, in the mini split too?",
       "kind": "manual",
       "verify": "Every colour in the Claude Code pane and its strip follows the slider, every time."
     }

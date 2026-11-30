@@ -28,6 +28,10 @@ pub trait Target: Sync {
     fn wait_ready(&self, label: &str, timeout: Duration) -> bool;
     /// The window that became ready last, other than the main one.
     fn newest_window(&self) -> Option<String>;
+    /// The CPU time Termpaper and its web views have used so far, where it can be read.
+    fn cpu_time(&self) -> Option<Duration> {
+        None
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -466,6 +470,20 @@ impl Runner<'_> {
                     .map(|(_, p)| std::path::PathBuf::from(p))
                     .ok_or("harness.files: the run has no profile")?;
                 files_in(&profile, params)
+            }
+            // Termpaper's CPU use over `sampleMs` (2 s by default), as a percentage of one core.
+            "harness.cpu" => {
+                let ms = params["sampleMs"].as_u64().unwrap_or(2000).clamp(100, 60_000);
+                let before = self
+                    .target
+                    .cpu_time()
+                    .ok_or("Termpaper's CPU time cannot be read here")?;
+                let started = Instant::now();
+                std::thread::sleep(Duration::from_millis(ms));
+                let after = self.target.cpu_time().ok_or("Termpaper's CPU time went")?;
+                let used = after.saturating_sub(before).as_secs_f64();
+                let percent = 100.0 * used / started.elapsed().as_secs_f64();
+                Ok(json!({ "cpuPercent": (percent * 10.0).round() / 10.0, "sampleMs": ms }))
             }
             "harness.wait" => {
                 std::thread::sleep(Duration::from_millis(params["ms"].as_u64().unwrap_or(1000)));

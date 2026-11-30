@@ -613,29 +613,171 @@
       "verify": "The pane back to the window's background."
     },
     {
-      "id": "the-look",
-      "title": "The arrows look like Termpaper and work from the keyboard",
-      "text": "Open Settings (the gear), Background type Image, then Webpage; and a pane's gear, its Background. At the right of the label over the image's file and over the webpage's address: two small arrows, < and >, in Termpaper's own buttons (as Browse... and x are), lit on hover, dim while off. Rest the mouse on each: Previous file, Next file. Tab to them and press Enter or Space: each moves to the folder's previous or next file.",
-      "kind": "manual",
-      "answer": {
-        "type": "choice",
-        "options": [
-          "Looks right and works from the keyboard",
-          "Something is off (say what in the note)"
-        ]
-      }
+      "id": "keys-and-added",
+      "title": "The arrows from the keyboard, through the system; a picture added to the folder is found",
+      "kind": "auto",
+      "text": "Settings' image at shot 2.png. Off the Mac (where a click gives a button no keyboard): a real click on Previous file gives Shot 1.png and leaves the keyboard on it; Tab moves to Next file; Enter gives shot 2.png and Space shot 10.png (keys through the system). Then a picture is added to the folder (shot 3.png): from shot 2.png, Next file finds it. The tooltips are Previous file and Next file.",
+      "run": [
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImagePath",
+            "value": "{{profile}}/bg-arrows/shot 2.png"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "shot 2.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"image\"] button"
+          },
+          "expect": "\"title\":\"Previous file\".*\"title\":\"Next file\""
+        },
+        {
+          "method": "ui.scrollTo",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"image\"] .file-arrow-next"
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"image\"] .file-arrow-previous"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "Shot 1.png",
+            "timeoutMs": 5000
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Tab"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "shot 2.png",
+            "timeoutMs": 5000
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": " "
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "shot 10.png",
+            "timeoutMs": 5000
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "harness.files",
+          "params": {
+            "dir": "bg-arrows",
+            "copy": {
+              "Shot 1.png": "{{checks}}/assets/background-check.png",
+              "shot 2.png": "{{checks}}/assets/background-check.png",
+              "shot 3.png": "{{checks}}/assets/background-check.png",
+              "shot 10.png": "{{checks}}/assets/background-check.png"
+            }
+          },
+          "expect": "\"shot 3\\.png\""
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImagePath",
+            "value": "{{profile}}/bg-arrows/shot 2.png"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "shot 2.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-panel .file-arrows[data-arrows=\"image\"] .file-arrow-next"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel .settings-filename",
+            "text": "shot 3.png",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        }
+      ]
     },
     {
-      "id": "real-folder",
-      "title": "A real folder, by hand",
-      "text": "In Settings, Background type Image, pick a picture with ... from a folder of your own pictures. Press Next file and Previous file through the folder: each picture in the order your file manager sorts by name (2 before 10), none hidden, back to the first after the last. Add a picture to the folder: the next press finds it. Then Background type Webpage, an address of a page in a folder with other .html pages (Browse... gives the installed ones): Next file loads the next page.",
+      "id": "the-look",
+      "title": "The arrows look like Termpaper and work from the keyboard",
+      "text": "Open Settings, Background type Image, then Webpage, and a pane's gear's Background. Do the < and > arrows over the file and the address look like Termpaper's own buttons (as Browse... and x), lit on hover and dim when off?",
       "kind": "manual",
       "answer": {
         "type": "choice",
-        "options": [
-          "Works as said",
-          "Something is off (say what in the note)"
-        ]
+        "options": ["Looks right", "Something is off (say what in the note)"]
       }
     }
   ]

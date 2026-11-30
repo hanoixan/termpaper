@@ -1,0 +1,366 @@
+{
+  "name": "os-input",
+  "title": "System input reaches the page with no window focused",
+  "description": "The harness's os.key, os.type and os.mouse (src-tauri/src/os_input.rs) give a window's web view keys and mouse buttons through the system's own input path, below the page, so what the engine does with a real key (its accelerators, the text a key types, its menus) is reached by automatic steps; no window takes the desktop's focus. These steps check that the path reaches the page here: typed text at the shell, a modifier with its key, and a right click. Run with -AutoOnly.",
+  "watches": ["src-tauri/src/os_input.rs", "src-tauri/src/dev_harness.rs"],
+  "dependsOn": [],
+  "steps": [
+    {
+      "id": "start",
+      "title": "A shell in the pane",
+      "text": "The default shell starts.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } }
+      ]
+    },
+    {
+      "id": "type",
+      "title": "A click on the pane, then typed text and Enter, reach the shell",
+      "text": "os.mouse clicks the pane's text (the pane takes the keyboard), os.type types echo os-typed-42 and os.key presses Enter: the shell prints os-typed-42.",
+      "kind": "auto",
+      "run": [
+        { "method": "os.mouse", "params": { "selector": ".xterm-screen" } },
+        { "method": "os.type", "params": { "text": "echo os-typed-42" } },
+        { "method": "os.key", "params": { "key": "Enter" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^os-typed-42", "timeoutMs": 8000 } }
+      ]
+    },
+    {
+      "id": "modifiers",
+      "title": "Windows: a key with Ctrl, Shift and Alt reaches a console program with them",
+      "text": "keys_probe.py reads the console's input records: Ctrl+Enter, Shift+Enter and Alt+Enter, pressed through the system, each reach it with its modifier.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\keys_probe.py\" --tag O1"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O1 keys-probe ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter",
+            "ctrl": true
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter",
+            "shift": true
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter",
+            "alt": true
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {}
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O1 key down vk=13 sc=28 ch=10 ctrl=1 shift=0 alt=0",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O1 key down vk=13 sc=28 ch=13 ctrl=0 shift=1 alt=0",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O1 key down vk=13 sc=28 ch=13 ctrl=0 shift=0 alt=1",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        }
+      ]
+    },
+    {
+      "id": "modifiers-kitty",
+      "title": "Linux and macOS: a key with Ctrl, Shift and Alt reaches a program with them",
+      "kind": "auto",
+      "platforms": ["linux", "wsl", "macos"],
+      "text": "keys_probe.py asks for the kitty keyboard protocol: Ctrl+Enter, Shift+Enter and Alt+Enter, pressed through the system, reach it with their modifiers: Shift+Enter and Alt+Enter as CSI 13;2u and 13;3u, Ctrl+Enter as Ctrl+J (LF), as Termpaper sends it in every mode.",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/keys_probe.py\" --tag O2"
+          },
+          "platforms": ["linux", "wsl"]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/keys_probe.py\" --tag O2"
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O2 keys-probe ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter",
+            "ctrl": true
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter",
+            "shift": true
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter",
+            "alt": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {}
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O2 read \\\\x0a$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O2 read \\\\e\\[13;2u",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^O2 read \\\\e\\[13;3u",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        }
+      ]
+    },
+    {
+      "id": "right-click",
+      "title": "A right click through the system reaches a program that reads the mouse; with Shift, the pane menu",
+      "kind": "auto",
+      "text": "mouse_reader.py reads the mouse. A right click through the system (Ctrl+click on the Mac) reaches it as one press and one release of the right button; with Shift (Ctrl+Shift+click on the Mac) the pane menu opens and the reader gets nothing; Escape closes it.",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\mouse_reader.py\""
+          },
+          "platforms": ["windows"]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/mouse_reader.py\""
+          },
+          "platforms": ["linux", "wsl"]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/mouse_reader.py\""
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse-reader ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".pane-header-title"
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 2
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 0,
+            "ctrl": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse release 2 at \\d+,\\d+$",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 2,
+            "shift": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 0,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]"
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Escape"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]",
+            "gone": true
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "q"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse-reader done.*",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "expect": "mouse-reader done: right presses 1, right releases 1, other reports 0"
+        }
+      ]
+    }
+  ]
+}

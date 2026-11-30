@@ -878,7 +878,7 @@
     {
       "id": "by-hand",
       "title": "By hand: a real link opens in your browser",
-      "text": "Links now go to the system (the steps before kept them). Hold Ctrl (Cmd on the Mac) and click the link https://example.com/web-link-... in the pane: your default browser opens example.com, and Termpaper shows no dialog and stays usable (type a letter in the pane). Answer Fail if the browser did not open, or if any dialog naming tauri.localhost, Edge, WebView2 or WebKit showed.",
+      "text": "Ctrl+click (Cmd+click on the Mac) the link https://example.com/web-link-... in the pane. Does your default browser open example.com, with no dialog from Termpaper or one naming tauri.localhost, Edge, WebView2 or WebKit, and Termpaper still takes typing?",
       "kind": "manual",
       "run": [
         {

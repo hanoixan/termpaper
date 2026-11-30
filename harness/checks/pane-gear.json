@@ -1,7 +1,7 @@
 {
   "name": "pane-gear",
   "title": "Right click is the terminal's; Shift+right click the pane menu's; the gear Pane Settings'",
-  "description": "A plain right click in a pane belongs to the terminal: a program that reads the mouse (harness/checks/assets/mouse_reader.py turns on button reports with SGR coordinates, as Claude Code does) gets exactly one press and one release, and no menu shows; at a shell prompt it does nothing. Shift+right click opens the pane menu at the pointer, with all its items, whether or not the program reads the mouse, and sends the program nothing. Each pane's bar has a gear between the change time and its right edge, which opens the pane's Pane Settings, slid in along the pane's right side under its bar. The automatic steps act through the page's own events, with no window focused (run with -AutoOnly); the manual ones use the real mouse and keyboard.",
+  "description": "A plain right click in a pane belongs to the terminal: a program that reads the mouse (harness/checks/assets/mouse_reader.py turns on button reports with SGR coordinates, as Claude Code does) gets exactly one press and one release, and no menu shows; at a shell prompt it does nothing. Shift+right click opens the pane menu at the pointer, with all its items, whether or not the program reads the mouse, and sends the program nothing. Each pane's bar has a gear between the change time and its right edge, which opens the pane's Pane Settings, slid in along the pane's right side under its bar. The automatic steps act through the page's own events, with no window focused (run with -AutoOnly); a later one gives the clicks and keys through the system's input path (os.mouse, os.key); the manual one is the gear's look.",
   "watches": ["src/pane-right-click.ts", "src/pane-menu.ts", "src/context-menu.ts", "src/pane-config.ts", "src/preset-ui.ts", "src/clipboard.ts", "src/selection-cursor.ts", "src/audio/menu.ts", "src/audio/window-audio.ts", "src-tauri/src/audio.rs", "src/styles/menus.css", "src/styles/pane-header.css", "src/styles/settings.css", "src/styles/dialogs.css", "src/styles/titlebar.css", "harness/checks/assets/mouse_reader.py"],
   "dependsOn": ["keys", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
@@ -723,45 +723,406 @@
     },
     {
       "id": "real-right-click",
-      "title": "A real right click and Shift+right click over a program reading the mouse",
-      "text": "In the right pane, run the reader the check used (py \"{{checks}}\\assets\\mouse_reader.py\" on Windows, python3 \"{{checks}}/assets/mouse_reader.py\" elsewhere), or Claude Code. Right-click once in the pane with the mouse: the reader prints one mouse press 2 and one mouse release 2 (Claude Code pastes once), and no menu shows. Shift+right-click: the pane menu opens at the pointer, and the reader prints nothing. Press Escape, then q to end the reader. Right-click at the prompt: nothing happens.",
-      "kind": "manual",
-      "answer": {
-        "type": "choice",
-        "options": [
-          "As described",
-          "Something else (say what in the note)"
-        ]
-      }
+      "title": "A right click, Shift+right click and the menu keys through the system",
+      "kind": "auto",
+      "text": "In a new tab, the reader, the clicks given through the system's input path (os.mouse, no window focused): a right click (Ctrl+click on the Mac) reaches it as one press and one release of the right button, and no menu shows; Shift+right click (Ctrl+Shift+click on the Mac) opens the pane menu, and the reader gets nothing; Escape closes it; q ends the reader, which counted one press and one release. At the prompt a right click does nothing. Off the Mac, Shift+F10 and the menu key open the pane menu on its first item, Down moves along it and Escape closes it. Then echo G7-clean, typed, runs as typed.",
+      "run": [
+        {
+          "method": "tab.new",
+          "params": {}
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\mouse_reader.py\""
+          },
+          "platforms": ["windows"]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/mouse_reader.py\""
+          },
+          "platforms": ["linux", "wsl"]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/mouse_reader.py\""
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse-reader ready",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".pane-header-title"
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 2
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse release 2 at \\d+,\\d+$",
+            "timeoutMs": 10000
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]"
+          },
+          "expect": "^\\[\\]$",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 2,
+            "shift": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "harness.shot",
+          "params": {},
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Escape"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]",
+            "gone": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"keyboard\":\"terminal\"",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 0,
+            "ctrl": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse release 2 at \\d+,\\d+$",
+            "timeoutMs": 10000
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]"
+          },
+          "expect": "^\\[\\]$",
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 0,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]"
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "harness.shot",
+          "params": {},
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Escape"
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]",
+            "gone": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "q"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^mouse-reader done.*",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {},
+          "expect": "mouse-reader done: right presses 1, right releases 1, other reports 0"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 2
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 0,
+            "ctrl": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]"
+          },
+          "expect": "^\\[\\]$"
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "F10",
+            "shift": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-menu-item-focused",
+            "text": "Copy"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "ArrowDown"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-menu-item-focused",
+            "text": "Paste"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Escape"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]",
+            "gone": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "ContextMenu"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-menu-item-focused",
+            "text": "Copy"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Escape"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]",
+            "gone": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.type",
+          "params": {
+            "text": "echo G7-clean"
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^G7-clean",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "tab.close",
+          "params": {}
+        }
+      ]
     },
     {
       "id": "mac-ctrl-click",
-      "title": "Ctrl+click on the Mac",
-      "text": "Run the reader in a pane ($(command -v /opt/homebrew/bin/python3 || echo python3) \"{{checks}}/assets/mouse_reader.py\"). Ctrl+click once: the reader prints one mouse press 2 and one mouse release 2 (a right click, without Ctrl), and no menu shows. Ctrl+Shift+click: the pane menu opens at the pointer, and the reader prints nothing. Press Escape, then q. Then Option+Cmd+drag over text at the prompt: a rectangle of it is selected.",
-      "kind": "manual",
-      "platforms": [
-        "macos"
-      ],
-      "answer": {
-        "type": "choice",
-        "options": [
-          "As described",
-          "Something else (say what in the note)"
-        ]
-      }
+      "title": "macOS: Option+Cmd+drag selects a rectangle, through the system",
+      "kind": "auto",
+      "platforms": ["macos"],
+      "text": "At the prompt, after echo of two lines, an Option+Cmd+drag through the system (os.mouse) over them selects a rectangle of text. (Ctrl+click and Ctrl+Shift+click are the step before's.)",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "printf 'G8-rect-one\\nG8-rect-two\\n'"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^G8-rect-two",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "onText": "^G8-rect-one",
+            "at": [0.1, 0.5],
+            "action": "drag",
+            "to": {
+              "onText": "^G8-rect-two",
+              "at": [0.6, 0.5]
+            },
+            "alt": true,
+            "meta": true
+          }
+        },
+        {
+          "method": "pane.input",
+          "params": {},
+          "expect": "\"selection\":true"
+        },
+        {
+          "method": "pane.select",
+          "params": {
+            "clear": true
+          }
+        }
+      ]
     },
     {
       "id": "look",
       "watches": ["src/pane-header.ts", "src/icons.ts", "src/pane-config.ts", "src/pane-right-click.ts", "src/pane-menu.ts", "src/context-menu.ts", "src/styles/pane-header.css", "src/styles/settings.css", "src/styles/dialogs.css", "src/styles/menus.css", "src/styles/titlebar.css"],
       "title": "The gear's look",
-      "text": "Compare each pane's gear, at its bar's right end, with the Settings gear in the tab strip: the same drawing, dim until the mouse is over it, a rounded square behind it then. Press it: that pane's Pane Settings slide in from the pane's right, under its bar, as Settings slides in from the window's; its × closes them. Off the Mac, press Shift+F10 in a pane (and the menu key, where your keyboard has one): the pane menu opens in the middle of the pane, with its first item marked; the arrows move, Enter chooses, Escape closes it and the pane has the keyboard again.",
+      "text": "Compare each pane's gear with the Settings gear in the tab strip, and press it. Is it the same drawing, dim until the mouse is over it with a rounded square behind it then, and do Pane Settings slide in from the pane's right under its bar as Settings slides in from the window's?",
       "kind": "manual",
       "answer": {
         "type": "choice",
-        "options": [
-          "Looks and works right",
-          "Something is off (say what in the note)"
-        ]
+        "options": ["Looks and works right", "Something is off (say what in the note)"]
       },
       "shots": {
         "windows": "main"

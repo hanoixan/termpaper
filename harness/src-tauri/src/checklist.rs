@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The methods Termpaper answers.
-pub const TERMPAPER_METHODS: [&str; 104] = [
+pub const TERMPAPER_METHODS: [&str; 108] = [
     "app.info",
     "background.state",
     "background.stats",
@@ -115,12 +115,16 @@ pub const TERMPAPER_METHODS: [&str; 104] = [
     "app.menuChoose",
     "ui.systemFullScreen",
     "tab.dropOnWindow",
+    "os.key",
+    "os.type",
+    "os.mouse",
+    "window.minimizeQuietly",
 ];
 
 /// The harness's own: restart Termpaper (its profile kept), remember the windows' places and find them
 /// there again, wait, wait for a window's page, capture now, set, read or restore the system clipboard as
 /// a program apart from Termpaper (clipboard.rs), and make a folder of files in Termpaper's profile.
-pub const HARNESS_METHODS: [&str; 11] = [
+pub const HARNESS_METHODS: [&str; 12] = [
     "harness.restart",
     "harness.rememberWindows",
     "harness.windowsAsRemembered",
@@ -132,6 +136,7 @@ pub const HARNESS_METHODS: [&str; 11] = [
     "harness.clipboardRestore",
     "harness.systemClipboard",
     "harness.files",
+    "harness.cpu",
 ];
 
 /// The platforms a step may be kept to: an OS, or WSL (Linux under WSLg). "-wsl" in a list keeps it off WSL

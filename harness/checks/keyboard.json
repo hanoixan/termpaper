@@ -689,16 +689,209 @@
       }
     },
     {
+      "id": "rebind-real",
+      "title": "Settings > Keyboard with keys through the system",
+      "kind": "auto",
+      "text": "New tab's Change, then keys through the system's input path: Ctrl+D asks first (programs use it), Cancel; Ctrl+Shift+F7 is taken at once, and pressed in the pane it opens a new tab; Reset all keys gives the defaults again; a search for shortcut finds the Keyboard section.",
+      "run": [
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "ui.scrollTo",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-capturing",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "d",
+            "ctrl": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-key-clash",
+            "timeoutMs": 5000
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-key-clash-text"
+          },
+          "expect": "Ctrl\\+D",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-key-clash-no"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-capturing",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "F7",
+            "ctrl": true,
+            "shift": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"newTab\":\\[[^\\]]*\"Ctrl\\+Shift\\+F7\""
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "at": [0.5, 0.9]
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "F7",
+            "ctrl": true,
+            "shift": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.state",
+          "params": {},
+          "expect": "\"index\":1,\"panes\""
+        },
+        {
+          "method": "tab.close",
+          "params": {}
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-key-reset-all"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "settings.get",
+          "params": {},
+          "expect": "\"keyBindings\":\\{\\}"
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "shortcut"
+          },
+          "expect": "Keyboard"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        }
+      ]
+    },
+    {
       "id": "keyboard-rebind-look",
       "title": "Settings > Keyboard by hand",
       "kind": "manual",
-      "text": "In Settings, the Keyboard section shows each of Termpaper's actions with its keys right under its heading, with no second Keyboard to open. Change on New tab, then press Ctrl+, : it says Ctrl+, is already Open Settings and offers to unbind it there; Cancel. Change on New tab, then Ctrl+D: it says programs use Ctrl+D (to end input) and asks before keeping it; Cancel. Change on New tab, then Ctrl+Shift+F7: taken at once; close Settings and press Ctrl+Shift+F7 in the pane: a new tab. Default on New tab, then Reset all keys: the defaults again. Search Settings for \"shortcut\": the Keyboard section shows.",
+      "text": "Open Settings > Keyboard. Is each of Termpaper's actions listed with its keys right under the section's heading, its Change and Default buttons and the clash questions in Settings' own look?",
       "answer": {
         "type": "choice",
-        "options": [
-          "As described",
-          "Something else (say what in the note)"
-        ]
+        "options": ["As described", "Something else (say what in the note)"]
       }
     },
     {

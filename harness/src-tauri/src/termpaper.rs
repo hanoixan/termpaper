@@ -313,6 +313,37 @@ pub struct Process {
     job: Option<job::Job>,
 }
 
+/// Linux: the CPU time (user and system) of every process in process group `group`, from /proc.
+#[cfg(target_os = "linux")]
+fn group_cpu_time(group: u32) -> Option<Duration> {
+    let tick = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if tick <= 0 {
+        return None;
+    }
+    let mut ticks = 0u64;
+    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        // After the command's closing parenthesis: state, ppid, pgrp, ..., utime (14th field), stime (15th).
+        let Some(rest) = stat.rfind(')').map(|i| &stat[i + 2..]) else {
+            continue;
+        };
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        if fields.get(2).and_then(|g| g.parse::<u32>().ok()) != Some(group) {
+            continue;
+        }
+        let at = |i: usize| {
+            fields
+                .get(i)
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        ticks += at(11) + at(12);
+    }
+    Some(Duration::from_secs_f64(ticks as f64 / tick as f64))
+}
+
 /// Windows: a job object that ends every process in it when its last handle closes.
 #[cfg(windows)]
 mod job {
@@ -365,6 +396,22 @@ mod job {
                 )
                 .map_or(0, |()| info.ActiveProcesses)
             }
+        }
+
+        /// The CPU time every process the job has held used (user and kernel), in 100 ns units.
+        pub fn cpu_time(&self) -> Option<i64> {
+            let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            unsafe {
+                QueryInformationJobObject(
+                    Some(self.0),
+                    JobObjectBasicAccountingInformation,
+                    &mut info as *mut _ as *mut std::ffi::c_void,
+                    std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    None,
+                )
+                .ok()?;
+            }
+            Some(info.TotalUserTime + info.TotalKernelTime)
         }
 
         /// Ends every process in the job.
@@ -449,6 +496,22 @@ impl Process {
 
     pub fn running(&self) -> bool {
         lock(&self.child).is_some()
+    }
+
+    /// The CPU time Termpaper and its web views have used so far: on Windows its job's (every process it
+    /// started, its shells too), on Linux its process group's (its web processes; a pane's shell has a session
+    /// of its own). None elsewhere (macOS starts the web views' processes through launchd, apart from it).
+    pub fn cpu_time(&self) -> Option<Duration> {
+        #[cfg(windows)]
+        return self
+            .job
+            .as_ref()
+            .and_then(|j| j.cpu_time())
+            .map(|t| Duration::from_nanos(t.max(0) as u64 * 100));
+        #[cfg(target_os = "linux")]
+        return group_cpu_time(self.pid);
+        #[cfg(not(any(windows, target_os = "linux")))]
+        None
     }
 
     /// Waits up to `timeout` for it to exit by itself; whether it did.

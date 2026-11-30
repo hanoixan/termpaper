@@ -1,7 +1,7 @@
 {
   "name": "shift-enter",
   "title": "Shift+Enter for Claude Code: the keyboard protocols and the capability queries",
-  "description": "Claude Code takes Shift+Enter, Alt+Enter and Ctrl+J for a new line (Termpaper sends Ctrl+Enter as Ctrl+J, LF, in every mode) when it comes with its modifier: as CSI 13;2u under the kitty keyboard protocol it turns on once the terminal answers the kitty query (CSI ? u), or as CSI 27;2;13~ under modifyOtherKeys. harness/checks/assets/shift_enter_probe.py asks the queries Claude Code asks, turns on each mode, and prints what Shift+Enter, Ctrl+Enter and Alt+Enter bring; on Windows it reads VT input through ConPTY, as Claude Code's runtime does. The automatic steps press keys through the pane's own input (pane.key), with no window focused (run with -AutoOnly); one runs claude --version where Claude Code is installed. The manual steps are Claude Code itself.",
+  "description": "Claude Code takes Shift+Enter, Alt+Enter and Ctrl+J for a new line (Termpaper sends Ctrl+Enter as Ctrl+J, LF, in every mode) when it comes with its modifier: as CSI 13;2u under the kitty keyboard protocol it turns on once the terminal answers the kitty query (CSI ? u), or as CSI 27;2;13~ under modifyOtherKeys. harness/checks/assets/shift_enter_probe.py asks the queries Claude Code asks, turns on each mode, and prints what Shift+Enter, Ctrl+Enter and Alt+Enter bring; on Windows it reads VT input through ConPTY, as Claude Code's runtime does. The automatic steps press keys through the pane's own input (pane.key), with no window focused (run with -AutoOnly); one runs claude --version where Claude Code is installed. Claude Code itself runs in the pane where it is installed, its keys pressed through the system's input path (os.key), and its screen read.",
   "watches": ["src/xtversion.ts", "src/key-bindings.ts", "harness/checks/assets/shift_enter_probe.py"],
   "dependsOn": ["keys", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
@@ -828,33 +828,358 @@
     },
     {
       "id": "claude-newline",
-      "title": "Claude Code: Shift+Enter, Alt+Enter and Ctrl+Enter start a new line",
-      "kind": "manual",
-      "text": "Where Claude Code is installed: click the pane, start it (claude) and wait for its prompt. Type a word, press Shift+Enter, type a word, press Alt+Enter (Option+Enter on the Mac), type a word, press Ctrl+Enter, type a word. Each key should start a new line in the prompt without sending it, on Windows as on Linux and macOS. Then clear the prompt (Escape twice) and leave with Ctrl+C twice, sending nothing.",
-      "answer": {
-        "type": "choice",
-        "prompt": "Did Shift+Enter, Alt+Enter and Ctrl+Enter each start a new line, without sending?",
-        "options": [
-          "All three did",
-          "Some did (say which in a note)",
-          "None did"
-        ]
-      }
+      "title": "Claude Code: Shift+Enter, Alt+Enter and Ctrl+Enter start a new line, through the system",
+      "kind": "auto",
+      "text": "Where Claude Code is installed (skipped where it is not): it starts in the pane, in plan mode (where it asks whether to trust the check's folder the step fails: that is the user's to answer), a real click puts the keyboard in the pane, and through the system's input path (os.key, no window focused) a word, Shift+Enter, a word, Alt+Enter (Option+Enter on the Mac), a word, Ctrl+Enter, a word. Its prompt then shows the four words on four lines: each key started a new line without sending. Escape twice clears the prompt and Ctrl+C twice leaves, sending nothing.",
+      "run": [
+        {
+          "method": "app.which",
+          "params": {
+            "program": "claude",
+            "orHome": ".local/bin/claude"
+          },
+          "require": true
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 700
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          },
+          "expect": "([>$#%] *|[>$#%] \\^C *)\\\"(,\\\"\\s*\\\")*\\]"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "cd \"{{checks}}\"; claude --permission-mode plan"
+          },
+          "platforms": ["windows"]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "cd \"{{checks}}\" && \"$(command -v claude || echo \"$HOME/.local/bin/claude\")\" --permission-mode plan"
+          },
+          "platforms": ["linux", "wsl", "macos"]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "Claude Code v[0-9]|trust this folder",
+            "timeoutMs": 60000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          },
+          "expect": "Claude Code v[0-9]"
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "at": [0.5, 0.95]
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 4000
+          }
+        },
+        {
+          "method": "os.type",
+          "params": {
+            "text": "tpalpha"
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter",
+            "shift": true
+          }
+        },
+        {
+          "method": "os.type",
+          "params": {
+            "text": "tpbravo"
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter",
+            "alt": true
+          }
+        },
+        {
+          "method": "os.type",
+          "params": {
+            "text": "tpcharlie"
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter",
+            "ctrl": true
+          }
+        },
+        {
+          "method": "os.type",
+          "params": {
+            "text": "tpdelta"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          },
+          "expect": "tpalpha[^\"]*\",\"[^\"]*tpbravo[^\"]*\",\"[^\"]*tpcharlie[^\"]*\",\"[^\"]*tpdelta"
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "c",
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "c",
+            "ctrl": true,
+            "settleMs": 0
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "c",
+            "ctrl": true,
+            "settleMs": 0
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          },
+          "expect": "([>$#%] *|[>$#%] \\^C *)\\\"(,\\\"\\s*\\\")*\\]"
+        }
+      ]
     },
     {
       "id": "claude-hint",
-      "title": "Claude Code: what it says about Shift+Enter in Termpaper",
-      "kind": "manual",
-      "text": "In Claude Code (claude, as above): read the hint under the prompt (press ? on an empty prompt for the shortcuts) and run /terminal-setup. Claude Code 2.1.332 decides what it says from a list of terminal names (Ghostty, kitty, iTerm2, WezTerm, Warp, Windows Terminal), not from the terminal's answers, so in Termpaper it says \"backslash (\\) then enter for newline\" and \"Terminal setup can't run from Termpaper\" even though Shift+Enter works (the step before). docs/termpaper-usage.md has the workaround. Leave with Ctrl+C twice.",
-      "answer": {
-        "type": "choice",
-        "prompt": "What did Claude Code say?",
-        "options": [
-          "shift+enter for newline",
-          "backslash (\\) then enter for newline (Termpaper not on its list)",
-          "something else"
-        ]
-      }
+      "title": "Claude Code: what it says about a new line in Termpaper",
+      "kind": "auto",
+      "text": "Where Claude Code is installed: ? on its empty prompt shows its shortcuts, and the screen is recorded with what it says of a new line (shift+enter, or backslash then enter, which Claude Code 2.1.332 says in a terminal not on its list, Termpaper among them, though Shift+Enter works: the step before). docs/termpaper-usage.md has the workaround. /terminal-setup is not run: in a terminal it knows it rewrites that terminal's settings, which are the user's.",
+      "run": [
+        {
+          "method": "app.which",
+          "params": {
+            "program": "claude",
+            "orHome": ".local/bin/claude"
+          },
+          "require": true
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 700
+          }
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0003"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          },
+          "expect": "([>$#%] *|[>$#%] \\^C *)\\\"(,\\\"\\s*\\\")*\\]"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "cd \"{{checks}}\"; claude --permission-mode plan"
+          },
+          "platforms": ["windows"]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "cd \"{{checks}}\" && \"$(command -v claude || echo \"$HOME/.local/bin/claude\")\" --permission-mode plan"
+          },
+          "platforms": ["linux", "wsl", "macos"]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "Claude Code v[0-9]|trust this folder",
+            "timeoutMs": 60000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          },
+          "expect": "Claude Code v[0-9]"
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "at": [0.5, 0.95]
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 4000
+          }
+        },
+        {
+          "method": "os.type",
+          "params": {
+            "text": "?"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          },
+          "expect": "shift ?\\+ ?enter for newline|\\\\\\\\ then enter for newline"
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Backspace"
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "c",
+            "ctrl": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "c",
+            "ctrl": true,
+            "settleMs": 0
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "c",
+            "ctrl": true,
+            "settleMs": 0
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "screen": true
+          },
+          "expect": "([>$#%] *|[>$#%] \\^C *)\\\"(,\\\"\\s*\\\")*\\]"
+        }
+      ]
     }
   ]
 }
