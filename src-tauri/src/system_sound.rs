@@ -381,11 +381,19 @@ pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json
     // level (silence, 0).
     let last = s.recent.back().map_or(0, |f| f.at);
     let heard: Vec<&Frame> = s.recent.iter().filter(|f| f.at + 2000 > last).collect();
+    // (As f64s rounded to a few places: an f32 widened would read 0.03 as 0.029999999.)
+    let round = |v: f32, places: i32| {
+        let k = 10f64.powi(places);
+        (f64::from(v) * k).round() / k
+    };
     let mean = |f: &dyn Fn(&Frame) -> f32| {
         if heard.is_empty() {
             0.0
         } else {
-            round3(heard.iter().map(|x| f(x)).sum::<f32>() / heard.len() as f32)
+            round(
+                heard.iter().map(|x| f(x)).sum::<f32>() / heard.len() as f32,
+                3,
+            )
         }
     };
     let bands = mean(&|f| f.bands.iter().sum::<f32>() / f.bands.len().max(1) as f32);
@@ -396,9 +404,9 @@ pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json
         "capturing": s.source.is_some(),
         "error": s.error,
         "frames": FRAMES.load(Ordering::Relaxed),
-        "gainDb": (f32::from_bits(GAIN_DB.load(Ordering::Relaxed)) * 10.0).round() / 10.0,
+        "gainDb": round(f32::from_bits(GAIN_DB.load(Ordering::Relaxed)), 1),
         "level": match s.synthetic {
-            Synth::Music(l) => serde_json::json!(l),
+            Synth::Music(l) => serde_json::json!(round(l, 4)),
             _ => serde_json::Value::Null,
         },
         "levelMean": level,
