@@ -12415,7 +12415,7 @@
     {
       "id": "by-hand-look",
       "title": "By hand: how they look",
-      "text": "Settings' Browse... (the gear, Background type Webpage): pick each page in turn and watch it for a few seconds behind the panes, and open its Page settings and move each one. Each is smooth enough for its kind (the paper flight is jerky on purpose), fills the window, has no seams, jumps or flicker (none on the hour either), and reads as its name says: the sky, the plant, the aquarium, the city, the ant farm and civilization as near photographs as a page gets, the paper flight as a screen saver of around 1990; resize the window by dragging its edge: the picture stretches during the drag and sharpens once it ends; at 100% quality it is one to one with the screen; each setting does what its label says, and the page follows it without loading again. The vintage ones look like their era but copy no real product. The plant is shown first, at its own address with no forced time (the automatic steps leave pages at a forced moment, where nothing moves on): at its Growth rate's top, 1000 times, a life takes about 1.6 to 2.9 hours, so a minute shows about 1% of it (the stems lengthening, leaves unfolding); at 60 times a life takes a day or two. Its stems curve smoothly along their whole length, its leaves and petals unroll or unfold from how they lay in the bud as they grow (a fern's fronds uncoiling), and no part of it passes through another, nor into its pot or soil, as it grows, sways and dies back. Opened anew it starts as a seedling, the camera close on the pot, pulling back smoothly as it grows; its flowers open from buds (the sepals rolling back, the petals pushing out), its fruits swell and ripen, and what falls rests on the soil, the rim or the table beneath it. Lit by the sun by the local clock (the camera faces north), by night by a steady moonlight; with Depth of field on the plant is sharp and the backdrop soft. Try each Mutation strategy and Phototropism off (the plant upright). The ant farm: a glass formicarium on a desk, its tunnels and chambers dug into the soil, the queen among her brood, workers resting, tending, digging and carrying soil up to the mound, foragers going to the food on the surface; each ant walks with its legs in a tripod gait and its antennae moving; its Colony growth rate (a logarithmic slider, 1 to 100 000 times, 60 by default) speeds the colony up from where it is, and its Soil and Glass tint change the look. Civilization: a city by a river seen from the air, drifting slowly round it, in the era its date gives (ice-age tents, huts, a village of longhouses among fields, a walled town, a classical city, a medieval town with its cathedral rising over decades, domes, factories and railways, towers and highways, green towers and craft in the air); its Time scale (a logarithmic slider, a day to ten years a second) moves the date on from where it is, buildings rising as they are built; Time of day, Era (hold at one), Camera distance, Depth of field, Haze and Seasons do what they say.",
+      "text": "Settings' Browse... (Background type Webpage): pick each page in turn, watch it a few seconds, move its Page settings, and resize the window by its edge. Does each look like what its name says, smooth for its kind (the paper flight jerky on purpose), with no seams, jumps or flicker, and the vintage ones like their era without copying a real product?",
       "kind": "manual",
       "run": [
         {
@@ -12457,7 +12457,7 @@
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "All twenty look right."
+      "verify": "All of them look right."
     },
     {
       "id": "by-hand-sound",
@@ -12499,7 +12499,7 @@
       "id": "by-hand-browse",
       "watches": ["src-tauri/src/file_dialog.rs", "src-tauri/src/background_page.rs", "src/background-page.ts", "src/settings-panel.ts", "src/styles/settings.css", "backgrounds/*.html"],
       "title": "By hand: Browse...",
-      "text": "Open Settings, Background type Webpage, and click Browse... beside the address. The system's file dialog opens in the backgrounds folder installed with Termpaper, showing the eighteen pages. Pick one: the address field holds its file:// address and the page shows behind the panes. Browse... again and cancel: nothing changes.",
+      "text": "Open Settings, Background type Webpage, and click Browse... beside the address. Does the system's own file dialog open in the backgrounds folder installed with Termpaper, showing its pages? Pick one, then Browse... again and Cancel.",
       "kind": "manual",
       "run": [
         {
@@ -12510,15 +12510,267 @@
           }
         }
       ],
-      "verify": "The dialog opened in the folder; the pick became a file:// address."
+      "verify": "The system's dialog opened in the backgrounds folder."
+    },
+    {
+      "id": "cost",
+      "title": "The costliest pages' CPU, and none while minimised",
+      "kind": "auto",
+      "text": "Each of the costliest pages (the plant, the aquarium, civilization, the fractal flight, the night city flight, the gyroid) picked through Browse... and drawing: Termpaper's CPU (Windows: its job, the app with its web view's processes and its shells; Linux: its process group, the app and its web processes) over 4 s is under 60% of a core, at the default quality. Minimised (Windows), under 5%. Each reading is in the log, for comparing runs. Not on macOS, where the web view's processes are not Termpaper's to count.",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 3000
+          },
+          "expect": "\"cpuPercent\":"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "plant.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "plant",
+            "sampleMs": 1500,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 30000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "aquarium.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "aquarium",
+            "sampleMs": 1500,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 30000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "civilization.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "civilization",
+            "sampleMs": 1500,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 30000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "fractal-flight.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "fractal-flight",
+            "sampleMs": 1500,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 30000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "night-city-flight.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "night-city-flight",
+            "sampleMs": 1500,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 30000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "gyroid.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "sampleMs": 1500,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 30000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 4000
+          },
+          "expect": "\"cpuPercent\":([0-9]|[1-5][0-9])(\\.[0-9])?[,}]",
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "window.minimizeQuietly",
+          "params": {},
+          "platforms": ["windows"]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 3000
+          },
+          "expect": "\"cpuPercent\":[0-4](\\.[0-9])?[,}]",
+          "platforms": ["windows"]
+        },
+        {
+          "method": "window.showQuietly",
+          "params": {},
+          "platforms": ["windows"]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        }
+      ]
     },
     {
       "id": "by-hand-cost",
-      "title": "By hand: the cost feels low",
-      "text": "With a page behind the panes, open Task Manager (Windows; termpaper.exe and msedgewebview2.exe, and the GPU column), top or the System Monitor (Linux), or Activity Monitor (Mac). Each page takes a few percent of a core and little of the GPU; the plant, the aquarium, the city, civilization and the fractal flight the most, the games a moment's more as a round starts; at 50% quality each holds its frame rate. Typing in the pane stays as quick as without a background. Minimise the window: the cost goes to nothing.",
+      "title": "By hand: typing feels quick with a page behind",
       "kind": "manual",
+      "text": "With a busy page behind the panes (the aquarium, say), type in the pane for a while. Does typing feel as quick as with no background?",
       "run": [],
-      "verify": "The cost is low, and nothing while minimised."
+      "verify": "Typing feels as quick as without a background."
     },
     {
       "id": "end",

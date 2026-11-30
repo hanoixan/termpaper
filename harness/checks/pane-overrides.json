@@ -146,9 +146,12 @@
     {
       "id": "the-look",
       "title": "Pane Settings' Background, and the panes' backgrounds",
-      "text": "In the captures (or open a pane's gear): the Background section under the pane's own settings, each field saying Use the window's until set, the rows for the chosen type alone; the second pane's page behind its text only, the first pane's image covering that pane, the colour over it as its opacity says, the mini split (scroll a pane back) showing the same background as its pane.",
+      "text": "In the captures (or a pane's gear, Background): do Pane Settings' Background rows read Use the window's until set, and does each pane's own page or image fill its pane, the mini split showing the same?",
       "kind": "manual",
-      "answer": { "type": "choice", "options": ["Looks right", "Something is off (say what in the note)"] }
+      "answer": {
+        "type": "choice",
+        "options": ["Looks right", "Something is off (say what in the note)"]
+      }
     },
     {
       "id": "torn-off",

@@ -96,11 +96,16 @@
     {
       "id": "by-hand-buttons",
       "title": "By hand: maximize for real, then minimize, restore and close with the mouse",
-      "text": "Maximize the window for real, once with its maximize button and once by a double click on the strip's empty space. Each time, with the mouse: each button lights under the mouse and when pressed, as Windows' own do, with no old-style (classic) buttons drawn over them; resting on the restore button (the middle one) shows Snap Layouts (Windows 11); minimize minimizes it (show it again from the taskbar: it is maximized); restore restores it; a quick second press on a button, after sliding off it the first time, does no harm; close closes it (it ends the run's Termpaper: do it last). The strip lines up with the buttons, its top edge as cut as theirs. If this machine has a second monitor, repeat on it, at another scale if it has one, and with a monitor above the maximized one: a click on the upper monitor's bottom edge, just above Termpaper's buttons, does nothing to Termpaper. With a touch screen, tap each button. Try it in Termpaper's own frame too (Settings' Window frame, at the next start). With a monitor above the maximized one, nothing of Termpaper shows along that monitor's bottom edge (the strip's top rows lie there, off Termpaper's own monitor): look at 100% and at one other scale (Settings, System, Display, Scale). At 150% and at 200%, maximized, the tabs' text and glyphs are whole: only the strip's top border (as much as DWM's buttons lose) is off the screen. The harness cannot change the display's scale (a setting of the whole system), so these are looked at by hand.",
+      "text": "Maximize the window with its button and by a double click on the strip, then use the buttons with the real mouse (and a touch screen if there is one), in the system's frame and in Termpaper's own. Do they light under the mouse and when pressed as Windows' own do, with no old-style buttons drawn over them, Snap Layouts on resting over restore, and the strip's top edge lined up with them; and at 150% and 200% scale, and on a second monitor (one above, too), is nothing of Termpaper cut or shown on the wrong monitor? Close it last.",
       "kind": "manual",
       "platforms": ["windows"],
-      "answer": {"type": "choice", "options": ["All three work, maximized", "One does not (say which in the note)"]},
-      "shots": {"windows": "main"}
+      "answer": {
+        "type": "choice",
+        "options": ["All three work, maximized", "One does not (say which in the note)"]
+      },
+      "shots": {
+        "windows": "main"
+      }
     }
   ]
 }

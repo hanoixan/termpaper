@@ -435,16 +435,42 @@
       "verify": "No bar, no content, the notice at each run."
     },
     {
+      "id": "settings-row",
+      "title": "Allow Page Content in Settings: its choices, and found by its words",
+      "kind": "auto",
+      "text": "Settings' Allow Page Content is a list of Ask First, Always and Ignore, with a note under it; a search for consent, and one for ask, finds it.",
+      "run": [
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": "[data-setting=\"allowPageContent\"] option"
+          },
+          "expect": "Ask First.*Always.*Ignore"
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "consent"
+          },
+          "expect": "Allow Page Content"
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "ask"
+          },
+          "expect": "Allow Page Content"
+        }
+      ]
+    },
+    {
       "id": "page-content-look",
       "title": "Allow Page Content by hand",
       "kind": "manual",
-      "text": "In Settings, Allow Page Content is a list under Default shell: Ask First, Always (chosen) and Ignore, with a note under it saying what each does. Choose Ask First and run a program that shows content (harness/checks/assets/page_content_probe.py, or any): a bar over the pane asks, Allow or Deny; run it again: it asks again. Choose Ignore and run it: no bar, no content, and in the same place as the consent bar, at the top of the pane under its pane bar, the pane says \"Page content ignored (Settings > Allow Page Content)\", in the same style, covering none of the shell's text, until its x dismisses it; run it again: it says so once more. Back to Always: it shows without asking. Search Settings for \"consent\" or \"ask\": it is found.",
+      "text": "In the captures of the steps before (or by hand: Settings > Allow Page Content, Ask First, then Ignore, running harness/checks/assets/page_content_probe.py): do the consent bar and the \"Page content ignored\" notice look alike, at the top of the pane under its bar, covering none of the shell's text?",
       "answer": {
         "type": "choice",
-        "options": [
-          "As described",
-          "Something else (say what in the note)"
-        ]
+        "options": ["As described", "Something else (say what in the note)"]
       }
     }
   ]

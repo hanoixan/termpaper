@@ -287,19 +287,229 @@
       }
     },
     {
+      "id": "real-menus",
+      "title": "Paste and Copy from the menus, opened by a right click through the system",
+      "kind": "auto",
+      "text": "The harness (a program apart from Termpaper) puts text on the system clipboard. A Shift+right click through the system (Ctrl+Shift+click on the Mac) opens the pane menu, and a real click on Paste types the text at the prompt. In Settings, a real right click (Ctrl+click on the Mac) on the search field opens Termpaper's own field menu: Paste puts the text in the field, and its Copy reaches the harness. No permission is asked for.",
+      "run": [
+        {
+          "method": "harness.systemClipboard",
+          "params": {},
+          "require": true
+        },
+        {
+          "method": "harness.clipboardSet",
+          "params": {
+            "text": "paste-real-{{run}}"
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "at": [0.5, 0.9]
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 2,
+            "shift": true
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "button": 0,
+            "shift": true,
+            "ctrl": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".split-context-menu:not(.termpaper-field-menu)[style*=\"display: block\"]"
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".split-context-menu .split-menu-item",
+            "text": "Paste"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "paste-real-{{run}}$",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Escape"
+          },
+          "platforms": ["windows"]
+        },
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "\u0015"
+          },
+          "platforms": ["linux", "wsl", "macos"]
+        },
+        {
+          "method": "app.permissions",
+          "params": {},
+          "expect": "\"refused\":\\[\\]"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "ui.type",
+          "params": {
+            "selector": ".settings-search",
+            "text": ""
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".settings-search",
+            "button": 2
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".settings-search",
+            "button": 0,
+            "ctrl": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".termpaper-field-menu"
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".termpaper-field-menu .split-menu-item",
+            "text": "Paste"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-search"
+          },
+          "expect": "\"value\":\"paste-real-{{run}}\""
+        },
+        {
+          "method": "harness.clipboardSet",
+          "params": {
+            "text": "other"
+          }
+        },
+        {
+          "method": "ui.select",
+          "params": {
+            "selector": ".settings-search"
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".settings-search",
+            "button": 2
+          },
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".settings-search",
+            "button": 0,
+            "ctrl": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".termpaper-field-menu"
+          }
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".termpaper-field-menu .split-menu-item",
+            "text": "Copy"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "harness.clipboardGet",
+          "params": {},
+          "expect": "paste-real-{{run}}"
+        },
+        {
+          "method": "ui.type",
+          "params": {
+            "selector": ".settings-search",
+            "text": ""
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        },
+        {
+          "method": "app.permissions",
+          "params": {},
+          "expect": "\"refused\":\\[\\]"
+        },
+        {
+          "method": "harness.clipboardRestore",
+          "params": {}
+        }
+      ]
+    },
+    {
       "id": "by-hand",
-      "title": "Paste by hand",
-      "text": "Copy some text in another program. In the pane, Shift+right click (Ctrl+Shift+click on the Mac) and choose Paste: the text is typed at the prompt, and nothing asks for a permission. Open Settings, right click a text field and choose Paste: the text goes into the field, with no prompt. Copy from that field's menu, and from the pane menu, then paste in another program: it has the text. On the Mac, use an installed Termpaper.app that has never shown macOS's \"Allow Paste\" alert (not listed in System Settings > Privacy & Security > Paste from Other Apps): Paste from the pane menu and from a Settings field's menu must show no alert. Say in the note which it was.",
+      "title": "By hand (Mac): no Allow Paste alert in an installed app",
       "kind": "manual",
+      "platforms": ["macos"],
+      "text": "In an installed Termpaper.app that has never shown macOS's \"Allow Paste\" alert, copy text in another app, then use Paste from the pane menu and from a Settings field's menu. Did it paste, with no alert?",
       "answer": {
         "type": "choice",
-        "options": [
-          "Pasted and copied, no prompt",
-          "A prompt showed, or the text did not arrive (say where in the note)"
-        ]
-      },
-      "shots": {
-        "windows": "main"
+        "options": ["Pasted, no alert", "An alert showed, or the text did not arrive (say where in the note)"]
       }
     }
   ]

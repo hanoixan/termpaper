@@ -139,38 +139,283 @@
     {
       "id": "by-hand-side-by-side",
       "title": "By hand: two windows side by side show one unbroken picture",
-      "text": "The background is the grid image in screen space, and two windows are put side by side with a small gap. Look at the two windows on the screen (not their captures): the grid's lines, the yellow and blue diagonals and the red circle run on from one window into the other, as if the windows were holes in one sheet over the desktop; the gap hides only what lies under it. Then switch Background type to Webpage (the page's grid): the same holds for its lines and diagonals. On KDE Wayland (perfbox) this step is required, not optional: there the automatic checks read the window's place from KWin, the same source Termpaper follows, so only eyes catch a margin between KWin's client area and the page.",
+      "text": "Two windows side by side with a gap, the grid image in screen space. On the screen itself (not their captures), do the grid's lines, the diagonals and the red circle run on from one window into the other, as if through holes in one sheet? Then switch Background type to Webpage and look again. On KDE Wayland (perfbox) this step is required: only eyes catch a margin between KWin's client area and the page.",
       "kind": "manual",
       "run": [
-        {"method": "settings.set", "params": {"key": "backgroundType", "value": "image"}},
-        {"method": "settings.set", "params": {"key": "backgroundImagePath", "value": "{{checks}}/assets/screen_grid.png"}},
-        {"method": "settings.set", "params": {"key": "backgroundScreenSpace", "value": true}},
-        {"method": "window.move", "params": {"window": "main", "x": 120, "y": 120, "width": 760, "height": 560}},
-        {"method": "window.new"},
-        {"method": "harness.waitReady", "params": {"newWindow": true, "timeoutMs": 30000}},
-        {"method": "harness.wait", "params": {"ms": 1500}},
-        {"method": "window.move", "params": {"window": "{{newestWindow}}", "x": 900, "y": 220, "width": 700, "height": 560}}
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImagePath",
+            "value": "{{checks}}/assets/screen_grid.png"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "main",
+            "x": 120,
+            "y": 120,
+            "width": 760,
+            "height": 560
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 900,
+            "y": 220,
+            "width": 700,
+            "height": 560
+          }
+        }
       ],
-      "answer": {"type": "choice", "options": ["One unbroken picture, image and page", "Something else (say what in the note)"]},
-      "shots": {"windows": "all"}
+      "answer": {
+        "type": "choice",
+        "options": ["One unbroken picture, image and page", "Something else (say what in the note)"]
+      },
+      "shots": {
+        "windows": "all"
+      }
     },
     {
       "id": "by-hand-drag",
       "title": "By hand: dragging a window keeps the picture still on the screen",
-      "text": "Drag either window slowly by its title row, then quickly, around the screen (and onto another monitor, if this machine has one, with another scale if it has one). The picture stays put on the screen while the window moves over it, smoothly, without lagging behind and catching up or jumping at the end of the drag; on another monitor it runs on from where it was. Resize a window by an edge: the picture stays put too. Try it with the image and with the page (Background type). On KDE Wayland (perfbox) this step is required, not optional: there the automatic checks read the window's place from KWin, the same source Termpaper follows, so only eyes catch a margin between KWin's client area and the page.",
+      "text": "Drag either window slowly, then quickly, around the screen (onto another monitor if there is one), and resize one by an edge, with the image and with the page. Does the picture stay put on the screen, smoothly, without lagging and catching up or jumping at the end? On KDE Wayland (perfbox) this step is required.",
       "kind": "manual",
       "run": [],
-      "answer": {"type": "choice", "options": ["Still and smooth, image and page", "It lags or jumps (say where in the note)", "Something else (say what in the note)"]},
-      "shots": {"windows": "all"}
+      "answer": {
+        "type": "choice",
+        "options": ["Still and smooth, image and page", "It lags or jumps (say where in the note)", "Something else (say what in the note)"]
+      },
+      "shots": {
+        "windows": "all"
+      }
     },
     {
-      "id": "by-hand-minimise",
-      "title": "By hand: minimise, restore, maximise, and Settings' row",
-      "text": "Minimise a window and restore it, and maximise it and restore it: each time it shows its part of the picture at once, lined up with the other window's. Open Settings (the gear): under Background type and its rows is a Screen space checkbox, ticked, with a short line under it, the same for Image and for Webpage, like the other Settings checkboxes. Untick it: both windows show the whole picture in their own space again.",
-      "kind": "manual",
-      "run": [],
-      "answer": {"type": "choice", "options": ["As described", "Something else (say what in the note)"]},
-      "shots": {"windows": "all"}
+      "id": "minimise",
+      "title": "Windows: minimised, restored and maximised, each window shows its part at once; Settings' row turns it off",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "text": "The window minimised and shown again, maximised and restored (each as the system does it, never activated): each time the two windows' pictures are the same where they overlap on the desktop. Settings' Screen space box is ticked; unticked, the background is the window's own again.",
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundImagePath",
+            "value": "{{checks}}/assets/screen_grid.png"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundScreenSpace",
+            "value": true
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "main",
+            "x": 120,
+            "y": 120,
+            "width": 760,
+            "height": 560
+          }
+        },
+        {
+          "method": "window.new",
+          "params": {}
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "window.move",
+          "params": {
+            "window": "{{newestWindow}}",
+            "x": 820,
+            "y": 220,
+            "width": 700,
+            "height": 560
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "background.match",
+          "params": {
+            "a": "main",
+            "b": "{{newestWindow}}"
+          },
+          "expect": "\"matched\":true"
+        },
+        {
+          "method": "window.minimizeQuietly",
+          "params": {},
+          "expect": "\"minimized\":true"
+        },
+        {
+          "method": "window.showQuietly",
+          "params": {}
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"screen\""
+        },
+        {
+          "method": "background.match",
+          "params": {
+            "a": "main",
+            "b": "{{newestWindow}}"
+          },
+          "expect": "\"matched\":true"
+        },
+        {
+          "method": "window.maximizeQuietly",
+          "params": {
+            "on": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "background.match",
+          "params": {
+            "a": "main",
+            "b": "{{newestWindow}}"
+          },
+          "expect": "\"matched\":true"
+        },
+        {
+          "method": "window.maximizeQuietly",
+          "params": {
+            "on": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "background.match",
+          "params": {
+            "a": "main",
+            "b": "{{newestWindow}}"
+          },
+          "expect": "\"matched\":true"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": "[data-setting=\"backgroundScreenSpace\"]"
+          },
+          "expect": "\"checked\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "[data-setting=\"backgroundScreenSpace\"]",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "background.screen",
+          "params": {},
+          "expect": "\"mode\":\"window\""
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        }
+      ],
+      "shots": {
+        "windows": "all"
+      }
     }
   ]
 }

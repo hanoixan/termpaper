@@ -1077,10 +1077,10 @@
       "verify": "Nothing to see."
     },
     {
-      "id": "by-hand-settings",
-      "title": "By hand: Settings' background controls, and a page that cannot be shown",
-      "text": "Open Settings (the gear). Under Background color: Background type says Webpage; under it the address field, \"Background has network access\" and Background opacity look and behave like the other Settings controls (the drop-down like Spawn behavior's, the checkbox like the others, the field takes typing and a paste). The address is a page that does not exist: under it, in red, Settings says why the page is not shown, with Load again. Click Load again: the same reason comes back. Then put in the address of the check's red page, {{checks}}/assets/background_page.html, and press Enter: the reason goes, and the page's red shows behind the panes. Switch Background type to Image and back to Webpage: the image rows and the page rows trade places, and the red page comes back.",
-      "kind": "manual",
+      "id": "settings-page",
+      "title": "Settings: a page that cannot be shown says why; an address typed with Enter loads",
+      "kind": "auto",
+      "text": "Background type Webpage, the address a page that does not exist: under the address Settings says why it is not shown, with Load again; Load again brings the same reason back. The check's red page's address typed into the field and committed with Enter (a key through the system): the reason goes and the page shows behind the panes. Background type Image, then Webpage again: the image rows and the page rows trade places, and the page comes back.",
       "run": [
         {
           "method": "settings.set",
@@ -1109,9 +1109,7 @@
             "key": "backgroundPageUrl",
             "value": "file:///{{checks}}/assets/no-such-page.html"
           },
-          "platforms": [
-            "windows"
-          ]
+          "platforms": ["windows"]
         },
         {
           "method": "settings.set",
@@ -1119,29 +1117,189 @@
             "key": "backgroundPageUrl",
             "value": "file://{{checks}}/assets/no-such-page.html"
           },
-          "platforms": [
-            "linux",
-            "wsl",
-            "macos"
-          ]
+          "platforms": ["linux", "wsl", "macos"]
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-page-error:not([hidden]) .settings-error",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-page-error:not([hidden]) .settings-error"
+          },
+          "expect": "\"text\":\"[^\"]{8,}\""
+        },
+        {
+          "method": "ui.scrollTo",
+          "params": {
+            "selector": ".settings-page-error"
+          }
+        },
+        {
+          "method": "harness.shot",
+          "params": {}
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-error button",
+            "text": "Load again"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-page-error:not([hidden]) .settings-error",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "ui.type",
+          "params": {
+            "selector": "[data-setting=\"backgroundPageUrl\"]",
+            "text": "file:///{{checks}}/assets/background_page.html"
+          },
+          "platforms": ["windows"]
+        },
+        {
+          "method": "ui.type",
+          "params": {
+            "selector": "[data-setting=\"backgroundPageUrl\"]",
+            "text": "file://{{checks}}/assets/background_page.html"
+          },
+          "platforms": ["linux", "wsl", "macos"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-page-error:not([hidden])",
+            "gone": true,
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "frame": true,
+              "shown": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "[data-setting=\"backgroundType\"]",
+            "value": "image"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel [data-key=\"backgroundPageUrl\"]"
+          },
+          "expect": "\"shown\":false"
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel [data-key=\"backgroundImagePath\"]"
+          },
+          "expect": "\"shown\":true"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "[data-setting=\"backgroundType\"]",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel [data-key=\"backgroundPageUrl\"]"
+          },
+          "expect": "\"shown\":true"
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel [data-key=\"backgroundImagePath\"]"
+          },
+          "expect": "\"shown\":false"
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "frame": true,
+              "shown": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
         }
-      ],
+      ]
+    },
+    {
+      "id": "by-hand-settings",
+      "title": "By hand: Settings' background rows look like the others",
+      "kind": "manual",
+      "text": "Open Settings (the gear), Background type Webpage. Do the address field, Background has network access, Background opacity and the red reason with Load again under a missing page look like the other Settings controls?",
       "answer": {
         "type": "choice",
-        "options": [
-          "As described",
-          "Something else (say what in the note)"
-        ]
+        "options": ["As described", "Something else (say what in the note)"]
       },
       "shots": {
         "windows": "main"
       }
     },
     {
-      "id": "by-hand-paused",
-      "title": "By hand: an animated page pauses while the window is minimised",
-      "text": "The background is assets/animated_page.html (local, network access off): a red square turns, a ball crosses the bottom, and a frame count goes up at the top right. Open Task Manager (Windows; the Details tab, termpaper.exe and msedgewebview2.exe) or Activity Monitor (macOS; Termpaper and its Web Content) and note the CPU. Minimise the Termpaper window for ten seconds: the CPU drops. Show it again: the square, the ball and the count go on from where they were (the count did not grow while it was minimised).",
-      "kind": "manual",
+      "id": "paused",
+      "title": "Windows: a page pauses while the window is minimised, and its CPU goes",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "text": "The gyroid behind the panes (local, network access off) draws; Termpaper's CPU (its job: the app, its web view's processes and its shells) is read over 3 s. The window minimised as the system minimises one (never activating anything): the page draws nothing, and the CPU is under 5% of a core. Shown again (never activated): it draws again. (Elsewhere the gpu-backgrounds check's hidden steps cover the page's pause.)",
       "run": [
         {
           "method": "settings.set",
@@ -1158,44 +1316,101 @@
           }
         },
         {
-          "method": "settings.set",
+          "method": "dialog.answer",
           "params": {
-            "key": "backgroundPageUrl",
-            "value": "file:///{{checks}}/assets/animated_page.html"
-          },
-          "platforms": [
-            "windows"
-          ]
+            "path": "gyroid.html"
+          }
         },
         {
-          "method": "settings.set",
+          "method": "ui.click",
           "params": {
-            "key": "backgroundPageUrl",
-            "value": "file://{{checks}}/assets/animated_page.html"
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "sampleMs": 1500,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 20000
           },
-          "platforms": [
-            "linux",
-            "wsl",
-            "macos"
-          ]
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 3000
+          },
+          "expect": "\"cpuPercent\":"
+        },
+        {
+          "method": "window.minimizeQuietly",
+          "params": {},
+          "expect": "\"minimized\":true"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "sampleMs": 2000,
+            "want": {
+              "drawn": 0
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "harness.cpu",
+          "params": {
+            "sampleMs": 3000
+          },
+          "expect": "\"cpuPercent\":[0-4](\\.[0-9])?[,}]"
+        },
+        {
+          "method": "window.showQuietly",
+          "params": {}
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "gyroid",
+            "sampleMs": 1500,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 20000
+          },
+          "expect": "\"matches\":true"
         }
-      ],
-      "answer": {
-        "type": "choice",
-        "options": [
-          "As described",
-          "Something else (say what in the note)"
-        ]
-      },
-      "shots": {
-        "windows": "main"
-      }
+      ]
     },
     {
-      "id": "by-hand-website",
-      "title": "By hand: a real website, network access on",
-      "text": "The background is https://example.com with Background has network access on: the site's page (\"Example Domain\") shows behind the panes, the panes' text over it, and clicks and typing go to the panes. This machine needs the internet for it.",
-      "kind": "manual",
+      "id": "website",
+      "title": "A real website, network access on (needs the internet)",
+      "kind": "auto",
+      "text": "The background is https://example.com with network access on: its frame shows behind the panes and Settings says nothing is wrong with it; a click on the pane and typing through the system go to the pane (echo web-bg-ok runs). The capture shows the site behind the text. This machine needs the internet for it.",
       "run": [
         {
           "method": "settings.set",
@@ -1224,15 +1439,83 @@
             "key": "backgroundType",
             "value": "webpage"
           }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 5000
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "want": {
+              "frame": true,
+              "shown": true,
+              "behindPanes": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-page-error:not([hidden])"
+          },
+          "expect": "^\\[\\]$"
+        },
+        {
+          "method": "harness.shot",
+          "params": {}
+        },
+        {
+          "method": "os.mouse",
+          "params": {
+            "selector": ".xterm-screen",
+            "at": [0.5, 0.9]
+          }
+        },
+        {
+          "method": "os.type",
+          "params": {
+            "text": "echo web-bg-ok"
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Enter"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^web-bg-ok",
+            "timeoutMs": 8000
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "image"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": ""
+          }
         }
       ],
-      "answer": {
-        "type": "choice",
-        "options": [
-          "As described",
-          "Something else (say what in the note)"
-        ]
-      },
       "shots": {
         "windows": "main"
       }
@@ -1240,7 +1523,7 @@
     {
       "id": "by-hand-blend",
       "title": "By hand: Background opacity and Window opacity over a page",
-      "text": "The background is the animated page again. In Settings, drag Background opacity down and up: the page fades into the background colour and back, as an image does. Drag Window opacity (where Settings has it) down: the whole window, the page in it, lets the desktop through evenly, and comes back at 100%. On Windows, in the system's frame, turn Mica backdrop on: Mica shows under the tab row only, the page behind the panes as before; turn it off again.",
+      "text": "The animated page is behind the panes. In Settings, drag Background opacity down and up, then Window opacity (where Settings has it); on Windows in the system's frame, turn Mica backdrop on and off. Does the page fade into the background colour as an image does, the whole window let the desktop through evenly, and Mica show under the tab row only?",
       "kind": "manual",
       "run": [
         {
@@ -1270,9 +1553,7 @@
             "key": "backgroundPageUrl",
             "value": "file:///{{checks}}/assets/animated_page.html"
           },
-          "platforms": [
-            "windows"
-          ]
+          "platforms": ["windows"]
         },
         {
           "method": "settings.set",
@@ -1280,11 +1561,7 @@
             "key": "backgroundPageUrl",
             "value": "file://{{checks}}/assets/animated_page.html"
           },
-          "platforms": [
-            "linux",
-            "wsl",
-            "macos"
-          ]
+          "platforms": ["linux", "wsl", "macos"]
         },
         {
           "method": "settings.set",
@@ -1296,10 +1573,7 @@
       ],
       "answer": {
         "type": "choice",
-        "options": [
-          "As described",
-          "Something else (say what in the note)"
-        ]
+        "options": ["As described", "Something else (say what in the note)"]
       },
       "shots": {
         "windows": "main"
@@ -1308,12 +1582,9 @@
     {
       "id": "by-hand-mini-split",
       "title": "By hand (perfbox): a mini split over a page, on the screen itself",
-      "text": "The background is the animated page. In the pane run: for i in $(seq 1 200); do echo $i; done. Then turn the wheel up over the pane: the mini split opens at its bottom. Look at the screen itself (not a screenshot): the strip shows the page through it, clear, with the live prompt in it and none of the history's text under it, and no black or stale area. Turn the wheel down to close it.",
+      "text": "The animated page is behind the panes. Run for i in $(seq 1 200); do echo $i; done, then turn the wheel up over the pane to open the mini split. On the screen itself (not a capture), does the strip show the page clearly through it, with the live prompt and no history text, black or stale area under it? Turn the wheel down to close it.",
       "kind": "manual",
-      "platforms": [
-        "linux",
-        "-wsl"
-      ],
+      "platforms": ["linux", "-wsl"],
       "run": [
         {
           "method": "settings.set",
@@ -1335,9 +1606,7 @@
             "key": "backgroundPageUrl",
             "value": "file:///{{checks}}/assets/animated_page.html"
           },
-          "platforms": [
-            "windows"
-          ]
+          "platforms": ["windows"]
         },
         {
           "method": "settings.set",
@@ -1345,19 +1614,12 @@
             "key": "backgroundPageUrl",
             "value": "file://{{checks}}/assets/animated_page.html"
           },
-          "platforms": [
-            "linux",
-            "wsl",
-            "macos"
-          ]
+          "platforms": ["linux", "wsl", "macos"]
         }
       ],
       "answer": {
         "type": "choice",
-        "options": [
-          "As described",
-          "Something else (say what in the note)"
-        ]
+        "options": ["As described", "Something else (say what in the note)"]
       }
     }
   ]
