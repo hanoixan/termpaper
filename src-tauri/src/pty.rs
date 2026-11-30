@@ -83,7 +83,10 @@ impl PtySession {
 /// before the prompt and `B` after it, unless the prompt has marks of its own (`]133;` in it: oh-my-posh,
 /// Windows Terminal's or VS Code's integration); and `C` as a line is accepted, from PSReadLine's
 /// AddToHistoryHandler, which runs before the line does (ahead of the profile's own handler, kept and
-/// called, or PSReadLine's default). Without PSReadLine there is no C, so no command is taken.
+/// called, or PSReadLine's default). Without PSReadLine there is no C, so no command is taken. The handler
+/// is also given the lines PSReadLine reads from the history file (all of it at the first prompt, and,
+/// before it saves a line, those other sessions added): only the line being accepted, the one in the
+/// editor's buffer, marks C, and once per prompt.
 const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
   $global:__termpaperToken = $env:TERMPAPER_HISTORY_TOKEN
   Remove-Item Env:\TERMPAPER_HISTORY_TOKEN -ErrorAction SilentlyContinue
@@ -92,8 +95,12 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
     $global:__termpaperAddToHistory = (Get-PSReadLineOption).AddToHistoryHandler
     Set-PSReadLineOption -AddToHistoryHandler {
       param([string]$line)
-      $global:__termpaperRan = $true
-      [Console]::Write("$([char]27)]133;C$([char]7)")
+      $typed = $null; $at = 0
+      [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$typed, [ref]$at)
+      if (-not $global:__termpaperRan -and $line -ceq $typed) {
+        $global:__termpaperRan = $true
+        [Console]::Write("$([char]27)]133;C$([char]7)")
+      }
       $prev = $global:__termpaperAddToHistory
       if ($prev -is [scriptblock]) { & $prev $line } elseif ($prev) { $prev.Invoke($line) } else { $true }
     }
@@ -2467,9 +2474,14 @@ mod prompt_mark_tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    /// `shell`'s output from its first prompt's B, after `command` (ending in CR) was typed there: the
-    /// marks seen, in order, and the output itself.
-    fn marks_around(shell: &str, command: &str) -> (Vec<String>, String) {
+    /// `shell`'s output from a prompt's B, after `command` (ending in CR) was typed there: the marks
+    /// seen, in order, the output, and where that prompt's B is in it. The first prompt's, or with
+    /// `setup` (a line ending in CR) the one after it, `setup` typed at the first.
+    fn marks_around(
+        shell: &str,
+        setup: Option<&str>,
+        command: &str,
+    ) -> (Vec<String>, String, usize) {
         let _serial = crate::session::SPAWN_SERIAL
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -2489,6 +2501,9 @@ mod prompt_mark_tests {
         let text = || String::from_utf8_lossy(&out.lock().unwrap()).to_string();
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut answered_dsr = false;
+        let mut lines: Vec<&str> = setup.into_iter().chain([command]).collect();
+        lines.reverse();
+        // Where the last line was typed: the B of the prompt it was typed at.
         let mut typed_at: Option<usize> = None;
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
@@ -2498,24 +2513,20 @@ mod prompt_mark_tests {
                 session.writer.flush().unwrap();
                 answered_dsr = true;
             }
-            match typed_at {
-                None => {
-                    if let Some(b) = now.find("\x1b]133;B") {
-                        // The prompt is drawn: a moment for the line editor, then the command.
-                        std::thread::sleep(Duration::from_millis(1500));
-                        session.writer.write_all(command.as_bytes()).unwrap();
-                        session.writer.flush().unwrap();
-                        typed_at = Some(b);
-                    }
-                }
-                Some(b) => {
-                    if now[b + 1..].matches("\x1b]133;B").count() >= 1
-                        && now[b..].contains("\x1b]133;D")
-                    {
-                        break;
-                    }
-                }
-            }
+            // The next prompt: the first, or the one after the line typed last ran (its D, then B).
+            let prompt = match typed_at {
+                None => now.find("\x1b]133;B"),
+                Some(b) => now[b..]
+                    .find("\x1b]133;D")
+                    .and_then(|d| now[b + d..].find("\x1b]133;B").map(|n| b + d + n)),
+            };
+            let Some(b) = prompt else { continue };
+            let Some(line) = lines.pop() else { break };
+            // The prompt is drawn: a moment for the line editor, then the line.
+            std::thread::sleep(Duration::from_millis(1500));
+            session.writer.write_all(line.as_bytes()).unwrap();
+            session.writer.flush().unwrap();
+            typed_at = Some(b);
         }
         session.killer.kill();
         let now = text();
@@ -2527,19 +2538,23 @@ mod prompt_mark_tests {
                 rest[..rest.find(['\x07', '\x1b']).unwrap_or(rest.len())].to_string()
             })
             .collect();
-        (marks, now)
+        (marks, now, from)
     }
 
     fn check(shell: &str, command: &str) {
-        let (marks, out) = marks_around(shell, command);
+        check_after(shell, None, command);
+    }
+
+    fn check_after(shell: &str, setup: Option<&str>, command: &str) {
+        let (marks, out, from) = marks_around(shell, setup, command);
         // A prompt the line editor draws again (the Mac's readline did) marks A and B again.
         assert_eq!(
             marks.get(..5).unwrap_or(&marks),
             ["B", "C", "D;0", "A", "B"],
             "{shell}: the marks around one command; output {out:?}"
         );
-        let c = out.find("\x1b]133;C").unwrap();
-        let d = out.find("\x1b]133;D").unwrap();
+        let c = from + out[from..].find("\x1b]133;C").unwrap();
+        let d = from + out[from..].find("\x1b]133;D").unwrap();
         assert!(
             out[c..d].contains("marks-ok"),
             "{shell}: the command's output between C and D: {out:?}"
@@ -2550,6 +2565,28 @@ mod prompt_mark_tests {
     #[test]
     fn powershell_marks_its_prompts() {
         check("powershell.exe", "Write-Output marks-ok\r");
+    }
+
+    /// PSReadLine hands the AddToHistoryHandler each line it reads from the history file too (the
+    /// file's lines at the first prompt; before it saves a line, those other sessions added): none is a
+    /// command starting, so none marks C. Here a history file of its own, three lines in it, taken as
+    /// the next line is saved.
+    #[cfg(windows)]
+    #[test]
+    fn powershell_marks_no_command_for_history_file_lines() {
+        let file =
+            std::env::temp_dir().join(format!("tp-marks-history-{}.txt", std::process::id()));
+        std::fs::write(
+            &file,
+            "echo tp-old-one\r\necho tp-old-two\r\necho tp-old-three\r\n",
+        )
+        .unwrap();
+        let setup = format!(
+            "Set-PSReadLineOption -HistorySavePath '{}'\r",
+            file.display()
+        );
+        check_after("powershell.exe", Some(&setup), "Write-Output marks-ok\r");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[cfg(windows)]
