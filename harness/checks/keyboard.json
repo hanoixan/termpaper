@@ -754,7 +754,7 @@
         {
           "method": "ui.state",
           "params": {},
-          "expect": "\"index\":1,\"id\""
+          "expect": "\"index\":1,\"panes\""
         },
         {
           "method": "tab.close",

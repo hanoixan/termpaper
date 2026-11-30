@@ -1176,20 +1176,45 @@
           }
         },
         {
-          "method": "ui.type",
+          "method": "os.mouse",
           "params": {
             "selector": "[data-setting=\"backgroundPageUrl\"]",
-            "text": "file:///{{checks}}/assets/background_page.html"
-          },
-          "platforms": ["windows"]
+            "at": [0.9, 0.5]
+          }
         },
         {
-          "method": "ui.type",
+          "method": "os.key",
           "params": {
-            "selector": "[data-setting=\"backgroundPageUrl\"]",
-            "text": "file://{{checks}}/assets/background_page.html"
+            "key": "a",
+            "ctrl": true
           },
-          "platforms": ["linux", "wsl", "macos"]
+          "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "a",
+            "meta": true
+          },
+          "platforms": ["macos"]
+        },
+        {
+          "method": "os.type",
+          "params": {
+            "text": "file:///{{checks}}/assets/background_page.html",
+            "settleMs": 0
+          },
+          "platforms": ["windows"],
+          "timeoutMs": 90000
+        },
+        {
+          "method": "os.type",
+          "params": {
+            "text": "file://{{checks}}/assets/background_page.html",
+            "settleMs": 0
+          },
+          "platforms": ["linux", "wsl", "macos"],
+          "timeoutMs": 90000
         },
         {
           "method": "os.key",
