@@ -62,14 +62,31 @@ describe("a pane's previous commands, from its shell's prompt marks", () => {
     expect(history.commands).toEqual([]);
   });
 
-  it('keeps nothing new while Remember previous commands is off, and keeps the ones it had', async () => {
+  it('takes nothing while Remember previous commands is off, and forgets what it had', async () => {
+    const { term, history, turn } = pane(true, 40, ['make']);
+    await write(term, run('ls'));
+    turn(false);
+    await write(term, run('secret'));
+    expect(history.commands).toEqual([]);
+    turn(true);
+    // Back on: from nothing, not the ones kept before.
+    expect(history.commands).toEqual([]);
+    await write(term, run('make test'));
+    expect(history.commands).toEqual(['make test']);
+  });
+
+  it('forgets what it had at the next mark too, with nobody having read it', async () => {
     const { term, history, turn } = pane(true, 40, ['make']);
     turn(false);
     await write(term, run('secret'));
-    expect(history.commands).toEqual(['make']);
     turn(true);
-    await write(term, run('make test'));
-    expect(history.commands).toEqual(['make test', 'make']);
+    expect(history.commands).toEqual([]);
+  });
+
+  it('takes commands while it is on', async () => {
+    const { term, history } = pane(true);
+    await write(term, run('echo one'));
+    expect(history.commands).toEqual(['echo one']);
   });
 
   it(`keeps at most ${16}, the oldest going first`, () => {
