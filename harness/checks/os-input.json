@@ -121,7 +121,7 @@
       "title": "Linux and macOS: a key with Ctrl, Shift and Alt reaches a program with them",
       "kind": "auto",
       "platforms": ["linux", "wsl", "macos"],
-      "text": "keys_probe.py asks for the kitty keyboard protocol: Ctrl+Enter, Shift+Enter and Alt+Enter, pressed through the system, each reach it as its CSI u with the modifier.",
+      "text": "keys_probe.py asks for the kitty keyboard protocol: Ctrl+Enter, Shift+Enter and Alt+Enter, pressed through the system, reach it with their modifiers: Shift+Enter and Alt+Enter as CSI 13;2u and 13;3u, Ctrl+Enter as Ctrl+J (LF), as Termpaper sends it in every mode.",
       "run": [
         {
           "method": "pane.run",
@@ -184,7 +184,7 @@
         {
           "method": "pane.waitFor",
           "params": {
-            "pattern": "^O2 read \\\\e\\[13;5u",
+            "pattern": "^O2 read \\\\x0a$",
             "timeoutMs": 8000
           }
         },
