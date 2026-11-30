@@ -106,7 +106,7 @@ describe('Settings\' search', () => {
     // Color override's heading found: all of it.
     expect(view(p)).toEqual(['Default text color', 'Background color', 'Color override', 'Temperature', 'Saturation', 'Brightness', 'Contrast', '|', 'Window chrome color']);
     type(p, 'font');
-    // The font's keys too, in Settings > Keyboard (its heading shown with them).
+    // The font's keys too, in Settings > Keyboard (its block, named Keyboard, shown with them).
     expect(view(p)).toEqual(['Keyboard', 'Font bigger', 'Font smaller', 'Font size from Settings', '|', 'Font', 'Font size']);
     type(p, 'opacity mute');
     expect(view(p)).toEqual(['Background opacity', '|', 'Window opacity', '|', 'Mute at window start']);
@@ -138,6 +138,27 @@ describe('Settings\' search', () => {
     expect(view(p)).toEqual(['Color override', 'Temperature', 'Saturation', 'Brightness', 'Contrast']);
     type(p, '');
     expect(shown(section, p)).toBe(false);
+  });
+
+  it('finds Settings > Keyboard whole by its name, and by an action\'s label its row alone', () => {
+    const p = panel();
+    const block = p.element.querySelector<HTMLElement>('.settings-group[data-section="keyboard"] [data-key="keyBindings"]')!;
+    const rows = [...block.querySelectorAll<HTMLElement>('.settings-key-row')];
+    expect(rows.length).toBeGreaterThan(3);
+    for (const phrase of ['keyboard', 'shortcut']) {
+      type(p, phrase);
+      expect(shown(block, p)).toBe(true);
+      expect(rows.every((r) => shown(r, p))).toBe(true);
+      expect(shown(block.querySelector('.settings-key-reset-all')!, p)).toBe(true);
+    }
+    type(p, 'new tab');
+    expect(shown(block, p)).toBe(true);
+    expect(rows.filter((r) => shown(r, p)).map((r) => r.dataset.searchLabel)).toContain('New tab');
+    expect(rows.some((r) => !shown(r, p))).toBe(true);
+    type(p, 'opacity');
+    expect(shown(block, p)).toBe(false);
+    type(p, '');
+    expect(shown(block, p)).toBe(true);
   });
 
   it('shows a setting\'s hint with it, and says when nothing is found', () => {

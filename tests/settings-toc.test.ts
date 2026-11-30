@@ -142,6 +142,10 @@ describe("Settings' table of contents", () => {
     entry('cursor').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
     expect(document.activeElement).toBe(panel.element.querySelector('[data-key="focusedCursor"] select'));
     expect(current(toc)).toEqual(['cursor']);
+    // Keyboard's first control: its first key's Change (no fold-out to open first).
+    entry('keyboard').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+    expect(document.activeElement).toBe(panel.element.querySelector('[data-section="keyboard"] .settings-key-row .settings-key-change'));
+    entry('cursor').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
     // A press with the pointer leaves the keyboard where it was.
     entry('window').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(document.activeElement).toBe(panel.element.querySelector('[data-key="focusedCursor"] select'));
@@ -159,6 +163,17 @@ describe("Settings' table of contents", () => {
     expect(found.getBoundingClientRect().top).toBe(view.getBoundingClientRect().top);
     panel.applySearch('');
     expect([...toc.querySelectorAll<HTMLElement>('.settings-toc-item')].every((e) => !e.hidden)).toBe(true);
+  });
+
+  it('names Keyboard for a search that finds its keys, and goes to them', () => {
+    const { panel, view, toc, entry } = settings();
+    panel.applySearch('shortcut');
+    layOut(view, () => 200);
+    const shown = [...toc.querySelectorAll<HTMLElement>('.settings-toc-item')].filter((e) => !e.hidden).map((e) => e.dataset.section);
+    expect(shown).toEqual(['keyboard']);
+    entry('keyboard').click();
+    const found = panel.element.querySelector<HTMLElement>('[data-key="keyBindings"]')!;
+    expect(found.getBoundingClientRect().top).toBe(view.getBoundingClientRect().top);
   });
 });
 
