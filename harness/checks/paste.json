@@ -290,7 +290,7 @@
       "id": "real-menus",
       "title": "Paste and Copy from the menus, opened by a right click through the system",
       "kind": "auto",
-      "text": "The harness (a program apart from Termpaper) puts text on the system clipboard. A Shift+right click through the system (Ctrl+Shift+click on the Mac) opens the pane menu, and a real click on Paste types the text at the prompt. In Settings, a real right click (Ctrl+click on the Mac) on the search field opens Termpaper's own field menu: Paste puts the text in the field, and its Copy reaches the harness.",
+      "text": "The harness (a program apart from Termpaper) puts text on the system clipboard. A Shift+right click through the system (Ctrl+Shift+click on the Mac) opens the pane menu, and a real click on Paste types the text at the prompt. In Settings, a real right click on the search field opens Termpaper's own field menu: Paste puts the text in the field, and its Copy reaches the harness.",
       "run": [
         {
           "method": "harness.systemClipboard",
@@ -398,15 +398,14 @@
           "method": "os.mouse",
           "params": {
             "selector": ".settings-search",
-            "button": 0,
-            "ctrl": true
+            "button": 2
           },
           "platforms": ["macos"]
         },
         {
           "method": "ui.waitFor",
           "params": {
-            "selector": ".termpaper-field-menu"
+            "selector": ".termpaper-field-menu[style*=\"display: block\"]"
           }
         },
         {
@@ -453,15 +452,14 @@
           "method": "os.mouse",
           "params": {
             "selector": ".settings-search",
-            "button": 0,
-            "ctrl": true
+            "button": 2
           },
           "platforms": ["macos"]
         },
         {
           "method": "ui.waitFor",
           "params": {
-            "selector": ".termpaper-field-menu"
+            "selector": ".termpaper-field-menu[style*=\"display: block\"]"
           }
         },
         {

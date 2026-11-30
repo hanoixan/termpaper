@@ -1183,20 +1183,10 @@
           }
         },
         {
-          "method": "os.key",
+          "method": "ui.select",
           "params": {
-            "key": "a",
-            "ctrl": true
-          },
-          "platforms": ["windows", "linux", "wsl"]
-        },
-        {
-          "method": "os.key",
-          "params": {
-            "key": "a",
-            "meta": true
-          },
-          "platforms": ["macos"]
+            "selector": "[data-setting=\"backgroundPageUrl\"]"
+          }
         },
         {
           "method": "os.type",
