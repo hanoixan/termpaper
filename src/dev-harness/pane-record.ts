@@ -9,6 +9,9 @@ import type { ViewLeaf } from '../split-view';
 /** The most text kept for one pane (the earliest kept). */
 const RECORD_MAX = 4 * 1024 * 1024;
 
+/** The most prompt marks a record lists (the latest). */
+const MAX_MARKS = 200;
+
 const records = new WeakMap<Terminal, { text: string; since: number; exchanges: string[] }>();
 
 /** A query a program sends a terminal (device attributes, version, cursor place, a colour, the keyboard protocol). */
@@ -17,7 +20,8 @@ const QUERY = /\x1b\[[>=]?0?c|\x1b\[>0q|\x1b\[6n|\x1b\[\?u|\x1b\][0-9;]*\?(\x07|
 /**
  * pane.record: with `start`, everything written to the pane's terminal from now on is kept (its write
  * wrapped); then what was kept, summed up: each SGR (CSI m), OSC and other control sequence the program
- * sent, with how many times, and the text around the first `around` match, escaped.
+ * sent, with how many times, and the text around the first `around` match, escaped; and the shell's prompt
+ * marks (OSC 133) in the order sent, each one's data (`A`, `B;aid=x`, `D;0`), the last MAX_MARKS of them.
  */
 export function paneRecord(leaf: ViewLeaf, start: boolean, around?: string) {
   const t = leaf.terminal;
@@ -54,6 +58,7 @@ export function paneRecord(leaf: ViewLeaf, start: boolean, around?: string) {
     osc: count(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g),
     other: count(/\x1b\[[?>=<]?[0-9;]*[a-ln-zA-Z@`{|}~]/g).filter((s) => !/[HABCDGJKX]\b/.test(s)).slice(0, 40),
     context,
+    marks: [...text.matchAll(/\x1b\]133;([^\x07\x1b]*)(?:\x07|\x1b\\)/g)].map((m) => m[1]).slice(-MAX_MARKS),
     exchanges: records.get(t)?.exchanges ?? [],
   };
 }
