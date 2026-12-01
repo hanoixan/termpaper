@@ -305,8 +305,17 @@ export async function backgroundPoints(all: Leaves, params: Record<string, unkno
   return { painters, width: window.innerWidth, height: window.innerHeight, colour: PAGE_COLOUR, points, clipped, strip, renderers: leaves().map((l) => l.renderer.mode) };
 }
 
-/** The last `background.screen` reading: where the background's picture was, to say how far it moved. */
-let lastScreen: { left: number; top: number; key: string } | null = null;
+/**
+ * The last `background.screen` reading of each picture (the window's, or pane N's own image: `pane N`): where
+ * it was, to say how far it moved.
+ */
+const lastScreens = new Map<string, { left: number; top: number; key: string }>();
+
+/** The two px values of a pane layer's image part (its second, after the colour's: pane-backdrop.ts `styleLayer`). */
+function imagePart(value: string): [number, number] | null {
+  const part = value.split(',')[1]?.trim().split(/\s+/).map((v) => parseFloat(v));
+  return part && part.length === 2 && part.every((v) => Number.isFinite(v)) ? [part[0]!, part[1]!] : null;
+}
 
 /**
  * The background in screen space (screen-space.ts), for the screen-space check: whether it is in screen
@@ -318,7 +327,9 @@ let lastScreen: { left: number; top: number; key: string } | null = null;
  * window really is, and whether two windows meet, dev_harness.rs checks against the system's own reading
  * of the window's place and against the windows' snapshots (`background.truth`, `background.match`),
  * from the unrounded `geometry`, `pictureExact`, `view` and `area` here. With `changed`, it first waits (up to `timeoutMs`) for a geometry other
- * than the last reading's: the window's move heard.
+ * than the last reading's: the window's move heard. With `pane` (an index in the tab), that pane's own image
+ * (Pane Settings' Background: pane-backdrop.ts) instead of the window's background, waited for (up to
+ * `timeoutMs`) until it is drawn; its `movedBy` is from that pane's last reading.
  */
 export async function backgroundScreen(leaves: Leaves, params: Record<string, unknown>) {
   const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 5000;
@@ -334,6 +345,17 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
     await new Promise((r) => setTimeout(r, 250));
   }
   const keyOf = (g: ScreenGeometry | null) => (g ? JSON.stringify(g) : '');
+  const paneIndex = typeof params.pane === 'number' ? params.pane : null;
+  const which = paneIndex === null ? 'window' : `pane ${paneIndex}`;
+  const lastScreen = lastScreens.get(which) ?? null;
+  let paneLayer: HTMLElement | null = null;
+  if (paneIndex !== null) {
+    const leaf = leaves()[paneIndex];
+    if (!leaf) throw new Error(`no pane ${paneIndex}`);
+    paneLayer = leaf.container;
+    const layer = paneLayer;
+    await until(() => (imagePart(layer.style.backgroundPosition) ? true : null), "the pane's own image", ms);
+  }
   if (params.changed === true && lastScreen) {
     const before = lastScreen.key;
     await until(() => (keyOf(screenGeometry()) !== before ? true : null), 'the window\'s new place', ms).catch(() => {});
@@ -350,7 +372,20 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
   let picture: { left: number; top: number; width: number; height: number } | null = null;
   let consistent: boolean | null = null;
   const near = (a: number, b: number) => Math.abs(a - b) <= 1;
-  if (f && f.style.display !== 'none') {
+  if (paneLayer) {
+    // The pane's own image, fixed to the window: its size and place are the layer's second (the first is
+    // the colour over it).
+    const at = imagePart(paneLayer.style.backgroundPosition);
+    const wh = imagePart(paneLayer.style.backgroundSize);
+    if (at && wh) {
+      picture = { left: at[0], top: at[1], width: wh[0], height: wh[1] };
+      // In screen space it covers the desktop's box, centred on it, as the window's image does.
+      if (box) {
+        consistent = picture.width + 1 >= box.width && picture.height + 1 >= box.height
+          && near(picture.left + picture.width / 2, box.left + box.width / 2) && near(picture.top + picture.height / 2, box.top + box.height / 2);
+      }
+    }
+  } else if (f && f.style.display !== 'none') {
     // As laid out and scaled (its box clips what shows, not its place).
     const r = f.getBoundingClientRect();
     picture = { left: r.left, top: r.top, width: r.width, height: r.height };
@@ -377,7 +412,7 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
   const round = (v: number) => Math.round(v);
   const key = keyOf(g);
   const movedBy = picture && lastScreen ? { dx: round(picture.left - lastScreen.left), dy: round(picture.top - lastScreen.top) } : null;
-  if (picture) lastScreen = { left: picture.left, top: picture.top, key };
+  if (picture) lastScreens.set(which, { left: picture.left, top: picture.top, key });
   const layer = document.querySelector<HTMLElement>('.split-view-leaf');
   const area = document.getElementById('termpaper-root')?.getBoundingClientRect();
   return {

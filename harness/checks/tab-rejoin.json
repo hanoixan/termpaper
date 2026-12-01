@@ -46,6 +46,22 @@
       "verify": "The second window has two tabs, the dropped one first, its pane showing REJOINED-TAB and then STILL-ITS-SHELL from the same shell; the first window one tab."
     },
     {
+      "id": "kwin-tear-off",
+      "title": "KDE Wayland: a tab torn off to no window opens under the pointer, as KWin has it",
+      "text": "Only where KWin places the windows (KDE Plasma on Wayland: app.info kwin; elsewhere the step skips itself). The second window's other tab dragged off its strip by the page's own mouse events and let go over no window (tab.tearOff, the pointer GDK reads after the drop stood in for over no window). Wayland tells the app no screen point, so the dragging window asks KWin where the pointer is (kwin.rs `kwin_cursor`) and the new window asks KWin to put it there, at the tab's grab point (`kwinAt`, window-session.ts `placeWithKwin`). The harness reads KWin's pointer itself, before the drag and after, and the new window's place from KWin: its top left plus the grab point is the pointer, within 3 px. The pointer is the real one: the mouse is left still while this step runs.",
+      "kind": "auto",
+      "platforms": ["linux"],
+      "run": [
+        { "method": "app.info", "expect": "\"kwin\":true", "require": true },
+        { "method": "tab.tearOff", "params": { "window": "{{newestWindow}}", "from": 1, "place": true, "tolerance": 3 }, "expect": "\"placed\":true" },
+        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 20000 } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "\\S", "timeoutMs": 10000 } },
+        { "method": "ui.query", "params": { "window": "{{newestWindow}}", "selector": ".titlebar-tab" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "log.read", "params": {}, "expect": "kwin -?\\d+,-?\\d+ \\(a torn-off tab, under the pointer\\)" }
+      ],
+      "verify": "A third window, with the second window's other tab, opened where the pointer was."
+    },
+    {
       "id": "real-drag",
       "title": "A real drag between two windows",
       "text": "With the two windows side by side (not overlapping), open a second tab in one, drag it by its title out of its window with the mouse and let go over the other window's tab strip, between its tabs. It joins that window's tabs where you let go, with its pane as it was. Then drag it out again and let go over the desktop: it opens in a window of its own there.",
