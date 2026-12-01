@@ -99,6 +99,10 @@ pub struct Metrics {
     pub left: f64,
     pub right: f64,
     pub top: f64,
+    /// The page's rows above its monitor's top (Windows' system frame, maximized: the client area keeps
+    /// the top border that hangs off the screen, WM_NCCALCSIZE); the screen's top row is this far down
+    /// the page. 0 elsewhere.
+    pub hang: f64,
 }
 
 impl Metrics {
@@ -110,11 +114,12 @@ impl Metrics {
             left: 0.0,
             right: 0.0,
             top: 0.0,
+            hang: 0.0,
         }
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
-    fn system(strip_height: f64, left: f64, right: f64, top: f64) -> Metrics {
+    fn system(strip_height: f64, left: f64, right: f64, top: f64, hang: f64) -> Metrics {
         Metrics {
             mode: Frame::System.name(),
             platform: std::env::consts::OS,
@@ -122,6 +127,7 @@ impl Metrics {
             left,
             right,
             top,
+            hang,
         }
     }
 }
@@ -1212,7 +1218,7 @@ mod windows {
 
     pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
         let Ok(hwnd) = window.hwnd() else {
-            return Metrics::system(super::STRIP_HEIGHT, 0.0, 0.0, 0.0);
+            return Metrics::system(super::STRIP_HEIGHT, 0.0, 0.0, 0.0, 0.0);
         };
         let hwnd = hwnd.0 as isize;
         // The region follows the window; asked after a resize, it is right for this size too.
@@ -1227,7 +1233,24 @@ mod windows {
             0.0,
             f64::from(right.max(0)) / scale,
             f64::from(top_band(hwnd)) / scale,
+            f64::from(hang(hwnd)) / scale,
         )
+    }
+
+    /// The client area's rows above its monitor's top, physical px: a maximized window's top border,
+    /// which its client keeps (WM_NCCALCSIZE); none restored.
+    fn hang(hwnd: isize) -> i32 {
+        if !maximized(hwnd) {
+            return 0;
+        }
+        let mut origin = Point::default();
+        unsafe { ClientToScreen(hwnd, &mut origin) };
+        monitor_rect(hwnd).map_or(0, |m| rows_above(origin.y, m.top))
+    }
+
+    /// The rows from `client_top` down to `monitor_top` (screen px), none where the client starts on it.
+    fn rows_above(client_top: i32, monitor_top: i32) -> i32 {
+        (monitor_top - client_top).max(0)
     }
 
     #[link(name = "user32")]
@@ -1806,6 +1829,9 @@ mod windows {
         pub fn command(code: usize, maximized: bool) -> Option<usize> {
             super::caption_command(code, maximized)
         }
+        pub fn rows_above(client_top: i32, monitor_top: i32) -> i32 {
+            super::rows_above(client_top, monitor_top)
+        }
         pub fn off(x: i32, y: i32, m: (i32, i32, i32, i32)) -> bool {
             super::off_monitor(
                 super::Point { x, y },
@@ -2009,6 +2035,18 @@ mod overhang_tests {
         assert_eq!(command(9, true), Some(0xF120));
         assert_eq!(command(20, true), Some(0xF060));
         assert_eq!(command(2, false), None, "the caption gives none");
+    }
+
+    #[test]
+    fn a_maximized_window_tells_its_page_the_rows_above_the_screen() {
+        use super::windows::overhang_test_api::rows_above;
+        // Its top border (8 px at 100%) hangs off the monitor: the screen's top row is 8 px down the page,
+        // where the full screen mode's top edge must reach (the screen-top step found it 2 px high).
+        assert_eq!(rows_above(-8, 0), 8);
+        // A monitor below another: its top at 1080.
+        assert_eq!(rows_above(1068, 1080), 12);
+        assert_eq!(rows_above(0, 0), 0);
+        assert_eq!(rows_above(40, 0), 0, "a client on the screen: none");
     }
 }
 

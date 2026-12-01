@@ -39,7 +39,7 @@ describe('the frame the window has', () => {
     expect(systemFrame()).toBe(false);
     expect(token('--tp-strip-height')).toBe('36px');
     setFrame({ mode: 'termpaper', platform: 'windows', stripHeight: 50, left: 10, right: 10, top: 10 });
-    expect(frameNow()).toEqual({ mode: 'termpaper', platform: 'windows', stripHeight: 36, left: 0, right: 0, top: 0 });
+    expect(frameNow()).toEqual({ mode: 'termpaper', platform: 'windows', stripHeight: 36, left: 0, right: 0, top: 0, hang: 0 });
     expect(root().classList.contains('tp-frame-system')).toBe(false);
   });
 
@@ -57,6 +57,12 @@ describe('the frame the window has', () => {
     expect(setFrame({ mode: 'system', platform: 'windows', stripHeight: 36, left: 0, right: 138, top: 8 })).toBe(false);
     // Maximized: no band.
     expect(setFrame({ mode: 'system', platform: 'windows', stripHeight: 36, left: 0, right: 138, top: 0 })).toBe(true);
+    expect(token('--tp-frame-hang')).toBe('0px');
+    // Maximized, its client's top border off the screen: the page says how far down the screen's top is
+    // (the full screen mode's top edge reaches past it, titlebar.css).
+    expect(setFrame({ mode: 'system', platform: 'windows', stripHeight: 36, left: 0, right: 138, top: 0, hang: 8 })).toBe(true);
+    expect(token('--tp-frame-hang')).toBe('8px');
+    expect(frameNow().hang).toBe(8);
   });
 
   it('on Windows: a top band over the tabs whose press starts the resize from the top, its corner from the top left', () => {
@@ -90,7 +96,7 @@ describe('the frame the window has', () => {
 
   it('takes no length that is not one', () => {
     setFrame({ mode: 'system', platform: 'linux', stripHeight: -1, left: Number.NaN, right: '3', top: Infinity });
-    expect(frameNow()).toEqual({ mode: 'system', platform: 'linux', stripHeight: 36, left: 0, right: 0, top: 0 });
+    expect(frameNow()).toEqual({ mode: 'system', platform: 'linux', stripHeight: 36, left: 0, right: 0, top: 0, hang: 0 });
   });
 
   it('hides Termpaper\'s window buttons and gives the strip its room (titlebar.css)', () => {

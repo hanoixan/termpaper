@@ -24,6 +24,11 @@ interface FrameMetrics {
   left: number;
   right: number;
   top: number;
+  /**
+   * The page's rows above the screen's top (Windows' system frame, maximized: the client keeps the top
+   * border that hangs off the monitor), so the screen's top row is this far down the page.
+   */
+  hang: number;
 }
 
 /** Which part of the top band a press was in: its top left corner, or the edge. */
@@ -39,7 +44,7 @@ export function onTopBandPress(press: (part: TopBandPart) => void): void {
 /** The strip's height in Termpaper's frame (titlebar.css). */
 const STRIP_HEIGHT = 36;
 
-const TERMPAPER: FrameMetrics = { mode: 'termpaper', platform: '', stripHeight: STRIP_HEIGHT, left: 0, right: 0, top: 0 };
+const TERMPAPER: FrameMetrics = { mode: 'termpaper', platform: '', stripHeight: STRIP_HEIGHT, left: 0, right: 0, top: 0, hang: 0 };
 
 let current: FrameMetrics = { ...TERMPAPER };
 /** The strip's height the tabs want (tab-look.ts, from Settings' tab font sizes). */
@@ -88,6 +93,7 @@ export function setFrame(metrics: unknown, root: HTMLElement = document.document
       left: length(m.left, 0),
       right: length(m.right, 0),
       top: length(m.top, 0),
+      hang: length(m.hang, 0),
     }
     : { ...TERMPAPER, platform: typeof m.platform === 'string' ? m.platform : '' };
   const changed = (Object.keys(next) as (keyof FrameMetrics)[]).some((k) => next[k] !== current[k]);
@@ -138,6 +144,7 @@ function showFrame(root: HTMLElement): void {
   root.style.setProperty('--tp-frame-left', `${current.left}px`);
   root.style.setProperty('--tp-frame-right', `${current.right}px`);
   root.style.setProperty('--tp-frame-top', `${current.top}px`);
+  root.style.setProperty('--tp-frame-hang', `${current.hang}px`);
   if (systemFrameOn('windows')) {
     for (const id of ['titlebar-spacer', 'titlebar-settings-gap', 'titlebar-edge']) root.ownerDocument.getElementById(id)?.removeAttribute('data-tauri-drag-region');
   }

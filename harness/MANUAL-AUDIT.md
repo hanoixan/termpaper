@@ -48,6 +48,18 @@ All of it unfocused: no window took the desktop's focus in any of these runs (`-
 - Under kitty flags 11, a paste key's own modifiers reach the program as their presses and releases (57441,
   57442): as a keyboard sends them, so the multi-line step allows them.
 
+- Windows, full screen mode (full-screen `screen-top`): a maximized window's page starts above the screen in the
+  system frame (its client keeps the top border hanging off the monitor), so the screen's top row was 8 px down
+  the page and the 2 px top edge never under a real mouse: the bar never slid in. The page now has the overhang
+  (`--tp-frame-hang`, frame.rs `hang`) and the edge reaches past it.
+- Windows, os.mouse: a press makes the browser give its web view the keyboard focus, and the system activated the
+  window, taking the desktop's foreground where nothing held it (seen with GetForegroundWindow while a run went).
+  os.mouse now keeps its window from being activated meanwhile (WS_EX_NOACTIVATE) and says whether it has the
+  foreground (`foreground`); the page then hears blurs at each press, which `ui.focusStandIn` holds off where a step
+  needs the window's focus (tab-rejoin `os-drag`).
+- Tab tear-off (tab-rejoin `os-drag`): with the strip scrolled, a torn-off tab's window was placed off by the
+  scroll, the tab beside the pointer (src/tab-drag.ts anchor).
+
 ## The steps
 
 | Step | Check | Class | Why | What replaced it |
@@ -70,7 +82,7 @@ All of it unfocused: no window took the desktop's focus in any of these runs (`-
 | by-hand | focus | b | The same as the automatic steps, through the system's input path | Auto `by-hand`: keys, clicks, the wheel (off the Mac) and Ctrl+C through `os.key`, `os.mouse` (`onPage`) |
 | real-keys | font-keys | b | Ctrl+= is an engine accelerator; its zoom shows in the device pixel ratio | Auto `real-keys`: `os.key`, Ctrl+wheel through `os.mouse`, `pageZoomed` false |
 | real-keys-mac | font-keys | b | Cmd+= and the next key's release through AppKit | Auto `real-keys-mac` |
-| real-mouse | full-screen | owned | Branch mac-menubar | Unchanged |
+| real-mouse | full-screen | b, split (Windows) | The screen's top row and the bar's controls through the system's input path; a resting pointer cannot be posted (WebView2's TrackMouseEvent leaves at once while the real pointer is elsewhere) | Auto `screen-top` (Windows): the top row is the web view's and `#titlebar-reveal`'s (os.mouse `onMonitor`, `route`, `hits`), +, a tab, the gear and minimize used through `os.mouse`; manual kept on Linux and macOS |
 | mac-full-screen | full-screen | owned | Branch mac-menubar | Unchanged |
 | by-hand-look | gpu-backgrounds | c | How twenty pages look and move | Shortened |
 | by-hand-sound | gpu-backgrounds | owned | Branch sound-compress | Unchanged |
@@ -90,6 +102,7 @@ All of it unfocused: no window took the desktop's focus in any of these runs (`-
 | look | pane-gear | c | The gear's drawing and the slide | Shortened (its keyboard half is in `real-right-click`) |
 | the-look | pane-overrides | c | How the panes' backgrounds look | Shortened |
 | torn-off | pane-overrides | owned | Branch tab-rejoin | Unchanged |
+| real-drag | tab-rejoin | b (Windows) | A drag's press, moves and release posted to the web view, carried out of one window (the browser's thread has the mouse captured once the button is down, `captured`) | Auto `os-drag` (Windows): onto the other window's strip and onto the desktop (`window.under`); manual kept on Linux and macOS |
 | by-hand | paste | b, split | The menus through a real right click, the system clipboard through the harness | Auto `real-menus`; manual `by-hand` kept for the Mac's Allow Paste alert in an installed app (c) |
 | dialog-glance | restore | c | The system's file dialog (release tests) | Unchanged |
 | wayland-move | restore | c | Wayland without KWin: only the compositor places windows; a person moves them | Unchanged |

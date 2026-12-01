@@ -135,9 +135,11 @@ export class TabDragController {
 
       // Measure now, before dragging restyles the tab: the grab point within
       // the tab, shifted to the first tab slot where a torn-off tab will land.
+      // That slot is the strip's first as it lies unscrolled: the torn-off window's strip is not scrolled, so
+      // with this one scrolled the first tab's place now was off by the scroll (the tab landed beside the pointer).
       const tabRect = tabEl.getBoundingClientRect();
       const firstTab = this.tabBar.querySelector('.titlebar-tab') as HTMLElement | null;
-      const slotLeft = firstTab ? firstTab.getBoundingClientRect().left : tabRect.left;
+      const slotLeft = firstTab ? firstTab.getBoundingClientRect().left + this.tabBar.scrollLeft : tabRect.left;
       this.anchor = {
         x: slotLeft + (e.clientX - tabRect.left),
         y: e.clientY,

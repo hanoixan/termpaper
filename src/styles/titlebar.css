@@ -308,7 +308,9 @@ html.tp-frame-system #titlebar-edge { display: none; }
  * (frame.rs): the bar has Termpaper's own, and no room kept for DWM's.
  */
 #titlebar-reveal { display: none; }
-html.tp-bar-hidden #titlebar-reveal { display: block; position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 260; }
+/* Its 2 px from the screen's top: a maximized window's page starts above the screen in Windows' system frame
+   (--tp-frame-hang, frame.ts), so the strip runs from the page's top down past it. */
+html.tp-bar-hidden #titlebar-reveal { display: block; position: fixed; top: 0; left: 0; right: 0; height: calc(var(--tp-frame-hang, 0px) + 2px); z-index: 260; }
 html.tp-bar-hidden #termpaper-root { height: 100vh; }
 html.tp-bar-hidden #titlebar {
   position: fixed;
