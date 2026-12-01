@@ -5,7 +5,8 @@
  * manual step, when the run reaches it, asks the user: its hand, its answer and Pass, Fail or Skip. At the
  * end the window lists any automatic failures, each with Retry, and offers Finish. With --fake-user a
  * scripted user (fake-user.ts) answers the manual steps through the same controls. With --auto-only the
- * manual steps are not run, and the harness finishes by itself once the last automatic step ends. With
+ * manual steps are not run, and the harness finishes by itself once the last automatic step ends, as it does
+ * whenever the run asked for no hand (no manual step enabled). With
  * --manual only the manual steps it names are asked: the others are "not rechecked", as the summary says.
  * Without it, a manual step the regression schedule finds stable and not due is not asked ("regression: not
  * due"); each line's tooltip says what the schedule said of it.
@@ -351,6 +352,9 @@ async function start(): Promise<void> {
   const failures = $('failures');
   finish.hidden = true;
 
+  /** Whether the run has asked for a hand: with none asked, no one need be at the window, and it finishes by itself. */
+  let askedAHand = false;
+
   /** The run: every step in order, the automatic ones by themselves, a manual one waiting for its answer. */
   const runAll = async () => {
     for (const row of rows) {
@@ -360,6 +364,7 @@ async function start(): Promise<void> {
       if (row.step.kind === 'auto') {
         await row.runAuto();
       } else {
+        askedAHand = true;
         banner.hidden = false;
         banner.textContent = `Your turn: step ${rows.indexOf(row) + 1}, ${row.step.title}.`;
         await row.ask();
@@ -435,8 +440,9 @@ async function start(): Promise<void> {
     : null;
   await runAll();
   showEnd();
-  // No one is at an --auto-only run: it finishes as Finish would.
-  if (init.autoOnly) finishRun();
+  // No one need be at a run that asked for no hand (--auto-only, or no manual step enabled): it finishes
+  // as Finish would. A scripted user presses Finish itself.
+  if (init.autoOnly || (!init.fakeUser && !askedAHand)) finishRun();
   await scripted;
 }
 
