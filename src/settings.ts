@@ -48,6 +48,11 @@ export interface Settings {
    */
   backgroundSound: boolean;
   /**
+   * A background webpage animates where WebGL is drawn in software (no GPU: SwiftShader, llvmpipe, WARP).
+   * Off, such a page shows its still picture, which costs nothing; on, it runs on the CPU.
+   */
+  backgroundSoftwareGl: boolean;
+  /**
    * Each background webpage's options, by its address: its quality and the values of the settings it
    * declares (background-options.ts). A page with none saved has its own defaults.
    */
@@ -174,6 +179,7 @@ const DEFAULTS: Readonly<Settings> = {
   backgroundPageUrl: '',
   backgroundPageNetwork: false,
   backgroundSound: false,
+  backgroundSoftwareGl: false,
   backgroundPageOptions: {},
   backgroundScreenSpace: false,
   defaultTextColor: '#ffffff',

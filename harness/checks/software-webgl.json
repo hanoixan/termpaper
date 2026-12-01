@@ -1,0 +1,81 @@
+{
+  "name": "software-webgl",
+  "title": "No GPU: a background page shows its still picture unless Animate without a GPU is on",
+  "description": "Termpaper started with WebGL forced into software (Windows: WebView2's --disable-gpu with SwiftShader allowed; Linux: Mesa's LIBGL_ALWAYS_SOFTWARE, llvmpipe), as on a computer with no GPU or a remote or virtual machine. A background page's kit (scripts/backgrounds/kit.js) reads the WebGL renderer's name: in software it shows its still picture and gives its context back, so it costs nothing; with Settings' Animate without a GPU on it loads again and animates on the CPU; off again, the still picture. Terminal text still draws. Run with -AutoOnly.",
+  "env": {
+    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--disable-gpu --enable-unsafe-swiftshader",
+    "LIBGL_ALWAYS_SOFTWARE": "1"
+  },
+  "watches": ["scripts/backgrounds/kit.js", "src/background-page.ts", "src-tauri/src/background_page.rs", "src/settings-panel.ts"],
+  "dependsOn": [],
+  "steps": [
+    {
+      "id": "start",
+      "title": "A shell in the pane, drawn with WebGL in software",
+      "text": "The default shell starts and its prompt shows: terminal text needs no GPU.",
+      "kind": "auto",
+      "platforms": ["windows", "linux", "wsl"],
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "settings.set", "params": { "key": "backgroundSoftwareGl", "value": false } },
+        { "method": "settings.set", "params": { "key": "backgroundSound", "value": false } },
+        { "method": "settings.set", "params": { "key": "backgroundPageNetwork", "value": false } },
+        { "method": "settings.set", "params": { "key": "backgroundImageOpacity", "value": 100 } },
+        { "method": "settings.set", "params": { "key": "backgroundType", "value": "webpage" } }
+      ]
+    },
+    {
+      "id": "still",
+      "title": "The page shows its still picture, its renderer named as software",
+      "text": "gradient.html loads as the background: its kit finds a software renderer (SwiftShader, llvmpipe) and shows its still picture, drawing nothing.",
+      "kind": "auto",
+      "platforms": ["windows", "linux", "wsl"],
+      "run": [
+        { "method": "settings.set", "params": { "key": "backgroundPageUrl", "value": "file:///{{checks}}/../../backgrounds/gradient.html" }, "platforms": ["windows"] },
+        { "method": "settings.set", "params": { "key": "backgroundPageUrl", "value": "file://{{checks}}/../../backgrounds/gradient.html" }, "platforms": ["linux", "wsl"] },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        {
+          "method": "background.stats",
+          "params": { "page": "gradient", "want": { "info.gl": "software", "info.software": true, "moving": false }, "until": true, "timeoutMs": 15000 },
+          "expect": "\"matches\":true"
+        }
+      ]
+    },
+    {
+      "id": "animate",
+      "title": "Animate without a GPU on: the page loads again and animates in software",
+      "text": "Settings' Animate without a GPU on: the page loads again, makes its context and draws frames, its renderer still software.",
+      "kind": "auto",
+      "platforms": ["windows", "linux", "wsl"],
+      "run": [
+        { "method": "settings.set", "params": { "key": "backgroundSoftwareGl", "value": true } },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        {
+          "method": "background.stats",
+          "params": { "page": "gradient", "want": { "info.gl": "webgl2", "info.software": true, "moving": true }, "until": true, "timeoutMs": 20000 },
+          "expect": "\"matches\":true"
+        }
+      ]
+    },
+    {
+      "id": "still-again",
+      "title": "Off again: the still picture",
+      "text": "Animate without a GPU off: the page loads again and shows its still picture.",
+      "kind": "auto",
+      "platforms": ["windows", "linux", "wsl"],
+      "run": [
+        { "method": "settings.set", "params": { "key": "backgroundSoftwareGl", "value": false } },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        {
+          "method": "background.stats",
+          "params": { "page": "gradient", "want": { "info.gl": "software", "moving": false }, "until": true, "timeoutMs": 15000 },
+          "expect": "\"matches\":true"
+        },
+        { "method": "settings.set", "params": { "key": "backgroundType", "value": "image" } }
+      ]
+    }
+  ]
+}

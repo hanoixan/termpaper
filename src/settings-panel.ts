@@ -242,6 +242,9 @@ export class SettingsPanel {
     this.bgPageRows.push(this.addPageOptions(background));
     this.addScreenSpace(background);
     this.bgPageRows.push(
+      this.addCheckbox(background, 'backgroundSoftwareGl', 'Animate without a GPU', false),
+      this.addHint(background, 'Where WebGL is drawn in software (no GPU, or a remote or virtual machine), a page shows a '
+        + 'still picture. On: it animates anyway, on the CPU.'),
       this.addCheckbox(background, 'backgroundSound', 'Backgrounds may react to sound', false),
       this.addHint(background, 'On: a page that reacts to sound is given what the system plays, as its loudness in 32 bands, '
         + 'while it shows. Off: nothing is listened to.'),
@@ -1113,6 +1116,7 @@ export class SettingsPanel {
     this.pageOptions?.show(page ? settings.backgroundPageUrl : '');
     if (this.controls.backgroundPageNetwork) this.controls.backgroundPageNetwork.checked = settings.backgroundPageNetwork;
     if (this.controls.backgroundSound) this.controls.backgroundSound.checked = settings.backgroundSound;
+    if (this.controls.backgroundSoftwareGl) this.controls.backgroundSoftwareGl.checked = settings.backgroundSoftwareGl;
     if (this.controls.backgroundScreenSpace) this.controls.backgroundScreenSpace.checked = settings.backgroundScreenSpace && !this.platform.screenSpaceOff;
     this.updateBgOpacityEnabled(page ? !!settings.backgroundPageUrl.trim() : !!settings.backgroundImagePath);
 

@@ -818,8 +818,8 @@ pub fn background_page_opened(source: String) -> u64 {
 }
 
 /// A page's start for its runtime (`termpaperParams`): its quality (0 to 1; the pages' own default
-/// 0.5), its settings' values that hold, its seed (413 when none is given) and, when given, when it
-/// opened (`opened_at`), as JSON.
+/// 0.5), its settings' values that hold, its seed (413 when none is given), whether it may animate on
+/// software WebGL (`software`, only when given true) and, when given, when it opened (`opened_at`), as JSON.
 fn boot(given: Option<&serde_json::Value>) -> String {
     let quality = given
         .and_then(|b| b["quality"].as_f64())
@@ -844,6 +844,9 @@ fn boot(given: Option<&serde_json::Value>) -> String {
         }
     }
     let mut out = serde_json::json!({ "quality": quality, "seed": seed, "values": values });
+    if given.is_some_and(|b| b["software"] == serde_json::json!(true)) {
+        out["software"] = serde_json::json!(true);
+    }
     if let Some(at) = given
         .and_then(|b| b["opened"].as_f64())
         .filter(|t| t.is_finite() && *t > 0.0)
@@ -1880,6 +1883,7 @@ mod tests {
         });
         let b: serde_json::Value = serde_json::from_str(&boot(Some(&given))).unwrap();
         assert_eq!(b["quality"], 1.0);
+        assert_eq!(b.get("software"), None);
         assert_eq!(b["seed"], 5_000_000_000u64 & 0xffff_ffff);
         assert_eq!(
             b["values"],
@@ -1890,6 +1894,13 @@ mod tests {
             r.contains("termpaperParams") && r.contains("\"lat\":51.5"),
             "{r}"
         );
+        // Animate without a GPU: only a true given goes through.
+        let soft = serde_json::json!({ "software": true });
+        let b: serde_json::Value = serde_json::from_str(&boot(Some(&soft))).unwrap();
+        assert_eq!(b["software"], true);
+        let not = serde_json::json!({ "software": "yes" });
+        let b: serde_json::Value = serde_json::from_str(&boot(Some(&not))).unwrap();
+        assert_eq!(b.get("software"), None);
     }
 
     #[test]

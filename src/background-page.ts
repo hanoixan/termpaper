@@ -214,6 +214,8 @@ interface PageParams {
   values: Record<string, ParamValue>;
   seed: number;
   screen: boolean;
+  /** Animate where WebGL is software (settings' backgroundSoftwareGl); else the page shows its still picture. */
+  software: boolean;
   /** In screen space, the shared opening time (ms since the epoch), once the Rust side has said it. */
   opened?: number;
 }
@@ -226,7 +228,13 @@ interface PageParams {
 export function paramsFor(s: Settings, source: string, pane: string | null, label = windowLabel): PageParams {
   const own = optionsOf(s.backgroundPageOptions, source);
   const screen = s.backgroundScreenSpace && !screenSpaceOff();
-  return { quality: own.quality ?? DEFAULT_QUALITY, values: own.values ?? {}, seed: seedOf(label, pane, screen), screen };
+  return {
+    quality: own.quality ?? DEFAULT_QUALITY,
+    values: own.values ?? {},
+    seed: seedOf(label, pane, screen),
+    screen,
+    software: s.backgroundSoftwareGl,
+  };
 }
 
 /**
@@ -377,7 +385,10 @@ export class BackgroundPage {
     }
     const wanted = s ? wantedPage(s) : null;
     const params = s && wanted ? paramsFor(s, wanted.source, this.pane) : null;
-    const key = wanted && params ? `${wanted.network ? 'on' : 'off'} ${wanted.source} ${startValues(wanted.source, params.values)}` : null;
+    // A page reads whether it may animate on software WebGL as it starts: a change loads it again.
+    const key = wanted && params
+      ? `${wanted.network ? 'on' : 'off'} ${params.software ? 'sw' : 'gpu'} ${wanted.source} ${startValues(wanted.source, params.values)}`
+      : null;
     if (key === this.key && !retry) {
       // The same page: its quality, its live settings and its seed told to it as they change; in screen
       // space with the opening every window's page shares (the first to open or join it).
