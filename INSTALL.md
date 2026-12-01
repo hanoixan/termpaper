@@ -184,11 +184,12 @@ Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`, `src-tauri/Ca
 1. Run the updater test (below, "Updater test") on the release candidate.
 2. Run one MSI pass on a test machine with the test identity (`build-windows.ps1 -TestIdentity`, two versions), the app running each time, through the MSI paths the install tests have not run:
    - an upgrade that ends in `TermpaperRelaunch` (quiet `/qn`);
-   - an upgrade rolled back after `TermpaperClose` (a failing file, or `msiexec ... /qn` killed after InstallInitialize): `TermpaperRelaunchOnRollback` must start the app;
+   - an upgrade over an older MSI install (RemoveExistingProducts runs: no error 2613);
+   - an upgrade rolled back after `TermpaperClose` (a failing file): `TermpaperRelaunchOnError` must start the app once the files are back (an `msiexec` killed partway leaves it closed: there is no rollback action, `src-tauri/windows/fragments.wxs` says why);
    - an upgrade cancelled from its progress window (`TermpaperRelaunchOnCancel`), and one that fails before InstallInitialize (`TermpaperRelaunchOnError`);
    - a quiet uninstall (`/x ... /qn`) with the app running: `TermpaperForgetOnRemove` leaves no record.
 
-   In each, check where `records_dir()` looks: the rollback action runs in the installer's service, so check (in `termpaper.log`) that it reads the user's `%LOCALAPPDATA%\<identifier>\update-quit`, not the system's, and starts the app as the user.
+   In each, check where `records_dir()` looks: the OnExit actions of a quiet install run in the installer's service, so check (in `termpaper.log`) that it reads the user's `%LOCALAPPDATA%\<identifier>\update-quit`, not the system's, and starts the app as the user.
 3. Run the Linux and macOS install tests (below) on the release candidate, and the `.rpm`'s on Fedora.
 4. Check the build images, or move them to the current ones: GitHub's `ubuntu-22.04` runner (the `linux` job's: the oldest glibc the packages run on; when GitHub retires it, build in an Ubuntu 22.04 container instead) and `macos-26` (the `macos` job's; Xcode 26 for the macOS 26 SDK); Flathub's `flatpak-github-actions:gnome-50` image (the `flatpak` job's, pinned by its digest in `release.yml`: look up the tag's current digest and review the change before moving it); and that the GNOME runtime of `build-flatpak.sh --runtime` (50) is still supported.
 5. Decide on the release's GPG key and Apple Developer ID (Code signing, above), and add their secrets, or release unsigned (README's section on what users see).

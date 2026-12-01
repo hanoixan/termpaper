@@ -10,8 +10,8 @@
 
   After InstallFinalize, in a quiet or basic-UI install, it is started again as it was; with the full UI, the
   exit dialog's Launch starts it, and either way its windows come back (updates.rs, the restore mark). An
-  install or upgrade that fails or is cancelled after the close (rolled back, or ended on an error or a
-  cancel) starts it again too. `relaunch` starts only what the last close ended, once, and never elevated.
+  install or upgrade that fails or is cancelled after the close (ended on an error or a cancel, after its
+  rollback) starts it again too. `relaunch` starts only what the last close ended, once, and never elevated.
 
   An uninstall forgets what its close left for a start again, at once: its files are gone by its end. An
   uninstall that then fails leaves the app closed.
@@ -34,10 +34,12 @@
     <CustomAction Id="TermpaperForgetOnRemove" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
                   ExeCommand='"[INSTALLDIR]termpaper.exe" --installer forget "[INSTALLDIR]."' />
 
-    <!-- An install or upgrade that does not finish after the close: the app it closed starts again (the files
-         rolled back first: a rollback action runs after the actions sequenced after it are undone). -->
-    <CustomAction Id="TermpaperRelaunchOnRollback" Directory="INSTALLDIR" Execute="rollback" Impersonate="yes" Return="ignore"
-                  ExeCommand='"[INSTALLDIR]termpaper.exe" --installer relaunch "[INSTALLDIR]."' />
+    <!-- An install or upgrade that does not finish after the close (ended on an error or a cancel): the app it
+         closed starts again, after Windows Installer's rollback has put its files back (an OnExit action runs
+         at the very end). There is no rollback action for it: Tauri's MajorUpgrade puts RemoveExistingProducts
+         right after InstallInitialize, where an action that writes the script (as a rollback action does)
+         may not come before it (error 2613 on every upgrade), and after it a rollback would start the app
+         before the old product is back. An installer killed partway leaves the app closed. -->
     <CustomAction Id="TermpaperRelaunchOnCancel" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
                   ExeCommand='"[INSTALLDIR]termpaper.exe" --installer relaunch "[INSTALLDIR]."' />
     <CustomAction Id="TermpaperRelaunchOnError" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
@@ -46,7 +48,6 @@
     <InstallExecuteSequence>
       <Custom Action="TermpaperClose" Before="InstallValidate">Installed OR WIX_UPGRADE_DETECTED</Custom>
       <Custom Action="TermpaperForgetOnRemove" After="TermpaperClose"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>
-      <Custom Action="TermpaperRelaunchOnRollback" Before="RemoveExistingProducts"><![CDATA[(Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE~="ALL")]]></Custom>
       <Custom Action="TermpaperRelaunch" After="InstallFinalize"><![CDATA[NOT (REMOVE~="ALL") AND UILevel < 5 AND NOT AUTOLAUNCHAPP]]></Custom>
       <Custom Action="TermpaperForget" After="TermpaperRelaunch"><![CDATA[NOT (REMOVE~="ALL") AND (UILevel >= 5 OR AUTOLAUNCHAPP)]]></Custom>
       <Custom Action="TermpaperRelaunchOnCancel" OnExit="cancel"><![CDATA[(Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE~="ALL")]]></Custom>
