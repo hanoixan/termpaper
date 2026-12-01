@@ -260,10 +260,12 @@ describe('updates', () => {
     expect(custom('TermpaperClose')[1]).toBe('Before="InstallValidate"');
     expect(custom('TermpaperForgetOnRemove').slice(1)).toEqual(['After="TermpaperClose"', 'REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE']);
     const afterClose = '(Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE~="ALL")';
-    expect(custom('TermpaperRelaunchOnRollback').slice(1)).toEqual(['Before="RemoveExistingProducts"', afterClose]);
+    // No rollback action: before RemoveExistingProducts (right after InstallInitialize) it fails every upgrade
+    // with error 2613, after it it would start the app before the old product is back.
+    expect(wxs).not.toMatch(/Execute="rollback"/);
+    expect(wxs).not.toMatch(/<Custom Action="[^"]*" Before="RemoveExistingProducts"/);
     expect(custom('TermpaperRelaunchOnCancel').slice(1)).toEqual(['OnExit="cancel"', afterClose]);
     expect(custom('TermpaperRelaunchOnError').slice(1)).toEqual(['OnExit="error"', afterClose]);
-    expect(wxs).toMatch(/Id="TermpaperRelaunchOnRollback"[^>]*Execute="rollback"[^>]*--installer relaunch/);
     for (const call of wxs.match(/--installer \S+ "[^"]*"/g)!) expect(call).toMatch(/"\[INSTALLDIR\]\."$/);
   });
 
