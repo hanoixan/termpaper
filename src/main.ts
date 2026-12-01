@@ -316,6 +316,8 @@ async function main() {
       leaf.fit();
       leaf.protocol.resized();
       leaf.protocol.setContentMode(settings.allowPageContent);
+      // Remember previous commands turned off: its commands forgotten now, so on again starts from none.
+      leaf.commandHistory.settingChanged();
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);
     // The tabs' sizes (tab-look.ts): the strip as tall as they want, the frame allowing; Windows' system

@@ -83,6 +83,26 @@ describe("a pane's previous commands, from its shell's prompt marks", () => {
     expect(history.commands).toEqual([]);
   });
 
+  it('starts from none when first turned on: commands saved with the pane while it was off are not shown', async () => {
+    // Restored while off, its shell yet to draw a prompt (no mark has come).
+    const { term, history, turn } = pane(false, 40, ['make', 'ls']);
+    turn(true);
+    expect(history.commands).toEqual([]);
+    await write(term, run('make test'));
+    expect(history.commands).toEqual(['make test']);
+  });
+
+  it('forgets what it had once turned off, though nothing reads it and no mark comes before it is on again', async () => {
+    const { term, history, turn } = pane(true);
+    await write(term, run('ls'));
+    // Settings applied (main.ts) as it goes off, then on, the pane idle at its prompt.
+    turn(false);
+    history.settingChanged();
+    turn(true);
+    history.settingChanged();
+    expect(history.commands).toEqual([]);
+  });
+
   it('takes commands while it is on', async () => {
     const { term, history } = pane(true);
     await write(term, run('echo one'));

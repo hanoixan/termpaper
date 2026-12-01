@@ -46,6 +46,24 @@
       "verify": "Off kept nothing; on kept the next command; off again emptied it, and on again started empty."
     },
     {
+      "id": "idle-off-on-starts-empty",
+      "title": "Off and on again with the pane idle: on starts empty",
+      "text": "The setting on, a command run and kept. Then the setting off and straight back on, the pane idle at its prompt (no prompt mark between, nothing reading its commands while off): the pane keeps none, as on means from now on. Before, a pane forgot only at its next mark or read, so turning the setting on showed every command from before.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "rememberCommands", "value": true }, "expect": "true" },
+        { "method": "pane.run", "params": { "command": "echo idle-{{run}}-z" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^idle-{{run}}-z", "timeoutMs": 10000 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.commandHistory", "expect": "^\\{\"commands\":\\[\"echo idle-{{run}}-z\"[,\\]]" },
+        { "method": "settings.set", "params": { "key": "rememberCommands", "value": false }, "expect": "false" },
+        { "method": "settings.set", "params": { "key": "rememberCommands", "value": true }, "expect": "true" },
+        { "method": "pane.commandHistory", "expect": "^\\{\"commands\":\\[\\]\\}$" },
+        { "method": "settings.set", "params": { "key": "rememberCommands", "value": false }, "expect": "false" }
+      ],
+      "verify": "On again with no mark between, the pane kept none of the commands from before."
+    },
+    {
       "id": "kept-from-marks",
       "title": "Commands kept from the prompt marks, newest first, each once",
       "text": "The setting on; the pane's shell given prompt marks (OSC 133 A, B and C) with a prompt of tp>; three commands run, the first twice. The menu's Previous Commands dropdown lists the two first, the newest first, each once; the lines that set the marks up come after them (Termpaper's own prompt hook marked the shell before them).",

@@ -62,9 +62,12 @@ export class CommandHistory {
   private typing: { row: number; col: number } | null = null;
   private list: string[];
 
-  /** `keeping`: whether a command is taken now (Settings' Remember previous commands). */
+  /**
+   * `keeping`: whether a command is taken now (Settings' Remember previous commands). `commands`, the ones
+   * saved with the pane, are taken only while it is on: off, they belong to no "from now on".
+   */
   constructor(private readonly terminal: HistoryTerminal, commands: readonly string[] | null, private readonly keeping: () => boolean) {
-    this.list = (commands ?? []).slice(0, MAX_COMMANDS);
+    this.list = keeping() ? (commands ?? []).slice(0, MAX_COMMANDS) : [];
     this.osc = terminal.parser.registerOscHandler(133, (data) => {
       const buffer = this.terminal.buffer.active;
       const mark = data.charAt(0);
@@ -83,6 +86,15 @@ export class CommandHistory {
       // The other handlers of the marks (split-view.ts) hear them too.
       return false;
     });
+  }
+
+  /**
+   * The setting changed (main.ts, as Settings apply): turned off, what was kept is forgotten now. Waiting for
+   * the next mark or read was not enough: a pane idle at its prompt while the setting went off and on again
+   * (no mark between, nobody reading) kept its old commands, shown as soon as it was on.
+   */
+  settingChanged(): void {
+    if (!this.keeping()) this.list = [];
   }
 
   /** The commands kept, the newest first. */
