@@ -1,0 +1,53 @@
+{
+  "name": "redirection-guard",
+  "title": "Windows: a pane's shell runs without Redirection Guard and follows a junction",
+  "description": "Windows' Redirection Guard is a flag on a process's token, copied to every process it starts; a shell that has it refuses a junction a user made. A Termpaper started by a process that had it (Windows Installer, an installer's start, a shell that inherited it) starts again through the desktop shell without it (src-tauri/src/redirection_guard.rs), and so does a harness, so the Termpaper here and its panes start as from the user's desktop. These steps check that Termpaper and its pane's shell have it off, and that the shell follows a junction it makes. Run with -AutoOnly.",
+  "watches": ["src-tauri/src/redirection_guard.rs", "src-tauri/src/lib.rs", "harness/src-tauri/src/lib.rs"],
+  "dependsOn": [],
+  "steps": [
+    {
+      "id": "start",
+      "title": "A shell in the pane",
+      "text": "The default shell starts.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } }
+      ]
+    },
+    {
+      "id": "guard-off",
+      "title": "Termpaper and every pane's shell have Redirection Guard off",
+      "text": "app.redirectionGuard reads the guard of Termpaper's process and of each pane's shell: off in all of them.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {
+          "method": "app.redirectionGuard",
+          "expect": "^\\{\"app\":false,\"panes\":\\[(\\{\"guard\":false,\"id\":\"[^\"]+\",\"pid\":\\d+\\},?)+\\],\"supported\":true\\}$"
+        }
+      ]
+    },
+    {
+      "id": "junction",
+      "title": "The pane's shell follows a junction it made",
+      "text": "cmd makes a junction to %TEMP% under %TEMP%, lists the folder through it, and removes it: the listing works (junction-followed), where a shell with the guard on is refused (junction-refused).",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "cmd /c \"mklink /J %TEMP%\\tpj-{{run}} %TEMP% >nul & (dir %TEMP%\\tpj-{{run}}\\ >nul 2>&1 && echo junction-followed-{{run}} || echo junction-refused-{{run}}) & rmdir %TEMP%\\tpj-{{run}}\""
+          }
+        },
+        { "method": "pane.waitFor", "params": { "pattern": "^junction-(followed|refused)-{{run}}", "timeoutMs": 10000 } },
+        { "method": "pane.text", "expect": "(?m)^junction-followed-{{run}}" }
+      ]
+    }
+  ]
+}
