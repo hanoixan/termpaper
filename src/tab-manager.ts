@@ -769,7 +769,12 @@ export class TabManager {
     this.detachTab(tabId);
 
     if (!(await this.announceDrop(token, tab.shellName, screenX, screenY))) {
-      await this.openWindowFor(token, tearOffWindowOrigin(screenX, screenY, anchor));
+      // KDE on Wayland: a mouse event's screen point is this window's own (every window reads 0, 0), and
+      // no window can place itself; KWin says where the pointer is, and the new window asks KWin to put
+      // itself there (kwinAt). Null elsewhere.
+      const cursor = await invoke<{ x: number; y: number } | null>('kwin_cursor').catch(() => null);
+      const kwinAt = cursor ? tearOffWindowOrigin(cursor.x, cursor.y, anchor) : null;
+      await this.openWindowFor(token, kwinAt ?? tearOffWindowOrigin(screenX, screenY, anchor), kwinAt);
     }
     if (wasLastTab) {
       getCurrentWindow().close().catch(warnWith('tab', 'Could not close the window:'));
@@ -830,7 +835,7 @@ export class TabManager {
    * sessions wait for that window (its closing or reloading first ends them);
    * none opens if a window the tab was dropped on claimed it meanwhile (busy, it answered late).
    */
-  private async openWindowFor(token: string, origin: { x: number; y: number }): Promise<void> {
+  private async openWindowFor(token: string, origin: { x: number; y: number }, kwinAt: { x: number; y: number } | null = null): Promise<void> {
     const label = `termpaper-${Date.now()}`;
     const unclaimed = await invoke<boolean>('retarget_tab', { token, target: label }).catch((e) => {
       log.warn('tab', 'retarget_tab failed:', e);
@@ -838,7 +843,7 @@ export class TabManager {
     });
     if (!unclaimed) return;
     new WebviewWindow(label, newWindowOptions({
-      url: `index.html?claim=${encodeURIComponent(token)}`,
+      url: `index.html?claim=${encodeURIComponent(token)}${kwinAt ? `&kwinAt=${Math.round(kwinAt.x)},${Math.round(kwinAt.y)}` : ''}`,
       title: 'Termpaper',
       width: 800,
       height: 600,

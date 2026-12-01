@@ -4,6 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
 /** What window_set_put_window answers: false once the set is gone. */
 let setThere = true;
+/** Where KWin has the window (KDE on Wayland, window_kwin_geometry), as the user last moved it. */
+let kwinAt = { x: 0, y: 0 };
 /** What read_config reads, by path. */
 const files = new Map<string, string>();
 const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
@@ -11,6 +13,7 @@ const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => 
   calls.push({ cmd, args });
   if (cmd === 'run_id') return 7;
   if (cmd === 'window_set_put_window') return setThere;
+  if (cmd === 'window_kwin_geometry') return { ...kwinAt, width: 800, height: 600 };
   if (cmd === 'read_config') return files.get(args.path as string) ?? null;
   if (cmd === 'list_config') return [...files.keys()].filter((k) => k.startsWith('session/')).map((k) => k.slice('session/'.length, -'.json'.length));
   return undefined;
@@ -38,7 +41,7 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: class {}, getCurrentWebviewWindow: () => ({ label: 'w1' }) }));
 
-import { WindowSession } from '../src/window-session';
+import { WindowSession, setKwinPlaces } from '../src/window-session';
 import type { TabManager } from '../src/tab-manager';
 
 /** A window's tabs: `title` is its first tab's label (a change of layout); `history` what its panes hold. */
@@ -129,6 +132,24 @@ describe('saving a window of a window set, and a free one', () => {
     listeners.get('window-set-update')!({ payload: { name: 'dev' } });
     await vi.advanceTimersByTimeAsync(0);
     expect(puts()).toEqual([{ name: 'dev', window: expect.objectContaining({ member: 'm1', scrollback: { p1: 'history' } }), left: null }]);
+  });
+
+  it("under KWin, each Auto-update write reads the window's place again: a window moved since its set was made keeps its new place", async () => {
+    setKwinPlaces(true);
+    try {
+      kwinAt = { x: 100, y: 50 };
+      listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
+      await tick();
+      // The user drags the window; Wayland tells the page nothing.
+      kwinAt = { x: 700, y: 400 };
+      calls.length = 0;
+      t.title = 'moved';
+      await vi.advanceTimersByTimeAsync(6000);
+      const last = puts()[puts().length - 1]!;
+      expect((last.window as { layout: { bounds: unknown } }).layout.bounds).toMatchObject({ x: 700, y: 400 });
+    } finally {
+      setKwinPlaces(false);
+    }
   });
 
   it('before an install over it, a window writes itself to its set only with Auto-update on', async () => {

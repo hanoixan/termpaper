@@ -113,6 +113,27 @@ async function currentBounds(read = false): Promise<WindowBounds> {
   return { x: round(pos.x), y: round(pos.y), width, height, maximized };
 }
 
+/**
+ * A torn-off tab's new window under KWin (`kwinAt` in its address: where the pointer put it, tab-manager.ts),
+ * put there by KWin at its own size, as a restore is (Wayland ignores the place it was made with).
+ * @internal Exported for its tests.
+ */
+export function parseKwinAt(text: string | null): { x: number; y: number } | null {
+  const m = /^(-?\d+),(-?\d+)$/.exec(text ?? '');
+  return m ? { x: Number(m[1]), y: Number(m[2]) } : null;
+}
+
+/** Puts this window at `at` through KWin, at its present size (a torn-off tab's: `parseKwinAt`). */
+export async function placeWithKwin(at: { x: number; y: number }): Promise<void> {
+  if (!kwinPlaces) return;
+  const win = getCurrentWindow();
+  const size = (await windowSize(win)).toLogical(await win.scaleFactor());
+  log.info('restore', `window ${win.label}: kwin ${at.x},${at.y} (a torn-off tab, under the pointer)`);
+  const placed = await invoke<boolean>('window_place', { x: at.x, y: at.y, width: Math.round(size.width), height: Math.round(size.height) })
+    .catch((e) => { log.warn('session', 'window_place failed:', e); return false; });
+  if (placed) kwinPlace = { ...at };
+}
+
 /** How long a window manager is given to place a window before its place is read back. */
 const POSITION_SETTLE_MS = 150;
 
@@ -499,7 +520,10 @@ export class WindowSession {
       const { history } = this.setPending;
       this.setPending = null;
       this.lastSetWrite = Date.now();
-      await this.putToSet(this.set, { ...layout, id: this.set.member }, history);
+      // Under KWin the place is read again for the set (as an Update reads it): the one last known is where
+      // the window was made or restored, and a window moved since would go back there at the set's load.
+      const fresh = kwinPlaces && !final ? await this.layoutNow(this.set.member, true) : null;
+      await this.putToSet(this.set, fresh ?? { ...layout, id: this.set.member }, history);
     }
   }
 
