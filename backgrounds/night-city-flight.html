@@ -568,7 +568,8 @@ vec3 curl(vec3 p) {
     } catch (e) { gl = null; }
     if (!gl) return still('no WebGL2', 'none');
     state.renderer = rendererOf(gl);
-    state.software = SOFTWARE.test(state.renderer);
+    // (WebKitGTK names every renderer "Apple GPU": there Termpaper says, as `softwareGl`, what the system has.)
+    state.software = SOFTWARE.test(state.renderer) || !!(given && given.softwareGl === true);
     if (state.software && !softwareAllowed()) {
       // No GPU: the still picture, which costs nothing; the context goes back at once.
       const lose = gl.getExtension('WEBGL_lose_context');
