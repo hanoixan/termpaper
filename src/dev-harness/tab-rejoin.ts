@@ -41,7 +41,9 @@ export function dropPoint(params: Record<string, unknown>) {
 /**
  * `tab.tearTo`: tab `from` dragged off this window's strip and let go, the moves' and the release's screen
  * point (`screenX`, `screenY`) the drop's. Each move off the strip is heard by the other windows (the
- * placeholder where the places are known), 60 ms apart, as the drag throttles them.
+ * placeholder where the places are known), 60 ms apart, as the drag throttles them. With the grab point a
+ * torn-off tab's new window is put under (`anchor`, tab-drag.ts `TearOffAnchor`: the press's point in the
+ * tab, moved to the first tab's slot), for `tab.tearOff` to find the window where the pointer puts it.
  */
 export async function tearTo(params: Record<string, unknown>) {
   const s = strip();
@@ -54,6 +56,9 @@ export async function tearTo(params: Record<string, unknown>) {
   const t = tab.getBoundingClientRect();
   const x0 = t.left + t.width / 2;
   const y0 = t.top + t.height / 2;
+  // As the drag measures it at the press (tab-drag.ts attachTab).
+  const slotLeft = s.querySelector<HTMLElement>('.titlebar-tab')?.getBoundingClientRect().left ?? t.left;
+  const anchor = { x: slotLeft + (x0 - t.left), y: y0 };
   // Off the strip: well below it, in the window's panes.
   const off = Math.min(window.innerHeight - 4, s.getBoundingClientRect().bottom + 120);
   const ev = (type: string, clientX: number, clientY: number, sx: number, sy: number, buttons: number) =>
@@ -68,5 +73,5 @@ export async function tearTo(params: Record<string, unknown>) {
   // The other windows have the last move (and their placeholder) before the drop.
   await pause(300);
   document.dispatchEvent(ev('mouseup', x0, off, screenX, screenY, 0));
-  return { from, dragged: tab.dataset.tabId ?? null };
+  return { from, dragged: tab.dataset.tabId ?? null, anchor };
 }

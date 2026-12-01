@@ -1,7 +1,7 @@
 {
   "name": "pane-overrides",
   "title": "A pane's own background",
-  "description": "Hand check of Pane Settings' Background: a pane's own background over the window's, field by field (type, image or webpage, network, opacity, screen space), each \"Use the window's\" until set; a pane's own webpage drawn behind that pane alone, an image of its own on another; kept with the pane through Restore Last State, a restart for an update and a window set; given back to the window's. The webpage is the background-page check's (harness/checks/assets/background_page.html), with network access off.",
+  "description": "Hand check of Pane Settings' Background: a pane's own background over the window's, field by field (type, image or webpage, network, opacity, screen space), each \"Use the window's\" until set; a pane's own webpage drawn behind that pane alone, an image of its own on another; kept with the pane through Restore Last State, a restart for an update, a window set and a tear-off (where windows can be placed, its image in screen space staying put as its new window moves); given back to the window's. The webpage is the background-page check's (harness/checks/assets/background_page.html), with network access off.",
   "watches": ["src/pane-config.ts", "src/window-sets.ts", "src/window-set-manager.ts", "src/tear-off.ts", "src/tab-drag.ts", "src-tauri/src/tear_off.rs", "src-tauri/src/window_sets.rs", "src-tauri/src/updates.rs", "src-tauri/src/file_dialog.rs", "src/styles/settings.css", "src/styles/dialogs.css", "src/styles/panes.css", "backgrounds/gradient.html", "harness/checks/assets/background_page.html", "harness/checks/assets/background-check.png"],
   "dependsOn": ["background-core", "settings", "pane-core", "app-shell", "rust-core"],
   "steps": [
@@ -156,9 +156,45 @@
     {
       "id": "torn-off",
       "title": "A torn-off pane keeps its own background",
-      "text": "Give a pane of a tab a background of its own (its gear, Background), then drag the tab out of the window by its title to tear it off. In its new window the pane has the same background, and its old window has none of it left. Then Screen space On for a pane with an image of its own: moving its window, the picture stays put on the desktop.",
-      "kind": "manual",
-      "answer": { "type": "choice", "options": ["Kept, and screen space holds", "Something is off (say what in the note)"] }
+      "text": "The tab whose first pane has the check's image of its own (at 40%) is torn off: a second tab opened so the window stays, then the first dragged off the strip by the page's own mouse events and let go over no window (tab.tearOff; on Wayland the pointer GDK reads after the drop stood in for over no window). A window of its own opens for it; there that pane has the same image and opacity of its own (its Pane Settings say so), and the old window has no pane with a background of its own left. The drag by a real mouse is tab-rejoin's hand step.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.query", "params": { "selector": ".split-view-leaf.tp-pane-image" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "tab.new", "expect": "\"tabs\":2" },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "tab.tearOff", "params": { "window": "main", "from": 0 }, "expect": "\"newWindow\":\"[^\"]+\"" },
+        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 20000 } },
+        { "method": "ui.waitFor", "params": { "window": "{{newestWindow}}", "selector": ".split-view-leaf.tp-pane-image", "timeoutMs": 10000 } },
+        { "method": "ui.query", "params": { "window": "{{newestWindow}}", "selector": ".split-view-leaf[data-own-background]" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "pane.gear", "params": { "window": "{{newestWindow}}", "pane": 0 }, "expect": "\"slidIn\":true" },
+        { "method": "ui.query", "params": { "window": "{{newestWindow}}", "selector": ".pane-config [data-background=\"image\"] .pane-config-own" }, "expect": "background-check.png" },
+        { "method": "ui.query", "params": { "window": "{{newestWindow}}", "selector": ".pane-config [data-background=\"opacity\"] .pane-config-slider span" }, "expect": "\"text\":\"40%\"" },
+        { "method": "ui.click", "params": { "window": "{{newestWindow}}", "selector": ".pane-config-close" } },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".split-view-leaf[data-own-background]" }, "expect": "^\\[\\]$" },
+        { "method": "ui.query", "params": { "selector": ".split-view-leaf.tp-pane-image" }, "expect": "^\\[\\]$" }
+      ],
+      "verify": "The torn-off window shows the first pane's image under its text, dimmed as before; the old window's pane the background colour.",
+      "shots": { "windows": "all" }
+    },
+    {
+      "id": "torn-off-screen",
+      "title": "Screen space for the torn-off pane's image: moved, its picture stays put on the desktop",
+      "text": "Where windows can be placed (app.info positions: Windows, macOS, X11, KWin; elsewhere the step skips itself). In the torn-off window the pane's Screen space set On: its image covers the desktop's box at the window's place (background.screen of that pane). The window put at 200, 150, then moved 120 px right and 40 px up (through KWin on KDE Wayland): the pane's picture moves 120 px left and 40 px down in the window, so it stays where it was on the desktop.",
+      "kind": "auto",
+      "run": [
+        { "method": "app.info", "expect": "\"positions\":true", "require": true },
+        { "method": "pane.gear", "params": { "window": "{{newestWindow}}", "pane": 0 }, "expect": "\"slidIn\":true" },
+        { "method": "ui.set", "params": { "window": "{{newestWindow}}", "selector": ".pane-config [data-background=\"screen\"] select", "value": "on" } },
+        { "method": "ui.click", "params": { "window": "{{newestWindow}}", "selector": ".pane-config-close" } },
+        { "method": "window.move", "params": { "window": "{{newestWindow}}", "x": 200, "y": 150, "width": 900, "height": 560 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "background.screen", "params": { "window": "{{newestWindow}}", "pane": 0 }, "expect": "\"consistent\":true.*\"mode\":\"screen\"" },
+        { "method": "window.move", "params": { "window": "{{newestWindow}}", "x": 320, "y": 110, "width": 900, "height": 560 } },
+        { "method": "background.screen", "params": { "window": "{{newestWindow}}", "pane": 0, "changed": true, "timeoutMs": 5000 }, "expect": "\"consistent\":true.*\"mode\":\"screen\",\"movedBy\":\\{\"dx\":-(119|120|121),\"dy\":(39|40|41)\\}" }
+      ],
+      "verify": "The torn-off pane shows its part of the desktop-sized image, dimmed by the colour.",
+      "shots": { "windows": "{{newestWindow}}" }
     }
   ]
 }

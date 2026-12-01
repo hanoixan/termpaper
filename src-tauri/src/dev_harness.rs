@@ -529,6 +529,8 @@ mod live {
             // Whether a window's place can be set and read back: not on Wayland, where the compositor
             // places windows and tells no app where they are, unless it is KWin (asked: kwin.rs).
             "positions": !wayland() || kwin_here(),
+            // KDE on Wayland: KWin places the windows and reads their places (and the pointer's) back.
+            "kwin": kwin_here(),
             "unfocused": super::unfocused(),
         })
     }
@@ -625,6 +627,8 @@ mod live {
                 "app.redirectionGuard" => Ok(redirection_guard(app)),
                 "dialog.answer" => dialog_answer(app, &params),
                 "tab.dropOnWindow" => drop_on_window(app, &params),
+                "tab.tearOff" => tear_off(app, &params),
+                "windowSet.place" => window_set_place(app, &params),
                 // The links the app was asked to open, taken instead of opened (links.rs).
                 "app.links" => Ok(links(&params)),
                 "log.read" => log_read(&params),
@@ -875,6 +879,281 @@ mod live {
             "windowsBefore": windows_before.len(),
             "windows": windows_after.len(),
             "newWindows": windows_after.iter().filter(|w| !windows_before.contains(w)).collect::<Vec<_>>(),
+        }))
+    }
+
+    /// Where `window` is on the screen and how big, logical px: under KWin, KWin's reading (Wayland reads
+    /// 0, 0); elsewhere the system's (outer place, inner size). None where it cannot be read.
+    fn window_rect(window: &tauri::WebviewWindow) -> Option<[f64; 4]> {
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let (x, y) = if kwin_here() {
+            kwin_place(window)?
+        } else {
+            let p = window.outer_position().ok()?.to_logical::<f64>(scale);
+            (p.x, p.y)
+        };
+        let size = window.inner_size().ok()?.to_logical::<f64>(scale);
+        Some([x, y, size.width, size.height])
+    }
+
+    /// A screen point in window `source` that no other window covers: where a tab let go there lands in
+    /// no window (the source never takes its own drop), and a new window opens for it. Its middle, else
+    /// the first point of a grid over it.
+    fn clear_point(app: &tauri::AppHandle, source: &str) -> Result<(f64, f64), RpcError> {
+        let mut source_rect = None;
+        let mut others = Vec::new();
+        for w in app.webview_windows().into_values() {
+            let Some(rect) = window_rect(&w) else {
+                continue;
+            };
+            if w.label() == source {
+                source_rect = Some(rect);
+            } else {
+                others.push(rect);
+            }
+        }
+        let [x, y, width, height] = source_rect.ok_or_else(|| {
+            RpcError::failed(format!("window {source}'s place could not be read"))
+        })?;
+        let inside = |r: &[f64; 4], px: f64, py: f64| {
+            px >= r[0] - 8.0
+                && px <= r[0] + r[2] + 8.0
+                && py >= r[1] - 8.0
+                && py <= r[1] + r[3] + 8.0
+        };
+        let mut points = vec![(x + width / 2.0, y + height / 2.0)];
+        for i in 1..8 {
+            for j in 1..8 {
+                points.push((x + width * i as f64 / 8.0, y + height * j as f64 / 8.0));
+            }
+        }
+        // Else beside every window: right of the rightmost, then below the lowest (the new window opens
+        // there, maybe partly off the screen; a check moves it where it wants it).
+        let right = others.iter().fold(x + width, |m, r| m.max(r[0] + r[2]));
+        let bottom = others.iter().fold(y + height, |m, r| m.max(r[1] + r[3]));
+        points.push((right + 60.0, y + 40.0));
+        points.push((x + 40.0, bottom + 60.0));
+        points
+            .into_iter()
+            .find(|&(px, py)| !others.iter().any(|r| inside(r, px, py)))
+            .ok_or_else(|| {
+                RpcError::failed(format!(
+                    "every spot of window {source} is under another window: no drop there lands in none"
+                ))
+            })
+    }
+
+    /// Where KWin has the pointer (logical px, kwin.rs `kwin_cursor`); None where KWin is not asked.
+    fn kwin_pointer() -> Option<(f64, f64)> {
+        let at = tauri::async_runtime::block_on(crate::kwin::kwin_cursor())?;
+        Some((at["x"].as_f64()?, at["y"].as_f64()?))
+    }
+
+    /// Whether an offset (dx, dy) is within `tolerance` px both ways.
+    fn within(offset: Option<(f64, f64)>, tolerance: f64) -> bool {
+        offset.is_some_and(|(dx, dy)| dx.abs() <= tolerance && dy.abs() <= tolerance)
+    }
+
+    /// `tab.tearOff`: tab `from` of window `window` (main) dragged off its strip by the page's own mouse
+    /// events and let go over no window, so a window of its own opens for it (tab-manager.ts `tearOffTab`);
+    /// then waited for (up to 15 s) until that window is there and its page listens. Where the windows'
+    /// places are known the drop's screen point is a spot of the source window no other covers (the source
+    /// never takes its own drop), else one beside every window; where they are not (Wayland) the pointer GDK reads after the drop is stood
+    /// in for over no window. The new window (`newWindow`), the grab point its tab was dragged by (`anchor`),
+    /// the windows before and after.
+    ///
+    /// With `place`, also where the new window opened against where the pointer put it (its top left is the
+    /// pointer less the grab point): under KWin the pointer is KWin's (`kwin_cursor`, read before the drag and
+    /// again after, the app reading it between: the nearer counts), elsewhere the drop's screen point; read for
+    /// up to 8 s (KWin's placing takes a second or so) until it is within `tolerance` (3 px). `placed` says
+    /// whether it was (null where no place can be read: Wayland without KWin), with the pointer, the window's
+    /// place and the offset.
+    fn tear_off(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let source = label_of(params).to_string();
+        let source_window = window_of(app, params)?;
+        let from = params["from"].as_u64().unwrap_or(0);
+        let place = params["place"] == json!(true);
+        let tolerance = params["tolerance"].as_f64().unwrap_or(3.0);
+        let windows_before: Vec<String> = app.webview_windows().into_keys().collect();
+        let kwin = kwin_here();
+        let stood_in = places_unknown(&source_window)?;
+        let (screen_x, screen_y) = if stood_in {
+            // Wayland: the drop's screen point is the dragging window's own and says nothing (the stand-in
+            // pointer below decides; under KWin the new window goes where KWin's pointer is).
+            (200.0, 200.0)
+        } else {
+            clear_point(app, &source)?
+        };
+        if stood_in {
+            // Over no window: every other window hears the drop as not over it.
+            *lock(&DROP_POINTER) = Some((
+                String::new(),
+                0.0,
+                0.0,
+                0.0,
+                Instant::now() + DROP_POINTER_HOLDS,
+            ));
+        }
+        let pointer_before = if place && kwin { kwin_pointer() } else { None };
+        let dragged = ask_page(
+            app,
+            "tab.tearTo",
+            json!({ "window": source, "from": from, "screenX": screen_x, "screenY": screen_y }),
+        );
+        let asked = Instant::now();
+        let mut opened: Option<String> = None;
+        while dragged.is_ok() && asked.elapsed() < Duration::from_secs(15) {
+            opened = app
+                .webview_windows()
+                .into_keys()
+                .find(|w| !windows_before.contains(w));
+            if opened.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // The other windows have heard the drop (the new window opens only once none took it).
+        *lock(&DROP_POINTER) = None;
+        let dragged = dragged?;
+        let label = opened
+            .ok_or_else(|| RpcError::failed("no window opened for the torn-off tab in 15 s"))?;
+        while !lock(&READY).as_ref().is_some_and(|r| r.contains(&label)) {
+            if asked.elapsed() > Duration::from_secs(15) + READY_WAIT {
+                return Err(RpcError::failed(format!(
+                    "the torn-off tab's window {label}'s page is not listening"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let windows_after: Vec<String> = app.webview_windows().into_keys().collect();
+        let anchor = dragged["anchor"].clone();
+        let mut out = json!({
+            "newWindow": label,
+            "anchor": anchor,
+            "standIn": stood_in,
+            "kwin": kwin,
+            "windowsBefore": windows_before.len(),
+            "windows": windows_after.len(),
+        });
+        if !place {
+            return Ok(out);
+        }
+        let (ax, ay) = (
+            anchor["x"].as_f64().ok_or("tab.tearTo gave no anchor")?,
+            anchor["y"].as_f64().ok_or("tab.tearTo gave no anchor")?,
+        );
+        let pointers: Vec<(f64, f64)> = if kwin {
+            pointer_before.into_iter().chain(kwin_pointer()).collect()
+        } else if stood_in {
+            Vec::new()
+        } else {
+            vec![(screen_x, screen_y)]
+        };
+        if pointers.is_empty() {
+            out["placed"] = Value::Null;
+            out["why"] = json!(if kwin {
+                "KWin did not say where the pointer is"
+            } else {
+                "no window's place can be read here"
+            });
+            return Ok(out);
+        }
+        let window = app
+            .get_webview_window(&label)
+            .ok_or_else(|| RpcError::failed(format!("window {label} went")))?;
+        // The window's top left plus the grab point against the nearest of the pointer's readings.
+        let offset_of = |rect: &[f64; 4]| {
+            pointers
+                .iter()
+                .map(|&(px, py)| (rect[0] + ax - px, rect[1] + ay - py))
+                .min_by(|a, b| {
+                    a.0.abs()
+                        .max(a.1.abs())
+                        .total_cmp(&b.0.abs().max(b.1.abs()))
+                })
+                .unwrap_or((f64::NAN, f64::NAN))
+        };
+        let placed_from = Instant::now();
+        let (rect, offset) = loop {
+            let rect = window_rect(&window);
+            let offset = rect.as_ref().map(offset_of);
+            if within(offset, tolerance) || placed_from.elapsed() > Duration::from_secs(8) {
+                break (rect, offset);
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        };
+        out["placed"] = json!(within(offset, tolerance));
+        out["pointer"] = json!(pointers
+            .iter()
+            .map(|(x, y)| json!({ "x": x, "y": y }))
+            .collect::<Vec<_>>());
+        out["at"] = json!(rect.map(|r| json!({ "x": r[0], "y": r[1] })));
+        out["offset"] = json!(offset.map(|(dx, dy)| json!({ "dx": dx, "dy": dy })));
+        Ok(out)
+    }
+
+    /// `windowSet.place`: where window `window` (main) is in its window set's file (its entry's
+    /// `layout.bounds`, as Auto-update or Update last wrote it) against where it is now (under KWin, KWin's
+    /// reading); read again for up to `waitMs` (8 s) until they are within `tolerance` (2 px). The set and
+    /// the window's id there, both places, and whether they `match`. An error where the window is in no set.
+    fn window_set_place(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let label = window.label().to_string();
+        let wait = Duration::from_millis(params["waitMs"].as_u64().unwrap_or(8000));
+        let tolerance = params["tolerance"].as_f64().unwrap_or(2.0);
+        let asked = Instant::now();
+        // Its set, as the window gave it to the app's register (a set just made: in a moment).
+        let set = loop {
+            let labels: Vec<String> = app.webview_windows().into_keys().collect();
+            let set = app
+                .state::<crate::window_sets::Members>()
+                .open(&labels, Instant::now())
+                .into_iter()
+                .find(|w| w.label == label)
+                .and_then(|w| w.set);
+            match set {
+                Some(set) => break set,
+                None if asked.elapsed() > Duration::from_secs(3) => {
+                    return Err(RpcError::failed(format!(
+                        "window {label} is in no window set"
+                    )))
+                }
+                None => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
+        let file = crate::config::data_dir(app)
+            .map_err(RpcError::failed)?
+            .join(crate::window_sets::DIR)
+            .join(format!("{}.json", set.name));
+        // The window's entry's place in the set's file now.
+        let in_set = || -> Option<(f64, f64)> {
+            let text = std::fs::read_to_string(&file).ok()?;
+            let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+            let entry = value["windows"]
+                .as_array()?
+                .iter()
+                .find(|w| w["member"].as_str() == Some(set.member.as_str()))?;
+            let bounds = &entry["layout"]["bounds"];
+            Some((bounds["x"].as_f64()?, bounds["y"].as_f64()?))
+        };
+        let offset = |saved: Option<(f64, f64)>, now: Option<(f64, f64)>| {
+            saved.zip(now).map(|(a, b)| (a.0 - b.0, a.1 - b.1))
+        };
+        let (saved, now) = loop {
+            let saved = in_set();
+            let now = window_rect(&window).map(|r| (r[0], r[1]));
+            if within(offset(saved, now), tolerance) || asked.elapsed() > wait {
+                break (saved, now);
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        };
+        Ok(json!({
+            "set": set.name,
+            "member": set.member,
+            "inSet": saved.map(|(x, y)| json!({ "x": x, "y": y })),
+            "now": now.map(|(x, y)| json!({ "x": x, "y": y })),
+            "ms": asked.elapsed().as_millis() as u64,
+            "matches": within(offset(saved, now), tolerance),
         }))
     }
 
