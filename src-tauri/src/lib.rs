@@ -80,6 +80,8 @@ mod pane_idle;
 mod pty;
 mod pty_capture;
 pub(crate) mod recycle;
+#[cfg(windows)]
+mod redirection_guard;
 mod screen_space;
 pub mod scrollbar;
 mod self_test;
@@ -1828,6 +1830,10 @@ pub fn run() {
     if self_test_run {
         self_test::mark_self_test_run();
     }
+    // Windows' Redirection Guard, inherited from what started this run (an installer's start): this
+    // run starts again through the desktop shell, without it, and exits, before it claims anything.
+    #[cfg(windows)]
+    let redirection_guard = redirection_guard::start_again_without_it(self_test_run);
     // One app per user: a launch while it runs hands itself to it and exits; the first listens on
     // the user's channel from here on. A run with a profile of its own neither forwards to the
     // user's running Termpaper (which would open a window there, focused) nor hears from later
@@ -2102,6 +2108,10 @@ pub fn run() {
                     .and_then(|exe| exe.parent().map(|d| d.to_path_buf()))
                 {
                     applog::info(&conpty_host::startup_report(&exe_dir));
+                }
+                match &redirection_guard {
+                    redirection_guard::Outcome::Off => applog::info(&redirection_guard.log_line()),
+                    _ => applog::warn(&redirection_guard.log_line()),
                 }
                 match &dll_search {
                     Ok(()) => applog::info("DLL search: current directory excluded"),
