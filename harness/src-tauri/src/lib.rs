@@ -9,6 +9,11 @@ mod agent_env;
 mod checklist;
 mod clipboard;
 mod layout;
+// Windows' Redirection Guard: Termpaper's own module (a harness that has it starts itself again without it).
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "../../../src-tauri/src/redirection_guard.rs"]
+mod redirection_guard;
 mod regression;
 mod results;
 mod runner;
@@ -385,6 +390,10 @@ impl Session {
         })?;
         let pid = process.pid;
         let mut started = self.launch.describe();
+        // The harness's own Redirection Guard, which the Termpaper it starts inherits.
+        if let Some(guard) = HARNESS_GUARD.get() {
+            started["harnessRedirectionGuard"] = json!(guard);
+        }
         started["pid"] = json!(pid);
         self.event("termpaper.start", started);
         *lock(&self.process) = Some(process);
@@ -1114,6 +1123,9 @@ pub(crate) fn features_text() -> String {
     FEATURES.iter().map(|f| format!("{f}\n")).collect()
 }
 
+/// What the harness's start found of Windows' Redirection Guard (`redirection_guard`), for the results.
+static HARNESS_GUARD: OnceLock<String> = OnceLock::new();
+
 pub fn run() {
     let mut args = Args::parse();
     // What this build has: no window, nothing else read or started.
@@ -1204,6 +1216,15 @@ pub fn run() {
         }
         _ => None,
     };
+    // Windows' Redirection Guard, inherited from what started the harness (an agent's shell in a Termpaper
+    // that had it): a check list's run starts again through the desktop shell, without it, so its
+    // Termpaper and that Termpaper's panes are as when the user starts them. Not a scripted user's run,
+    // whose caller follows this process.
+    #[cfg(windows)]
+    if args.check.is_some() && args.fake_user.is_none() {
+        let outcome = redirection_guard::start_again_without_it(false);
+        let _ = HARNESS_GUARD.set(outcome.log_line());
+    }
     // A run of the automatic steps alone, or a soak, has no one at it: nothing of it takes the focus.
     args.unfocused |= args.auto_only || args.soak.is_some();
     #[cfg(target_os = "macos")]

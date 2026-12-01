@@ -877,8 +877,8 @@ impl SessionManager {
             .collect()
     }
 
-    /// The ids of the live sessions.
-    #[cfg(test)]
+    /// The ids of the live sessions (the dev harness's `app.redirectionGuard` reads each one's shell).
+    #[cfg(any(test, feature = "dev-harness"))]
     pub fn ids(&self) -> Vec<String> {
         lock(&self.sessions).keys().cloned().collect()
     }

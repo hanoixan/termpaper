@@ -621,6 +621,8 @@ mod live {
                     let id = params["id"].as_str().ok_or("app.menuChoose needs an id")?;
                     Ok(json!({ "chosen": crate::edit_menu::choose(app, id) }))
                 }
+                // Windows' Redirection Guard in Termpaper and in each pane's shell (redirection_guard.rs).
+                "app.redirectionGuard" => Ok(redirection_guard(app)),
                 "dialog.answer" => dialog_answer(app, &params),
                 "tab.dropOnWindow" => drop_on_window(app, &params),
                 // The links the app was asked to open, taken instead of opened (links.rs).
@@ -645,6 +647,44 @@ mod live {
                 ));
                 let _ = quit(app);
             }
+        }
+    }
+
+    /// Whether Termpaper and each pane's shell have Windows' Redirection Guard on (null where it cannot
+    /// be read; elsewhere than Windows there is none: `supported` false).
+    fn redirection_guard(app: &tauri::AppHandle) -> Value {
+        #[cfg(windows)]
+        {
+            let read = |r: Result<bool, String>| match r {
+                Ok(on) => json!(on),
+                Err(e) => json!({ "error": e }),
+            };
+            let sessions = app.state::<crate::session::SessionManager>();
+            let panes: Vec<Value> = sessions
+                .ids()
+                .into_iter()
+                .map(|id| {
+                    let pid = sessions
+                        .with_session(&id, |s| s.killer.pid())
+                        .ok()
+                        .flatten();
+                    let guard = match pid {
+                        Some(pid) => read(crate::redirection_guard::guarded_pid(pid)),
+                        None => json!({ "error": "no shell process" }),
+                    };
+                    json!({ "id": id, "pid": pid, "guard": guard })
+                })
+                .collect();
+            json!({
+                "supported": true,
+                "app": read(crate::redirection_guard::guarded_pid(std::process::id())),
+                "panes": panes,
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = app;
+            json!({ "supported": false, "panes": [] })
         }
     }
 

@@ -17,6 +17,10 @@
 //! `TERMPAPER_KEEP_REDIRECTION_GUARD` set (the dev harness, which follows the process it started); no
 //! desktop shell of this user in this session; a desktop shell that has the guard on too (a start
 //! again would only start again); a start through it that fails.
+//!
+//! The dev harness (harness/src-tauri) includes this file too: a harness that has the guard starts
+//! itself again the same way, so the Termpaper it starts, and its panes, start without it. Nothing here
+//! names the crate it is in.
 
 /// The variable that keeps a run as it was started, the guard on or not.
 pub const KEEP: &str = "TERMPAPER_KEEP_REDIRECTION_GUARD";
@@ -116,6 +120,15 @@ mod win {
         enforced(unsafe { GetCurrentProcess() })
     }
 
+    /// Whether the process `pid` has the guard enforced.
+    pub fn guarded_pid(pid: u32) -> Result<bool, String> {
+        let process = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION, false, pid) }
+            .map_err(|e| format!("process {pid} not opened: {e}"))?;
+        let guarded = enforced(process);
+        let _ = unsafe { CloseHandle(process) };
+        guarded
+    }
+
     fn session_of(pid: u32) -> Option<u32> {
         let mut session = 0;
         unsafe { ProcessIdToSessionId(pid, &mut session) }
@@ -134,11 +147,7 @@ mod win {
         if pid == 0 || session_of(pid) != session_of(unsafe { GetCurrentProcessId() }) {
             return Err("no desktop shell in this session".into());
         }
-        let process = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION, false, pid) }
-            .map_err(|e| format!("the desktop shell not opened: {e}"))?;
-        let guarded = enforced(process);
-        let _ = unsafe { CloseHandle(process) };
-        guarded
+        guarded_pid(pid).map_err(|e| format!("the desktop shell: {e}"))
     }
 
     fn variant_i4(value: i32) -> VARIANT {
@@ -202,6 +211,40 @@ mod win {
     }
 }
 
+/// Read by the dev harness's `app.redirectionGuard` alone.
+#[cfg(windows)]
+#[allow(unused_imports)]
+pub use win::guarded_pid;
+
+/// `arg` quoted for a Windows command line as the C runtime splits one (as installer.rs's `quote_arg`).
+pub fn quote_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(slashes * 2 + 1));
+                out.push('"');
+                slashes = 0;
+                continue;
+            }
+            _ => {}
+        }
+        if c != '\\' {
+            out.push_str(&"\\".repeat(slashes));
+            slashes = 0;
+            out.push(c);
+        }
+    }
+    out.push_str(&"\\".repeat(slashes * 2));
+    out.push('"');
+    out
+}
+
 /// At an app run's start, before it claims anything: with the guard on, starts this run again through
 /// the desktop shell and exits; otherwise returns what it found, for the log.
 #[cfg(windows)]
@@ -228,7 +271,7 @@ pub fn start_again_without_it(self_test: bool) -> Outcome {
             };
             let args: Vec<String> = std::env::args_os()
                 .skip(1)
-                .map(|a| crate::installer::quote_arg(&a.to_string_lossy()))
+                .map(|a| quote_arg(&a.to_string_lossy()))
                 .collect();
             let dir = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
             match win::start_through_shell(&exe, &args.join(" "), &dir) {
@@ -278,6 +321,14 @@ mod tests {
             decide(true, false, false, false, Err("no desktop shell".into())),
             Err("no desktop shell".into())
         );
+    }
+
+    #[test]
+    fn arguments_keep_their_spaces_quotes_and_slashes() {
+        assert_eq!(quote_arg("--unfocused"), "--unfocused");
+        assert_eq!(quote_arg(r"C:\my profile\"), r#""C:\my profile\\""#);
+        assert_eq!(quote_arg(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(quote_arg(""), r#""""#);
     }
 
     #[test]
