@@ -605,6 +605,7 @@ mod live {
                 "os.key" => os_key(app, &params),
                 "os.type" => os_type(app, &params),
                 "os.mouse" => os_mouse(app, &params),
+                "window.under" => windows_under(app, &params),
                 "background.render" => background_render(app, params),
                 "background.truth" => background_truth(app, params),
                 "background.drag" => background_drag(app, params),
@@ -1554,8 +1555,37 @@ mod live {
         std::thread::sleep(Duration::from_millis(ms));
     }
 
+    /// A point of `window`'s page (CSS px) on the screen (physical px), from its client area's place.
+    fn page_to_screen(
+        window: &tauri::WebviewWindow,
+        x: f64,
+        y: f64,
+    ) -> Result<(f64, f64), RpcError> {
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let o = window
+            .inner_position()
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        Ok((f64::from(o.x) + x * scale, f64::from(o.y) + y * scale))
+    }
+
+    /// A screen point (physical px) as a point of `window`'s page (CSS px; outside it too).
+    fn screen_to_page(
+        window: &tauri::WebviewWindow,
+        x: f64,
+        y: f64,
+    ) -> Result<(f64, f64), RpcError> {
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let o = window
+            .inner_position()
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        Ok(((x - f64::from(o.x)) / scale, (y - f64::from(o.y)) / scale))
+    }
+
     /// Where an os.mouse lands, CSS px of the page: element `selector` (the `index`th match, with `text`
-    /// when given) at `at` (fractions of its box, the middle by default), or `x`, `y`.
+    /// when given) at `at` (fractions of its box, the middle by default), or `x`, `y`; or `onMonitor`, a
+    /// point of the window's monitor (fractions: [0.5, 0] the middle of its top row, the screen's very
+    /// top). A point given with `window` (another window's page, or a point of its monitor) is the
+    /// same place on the screen in this window's page, outside it: where a drag carries the mouse.
     fn page_point(
         app: &tauri::AppHandle,
         params: &Value,
@@ -1566,8 +1596,26 @@ mod live {
         } else {
             params[key].clone()
         };
+        if !key.is_empty() && p["window"].is_string() && p["window"] != params["window"] {
+            let (x, y) = page_point(app, &p, "")?;
+            let (sx, sy) = page_to_screen(&window_of(app, &p)?, x, y)?;
+            return screen_to_page(&window_of(app, params)?, sx, sy);
+        }
         if let (Some(x), Some(y)) = (p["x"].as_f64(), p["y"].as_f64()) {
             return Ok((x, y));
+        }
+        if let Some(f) = p["onMonitor"].as_array() {
+            let window = window_of(app, params)?;
+            let monitor = window
+                .current_monitor()
+                .map_err(|e| RpcError::failed(e.to_string()))?
+                .ok_or("the window is on no monitor")?;
+            let (o, size) = (monitor.position(), monitor.size());
+            let fx = f.first().and_then(Value::as_f64).unwrap_or(0.5);
+            let fy = f.get(1).and_then(Value::as_f64).unwrap_or(0.5);
+            let sx = f64::from(o.x) + (fx * f64::from(size.width.saturating_sub(1))).round();
+            let sy = f64::from(o.y) + (fy * f64::from(size.height.saturating_sub(1))).round();
+            return screen_to_page(&window, sx, sy);
         }
         let at = p["at"].as_array();
         let fx = at
@@ -1640,10 +1688,72 @@ mod live {
             delta_y: params["deltaY"].as_f64().unwrap_or(100.0),
             mods: crate::os_input::Mods::of(params),
         };
+        // What the system's hit test makes of a real mouse there (`route`: Windows, the window's own
+        // part, before the action): the window that would take it and its code, as for a press.
+        #[cfg(windows)]
+        let route = if params["route"] == json!(true) {
+            let (tx, rx) = mpsc::channel();
+            let w = window.clone();
+            window
+                .run_on_main_thread(move || {
+                    let _ = tx.send(crate::frame::hits(&w, &[[x, y]])["at"][0].clone());
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            Some(
+                rx.recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| RpcError::failed("the main thread did not answer"))?,
+            )
+        } else {
+            None
+        };
+        // Whether element `hits` is what is topmost in the page at the point (ui.click's dry atPoint
+        // there), before the action: what a real mouse there is over.
+        let hits = match params["hits"].as_str() {
+            Some(selector) => Some(ask_page(
+                app,
+                "ui.click",
+                json!({ "window": window.label(), "selector": selector, "atPoint": true, "dry": true, "x": x, "y": y, "index": params["index"].as_u64().unwrap_or(0) }),
+            )?),
+            None => None,
+        };
         let mut done = crate::os_input::mouse(&window, &m, params).map_err(RpcError::failed)?;
         done["at"] = json!([x.round(), y.round()]);
+        if let Some(hits) = hits {
+            done["hits"] = hits;
+        }
+        if let Some((tx, ty)) = to {
+            done["to"] = json!([tx.round(), ty.round()]);
+        }
+        #[cfg(windows)]
+        if let Some(route) = route {
+            done["route"] = route;
+        }
         settle(params);
         Ok(done)
+    }
+
+    /// window.under: the windows whose rect holds a point (os.mouse's: `window`'s page point, `x`, `y` or a
+    /// `selector`, `onMonitor`), as the screen has them now: where a tab dropped there went.
+    fn windows_under(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let (x, y) = page_point(app, params, "")?;
+        let (sx, sy) = page_to_screen(&window_of(app, params)?, x, y)?;
+        let mut under: Vec<String> = app
+            .webview_windows()
+            .into_values()
+            .filter(|w| {
+                let (Ok(o), Ok(size)) = (w.outer_position(), w.outer_size()) else {
+                    return false;
+                };
+                let (l, t) = (f64::from(o.x), f64::from(o.y));
+                sx >= l
+                    && sy >= t
+                    && sx < l + f64::from(size.width)
+                    && sy < t + f64::from(size.height)
+            })
+            .map(|w| w.label().to_string())
+            .collect();
+        under.sort();
+        Ok(json!({ "under": under, "screen": [sx.round(), sy.round()] }))
     }
 
     /// Where `program` is: a path that exists, or a name found on PATH; an error saying it is not here.

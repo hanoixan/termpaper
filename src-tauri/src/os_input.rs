@@ -51,7 +51,7 @@ pub struct Mouse {
     pub button: u8,
     /// click, down, up, move, wheel, drag, double.
     pub action: String,
-    /// Where a drag ends (CSS px).
+    /// Where a drag ends, or a move goes on to (Windows), CSS px.
     pub to: Option<(f64, f64)>,
     pub delta_y: f64,
     pub mods: Mods,
@@ -110,6 +110,40 @@ mod windows {
         fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
         fn IsWindowVisible(hwnd: isize) -> i32;
         fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+        fn GetGUIThreadInfo(thread: u32, info: *mut GuiThreadInfo) -> i32;
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct GuiThreadInfo {
+        size: u32,
+        flags: u32,
+        active: isize,
+        focus: isize,
+        capture: isize,
+        menu_owner: isize,
+        move_size: isize,
+        caret: isize,
+        caret_rect: Rect,
+    }
+
+    /// The window that has the mouse captured on `hwnd`'s thread (the browser's), its class: where the
+    /// system sends a held button's moves even outside it, as a real drag's. None when none has.
+    fn captured_by(hwnd: isize) -> Option<String> {
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) };
+        let mut info = GuiThreadInfo {
+            size: std::mem::size_of::<GuiThreadInfo>() as u32,
+            ..GuiThreadInfo::default()
+        };
+        if unsafe { GetGUIThreadInfo(thread, &mut info) } == 0 || info.capture == 0 {
+            return None;
+        }
+        let mut name = [0u16; 128];
+        let n = unsafe { GetClassNameW(info.capture, name.as_mut_ptr(), name.len() as i32) };
+        Some(String::from_utf16_lossy(&name[..n.max(0) as usize]))
     }
 
     const WM_KEYDOWN: u32 = 0x0100;
@@ -394,6 +428,27 @@ mod windows {
             ));
         }
         let top_hwnd = top(window)?;
+        // A press makes the browser give its web view the keyboard focus (SetFocus), and the system then
+        // activates the window it is in, taking the desktop's foreground where nothing holds it: the window
+        // is kept from being activated meanwhile (WS_EX_NOACTIVATE), its style given back after.
+        const GWL_EXSTYLE: i32 = -20;
+        const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+        let ex_style = unsafe { GetWindowLongPtrW(top_hwnd, GWL_EXSTYLE) };
+        unsafe { SetWindowLongPtrW(top_hwnd, GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE) };
+        let result = mouse_in(window, m, params, top_hwnd);
+        unsafe { SetWindowLongPtrW(top_hwnd, GWL_EXSTYLE, ex_style) };
+        let mut done = result?;
+        // Whether the window has the desktop's foreground now (it must not, in a run that takes no focus).
+        done["foreground"] = json!(unsafe { GetForegroundWindow() } == top_hwnd);
+        Ok(done)
+    }
+
+    fn mouse_in(
+        window: &tauri::WebviewWindow,
+        m: &Mouse,
+        params: &Value,
+        top_hwnd: isize,
+    ) -> Result<Value, String> {
         let (hwnd, class, names) = target(top_hwnd, params["target"].as_str())?;
         let views = names.iter().filter(|n| **n == class).count();
         let scale = window.scale_factor().unwrap_or(1.0);
@@ -453,9 +508,20 @@ mod windows {
         for vk in &modifier_keys {
             key_msg(*vk, false);
         }
+        let mut captured: Option<String> = None;
         post(WM_MOUSEMOVE, keys, lp(p));
         match m.action.as_str() {
-            "move" => {}
+            // With `to`, on along to it in `steps` moves, no button held: a pass of the mouse.
+            "move" => {
+                if let Some((tx, ty)) = m.to {
+                    let steps = params["steps"].as_u64().unwrap_or(8).clamp(1, 100);
+                    for i in 1..=steps {
+                        let f = i as f64 / steps as f64;
+                        let q = at(m.x + (tx - m.x) * f, m.y + (ty - m.y) * f);
+                        post(WM_MOUSEMOVE, keys, lp(q));
+                    }
+                }
+            }
             "down" => post(down, keys | held, lp(p)),
             "up" => post(up, keys, lp(p)),
             "click" => {
@@ -479,11 +545,20 @@ mod windows {
             "drag" => {
                 let (tx, ty) = m.to.ok_or("a drag needs `to`")?;
                 post(down, keys | held, lp(p));
-                let steps = 8;
+                // Who holds the mouse once the button is down: a real drag's moves outside the window go
+                // to that window (the system's capture), as the posted ones here go to the web view's.
+                captured = captured_by(hwnd);
+                let steps = params["steps"].as_u64().unwrap_or(8).clamp(1, 100);
                 for i in 1..=steps {
                     let f = i as f64 / steps as f64;
                     let q = at(m.x + (tx - m.x) * f, m.y + (ty - m.y) * f);
                     post(WM_MOUSEMOVE, keys | held, lp(q));
+                }
+                // Rested there before the release (`holdMs`), as a hand stops over where it lets go: the
+                // page hears a move there again after the rest.
+                if let Some(ms) = params["holdMs"].as_u64() {
+                    std::thread::sleep(Duration::from_millis(ms.min(5000)));
+                    post(WM_MOUSEMOVE, keys | held, lp(at(tx, ty)));
                 }
                 post(up, keys, lp(at(tx, ty)));
             }
@@ -512,6 +587,10 @@ mod windows {
         })?;
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
-        Ok(json!({ "target": class, "views": views, "x": p.x, "y": p.y, "pid": pid }))
+        let mut done = json!({ "target": class, "views": views, "x": p.x, "y": p.y, "pid": pid });
+        if m.action == "drag" {
+            done["captured"] = json!(captured);
+        }
+        Ok(done)
     }
 }

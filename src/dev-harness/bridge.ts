@@ -259,15 +259,17 @@ function doubleClick(root: ParentNode, selector: string, text: string | undefine
 }
 
 /** Clicks the first element `selector` matches whose text has `text` (any, without it). */
-function click(root: ParentNode, selector: string, text: string | undefined, atPoint = false, dry = false) {
-  const target = [...root.querySelectorAll<HTMLElement>(selector)].find((e) => text === undefined || (e.textContent ?? '').includes(text));
+function click(root: ParentNode, selector: string, text: string | undefined, atPoint = false, dry = false, point?: { x: number; y: number }, index = 0) {
+  // The `index`th match (the first by default) whose text has `text`.
+  const target = [...root.querySelectorAll<HTMLElement>(selector)].filter((e) => text === undefined || (e.textContent ?? '').includes(text))[index];
   if (!target) throw new Error(`nothing matches ${selector}${text === undefined ? '' : ` with "${text}"`}`);
   if (atPoint) {
     // As a pointer's click lands: on whatever is topmost at the element's middle, so one covered by
     // another element, or off the view, is not clicked (`hit` false). With `dry`, only where it would land.
+    // At `point` (`x`, `y`, CSS px of the page) instead of the element's middle, where given.
     const r = target.getBoundingClientRect();
-    const x = r.left + r.width / 2;
-    const y = r.top + r.height / 2;
+    const x = point?.x ?? r.left + r.width / 2;
+    const y = point?.y ?? r.top + r.height / 2;
     const doc = target.ownerDocument;
     const there = doc.elementFromPoint(x, y);
     const hit = !!there && (there === target || target.contains(there));
@@ -1220,7 +1222,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return query(root, textOf(params, 'selector'));
     }
     case 'ui.click':
-      return click(root, textOf(params, 'selector'), typeof params.text === 'string' ? params.text : undefined, params.atPoint === true, params.dry === true);
+      return click(root, textOf(params, 'selector'), typeof params.text === 'string' ? params.text : undefined, params.atPoint === true, params.dry === true,
+        typeof params.x === 'number' && typeof params.y === 'number' ? { x: params.x, y: params.y } : undefined, numberOf(params, 'index') ?? 0);
     case 'ui.waitFor': {
       // An element `selector` matches (with `text`, when given), or none with `gone`.
       const selector = textOf(params, 'selector');

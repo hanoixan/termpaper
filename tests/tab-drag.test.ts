@@ -69,6 +69,18 @@ describe('TabDragController tear-off', () => {
     // First slot starts at x=110; grab was 30px into the tab.
     expect(anchor).toEqual({ x: 140, y: 18 });
   });
+
+  it('anchors to the first slot as it is unscrolled, with the strip scrolled', () => {
+    // The strip scrolled 80px: each tab is 80px further left than its slot, as the page lays it out.
+    Object.defineProperty(ctx.tabBar, 'scrollLeft', { configurable: true, value: 80 });
+    ctx.tabs.forEach((t, i) => { t.getBoundingClientRect = () => rect(30 + i * 120, 4, 120, 28); });
+    mouse(ctx.tabs[1], 'mousedown', 180, 18);
+    mouse(document, 'mousemove', 180, 300);
+    mouse(document, 'mouseup', 180, 300);
+    const [, , , anchor] = ctx.callbacks.onTearOff.mock.calls[0];
+    // The torn-off window's strip is not scrolled: its first slot at x=110, the grab 30px into the tab.
+    expect(anchor).toEqual({ x: 140, y: 18 });
+  });
 });
 
 describe('TabDragController horizontal drag out of the window', () => {
