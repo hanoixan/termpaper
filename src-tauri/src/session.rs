@@ -878,7 +878,7 @@ impl SessionManager {
     }
 
     /// The ids of the live sessions (the dev harness's `app.redirectionGuard` reads each one's shell).
-    #[cfg(any(test, feature = "dev-harness"))]
+    #[cfg(any(test, all(feature = "dev-harness", windows)))]
     pub fn ids(&self) -> Vec<String> {
         lock(&self.sessions).keys().cloned().collect()
     }
