@@ -12,6 +12,8 @@ let onRelease: (sessionId: string) => void = () => {};
 /** Sessions release_session says are gone (their child exited just before). */
 const releaseFails = new Set<string>();
 let retargetOk = true;
+/** Where KWin says the pointer is (KDE on Wayland); null elsewhere. */
+let kwinCursor: { x: number; y: number } | null = null;
 const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
   calls.push({ cmd, args });
   if (cmd === 'create_session') return { session_id: `s${++nextSession}` };
@@ -27,6 +29,7 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promis
     return claim;
   }
   if (cmd === 'retarget_tab') return retargetOk;
+  if (cmd === 'kwin_cursor') return kwinCursor;
   if (cmd === 'release_session') {
     if (releaseFails.has(args!.sessionId as string)) throw `Session not found: ${args!.sessionId}`;
     setTimeout(() => onRelease(args!.sessionId as string), 0);
@@ -256,6 +259,7 @@ describe('tearing off a tab', () => {
     offers.clear();
     offerFails = false;
     retargetOk = true;
+    kwinCursor = null;
     closeWindow.mockClear();
     installFakeTree();
     const { root, bar } = setUpPage();
@@ -381,6 +385,22 @@ describe('tearing off a tab', () => {
     expect(opened).toHaveLength(1);
     expect(opened[0].label).toBe(retarget.target);
     expect(new URLSearchParams(opened[0].url.split('?')[1]).get('claim')).toBe(token);
+  });
+
+  it('dropped on no window under KWin opens one that KWin puts under the pointer, by the grab point', async () => {
+    await threePaneTab();
+    // KDE on Wayland: the event's screen point is the dragging window's own; KWin's pointer is the truth.
+    kwinCursor = { x: 1500.4, y: 700 };
+    await source.tearOffTab(tabIds()[1], 500, 300, { x: 40, y: 12 });
+    const query = new URLSearchParams(opened[0].url.split('?')[1]);
+    expect(query.get('kwinAt')).toBe('1460,688');
+    expect(query.get('claim')).toBeTruthy();
+  });
+
+  it('dropped on no window without KWin opens one at the drop point, and no kwinAt', async () => {
+    await threePaneTab();
+    await source.tearOffTab(tabIds()[1], 500, 300, { x: 40, y: 12 });
+    expect(new URLSearchParams(opened[0].url.split('?')[1]).get('kwinAt')).toBeNull();
   });
 
   it('claimed late by a busy window it was dropped on opens no second window', async () => {

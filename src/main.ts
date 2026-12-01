@@ -27,7 +27,7 @@ import { applyCursor } from './cursor-style';
 import { applyTabLook } from './tab-look';
 import {
   WindowSession, deletePreset, deleteTemplate, listPresets, listTemplates, openPresetWindow, openTemplateTab,
-  openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, setKwinPlaces, templateExists,
+  openTemplateWindow, parseKwinAt, placeWithKwin, presetExists, restorePreset, savePreset, saveTemplate, setKwinPlaces, templateExists,
 } from './window-session';
 import { promptPresetName, renderSavedItems } from './preset-ui';
 import { restoreAfterUpdate, runLaunchWindow } from './launch-popup';
@@ -842,6 +842,9 @@ async function main() {
         await destroyWindow();
         return;
       }
+      // KDE on Wayland: where the pointer dropped it, by KWin (tab-manager.ts tearOffTab).
+      const kwinAt = parseKwinAt(params.get('kwinAt'));
+      if (kwinAt) placeWithKwin(kwinAt).catch(warnWith('tab', 'Could not place the torn-off window:'));
     } else if (spawnToken) {
       // The caller's shell, kept for the tab's later splits; the request itself is the app's (create_session).
       await tabManager.createTab(shellParam, params.get('shellName') || 'Terminal', { spawn: spawnToken });

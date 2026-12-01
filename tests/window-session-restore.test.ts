@@ -77,7 +77,7 @@ vi.mock('../src/window-sets', async (importOriginal) => {
   };
 });
 
-import { WindowSession, correctedPosition, openingPlace, restoreSteps } from '../src/window-session';
+import { WindowSession, correctedPosition, openingPlace, parseKwinAt, restoreSteps } from '../src/window-session';
 import type { TabManager } from '../src/tab-manager';
 import type { TabLayout } from '../src/layout';
 import { log } from '../src/log';
@@ -122,6 +122,17 @@ beforeEach(() => {
   others.length = 0;
   assigned.length = 0;
   claims.length = 0;
+});
+
+describe("a torn-off tab's place under KWin", () => {
+  it('is read from its kwinAt, two whole numbers, and nothing else', () => {
+    expect(parseKwinAt('1460,688')).toEqual({ x: 1460, y: 688 });
+    expect(parseKwinAt('-20,5')).toEqual({ x: -20, y: 5 });
+    expect(parseKwinAt(null)).toBeNull();
+    expect(parseKwinAt('1460')).toBeNull();
+    expect(parseKwinAt('1.5,2')).toBeNull();
+    expect(parseKwinAt('1,2,3')).toBeNull();
+  });
 });
 
 describe('restoring the last state', () => {

@@ -104,6 +104,23 @@ pub fn script(token: &str, run: u64, pid: u32, place: Place, service: &str) -> S
     )
 }
 
+/// The KWin script that reports where the pointer is (`workspace.cursorPos`, in the same logical px as
+/// a window's frame) to `service`'s `Report`, under run `run`'s tag for `token`: a torn-off tab's new
+/// window is put under it (Wayland tells no app where the pointer is on the screen). Width and height 0.
+#[cfg(any(target_os = "linux", test))]
+pub fn cursor_script(token: &str, run: u64, service: &str) -> String {
+    let tag = report_tag(token, run);
+    let service = clean_service(service);
+    format!(
+        r#"(function () {{
+  const at = workspace.cursorPos;
+  callDBus("{service}", "{GEOMETRY_PATH}", "{GEOMETRY_INTERFACE}", "Report", "{tag}",
+    String(at.x), String(at.y), "0", "0");
+}})();
+"#
+    )
+}
+
 /// The object KWin's read script reports a window's place to, on Termpaper's own bus connection.
 #[cfg(any(target_os = "linux", test))]
 const GEOMETRY_PATH: &str = "/org/termpaper/Geometry";
@@ -1255,6 +1272,45 @@ fn arrived(at: &Place, place: &Place) -> bool {
         && (at.height - place.height).abs() <= 1.0
 }
 
+/// Where the pointer is on the screen, as KWin has it (logical px), where KWin can be asked (`here`);
+/// None elsewhere or on a failure (logged). For a torn-off tab's new window (tab-manager.ts).
+#[tauri::command]
+pub async fn kwin_cursor() -> Option<serde_json::Value> {
+    #[cfg(target_os = "linux")]
+    {
+        if !here() {
+            return None;
+        }
+        let asked = tauri::async_runtime::spawn_blocking(|| {
+            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let token = format!(
+                "cursor{}x{}",
+                std::process::id(),
+                N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            );
+            let file = std::env::temp_dir().join(format!("termpaper-kwin-{token}.js"));
+            let plugin = format!("termpaper-{token}");
+            let got = linux::ask(&file, &plugin, &token, |service, run| {
+                cursor_script(&token, run, service)
+            });
+            let _ = std::fs::remove_file(&file);
+            got
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+        match asked {
+            Ok((at, _)) => Some(serde_json::json!({ "x": at.x, "y": at.y })),
+            Err(e) => {
+                crate::applog::warn(&format!("kwin: the pointer's place not read ({e})"));
+                None
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 /// Puts window `window` at `place` through KWin, where `wanted` says KWin can: true if KWin was asked
 /// (whether the window moved is KWin's), false where it was not (not KDE on Wayland, no bus, a
 /// failure: logged). Its title holds a token for the moment it takes.
@@ -1446,6 +1502,15 @@ mod tests {
             linux::finished::COUNT.load(Ordering::SeqCst) - before,
             CALLS
         );
+    }
+
+    #[test]
+    fn the_cursor_script_reports_kwins_pointer_under_its_runs_tag() {
+        let text = cursor_script("ab-12", 7, ":1.42");
+        assert!(text.contains("workspace.cursorPos"));
+        assert!(text.contains(&format!("\"Report\", \"{}\"", report_tag("ab-12", 7))));
+        assert!(text.contains("callDBus(\":1.42\""));
+        assert!(text.contains("String(at.x), String(at.y), \"0\", \"0\""));
     }
 
     #[test]
