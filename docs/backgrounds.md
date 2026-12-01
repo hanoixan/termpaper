@@ -68,7 +68,7 @@ A background's frame is a function of its inputs alone: its seed, the exact loca
 
 ## The kit
 
-The installed pages share a kit (`scripts/backgrounds/kit.js`), copied into each page between its first line (`// ---- Termpaper background kit`) and its end line (`// ---- end of the kit ----`) by `node scripts/backgrounds/sync-kit.mjs`, so each page stays one file. It runs one WebGL2 context at a capped frame rate, follows the quality, the size, screen space and pausing, shows a still picture where WebGL2 is missing or lost, hears the sound and turns it into onsets and gates, and answers the harness's readings.
+The installed pages share a kit (`scripts/backgrounds/kit.js`), copied into each page between its first line (`// ---- Termpaper background kit`) and its end line (`// ---- end of the kit ----`) by `node scripts/backgrounds/sync-kit.mjs`, so each page stays one file. It runs one WebGL2 context at a capped frame rate, follows the quality, the size, screen space and pausing, shows a still picture where WebGL2 is missing or lost, or drawn in software (its renderer named as SwiftShader, llvmpipe, softpipe, lavapipe or WARP's Microsoft Basic Render Driver; on Linux, where WebKitGTK names every renderer "Apple GPU", Termpaper says so as `softwareGl` in the page's params when Mesa is told to draw in software or there is no GPU device) unless Termpaper's **Animate without a GPU** is on (`software` in its params, or the `software=1` query parameter), hears the sound and turns it into onsets and gates, and answers the harness's readings.
 
 `Kit.start({ name, fps, pixels, lines, pixelated, slicePixels, depth, still, setup })`:
 

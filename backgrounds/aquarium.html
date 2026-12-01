@@ -28,7 +28,7 @@
 // rate into a render target the quality scales against the window's own device pixels (1: one to one,
 // 0.5: half each way), remade only once a resize has ended; in screen space only the window's own part
 // of the desktop-sized scene is drawn. Paused while hidden, and a still picture where WebGL2 is missing
-// or lost.
+// or lost, or drawn in software (no GPU) unless Termpaper's Animate without a GPU is on.
 //
 // The rule for a page: its frame is a pure function of (seed, exact local time, settings, quality, size,
 // and the sound's events). No state carried from one frame to the next, no Math.random, no counting
@@ -120,6 +120,8 @@ const Kit = (() => {
   const html = document.documentElement;
   /** What the page says of itself (Termpaper's runtime hands it to the window as `stats`). */
   const state = {
+    // The WebGL renderer as the engine names it (`renderer`), and whether it draws in software (`software`).
+    renderer: '', software: false,
     page: '', fps: 0, width: 0, height: 0, gl: 'none', drawn: 0, paused: false, sound: 'none', error: null, gpuMs: null, quality: 0, tier: 0, seed: 0,
     // The render target: the whole scene's size (`full`), the canvas's (`width`, `height`), the part of
     // the page it draws (`part`, CSS px, in screen space), the device pixels a CSS px (`dpr`), the target's
@@ -501,6 +503,22 @@ vec3 curl(vec3 p) {
    * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
    * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
    */
+  /**
+   * Renderers that draw in software, by the name the engine gives (ANGLE's names SwiftShader and WARP's
+   * Microsoft Basic Render Driver; Mesa's llvmpipe, softpipe and lavapipe). The name alone: a probe with
+   * failIfMajorPerformanceCaveat would take a second of the webview's few contexts.
+   */
+  const SOFTWARE = /swiftshader|llvmpipe|softpipe|lavapipe|basic render|software/i;
+  /** The renderer's name: the unmasked one where the engine gives it, else its own. */
+  const rendererOf = (gl) => {
+    try {
+      const debug = gl.getExtension('WEBGL_debug_renderer_info');
+      return String(gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+    } catch (e) { return ''; }
+  };
+  /** Whether a page animates on software WebGL: Termpaper's setting, or the `software` parameter. */
+  const softwareAllowed = () => (given && given.software === true) || flag('software');
+
   function start(o) {
     state.page = o.name;
     const cap = Math.max(1, o.fps || 30);
@@ -551,6 +569,16 @@ vec3 curl(vec3 p) {
       gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: !!o.depth, stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power' });
     } catch (e) { gl = null; }
     if (!gl) return still('no WebGL2', 'none');
+    state.renderer = rendererOf(gl);
+    // (WebKitGTK names every renderer "Apple GPU": there Termpaper says, as `softwareGl`, what the system has.)
+    state.software = SOFTWARE.test(state.renderer) || !!(given && given.softwareGl === true);
+    if (state.software && !softwareAllowed()) {
+      // No GPU: the still picture, which costs nothing; the context goes back at once.
+      const lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+      gl = null;
+      return still(`WebGL is drawn in software (${state.renderer || 'no GPU'}): a still picture (Animate without a GPU is off)`, 'software');
+    }
     /** The target's pixels a CSS px: the device's by the quality (a page on a fixed grid: the grid's). */
     const ratio = () => (o.lines && o.pixelated
       ? o.lines * Math.sqrt(scale) / Math.max(1, innerHeight)

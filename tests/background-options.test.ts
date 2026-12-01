@@ -128,8 +128,9 @@ describe('a page\'s params', () => {
 
   it('are its options for the address, with its seed', () => {
     const s = settings({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/sky.html', backgroundPageOptions: { 'C:/bg/sky.html': { quality: 0.3, values: { lat: 10 } } } });
-    expect(paramsFor(s, 'C:/bg/sky.html', null, 'main')).toEqual({ quality: 0.3, values: { lat: 10 }, seed: seedOf('main', null, false), screen: false });
-    expect(paramsFor(s, 'C:/bg/other.html', 'p', 'main')).toEqual({ quality: DEFAULT_QUALITY, values: {}, seed: seedOf('main', 'p', false), screen: false });
+    expect(paramsFor(s, 'C:/bg/sky.html', null, 'main')).toEqual({ quality: 0.3, values: { lat: 10 }, seed: seedOf('main', null, false), screen: false, software: false });
+    expect(paramsFor(s, 'C:/bg/other.html', 'p', 'main')).toEqual({ quality: DEFAULT_QUALITY, values: {}, seed: seedOf('main', 'p', false), screen: false, software: false });
+    expect(paramsFor({ ...s, backgroundSoftwareGl: true }, 'C:/bg/sky.html', null, 'main').software).toBe(true);
     expect(paramsFor({ ...s, backgroundScreenSpace: true }, 'C:/bg/sky.html', 'p', 'main').seed).toBe(413);
   });
 
@@ -155,6 +156,11 @@ describe('a page\'s params', () => {
     await flush();
     expect(opens()).toHaveLength(2);
     expect((opens()[1]![1] as { boot: { values: Record<string, number> } }).boot.values).toEqual({ lat: 3 });
+    // Animate without a GPU is read at start too: a change loads the page again with it.
+    bg.apply({ ...at({ quality: 0.8, values: { lat: 3 } }), backgroundSoftwareGl: true });
+    await flush();
+    expect(opens()).toHaveLength(3);
+    expect((opens()[2]![1] as { boot: { software: boolean } }).boot.software).toBe(true);
     bg.apply(settings({ backgroundType: 'image' }));
   });
 

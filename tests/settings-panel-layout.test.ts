@@ -63,7 +63,9 @@ describe('the Settings panel\'s order', () => {
     // Page settings (a heading of its own) between the opacity and Screen space, either type's.
     expect(at('Page settings')).toBe(at('Background opacity') + 1);
     expect(at('Screen space')).toBe(at('Page settings') + 1);
-    expect(at('Backgrounds may react to sound')).toBe(at('Screen space') + 1);
+    // Animate without a GPU, a webpage's, before the sound.
+    expect(at('Animate without a GPU')).toBe(at('Screen space') + 1);
+    expect(at('Backgrounds may react to sound')).toBe(at('Animate without a GPU') + 1);
     expect(at('Background has network access')).toBe(at('Backgrounds may react to sound') + 1);
     expect(order).not.toContain('Saturation override');
     expect(order).not.toContain('Brightness override');

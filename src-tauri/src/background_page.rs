@@ -817,9 +817,48 @@ pub fn background_page_opened(source: String) -> u64 {
     opened_at(&source, true, now)
 }
 
+/// Linux: whether WebGL is drawn in software here, as the system says (WebKitGTK names every renderer
+/// "Apple GPU" to a page, so a page cannot tell): Mesa told to (`LIBGL_ALWAYS_SOFTWARE`, or
+/// `GALLIUM_DRIVER` llvmpipe, softpipe or swr), or no GPU to draw with (no DRM render node, and no
+/// WSL's /dev/dxg). A virtual machine whose virtual GPU draws in software is not seen.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn software_gl_here(var: impl Fn(&str) -> Option<String>, exists: impl Fn(&str) -> bool) -> bool {
+    let truthy = |v: Option<String>| v.is_some_and(|v| !v.is_empty() && v != "0" && v != "false");
+    let forced = truthy(var("LIBGL_ALWAYS_SOFTWARE"))
+        || var("GALLIUM_DRIVER").is_some_and(|d| {
+            ["llvmpipe", "softpipe", "swr"].contains(&d.trim().to_ascii_lowercase().as_str())
+        });
+    let render_node = (128..136).any(|n| exists(&format!("/dev/dri/renderD{n}")));
+    forced || !(render_node || exists("/dev/dxg"))
+}
+
+/// This run's answer to `software_gl_here` (Linux; elsewhere the page reads its renderer's name).
+fn software_gl() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        static SOFTWARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SOFTWARE.get_or_init(|| {
+            let software = software_gl_here(
+                |k| std::env::var(k).ok(),
+                |p| std::path::Path::new(p).exists(),
+            );
+            if software {
+                crate::applog::info(
+                    "background page: WebGL is drawn in software here (no GPU, or Mesa told to)",
+                );
+            }
+            software
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// A page's start for its runtime (`termpaperParams`): its quality (0 to 1; the pages' own default
-/// 0.5), its settings' values that hold, its seed (413 when none is given) and, when given, when it
-/// opened (`opened_at`), as JSON.
+/// 0.5), its settings' values that hold, its seed (413 when none is given), whether it may animate on
+/// software WebGL (`software`, only when given true) and, when given, when it opened (`opened_at`), as JSON.
 fn boot(given: Option<&serde_json::Value>) -> String {
     let quality = given
         .and_then(|b| b["quality"].as_f64())
@@ -844,6 +883,12 @@ fn boot(given: Option<&serde_json::Value>) -> String {
         }
     }
     let mut out = serde_json::json!({ "quality": quality, "seed": seed, "values": values });
+    if given.is_some_and(|b| b["software"] == serde_json::json!(true)) {
+        out["software"] = serde_json::json!(true);
+    }
+    if software_gl() {
+        out["softwareGl"] = serde_json::json!(true);
+    }
     if let Some(at) = given
         .and_then(|b| b["opened"].as_f64())
         .filter(|t| t.is_finite() && *t > 0.0)
@@ -1841,6 +1886,26 @@ pub fn background_page_close(window: tauri::WebviewWindow, pane: Option<String>)
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn software_gl_is_mesa_told_to_or_no_gpu_device() {
+        use super::software_gl_here;
+        let none = |_: &str| None;
+        let gpu = |p: &str| p == "/dev/dri/renderD128";
+        let wsl = |p: &str| p == "/dev/dxg";
+        let nothing = |_: &str| false;
+        assert!(!software_gl_here(none, gpu));
+        assert!(!software_gl_here(none, wsl));
+        assert!(software_gl_here(none, nothing));
+        let forced = |k: &str| (k == "LIBGL_ALWAYS_SOFTWARE").then(|| "1".to_string());
+        assert!(software_gl_here(forced, gpu));
+        let off = |k: &str| (k == "LIBGL_ALWAYS_SOFTWARE").then(|| "0".to_string());
+        assert!(!software_gl_here(off, gpu));
+        let pipe = |k: &str| (k == "GALLIUM_DRIVER").then(|| "llvmpipe".to_string());
+        assert!(software_gl_here(pipe, wsl));
+        let d3d = |k: &str| (k == "GALLIUM_DRIVER").then(|| "d3d12".to_string());
+        assert!(!software_gl_here(d3d, wsl));
+    }
+
     use super::*;
 
     #[test]
@@ -1880,6 +1945,7 @@ mod tests {
         });
         let b: serde_json::Value = serde_json::from_str(&boot(Some(&given))).unwrap();
         assert_eq!(b["quality"], 1.0);
+        assert_eq!(b.get("software"), None);
         assert_eq!(b["seed"], 5_000_000_000u64 & 0xffff_ffff);
         assert_eq!(
             b["values"],
@@ -1890,6 +1956,13 @@ mod tests {
             r.contains("termpaperParams") && r.contains("\"lat\":51.5"),
             "{r}"
         );
+        // Animate without a GPU: only a true given goes through.
+        let soft = serde_json::json!({ "software": true });
+        let b: serde_json::Value = serde_json::from_str(&boot(Some(&soft))).unwrap();
+        assert_eq!(b["software"], true);
+        let not = serde_json::json!({ "software": "yes" });
+        let b: serde_json::Value = serde_json::from_str(&boot(Some(&not))).unwrap();
+        assert_eq!(b.get("software"), None);
     }
 
     #[test]

@@ -27,7 +27,7 @@ const GLOBAL: [string, [string, string][]][] = [
   ['Background', [
     ['backgroundType', 'Background type'], ['backgroundImagePath', 'Background image'], ['backgroundPageUrl', 'Background webpage'],
     ['backgroundImageOpacity', 'Background opacity'], ['backgroundPageOptions', 'Page settings'], ['backgroundScreenSpace', 'Screen space'],
-    ['backgroundSound', 'Backgrounds may react to sound'], ['backgroundPageNetwork', 'Background has network access'],
+    ['backgroundSoftwareGl', 'Animate without a GPU'], ['backgroundSound', 'Backgrounds may react to sound'], ['backgroundPageNetwork', 'Background has network access'],
   ]],
   ['Panes', [
     ['paneHeaderHeight', 'Pane bar height'], ['paneHeaderHoverOnly', 'Show pane bar only on hover'],
