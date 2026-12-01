@@ -59,6 +59,10 @@ impl Launch {
             .env(wire::ENV_BOUNDS, self.bounds.to_env())
             // A panic's backtrace, in termpaper-output.txt.
             .env("RUST_BACKTRACE", "1")
+            // Run as started: a Termpaper that inherited Windows' Redirection Guard would otherwise start
+            // again through the desktop shell (src-tauri/src/redirection_guard.rs), a process the harness
+            // did not start, without this environment.
+            .env("TERMPAPER_KEEP_REDIRECTION_GUARD", "1")
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null());
         let output = self.output.as_ref().and_then(|path| {
