@@ -203,7 +203,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 77] = [
+    const PAGE_METHODS: [&str; 78] = [
         "pane.textBox",
         "pane.pageBox",
         "background.state",
@@ -279,6 +279,7 @@ mod live {
         "ui.hover",
         "ui.appMenu",
         "ui.systemFullScreen",
+        "ui.systemMenuBar",
         "tab.dropPoint",
         "tab.tearTo",
     ];
@@ -613,6 +614,8 @@ mod live {
                 "background.sound" => Ok(crate::system_sound::harness(app, &params)),
                 "background.compare" => background_compare(app, &params),
                 "window.maximizeQuietly" => maximize_quietly(app, &params),
+                // macOS's menu bar over the window's top as the app reads it (menu_bar.rs).
+                "window.menuBar" => Ok(crate::menu_bar::describe(&window_of(app, &params)?)),
                 "window.captionPresses" => caption_presses(app, &params),
                 "window.captionClick" => caption_click(app, &params),
                 "window.showQuietly" => show_quietly(app, &params),

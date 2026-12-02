@@ -304,7 +304,8 @@ html.tp-frame-system #titlebar-edge { display: none; }
 /*
  * Full screen mode (src/full-screen.ts): while the bar hides, the panes have its room and the bar lies above
  * the window's top, out of sight; the mouse at the top edge (#titlebar-reveal, a strip over the panes' top)
- * slides it in over the panes, whose size stays. In Windows' system frame DWM's buttons are off meanwhile
+ * slides it in over the panes, whose size stays; on the Mac so does macOS's menu bar coming down over the
+ * window's top, the bar under it. In Windows' system frame DWM's buttons are off meanwhile
  * (frame.rs): the bar has Termpaper's own, and no room kept for DWM's.
  */
 #titlebar-reveal { display: none; }
@@ -322,6 +323,8 @@ html.tp-bar-hidden #titlebar {
   transition: transform 150ms ease-out;
 }
 html.tp-bar-hidden.tp-bar-shown #titlebar { transform: none; box-shadow: 0 2px 8px var(--tp-shadow-light); }
+/* Shown under macOS's menu bar while it is down over the window's top (full-screen.ts `setMenuBar`). */
+html.tp-bar-hidden.tp-bar-shown.tp-bar-under-menu #titlebar { transform: translateY(var(--tp-bar-under, 0px)); }
 html.tp-bar-hidden.tp-frame-windows #titlebar-controls { display: flex; }
 html.tp-bar-hidden.tp-frame-windows #titlebar { padding-right: 0; }
 

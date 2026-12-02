@@ -61,7 +61,7 @@ import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
 import { appMenuCheck } from './app-menu-check';
-import { SYSTEM_FULL_SCREEN_EVENT } from '../full-screen';
+import { MENU_BAR_EVENT, SYSTEM_FULL_SCREEN_EVENT } from '../full-screen';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -1337,6 +1337,15 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       const on = params.on === true;
       document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: on }));
       return { on };
+    }
+    case 'ui.systemMenuBar': {
+      // macOS's menu bar come down over the window's top (`top` CSS px from the page's top to its bottom) or
+      // gone up, as main.ts would learn it from the app (menu_bar.rs): an automatic run cannot move the mouse
+      // to the screen's top.
+      const down = params.down === true;
+      const top = down && typeof params.top === 'number' ? params.top : 0;
+      document.dispatchEvent(new CustomEvent(MENU_BAR_EVENT, { detail: { down, top } }));
+      return { down, top };
     }
     case 'ui.appMenu':
       // The Mac's menu bar as the app made it, against this window's own bar (app-menu-check.ts).

@@ -74,6 +74,9 @@ mod installer;
 mod kwin;
 mod link_handlers;
 mod links;
+// Only macOS has a menu bar to watch; elsewhere its reading is the tests' alone (menu_bar.rs).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod menu_bar;
 #[cfg(feature = "dev-harness")]
 mod os_input;
 mod pane_idle;

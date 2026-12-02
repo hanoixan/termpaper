@@ -1,13 +1,14 @@
 /**
  * Full screen mode: with Hide menu bar when maximized on, a maximized window's bar hides; the mouse resting
- * at the top edge shows it over the panes, and it hides again a second after the mouse has left it.
+ * at the top edge shows it over the panes, and it hides again a second after the mouse has left it. On the Mac
+ * macOS's menu bar coming down over the window's top shows it under it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invoke = vi.fn(async (_cmd: string, _args?: unknown) => undefined);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown) => invoke(cmd, args) }));
 
-import { BAR_KEYS_EVENT, FullScreen, SYSTEM_FULL_SCREEN_EVENT } from '../src/full-screen';
+import { BAR_KEYS_EVENT, FullScreen, MENU_BAR_EVENT, menuBarInPage, SYSTEM_FULL_SCREEN_EVENT } from '../src/full-screen';
 
 /** full-screen.ts's REVEAL_MS and HIDE_MS. */
 const REVEAL_MS = 125;
@@ -34,7 +35,8 @@ describe('full screen mode', () => {
     full.dispose();
     vi.useRealTimers();
     document.body.replaceChildren();
-    root().remove('tp-bar-hidden', 'tp-bar-shown', 'tp-bar-edge-system');
+    root().remove('tp-bar-hidden', 'tp-bar-shown', 'tp-bar-under-menu');
+    document.documentElement.style.removeProperty('--tp-bar-under');
   });
 
   it('hides the bar only with the setting on and the window maximized, and tells the app', () => {
@@ -52,44 +54,101 @@ describe('full screen mode', () => {
     expect(invoke).toHaveBeenCalledTimes(4);
   });
 
-  it("in macOS's full screen the top edge is the system's: the mouse there does not show the bar, the keyboard does", () => {
+  const menuBar = (down: boolean, top = 0) =>
+    document.dispatchEvent(new CustomEvent(MENU_BAR_EVENT, { detail: { down, top } }));
+  const under = () => document.documentElement.style.getPropertyValue('--tp-bar-under');
+
+  it("the system's full screen told by its event hides the bar, and its end shows it again", () => {
     full.setOn(true);
-    full.setMaximized(true);
-    full.setSystemEdge(true);
-    expect(root().contains('tp-bar-edge-system')).toBe(true);
-    enter(edge());
-    vi.advanceTimersByTime(REVEAL_MS * 4);
-    expect(root().contains('tp-bar-shown')).toBe(false);
-    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: true }));
-    expect(root().contains('tp-bar-shown')).toBe(true);
-    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: false }));
-    expect(root().contains('tp-bar-shown')).toBe(false);
-    // Out of full screen (a zoom that fills the screen): the top edge shows it again.
-    full.setSystemEdge(false);
-    expect(root().contains('tp-bar-edge-system')).toBe(false);
-    leave(edge());
+    document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: true }));
+    expect(root().contains('tp-bar-hidden')).toBe(true);
+    document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: false }));
+    expect(root().contains('tp-bar-hidden')).toBe(false);
+  });
+
+  it("in macOS's full screen the top edge still shows the bar", () => {
+    full.setOn(true);
+    document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: true }));
     enter(edge());
     vi.advanceTimersByTime(REVEAL_MS);
     expect(root().contains('tp-bar-shown')).toBe(true);
   });
 
-  it("the system's full screen told by its event hides the bar and makes the top edge the system's", () => {
+  it("macOS's menu bar coming down over the window shows the bar at once, under it, following it down", () => {
     full.setOn(true);
-    document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: true }));
-    expect(root().contains('tp-bar-hidden')).toBe(true);
-    expect(root().contains('tp-bar-edge-system')).toBe(true);
-    document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: false }));
-    expect(root().contains('tp-bar-hidden')).toBe(false);
-    expect(root().contains('tp-bar-edge-system')).toBe(false);
+    full.setMaximized(true);
+    menuBar(true, 12);
+    expect(root().contains('tp-bar-shown')).toBe(true);
+    expect(root().contains('tp-bar-under-menu')).toBe(true);
+    expect(under()).toBe('12px');
+    menuBar(true, 30);
+    expect(under()).toBe('30px');
+    expect(full.state.under).toBe(30);
+    // Held while it is down, the mouse up in it, however long.
+    leave(bar);
+    vi.advanceTimersByTime(HIDE_MS * 3);
+    expect(root().contains('tp-bar-shown')).toBe(true);
   });
 
-  it('a rest at the edge begun before full screen does not show the bar in it', () => {
+  it("macOS's menu bar gone up: the bar hides a second later, unless the mouse is in it", () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    menuBar(true, 30);
+    menuBar(false);
+    vi.advanceTimersByTime(HIDE_MS - 100);
+    expect(root().contains('tp-bar-shown')).toBe(true);
+    // It stays where it was meanwhile: no jump from under the mouse.
+    expect(under()).toBe('30px');
+    vi.advanceTimersByTime(100);
+    expect(root().contains('tp-bar-shown')).toBe(false);
+    expect(root().contains('tp-bar-under-menu')).toBe(false);
+    expect(under()).toBe('');
+    expect(root().contains('tp-bar-hidden')).toBe(true);
+    // Down again, the mouse moved into the bar, and up: held while the mouse is in it, hidden a second after it leaves.
+    menuBar(true, 30);
+    enter(bar);
+    menuBar(false);
+    vi.advanceTimersByTime(HIDE_MS * 3);
+    expect(root().contains('tp-bar-shown')).toBe(true);
+    leave(bar);
+    vi.advanceTimersByTime(HIDE_MS);
+    expect(root().contains('tp-bar-shown')).toBe(false);
+  });
+
+  it("the mouse out of the bar up into macOS's menu bar does not hide it while that is down", () => {
     full.setOn(true);
     full.setMaximized(true);
     enter(edge());
-    full.setSystemEdge(true);
-    vi.advanceTimersByTime(REVEAL_MS * 4);
+    vi.advanceTimersByTime(REVEAL_MS);
+    enter(bar);
+    leave(bar);
+    menuBar(true, 24);
+    vi.advanceTimersByTime(HIDE_MS * 3);
+    expect(root().contains('tp-bar-shown')).toBe(true);
+    menuBar(false);
+    vi.advanceTimersByTime(HIDE_MS);
     expect(root().contains('tp-bar-shown')).toBe(false);
+  });
+
+  it("macOS's menu bar is nothing to the bar while it does not hide, and old once it hides again", () => {
+    menuBar(true, 30);
+    expect(root().contains('tp-bar-shown')).toBe(false);
+    full.setOn(true);
+    full.setMaximized(true);
+    // Down before the bar hid: shown at once.
+    expect(root().contains('tp-bar-shown')).toBe(true);
+    full.setMaximized(false);
+    expect(root().contains('tp-bar-shown')).toBe(false);
+    full.setMaximized(true);
+    expect(root().contains('tp-bar-shown')).toBe(false);
+  });
+
+  it("reads the app's menu bar in the page's CSS px", () => {
+    expect(menuBarInPage({ down: true, top: 30, height: 1000 }, 800)).toEqual({ down: true, top: 24 });
+    expect(menuBarInPage({ down: true, top: 30, height: 0 }, 800)).toEqual({ down: true, top: 30 });
+    expect(menuBarInPage({ down: true, top: -5, height: 1000 }, 1000)).toEqual({ down: true, top: 0 });
+    expect(menuBarInPage({ down: false, top: 30, height: 1000 }, 1000)).toEqual({ down: false, top: 0 });
+    expect(menuBarInPage({}, 1000)).toEqual({ down: false, top: 0 });
   });
 
   it('shows the bar once the mouse has rested at the top edge, not at a pass over it', () => {

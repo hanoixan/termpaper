@@ -16,7 +16,7 @@ import type { ActionId } from './keys/bindings';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes, setRedrawTerminals } from './settings';
 import { BackgroundPage, hearSound, setBackgroundWindowLabel, type SoundFrame } from './background-page';
 import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
-import { FullScreen } from './full-screen';
+import { FullScreen, MENU_BAR_APP_EVENT, MENU_BAR_EVENT, menuBarInPage } from './full-screen';
 import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
 import { setPrimarySelection } from './primary-selection';
 import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
@@ -419,14 +419,19 @@ async function main() {
     let asking: ReturnType<typeof setTimeout> | null = null;
     const askFilled = () => {
       Promise.all([invoke<boolean>('window_is_maximized'), win.isFullscreen().catch(() => false)])
-        .then(([maximized, full]) => {
-          // macOS's full screen: its menu bar, with Termpaper's menus, comes down at the top edge, not the bar.
-          fullScreen.setSystemEdge(mac && full);
-          fullScreen.setMaximized(maximized || full);
-        })
+        .then(([maximized, full]) => fullScreen.setMaximized(maximized || full))
         .catch(warnWith('window', 'window_is_maximized failed:'));
     };
     askFilled();
+    // macOS's menu bar down over the window's top, or up again, as the app sees it while the bar hides
+    // (menu_bar.rs): the bar slides in under it.
+    if (mac) {
+      getCurrentWebviewWindow()
+        .listen<{ down?: unknown; top?: unknown; height?: unknown }>(MENU_BAR_APP_EVENT, (e) => {
+          document.dispatchEvent(new CustomEvent(MENU_BAR_EVENT, { detail: menuBarInPage(e.payload, window.innerHeight) }));
+        })
+        .catch(warnWith('window', 'Could not hear the menu bar:'));
+    }
     win.onResized(() => {
       if (asking !== null) clearTimeout(asking);
       asking = setTimeout(() => {

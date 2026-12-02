@@ -293,13 +293,14 @@ pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
 
 /// Full screen mode (src/full-screen.ts): the window's bar hides (`hidden`) or is back. In Windows' system
 /// frame DWM's caption buttons and its frame under the strip are taken off meanwhile, and the page told the
-/// room the frame now leaves (`windows::set_bar_hidden`); elsewhere the page alone hides the bar.
-#[cfg_attr(not(windows), allow(unused_variables))]
+/// room the frame now leaves (`windows::set_bar_hidden`); on macOS the menu bar coming down over the
+/// window's top is watched meanwhile (menu_bar.rs), in either frame; elsewhere the page alone hides the bar.
 pub fn set_bar_hidden(window: &tauri::WebviewWindow, hidden: bool) {
     #[cfg(windows)]
     if system() {
         windows::set_bar_hidden(window, hidden);
     }
+    crate::menu_bar::watch(window, hidden);
 }
 
 /// The page's tabs want a strip `height` CSS px high (Settings' tab font sizes). Windows, the system's frame:

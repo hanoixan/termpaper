@@ -2,7 +2,7 @@
   "name": "full-screen",
   "title": "Full screen mode: the bar hides while maximized",
   "description": "Hand check of Settings' Hide menu bar when maximized (src/full-screen.ts): off by default; on, a maximized window's bar (tabs, + and [+], window sets, the gear, the window buttons) hides and the panes have its room. The mouse resting at the top edge for an eighth of a second slides it in over the panes, whose size stays; a second after the mouse has left it, it slides out. No key shows it. In Windows' system frame DWM's caption buttons are off while it hides, and the bar has Termpaper's own. The automatic steps maximize the window without activating it (Windows: window.maximizeQuietly; elsewhere Termpaper's own maximize) and move the mouse through the page's own events (ui.hover); the manual ones use the real mouse.",
-  "watches": ["src/full-screen.ts", "src-tauri/src/frame.rs", "src-tauri/src/zoom.rs", "src/styles/titlebar.css"],
+  "watches": ["src/full-screen.ts", "src-tauri/src/frame.rs", "src-tauri/src/zoom.rs", "src-tauri/src/menu_bar.rs", "src/styles/titlebar.css"],
   "dependsOn": ["settings", "app-shell", "rust-core", "webview"],
   "steps": [
     {
@@ -27,7 +27,10 @@
         { "method": "harness.wait", "params": { "ms": 500 } },
         { "method": "ui.query", "params": { "selector": "#titlebar", "rects": true }, "expect": "\"top\":-[1-9]" },
         { "method": "ui.query", "params": { "selector": "#termpaper-root", "rects": true }, "expect": "\"top\":0[,}]" },
-        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" }
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
+        { "method": "window.menuBar", "expect": "\"watching\":true", "platforms": ["macos"] },
+        { "method": "window.menuBar", "expect": "\"menuBars\":[1-9]", "platforms": ["macos"] },
+        { "method": "window.menuBar", "expect": "\"reading\":\\{\"down\":false", "platforms": ["macos"] }
       ],
       "verify": "The capture shows the pane bar at the window's top, no tab strip.",
       "shots": { "windows": "main" }
@@ -175,19 +178,50 @@
     },
     {
       "id": "mac-full-screen-edge",
-      "watches": ["src/full-screen.ts", "src/main.ts", "src/app-menu.ts", "src-tauri/src/edit_menu.rs"],
-      "title": "macOS's full screen: the top edge is the system menu bar's, Termpaper's bar does not slide in too",
-      "text": "With the setting on, the window taken for in macOS's full screen (ui.systemFullScreen: as the page learns it from the window; an automatic run cannot enter the real one without taking the focus, so the hand step mac-full-screen does): the bar hides, and the mouse resting at the top edge does not slide it in (macOS's menu bar, with Termpaper's menus, comes down there), while the keyboard in the tab strip (Alt+Up from the top pane) still shows it. The menus still compare with the bar. Out of full screen the top edge is Termpaper's again.",
+      "watches": ["src/full-screen.ts", "src/main.ts", "src/app-menu.ts", "src-tauri/src/edit_menu.rs", "src-tauri/src/menu_bar.rs", "src/styles/titlebar.css"],
+      "title": "macOS: the system menu bar coming down over the window's top slides the bar in under it",
+      "text": "With the setting on, the window taken for in macOS's full screen (ui.systemFullScreen: as the page learns it from the window; an automatic run cannot enter the real one without taking the focus, so the hand step mac-full-screen does): the bar hides, and the app watches macOS's menu bar (window.menuBar: watched, the display's menu bar found, and not down over this window, which is not really in full screen). macOS's menu bar coming down over the window's top 30 px (ui.systemMenuBar: as the page learns it from the app; an automatic run cannot move the mouse to the screen's top): the bar shows at once, its top 30 px down, under the menu bar, and stays while the menu bar is down. The menu bar gone up: still shown half a second on, hidden a second after. Down again with the mouse moved into the bar, then up: it stays while the mouse is in it, and hides a second after it leaves. The top edge still shows it, and so does the keyboard in the tab strip (Alt+Up from the top pane). The menus still compare with the bar. Out of full screen the bar is back and the menu bar no longer watched.",
       "kind": "auto",
       "platforms": ["macos"],
       "run": [
         { "method": "settings.set", "params": { "key": "hideBarWhenMaximized", "value": true }, "expect": "true" },
         { "method": "ui.systemFullScreen", "params": { "on": true }, "expect": "\"on\":true" },
-        { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden.tp-bar-edge-system", "timeoutMs": 5000 } },
-        { "method": "ui.hover", "params": { "selector": "#titlebar-reveal" } },
+        { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden", "timeoutMs": 5000 } },
         { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "window.menuBar", "expect": "\"watching\":true" },
+        { "method": "window.menuBar", "expect": "\"menuBars\":[1-9]" },
+        { "method": "window.menuBar", "expect": "\"reading\":\\{\"down\":false" },
         { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
+        { "method": "ui.systemMenuBar", "params": { "down": true, "top": 30 }, "expect": "\"down\":true" },
+        { "method": "harness.wait", "params": { "ms": 400 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown.tp-bar-under-menu" }, "expect": "^\\[\\{" },
+        { "method": "ui.query", "params": { "selector": "#titlebar", "rects": true }, "expect": "\"top\":30[,.}]" },
+        { "method": "harness.shot" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "ui.systemMenuBar", "params": { "down": false }, "expect": "\"down\":false" },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-under-menu" }, "expect": "^\\[\\]$" },
+        { "method": "ui.systemMenuBar", "params": { "down": true, "top": 30 }, "expect": "\"down\":true" },
+        { "method": "ui.hover", "params": { "selector": "#titlebar" } },
+        { "method": "ui.systemMenuBar", "params": { "down": false }, "expect": "\"down\":false" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "ui.hover", "params": { "selector": "#titlebar", "leave": true } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
+        { "method": "ui.hover", "params": { "selector": "#titlebar-reveal" } },
+        { "method": "harness.wait", "params": { "ms": 400 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
+        { "method": "ui.query", "params": { "selector": "#titlebar", "rects": true }, "expect": "\"top\":0[,}]" },
         { "method": "ui.hover", "params": { "selector": "#titlebar-reveal", "leave": true } },
+        { "method": "ui.hover", "params": { "selector": "#titlebar" } },
+        { "method": "ui.hover", "params": { "selector": "#titlebar", "leave": true } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
         { "method": "pane.key", "params": { "key": "ArrowUp", "code": "ArrowUp", "keyCode": 38, "alt": true } },
         { "method": "harness.wait", "params": { "ms": 200 } },
         { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\{" },
@@ -197,10 +231,11 @@
         { "method": "ui.appMenu", "expect": "\"same\":true" },
         { "method": "ui.systemFullScreen", "params": { "on": false }, "expect": "\"on\":false" },
         { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden", "gone": true, "timeoutMs": 5000 } },
-        { "method": "ui.query", "params": { "selector": "html.tp-bar-edge-system" }, "expect": "^\\[\\]$" },
+        { "method": "window.menuBar", "expect": "\"watching\":false" },
         { "method": "settings.set", "params": { "key": "hideBarWhenMaximized", "value": false }, "expect": "false" }
       ],
-      "verify": "The bar stayed hidden with the mouse at the top edge in full screen, and showed for the keyboard."
+      "verify": "The capture shows the bar 30 px down from the window's top, where macOS's menu bar comes down, over the panes.",
+      "shots": { "windows": "main" }
     },
     {
       "id": "screen-top",
@@ -271,19 +306,19 @@
     {
       "id": "real-mouse",
       "title": "With the real mouse",
-      "text": "Settings > Hide menu bar when maximized on, then maximize the window (its maximize button, or a double click on the bar; on the Mac, Option-click the green button to zoom it to fill the screen, as macOS's full screen is the next step). Move the mouse to the very top of the screen and rest it there: the bar slides down over the panes after a moment, and the text in the panes does not move. Use it (a tab, +, the gear), then move the mouse down into a pane: a second later it slides up. A quick pass over the top edge shows nothing. (Windows: screen-top shows the screen's top row is the top edge's and uses the bar through the system's input path; a resting pointer is the one thing it cannot post, and the edge's timing is top-edge's.)",
+      "text": "Settings > Hide menu bar when maximized on, then maximize the window (its maximize button, or a double click on the bar; on the Mac, Option-click the green button to zoom it to fill the screen, as macOS's full screen is the next step). Move the mouse to the very top of the screen and rest it there: the bar slides down over the panes after a moment, and the text in the panes does not move. Use it (a tab, +, the gear), then move the mouse down into a pane: a second later it slides up. A quick pass over the top edge shows nothing. On the Mac, with the menu bar always shown, the window's top edge is just under its title bar: rest the mouse there. Then set System Settings > Control Center > Automatically hide and show the menu bar to Always, zoom the window again, and rest the mouse at the very top of the screen: as macOS's menu bar comes down over the window, Termpaper's bar slides in at once, directly under it (not hidden behind it or the title bar). Move down into the bar and use it: it stays while the mouse is in it, though macOS's menu bar goes up; move down into a pane: a second later it slides up. Rest at the top again and move straight down into a pane: it slides up a second after the menu bar has gone. (Put the menu bar setting back as you had it.) (Windows: screen-top shows the screen's top row is the top edge's and uses the bar through the system's input path; a resting pointer is the one thing it cannot post, and the edge's timing is top-edge's.)",
       "kind": "manual",
       "platforms": ["linux", "macos"],
       "answer": { "type": "choice", "options": ["Shows and hides as it should", "Something is off (say what in the note)"] }
     },
     {
       "id": "mac-full-screen",
-      "watches": ["src/full-screen.ts", "src/main.ts", "src/app-menu.ts", "src-tauri/src/edit_menu.rs", "src/styles/titlebar.css"],
-      "title": "macOS: full screen's menu bar has Termpaper's menus",
-      "text": "With the setting on, the green button's Enter Full Screen. Rest the mouse at the very top of the screen: macOS's menu bar comes down (with the window's title bar), and Termpaper's bar does not slide in under it. Open File: New Tab, New Tab With (your shells), New Window, Window Sets…, Close Tab are there; open Window: your tabs, the selected one ticked. Choose File > New Tab: a tab opens. Exit full screen: the bar is back.",
+      "watches": ["src/full-screen.ts", "src/main.ts", "src/app-menu.ts", "src-tauri/src/edit_menu.rs", "src-tauri/src/menu_bar.rs", "src/styles/titlebar.css"],
+      "title": "macOS: full screen's menu bar has Termpaper's menus, and the bar slides in under it",
+      "text": "With the setting on, the green button's Enter Full Screen. Rest the mouse at the very top of the screen: macOS's menu bar comes down (with the window's title bar), and Termpaper's bar slides in with it, directly under them (not hidden behind either). Move down into the bar and use it (a tab): it stays while the mouse is in it, though macOS's menu bar goes up; move down into a pane: a second later it slides up. Rest at the top again, then open File: New Tab, New Tab With (your shells), New Window, Window Sets…, Close Tab are there; open Window: your tabs, the selected one ticked. Choose File > New Tab: a tab opens. Exit full screen: the bar is back.",
       "kind": "manual",
       "platforms": ["macos"],
-      "answer": { "type": "choice", "options": ["Termpaper's menus in macOS's menu bar, no bar under it", "Something is off (say what in the note)"] }
+      "answer": { "type": "choice", "options": ["Termpaper's menus in macOS's menu bar, the bar under it as it comes down", "Something is off (say what in the note)"] }
     }
   ]
 }

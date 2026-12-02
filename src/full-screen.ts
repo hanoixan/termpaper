@@ -11,9 +11,12 @@
  * into the strip, the window sets or the gear). The bar shows at once and stays while the keyboard is in it,
  * and hides as soon as the keyboard leaves it for a pane (no HIDE_MS: that is the mouse's).
  *
- * In macOS's full screen the top edge is the system's: its menu bar comes down there (with the window's
- * title bar), and Termpaper's menus are in it (app-menu.ts), so the mouse there does not also slide the bar in
- * under it (`setSystemEdge`); the keyboard still shows it.
+ * On the Mac the very top of the screen is often the system's: in macOS's full screen its menu bar comes down
+ * there (with the window's title bar), and in a zoom that fills the screen with the menu bar set to hide
+ * itself it comes down over the window; the page never hears the mouse there. While the bar hides the app
+ * watches for that menu bar (src-tauri/src/menu_bar.rs: MENU_BAR_EVENT): as it comes down over the window
+ * the bar slides in at once, directly under it (and the full screen's title bar), and stays while it is
+ * down; once it has gone up the bar hides as the mouse's does, a second after the mouse is out of it.
  *
  * In Windows' system frame DWM's caption buttons and its frame under the strip are taken off while the bar
  * hides (frame.rs `set_bar_hidden`): the bar shows Termpaper's own window buttons when it slides in.
@@ -29,8 +32,9 @@ const HIDE_MS = 1000;
 /** The class on the document element while the bar hides, and while it shows over the panes. */
 const HIDDEN = 'tp-bar-hidden';
 const SHOWN = 'tp-bar-shown';
-/** The class on the document element while the top edge is the system's (`setSystemEdge`). */
-const SYSTEM_EDGE = 'tp-bar-edge-system';
+/** The class on the document element while the bar shows under macOS's menu bar, and how far down it is. */
+const UNDER_MENU = 'tp-bar-under-menu';
+const UNDER_VAR = '--tp-bar-under';
 
 /** The event tab-focus-mode.ts sends as the tab strip's focus mode starts (detail true) and ends (false). */
 export const BAR_KEYS_EVENT = 'termpaper-bar-keys';
@@ -42,14 +46,49 @@ export const BAR_KEYS_EVENT = 'termpaper-bar-keys';
  */
 export const SYSTEM_FULL_SCREEN_EVENT = 'termpaper-system-full-screen';
 
+/**
+ * The event that tells the page macOS's menu bar came down over the window's top (detail `{ down: true, top }`,
+ * `top` in CSS px from the page's top to the bottom of what came down: the menu bar, and in full screen the
+ * window's title bar under it) or went up again (`{ down: false }`). main.ts sends it as the app tells
+ * (MENU_BAR_APP_EVENT); the dev harness's ui.systemMenuBar stands in for it, as an automatic run cannot
+ * move the mouse to the screen's top.
+ */
+export const MENU_BAR_EVENT = 'termpaper-menu-bar';
+
+/** The app's event (src-tauri/src/menu_bar.rs `EVENT`): `top` and `height` in points, the page's height. */
+export const MENU_BAR_APP_EVENT = 'window-menu-bar';
+
+/** What MENU_BAR_EVENT tells. */
+export interface MenuBar {
+  down: boolean;
+  /** CSS px from the page's top to the bottom of the menu bar (and full screen's title bar); 0 when up. */
+  top: number;
+}
+
+/**
+ * The app's reading (MENU_BAR_APP_EVENT: `top` and the page's `height` in points) in the page's CSS px, the page
+ * `innerHeight` CSS px high (points and CSS px differ by the page's zoom).
+ */
+export function menuBarInPage(reading: { down?: unknown; top?: unknown; height?: unknown }, innerHeight: number): MenuBar {
+  const down = reading.down === true;
+  const top = typeof reading.top === 'number' && Number.isFinite(reading.top) ? Math.max(0, reading.top) : 0;
+  const height = typeof reading.height === 'number' && reading.height > 0 ? reading.height : 0;
+  const scale = height > 0 && innerHeight > 0 ? innerHeight / height : 1;
+  return { down, top: down ? Math.round(top * scale) : 0 };
+}
+
 /** The bar's lists and menus that are its own while they show (its new tab list, its shell picker). */
 const BAR_POPUPS = '#titlebar-new-dropdown.open, .shell-picker';
 
 export class FullScreen {
   private on = false;
   private maximized = false;
-  /** The top edge is the system's (macOS's full screen): the mouse there does not show the bar. */
-  private systemEdge = false;
+  /** macOS's menu bar is down over the window's top (MENU_BAR_EVENT). */
+  private menuDown = false;
+  /** How far down the shown bar is (CSS px): under macOS's menu bar, else 0. */
+  private under = 0;
+  /** The mouse is in the bar (its mouseenter and mouseleave). */
+  private mouseIn = false;
   private hidden = false;
   private shown = false;
   private revealTimer: ReturnType<typeof setTimeout> | null = null;
@@ -72,8 +111,14 @@ export class FullScreen {
     doc.body.appendChild(this.edge);
     this.edge.addEventListener('mouseenter', () => this.atEdge(true));
     this.edge.addEventListener('mouseleave', () => this.atEdge(false));
-    bar.addEventListener('mouseenter', () => this.inBar(true));
-    bar.addEventListener('mouseleave', () => this.inBar(false));
+    bar.addEventListener('mouseenter', () => {
+      this.mouseIn = true;
+      this.inBar(true);
+    });
+    bar.addEventListener('mouseleave', () => {
+      this.mouseIn = false;
+      this.inBar(false);
+    });
     doc.addEventListener(BAR_KEYS_EVENT, (e) => {
       this.tabMode = (e as CustomEvent<boolean>).detail === true;
       this.keysMoved();
@@ -82,9 +127,11 @@ export class FullScreen {
     // in some engines): which input came last.
     const { signal } = this.listening;
     doc.addEventListener(SYSTEM_FULL_SCREEN_EVENT, (e) => {
-      const on = (e as CustomEvent<boolean>).detail === true;
-      this.setSystemEdge(on);
-      this.setMaximized(on);
+      this.setMaximized((e as CustomEvent<boolean>).detail === true);
+    }, { signal });
+    doc.addEventListener(MENU_BAR_EVENT, (e) => {
+      const bar = (e as CustomEvent<Partial<MenuBar> | null>).detail;
+      this.setMenuBar(bar?.down === true, typeof bar?.top === 'number' ? bar.top : 0);
     }, { signal });
     doc.addEventListener('keydown', () => { this.byKeys = true; }, { capture: true, signal });
     doc.addEventListener('pointerdown', () => { this.byKeys = false; }, { capture: true, signal });
@@ -126,28 +173,48 @@ export class FullScreen {
     this.update();
   }
 
-  /** macOS's full screen (on) or not: its menu bar comes down at the top edge, so the bar does not. */
-  setSystemEdge(on: boolean): void {
-    if (on === this.systemEdge) return;
-    this.systemEdge = on;
-    this.doc.documentElement.classList.toggle(SYSTEM_EDGE, on);
-    if (on && this.revealTimer !== null) {
-      clearTimeout(this.revealTimer);
-      this.revealTimer = null;
+  /**
+   * macOS's menu bar came down over the window's top (`down`, `top` CSS px from the page's top to its bottom,
+   * full screen's title bar included) or went up. Down while the bar hides: the bar shows at once, under it,
+   * and follows it down as it slides in. Up: the bar stays where it is while the mouse or the keyboard is in
+   * it, and hides a second after the mouse is out of it, as the top edge's does.
+   */
+  setMenuBar(down: boolean, top = 0): void {
+    this.menuDown = down;
+    if (!this.hidden) return;
+    if (down) {
+      this.show(true);
+      this.setUnder(Math.max(this.under, top));
+      return;
+    }
+    if (this.shown && this.hideTimer === null && !this.mouseIn && !this.bar.matches(':hover')) {
+      this.hideTimer = setTimeout(() => this.hideUnlessHeld(), HIDE_MS);
     }
   }
 
-  /** Whether the bar hides now, whether it shows over the panes, and whether the keyboard holds it. */
-  get state(): { hidden: boolean; shown: boolean; keys: boolean } {
-    return { hidden: this.hidden, shown: this.shown, keys: this.keys };
+  private setUnder(px: number): void {
+    if (px === this.under) return;
+    this.under = px;
+    const root = this.doc.documentElement;
+    root.classList.toggle(UNDER_MENU, px > 0);
+    if (px > 0) root.style.setProperty(UNDER_VAR, `${px}px`);
+    else root.style.removeProperty(UNDER_VAR);
+  }
+
+  /** Whether the bar hides now, whether it shows over the panes, whether the keyboard holds it, and how far
+   * down it is under macOS's menu bar (CSS px). */
+  get state(): { hidden: boolean; shown: boolean; keys: boolean; under: number } {
+    return { hidden: this.hidden, shown: this.shown, keys: this.keys, under: this.under };
   }
 
   private update(): void {
     const hidden = this.on && this.maximized;
     if (hidden === this.hidden) return;
     this.hidden = hidden;
-    // Hidden while the keyboard is in the bar: it shows for the keyboard at once.
-    this.show(hidden && this.keys);
+    // The app watches macOS's menu bar only while the bar hides (menu_bar.rs): what it said last is old now.
+    if (!hidden) this.menuDown = false;
+    // Hidden while the keyboard is in the bar, or macOS's menu bar is down: it shows at once.
+    this.show(hidden && (this.keys || this.menuDown));
     this.doc.documentElement.classList.toggle(HIDDEN, hidden);
     // Windows' system frame: DWM's buttons and frame off while the bar hides (frame.rs); a no-op elsewhere.
     if (this.tellApp) invoke('window_bar_hidden', { hidden }).catch(warnWith('window', 'window_bar_hidden failed:'));
@@ -160,6 +227,8 @@ export class FullScreen {
     if (on === this.shown) return;
     this.shown = on;
     this.doc.documentElement.classList.toggle(SHOWN, on);
+    // Hidden: up out of sight from the top, the next showing at the top edge's place.
+    if (!on) this.setUnder(0);
   }
 
   private clear(): void {
@@ -171,7 +240,7 @@ export class FullScreen {
 
   /** The mouse came to the top edge (or left it): the bar shows after REVEAL_MS there. */
   private atEdge(on: boolean): void {
-    if (!this.hidden || this.shown || this.systemEdge) return;
+    if (!this.hidden || this.shown) return;
     if (!on) {
       this.clear();
       return;
@@ -195,7 +264,8 @@ export class FullScreen {
   /** Hides the shown bar, unless one of its own lists or menus shows: then later, once it is gone. */
   private hideUnlessHeld(): void {
     this.hideTimer = null;
-    if (this.bar.matches(':hover') || this.keys) return;
+    // macOS's menu bar down: the mouse is up in it; the bar's second starts again once it has gone up.
+    if (this.bar.matches(':hover') || this.keys || this.menuDown) return;
     if (this.doc.querySelector(BAR_POPUPS)) {
       this.hideTimer = setTimeout(() => this.hideUnlessHeld(), HIDE_MS);
       return;
