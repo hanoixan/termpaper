@@ -18,7 +18,12 @@ interface Kit {
   start: (o: Record<string, unknown>) => void;
   starsAt: (at: number, seed: number) => number[] & { lift: number[] };
   amountOf: (strength: number) => number;
+  follow: (was: number, now: number, dt: number, attack: number, release: number) => number;
+  peakStep: (was: number, now: number, dt: number, half: number, floor: number) => number;
+  bounded: (x: number, knee?: number, most?: number) => number;
+  steadied: (before: Steady | null, at: number, bands: ArrayLike<number>, level: number) => Steady;
 }
+interface Steady { at: number; sb: Float32Array; sl: number; pk: number }
 
 const load = (search = ''): Kit => {
   window.history.replaceState(null, '', `/page.html${search}`);
@@ -105,6 +110,117 @@ describe('the kit\'s sound', () => {
   });
 });
 
+describe("the kit's steadying of the sound", () => {
+  it('follows with its own attack and release, the same whatever the frame rate', () => {
+    const kit = load();
+    // Rising over its attack: 63% of the way after one attack's time; falling over its release.
+    expect(kit.follow(0, 1, 0.05, 0.05, 0.5)).toBeCloseTo(1 - Math.exp(-1), 6);
+    expect(kit.follow(1, 0, 0.5, 0.05, 0.5)).toBeCloseTo(Math.exp(-1), 6);
+    // Quicker up than down.
+    expect(kit.follow(0, 1, 0.1, 0.05, 0.5)).toBeGreaterThan(1 - kit.follow(1, 0, 0.1, 0.05, 0.5));
+    // Two half steps are one whole step (30 or 60 frames a second follow alike).
+    const half = kit.follow(kit.follow(0.2, 0.9, 0.05, 0.1, 0.4), 0.9, 0.05, 0.1, 0.4);
+    expect(half).toBeCloseTo(kit.follow(0.2, 0.9, 0.1, 0.1, 0.4), 9);
+    // No time, no change; no attack, at once; never past where it is going.
+    expect(kit.follow(0.3, 1, 0, 0.1, 0.4)).toBe(0.3);
+    expect(kit.follow(0.3, 1, 0.01, 0, 0.4)).toBe(1);
+    for (const dt of [0.01, 0.1, 1, 10]) expect(kit.follow(0.3, 1, dt, 0.1, 0.4)).toBeLessThanOrEqual(1);
+  });
+
+  it('keeps a peak that rises at once, halves by its half-life and never falls under its floor', () => {
+    const kit = load();
+    expect(kit.peakStep(0.4, 0.9, 0.03, 4, 0.25)).toBe(0.9);
+    expect(kit.peakStep(0.8, 0.1, 4, 4, 0.25)).toBeCloseTo(0.4, 9);
+    expect(kit.peakStep(0.8, 0.1, 8, 4, 0.25)).toBeCloseTo(0.25, 9);
+    expect(kit.peakStep(0.3, 0, 100, 4, 0.25)).toBe(0.25);
+  });
+
+  it('bounds a sum softly: itself to the knee, then easing toward the most and never past it', () => {
+    const kit = load();
+    for (const x of [-1, -0.4, 0, 0.3, 1]) expect(kit.bounded(x)).toBe(x);
+    const ys = Array.from({ length: 400 }, (_, i) => kit.bounded(1 + i * 0.05));
+    for (let i = 1; i < ys.length; i++) expect(ys[i]!).toBeGreaterThanOrEqual(ys[i - 1]!);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(1.5);
+    expect(kit.bounded(3)).toBeLessThan(1.5);
+    expect(kit.bounded(5)).toBeGreaterThan(1.49);
+    // Smooth at the knee: its slope 1 there.
+    expect((kit.bounded(1.001) - kit.bounded(1)) / 0.001).toBeCloseTo(1, 2);
+    expect(kit.bounded(-3)).toBeCloseTo(-kit.bounded(3), 12);
+  });
+
+  /** The steadied frames of `bands(i, t)` heard for `seconds` at 30 a second. */
+  const steady = (kit: Kit, seconds: number, bands: (i: number, t: number) => number) => {
+    const out: Steady[] = [];
+    for (let t = 0; t < seconds; t += 1 / 30) {
+      out.push(kit.steadied(out[out.length - 1] ?? null, 1_000_000 + Math.round(t * 1000), Array.from({ length: 32 }, (_, i) => bands(i, t)), 0.4));
+    }
+    return out;
+  };
+  const against = (f: Steady) => Array.from(f.sb, (v) => Math.min(1, v / f.pk));
+  const spread = (v: number[]) => {
+    const m = v.reduce((a, b) => a + b, 0) / v.length;
+    return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length);
+  };
+
+  it('takes the jitter out of each band, rising to a beat quickly and dying away gently', () => {
+    const kit = load();
+    const r = numbers(11);
+    // A steady sound whose bands swing at random by up to 0.15 from frame to frame.
+    const raw: number[] = [];
+    const jittery = steady(kit, 6, (i) => {
+      const v = 0.5 + (r() - 0.5) * 0.3;
+      if (i === 0) raw.push(v);
+      return v;
+    });
+    expect(spread(jittery.slice(60).map((f) => f.sb[0]!))).toBeLessThan(spread(raw.slice(60)) / 2);
+    // A beat: most of the way up within 100 ms, still there 100 ms after it ends, gone half a second on.
+    const beat = steady(kit, 2, (_, t) => (t >= 1 && t < 1.3 ? 0.8 : 0.2));
+    const at = (s: number) => beat[Math.round(s * 30)]!.sb[0]!;
+    expect(at(1.1)).toBeGreaterThan(0.7);
+    expect(at(1.4)).toBeGreaterThan(0.4);
+    expect(at(1.9)).toBeLessThan(0.3);
+  });
+
+  it('draws quiet and loud music alike after a few seconds: each band against a slowly adapting peak', () => {
+    const kit = load();
+    const music = (scale: number) => (i: number, t: number) => scale * (0.4 + 0.3 * Math.sin(t * 7 + i) * Math.exp(-i / 20));
+    const last = (f: Steady[]) => against(f[f.length - 1]!);
+    const quiet = last(steady(kit, 8, music(0.6)));
+    const loud = last(steady(kit, 8, music(1)));
+    for (let i = 0; i < 32; i++) expect(quiet[i]!).toBeCloseTo(loud[i]!, 1);
+    // Every band 0 to 1, and the loudest near the top.
+    for (const v of loud) expect(v >= 0 && v <= 1).toBe(true);
+    expect(Math.max(...loud)).toBeGreaterThan(0.8);
+    // A loud passage, then a quieter one: the peak comes down over seconds, not at once.
+    const step = steady(kit, 12, (_, t) => (t < 4 ? 0.9 : 0.45));
+    const pk = (s: number) => step[Math.round(s * 30)]!.pk;
+    expect(pk(4.5)).toBeGreaterThan(0.8);
+    expect(pk(8)).toBeLessThan(0.6);
+    expect(pk(8)).toBeGreaterThan(0.45);
+  });
+
+  it('gives an onset its strength against the biggest of its group just before: the strongest 1, the rest in proportion', () => {
+    const kit = load();
+    const r = numbers(7);
+    // Kicks every half second, big and small in turn.
+    const kicks = frames(6, (i, t) => {
+      const base = 0.35 + (r() - 0.5) * 0.02;
+      const n = Math.floor((t - 0.5) / 0.5), since = t - 0.5 - n * 0.5;
+      const size = t < 0.5 ? 0 : n % 2 === 0 ? 0.5 : 0.3;
+      return Math.min(1, base + (i < 8 ? size * Math.exp(-since * 8) : 0));
+    });
+    const found = kit.onsets(kicks).filter((e) => e.group === 'low');
+    expect(found.length).toBeGreaterThan(6);
+    for (const e of found) expect(e.strength >= 0.3 && e.strength <= 1).toBe(true);
+    expect(Math.max(...found.map((e) => e.strength))).toBeCloseTo(1, 6);
+    // The small kicks weaker than the big ones, never full.
+    const big = found.filter((e) => Math.floor((e.t - 1_000_500) / 500) % 2 === 0).map((e) => e.strength);
+    const small = found.filter((e) => Math.floor((e.t - 1_000_500) / 500) % 2 === 1).map((e) => e.strength);
+    expect(big.length && small.length).toBeTruthy();
+    expect(Math.min(...big)).toBeGreaterThan(Math.max(...small));
+  });
+});
+
 describe('a frame', () => {
   /** A WebGL2 context that does nothing, so a page's draw runs here. */
   const fakeGl = () => new Proxy({} as Record<string | symbol, unknown>, {
@@ -144,6 +260,23 @@ describe('a frame', () => {
     expect(frame.events.map((e) => [e.group, e.age])).toEqual([['high', 3], ['low', 0.5]]);
     expect(frame.gate).toBe(1);
     expect(frame.push).toBeGreaterThan(0);
+  });
+
+  it('pushes a page on no further than the bound, however many onsets come together', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeGl() as unknown as RenderingContext);
+    vi.spyOn(window, 'setTimeout').mockImplementation(((f: () => void) => { f(); return 0; }) as unknown as typeof setTimeout);
+    let frames = 0;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => { if (frames++ < 1) f(0); return 0; });
+    // Sixteen full-strength onsets over the last 8 s: summed as they are, about eight pushes at once.
+    const many = Array.from({ length: 16 }, (_, i) => `low:${(0.5 + i * 0.5).toFixed(1)}:1`).join(',');
+    let push = 0;
+    load(`?t=2026-06-21T12:00:00Z&events=${many}`).start({
+      name: 'pushes', fps: 30,
+      setup: (k: Record<string, (...a: unknown[]) => number>) => ({ draw: () => { push = k.pushes!({ rise: 0.3, life: 9 }); } }),
+    });
+    document.body.innerHTML = '';
+    expect(push).toBeGreaterThan(1);
+    expect(push).toBeLessThan(1.5);
   });
 
   it("starts each loop and phase, and shifts the shaders' hashes, at a point of the seed's own", () => {

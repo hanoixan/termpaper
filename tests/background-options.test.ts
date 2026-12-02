@@ -109,6 +109,35 @@ describe('the page options area', () => {
     area.element.remove();
   });
 
+  it('keeps an open choice while the panel is shown again unchanged (the window\'s focus going to its list), so a pick other than the first is saved', async () => {
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === 'background_page_manifest'
+      ? [{ id: 'mode', label: 'Pattern', type: 'choice', options: [{ value: 'xy', label: 'X-Y figure' }, { value: 'wave', label: 'Waveform' }, { value: 'knot', label: 'Lissajous knot' }], default: 'xy', live: true },
+        { id: 'tint', label: 'Tint', type: 'colour' }]
+      : null));
+    const area = new PageOptionsArea((address, o) => { saved = withOptions(saved, address, o); }, (address) => optionsOf(saved, address));
+    document.body.appendChild(area.element);
+    area.show('C:/bg/sky.html');
+    await flush();
+    await flush();
+    const select = area.element.querySelector<HTMLSelectElement>('select[data-page-option="mode"]')!;
+    const colour = area.element.querySelector<HTMLInputElement>('input[data-page-option="tint"]')!;
+    expect(select.value).toBe('xy');
+    // Its list opens: on KDE the window loses its focus to it, and Settings is shown again with nothing
+    // changed (as at every change of the window's focus). The open list and the colour's dialog stay.
+    select.focus();
+    area.show('C:/bg/sky.html');
+    area.show('C:/bg/sky.html');
+    expect(select.isConnected).toBe(true);
+    expect(colour.isConnected).toBe(true);
+    select.value = 'knot';
+    select.dispatchEvent(new Event('change'));
+    expect(saved['C:/bg/sky.html']).toEqual({ values: { mode: 'knot' } });
+    // The change saved, the area shows it.
+    area.show('C:/bg/sky.html');
+    expect(area.element.querySelector<HTMLSelectElement>('select[data-page-option="mode"]')!.value).toBe('knot');
+    area.element.remove();
+  });
+
   it('shows the address\'s own value while none is saved, and the window\'s in a pane', async () => {
     forgetManifest('C:/bg/sky.html?deg=45');
     invoke.mockImplementation(() => Promise.resolve([{ id: 'deg', label: 'Facing', type: 'range', min: 0, max: 359, step: 1, default: 180 }, { id: 'fov', label: 'Fov', type: 'range', min: 10, max: 120, step: 1, default: 55 }]));
