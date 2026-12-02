@@ -38,6 +38,28 @@
       "text": "The mouse onto the top edge: not shown at once, shown after an eighth of a second, at the top, over the panes, whose area stays at the top. In Windows' system frame its window buttons are Termpaper's own, the page's to hit, and DWM's are off. The mouse into the bar and out: still shown after half a second, hidden a second after. Back over it before the second is out, it stays.",
       "kind": "auto",
       "run": [
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-reveal",
+            "atPoint": true,
+            "dry": true,
+            "x": 300,
+            "y": 0
+          },
+          "expect": "\"hit\":true"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-reveal",
+            "atPoint": true,
+            "dry": true,
+            "x": 300,
+            "y": 1
+          },
+          "expect": "\"hit\":true"
+        },
         { "method": "ui.hover", "params": { "selector": "#titlebar-reveal" } },
         { "method": "ui.query", "params": { "selector": "html.tp-bar-shown" }, "expect": "^\\[\\]$" },
         { "method": "harness.wait", "params": { "ms": 400 } },
