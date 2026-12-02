@@ -287,6 +287,8 @@ export class PageOptionsArea {
   private address = '';
   private params: PageParam[] = [];
   private asked = 0;
+  /** What the area was last drawn for (its address, the page's settings, and the values saved). */
+  private shown = '';
 
   constructor(
     private readonly save: (address: string, options: PageOptions) => void,
@@ -336,10 +338,16 @@ export class PageOptionsArea {
   private render(): void {
     // A control being dragged or typed in keeps its state: it is drawn again once the panel is.
     if (this.element.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement && document.activeElement.type === 'range') return;
+    const own = this.address ? this.current(this.address) : {};
+    const base = this.address ? this.inherited(this.address) : {};
+    // Drawn again only when what it shows has changed. The panel is shown again at every change of the
+    // settings and of the window's focus, and a choice's list or a colour's dialog takes the window's focus
+    // as it opens (KDE): drawn again then, the open control was thrown away and the pick never reached it.
+    const shows = JSON.stringify([this.address, this.params, own, base]);
+    if (shows === this.shown) return;
+    this.shown = shows;
     this.body.replaceChildren();
     if (!this.address) return;
-    const own = this.current(this.address);
-    const base = this.inherited(this.address);
     const quality = own.quality ?? base.quality ?? DEFAULT_QUALITY;
     const qualityFrom = own.quality !== undefined ? '' : base.quality !== undefined ? " (the window's)" : ' (default)';
     this.body.appendChild(this.slider('quality', 'Quality', 0, 1, 0.01, quality, qualityFrom, (v) => `${Math.round(v * 100)}%`, (v) => this.put({ quality: v })));
