@@ -1024,7 +1024,7 @@
       "id": "claude-hint",
       "title": "Claude Code: what it says about a new line in Termpaper",
       "kind": "auto",
-      "text": "Where Claude Code is installed: ? on its empty prompt shows its shortcuts, and the screen is recorded with what it says of a new line (shift+enter, or backslash then enter, which Claude Code 2.1.332 says in a terminal not on its list, Termpaper among them, though Shift+Enter works: the step before). docs/termpaper-usage.md has the workaround. /terminal-setup is not run: in a terminal it knows it rewrites that terminal's settings, which are the user's.",
+      "text": "Where Claude Code is installed: ? on its empty prompt shows its shortcuts, and the screen is recorded with what it says of a new line (shift+enter, or backslash then enter, which Claude Code 2.1.332 says in a terminal not on its list (2.1.334 says it wrapped over two lines: backslash then enter for newline), Termpaper among them, though Shift+Enter works: the step before). docs/termpaper-usage.md has the workaround. /terminal-setup is not run: in a terminal it knows it rewrites that terminal's settings, which are the user's.",
       "run": [
         {
           "method": "app.which",
@@ -1129,7 +1129,7 @@
           "params": {
             "screen": true
           },
-          "expect": "shift ?\\+ ?enter for newline|\\\\\\\\ then enter for newline"
+          "expect": "shift ?\\+ ?enter for newline|\\\\\\\\\\)? then enter for"
         },
         {
           "method": "os.key",
