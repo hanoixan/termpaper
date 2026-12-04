@@ -1399,9 +1399,8 @@ mod tests {
         assert!(BASH_MARKS_PROMPT
             .contains(r#"case "${PS0-}" in *']133;'*) ;; *) PS0='\e]133;C\a'"${PS0-}" ;; esac"#));
         // Before 4.4, C from a DEBUG trap set once where none is, armed last at each prompt.
-        assert!(
-            BASH_MARKS_PROMPT.contains(r#"[ -z "$(builtin trap -p DEBUG)" ]; then builtin trap '"#)
-        );
+        assert!(BASH_MARKS_PROMPT
+            .contains(r#"[ -z "$(builtin trap -p DEBUG)" ]; then __termpaper_in_pc() {"#));
         assert!(BASH_MARKS_PROMPT.ends_with("__termpaper_ready=1"));
         // A command of the PROMPT_COMMAND's own (a hook put after Termpaper's) takes no C.
         assert!(BASH_MARKS_PROMPT.contains(
@@ -2559,8 +2558,12 @@ mod prompt_mark_tests {
     }
 
     fn check_after(shell: &str, setup: Option<&str>, command: &str) {
-        let (marks, out, from) = marks_around(shell, setup, command);
-        // A prompt the line editor draws again (the Mac's readline did) marks A and B again.
+        let (mut marks, out, from) = marks_around(shell, setup, command);
+        // A prompt the line editor draws again (the Mac's readline did) marks A and B again: after
+        // the command, or before it was typed (the prompt after `setup`), where it is left out.
+        while marks.len() >= 3 && marks[..3] == ["B", "A", "B"] {
+            marks.drain(..2);
+        }
         assert_eq!(
             marks.get(..5).unwrap_or(&marks),
             ["B", "C", "D;0", "A", "B"],
