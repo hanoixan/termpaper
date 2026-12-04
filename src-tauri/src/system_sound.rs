@@ -1074,6 +1074,8 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
+    // `allowed` is the dev harness's alone (background.sound).
+    #[cfg_attr(not(feature = "dev-harness"), allow(unused_imports))]
     pub use crate::system_sound_mac::{allowed, open};
 }
 

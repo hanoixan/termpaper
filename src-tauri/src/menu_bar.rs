@@ -163,6 +163,7 @@ pub fn watch(window: &tauri::WebviewWindow, on: bool) {
 
 /// For the dev harness (`window.menuBar`): what the menu bar is over `window` now, the menu bars found
 /// across it, its frame, and whether it is watched (its bar hidden). Unsupported elsewhere than macOS.
+#[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
 pub fn describe(window: &tauri::WebviewWindow) -> serde_json::Value {
     #[cfg(target_os = "macos")]
     return mac::describe(window);
@@ -445,6 +446,7 @@ mod mac {
         CStr::from_ptr(utf8).to_string_lossy().into_owned()
     }
 
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
     pub fn describe(window: &tauri::WebviewWindow) -> serde_json::Value {
         let number = on_main(window, window_number).flatten();
         let me = on_main(window, layout).flatten();
