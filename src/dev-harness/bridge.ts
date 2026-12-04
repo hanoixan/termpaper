@@ -53,6 +53,7 @@ import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
 import { invoke } from '../invoke';
 import { slidIn } from '../pane-config';
+import { hidePaneMenu } from '../pane-menu';
 import { traceBlinks } from './blink-trace';
 import { keysCapture, keyWalk, keysPress, settingsNav } from './keyboard';
 import { dropPoint, tearTo } from './tab-rejoin';
@@ -538,7 +539,12 @@ async function paneMenuItem(leaf: ViewLeaf, params: Params) {
   const label = textOf(params, 'label');
   const menu = openPaneMenu(leaf);
   const item = [...menu.querySelectorAll<HTMLElement>('.split-menu-item')].find((i) => (i.textContent ?? '').replace(/^[\s✓]+/, '') === label);
-  if (!item) throw new Error(`the pane menu has no ${label}`);
+  if (!item) {
+    // Closed as it fails: left open, the next check's pane.menuItem took it (an open menu is reused), with
+    // this pane's items in it, though it asked another pane's (a new tab's).
+    hidePaneMenu();
+    throw new Error(`the pane menu has no ${label}`);
+  }
   const text = typeof params.text === 'string' ? params.text : '';
   if (params.clipboard === 'system') return paneMenuItemSystem(leaf, item, label, text);
   if (params.clipboard === 'outside') return paneMenuItemOutside(leaf, item, label, text);

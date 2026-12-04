@@ -218,16 +218,22 @@ fn bash_hooks(cwd: &str, has_cwd: bool, inherited: &str) -> Option<String> {
 /// a command starts to run, added to `PS0` (bash 4.4 and later). An older bash (the Mac's 3.2) has no
 /// `PS0`: its C comes from a DEBUG trap, set once at the first prompt where no DEBUG trap is set
 /// already (with one of the user's, there is no C, so no command is taken), which marks the first
-/// command after each prompt, `__termpaper_ready` set last in the `PROMPT_COMMAND`; the
-/// `PROMPT_COMMAND`'s own first command (after an empty line) is no command. A prompt that has marks of its own (Starship, oh-my-posh, an
+/// command after each prompt, `__termpaper_ready` set last in the `PROMPT_COMMAND`. A command of the
+/// `PROMPT_COMMAND`'s own (`__termpaper_in_pc`: one of the commands its `;`, newlines, `|`, `||` and
+/// `&&` separate, as bash-preexec tells them) is no command, and leaves the trap armed: a hook put after
+/// Termpaper's (a `.bashrc`'s `PROMPT_COMMAND="$PROMPT_COMMAND; history -a"`, a theme's) runs after
+/// the trap is armed, and took the C, the command typed next getting none (so it was not kept). After
+/// an empty line, `BASH_MARKS_END` disarms it, so no later command of the `PROMPT_COMMAND` (one in a
+/// `{ }`, say, which `__termpaper_in_pc` does not tell) takes it. A command typed that is one of the
+/// `PROMPT_COMMAND`'s (`history -a`) takes no C either. A prompt that has marks of its own (Starship, oh-my-posh, an
 /// editor's integration: `]133;` in it) is left as it is, and so is one already given them, so they
 /// are added once; the user's own `PS1` and `PS0` are kept, after A and before B, and before C. A
 /// mark sent twice by two integrations is harmless: the history takes a command from the last B to
 /// the first C after it, and a second C or D finds nothing to take.
-const BASH_MARKS_END: &str = r#"__termpaper_st=${__termpaper_st-$?}; [ -z "${__termpaper_marked-}" ] || builtin printf '\e]133;D;%s\a' "$__termpaper_st"; __termpaper_marked=1; unset __termpaper_st"#;
+const BASH_MARKS_END: &str = r#"__termpaper_st=${__termpaper_st-$?}; unset __termpaper_ready; [ -z "${__termpaper_marked-}" ] || builtin printf '\e]133;D;%s\a' "$__termpaper_st"; __termpaper_marked=1; unset __termpaper_st"#;
 
 /// See `BASH_MARKS_END`.
-const BASH_MARKS_PROMPT: &str = r#"case "${PS1-}" in *']133;'*) ;; *) PS1='\[\e]133;A\a\]'"${PS1-}"'\[\e]133;B\a\]' ;; esac; case "${PS0-}" in *']133;'*) ;; *) PS0='\e]133;C\a'"${PS0-}" ;; esac; [ -n "${__termpaper_dbg+x}" ] || { __termpaper_dbg=; if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )) && [ -z "$(builtin trap -p DEBUG)" ]; then builtin trap '[ -z "${__termpaper_ready-}" ] || { unset __termpaper_ready; case "$BASH_COMMAND" in __termpaper_st=*) ;; *) builtin printf "\e]133;C\a" ;; esac; }' DEBUG; fi; }; __termpaper_ready=1"#;
+const BASH_MARKS_PROMPT: &str = r#"case "${PS1-}" in *']133;'*) ;; *) PS1='\[\e]133;A\a\]'"${PS1-}"'\[\e]133;B\a\]' ;; esac; case "${PS0-}" in *']133;'*) ;; *) PS0='\e]133;C\a'"${PS0-}" ;; esac; [ -n "${__termpaper_dbg+x}" ] || { __termpaper_dbg=; if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )) && [ -z "$(builtin trap -p DEBUG)" ]; then __termpaper_in_pc() { local nl=$'\n' r p; r=${PROMPT_COMMAND//$nl/;}; r=${r//&&/;}; r=${r//|/;}; r="$r;"; while [ -n "$r" ]; do p=${r%%;*}; r=${r#*;}; while :; do case "$p" in [[:space:]]*|[{\(][[:space:]]*) p=${p#?} ;; *[[:space:]]) p=${p%?} ;; *) break ;; esac; done; [ "$p" != "$1" ] || return 0; done; return 1; }; builtin trap '[ -z "${__termpaper_ready-}" ] || __termpaper_in_pc "$BASH_COMMAND" || { unset __termpaper_ready; builtin printf "\e]133;C\a"; }' DEBUG; fi; }; __termpaper_ready=1"#;
 
 /// bash `PROMPT_COMMAND` that reports the working directory as a Windows path
 /// (OSC 9;9): `cygpath -w` under Git Bash, `wslpath -w` under WSL, run only when
@@ -1378,7 +1384,10 @@ mod tests {
             pc.ends_with(&format!(";starship_precmd;{BASH_MARKS_PROMPT}")),
             "{pc}"
         );
-        assert!(BASH_MARKS_END.starts_with(r#"__termpaper_st=${__termpaper_st-$?};"#));
+        // The status first; then the DEBUG trap disarmed (an empty line: no later command of the
+        // PROMPT_COMMAND's takes the C).
+        assert!(BASH_MARKS_END
+            .starts_with(r#"__termpaper_st=${__termpaper_st-$?}; unset __termpaper_ready;"#));
         // D only after the first prompt, with the status kept.
         assert!(BASH_MARKS_END.contains(
             r#"[ -z "${__termpaper_marked-}" ] || builtin printf '\e]133;D;%s\a' "$__termpaper_st""#
@@ -1390,10 +1399,13 @@ mod tests {
         assert!(BASH_MARKS_PROMPT
             .contains(r#"case "${PS0-}" in *']133;'*) ;; *) PS0='\e]133;C\a'"${PS0-}" ;; esac"#));
         // Before 4.4, C from a DEBUG trap set once where none is, armed last at each prompt.
-        assert!(
-            BASH_MARKS_PROMPT.contains(r#"[ -z "$(builtin trap -p DEBUG)" ]; then builtin trap '"#)
-        );
+        assert!(BASH_MARKS_PROMPT
+            .contains(r#"[ -z "$(builtin trap -p DEBUG)" ]; then __termpaper_in_pc() {"#));
         assert!(BASH_MARKS_PROMPT.ends_with("__termpaper_ready=1"));
+        // A command of the PROMPT_COMMAND's own (a hook put after Termpaper's) takes no C.
+        assert!(BASH_MARKS_PROMPT.contains(
+            r#"builtin trap '[ -z "${__termpaper_ready-}" ] || __termpaper_in_pc "$BASH_COMMAND" || { unset __termpaper_ready; builtin printf"#
+        ));
         // An inherited hook that marks already (a Termpaper in a Termpaper's pane): no second set.
         let marked = bash_hooks(BASH_CWD_REPORT_POSIX, false, "printf '\\e]133;A\\a'").unwrap();
         assert!(
@@ -2546,8 +2558,12 @@ mod prompt_mark_tests {
     }
 
     fn check_after(shell: &str, setup: Option<&str>, command: &str) {
-        let (marks, out, from) = marks_around(shell, setup, command);
-        // A prompt the line editor draws again (the Mac's readline did) marks A and B again.
+        let (mut marks, out, from) = marks_around(shell, setup, command);
+        // A prompt the line editor draws again (the Mac's readline did) marks A and B again: after
+        // the command, or before it was typed (the prompt after `setup`), where it is left out.
+        while marks.len() >= 3 && marks[..3] == ["B", "A", "B"] {
+            marks.drain(..2);
+        }
         assert_eq!(
             marks.get(..5).unwrap_or(&marks),
             ["B", "C", "D;0", "A", "B"],
@@ -2630,5 +2646,17 @@ mod prompt_mark_tests {
     #[test]
     fn the_macs_bash_marks_its_prompts() {
         check("/bin/bash", "echo marks-ok\r");
+    }
+
+    /// A hook put after Termpaper's (a `.bashrc` appending to `PROMPT_COMMAND`, as many do) runs after
+    /// the DEBUG trap is armed: it takes no C, the command typed next does.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macs_bash_marks_its_prompts_with_a_hook_after_termpapers() {
+        check_after(
+            "/bin/bash",
+            Some("PROMPT_COMMAND=\"$PROMPT_COMMAND; history -a\"\r"),
+            "echo marks-ok\r",
+        );
     }
 }

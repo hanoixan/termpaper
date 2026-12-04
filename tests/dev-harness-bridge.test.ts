@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { answer, type Outside, type Tabs } from '../src/dev-harness/bridge';
 import type { Settings } from '../src/settings';
+import { paneMenuShown, showPaneMenu } from '../src/pane-menu';
 
 vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(), listen: vi.fn() }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: vi.fn() }));
@@ -171,6 +172,15 @@ describe('the dev harness bridge', () => {
       { tag: 'input', id: undefined, className: 'box', text: '', shown: false, disabled: false, checked: true, value: 'on' },
     ]);
     root.remove();
+  });
+
+  it("closes the pane menu when it has no item named, so the next pane's menu is its own", async () => {
+    const { tabs, out } = fixture();
+    // A pane's menu left open (pane.menuItem reuses an open one), its items another pane's.
+    showPaneMenu({ at: { x: 0, y: 0 } }, (menu) => menu.item('echo bash-pane', () => {}));
+    expect(paneMenuShown()).toBe(true);
+    await expect(answer(tabs, 'main', 'pane.menuItem', { label: 'echo zsh-pane' }, out)).rejects.toThrow('the pane menu has no echo zsh-pane');
+    expect(paneMenuShown()).toBe(false);
   });
 
   it('finds a pane by what it shows', async () => {
