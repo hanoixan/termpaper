@@ -186,9 +186,13 @@ const TEXT_LIMIT = 200;
 
 /** The page's elements `selector` matches: their tag, id, class, text and whether they show. */
 function query(root: ParentNode, selector: string, rects = false) {
+  const doc = root instanceof Document ? root : (root as Node).ownerDocument ?? document;
+  // The page's rows above the screen's top (frame.ts `hang`: Windows' system frame, maximized).
+  const hang = parseFloat(doc.documentElement.style.getPropertyValue('--tp-frame-hang')) || 0;
   return [...root.querySelectorAll<HTMLElement>(selector)].slice(0, QUERY_LIMIT).map((e) => ({
-    // With `rects`, where it is in the page (CSS px), for the Rust side's hit test there.
-    ...(rects ? { rect: (({ left, top, width, height }) => ({ left, top, width, height }))(e.getBoundingClientRect()) } : {}),
+    // With `rects`, where it is in the page (CSS px), for the Rust side's hit test there, and its top against
+    // the screen's top row (`screenTop`: the page's top less the rows above the screen).
+    ...(rects ? { rect: (({ left, top, width, height }) => ({ left, top, width, height, screenTop: top - hang }))(e.getBoundingClientRect()) } : {}),
     tag: e.tagName.toLowerCase(),
     id: e.id || undefined,
     className: typeof e.className === 'string' && e.className ? e.className : undefined,
