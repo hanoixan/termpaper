@@ -39,7 +39,7 @@ and over undocumented macOS calls.
 - In macOS's full screen with the bar hiding: the menu bar, the title bar and Termpaper's bar come down
   together, stay down together while the pointer is on any of them or in a menu opened from the bar, and
   go up together.
-- The bar's dropdowns work there: the shell dropdown (+ and [+]) and the window set manager.
+- The bar's dropdowns work there: the shell dropdown (+ and [+]).
 - Everything outside macOS's full screen is unchanged: Windows, Linux, the Mac's windowed and zoomed
   windows, and full screen with the setting off.
 
@@ -137,10 +137,9 @@ the HTML dropdowns are unchanged.
 - **Shell dropdown (+ and [+])**: the shells; a "Templates" section; for [+] a "Presets" section (headers
   are disabled items). Deleting a template or preset (the × in the HTML list) becomes a "Delete" submenu at
   the end listing them *(builder's call, see below)*.
-- **Window set manager**: *(pending the user's answer, see Open questions)*. As a native menu: the sets
-  (the current one checked; choosing one loads it, where the panel selects on click and loads on
-  double-click), then New..., Update, Auto-update (checked when on), and a "Delete" submenu.
-- **Not affected**: the gear opens the Settings panel, not a menu; a tab's right-click opens nothing (the
+- **Not affected**: the window set manager keeps its panel (the user's decision: a panel does not need
+  the bars to stay down, unlike a dropdown; once it is open the bars go up by macOS's rules and the panel
+  stays). Likewise the gear opens the Settings panel, not a menu; a tab's right-click opens nothing (the
   browser's menu is suppressed, context-menu.ts); a tab's hover preview is not a menu.
 - **Keyboard**: Enter on + or [+] in tab focus mode opens the native menu; the system's menu keyboard
   (arrows, Enter, Escape, type-to-select) replaces `.dropdown-item-focused` there. Focus returns to the
@@ -177,11 +176,10 @@ stays shown while the popup is open, and after it closes the usual HIDE_MS rule 
   does not visibly lag the title bar.
 - Wording of menu items, matching edit_menu.rs's names where they overlap (New Tab With and so on).
 
-## Open questions (the user's)
+## Decided by the user
 
-1. The window set manager in macOS's full screen: a native menu (sets, New..., Update, Auto-update,
-   Delete submenu; no hover × or double-click), or keep its panel (the bars then go up once the pointer is
-   about 135 pt down, i.e. inside the panel)? Recommended: the native menu.
+- The window set manager keeps its panel in macOS's full screen: anything that opens a panel does not need
+  the bars to stay down; only dropdowns do.
 
 ## Calls made in this document (the designer's, to check)
 
