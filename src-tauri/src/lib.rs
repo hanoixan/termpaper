@@ -80,6 +80,7 @@ mod menu_bar;
 #[cfg(feature = "dev-harness")]
 mod os_input;
 mod pane_idle;
+mod popup_menu;
 mod pty;
 mod pty_capture;
 pub(crate) mod recycle;
@@ -1596,6 +1597,7 @@ fn app_commands() -> (
         window_frame,
         window_bar_hidden,
         edit_menu::app_menu_model,
+        popup_menu::popup_menu,
         edit_menu::app_menu_items,
         window_set_mica,
         window_set_strip_height,
