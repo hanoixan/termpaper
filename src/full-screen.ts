@@ -20,8 +20,11 @@
  *
  * In macOS's full screen the app can put the bar in the full screen title bar's own window (an accessory of it,
  * src-tauri/src/full_screen_bar.rs): macOS keeps its menu bar and title bar down while the pointer is on it, so
- * they, the bar and the bar's dropdowns come down, stay and go up together. The app tells the page when it is
- * there (BAR_ACCESSORY_APP_EVENT), and reads of the menu bar's place (MENU_BAR_APP_EVENT) then come from it.
+ * they, the bar and the bar's dropdowns come down, stay and go up together. The accessory is a transparent view
+ * over the place the page draws its bar at, handing the mouse (moves, presses, drags, the wheel) on to the page,
+ * so the bar under it works as anywhere else. The app tells the page when it is there
+ * (BAR_ACCESSORY_APP_EVENT), and reads of the menu bar's place (MENU_BAR_APP_EVENT) then come from it: `down`
+ * while the accessory shows, `top` its top.
  * While it is, the + and [+] lists open as native macOS menus (native-menu.ts): one of them open holds the bar
  * shown like the HTML list does.
  *

@@ -11,6 +11,10 @@
 //! and slides down to the screen's top. `read` says whether one is down over the window, and where its
 //! bottom is against the page's top (full screen's title bar, a window of the app's own under it, too).
 //! A menu bar always shown is above a zoomed window, not over it: that is not down.
+//!
+//! In macOS's full screen the bar is put in the title bar's own window while it hides (full_screen_bar.rs):
+//! while it is there, its readings (the same `EVENT`) come from it, and this watch stands down for the window,
+//! reading nothing; it serves the zoom, and full screen without that accessory.
 
 use serde::Serialize;
 
@@ -92,7 +96,7 @@ pub struct Reading {
 
 impl Reading {
     /// Whether the page must hear `next` after this.
-    fn changed(&self, next: &Reading) -> bool {
+    pub(crate) fn changed(&self, next: &Reading) -> bool {
         self.down != next.down || (next.down && (self.top - next.top).abs() >= 0.5)
     }
 }
@@ -261,6 +265,12 @@ mod mac {
             }
             if window.app_handle().get_webview_window(&label).is_none() {
                 break;
+            }
+            // The bar in full screen's title bar window: its readings are the accessory's (which says the
+            // menu bar is up as it goes).
+            if crate::full_screen_bar::attached(&label) {
+                last = Reading::default();
+                continue;
             }
             if frame.is_none() || age >= FRAME_TICKS {
                 frame = frame_of(number);
@@ -477,6 +487,7 @@ mod mac {
             "menuBars": bars.len(),
             "menuBarRects": bars,
             "reading": reading,
+            "accessory": crate::full_screen_bar::mac::describe(window),
         })
     }
 }

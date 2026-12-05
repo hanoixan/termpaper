@@ -68,6 +68,9 @@ mod flatpak;
 mod flow;
 pub mod frame;
 mod frontend_log;
+// The bar in macOS's full screen title bar window; elsewhere its state's rules are the tests' alone.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod full_screen_bar;
 mod image;
 mod input;
 mod installer;
@@ -2052,6 +2055,7 @@ pub fn run() {
                     .state::<session::ReadyWindows>()
                     .forget(window.label());
                 crash::forget(window.label());
+                full_screen_bar::forget(window.label());
                 recycle::forget(window.label());
                 background_page::forget(window.label());
                 system_sound::forget(window.app_handle(), window.label());
@@ -2078,6 +2082,8 @@ pub fn run() {
         })
         .setup(move |app| {
             recycle::start(app.handle());
+            // macOS: each window entering and leaving full screen heard (full_screen_bar.rs).
+            full_screen_bar::install(app.handle());
             // KDE on Wayland: KWin scripts an ended Termpaper left loaded, unloaded (kwin.rs).
             kwin::clean_stale_watches();
             // Opened before GTK (`open_log_early`); else Tauri's own path, now.
