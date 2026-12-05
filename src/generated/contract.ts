@@ -67,6 +67,7 @@ export const APP_COMMANDS = [
   'window_bar_hidden',
   'app_menu_model',
   'app_menu_items',
+  'popup_menu',
   'window_set_mica',
   'window_set_strip_height',
   'window_resize_from_top',
