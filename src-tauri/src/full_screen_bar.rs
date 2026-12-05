@@ -111,14 +111,31 @@ pub fn attached(label: &str) -> bool {
     states().get(label).is_some_and(|s| s.attached)
 }
 
-/// The tab strip's height the window's page asked for (CSS px): the catcher is as high.
+/// The tab strip's height the window's page asked for (CSS px): the catcher is as high, made so at once
+/// when it is attached (and an attach that failed is tried again).
 pub fn strip_height(window: &tauri::WebviewWindow, height: f64) {
     if height.is_finite() && height > 0.0 {
         STRIPS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(window.label().to_string(), height);
+        #[cfg(target_os = "macos")]
+        mac::strip_changed(window);
     }
+}
+
+/// Whether the window `label`'s accessory belongs on it and is not attached (an attach that failed).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn wanted_unattached(label: &str) -> bool {
+    states()
+        .get(label)
+        .is_some_and(|s| should_attach(s.hidden, s.full_screen) && !s.attached)
+}
+
+/// Whether `pointer` is one of `recorded` (a view or a layer `clear` already took).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn recorded<T>(recorded: impl IntoIterator<Item = *const T>, pointer: *const T) -> bool {
+    recorded.into_iter().any(|p| std::ptr::eq(p, pointer))
 }
 
 /// The window's notifications of full screen, heard for every window (macOS; nothing elsewhere).
@@ -160,6 +177,9 @@ pub mod mac {
     const SLOW: f64 = 0.25;
     /// How long after the toolbar window last moved the timer stays fast.
     const MOVING: Duration = Duration::from_millis(500);
+    /// An attach that failed (no web view yet, say) is tried again this often, this many times.
+    const RETRY: Duration = Duration::from_millis(250);
+    const RETRIES: u32 = 8;
 
     /// The class names of the toolbar window's own backgrounds, hidden while the accessory is there (the
     /// title bar's background and decoration, the scroll pocket's backdrop, glass and effect views).
@@ -245,6 +265,8 @@ pub mod mac {
         web_view: Retained<AnyObject>,
         controller: Retained<AnyObject>,
         catcher: Retained<AnyObject>,
+        /// The catcher's height (points).
+        height: f64,
         timer: Option<Retained<AnyObject>>,
         interval: f64,
         last: Option<Reading>,
@@ -291,19 +313,84 @@ pub mod mac {
         let change = super::apply(&mut all, &label, hidden, full);
         drop(all);
         match change {
-            Some(true) => {
-                if let Err(why) = unsafe { attach(window) } {
-                    crate::applog::warn(&format!(
-                        "window {label}: the bar is not put in full screen's title bar: {why}"
-                    ));
-                    if let Some(s) = super::states().get_mut(&label) {
-                        s.attached = false;
-                    }
-                }
-            }
+            Some(true) => try_attach(window, 0),
             Some(false) => detach(&label),
             None => {}
         }
+    }
+
+    /// Attaches the accessory while it still belongs (main thread), the `attempt`th time. Failed, it is tried
+    /// again RETRY later, up to RETRIES times (the page's next strip height tries too); warned of only once.
+    fn try_attach(window: &tauri::WebviewWindow, attempt: u32) {
+        let label = window.label().to_string();
+        let wanted = super::states()
+            .get(&label)
+            .is_some_and(|s| super::should_attach(s.hidden, s.full_screen));
+        if !wanted {
+            return;
+        }
+        let result = unsafe { attach(window) };
+        let ok = result.is_ok();
+        if let Some(s) = super::states().get_mut(&label) {
+            s.attached = ok;
+        }
+        let Err(why) = result else {
+            return;
+        };
+        if attempt == 0 {
+            crate::applog::warn(&format!(
+                "window {label}: the bar is not put in full screen's title bar: {why} (trying again up to {RETRIES} times)"
+            ));
+        }
+        if attempt < RETRIES {
+            let w = window.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(RETRY);
+                let again = w.clone();
+                let _ = w.run_on_main_thread(move || try_attach(&again, attempt + 1));
+            });
+        }
+    }
+
+    /// The page asked for a strip height: the catcher made as high, or an attach that failed tried again.
+    pub fn strip_changed(window: &tauri::WebviewWindow) {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let label = w.label().to_string();
+            if super::wanted_unattached(&label) {
+                try_attach(&w, RETRIES);
+            } else {
+                fit(&label);
+            }
+        });
+    }
+
+    /// The catcher as high as the page's strip by its zoom now (main thread), when that changed.
+    fn fit(label: &str) {
+        let parts = ATTACHED.with(|all| {
+            all.borrow()
+                .get(label)
+                .map(|a| (a.catcher.clone(), a.web_view.clone(), a.height))
+        });
+        let Some((catcher, web_view, height)) = parts else {
+            return;
+        };
+        let want = unsafe { bar_height(label, &web_view) };
+        if (want - height).abs() < 0.01 {
+            return;
+        }
+        unsafe {
+            let frame: NSRect = msg_send![&*catcher, frame];
+            let _: () = msg_send![&*catcher, setFrameSize: NSSize::new(frame.size.width, want)];
+        }
+        ATTACHED.with(|all| {
+            if let Some(a) = all.borrow_mut().get_mut(label) {
+                a.height = want;
+            }
+        });
+        crate::applog::info(&format!(
+            "window {label}: the bar in full screen's title bar is {want} pt high now"
+        ));
     }
 
     /// The page's web view in `view`'s tree.
@@ -324,7 +411,7 @@ pub mod mac {
     }
 
     /// The catcher's height in points: the page's tab strip, by the page's zoom.
-    unsafe fn bar_height(label: &str, web_view: *mut AnyObject) -> f64 {
+    unsafe fn bar_height(label: &str, web_view: &AnyObject) -> f64 {
         let css = super::STRIPS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -360,7 +447,7 @@ pub mod mac {
         let web_view = find_web_view(content).ok_or("no web view")?;
         let class = catcher_class().ok_or("the catcher's class could not be made")?;
         let frame: NSRect = msg_send![w, frame];
-        let height = bar_height(&label, web_view);
+        let height = bar_height(&label, &*web_view);
         let rect = NSRect::new(
             NSPoint::new(0.0, 0.0),
             NSSize::new(frame.size.width, height),
@@ -404,6 +491,7 @@ pub mod mac {
                     web_view,
                     controller,
                     catcher,
+                    height,
                     timer: Some(timer),
                     interval: SLOW,
                     last: None,
@@ -574,6 +662,8 @@ pub mod mac {
             }
             return;
         };
+        // The page's zoom may have changed (its strip height comes with strip_changed).
+        fit(label);
         let m = unsafe { measure(&catcher, &ns_window, &web_view) };
         let now = Instant::now();
         let mut emit = None;
@@ -728,8 +818,12 @@ pub mod mac {
                     return true;
                 }
                 let _: () = msg_send![view, setHidden: true];
-                if let Some(v) = Retained::retain(view as *const AnyObject as *mut AnyObject) {
-                    hidden.push(v);
+                // Shown again by AppKit after a move: hidden again, recorded once.
+                let pointer = view as *const AnyObject;
+                if !super::recorded(hidden.iter().map(|v| &**v as *const AnyObject), pointer) {
+                    if let Some(v) = Retained::retain(pointer as *mut AnyObject) {
+                        hidden.push(v);
+                    }
                 }
                 false
             },
@@ -742,10 +836,17 @@ pub mod mac {
                 if colour.is_null() || CGColorGetAlpha(colour) <= 0.0 {
                     return;
                 }
-                CFRetain(colour as *const c_void);
                 let none: *const CGColor = std::ptr::null();
                 let _: () = msg_send![&*layer, setBackgroundColor: none];
-                layers.push((layer, colour));
+                // A layer given a background again: cleared again, its first colour the one put back.
+                let pointer = &*layer as *const AnyObject;
+                if !super::recorded(
+                    layers.iter().map(|(l, _)| &**l as *const AnyObject),
+                    pointer,
+                ) {
+                    CFRetain(colour as *const c_void);
+                    layers.push((layer, colour));
+                }
             },
         );
     }
@@ -1112,6 +1213,30 @@ mod tests {
         assert_eq!(apply(&mut state, "a", Some(false), None), None);
         // Nothing attached yet: nothing to detach either.
         assert_eq!(apply(&mut state, "c", Some(false), Some(true)), None);
+    }
+
+    #[test]
+    fn an_attach_that_failed_is_wanted_again() {
+        let label = "wanted-unattached-test";
+        apply(&mut states(), label, Some(true), Some(true));
+        // apply marks it attached as it asks for the attach; the attach failed.
+        states().get_mut(label).unwrap().attached = false;
+        assert!(wanted_unattached(label));
+        states().get_mut(label).unwrap().attached = true;
+        assert!(!wanted_unattached(label));
+        apply(&mut states(), label, Some(false), None);
+        assert!(!wanted_unattached(label));
+        forget(label);
+        assert!(!wanted_unattached(label));
+    }
+
+    #[test]
+    fn recorded_pointers_are_found_once() {
+        let (a, b) = (1u8, 2u8);
+        let seen = [&a as *const u8];
+        assert!(recorded(seen, &a as *const u8));
+        assert!(!recorded(seen, &b as *const u8));
+        assert!(!recorded(std::iter::empty(), &a as *const u8));
     }
 
     #[test]
