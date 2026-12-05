@@ -7,7 +7,8 @@
 //! view as high as the bar (the catcher) that is part of that window, so macOS keeps everything down while the
 //! pointer is on it. The page draws its bar where the catcher is, and the catcher hands every mouse event it
 //! gets (moves, presses, drags, the wheel) on to the page's web view at the same screen point, so the bar
-//! under it works as anywhere else. The toolbar window's own backgrounds are hidden meanwhile, so the page
+//! under it works as anywhere else. The toolbar window's own backgrounds are hidden meanwhile, and the window's
+//! title bar made transparent with its title hidden (its look before put back at the detach), so the page
 //! shows through.
 //!
 //! The page is told the accessory is there (`EVENT`), and while it is, readings of the bar's place come from
@@ -207,6 +208,9 @@ pub mod mac {
     const SLOW: f64 = 0.25;
     /// How long after the toolbar window last moved the timer stays fast.
     const MOVING: Duration = Duration::from_millis(500);
+    /// How long after the first `down` since the attach what the toolbar window looks like is logged again
+    /// (its slide settled).
+    const SETTLED: Duration = Duration::from_secs(1);
     /// An attach that failed (no web view yet, say) is tried again this often, this many times.
     const RETRY: Duration = Duration::from_millis(250);
     const RETRIES: u32 = 8;
@@ -280,6 +284,41 @@ pub mod mac {
         separator: isize,
     }
 
+    /// The window's title bar look before the accessory was attached: while it is, the title bar is
+    /// transparent, its title hidden and its separator gone (as in the spike's window), so AppKit paints no
+    /// title bar material over the accessory in the full screen toolbar window.
+    struct TitlebarLook {
+        transparent: bool,
+        visibility: isize,
+        separator: isize,
+    }
+
+    /// NSWindowTitleHidden and NSTitlebarSeparatorStyleNone.
+    const TITLE_HIDDEN: isize = 1;
+    const SEPARATOR_NONE: isize = 1;
+
+    /// Makes `w`'s title bar transparent, its title hidden and its separator gone, giving its look before.
+    unsafe fn make_titlebar_clear(w: &AnyObject) -> TitlebarLook {
+        let transparent: bool = msg_send![w, titlebarAppearsTransparent];
+        let visibility: isize = msg_send![w, titleVisibility];
+        let separator: isize = msg_send![w, titlebarSeparatorStyle];
+        let _: () = msg_send![w, setTitlebarAppearsTransparent: true];
+        let _: () = msg_send![w, setTitleVisibility: TITLE_HIDDEN];
+        let _: () = msg_send![w, setTitlebarSeparatorStyle: SEPARATOR_NONE];
+        TitlebarLook {
+            transparent,
+            visibility,
+            separator,
+        }
+    }
+
+    /// `w`'s title bar look as `make_titlebar_clear` found it.
+    unsafe fn restore_titlebar(w: &AnyObject, look: &TitlebarLook) {
+        let _: () = msg_send![w, setTitlebarAppearsTransparent: look.transparent];
+        let _: () = msg_send![w, setTitleVisibility: look.visibility];
+        let _: () = msg_send![w, setTitlebarSeparatorStyle: look.separator];
+    }
+
     #[derive(Default)]
     struct Clear {
         window: Option<SavedWindow>,
@@ -305,7 +344,11 @@ pub mod mac {
         showing: bool,
         /// What the toolbar window looks like was logged at the first `down` since the attach.
         described: bool,
+        /// When that was, until it is logged again SETTLED later.
+        first_down: Option<Instant>,
         clear: Clear,
+        /// The window's title bar look before the attach (put back at the detach).
+        look: TitlebarLook,
     }
 
     thread_local! {
@@ -514,6 +557,8 @@ pub mod mac {
         let _: () = msg_send![&*controller, setLayoutAttribute: 4isize];
         let _: () = msg_send![&*controller, setAutomaticallyAdjustsSize: false];
         let _: () = msg_send![&*controller, setFullScreenMinHeight: 0.0f64];
+        // No title bar material over the accessory (the page's bar shows through it).
+        let look = make_titlebar_clear(&*w);
         let _: () = msg_send![w, addTitlebarAccessoryViewController: &*controller];
         let ns_window = Retained::retain(w).ok_or("no NSWindow")?;
         let web_view = Retained::retain(web_view).ok_or("no web view")?;
@@ -535,10 +580,14 @@ pub mod mac {
                     moved_at: Instant::now(),
                     showing: false,
                     described: false,
+                    first_down: None,
                     clear: Clear::default(),
+                    look,
                 },
             )
         });
+        // The title bar's look changed: the toolbar window's backgrounds hidden again at once.
+        clear_now(&label);
         crate::applog::info(&format!(
             "window {label}: the bar is in full screen's title bar ({height} pt high)"
         ));
@@ -561,6 +610,7 @@ pub mod mac {
             }
             restore(&mut a.clear);
             let _: () = msg_send![&*a.controller, removeFromParentViewController];
+            restore_titlebar(&a.ns_window, &a.look);
         }
         crate::applog::info(&format!(
             "window {label}: the bar is out of full screen's title bar"
@@ -588,7 +638,29 @@ pub mod mac {
             if let Some(timer) = a.timer.take() {
                 let _: () = unsafe { msg_send![&*timer, invalidate] };
             }
+            unsafe { restore_titlebar(&a.ns_window, &a.look) };
         }
+    }
+
+    /// The toolbar window's backgrounds of `label`'s accessory hidden now, if it is in one (main thread).
+    fn clear_now(label: &str) {
+        let parts = ATTACHED.with(|all| {
+            all.borrow()
+                .get(label)
+                .map(|a| (a.catcher.clone(), a.ns_window.clone(), a.web_view.clone()))
+        });
+        let Some((catcher, ns_window, web_view)) = parts else {
+            return;
+        };
+        let m = unsafe { measure(&catcher, &ns_window, &web_view) };
+        let Some((tw, _)) = m.toolbar else {
+            return;
+        };
+        ATTACHED.with(|all| {
+            if let Some(a) = all.borrow_mut().get_mut(label) {
+                unsafe { clear(&mut a.clear, &catcher, &tw) };
+            }
+        });
     }
 
     /// A timer in the main run loop's common modes (so it runs while a menu tracks) reading `label`'s
@@ -706,6 +778,7 @@ pub mod mac {
         let mut emit = None;
         let mut reschedule = None;
         let mut describe_now = false;
+        let mut settled_now = false;
         ATTACHED.with(|all| {
             let mut all = all.borrow_mut();
             let Some(a) = all.get_mut(label) else {
@@ -721,7 +794,15 @@ pub mod mac {
             a.showing = m.reading.down;
             if m.reading.down && !a.described {
                 a.described = true;
+                a.first_down = Some(now);
                 describe_now = true;
+            }
+            if a
+                .first_down
+                .is_some_and(|at| now.duration_since(at) >= SETTLED)
+            {
+                a.first_down = None;
+                settled_now = true;
             }
             if let Some((tw, _)) = &m.toolbar {
                 let other = a
@@ -761,6 +842,14 @@ pub mod mac {
             crate::applog::info(&format!(
                 "window {label}: full screen's title bar first down: {}",
                 d.to_json()
+            ));
+        }
+        if settled_now {
+            // Once per attach, its slide settled: the title bar's look and its views (the hand run's evidence).
+            let mut d = unsafe { description(&catcher, &ns_window, &web_view) }.to_json();
+            unsafe { add_titlebar_look(&mut d, &catcher, &ns_window) };
+            crate::applog::info(&format!(
+                "window {label}: full screen's title bar settled: {d}"
             ));
         }
         if let Some(reading) = emit {
@@ -1249,6 +1338,66 @@ pub mod mac {
             background_alpha,
             showing,
         }
+    }
+
+    /// The first view in `view`'s tree whose class is named `name`.
+    unsafe fn find_view(view: &AnyObject, name: &str) -> Option<Retained<AnyObject>> {
+        if class_name(view) == name {
+            return Retained::retain(view as *const AnyObject as *mut AnyObject);
+        }
+        let subviews: Retained<AnyObject> = msg_send![view, subviews];
+        let count: usize = msg_send![&*subviews, count];
+        (0..count).find_map(|i| {
+            let sub: *mut AnyObject = msg_send![&*subviews, objectAtIndex: i];
+            if sub.is_null() {
+                None
+            } else {
+                find_view(&*sub, name)
+            }
+        })
+    }
+
+    /// `d` with the window's title bar look (`titlebarAppearsTransparent`, `titleVisibility`) and the toolbar
+    /// window's NSTitlebarView's subviews, one level deep (class, hidden, frame).
+    unsafe fn add_titlebar_look(
+        d: &mut serde_json::Value,
+        catcher: &AnyObject,
+        ns_window: &AnyObject,
+    ) {
+        let transparent: bool = msg_send![ns_window, titlebarAppearsTransparent];
+        let visibility: isize = msg_send![ns_window, titleVisibility];
+        d["titlebarAppearsTransparent"] = serde_json::Value::Bool(transparent);
+        d["titleVisibility"] = serde_json::json!(if visibility == TITLE_HIDDEN {
+            "hidden"
+        } else {
+            "visible"
+        });
+        let tw: Option<Retained<AnyObject>> = msg_send![catcher, window];
+        let titlebar = tw
+            .as_deref()
+            .and_then(|tw| root(tw))
+            .and_then(|r| find_view(&r, "NSTitlebarView"));
+        d["titlebarViewSubviews"] = match titlebar {
+            Some(view) => {
+                let subviews: Retained<AnyObject> = msg_send![&*view, subviews];
+                let count: usize = msg_send![&*subviews, count];
+                let list: Vec<serde_json::Value> = (0..count)
+                    .filter_map(|i| {
+                        let sub: *mut AnyObject = msg_send![&*subviews, objectAtIndex: i];
+                        let sub = sub.as_ref()?;
+                        let hidden: bool = msg_send![sub, isHidden];
+                        let frame: NSRect = msg_send![sub, frame];
+                        Some(serde_json::json!({
+                            "class": class_name(sub),
+                            "hidden": hidden,
+                            "frame": rect(frame),
+                        }))
+                    })
+                    .collect();
+                serde_json::Value::Array(list)
+            }
+            None => serde_json::Value::Null,
+        };
     }
 
     // ----- the dev harness -----
