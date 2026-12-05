@@ -330,6 +330,18 @@ html.tp-bar-hidden.tp-bar-shown.tp-bar-under-menu #titlebar { transform: transla
 /* In the full screen title bar's window it follows the accessory's readings (negative tops while it slides), every
    display frame while that moves: no slide of its own to lag behind it. */
 html.tp-bar-hidden.tp-bar-accessory #titlebar { transition: none; }
+/* The title bar above it is transparent meanwhile (full_screen_bar.rs): the window buttons' row filled with the bar's
+   own background, up past the menu bar (which covers the rest). Clicks go through it. */
+html.tp-bar-hidden.tp-bar-accessory #titlebar::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  height: 200px;
+  background: inherit;
+  pointer-events: none;
+}
 html.tp-bar-hidden.tp-frame-windows #titlebar-controls { display: flex; }
 html.tp-bar-hidden.tp-frame-windows #titlebar { padding-right: 0; }
 

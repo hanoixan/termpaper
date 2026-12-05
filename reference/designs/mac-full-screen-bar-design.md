@@ -95,6 +95,13 @@ _NSTitlebarDecorationView, the scroll pocket's backdrop and visual effect views)
 `isOpaque = false` with a clear background; repeat after each resize, as AppKit re-shows them (spike
 `applyClear`). The window buttons (close, minimise, zoom) stay macOS's own.
 
+While attached, the window itself is also set as the spike's was: `titlebarAppearsTransparent = YES`,
+`titleVisibility = hidden`, `titlebarSeparatorStyle = none` (its earlier values put back at the detach).
+Without that, a system-frame window (no full-size content view, its title shown) has AppKit paint the
+title bar's material across the toolbar window over the transparent accessory, covering the page's bar
+even with every background view hidden. The page fills the title strip above the bar (the window buttons'
+row, now transparent) with the bar's own background (`#titlebar::before` under `tp-bar-accessory`).
+
 Detach on `windowWillExitFullScreen` or when the bar stops hiding.
 
 ### 2. The page draws its bar where the accessory is
