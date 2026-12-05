@@ -36,7 +36,7 @@ describe('full screen mode', () => {
     full.dispose();
     vi.useRealTimers();
     document.body.replaceChildren();
-    root().remove('tp-bar-hidden', 'tp-bar-shown', 'tp-bar-under-menu');
+    root().remove('tp-bar-hidden', 'tp-bar-shown', 'tp-bar-under-menu', 'tp-bar-accessory');
     document.documentElement.style.removeProperty('--tp-bar-under');
   });
 
@@ -144,10 +144,88 @@ describe('full screen mode', () => {
     expect(root().contains('tp-bar-shown')).toBe(false);
   });
 
+  it("a negative top outside the title bar's window is the page's top", () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    menuBar(true, -20);
+    expect(full.state).toMatchObject({ shown: true, under: 0 });
+    expect(root().contains('tp-bar-under-menu')).toBe(false);
+  });
+
+  it("in the full screen title bar's window the bar follows the accessory exactly, up and down", () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    full.setAccessory(true);
+    expect(root().contains('tp-bar-accessory')).toBe(true);
+    // Sliding in from above the page's top, then down, then back up a little: each reading's top, not the deepest.
+    menuBar(true, -32);
+    expect(full.state).toMatchObject({ shown: true, under: -32 });
+    expect(root().contains('tp-bar-under-menu')).toBe(true);
+    expect(under()).toBe('-32px');
+    menuBar(true, 40);
+    expect(under()).toBe('40px');
+    menuBar(true, 10);
+    expect(under()).toBe('10px');
+    expect(full.state.under).toBe(10);
+    menuBar(true, -23);
+    expect(under()).toBe('-23px');
+    // Held while down, the mouse in and out (forwarded moves).
+    enter(bar);
+    leave(bar);
+    vi.advanceTimersByTime(HIDE_MS * 3);
+    expect(full.state.shown).toBe(true);
+    // Up: hidden at once, even with the mouse in the bar.
+    enter(bar);
+    menuBar(false);
+    expect(full.state).toMatchObject({ shown: false, under: 0 });
+    expect(root().contains('tp-bar-under-menu')).toBe(false);
+    expect(under()).toBe('');
+    vi.advanceTimersByTime(HIDE_MS * 3);
+    expect(full.state.shown).toBe(false);
+  });
+
+  it("in the title bar's window the keyboard holds the bar at the accessory while down, at the top once it is up", () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    full.setAccessory(true);
+    menuBar(true, 40);
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: true }));
+    expect(full.state).toMatchObject({ shown: true, keys: true, under: 40 });
+    menuBar(true, 20);
+    expect(full.state.under).toBe(20);
+    menuBar(false);
+    expect(full.state).toMatchObject({ shown: true, keys: true, under: 0 });
+    expect(root().contains('tp-bar-under-menu')).toBe(false);
+    // Down again, and the keyboard leaving: it stays with the accessory, and hides as that goes up.
+    menuBar(true, 30);
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: false }));
+    expect(full.state).toMatchObject({ shown: true, keys: false, under: 30 });
+    menuBar(false);
+    expect(full.state.shown).toBe(false);
+  });
+
+  it("out of the title bar's window while above the page's top, the bar is back in the page; today's rules again", () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    full.setAccessory(true);
+    menuBar(true, -10);
+    full.setAccessory(false);
+    expect(root().contains('tp-bar-accessory')).toBe(false);
+    expect(full.state.under).toBe(0);
+    // The app's up reading after the detach: the mouse's second again.
+    menuBar(false);
+    vi.advanceTimersByTime(HIDE_MS - 100);
+    expect(full.state.shown).toBe(true);
+    vi.advanceTimersByTime(100);
+    expect(full.state.shown).toBe(false);
+  });
+
   it("reads the app's menu bar in the page's CSS px", () => {
     expect(menuBarInPage({ down: true, top: 30, height: 1000 }, 800)).toEqual({ down: true, top: 24 });
     expect(menuBarInPage({ down: true, top: 30, height: 0 }, 800)).toEqual({ down: true, top: 30 });
-    expect(menuBarInPage({ down: true, top: -5, height: 1000 }, 1000)).toEqual({ down: true, top: 0 });
+    // The accessory's top above the page's while it slides: kept negative (FullScreen takes it as 0 elsewhere).
+    expect(menuBarInPage({ down: true, top: -5, height: 1000 }, 1000)).toEqual({ down: true, top: -5 });
+    expect(menuBarInPage({ down: true, top: -0.2, height: 1000 }, 1000)).toEqual({ down: true, top: 0 });
     expect(menuBarInPage({ down: false, top: 30, height: 1000 }, 1000)).toEqual({ down: false, top: 0 });
     expect(menuBarInPage({}, 1000)).toEqual({ down: false, top: 0 });
   });

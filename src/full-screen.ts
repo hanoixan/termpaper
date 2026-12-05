@@ -24,7 +24,11 @@
  * over the place the page draws its bar at, handing the mouse (moves, presses, drags, the wheel) on to the page,
  * so the bar under it works as anywhere else. The app tells the page when it is there
  * (BAR_ACCESSORY_APP_EVENT), and reads of the menu bar's place (MENU_BAR_APP_EVENT) then come from it: `down`
- * while the accessory shows, `top` its top.
+ * while the accessory shows, `top` its top (negative while it slides in or out above the page's top). The bar
+ * then follows the accessory exactly, with no slide of its own: at `top` at each reading, shown while it is
+ * down and hidden as soon as it is up (the bars go up together; no second's hold for the mouse, whose hover
+ * the forwarded events can leave stale). The keyboard in the bar holds it once the accessory is up, at the
+ * top as anywhere else.
  * While it is, the + and [+] lists open as native macOS menus (native-menu.ts): one of them open holds the bar
  * shown like the HTML list does.
  *
@@ -46,6 +50,8 @@ const SHOWN = 'tp-bar-shown';
 /** The class on the document element while the bar shows under macOS's menu bar, and how far down it is. */
 const UNDER_MENU = 'tp-bar-under-menu';
 const UNDER_VAR = '--tp-bar-under';
+/** The class on the document element while the bar is in the full screen title bar's window: no slide of its own. */
+const ACCESSORY = 'tp-bar-accessory';
 
 /** The event tab-focus-mode.ts sends as the tab strip's focus mode starts (detail true) and ends (false). */
 export const BAR_KEYS_EVENT = 'termpaper-bar-keys';
@@ -81,20 +87,25 @@ export const BAR_ACCESSORY_EVENT = 'termpaper-bar-accessory';
 /** What MENU_BAR_EVENT tells. */
 export interface MenuBar {
   down: boolean;
-  /** CSS px from the page's top to the bottom of the menu bar (and full screen's title bar); 0 when up. */
+  /**
+   * CSS px from the page's top to the bottom of the menu bar (and full screen's title bar); 0 when up. From the
+   * full screen title bar's accessory, its top: negative while it slides above the page's top.
+   */
   top: number;
 }
 
 /**
  * The app's reading (MENU_BAR_APP_EVENT: `top` and the page's `height` in points) in the page's CSS px, the page
- * `innerHeight` CSS px high (points and CSS px differ by the page's zoom).
+ * `innerHeight` CSS px high (points and CSS px differ by the page's zoom). `top` keeps its sign: the accessory's
+ * is negative while it slides (FullScreen takes negatives as 0 outside the accessory).
  */
 export function menuBarInPage(reading: { down?: unknown; top?: unknown; height?: unknown }, innerHeight: number): MenuBar {
   const down = reading.down === true;
-  const top = typeof reading.top === 'number' && Number.isFinite(reading.top) ? Math.max(0, reading.top) : 0;
+  const top = typeof reading.top === 'number' && Number.isFinite(reading.top) ? reading.top : 0;
   const height = typeof reading.height === 'number' && reading.height > 0 ? reading.height : 0;
   const scale = height > 0 && innerHeight > 0 ? innerHeight / height : 1;
-  return { down, top: down ? Math.round(top * scale) : 0 };
+  // `+ 0`: a small negative rounds to -0, which is 0.
+  return { down, top: down ? Math.round(top * scale) + 0 : 0 };
 }
 
 /** The bar's lists and menus that are its own while they show (its new tab list, its shell picker). */
@@ -105,7 +116,7 @@ export class FullScreen {
   private maximized = false;
   /** macOS's menu bar is down over the window's top (MENU_BAR_EVENT). */
   private menuDown = false;
-  /** How far down the shown bar is (CSS px): under macOS's menu bar, else 0. */
+  /** How far down the shown bar is (CSS px): under macOS's menu bar (the accessory's top: negative while it slides), else 0. */
   private under = 0;
   /** The mouse is in the bar (its mouseenter and mouseleave). */
   private mouseIn = false;
@@ -176,6 +187,8 @@ export class FullScreen {
     this.keys = keys;
     if (!this.hidden) return;
     if (keys) this.show(true);
+    // In the full screen title bar's window, down: it stays with the accessory (hidden as that goes up).
+    else if (this.inAccessory && this.menuDown) return;
     // Left for a pane: hidden at once, unless the mouse or one of the bar's lists still holds it. Held by a
     // list (a native menu too), it hides a second after the list is gone, as when the mouse leaves.
     else if (!this.bar.matches(':hover')) {
@@ -206,14 +219,19 @@ export class FullScreen {
    * macOS's menu bar came down over the window's top (`down`, `top` CSS px from the page's top to its bottom,
    * full screen's title bar included) or went up. Down while the bar hides: the bar shows at once, under it,
    * and follows it down as it slides in. Up: the bar stays where it is while the mouse or the keyboard is in
-   * it, and hides a second after the mouse is out of it, as the top edge's does.
+   * it, and hides a second after the mouse is out of it, as the top edge's does. With the bar in the full
+   * screen title bar's window (`followAccessory`) it follows the accessory instead.
    */
   setMenuBar(down: boolean, top = 0): void {
     this.menuDown = down;
     if (!this.hidden) return;
+    if (this.inAccessory) {
+      this.followAccessory(down, top);
+      return;
+    }
     if (down) {
       this.show(true);
-      this.setUnder(Math.max(this.under, top));
+      this.setUnder(Math.max(this.under, top, 0));
       return;
     }
     if (this.shown && this.hideTimer === null && !this.mouseIn && !this.bar.matches(':hover')) {
@@ -227,6 +245,28 @@ export class FullScreen {
    */
   setAccessory(on: boolean): void {
     this.inAccessory = on;
+    this.doc.documentElement.classList.toggle(ACCESSORY, on);
+    // Out of it while above the page's top (sliding): back in the page.
+    if (!on && this.under < 0) this.setUnder(0);
+  }
+
+  /**
+   * The accessory's reading: `down` with its top `top` CSS px from the page's (negative while it slides in or
+   * out above it), or up. Down: the bar shows at once, exactly there. Up: it hides at once, as the bars all go
+   * up together, whatever the mouse; held only by the keyboard, at the top as when the bar is not there.
+   */
+  private followAccessory(down: boolean, top: number): void {
+    if (down) {
+      this.show(true);
+      this.setUnder(top);
+      return;
+    }
+    if (this.keys) {
+      this.show(true);
+      this.setUnder(0);
+      return;
+    }
+    this.show(false);
   }
 
   /** The bar is in the full screen title bar's window: its lists open as native menus. */
@@ -238,8 +278,8 @@ export class FullScreen {
     if (px === this.under) return;
     this.under = px;
     const root = this.doc.documentElement;
-    root.classList.toggle(UNDER_MENU, px > 0);
-    if (px > 0) root.style.setProperty(UNDER_VAR, `${px}px`);
+    root.classList.toggle(UNDER_MENU, px !== 0);
+    if (px !== 0) root.style.setProperty(UNDER_VAR, `${px}px`);
     else root.style.removeProperty(UNDER_VAR);
   }
 

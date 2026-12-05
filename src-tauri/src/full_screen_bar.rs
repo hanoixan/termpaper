@@ -38,6 +38,10 @@ pub struct State {
 
 static STATES: LazyLock<Mutex<HashMap<String, State>>> = LazyLock::new(Mutex::default);
 
+/// Each window's NSWindow (its address), by label: filled as its state is made (`mac::on_main`, from a command),
+/// read by full screen's notifications, which must not ask Tauri for a window (`mac::install`).
+static NS_WINDOWS: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Mutex::default);
+
 /// The tab strip's height each window's page asked for (CSS px, `frame::set_strip_height`).
 static STRIPS: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(Mutex::default);
 
@@ -138,6 +142,28 @@ fn recorded<T>(recorded: impl IntoIterator<Item = *const T>, pointer: *const T) 
     recorded.into_iter().any(|p| std::ptr::eq(p, pointer))
 }
 
+/// The window `label`'s NSWindow is at `address` (0: none).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn remember_ns_window(label: &str, address: usize) {
+    if address != 0 {
+        NS_WINDOWS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(label.to_string(), address);
+    }
+}
+
+/// The label of the window whose NSWindow is at `address`, if one is remembered.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn label_of_ns_window(address: usize) -> Option<String> {
+    NS_WINDOWS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(_, a)| **a == address)
+        .map(|(label, _)| label.clone())
+}
+
 /// The window's notifications of full screen, heard for every window (macOS; nothing elsewhere).
 pub fn install(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
@@ -149,6 +175,10 @@ pub fn install(app: &tauri::AppHandle) {
 /// The window `label` is gone.
 pub fn forget(label: &str) {
     states().remove(label);
+    NS_WINDOWS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(label);
     STRIPS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -273,6 +303,8 @@ pub mod mac {
         toolbar_frame: Option<Rect>,
         moved_at: Instant,
         showing: bool,
+        /// What the toolbar window looks like was logged at the first `down` since the attach.
+        described: bool,
         clear: Clear,
     }
 
@@ -304,11 +336,15 @@ pub mod mac {
     /// The state changed (main thread): the accessory attached or detached as it now belongs.
     fn on_main(window: &tauri::WebviewWindow, hidden: Option<bool>, full: Option<bool>) {
         let label = window.label().to_string();
+        let ns = ns_window(window);
+        // Its NSWindow kept for full screen's notifications, which must not ask Tauri for it (`install`).
+        if let Some(w) = ns {
+            super::remember_ns_window(&label, w as usize);
+        }
         let mut all = super::states();
         // A window first heard of: whether it is in full screen read from it (its notifications after).
         let full = full.or_else(|| {
-            (!all.contains_key(&label))
-                .then(|| ns_window(window).is_some_and(|w| unsafe { in_full_screen(w) }))
+            (!all.contains_key(&label)).then(|| ns.is_some_and(|w| unsafe { in_full_screen(w) }))
         });
         let change = super::apply(&mut all, &label, hidden, full);
         drop(all);
@@ -498,6 +534,7 @@ pub mod mac {
                     toolbar_frame: None,
                     moved_at: Instant::now(),
                     showing: false,
+                    described: false,
                     clear: Clear::default(),
                 },
             )
@@ -668,6 +705,7 @@ pub mod mac {
         let now = Instant::now();
         let mut emit = None;
         let mut reschedule = None;
+        let mut describe_now = false;
         ATTACHED.with(|all| {
             let mut all = all.borrow_mut();
             let Some(a) = all.get_mut(label) else {
@@ -681,6 +719,10 @@ pub mod mac {
             }
             let came_down = m.reading.down && !a.showing;
             a.showing = m.reading.down;
+            if m.reading.down && !a.described {
+                a.described = true;
+                describe_now = true;
+            }
             if let Some((tw, _)) = &m.toolbar {
                 let other = a
                     .clear
@@ -713,6 +755,14 @@ pub mod mac {
                 reschedule = Some((want, a.timer.take()));
             }
         });
+        if describe_now {
+            // Once per attach, its backgrounds just cleared: whether they really are (the hand run's evidence).
+            let d = unsafe { description(&catcher, &ns_window, &web_view) };
+            crate::applog::info(&format!(
+                "window {label}: full screen's title bar first down: {}",
+                d.to_json()
+            ));
+        }
         if let Some(reading) = emit {
             let _ = window.emit_to(label, crate::menu_bar::EVENT, reading);
         }
@@ -1073,7 +1123,8 @@ pub mod mac {
 
     // ----- full screen's notifications -----
 
-    /// Hears every window enter macOS's full screen and start to leave it (main queue).
+    /// Hears every window enter macOS's full screen and start to leave it (main queue): windows whose state was
+    /// made (`on_main` remembers their NSWindow), told on a later turn of the event loop.
     pub fn install(app: &tauri::AppHandle) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| unsafe {
@@ -1092,13 +1143,24 @@ pub mod mac {
                     if object.is_null() {
                         return;
                     }
-                    let window = app
-                        .webview_windows()
-                        .into_values()
-                        .find(|w| ns_window(w) == Some(object));
-                    if let Some(window) = window {
-                        super::full_screen(&window, on);
-                    }
+                    // No Tauri call here: the notification can come in the middle of Tauri's own work
+                    // on the window (its close leaving full screen, with the runtime's windows borrowed), and
+                    // a window's handle asked for on the main thread is answered at once, in that borrow.
+                    // The label from the windows remembered, and the rest on a later turn of the event loop:
+                    // posted from another thread, so it is queued (on the main thread it would run now).
+                    let Some(label) = super::label_of_ns_window(object as usize) else {
+                        return;
+                    };
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        let later = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            // Gone meanwhile (closed): nothing to do.
+                            if let Some(window) = later.get_webview_window(&label) {
+                                super::full_screen(&window, on);
+                            }
+                        });
+                    });
                 });
                 let name = NSString::from_str(name);
                 let none: Option<&AnyObject> = None;
@@ -1115,11 +1177,83 @@ pub mod mac {
         });
     }
 
+    // ----- what the toolbar window looks like -----
+
+    /// What the accessory and the toolbar window look like now: the catcher on the screen (AppKit's
+    /// coordinates), its reading, the toolbar window's frame, whether it is opaque and its background's alpha,
+    /// and the class names of its background views that still show (none may: they would be a grey band over
+    /// the page).
+    struct Description {
+        frame: Option<Rect>,
+        reading: Reading,
+        toolbar: Option<Rect>,
+        opaque: Option<bool>,
+        background_alpha: Option<f64>,
+        showing: Vec<String>,
+    }
+
+    impl Description {
+        fn to_json(&self) -> serde_json::Value {
+            serde_json::json!({
+                "accessoryFrame": self.frame,
+                "toolbarWindow": self.toolbar,
+                "toolbarOpaque": self.opaque,
+                "toolbarBackgroundAlpha": self.background_alpha,
+                "reading": self.reading,
+                "visibleBackgroundViews": self.showing,
+            })
+        }
+    }
+
+    /// The accessory's `Description` (main thread).
+    unsafe fn description(
+        catcher: &AnyObject,
+        ns_window: &AnyObject,
+        web_view: &AnyObject,
+    ) -> Description {
+        let m = measure(catcher, ns_window, web_view);
+        let mut showing = Vec::new();
+        let mut opaque = None;
+        let mut background_alpha = None;
+        if let Some((tw, _)) = m.toolbar.as_ref() {
+            opaque = Some(msg_send![&**tw, isOpaque]);
+            let background: Option<Retained<AnyObject>> = msg_send![&**tw, backgroundColor];
+            background_alpha = background.map(|c| {
+                let alpha: f64 = msg_send![&*c, alphaComponent];
+                alpha
+            });
+            if let Some(root) = root(tw) {
+                walk(
+                    &root,
+                    catcher,
+                    &mut |view| {
+                        let is_hidden: bool = msg_send![view, isHidden];
+                        if is_hidden {
+                            return false;
+                        }
+                        if is_background(view) {
+                            showing.push(class_name(view));
+                            return false;
+                        }
+                        true
+                    },
+                    &mut |_| {},
+                );
+            }
+        }
+        Description {
+            frame: m.frame,
+            reading: m.reading,
+            toolbar: m.toolbar.map(|t| t.1),
+            opaque,
+            background_alpha,
+            showing,
+        }
+    }
+
     // ----- the dev harness -----
 
-    /// For the dev harness (in `window.menuBar`): whether the accessory is attached, the catcher on the screen
-    /// (AppKit's coordinates), its reading, and the class names of the toolbar window's background views that
-    /// still show (none may: they would be a grey band over the page).
+    /// For the dev harness (in `window.menuBar`): whether the accessory is attached, and its `Description`.
     #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
     pub fn describe(window: &tauri::WebviewWindow) -> serde_json::Value {
         let (tx, rx) = mpsc::channel();
@@ -1132,42 +1266,24 @@ pub mod mac {
                     .map(|a| (a.catcher.clone(), a.ns_window.clone(), a.web_view.clone()))
             });
             let answer = parts.map(|(catcher, ns_window, web_view)| unsafe {
-                let m = measure(&catcher, &ns_window, &web_view);
-                let mut showing = Vec::new();
-                if let Some(root) = m.toolbar.as_ref().and_then(|(tw, _)| root(tw)) {
-                    walk(
-                        &root,
-                        &catcher,
-                        &mut |view| {
-                            let is_hidden: bool = msg_send![view, isHidden];
-                            if is_hidden {
-                                return false;
-                            }
-                            if is_background(view) {
-                                showing.push(class_name(view));
-                                return false;
-                            }
-                            true
-                        },
-                        &mut |_| {},
-                    );
-                }
-                (m.frame, m.reading, m.toolbar.map(|t| t.1), showing)
+                description(&catcher, &ns_window, &web_view).to_json()
             });
             let _ = tx.send(answer);
         });
-        let answer = rx.recv_timeout(Duration::from_secs(1)).ok().flatten();
-        let (frame, reading, toolbar, showing) = match answer {
-            Some((frame, reading, toolbar, showing)) => (frame, Some(reading), toolbar, showing),
-            None => (None, None, None, Vec::new()),
-        };
-        serde_json::json!({
-            "attached": attached,
-            "accessoryFrame": frame,
-            "toolbarWindow": toolbar,
-            "reading": reading,
-            "visibleBackgroundViews": showing,
-        })
+        let mut answer = rx
+            .recv_timeout(Duration::from_secs(1))
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| {
+                serde_json::json!({
+                    "accessoryFrame": null,
+                    "toolbarWindow": null,
+                    "reading": null,
+                    "visibleBackgroundViews": [],
+                })
+            });
+        answer["attached"] = serde_json::Value::Bool(attached);
+        answer
     }
 }
 
@@ -1228,6 +1344,18 @@ mod tests {
         assert!(!wanted_unattached(label));
         forget(label);
         assert!(!wanted_unattached(label));
+    }
+
+    #[test]
+    fn ns_windows_are_found_by_address_until_forgotten() {
+        let label = "ns-window-test";
+        remember_ns_window(label, 0);
+        assert_eq!(label_of_ns_window(0), None);
+        remember_ns_window(label, 0x5eed_0000);
+        assert_eq!(label_of_ns_window(0x5eed_0000).as_deref(), Some(label));
+        assert_eq!(label_of_ns_window(0x5eed_0008), None);
+        forget(label);
+        assert_eq!(label_of_ns_window(0x5eed_0000), None);
     }
 
     #[test]
