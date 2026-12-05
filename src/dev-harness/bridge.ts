@@ -104,8 +104,17 @@ type Params = Record<string, unknown>;
 /** The native menu the page asked for and nobody has answered (ui.popupMenu, ui.choosePopup). */
 let pendingPopup: { items: MenuItem[]; choose: (id: string | null) => void } | null = null;
 
-// The native menus (native-menu.ts) are the harness's to answer: a real one takes the mouse.
-setPopupStandIn((items) => new Promise((resolve) => { pendingPopup = { items, choose: resolve }; }));
+/**
+ * The native menus (native-menu.ts) the harness's to answer (`on`), as a real one takes the mouse, or the app's
+ * own again: only while a check asks (ui.barAccessory's `standIn`), so a dev-harness build's own clicks, a hand
+ * check's, open the real menu. A menu still waiting when the stand-in goes is closed with no choice.
+ */
+function popupStandIn(on: boolean): void {
+  const pending = pendingPopup;
+  pendingPopup = null;
+  pending?.choose(null);
+  setPopupStandIn(on ? (items) => new Promise((resolve) => { pendingPopup = { items, choose: resolve }; }) : null);
+}
 
 function numberOf(params: Params, key: string): number | undefined {
   const value = params[key];
@@ -1367,9 +1376,13 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'ui.barAccessory': {
       // The bar taken for in the full screen title bar's window (or out of it), as main.ts would learn it from
       // the app (full_screen_bar.rs): its + and [+] lists are native menus there.
+      // `standIn`: its native menus answered by ui.popupMenu and ui.choosePopup until it goes off (or is told
+      // again without), never shown.
       const on = params.on === true;
+      const standIn = on && params.standIn === true;
+      popupStandIn(standIn);
       document.dispatchEvent(new CustomEvent(BAR_ACCESSORY_EVENT, { detail: on }));
-      return { on };
+      return { on, standIn };
     }
     case 'ui.popupMenu':
       // The native menu the page asked for and nobody has chosen from.

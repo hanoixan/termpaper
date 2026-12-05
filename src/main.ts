@@ -653,8 +653,13 @@ async function main() {
     const openNewMenu = async (mode: NewButtonMode, anchor: HTMLElement): Promise<void> => {
       const box = anchor.getBoundingClientRect();
       const items = newDropdownItems(mode, menuShells.map((s) => s.name), menuTemplates, menuPresets);
+      // What had the keyboard (a pane's terminal, from a click on the button) gets it back once the menu is gone;
+      // never the button. From tab focus mode nothing had it: the mode's end gave the pane the keyboard already.
+      const before = document.activeElement;
       const id = await popupMenu(items, box.left, box.bottom);
-      anchor.focus({ preventScroll: true });
+      if (before instanceof HTMLElement && before !== document.body && before !== anchor && before.isConnected && document.activeElement !== before) {
+        before.focus({ preventScroll: true });
+      }
       // The bar left the title bar's window while the menu was open: the choice is not the user's now.
       const choice = id === null || !barInAccessory() ? null : parseChoice(id);
       if (!choice) return;

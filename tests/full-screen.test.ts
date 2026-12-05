@@ -283,6 +283,31 @@ describe('full screen mode', () => {
     }
   });
 
+  it('the keyboard leaving the bar while a native popup is open hides it a second after the popup closes', async () => {
+    full.setOn(true);
+    full.setMaximized(true);
+    full.setAccessory(true);
+    document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: true }));
+    expect(full.state.shown).toBe(true);
+    let answer!: (id: string | null) => void;
+    setPopupStandIn(() => new Promise((resolve) => { answer = resolve; }));
+    try {
+      const chosen = popupMenu([{ id: 'shell:zsh', label: 'zsh' }], 0, 0);
+      // Tab focus mode ends as the menu opens: the popup still holds the bar.
+      document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: false }));
+      expect(full.state).toMatchObject({ shown: true, keys: false });
+      vi.advanceTimersByTime(HIDE_MS * 3);
+      expect(full.state.shown).toBe(true);
+      answer(null);
+      await chosen;
+      // No mouse ever left the bar: the timer the keyboard armed hides it.
+      vi.advanceTimersByTime(HIDE_MS);
+      expect(full.state.shown).toBe(false);
+    } finally {
+      setPopupStandIn(null);
+    }
+  });
+
   it("setAccessory(false) while hidden keeps the bar's state; the document's event sets it too", () => {
     full.setOn(true);
     full.setMaximized(true);

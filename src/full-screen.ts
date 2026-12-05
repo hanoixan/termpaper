@@ -176,8 +176,12 @@ export class FullScreen {
     this.keys = keys;
     if (!this.hidden) return;
     if (keys) this.show(true);
-    // Left for a pane: hidden at once, unless the mouse or one of the bar's lists still holds it.
-    else if (!this.bar.matches(':hover') && !this.doc.querySelector(BAR_POPUPS) && !popupOpen()) this.show(false);
+    // Left for a pane: hidden at once, unless the mouse or one of the bar's lists still holds it. Held by a
+    // list (a native menu too), it hides a second after the list is gone, as when the mouse leaves.
+    else if (!this.bar.matches(':hover')) {
+      if (this.doc.querySelector(BAR_POPUPS) || popupOpen()) this.hideTimer ??= setTimeout(() => this.hideUnlessHeld(), HIDE_MS);
+      else this.show(false);
+    }
   }
 
   /** Stops hearing the document (the bar's own listeners go with it). */
