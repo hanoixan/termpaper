@@ -121,10 +121,7 @@ mod mac {
         *CLASS.get_or_init(|| {
             let mut builder = ClassBuilder::new(c"TermpaperMenuTarget", NSObject::class())?;
             unsafe {
-                builder.add_method(
-                    sel!(choose:),
-                    choose as extern "C-unwind" fn(_, _, _),
-                );
+                builder.add_method(sel!(choose:), choose as extern "C-unwind" fn(_, _, _));
             }
             Some(builder.register())
         })
@@ -178,7 +175,12 @@ mod mac {
 
     /// Shows the menu over the window's web view at `x`, `y` (points from its top left), on the main thread,
     /// and answers the chosen item's id once it has closed.
-    pub async fn popup(window: &tauri::WebviewWindow, entries: Vec<Entry>, x: f64, y: f64) -> Option<String> {
+    pub async fn popup(
+        window: &tauri::WebviewWindow,
+        entries: Vec<Entry>,
+        x: f64,
+        y: f64,
+    ) -> Option<String> {
         if entries.is_empty() || !x.is_finite() || !y.is_finite() {
             return None;
         }
@@ -193,7 +195,9 @@ mod mac {
             };
             let _ = tx.send(chosen);
         }) {
-            crate::applog::warn(&format!("window {label}: the native menu was not shown: {e}"));
+            crate::applog::warn(&format!(
+                "window {label}: the native menu was not shown: {e}"
+            ));
             return None;
         }
         rx.await.ok().flatten()
@@ -213,7 +217,8 @@ mod mac {
         };
         CHOSEN.with(|c| *c.borrow_mut() = None);
         let none: Option<&AnyObject> = None;
-        let _: bool = msg_send![&*menu, popUpMenuPositioningItem: none, atLocation: at, inView: view];
+        let _: bool =
+            msg_send![&*menu, popUpMenuPositioningItem: none, atLocation: at, inView: view];
         let chosen = CHOSEN.with(|c| c.borrow_mut().take());
         drop(target);
         chosen

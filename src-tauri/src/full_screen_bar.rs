@@ -337,7 +337,11 @@ pub mod mac {
         } else {
             1.0
         };
-        css * if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 }
+        css * if zoom.is_finite() && zoom > 0.0 {
+            zoom
+        } else {
+            1.0
+        }
     }
 
     /// Attaches the accessory to the window (main thread).
@@ -357,7 +361,10 @@ pub mod mac {
         let class = catcher_class().ok_or("the catcher's class could not be made")?;
         let frame: NSRect = msg_send![w, frame];
         let height = bar_height(&label, web_view);
-        let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(frame.size.width, height));
+        let rect = NSRect::new(
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(frame.size.width, height),
+        );
         let catcher: Allocated<AnyObject> = msg_send![class, alloc];
         let catcher: Retained<AnyObject> = msg_send![catcher, initWithFrame: rect];
         // As wide as the title bar.
@@ -932,8 +939,14 @@ pub mod mac {
                 ] {
                     builder.add_method(s, mouse as extern "C-unwind" fn(_, _, _));
                 }
-                builder.add_method(sel!(mouseEntered:), crossing as extern "C-unwind" fn(_, _, _));
-                builder.add_method(sel!(mouseExited:), crossing as extern "C-unwind" fn(_, _, _));
+                builder.add_method(
+                    sel!(mouseEntered:),
+                    crossing as extern "C-unwind" fn(_, _, _),
+                );
+                builder.add_method(
+                    sel!(mouseExited:),
+                    crossing as extern "C-unwind" fn(_, _, _),
+                );
                 builder.add_method(sel!(scrollWheel:), scroll as extern "C-unwind" fn(_, _, _));
                 builder.add_method(
                     sel!(cursorUpdate:),
@@ -1044,9 +1057,7 @@ pub mod mac {
         });
         let answer = rx.recv_timeout(Duration::from_secs(1)).ok().flatten();
         let (frame, reading, toolbar, showing) = match answer {
-            Some((frame, reading, toolbar, showing)) => {
-                (frame, Some(reading), toolbar, showing)
-            }
+            Some((frame, reading, toolbar, showing)) => (frame, Some(reading), toolbar, showing),
             None => (None, None, None, Vec::new()),
         };
         serde_json::json!({
