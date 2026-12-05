@@ -293,21 +293,24 @@ pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
 
 /// Full screen mode (src/full-screen.ts): the window's bar hides (`hidden`) or is back. In Windows' system
 /// frame DWM's caption buttons and its frame under the strip are taken off meanwhile, and the page told the
-/// room the frame now leaves (`windows::set_bar_hidden`); on macOS the menu bar coming down over the
-/// window's top is watched meanwhile (menu_bar.rs), in either frame; elsewhere the page alone hides the bar.
+/// room the frame now leaves (`windows::set_bar_hidden`); on macOS the bar goes into full screen's title bar
+/// window while the window is in macOS's full screen (full_screen_bar.rs), and the menu bar coming down over
+/// the window's top is watched meanwhile (menu_bar.rs), in either frame; elsewhere the page alone hides the bar.
 pub fn set_bar_hidden(window: &tauri::WebviewWindow, hidden: bool) {
     #[cfg(windows)]
     if system() {
         windows::set_bar_hidden(window, hidden);
     }
+    crate::full_screen_bar::bar_hidden(window, hidden);
     crate::menu_bar::watch(window, hidden);
 }
 
 /// The page's tabs want a strip `height` CSS px high (Settings' tab font sizes). Windows, the system's frame:
 /// DWM's frame is extended under all of it (`windows::set_strip_height`); nothing elsewhere, where the page
-/// draws its strip itself.
-#[cfg_attr(not(windows), allow(unused_variables))]
+/// draws its strip itself. macOS: the bar's catcher in full screen's title bar window is as high
+/// (full_screen_bar.rs).
 pub fn set_strip_height(window: &tauri::WebviewWindow, height: f64) {
+    crate::full_screen_bar::strip_height(window, height);
     #[cfg(windows)]
     if system() && height.is_finite() && height > 0.0 {
         windows::set_strip_height(window, height);

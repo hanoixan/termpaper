@@ -62,7 +62,8 @@ import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
 import { appMenuCheck } from './app-menu-check';
-import { MENU_BAR_EVENT, SYSTEM_FULL_SCREEN_EVENT } from '../full-screen';
+import { BAR_ACCESSORY_EVENT, MENU_BAR_EVENT, SYSTEM_FULL_SCREEN_EVENT } from '../full-screen';
+import { popupOpen, setPopupStandIn, type MenuItem } from '../native-menu';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -99,6 +100,21 @@ const outside: Outside = {
 };
 
 type Params = Record<string, unknown>;
+
+/** The native menu the page asked for and nobody has answered (ui.popupMenu, ui.choosePopup). */
+let pendingPopup: { items: MenuItem[]; choose: (id: string | null) => void } | null = null;
+
+/**
+ * The native menus (native-menu.ts) the harness's to answer (`on`), as a real one takes the mouse, or the app's
+ * own again: only while a check asks (ui.barAccessory's `standIn`), so a dev-harness build's own clicks, a hand
+ * check's, open the real menu. A menu still waiting when the stand-in goes is closed with no choice.
+ */
+function popupStandIn(on: boolean): void {
+  const pending = pendingPopup;
+  pendingPopup = null;
+  pending?.choose(null);
+  setPopupStandIn(on ? (items) => new Promise((resolve) => { pendingPopup = { items, choose: resolve }; }) : null);
+}
 
 function numberOf(params: Params, key: string): number | undefined {
   const value = params[key];
@@ -179,9 +195,13 @@ const TEXT_LIMIT = 200;
 
 /** The page's elements `selector` matches: their tag, id, class, text and whether they show. */
 function query(root: ParentNode, selector: string, rects = false) {
+  const doc = root instanceof Document ? root : (root as Node).ownerDocument ?? document;
+  // The page's rows above the screen's top (frame.ts `hang`: Windows' system frame, maximized).
+  const hang = parseFloat(doc.documentElement.style.getPropertyValue('--tp-frame-hang')) || 0;
   return [...root.querySelectorAll<HTMLElement>(selector)].slice(0, QUERY_LIMIT).map((e) => ({
-    // With `rects`, where it is in the page (CSS px), for the Rust side's hit test there.
-    ...(rects ? { rect: (({ left, top, width, height }) => ({ left, top, width, height }))(e.getBoundingClientRect()) } : {}),
+    // With `rects`, where it is in the page (CSS px), for the Rust side's hit test there, and its top against
+    // the screen's top row (`screenTop`: the page's top less the rows above the screen).
+    ...(rects ? { rect: (({ left, top, width, height }) => ({ left, top, width, height, screenTop: top - hang }))(e.getBoundingClientRect()) } : {}),
     tag: e.tagName.toLowerCase(),
     id: e.id || undefined,
     className: typeof e.className === 'string' && e.className ? e.className : undefined,
@@ -1352,6 +1372,30 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       const top = down && typeof params.top === 'number' ? params.top : 0;
       document.dispatchEvent(new CustomEvent(MENU_BAR_EVENT, { detail: { down, top } }));
       return { down, top };
+    }
+    case 'ui.barAccessory': {
+      // The bar taken for in the full screen title bar's window (or out of it), as main.ts would learn it from
+      // the app (full_screen_bar.rs): its + and [+] lists are native menus there.
+      // `standIn`: its native menus answered by ui.popupMenu and ui.choosePopup until it goes off (or is told
+      // again without), never shown.
+      const on = params.on === true;
+      const standIn = on && params.standIn === true;
+      popupStandIn(standIn);
+      document.dispatchEvent(new CustomEvent(BAR_ACCESSORY_EVENT, { detail: on }));
+      return { on, standIn };
+    }
+    case 'ui.popupMenu':
+      // The native menu the page asked for and nobody has chosen from.
+      return { open: popupOpen() && pendingPopup !== null, items: pendingPopup?.items ?? [] };
+    case 'ui.choosePopup': {
+      // The native menu answered with item `id`, or closed with no choice (null).
+      const pending = pendingPopup;
+      if (!pending) throw new Error('no native menu is open');
+      pendingPopup = null;
+      // `first`: the first item that has an id, so a check need not know the machine's shells.
+      const id = params.first === true ? (pending.items.find((i) => i.id)?.id ?? null) : typeof params.id === 'string' ? params.id : null;
+      pending.choose(id);
+      return { id };
     }
     case 'ui.appMenu':
       // The Mac's menu bar as the app made it, against this window's own bar (app-menu-check.ts).

@@ -203,7 +203,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 78] = [
+    const PAGE_METHODS: [&str; 81] = [
         "pane.textBox",
         "pane.pageBox",
         "background.state",
@@ -280,6 +280,9 @@ mod live {
         "ui.appMenu",
         "ui.systemFullScreen",
         "ui.systemMenuBar",
+        "ui.barAccessory",
+        "ui.popupMenu",
+        "ui.choosePopup",
         "tab.dropPoint",
         "tab.tearTo",
     ];

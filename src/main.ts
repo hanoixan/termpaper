@@ -16,7 +16,9 @@ import type { ActionId } from './keys/bindings';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes, setRedrawTerminals } from './settings';
 import { BackgroundPage, hearSound, setBackgroundWindowLabel, type SoundFrame } from './background-page';
 import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
-import { FullScreen, MENU_BAR_APP_EVENT, MENU_BAR_EVENT, menuBarInPage } from './full-screen';
+import { BAR_ACCESSORY_APP_EVENT, BAR_ACCESSORY_EVENT, FullScreen, MENU_BAR_APP_EVENT, MENU_BAR_EVENT, menuBarInPage } from './full-screen';
+import { popupMenu, setPageHeightPt } from './native-menu';
+import { newDropdownItems, parseChoice } from './new-dropdown-menu';
 import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
 import { setPrimarySelection } from './primary-selection';
 import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
@@ -273,6 +275,8 @@ async function main() {
   applyMica(getSettings().windowMica);
   /** Settings' Hide menu bar when maximized, to full screen mode (below, once the bar is found). */
   let onFullScreenSetting: (on: boolean) => void = () => {};
+  // The bar is in macOS's full screen title bar's window: its + and [+] lists are native menus (full-screen.ts).
+  let barInAccessory: () => boolean = () => false;
   /** Whether the strip's height has been told to the frame (window_set_strip_height) in this window. */
   let stripSent = false;
   let keysTold: unknown = getSettings().keyBindings;
@@ -416,6 +420,7 @@ async function main() {
     const fullScreen = new FullScreen(titlebar);
     fullScreen.setOn(getSettings().hideBarWhenMaximized);
     onFullScreenSetting = (on) => fullScreen.setOn(on);
+    barInAccessory = () => fullScreen.accessory;
     let asking: ReturnType<typeof setTimeout> | null = null;
     const askFilled = () => {
       Promise.all([invoke<boolean>('window_is_maximized'), win.isFullscreen().catch(() => false)])
@@ -428,9 +433,16 @@ async function main() {
     if (mac) {
       getCurrentWebviewWindow()
         .listen<{ down?: unknown; top?: unknown; height?: unknown }>(MENU_BAR_APP_EVENT, (e) => {
+          if (typeof e.payload.height === 'number') setPageHeightPt(e.payload.height);
           document.dispatchEvent(new CustomEvent(MENU_BAR_EVENT, { detail: menuBarInPage(e.payload, window.innerHeight) }));
         })
         .catch(warnWith('window', 'Could not hear the menu bar:'));
+      // The bar in the title bar's window, or out of it (full_screen_bar.rs).
+      getCurrentWebviewWindow()
+        .listen<{ attached?: unknown }>(BAR_ACCESSORY_APP_EVENT, (e) => {
+          document.dispatchEvent(new CustomEvent(BAR_ACCESSORY_EVENT, { detail: e.payload.attached === true }));
+        })
+        .catch(warnWith('window', 'Could not hear where the bar is:'));
     }
     win.onResized(() => {
       if (asking !== null) clearTimeout(asking);
@@ -637,8 +649,55 @@ async function main() {
       dropdown.appendChild(item);
     }
 
+    // The list of + or [+] as a native menu at `anchor`'s bottom left, its choice run as the HTML item's is.
+    const openNewMenu = async (mode: NewButtonMode, anchor: HTMLElement): Promise<void> => {
+      const box = anchor.getBoundingClientRect();
+      const items = newDropdownItems(mode, menuShells.map((s) => s.name), menuTemplates, menuPresets);
+      // What had the keyboard (a pane's terminal, from a click on the button) gets it back once the menu is gone;
+      // never the button. From tab focus mode nothing had it: the mode's end gave the pane the keyboard already.
+      const before = document.activeElement;
+      const id = await popupMenu(items, box.left, box.bottom);
+      if (before instanceof HTMLElement && before !== document.body && before !== anchor && before.isConnected && document.activeElement !== before) {
+        before.focus({ preventScroll: true });
+      }
+      // The bar left the title bar's window while the menu was open: the choice is not the user's now.
+      const choice = id === null || !barInAccessory() ? null : parseChoice(id);
+      if (!choice) return;
+      const shell = choice.kind === 'shell' ? menuShells.find((s) => s.name === choice.name) : undefined;
+      switch (choice.kind) {
+        case 'shell':
+          if (!shell) break;
+          (mode === 'window' ? tabManager.createWindow(shell.path, shell.name) : tabManager.createTab(shell.path, shell.name))
+            .catch(warnWith('tab', mode === 'window' ? 'Could not open a window:' : 'Could not open a tab:'));
+          break;
+        case 'template':
+          Promise.resolve(mode === 'window' ? openTemplateWindow(choice.name) : openTemplateTab(choice.name, tabManager))
+            .catch((e) => log.warn('template', 'Could not open a template:', e));
+          break;
+        case 'preset':
+          openPresetWindow(choice.name).catch((e) => log.warn('preset', 'Could not open a preset:', e));
+          break;
+        case 'delete-template':
+          deleteTemplate(choice.name).then(refreshTemplates).catch(warnWith('template', 'Could not delete a template:'));
+          break;
+        case 'delete-preset':
+          deletePreset(choice.name).then(refreshPresets).catch(warnWith('preset', 'Could not delete a preset:'));
+          break;
+      }
+    };
+    // + and [+] chosen by the keyboard (tab focus mode) open it the same way.
+    tabManager.openNativeNew = (mode) => {
+      if (!barInAccessory()) return false;
+      openNewMenu(mode, mode === 'window' ? newWindowBtn : newTabBtn).catch(warnWith('tab', 'Could not open the new tab menu:'));
+      return true;
+    };
+
     const toggleFor = (mode: NewButtonMode) => (e: MouseEvent) => {
       e.stopPropagation();
+      if (barInAccessory()) {
+        openNewMenu(mode, e.currentTarget as HTMLElement).catch(warnWith('tab', 'Could not open the new tab menu:'));
+        return;
+      }
       const sameMode = dropdown.dataset.mode === mode;
       setNewDropdownMode(mode);
       dropdown.classList.toggle('open', !(sameMode && dropdown.classList.contains('open')));

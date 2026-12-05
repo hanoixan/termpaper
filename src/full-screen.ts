@@ -18,11 +18,22 @@
  * the bar slides in at once, directly under it (and the full screen's title bar), and stays while it is
  * down; once it has gone up the bar hides as the mouse's does, a second after the mouse is out of it.
  *
+ * In macOS's full screen the app can put the bar in the full screen title bar's own window (an accessory of it,
+ * src-tauri/src/full_screen_bar.rs): macOS keeps its menu bar and title bar down while the pointer is on it, so
+ * they, the bar and the bar's dropdowns come down, stay and go up together. The accessory is a transparent view
+ * over the place the page draws its bar at, handing the mouse (moves, presses, drags, the wheel) on to the page,
+ * so the bar under it works as anywhere else. The app tells the page when it is there
+ * (BAR_ACCESSORY_APP_EVENT), and reads of the menu bar's place (MENU_BAR_APP_EVENT) then come from it: `down`
+ * while the accessory shows, `top` its top.
+ * While it is, the + and [+] lists open as native macOS menus (native-menu.ts): one of them open holds the bar
+ * shown like the HTML list does.
+ *
  * In Windows' system frame DWM's caption buttons and its frame under the strip are taken off while the bar
  * hides (frame.rs `set_bar_hidden`): the bar shows Termpaper's own window buttons when it slides in.
  */
 import { invoke } from './invoke';
 import { warnWith } from './log';
+import { popupOpen } from './native-menu';
 
 /** How long the mouse rests at the top edge before the bar shows. */
 const REVEAL_MS = 125;
@@ -58,6 +69,15 @@ export const MENU_BAR_EVENT = 'termpaper-menu-bar';
 /** The app's event (src-tauri/src/menu_bar.rs `EVENT`): `top` and `height` in points, the page's height. */
 export const MENU_BAR_APP_EVENT = 'window-menu-bar';
 
+/** The app's event (src-tauri/src/full_screen_bar.rs): the bar is in the full screen title bar's window (`attached`) or not. */
+export const BAR_ACCESSORY_APP_EVENT = 'window-bar-accessory';
+
+/**
+ * The event that tells the page the bar is in the title bar's window (detail true) or not (false): main.ts sends
+ * it as the app tells (BAR_ACCESSORY_APP_EVENT); the dev harness's ui.barAccessory stands in for it.
+ */
+export const BAR_ACCESSORY_EVENT = 'termpaper-bar-accessory';
+
 /** What MENU_BAR_EVENT tells. */
 export interface MenuBar {
   down: boolean;
@@ -89,6 +109,8 @@ export class FullScreen {
   private under = 0;
   /** The mouse is in the bar (its mouseenter and mouseleave). */
   private mouseIn = false;
+  /** The bar is in the full screen title bar's window (BAR_ACCESSORY_EVENT): its lists open as native menus. */
+  private inAccessory = false;
   private hidden = false;
   private shown = false;
   private revealTimer: ReturnType<typeof setTimeout> | null = null;
@@ -129,6 +151,9 @@ export class FullScreen {
     doc.addEventListener(SYSTEM_FULL_SCREEN_EVENT, (e) => {
       this.setMaximized((e as CustomEvent<boolean>).detail === true);
     }, { signal });
+    doc.addEventListener(BAR_ACCESSORY_EVENT, (e) => {
+      this.setAccessory((e as CustomEvent<boolean>).detail === true);
+    }, { signal });
     doc.addEventListener(MENU_BAR_EVENT, (e) => {
       const bar = (e as CustomEvent<Partial<MenuBar> | null>).detail;
       this.setMenuBar(bar?.down === true, typeof bar?.top === 'number' ? bar.top : 0);
@@ -151,8 +176,12 @@ export class FullScreen {
     this.keys = keys;
     if (!this.hidden) return;
     if (keys) this.show(true);
-    // Left for a pane: hidden at once, unless the mouse or one of the bar's lists still holds it.
-    else if (!this.bar.matches(':hover') && !this.doc.querySelector(BAR_POPUPS)) this.show(false);
+    // Left for a pane: hidden at once, unless the mouse or one of the bar's lists still holds it. Held by a
+    // list (a native menu too), it hides a second after the list is gone, as when the mouse leaves.
+    else if (!this.bar.matches(':hover')) {
+      if (this.doc.querySelector(BAR_POPUPS) || popupOpen()) this.hideTimer ??= setTimeout(() => this.hideUnlessHeld(), HIDE_MS);
+      else this.show(false);
+    }
   }
 
   /** Stops hearing the document (the bar's own listeners go with it). */
@@ -190,6 +219,19 @@ export class FullScreen {
     if (this.shown && this.hideTimer === null && !this.mouseIn && !this.bar.matches(':hover')) {
       this.hideTimer = setTimeout(() => this.hideUnlessHeld(), HIDE_MS);
     }
+  }
+
+  /**
+   * The bar is in the full screen title bar's window (`on`) or not. Off while a native menu is open is safe: the
+   * menu's answer is the caller's to ignore, and the bar's state stays as it was.
+   */
+  setAccessory(on: boolean): void {
+    this.inAccessory = on;
+  }
+
+  /** The bar is in the full screen title bar's window: its lists open as native menus. */
+  get accessory(): boolean {
+    return this.inAccessory;
   }
 
   private setUnder(px: number): void {
@@ -261,12 +303,12 @@ export class FullScreen {
     this.hideTimer ??= setTimeout(() => this.hideUnlessHeld(), HIDE_MS);
   }
 
-  /** Hides the shown bar, unless one of its own lists or menus shows: then later, once it is gone. */
+  /** Hides the shown bar, unless one of its own lists or menus (a native menu too) shows: then later, once it is gone. */
   private hideUnlessHeld(): void {
     this.hideTimer = null;
     // macOS's menu bar down: the mouse is up in it; the bar's second starts again once it has gone up.
     if (this.bar.matches(':hover') || this.keys || this.menuDown) return;
-    if (this.doc.querySelector(BAR_POPUPS)) {
+    if (this.doc.querySelector(BAR_POPUPS) || popupOpen()) {
       this.hideTimer = setTimeout(() => this.hideUnlessHeld(), HIDE_MS);
       return;
     }

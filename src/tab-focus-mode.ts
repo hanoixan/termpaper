@@ -28,6 +28,8 @@ interface TabFocusHost {
   activeTab(): string | null;
   switchTab(tabId: string): void;
   tabElementOf(tabId: string): HTMLElement | null;
+  /** Opens the list of + or [+] as a native menu, answering true; false where the HTML list is the one to open. */
+  openNativeNew?(mode: NewButtonMode): boolean;
   /** The active tab's focused pane: its highlight, and the terminal that has (or gets back) the keyboard. */
   activePane(): { clearFocusHighlight(): void; terminal: { focus(): void; textarea?: HTMLTextAreaElement } | null } | null;
 }
@@ -195,6 +197,11 @@ export class TabFocusMode {
   }
 
   private openDropdown(mode: NewButtonMode): void {
+    // A native menu (macOS's full screen) has the system's keyboard: the mode ends as after a choice.
+    if (this.host.openNativeNew?.(mode)) {
+      this.exit();
+      return;
+    }
     if (!this.newTabDropdown) return;
     setNewDropdownMode(mode);
     this.newTabDropdown.classList.add('open');

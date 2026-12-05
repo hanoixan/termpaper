@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { answer, type Outside, type Tabs } from '../src/dev-harness/bridge';
 import type { Settings } from '../src/settings';
 import { paneMenuShown, showPaneMenu } from '../src/pane-menu';
+import { popupMenu } from '../src/native-menu';
+import { invoke } from '@tauri-apps/api/core';
 
 vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(), listen: vi.fn() }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: vi.fn() }));
@@ -249,5 +251,46 @@ describe('the dev harness bridge: input to pages (RFC 7.4)', () => {
       keyModes: { win32: true, kitty: 0, modifyOtherKeys: 0 }, fontSize: 16, fontOffset: 2, bracketedPaste: true, selection: false, pasteWarning: false, pageZoomed: false,
     });
     container.remove();
+  });
+
+  it('ui.popupMenu reports the pending menu and ui.choosePopup answers it', async () => {
+    const { tabs, out } = fixture();
+    expect(await answer(tabs, 'main', 'ui.barAccessory', { on: true, standIn: true }, out)).toEqual({ on: true, standIn: true });
+    expect(await answer(tabs, 'main', 'ui.popupMenu', {}, out)).toEqual({ open: false, items: [] });
+    const chosen = popupMenu([{ id: 'shell:zsh', label: 'zsh' }], 0, 0);
+    expect(await answer(tabs, 'main', 'ui.popupMenu', {}, out)).toEqual({ open: true, items: [{ id: 'shell:zsh', label: 'zsh' }] });
+    await answer(tabs, 'main', 'ui.choosePopup', { id: 'shell:zsh' }, out);
+    expect(await chosen).toBe('shell:zsh');
+    expect(await answer(tabs, 'main', 'ui.popupMenu', {}, out)).toEqual({ open: false, items: [] });
+    await expect(answer(tabs, 'main', 'ui.choosePopup', { id: null }, out)).rejects.toThrow('no native menu');
+    // Off: a menu still waiting is closed with no choice, and the app's own menu is the one asked for again.
+    const waiting = popupMenu([{ id: 'shell:zsh', label: 'zsh' }], 0, 0);
+    await answer(tabs, 'main', 'ui.barAccessory', { on: false }, out);
+    expect(await waiting).toBeNull();
+    expect(await answer(tabs, 'main', 'ui.popupMenu', {}, out)).toEqual({ open: false, items: [] });
+    vi.mocked(invoke).mockClear();
+    await popupMenu([{ id: 'shell:zsh', label: 'zsh' }], 0, 0);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith('popup_menu', expect.anything());
+  });
+
+  it("the native menu is the app's own until a check asks for the stand-in", async () => {
+    const { tabs, out } = fixture();
+    await answer(tabs, 'main', 'ui.barAccessory', { on: true }, out);
+    vi.mocked(invoke).mockClear();
+    await popupMenu([{ id: 'shell:zsh', label: 'zsh' }], 0, 0);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith('popup_menu', expect.anything());
+    expect(await answer(tabs, 'main', 'ui.popupMenu', {}, out)).toEqual({ open: false, items: [] });
+    await answer(tabs, 'main', 'ui.barAccessory', { on: false }, out);
+  });
+
+  it('ui.barAccessory tells the page the bar is in the title bar window', async () => {
+    const { tabs, out } = fixture();
+    const heard: unknown[] = [];
+    const listen = (e: Event) => heard.push((e as CustomEvent).detail);
+    document.addEventListener('termpaper-bar-accessory', listen);
+    expect(await answer(tabs, 'main', 'ui.barAccessory', { on: true }, out)).toEqual({ on: true, standIn: false });
+    await answer(tabs, 'main', 'ui.barAccessory', { on: false }, out);
+    document.removeEventListener('termpaper-bar-accessory', listen);
+    expect(heard).toEqual([true, false]);
   });
 });
