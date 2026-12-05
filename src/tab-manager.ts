@@ -21,7 +21,7 @@ import { exitCode, markExited, paneExited } from './process-exit';
 import { carriedOptions, carryTab, liveSessions, parseTearOff } from './tear-off';
 import type { TearOffPayload } from './tear-off';
 import type { PaneSession } from './failed-pane';
-import { TabFocusMode } from './tab-focus-mode';
+import { TabFocusMode, type NewButtonMode } from './tab-focus-mode';
 import { centreCaps } from './text-centre';
 import { EMPTY_GLYPH, TabGlyph, type Glyph, type GlyphNode } from './activity-glyph';
 import { chromeGlyphColours } from './chrome';
@@ -225,6 +225,8 @@ export class TabManager {
   private heldWaits = new Map<string, () => void>();
   /** How long a tear-off waits for that mark before going on without it. */
   heldWaitMs = 2000;
+  /** Opens the + or [+] list as a native menu and answers true, where the page does (main.ts); null: the HTML list. */
+  openNativeNew: ((mode: NewButtonMode) => boolean) | null = null;
   /** "Save Window as Preset…" was chosen in a pane menu at (x, y). */
   onSavePresetRequested: ((x: number, y: number) => void) | null = null;
   /** "Save Tab as Template…" was chosen in a pane menu at (x, y), for the tab `layout`. */
@@ -238,6 +240,7 @@ export class TabManager {
       activeTab: () => this.activeTabId,
       switchTab: (tabId) => this.switchTab(tabId),
       tabElementOf: (tabId) => this.tabElementOf(tabId),
+      openNativeNew: (mode) => this.openNativeNew?.(mode) ?? false,
       activePane: () => {
         const tree = this.activeTabId ? this.tabs.get(this.activeTabId)?.viewTree : null;
         return tree ? { clearFocusHighlight: () => tree.clearFocusHighlight(), terminal: tree.focusedLeaf?.terminal ?? null } : null;
