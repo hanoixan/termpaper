@@ -353,12 +353,12 @@
     },
     {
       "id": "mac-full-screen",
-      "watches": ["src/full-screen.ts", "src/main.ts", "src/app-menu.ts", "src-tauri/src/edit_menu.rs", "src-tauri/src/menu_bar.rs", "src/styles/titlebar.css"],
-      "title": "macOS: full screen's menu bar has Termpaper's menus, and the bar slides in under it",
-      "text": "With the setting on, the green button's Enter Full Screen. Rest the mouse at the very top of the screen: macOS's menu bar comes down (with the window's title bar), and Termpaper's bar slides in with it, directly under them (not hidden behind either). Move down into the bar and use it (a tab): it stays while the mouse is in it, though macOS's menu bar goes up; move down into a pane: a second later it slides up. Rest at the top again, then open File: New Tab, New Tab With (your shells), New Window, Window Sets…, Close Tab are there; open Window: your tabs, the selected one ticked. Choose File > New Tab: a tab opens. Exit full screen: the bar is back.",
+      "watches": ["src/full-screen.ts", "src/main.ts", "src/app-menu.ts", "src-tauri/src/edit_menu.rs", "src-tauri/src/menu_bar.rs", "src-tauri/src/full_screen_bar.rs", "src-tauri/src/popup_menu.rs", "src/native-menu.ts", "src/styles/titlebar.css"],
+      "title": "macOS: in full screen the bar comes down, stays and goes up with the menu bar and title bar; + and [+] are macOS menus",
+      "text": "With the setting on, the green button's Enter Full Screen. The log should say the bar is in full screen's title bar (not 'is not put in'). Rest the mouse at the very top of the screen: macOS's menu bar and the window's title bar come down, and Termpaper's bar comes down with them, directly under them, with no grey band anywhere. Move along the bar: all three stay down; tabs highlight; the pointer's shape changes over them; the wheel works on the tabs. Drag a tab along the bar, then out of the window (a new window). Open + and move slowly through every item of its macOS menu, waiting 2 s on the last: all three stay down and each item highlights; choose one (a tab opens). Open [+]: it has Presets when there are some; press Escape with the pointer low on the screen: the bars go up once the menu closes. Open the window sets panel: it stays open; the bars may go up (a panel does not hold them). Move down into a pane: all three go up together. Turn the setting off while in full screen: the title bar looks as macOS has it again.",
       "kind": "manual",
       "platforms": ["macos"],
-      "answer": { "type": "choice", "options": ["Termpaper's menus in macOS's menu bar, the bar under it as it comes down", "Something is off (say what in the note)"] }
+      "answer": { "type": "choice", "options": ["The bars move together, the bar works, + and [+] menus work, no grey band", "Something is off (say what in the note)"] }
     }
   ]
 }
