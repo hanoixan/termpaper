@@ -109,6 +109,15 @@ time, and full-screen.ts, `menuBarInPage`, `tp-bar-under-menu`, `--tp-bar-under`
 area holding the bar is down". The page's bar is drawn at `top`, exactly over the catcher. menu_bar.rs
 keeps serving the zoom case and full screen without the accessory.
 
+With the accessory, the page's bar tracks it exactly (hand check follow-up): at each reading's `top`, which
+is negative while the accessory slides above the page's top (`menuBarInPage` keeps the sign; outside the
+accessory a negative top is 0), with no CSS slide of its own (`tp-bar-accessory` turns the transition off)
+and never kept at the deepest top seen. It shows while the reading is down and hides at once when it is up,
+as the bars go up together: no HIDE_MS hold for the mouse, whose `:hover` and mouseenter/mouseleave the
+forwarded events can leave stale. The keyboard in the bar keeps it at the accessory while down; once up with
+the keys still in it, the bar stays at the page's top as it does outside full screen. Without the accessory
+(the zoom with the menu bar hiding itself; Windows and Linux) the rules above are unchanged.
+
 The page's own rules about when the bar shows (REVEAL_MS at the top edge, the keyboard in the bar) are
 unchanged; in full screen the system's reveal drives it, as today.
 

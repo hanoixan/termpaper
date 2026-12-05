@@ -327,6 +327,9 @@ html.tp-bar-hidden #titlebar {
 html.tp-bar-hidden.tp-bar-shown #titlebar { transform: none; box-shadow: 0 2px 8px var(--tp-shadow-light); }
 /* Shown under macOS's menu bar while it is down over the window's top (full-screen.ts `setMenuBar`). */
 html.tp-bar-hidden.tp-bar-shown.tp-bar-under-menu #titlebar { transform: translateY(var(--tp-bar-under, 0px)); }
+/* In the full screen title bar's window it follows the accessory's readings (negative tops while it slides), every
+   display frame while that moves: no slide of its own to lag behind it. */
+html.tp-bar-hidden.tp-bar-accessory #titlebar { transition: none; }
 html.tp-bar-hidden.tp-frame-windows #titlebar-controls { display: flex; }
 html.tp-bar-hidden.tp-frame-windows #titlebar { padding-right: 0; }
 
