@@ -10,6 +10,10 @@
  * --manual only the manual steps it names are asked: the others are "not rechecked", as the summary says.
  * Without it, a manual step the regression schedule finds stable and not due is not asked ("regression: not
  * due"); each line's tooltip says what the schedule said of it.
+ *
+ * A run taken up after a restart (resume.rs: macOS's Quit & Reopen, after a permission) says so, with Start
+ * over: each manual step answered before it keeps its answer and is not asked again, and every automatic
+ * step runs again, to build the state the later steps rest on.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -54,6 +58,16 @@ interface Init {
   notAsked: (string | null)[];
   /** What the regression schedule says of each step (active and why, due, not due), or null. */
   regression: (string | null)[];
+  /** A run taken up after a restart: each step's answer kept from before it, where it goes on, and how
+   * many times it was taken up. */
+  resumed: { kept: (KeptAnswer | null)[]; from: number | null; asked: boolean; restarts: number } | null;
+}
+
+interface KeptAnswer {
+  verdict: Verdict;
+  choice?: string;
+  text?: string;
+  note?: string;
 }
 
 interface Outcome {
@@ -232,10 +246,11 @@ class Row {
   /**
    * A manual step: shown open until it is answered (resolves then). Its commands run first: skipped by
    * itself where a `require` one says it does not apply, failed unasked where a check fails (the look
-   * steps' frame: the System frame, or the look would be of the other).
+   * steps' frame: the System frame, or the look would be of the other). `rerun` false: they ran before the
+   * restart the run was taken up after (the Mac's screen recording step forgets the permission in them).
    */
-  async ask(): Promise<void> {
-    if (this.step.run?.length) {
+  async ask(rerun = true): Promise<void> {
+    if (rerun && this.step.run?.length) {
       const outcome = await invoke<Outcome>('harness_run_step', { id: this.step.id }).catch((e: unknown) => ({ notHere: String(e) }) as Outcome);
       if (outcome.notHere) {
         await this.store('skip', { note: `not here: ${outcome.notHere}` });
@@ -292,6 +307,18 @@ class Row {
     this.update();
   }
 
+  /** A manual step answered before the restart: its answer kept, not asked again. */
+  keep(answer: KeptAnswer): void {
+    const said = [answer.choice ?? answer.text, answer.note].filter(Boolean).join('; ');
+    this.details.append(el('p', 'kept', `Answered before the restart: ${answer.verdict}${said ? ` (${said})` : ''}`));
+    this.recorded = true;
+    this.verdict = answer.verdict;
+    this.badge.textContent = answer.verdict;
+    this.badge.className = `badge ${answer.verdict}`;
+    this.li.classList.add('recorded', 'kept', answer.verdict);
+    this.update();
+  }
+
   private async store(verdict: Verdict, answer: { choice?: string; text?: string; note?: string }): Promise<void> {
     await invoke('harness_record', { id: this.step.id, answer: { verdict, ...answer } });
     this.recorded = true;
@@ -334,6 +361,8 @@ async function start(): Promise<void> {
   };
   init.check.steps.forEach((step, i) => {
     const row = new Row(step, i, init.here[i] ?? true, changed, init.notAsked[i] ?? null);
+    const kept = init.resumed?.kept[i];
+    if (kept) row.keep(kept);
     // The regression schedule's word on it, on hover.
     const schedule = init.regression[i];
     if (schedule) row.li.title = schedule;
@@ -345,6 +374,30 @@ async function start(): Promise<void> {
   // What came before the page listened.
   if (!heard && init.connected) {
     setStatus('connected', init.hello ? `Termpaper ${String(init.hello.version)} connected (pid ${String(init.hello.pid)})` : 'Termpaper connected');
+  }
+
+  // Taken up after a restart: said so, with Start over (a click, then a second to confirm it).
+  if (init.resumed) {
+    const r = init.resumed;
+    const keptCount = r.kept.filter(Boolean).length;
+    const from = r.from === null ? '' : `, on from step ${r.from + 1}`;
+    $('resumed').hidden = false;
+    $('resumed-text').textContent = `Resumed after a restart${r.restarts > 1 ? ` (${r.restarts} times)` : ''}: ${keptCount} answer${keptCount === 1 ? '' : 's'} kept${from}`;
+    const over = $<HTMLButtonElement>('start-over');
+    let asked = false;
+    over.addEventListener('click', () => {
+      if (!asked) {
+        asked = true;
+        over.textContent = 'Discard the answers and start over';
+        return;
+      }
+      over.disabled = true;
+      $('resumed-text').textContent = 'Starting the check again from its first step...';
+      invoke('harness_start_over').catch((e: unknown) => {
+        over.disabled = false;
+        $('resumed-text').textContent = `Start over failed: ${String(e)}`;
+      });
+    });
   }
 
   const finish = $<HTMLButtonElement>('finish');
@@ -367,7 +420,8 @@ async function start(): Promise<void> {
         askedAHand = true;
         banner.hidden = false;
         banner.textContent = `Your turn: step ${rows.indexOf(row) + 1}, ${row.step.title}.`;
-        await row.ask();
+        // The step the run was cut short at, its commands run already: asked without them.
+        await row.ask(!(init.resumed?.asked && init.resumed.from === rows.indexOf(row)));
         banner.hidden = true;
       }
     }

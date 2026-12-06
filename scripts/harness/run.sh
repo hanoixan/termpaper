@@ -33,6 +33,9 @@
 #
 # --platform names the results' folder (wsl, linux or macos by default). --detach returns once the harness
 # is started, leaving it to the user (for a start over ssh); otherwise this waits until the harness quits.
+# The results folder is given absolute, so a harness macOS opens again with no arguments (Quit & Reopen,
+# after a permission), which takes the run up from its record, writes where this said; on macOS a wait
+# without --detach ends with the first harness, not the reopened one.
 #
 # Linux over ssh (no DISPLAY or WAYLAND_DISPLAY here): the graphical session's environment is taken from
 # its plasmashell (KDE), as scripts/repro/split-wheel-linux.sh does. macOS: the harness is started with

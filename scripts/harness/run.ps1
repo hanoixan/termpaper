@@ -34,6 +34,8 @@
 # hidden, before anything else of it runs, -NoBuild or not; an older build is refused.
 #
 # The run's results: <Results>\<Platform>\<Check>\<stamp>\ (harness-results in the repository by default).
+# A run cut short (the harness killed or crashed) is taken up when this starts the same check with the same
+# options, in its results folder: its answers kept, its automatic steps run again (README.md "Dev harness").
 # The harness's own test, unfocused with a scripted user, is scripts\harness\self-test.ps1.
 param(
   [string]$Check = 'smoke',

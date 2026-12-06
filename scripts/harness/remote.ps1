@@ -22,6 +22,10 @@
 #            check has nothing to run there); -All: run.sh --all, every step. -Plan: run.sh --plan, the
 #            regression schedule's plan there (for -Check all, every check list), printed here; no window opens.
 #            -Soak: the load and soak test instead (scripts/soak.sh --no-build --detach), with its minutes.
+#            A run cut short there (the Mac's Quit & Reopen after the screen recording permission, which opens
+#            the harness again with no arguments) is taken up by the harness itself, in the same results folder
+#            (README.md "Dev harness"); start with the same -Check and options takes it up too. The harness is
+#            the same program throughout, so a wait for its process still sees the run going.
 #   stop     the soak test running there ends early, writing its report (scripts/soak.sh --stop).
 #   collect  that machine's harness-results, copied into this repository's harness-results, with each harness
 #            clone's reflog there (harness-results\<platform>\reflogs\), which gives the regression schedule

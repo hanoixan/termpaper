@@ -16,6 +16,7 @@ mod layout;
 mod redirection_guard;
 mod regression;
 mod results;
+mod resume;
 mod runner;
 mod server;
 mod soak;
@@ -28,6 +29,7 @@ use results::{Answer, Results, StepLine};
 use serde_json::{json, Value};
 use server::{Link, Sink};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 use tauri::{Emitter, Manager};
@@ -122,6 +124,10 @@ pub struct Args {
     /// A soak run's folder: its report written again from its samples (no window opens); exits 1 if it fails
     #[arg(long)]
     pub soak_report: Option<PathBuf>,
+    /// A new run, even if a run with these arguments was cut short (resume.rs): that run's record is dropped.
+    /// Started with no --check, the harness takes up the newest run cut short
+    #[arg(long)]
+    pub no_resume: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -245,6 +251,19 @@ pub struct Session {
     /// Finish waits for what is in flight, and nothing starts Termpaper again after it.
     actions: Mutex<()>,
     harness_bounds: termpaper_harness_protocol::Bounds,
+    /// The run's record while it goes (resume.rs), and the folder it is kept in (none: no app-data folder).
+    record: resume::Record,
+    state: Option<PathBuf>,
+    /// A run taken up after a restart: the answers it keeps, and where it went on.
+    kept: Option<resume::Kept>,
+    /// The harness's window was closed: the run is abandoned, not cut short, and is not taken up again.
+    abandoned: AtomicBool,
+}
+
+/// How a run was started: the harness's arguments as given and the folder they were given in.
+pub struct Invocation {
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
 }
 
 impl Session {
@@ -253,6 +272,8 @@ impl Session {
         plan: Option<regression::CheckPlan>,
         app: Arc<OnceLock<tauri::AppHandle>>,
         area: Option<(f64, f64, f64, f64)>,
+        invocation: Invocation,
+        resume: Option<resume::Record>,
     ) -> Result<Session, String> {
         let check = CheckList::load(args.check.as_deref().ok_or("no --check")?)?;
         let manual = manual_filter(&args, &check)?;
@@ -263,9 +284,27 @@ impl Session {
             .and_then(|d| regression::head_commit(&d));
         let platform = Platform::here();
         let label = platform_label(args.platform.as_deref(), &platform);
-        let stamp = results::stamp(SystemTime::now());
-        let dir = args.results.join(&label).join(&check.name).join(&stamp);
-        let results = Arc::new(Mutex::new(Results::create(&dir)?));
+        // A run taken up (resume.rs) goes on in its folder, with its profile; what its log says is read first.
+        let (stamp, dir, earlier) = match &resume {
+            Some(r) => {
+                let log = std::fs::read_to_string(r.results.join("log.jsonl"))
+                    .map_err(|e| format!("{}: {e}", r.results.display()))?;
+                (
+                    r.stamp.clone(),
+                    r.results.clone(),
+                    Some(resume::read_log(&log)),
+                )
+            }
+            None => {
+                let stamp = results::stamp(SystemTime::now());
+                let dir = args.results.join(&label).join(&check.name).join(&stamp);
+                (stamp, dir, None)
+            }
+        };
+        let results = Arc::new(Mutex::new(match &resume {
+            Some(_) => Results::reopen(&dir)?,
+            None => Results::create(&dir)?,
+        }));
         let fake_user = match &args.fake_user {
             Some(path) => Some(
                 std::fs::read_to_string(path)
@@ -292,9 +331,13 @@ impl Session {
         )?;
         let (harness_bounds, termpaper_bounds) =
             layout::side_by_side(area.unwrap_or((0.0, 0.0, 1920.0, 1040.0)));
-        let profile = args.profile.clone().unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("termpaper-harness-{}-{label}-{stamp}", check.name))
-        });
+        let profile = match &resume {
+            Some(r) => r.profile.clone(),
+            None => args.profile.clone().unwrap_or_else(|| {
+                std::env::temp_dir()
+                    .join(format!("termpaper-harness-{}-{label}-{stamp}", check.name))
+            }),
+        };
         let termpaper = args.termpaper.clone().ok_or("no --termpaper")?;
         let program = std::path::absolute(&termpaper).unwrap_or(termpaper);
         let launch = Launch {
@@ -309,7 +352,7 @@ impl Session {
             env: check_env(&check),
             remove_env: agent_env::own(),
         };
-        let lines = step_lines(
+        let mut lines = step_lines(
             &check,
             &platform,
             args.release,
@@ -317,13 +360,45 @@ impl Session {
             manual.as_deref(),
             plan.as_ref(),
         );
+        let kept = earlier.map(|e| resume::keep(&mut lines, &e));
         let schedule: serde_json::Map<String, Value> = lines
             .iter()
             .filter_map(|l| Some((l.id.clone(), json!(l.regression.clone()?))))
             .collect();
-        lock(&results).event(
-            "run.start",
-            json!({
+        let record = resume::Record {
+            name: check.name.clone(),
+            check: args
+                .check
+                .as_deref()
+                .map(|c| std::path::absolute(c).unwrap_or(c.to_path_buf()))
+                .unwrap_or_default(),
+            args: invocation.args,
+            cwd: invocation.cwd,
+            results: std::path::absolute(&dir).unwrap_or(dir.clone()),
+            profile: launch.profile.clone(),
+            platform: label.clone(),
+            stamp: stamp.clone(),
+            pid: std::process::id(),
+        };
+        let state = resume::state_dir();
+        // Where the record is kept, or why it is not.
+        let kept_record = state.as_deref().map(|s| match resume::write(s, &record) {
+            Ok(p) => p.to_string_lossy().into_owned(),
+            Err(e) => format!("not kept: {e}"),
+        });
+        if let Some(kept) = &kept {
+            lock(&results).event(
+                "run.resume",
+                json!({
+                    "harness": env!("CARGO_PKG_VERSION"), "pid": record.pid, "restarts": kept.restarts + 1,
+                    "keptAnswers": kept.ids(&lines), "from": kept.from.map(|i| &lines[i].id),
+                    "record": kept_record,
+                }),
+            );
+        } else {
+            lock(&results).event(
+                "run.start",
+                json!({
                 "check": check.name, "checkFile": args.check.as_deref().map(Path::to_string_lossy), "title": check.title,
                 "platform": label, "os": platform.os, "wsl": platform.wsl,
                 "harness": env!("CARGO_PKG_VERSION"), "features": FEATURES, "unfocused": args.unfocused,
@@ -331,8 +406,10 @@ impl Session {
                 "release": args.release, "autoOnly": args.auto_only, "manual": manual, "all": args.all,
                 "commit": commit.as_ref().map(|c| &c.0), "dirty": commit.as_ref().map(|c| c.1), "regression": schedule,
                 "steps": check.steps.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "here": s.here(&platform, args.release) })).collect::<Vec<_>>(),
+                "record": kept_record,
             }),
-        );
+            );
+        }
         Ok(Session {
             args,
             check,
@@ -351,7 +428,23 @@ impl Session {
             finished: Mutex::new(false),
             actions: Mutex::new(()),
             harness_bounds,
+            record,
+            state,
+            kept,
+            abandoned: AtomicBool::new(false),
         })
+    }
+
+    /// The step's answer kept from before a restart, if any.
+    fn kept_answer(&self, index: usize) -> Option<&Answer> {
+        self.kept.as_ref()?.answers.get(index)?.as_ref()
+    }
+
+    /// The run's record dropped: it is not taken up again.
+    fn drop_record(&self) {
+        if let Some(state) = &self.state {
+            resume::delete(state, &self.record);
+        }
     }
 
     fn event(&self, kind: &str, fields: Value) {
@@ -524,6 +617,11 @@ impl Session {
     fn record(&self, id: &str, answer: Answer) -> Result<Vec<String>, String> {
         answer.check()?;
         let (index, step) = self.line_of(id)?;
+        if self.kept_answer(index).is_some() {
+            return Err(format!(
+                "step {id} was answered before the restart: its answer is kept"
+            ));
+        }
         if self.args.auto_only && step.kind == Kind::Manual {
             return Err(format!("step {id} is a manual one: not run (--auto-only)"));
         }
@@ -614,6 +712,9 @@ impl Session {
         if let Some(ids) = &self.manual {
             header.push(("Manual", results::manual_header(ids)));
         }
+        if let Some(kept) = &self.kept {
+            header.push(("Resumed", resume::header(kept, &lock(&self.lines))));
+        }
         header.push((
             "Selection",
             match &self.plan {
@@ -632,13 +733,38 @@ impl Session {
         let _ = lock(&self.results).write("summary.md", &text);
     }
 
-    /// Ends the run: Termpaper quits, its log is copied, the profile the harness made is removed, and the
-    /// summary written. Once. From the window's Finish (off the main thread) it waits for the action in
-    /// flight, and the harness's own window is pictured too, where the platform can; at the harness's exit
-    /// it waits for nothing.
+    /// Ends the run: Termpaper quits, its log is copied, the profile the harness made is removed, the run's
+    /// record dropped, and the summary written. Once. From the window's Finish (off the main thread) it
+    /// waits for the action in flight, and the harness's own window is pictured too, where the platform
+    /// can; at the harness's exit it waits for nothing. An exit with the run not finished and its window not
+    /// closed (macOS's Quit & Reopen, after a permission) cuts it short: its profile and record are kept,
+    /// and the harness started again takes it up (resume.rs).
     fn finish(&self, picture: Option<&tauri::WebviewWindow>) -> PathBuf {
+        let how = if picture.is_some() || self.abandoned.load(Ordering::SeqCst) {
+            End::Finished
+        } else {
+            End::CutShort
+        };
+        self.end(picture, how)
+    }
+
+    /// Start over, in a resumed run's window: the run ends, its saved answers left behind with its record
+    /// and profile, and the harness starts again with the same arguments, a new run from the first step.
+    fn start_over(&self) -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|e| format!("the harness's program: {e}"))?;
+        self.end(None, End::StartOver);
+        spawn::helper(exe)
+            .args(&self.record.args)
+            .current_dir(&self.record.cwd)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("the harness did not start again: {e}"))
+    }
+
+    fn end(&self, picture: Option<&tauri::WebviewWindow>, how: End) -> PathBuf {
         let _turn = match picture {
             Some(_) => Some(lock(&self.actions)),
+            None if how == End::StartOver => Some(lock(&self.actions)),
             None => self.actions.try_lock().ok(),
         };
         let mut finished = lock(&self.finished);
@@ -671,11 +797,20 @@ impl Session {
             if old.exists() {
                 let _ = lock(&self.results).copy(&old, "termpaper.log.old");
             }
-            let profile = self.remove_profile();
-            self.event(
-                "run.end",
-                json!({ "termpaperLog": copied.err(), "profile": profile }),
-            );
+            match how {
+                End::CutShort => self.event(
+                    "run.interrupted",
+                    json!({ "termpaperLog": copied.err(), "profile": format!("kept for the run's resume: {}", self.launch.profile.display()) }),
+                ),
+                End::Finished | End::StartOver => {
+                    self.drop_record();
+                    let profile = self.remove_profile();
+                    self.event(
+                        "run.end",
+                        json!({ "termpaperLog": copied.err(), "profile": profile, "startOver": how == End::StartOver }),
+                    );
+                }
+            }
             self.write_summary();
         }
         self.dir()
@@ -708,6 +843,17 @@ impl Session {
         }
         format!("not removed (in use): {}", profile.display())
     }
+}
+
+/// How a run ends (Session::end).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum End {
+    /// Finish, or the window closed: done with.
+    Finished,
+    /// The harness quit with the run going: kept to be taken up again.
+    CutShort,
+    /// Start over: done with, and a new run started.
+    StartOver,
 }
 
 impl runner::Target for Session {
@@ -778,8 +924,10 @@ fn check_dir(path: &Path) -> Option<PathBuf> {
 }
 
 /// What the regression schedule reads for a check list at `path`: the history (results.rs's folders, from
-/// this checkout, the main one and its worktrees, and --history), its commits, and the repository.
-fn regression_context(args: &Args, path: &Path) -> regression::Context {
+/// this checkout, the main one and its worktrees, and --history), its commits, and the repository. A run
+/// taken up (`resumed`: it, or for a plan every run in progress) is left out of the history, so it takes
+/// the steps it took at its start.
+fn regression_context(args: &Args, path: &Path, resumed: &[resume::Record]) -> regression::Context {
     let roots = check_dir(path).and_then(|d| regression::checkout_roots(&d));
     let dirs = regression::history_dirs(
         &args.results,
@@ -789,6 +937,11 @@ fn regression_context(args: &Args, path: &Path) -> regression::Context {
     let index = args.results.join("regression-index.json");
     let mut history =
         regression::load_history(&dirs, args.results.is_dir().then_some(index.as_path()));
+    history.retain(|h| {
+        !resumed
+            .iter()
+            .any(|r| h.platform == r.platform && h.check == r.name && h.stamp == r.stamp)
+    });
     regression::Commits::new(&dirs).fill(&mut history);
     regression::Context {
         history,
@@ -818,7 +971,10 @@ fn plan_only(args: &Args, path: &Path) -> Result<i32, String> {
         vec![path.to_path_buf()]
     };
     let first = files.first().ok_or("no check lists there")?;
-    let mut ctx = regression_context(args, first);
+    let in_progress = resume::state_dir()
+        .map(|s| resume::read_all(&s))
+        .unwrap_or_default();
+    let mut ctx = regression_context(args, first, &in_progress);
     let here = platform_label(args.platform.as_deref(), &Platform::here());
     let mut plans = Vec::new();
     for file in &files {
@@ -937,6 +1093,13 @@ fn harness_init(session: State) -> Value {
             }
         }).collect::<Vec<_>>(),
         "regression": lock(&session.lines).iter().map(|l| l.regression.clone()).collect::<Vec<_>>(),
+        // A run taken up after a restart (resume.rs): each step's kept answer, and where it goes on.
+        "resumed": session.kept.as_ref().map(|k| json!({
+            "kept": k.answers,
+            "from": k.from,
+            "asked": k.asked,
+            "restarts": k.restarts + 1,
+        })),
     })
 }
 
@@ -1041,6 +1204,21 @@ async fn harness_picture(
     .await
 }
 
+/// Start over, in a resumed run's window: the saved answers left behind, and the check started again from
+/// its first step in a new harness (Session::start_over); this one quits.
+#[tauri::command]
+async fn harness_start_over(session: State<'_>, app: tauri::AppHandle) -> Result<(), String> {
+    blocking(session.inner().clone(), |s| {
+        if s.kept.is_none() {
+            return Err("only a resumed run starts over".into());
+        }
+        s.start_over()
+    })
+    .await?;
+    app.exit(0);
+    Ok(())
+}
+
 #[tauri::command]
 fn harness_quit(app: tauri::AppHandle) {
     app.exit(0);
@@ -1127,6 +1305,7 @@ pub(crate) fn features_text() -> String {
 static HARNESS_GUARD: OnceLock<String> = OnceLock::new();
 
 pub fn run() {
+    let mut given: Vec<String> = std::env::args().skip(1).collect();
     let mut args = Args::parse();
     // What this build has: no window, nothing else read or started.
     if args.features {
@@ -1166,10 +1345,55 @@ pub fn run() {
         };
         std::process::exit(plan_only(&args, &path).unwrap_or_else(|e| fail(&e)));
     }
+    // A run cut short (resume.rs): taken up when the harness starts with no check list (macOS reopens it with
+    // no arguments), or with the same check list and options.
+    let mut cwd = std::env::current_dir().unwrap_or_default();
+    let resuming = match (&args.check, &args.soak) {
+        (None, None) => match resume::state_dir().and_then(|s| resume::read_all(&s).pop()) {
+            None => None,
+            Some(record) => {
+                if !resume::wait_gone(record.pid, Duration::from_secs(60)) {
+                    fail(&format!(
+                        "the run of {} cut short is still going (pid {}): {}",
+                        record.name,
+                        record.pid,
+                        record.results.display()
+                    ));
+                }
+                args = resume::args_of(&record).unwrap_or_else(|e| fail(&e));
+                if let Err(e) = std::env::set_current_dir(&record.cwd) {
+                    fail(&format!("{}: {e}", record.cwd.display()));
+                }
+                cwd = record.cwd.clone();
+                given = record.args.clone();
+                Some(record)
+            }
+        },
+        (Some(_), None) => {
+            let label = platform_label(args.platform.as_deref(), &Platform::here());
+            let state = resume::state_dir();
+            let found = resume::key(&args, &cwd, &label)
+                .and_then(|key| resume::matching(&resume::read_all(state.as_deref()?), &key));
+            match found {
+                Some(record) if args.no_resume => {
+                    if let Some(state) = &state {
+                        resume::delete(state, &record);
+                    }
+                    None
+                }
+                // The same run, going in another harness: this one is a new run.
+                Some(record) if resume::alive(record.pid) => None,
+                found => found,
+            }
+        }
+        _ => None,
+    };
     let plan = match (&args.check, &args.soak) {
         (Some(check), None) => ("check list", check.clone()),
         (None, Some(soak)) => ("soak plan", soak.clone()),
-        _ => fail("give --check <check list> or --soak <plan>, one of them"),
+        _ => fail(
+            "give --check <check list> or --soak <plan>, one of them (no run cut short to take up)",
+        ),
     };
     let Some(termpaper) = args.termpaper.clone() else {
         fail("no --termpaper");
@@ -1203,7 +1427,7 @@ pub fn run() {
         Some(path) if args.fake_user.is_none() => {
             let check = CheckList::load(path).unwrap_or_else(|e| fail(&e));
             let label = platform_label(args.platform.as_deref(), &Platform::here());
-            let mut ctx = regression_context(&args, path);
+            let mut ctx = regression_context(&args, path, resuming.as_slice());
             let plan = regression::plan(&mut ctx, &check, path, &label, args.release, args.all);
             eprint!("{}", plan.listing());
             if !plan.selected() {
@@ -1284,6 +1508,11 @@ pub fn run() {
                 check_plan.clone(),
                 slot.clone(),
                 work_area(&handle),
+                Invocation {
+                    args: given.clone(),
+                    cwd: cwd.clone(),
+                },
+                resuming.clone(),
             )?);
             let b = session.harness_bounds;
             tauri::WebviewWindowBuilder::new(
@@ -1303,6 +1532,14 @@ pub fn run() {
             app.manage(session);
             Ok(())
         })
+        // The harness's window closed by hand: the run is abandoned, not cut short (finish).
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                if let Some(session) = window.app_handle().try_state::<Arc<Session>>() {
+                    session.abandoned.store(true, Ordering::SeqCst);
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             harness_init,
             harness_run_step,
@@ -1310,6 +1547,7 @@ pub fn run() {
             harness_restart,
             harness_finish,
             harness_picture,
+            harness_start_over,
             harness_quit,
             soak_init,
             soak_stop
