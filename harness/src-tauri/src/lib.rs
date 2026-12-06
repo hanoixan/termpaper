@@ -332,7 +332,19 @@ impl Session {
         let (harness_bounds, termpaper_bounds) =
             layout::side_by_side(area.unwrap_or((0.0, 0.0, 1920.0, 1040.0)));
         let profile = match &resume {
-            Some(r) => r.profile.clone(),
+            Some(r) => {
+                // From an empty profile (resume.rs empty_profile); the log of the part before the restart
+                // kept under its own name.
+                let n = earlier.as_ref().map_or(0, |e| e.restarts) + 1;
+                let before = dir.join("termpaper.log");
+                if before.exists() {
+                    let _ = std::fs::rename(&before, dir.join(resume::log_before_restart(n)));
+                }
+                if args.profile.is_none() {
+                    resume::empty_profile(&r.profile, &std::env::temp_dir())?;
+                }
+                r.profile.clone()
+            }
             None => args.profile.clone().unwrap_or_else(|| {
                 std::env::temp_dir()
                     .join(format!("termpaper-harness-{}-{label}-{stamp}", check.name))
