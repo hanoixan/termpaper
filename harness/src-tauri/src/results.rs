@@ -107,6 +107,40 @@ impl Results {
         })
     }
 
+    /// Opens a run's folder again, for its resume (resume.rs): its log appended to, its captures numbered on
+    /// from the last.
+    pub fn reopen(dir: &Path) -> Result<Results, String> {
+        if !dir.join("log.jsonl").is_file() {
+            return Err(format!("{} holds no run", dir.display()));
+        }
+        std::fs::create_dir_all(dir.join("shots"))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let shots = std::fs::read_dir(dir.join("shots"))
+            .map(|d| {
+                d.flatten()
+                    .filter_map(|e| {
+                        e.file_name()
+                            .to_string_lossy()
+                            .split('-')
+                            .next()?
+                            .parse::<u32>()
+                            .ok()
+                    })
+                    .max()
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0);
+        let log = OpenOptions::new()
+            .append(true)
+            .open(dir.join("log.jsonl"))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(Results {
+            dir: dir.to_path_buf(),
+            log,
+            shots,
+        })
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -455,6 +489,19 @@ mod tests {
         );
         // A folder that holds a run is never written over.
         assert!(Results::create(&dir).is_err());
+        drop(results);
+        // Opened again for a resume: the log goes on, and so do the captures' numbers.
+        let mut again = Results::reopen(&dir).unwrap();
+        again.event("run.resume", json!({}));
+        assert_eq!(
+            again.shot("look", "main", b"png").unwrap(),
+            "shots/003-look-main.png"
+        );
+        let text = std::fs::read_to_string(dir.join("log.jsonl")).unwrap();
+        assert_eq!(text.lines().count(), 3);
+        assert!(text.lines().last().unwrap().contains("\"run.resume\""));
+        assert!(Results::reopen(&dir.join("nothing")).is_err());
+        drop(again);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

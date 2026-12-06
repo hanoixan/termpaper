@@ -14,7 +14,8 @@
 # (build.ps1's -Target).
 #
 # The scripted user ends with Finish, which must close the harness by itself, leave nothing running and
-# remove the profile it made for Termpaper.
+# remove the profile it made for Termpaper. Each run is a new one (--no-resume): a run the watch stopped is
+# not taken up by the next.
 #
 # Exit status: 0 the loop holds, 1 a check of the results failed, 3 the watch stopped the run, 4 a timeout.
 param(
@@ -83,7 +84,7 @@ $userApps = @(Get-Process termpaper -ErrorAction SilentlyContinue | Where-Object
 for ($i = 0; $i -lt 20; $i++) { [void](Poll); Start-Sleep -Milliseconds 100 }
 
 $argList = @('--check', "`"$checkFile`"", '--termpaper', "`"$termpaper`"", '--results', "`"$Results`"", '--platform', 'windows',
-  '--unfocused', '--fake-user', "`"$fake`"")
+  '--unfocused', '--fake-user', "`"$fake`"", '--no-resume')
 $launchedAt = Get-Date
 $proc = Start-Process -FilePath $harness -ArgumentList $argList -WorkingDirectory $repo -PassThru
 $script:runPids = @($proc.Id)
