@@ -13,7 +13,9 @@
 //!
 //! The page is told the accessory is there (`EVENT`), and while it is, readings of the bar's place come from
 //! the accessory, on menu_bar.rs's event (`menu_bar::EVENT`, whose watcher stands down for the window
-//! meanwhile): `down` while the catcher shows, `top` its top against the page's. A timer in the run loop's
+//! meanwhile): `down` while the catcher shows with the title row above it on the screen (right after the
+//! entry macOS leaves its toolbar window there unrevealed, the title row scrolled above the screen's top and
+//! only the catcher left: not down), `top` its top against the page's. A timer in the run loop's
 //! common modes reads it, so it keeps reading while a native menu (popup_menu.rs) is open: every display frame
 //! while the toolbar window moves, four times a second otherwise.
 //!
@@ -86,6 +88,13 @@ fn reading(acc_top: f64, acc_visible_height: f64, page_top: f64, page_height: f6
         top: if down { acc_top - page_top } else { 0.0 },
         height: page_height,
     }
+}
+
+/// Whether full screen's title row is wholly above the screen's top: its close button (`close`, AppKit's
+/// coordinates, y up) has its bottom at or above the top of `screen`. Unknown (`None`) is not above.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn title_row_above_screen(close: Option<Rect>, screen: &Rect) -> bool {
+    close.is_some_and(|c| c.y >= screen.y + screen.height)
 }
 
 /// A point on the screen as AppKit has it (points, y up from the main display's bottom) in the page whose
@@ -732,6 +741,20 @@ pub mod mac {
         ((a.y + a.height).min(b.y + b.height) - a.y.max(b.y)).max(0.0)
     }
 
+    /// The window's close button on the screen while it is in full screen's toolbar window `tw` (the title row's
+    /// there), else `None`.
+    unsafe fn close_button(ns_window: &AnyObject, tw: &AnyObject) -> Option<Rect> {
+        let close: Option<Retained<AnyObject>> = msg_send![ns_window, standardWindowButton: 0usize];
+        let close = close?;
+        let cw: Option<Retained<AnyObject>> = msg_send![&*close, window];
+        let cw = cw?;
+        if !std::ptr::eq(&*cw as *const AnyObject, tw as *const AnyObject) {
+            return None;
+        }
+        let bounds: NSRect = msg_send![&*close, bounds];
+        Some(rect(on_screen(&close, &cw, bounds)))
+    }
+
     unsafe fn measure(catcher: &AnyObject, ns_window: &AnyObject, web_view: &AnyObject) -> Measure {
         let page_bounds: NSRect = msg_send![web_view, bounds];
         let page = rect(on_screen(web_view, ns_window, page_bounds));
@@ -755,7 +778,16 @@ pub mod mac {
             visible_height = match screen {
                 Some(screen) => {
                     let frame: NSRect = msg_send![&*screen, frame];
-                    overlap(&vis, &rect(frame))
+                    let screen = rect(frame);
+                    // Right after entering full screen macOS leaves its toolbar window on the screen, unrevealed:
+                    // the title row scrolled above the screen's top and only the accessory left there. The bars
+                    // are not down then (the menu bar and the title bar are not there): the catcher counts as
+                    // shown only with the title row above it on the screen.
+                    if super::title_row_above_screen(close_button(ns_window, &tw), &screen) {
+                        0.0
+                    } else {
+                        overlap(&vis, &screen)
+                    }
                 }
                 None => vis.height,
             };
@@ -837,8 +869,11 @@ pub mod mac {
             }
             if a.last.is_none_or(|last| last.changed(&m.reading)) {
                 if a.last.is_none_or(|last| last.down != m.reading.down) {
+                    let state = unsafe {
+                        reveal_state(&catcher, Some(&*a.controller), &ns_window)
+                    };
                     crate::applog::info(&format!(
-                        "window {label}: full screen's title bar {} (the bar {} pt below the page's top; catcher {:?})",
+                        "window {label}: full screen's title bar {} (the bar {} pt below the page's top; catcher {:?}; {state})",
                         if m.reading.down { "down" } else { "up" },
                         m.reading.top,
                         m.frame
@@ -1361,6 +1396,49 @@ pub mod mac {
         }
     }
 
+    /// What macOS has of the reveal now, for the log and the dev harness: full screen content view's
+    /// `revealProgress` and the accessory controller's `revealAmount` (AppKit's own, read where they answer;
+    /// nothing depends on them), the close button's frame on the screen, the toolbar window's alpha and
+    /// occlusion, and whether the menu bar shows.
+    unsafe fn reveal_state(
+        catcher: &AnyObject,
+        controller: Option<&AnyObject>,
+        ns_window: &AnyObject,
+    ) -> serde_json::Value {
+        let mut out = serde_json::json!({});
+        let tw: Option<Retained<AnyObject>> = msg_send![catcher, window];
+        if let Some(tw) = tw.as_deref() {
+            let alpha: f64 = msg_send![tw, alphaValue];
+            let occlusion: usize = msg_send![tw, occlusionState];
+            out["toolbarAlpha"] = serde_json::json!(alpha);
+            out["toolbarOcclusionVisible"] = serde_json::json!(occlusion & 2 != 0);
+            if let Some(cv) =
+                root(tw).and_then(|r| find_view(&r, "NSToolbarFullScreenContentView"))
+            {
+                let can: bool = msg_send![&*cv, respondsToSelector: sel!(revealProgress)];
+                if can {
+                    let p: f64 = msg_send![&*cv, revealProgress];
+                    out["revealProgress"] = serde_json::json!(p);
+                }
+                let f: NSRect = msg_send![&*cv, frame];
+                out["contentViewFrame"] = serde_json::json!(rect(f));
+            }
+        }
+        if let Some(c) = controller {
+            let can: bool = msg_send![c, respondsToSelector: sel!(revealAmount)];
+            if can {
+                let a: f64 = msg_send![c, revealAmount];
+                out["revealAmount"] = serde_json::json!(a);
+            }
+        }
+        // The title row's close button in the toolbar window (measure's test for the bars being down).
+        out["closeButton"] =
+            serde_json::json!(tw.as_deref().and_then(|tw| close_button(ns_window, tw)));
+        let menu_bar: bool = msg_send![class!(NSMenu), menuBarVisible];
+        out["menuBarVisible"] = serde_json::json!(menu_bar);
+        out
+    }
+
     /// The first view in `view`'s tree whose class is named `name`.
     unsafe fn find_view(view: &AnyObject, name: &str) -> Option<Retained<AnyObject>> {
         if class_name(view) == name {
@@ -1456,10 +1534,19 @@ pub mod mac {
             let parts = ATTACHED.with(|all| {
                 all.borrow()
                     .get(&label)
-                    .map(|a| (a.catcher.clone(), a.ns_window.clone(), a.web_view.clone()))
+                    .map(|a| {
+                        (
+                            a.catcher.clone(),
+                            a.ns_window.clone(),
+                            a.web_view.clone(),
+                            a.controller.clone(),
+                        )
+                    })
             });
-            let answer = parts.map(|(catcher, ns_window, web_view)| unsafe {
-                description(&catcher, &ns_window, &web_view).to_json()
+            let answer = parts.map(|(catcher, ns_window, web_view, controller)| unsafe {
+                let mut d = description(&catcher, &ns_window, &web_view).to_json();
+                d["reveal"] = reveal_state(&catcher, Some(&*controller), &ns_window);
+                d
             });
             let _ = tx.send(answer);
         });
@@ -1499,6 +1586,24 @@ mod tests {
         assert_eq!(r.top, 62.0);
         assert_eq!(r.height, 2160.0);
         assert!(!reading(-36.0, 0.0, 0.0, 2160.0).down);
+    }
+
+    #[test]
+    fn title_row_above_the_screen_is_not_down() {
+        let screen = Rect { x: 0.0, y: 0.0, width: 3840.0, height: 2160.0 };
+        let close = |y| Some(Rect { x: 9.0, y, width: 14.0, height: 14.0 });
+        // Right after entering full screen (copland, macOS 26): the close button wholly above the screen.
+        assert!(title_row_above_screen(close(2169.0), &screen));
+        assert!(title_row_above_screen(close(2160.0), &screen));
+        // Revealed (2137), or sliding in with part of the button on the screen.
+        assert!(!title_row_above_screen(close(2137.0), &screen));
+        assert!(!title_row_above_screen(close(2150.0), &screen));
+        // No close button found: as before.
+        assert!(!title_row_above_screen(None, &screen));
+        // A screen above the main one (y from the main display's bottom).
+        let upper = Rect { x: 0.0, y: 2160.0, width: 2560.0, height: 1440.0 };
+        assert!(title_row_above_screen(close(3609.0), &upper));
+        assert!(!title_row_above_screen(close(3577.0), &upper));
     }
 
     #[test]
