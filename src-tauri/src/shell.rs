@@ -48,13 +48,22 @@ pub fn load(shipped_file: Option<PathBuf>, user_file: Option<PathBuf>) -> Listin
         .as_ref()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| USER_FILE.to_string());
-    let (shells, problems) = shell_config::load(
-        shipped_text,
-        &shipped_label,
+    // Icons are relative to the folder of the file that names them; the built-in copy has none.
+    let shipped_dir = installed.as_ref().and_then(|(p, _)| p.parent());
+    let user_dir = user_file.as_deref().and_then(Path::parent);
+    let files = shell_config::Files {
+        shipped: shipped_text,
+        shipped_label: &shipped_label,
+        shipped_dir,
         user,
-        &user_label,
+        user_label: &user_label,
+        user_dir,
+    };
+    let (shells, problems) = shell_config::load(
+        files,
         shell_config::PLATFORM,
         locate,
+        shell_config::check_icon,
     );
     report(&problems);
     Listing {
@@ -176,6 +185,22 @@ fn locate(command: &str) -> Option<String> {
     })
 }
 
+/// A shell's icon file as a `data:` URL the page shows as an image: only a file a shells file names
+/// (`Shell::icon_file`, checked by `shell_config::check_icon`), never a path the page asks for. None when
+/// it cannot be read now: the page shows the generic icon.
+pub fn icon_data_url(path: &Path) -> Option<String> {
+    use base64::Engine as _;
+    let kind = shell_config::icon_type(path)?;
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() as u64 > shell_config::ICON_MAX_BYTES {
+        return None;
+    }
+    Some(format!(
+        "data:{kind};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
 /// What a pane given `reference` (a shell's, or a path from `--shell` or an older file) starts.
 pub struct Launch {
     pub command: String,
@@ -272,6 +297,26 @@ mod tests {
             std::env::temp_dir().join(format!("termpaper-shells-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_shipped_files_icons_come_as_data_urls() {
+        let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("shells");
+        let file = shipped.join(if cfg!(windows) {
+            "windows.json"
+        } else {
+            "linux.json"
+        });
+        let listing = load(Some(file), None);
+        assert!(listing.problems.is_empty(), "{:?}", listing.problems);
+        for shell in &listing.shells {
+            let icon = shell.icon_file.as_deref().expect("a shipped icon");
+            assert!(icon.starts_with(shipped.join("icons")));
+            let url = super::icon_data_url(icon).expect("read");
+            assert!(url.starts_with("data:image/svg+xml;base64,"), "{url}");
+        }
+        assert_eq!(super::icon_data_url(&shipped.join("icons/none.svg")), None);
+        assert_eq!(super::icon_data_url(&shipped.join("windows.json")), None);
     }
 
     #[test]

@@ -1099,7 +1099,9 @@ fn list_shells(app: tauri::AppHandle) -> Vec<serde_json::Value> {
         .into_iter()
         .map(|s| {
             serde_json::json!({
-                "id": s.id, "name": s.name, "path": s.reference, "command": s.command, "icon": s.icon,
+                "id": s.id, "name": s.name, "path": s.reference, "command": s.command,
+                // Its icon as a data: URL (shell.rs `icon_data_url`); null for the generic one.
+                "iconUrl": s.icon_file.as_deref().and_then(shell::icon_data_url),
             })
         })
         .collect()

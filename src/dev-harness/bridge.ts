@@ -236,6 +236,8 @@ function query(root: ParentNode, selector: string, rects = false) {
     value: e instanceof HTMLInputElement || e instanceof HTMLSelectElement ? e.value : undefined,
     // Its tooltip, where it has one (an arrow off says why).
     title: e.title || undefined,
+    // An image's address, its start only (a shell's icon is a data: URL: its type is what tells).
+    src: e instanceof HTMLImageElement ? e.getAttribute('src')?.slice(0, 40) : undefined,
   }));
 }
 

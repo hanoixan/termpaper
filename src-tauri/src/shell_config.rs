@@ -6,6 +6,7 @@
 //! does not know (a `"//"` note) are ignored.
 
 use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
 
 /// The file Termpaper ships for this platform, built in: what is offered when the installed copy is
 /// missing or cannot be read (a development build run from elsewhere, a damaged install).
@@ -37,8 +38,10 @@ pub struct Entry {
     pub args: Option<Vec<String>>,
     pub cwd: Option<String>,
     pub env: Option<Vec<(String, String)>>,
-    /// Reserved for the shell's icon (a path relative to its file); carried, not yet shown.
+    /// The shell's icon: a path relative to the file that names it, or a full one (`icon_path`).
     pub icon: Option<String>,
+    /// The folder of the file that gave `icon` (none for the built-in copy, which has no folder).
+    pub icon_base: Option<PathBuf>,
     pub platforms: Option<Vec<String>>,
     /// Offered only when its command is found (on PATH, or its path exists): true when left out.
     pub only_if_found: Option<bool>,
@@ -58,7 +61,10 @@ pub struct Shell {
     pub args: Vec<String>,
     pub cwd: Option<String>,
     pub env: Vec<(String, String)>,
+    /// The icon as its file wrote it.
     pub icon: Option<String>,
+    /// The icon's file (`icon_path`); None for the generic icon (none named, or not usable: `load`).
+    pub icon_file: Option<PathBuf>,
     /// What a pane, a window set or Settings' Default shell keeps for it (`reference_of`).
     pub reference: String,
 }
@@ -203,6 +209,8 @@ fn entry(item: &Value) -> Result<Entry, String> {
         cwd: text("cwd")?,
         env,
         icon: text("icon")?,
+        // Set by `load`, which knows the file's folder.
+        icon_base: None,
         platforms,
         only_if_found: flag("onlyIfFound")?,
         full_path: flag("fullPath")?,
@@ -246,7 +254,11 @@ fn overlay(base: &mut Entry, over: Entry) {
     take(&mut base.args, over.args);
     take(&mut base.cwd, over.cwd);
     take(&mut base.env, over.env);
-    take(&mut base.icon, over.icon);
+    // An icon is the folder's of the file that named it: a user's icon is beside the user's file.
+    if over.icon.is_some() {
+        base.icon = over.icon;
+        base.icon_base = over.icon_base;
+    }
     take(&mut base.platforms, over.platforms);
     take(&mut base.only_if_found, over.only_if_found);
     take(&mut base.full_path, over.full_path);
@@ -310,6 +322,10 @@ pub fn resolve(
             cwd: e.cwd.clone().filter(|c| !c.trim().is_empty()),
             env: e.env.clone().unwrap_or_default(),
             icon: e.icon.clone(),
+            icon_file: e
+                .icon
+                .as_deref()
+                .and_then(|icon| icon_path(icon, e.icon_base.as_deref())),
             reference: String::new(),
         };
         shell.reference = reference_of(&shell);
@@ -320,6 +336,53 @@ pub fn resolve(
     (shells.into_iter().map(|(_, s)| s).collect(), problems)
 }
 
+/// Where an entry's `icon` is: a full path as it is, a relative one in `base` (the folder of the file
+/// that named it). None for a blank icon, or a relative one with no folder (the built-in copy's).
+pub fn icon_path(icon: &str, base: Option<&Path>) -> Option<PathBuf> {
+    let icon = icon.trim();
+    if icon.is_empty() {
+        return None;
+    }
+    let path = Path::new(icon);
+    if path.is_absolute() {
+        Some(path.to_path_buf())
+    } else {
+        base.map(|b| b.join(path))
+    }
+}
+
+/// The icon file types a page can show as an image: SVG and PNG.
+pub fn icon_type(path: &Path) -> Option<&'static str> {
+    match path
+        .extension()?
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "svg" => Some("image/svg+xml"),
+        "png" => Some("image/png"),
+        _ => None,
+    }
+}
+
+/// The largest icon file read.
+pub const ICON_MAX_BYTES: u64 = 256 * 1024;
+
+/// Whether `path` is an icon Termpaper can show: an SVG or PNG file of at most `ICON_MAX_BYTES`.
+pub fn check_icon(path: &Path) -> Result<(), String> {
+    if icon_type(path).is_none() {
+        return Err("not an .svg or .png file".into());
+    }
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a file".into());
+    }
+    if meta.len() > ICON_MAX_BYTES {
+        return Err(format!("larger than {} KB", ICON_MAX_BYTES / 1024));
+    }
+    Ok(())
+}
+
 /// The text of a user file: none (no file), or what reading it gave.
 pub enum UserFile {
     None,
@@ -327,22 +390,47 @@ pub enum UserFile {
     Unreadable(String),
 }
 
+/// Where the two files are: each one's text and name, and its folder, which its icons are relative to
+/// (None for the built-in copy).
+pub struct Files<'a> {
+    pub shipped: &'a str,
+    pub shipped_label: &'a str,
+    pub shipped_dir: Option<&'a Path>,
+    pub user: UserFile,
+    pub user_label: &'a str,
+    pub user_dir: Option<&'a Path>,
+}
+
+fn with_icon_base(mut entries: Vec<Entry>, dir: Option<&Path>) -> Vec<Entry> {
+    for e in &mut entries {
+        e.icon_base = dir.map(Path::to_path_buf);
+    }
+    entries
+}
+
 /// The shells offered from the shipped file's text (the installed copy, else `BUILT_IN`) and the user's
 /// file, and every problem found. A user file that cannot be read or parsed adds nothing: the shipped
-/// shells are offered as they are.
+/// shells are offered as they are. An icon that `check_icon` refuses is the generic one, with a problem;
+/// so is an icon a file names that cannot be found, but for the built-in copy's (it has no folder).
 pub fn load(
-    shipped: &str,
-    shipped_label: &str,
-    user: UserFile,
-    user_label: &str,
+    files: Files,
     platform: &str,
     locate: impl Fn(&str) -> Option<String>,
+    check_icon: impl Fn(&Path) -> Result<(), String>,
 ) -> (Vec<Shell>, Vec<String>) {
+    let Files {
+        shipped,
+        shipped_label,
+        shipped_dir,
+        user,
+        user_label,
+        user_dir,
+    } = files;
     let mut problems = Vec::new();
     let base = match parse(shipped, shipped_label) {
         Ok((entries, mut p)) => {
             problems.append(&mut p);
-            entries
+            with_icon_base(entries, shipped_dir)
         }
         Err(why) => {
             problems.push(why);
@@ -360,7 +448,7 @@ pub fn load(
         UserFile::Text(text) => match parse(&text, user_label) {
             Ok((entries, mut p)) => {
                 problems.append(&mut p);
-                entries
+                with_icon_base(entries, user_dir)
             }
             Err(why) => {
                 problems.push(why);
@@ -368,8 +456,20 @@ pub fn load(
             }
         },
     };
-    let (shells, mut p) = resolve(&merge(base, own), platform, locate);
+    let (mut shells, mut p) = resolve(&merge(base, own), platform, locate);
     problems.append(&mut p);
+    for shell in &mut shells {
+        if let Some(file) = &shell.icon_file {
+            if let Err(why) = check_icon(file) {
+                problems.push(format!(
+                    "shell \"{}\": its icon {}: {why}: the generic icon instead",
+                    shell.id,
+                    file.display()
+                ));
+                shell.icon_file = None;
+            }
+        }
+    }
     (shells, problems)
 }
 
@@ -406,6 +506,34 @@ mod tests {
     /// Every command found, at `/found/<command>`.
     fn everywhere(command: &str) -> Option<String> {
         Some(format!("/found/{command}"))
+    }
+
+    const SHIPPED_DIR: &str = if cfg!(windows) {
+        r"C:\Termpaper\shells"
+    } else {
+        "/opt/termpaper/shells"
+    };
+    const USER_DIR: &str = if cfg!(windows) {
+        r"C:\Users\me\config"
+    } else {
+        "/home/me/.config/termpaper"
+    };
+
+    /// The two files as `load` takes them: `shipped` in SHIPPED_DIR, the user's in USER_DIR.
+    fn files(shipped: &str, user: UserFile) -> Files<'_> {
+        Files {
+            shipped,
+            shipped_label: "shipped",
+            shipped_dir: Some(Path::new(SHIPPED_DIR)),
+            user,
+            user_label: "mine.json",
+            user_dir: Some(Path::new(USER_DIR)),
+        }
+    }
+
+    /// Every icon taken.
+    fn no_icons(_: &Path) -> Result<(), String> {
+        Ok(())
     }
 
     fn names(shells: &[Shell]) -> Vec<&str> {
@@ -477,6 +605,7 @@ mod tests {
                 full_path: Some(false),
                 hidden: Some(false),
                 order: Some(-1.0),
+                icon_base: None,
             }
         );
     }
@@ -610,19 +739,16 @@ mod tests {
             UserFile::Text("{ not json".into()),
             UserFile::Unreadable("access denied".into()),
         ] {
-            let (shells, problems) =
-                load(SHIPPED, "shipped", user, "mine.json", "windows", everywhere);
+            let (shells, problems) = load(files(SHIPPED, user), "windows", everywhere, no_icons);
             assert_eq!(names(&shells), ["PowerShell", "Command Prompt", "Bash"]);
             assert_eq!(problems.len(), 1);
             assert!(problems[0].starts_with("mine.json: "), "{problems:?}");
         }
         let (shells, problems) = load(
-            SHIPPED,
-            "shipped",
-            UserFile::None,
-            "mine.json",
+            files(SHIPPED, UserFile::None),
             "windows",
             everywhere,
+            no_icons,
         );
         assert_eq!(shells.len(), 3);
         assert!(problems.is_empty());
@@ -630,18 +756,144 @@ mod tests {
 
     #[test]
     fn a_damaged_shipped_file_falls_back_to_the_built_in_one() {
-        let (shells, problems) = load(
-            "",
-            "installed",
-            UserFile::None,
-            "mine",
-            PLATFORM,
-            everywhere,
-        );
+        let damaged = Files {
+            shipped: "",
+            shipped_label: "installed",
+            ..files("", UserFile::None)
+        };
+        let (shells, problems) = load(damaged, PLATFORM, everywhere, no_icons);
         assert_eq!(problems.len(), 1);
         assert!(problems[0].starts_with("installed: "));
-        let (built_in, _) = load(BUILT_IN, "b", UserFile::None, "mine", PLATFORM, everywhere);
+        let built_in = Files {
+            shipped_dir: None,
+            ..files(BUILT_IN, UserFile::None)
+        };
+        let (built_in, problems) = load(built_in, PLATFORM, everywhere, no_icons);
         assert_eq!(shells, built_in);
+        // The built-in copy has no folder: its icons are the generic one, and that is no problem.
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(built_in
+            .iter()
+            .all(|s| s.icon.is_some() && s.icon_file.is_none()));
+    }
+
+    #[test]
+    fn an_icon_is_relative_to_the_file_that_names_it_or_a_full_path() {
+        let shipped = r#"{ "shells": [
+            { "id": "a", "command": "a", "icon": "icons/a.svg" },
+            { "id": "b", "command": "b", "icon": "icons/b.svg" },
+            { "id": "c", "command": "c" }
+        ] }"#;
+        let absolute = if cfg!(windows) {
+            r"D:\\team\\c.png"
+        } else {
+            "/srv/team/c.png"
+        };
+        let user = format!(
+            r#"{{ "shells": [
+            {{ "id": "b", "icon": "my-icons/b.png" }},
+            {{ "id": "c", "icon": "{absolute}" }},
+            {{ "id": "d", "command": "d" }}
+        ] }}"#
+        );
+        let (shells, problems) = load(
+            files(shipped, UserFile::Text(user)),
+            "windows",
+            everywhere,
+            no_icons,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        let file = |id: &str| {
+            shells
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .icon_file
+                .clone()
+        };
+        assert_eq!(file("a"), Some(Path::new(SHIPPED_DIR).join("icons/a.svg")));
+        // Changed by the user: beside the user's file.
+        assert_eq!(file("b"), Some(Path::new(USER_DIR).join("my-icons/b.png")));
+        assert_eq!(
+            file("c"),
+            Some(PathBuf::from(absolute.replace("\\\\", "\\")))
+        );
+        assert_eq!(file("d"), None);
+    }
+
+    #[test]
+    fn icon_paths_resolve_and_blank_ones_are_none() {
+        let base = Path::new(SHIPPED_DIR);
+        assert_eq!(
+            icon_path("icons/x.svg", Some(base)),
+            Some(base.join("icons/x.svg"))
+        );
+        assert_eq!(icon_path("  ", Some(base)), None);
+        assert_eq!(icon_path("icons/x.svg", None), None);
+        let absolute = if cfg!(windows) { r"C:\x.svg" } else { "/x.svg" };
+        assert_eq!(icon_path(absolute, None), Some(PathBuf::from(absolute)));
+    }
+
+    #[test]
+    fn a_missing_or_unusable_icon_is_the_generic_one_and_a_problem() {
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-icons-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("icons")).unwrap();
+        std::fs::write(
+            dir.join("icons/ok.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("icons/big.png"),
+            vec![0u8; ICON_MAX_BYTES as usize + 1],
+        )
+        .unwrap();
+        std::fs::write(dir.join("icons/doc.txt"), "x").unwrap();
+        let user = r#"{ "shells": [
+            { "id": "ok", "command": "ok", "icon": "icons/ok.svg" },
+            { "id": "gone", "command": "gone", "icon": "icons/gone.svg" },
+            { "id": "big", "command": "big", "icon": "icons/big.png" },
+            { "id": "doc", "command": "doc", "icon": "icons/doc.txt" }
+        ] }"#;
+        let mine = Files {
+            user_dir: Some(dir.as_path()),
+            ..files(r#"{ "shells": [] }"#, UserFile::Text(user.into()))
+        };
+        let (shells, problems) = load(mine, "linux", everywhere, check_icon);
+        let file = |id: &str| {
+            shells
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .icon_file
+                .clone()
+        };
+        assert_eq!(file("ok"), Some(dir.join("icons/ok.svg")));
+        assert_eq!((file("gone"), file("big"), file("doc")), (None, None, None));
+        assert_eq!(problems.len(), 3, "{problems:#?}");
+        assert!(problems
+            .iter()
+            .all(|p| p.ends_with("the generic icon instead")));
+        assert!(problems[1].contains("larger than 256 KB"));
+        assert!(problems[2].contains("not an .svg or .png file"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_shipped_files_name_icons_that_are_there() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("shells");
+        for file in ["windows", "linux", "macos"] {
+            let text = std::fs::read_to_string(dir.join(format!("{file}.json"))).unwrap();
+            let (entries, _) = parse(&text, file).unwrap();
+            for e in entries {
+                let icon = e
+                    .icon
+                    .unwrap_or_else(|| panic!("{file}: {} has no icon", e.id));
+                let path = icon_path(&icon, Some(&dir)).unwrap();
+                check_icon(&path).unwrap_or_else(|why| panic!("{file}: {}: {why}", path.display()));
+            }
+        }
     }
 
     #[test]

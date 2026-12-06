@@ -513,7 +513,7 @@ The files are written with sorted keys and fixed indentation, so the same state 
 
 The shells Termpaper offers (in **+** and **[+]**, the launch window, a split's shell list, Pane Settings' **Shell** and Settings' **Default shell**) come from two files:
 
-- **Termpaper's own**, installed with it for the platform (its resources' `shells/shells.json`). On Windows: PowerShell 7 (`pwsh.exe`), Windows PowerShell, Command Prompt and Bash (Windows' own `bash.exe`, which starts WSL, or Git Bash's, whichever is first on PATH); on Linux and macOS: Bash, Zsh and Fish. Each is offered only when it is installed.
+- **Termpaper's own**, installed with it for the platform (its resources' `shells/shells.json`, with its icons in `shells/icons/`). On Windows: PowerShell 7 (`pwsh.exe`), Windows PowerShell, Command Prompt and Bash (Windows' own `bash.exe`, which starts WSL, or Git Bash's, whichever is first on PATH); on Linux and macOS: Bash, Zsh and Fish. Each is offered only when it is installed.
 - **Yours**: `shells.json` in the config folder, or the file Settings' **Shells file** names: a full path (a shared folder's, so a team can keep one file in one place), `~/...`, or a path relative to the config folder. To share your shells, copy the file, or point everyone's **Shells file** at it.
 
 Your file adds shells and changes or hides Termpaper's, by id. It is JSON, like `settings.json` (no comments; a `"//"` key can hold a note):
@@ -543,9 +543,9 @@ Your file adds shells and changes or hides Termpaper's, by id. It is JSON, like 
 | `fullPath` | Offered by the full path its command is found at on PATH. |
 | `hidden` | Not offered: `{ "id": "cmd", "hidden": true }` hides Command Prompt. |
 | `order` | Shells are listed by it (0 if left out), in the files' order among equals: `-1` puts one first. The first is the **Default** shell. |
-| `icon` | Reserved for the shell's icon. |
+| `icon` | Its icon: an `.svg` or `.png` file (256 KB at most), its path relative to the shells file that names it (`icons/ubuntu.svg` beside your `shells.json`), or a full one. Shown before the shell's name in **+** and **[+]**, the launch window, a split's and Pane Settings' shell list, and beside Settings' **Default shell**. A shell without one, or whose icon cannot be read, shows a plain prompt icon. |
 
-A change to the file applies at once: the lists show it within a second. A file that cannot be read adds nothing (Termpaper's shells are offered as they are), and a shell in it that cannot be taken is left out: **+** and **[+]** then say "Shells file has problems (see Settings)" under the shells, Settings lists the problems under **Shells file**, and the log has them. Panes, window sets and Settings keep a shell as its program (`cmd.exe`), or, for one with arguments, a folder or variables, its program and id (`wsl.exe#wsl-ubuntu`); such a pane whose shell has gone from the file starts its program alone.
+A change to the file applies at once: the lists show it within a second. An icon that is missing, too big, or not an `.svg` or `.png` shows the plain icon instead, and is one of the file's problems. A file that cannot be read adds nothing (Termpaper's shells are offered as they are), and a shell in it that cannot be taken is left out: **+** and **[+]** then say "Shells file has problems (see Settings)" under the shells, Settings lists the problems under **Shells file**, and the log has them. Panes, window sets and Settings keep a shell as its program (`cmd.exe`), or, for one with arguments, a folder or variables, its program and id (`wsl.exe#wsl-ubuntu`); such a pane whose shell has gone from the file starts its program alone.
 
 ---
 

@@ -10,7 +10,7 @@ import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from './scroll-bar';
 import { fontStack } from './terminal';
 import { platformChrome } from './chrome';
 import { log, warnWith } from './log';
-import { listShells, onShellsChanged, shellsByName, shellsFileStatus } from './shell-picker';
+import { defaultShellOf, listShells, onShellsChanged, shellIcon, shellIconUrl, shellsByName, shellsFileStatus, type ShellInfo } from './shell-picker';
 import type { Updates } from './updates';
 import { labelMatches, searchTerms } from './settings-search';
 import { SettingsToc } from './settings-toc';
@@ -113,6 +113,9 @@ export class SettingsPanel {
   /** Default shell's list: the shells listed, and the setting's own path when it is not one of them. */
   private shellSelect: HTMLSelectElement | null = null;
   private shellsFileInput: HTMLInputElement | null = null;
+  /** Beside Default shell's list (a list cannot show images): the icon of the shell chosen there. */
+  private shellIconEl: HTMLImageElement | null = null;
+  private listedShells: ShellInfo[] = [];
   /** Each slider's format and scale, by setting. */
   private sliderFormats: Partial<Record<keyof Settings, SliderFormat>> = {};
   /** The platform's settings' buttons that give them the platform's value back, shown while one is set. */
@@ -472,8 +475,13 @@ export class SettingsPanel {
     select.dataset.setting = 'defaultShell';
     this.shellSelect = select;
     this.ensureShellOption('', 'Default');
-    select.addEventListener('change', () => this.onChanged('defaultShell', select.value));
+    select.addEventListener('change', () => {
+      this.onChanged('defaultShell', select.value);
+      this.showShellIcon();
+    });
+    this.shellIconEl = shellIcon(null, 'shell-icon settings-shell-icon');
     row.appendChild(lbl);
+    row.appendChild(this.shellIconEl);
     row.appendChild(select);
     row.dataset.searchLabel = 'Default shell';
     row.dataset.key = 'defaultShell';
@@ -486,9 +494,18 @@ export class SettingsPanel {
       for (const shell of shellsByName(shells)) this.ensureShellOption(shell.path, shell.name);
       if (current) this.ensureShellOption(current);
       select.value = current;
+      this.listedShells = shells;
+      this.showShellIcon();
     }).catch(warnWith('settings', 'Could not list the shells:'));
     onShellsChanged(() => { void fill(); });
     void fill();
+  }
+
+  /** The Default shell's icon: the chosen shell's, Default's the first listed (`defaultShellOf`). */
+  private showShellIcon(): void {
+    if (!this.shellIconEl || !this.shellSelect) return;
+    const url = shellIconUrl(defaultShellOf(this.listedShells, this.shellSelect.value));
+    if (this.shellIconEl.src !== url) this.shellIconEl.src = url;
   }
 
   /**
@@ -1177,6 +1194,7 @@ export class SettingsPanel {
     if (this.shellSelect) {
       this.ensureShellOption(settings.defaultShell);
       this.shellSelect.value = settings.defaultShell;
+      this.showShellIcon();
     }
     if (this.shellsFileInput && document.activeElement !== this.shellsFileInput) this.shellsFileInput.value = settings.shellsFile;
     if (this.frameHint) this.frameHint.textContent = frameHintText(settings.windowFrame, !!this.platform.systemFrame);

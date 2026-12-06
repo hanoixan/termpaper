@@ -1,5 +1,5 @@
 {
-  "//": "harness/checks/shells-file.json: the shell a user's shells file adds, with arguments and a variable, one for each kind of platform.",
+  "//": "harness/checks/shells-file.json: the shell a user's shells file adds, with arguments, a variable and an icon beside this file, one for each kind of platform.",
   "shells": [
     {
       "id": "harness-check-windows",
@@ -7,6 +7,7 @@
       "command": "cmd.exe",
       "args": ["/K", "echo shells-file-%SHELLS_FILE_CHECK%"],
       "env": { "SHELLS_FILE_CHECK": "check-ok" },
+      "icon": "icons/shells-check.png",
       "platforms": ["windows"]
     },
     {
@@ -15,6 +16,7 @@
       "command": "/bin/sh",
       "args": ["-c", "echo shells-file-$SHELLS_FILE_CHECK; exec /bin/sh"],
       "env": { "SHELLS_FILE_CHECK": "check-ok" },
+      "icon": "icons/shells-check.png",
       "platforms": ["linux", "macos"]
     }
   ]

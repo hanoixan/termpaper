@@ -1,7 +1,8 @@
 {
   "bundle": {
     "resources": {
-      "shells/macos.json": "shells/shells.json"
+      "shells/macos.json": "shells/shells.json",
+      "shells/icons/*.svg": "shells/icons/"
     },
     "targets": [
       "app",

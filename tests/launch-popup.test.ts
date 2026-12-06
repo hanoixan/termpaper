@@ -25,6 +25,22 @@ function options(extra: Partial<LaunchOptions> = {}): LaunchOptions {
 const buttons = (cls: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(`.${cls}`));
 const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 
+describe("the launch window's shell icons", () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('come before each shell, the generic one for a shell with none', () => {
+    const icon = 'data:image/png;base64,iVBORw0KGgo=';
+    void chooseLaunch(options({ shells: [{ ...SHELLS[0]!, iconUrl: icon }, SHELLS[1]!] }));
+    const shells = Array.from(document.querySelectorAll<HTMLButtonElement>('.launch-shells .launch-button'));
+    expect(shells.map((b) => b.textContent)).toEqual(['Bash', 'Command Prompt']);
+    expect(shells[0]!.firstElementChild?.getAttribute('src')).toBe(icon);
+    expect(shells[1]!.firstElementChild?.getAttribute('src')).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+});
+
 describe('the launch window', () => {
   beforeEach(() => {
     document.body.innerHTML = '';

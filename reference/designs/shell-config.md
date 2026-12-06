@@ -43,7 +43,7 @@ ignored, so a `"//"` key can hold a note.
 | `args` | list of text | Arguments before Termpaper's own (PowerShell's `-NoExit -EncodedCommand`, which must come last). |
 | `cwd` | text | The folder a new pane starts in when it has none of its own (a restored or split pane keeps its own). |
 | `env` | object of text | Variables set for the shell; Termpaper's pane variables win. |
-| `icon` | text | Reserved for the shell's icon (a path relative to its file). Carried to the page; not shown yet. |
+| `icon` | text | The shell's icon: `.svg` or `.png`, at most 256 KB; a path relative to the file that names it, or a full one. See Icons. |
 | `platforms` | list of `windows`, `linux`, `macos` | Offered only on these; all when left out. One user file can serve every platform. |
 | `onlyIfFound` | true/false | Offered only when its command is found (on PATH, or its path exists). Default true. |
 | `fullPath` | true/false | Offered and started by the full path its command is found at (the first on PATH). Default false. |
@@ -57,6 +57,31 @@ The shipped files hold today's lists, so nothing changes without a user file:
   apart by the path). WSL distributions are reached as today, through Bash; a user adds one by `wsl.exe -d`.
 - **Linux, macOS**: Bash (`/bin/bash`), Zsh (`/bin/zsh`), Fish (`/usr/bin/fish`). In the Flatpak a command is
   looked for on the host (flatpak.rs), as before.
+
+## Icons
+
+The owner's follow-up: "Also define local relative paths to icons for each shell type."
+
+- An `icon` is relative to the folder of the shells file that names it (`shell_config::icon_path`): a shipped
+  shell's to the installed `shells/` folder, a user's override or new shell's to the user's file. A full path
+  is taken as it is. When a user entry changes only other fields, the shipped icon (and its folder) stays.
+- The shipped icons are original, plain glyphs in `src-tauri/shells/icons/` (a prompt in blue for PowerShell,
+  a lighter blue for Windows PowerShell, `C:\` for cmd, `$` for bash, `%` for zsh, a fish for fish, and
+  `generic.svg`), installed as `shells/icons/` through each platform's `bundle.resources`. SVG only: every
+  platform's webview draws it, so no PNG copies are needed.
+- The app checks each icon when it lists the shells (`check_icon`: an `.svg` or `.png` file of at most
+  256 KB). A missing or unusable icon is a problem, said as the others are, and the shell shows the generic
+  icon. The built-in copy of the shipped file has no folder: its shells show the generic icon, with no problem.
+- The page never loads a path. `list_shells` reads each checked icon and sends it as a `data:` URL
+  (`iconUrl`); the page takes only `data:image/svg+xml` or `data:image/png` (`shellIconUrl`), else the generic
+  icon, which is built into the page (`generic.svg?raw`). The images are `<img>`s, so an SVG's scripts never
+  run, and CSP's `img-src` already allows `data:`. The only files read are the ones a shells file names: the
+  shipped file's own, or what the user's own file names.
+- Shown before the name in the **+**/**[+]** list, the launch window, the shell picker (a split's, Pane
+  Settings'), and beside Settings' **Default shell** (a `<select>` cannot hold images: the chosen shell's icon
+  is shown before it). Not in native menus (macOS's menu bar and its **+** menus): their items take no images
+  without decoding them in Rust for muda, left for later. The tab's shell line keeps the program's name: it is
+  6 pt by default, too small for an icon to read, and harness checks and users know tabs by it.
 
 ## Merge rules
 

@@ -7,7 +7,7 @@ const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown) => invoke(cmd, args) }));
 
 import {
-  defaultShellOf, findShell, listShells, onShellsChanged, pickerEntries, shellCommandOf, shellsChanged, shellsFileStatus, type ShellInfo,
+  GENERIC_SHELL_ICON, pickShell, shellIcon, shellIconUrl, defaultShellOf, findShell, listShells, onShellsChanged, pickerEntries, shellCommandOf, shellsChanged, shellsFileStatus, type ShellInfo,
 } from '../src/shell-picker';
 import { newDropdownItems, renderShellItems, SHELLS_NOTICE } from '../src/new-dropdown-menu';
 import { shellKind } from '../src/collapse';
@@ -113,12 +113,71 @@ describe('+ and [+] with the merged shells', () => {
   });
 });
 
+const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+const SVG = 'data:image/svg+xml;base64,PHN2Zy8+';
+
+describe('shell icons', () => {
+  it("are the shell's own data: URL, else the generic icon", () => {
+    expect(shellIconUrl({ name: 'a', path: 'a', iconUrl: PNG })).toBe(PNG);
+    expect(shellIconUrl({ name: 'a', path: 'a', iconUrl: SVG })).toBe(SVG);
+    expect(shellIconUrl({ name: 'a', path: 'a' })).toBe(GENERIC_SHELL_ICON);
+    expect(shellIconUrl({ name: 'a', path: 'a', iconUrl: null })).toBe(GENERIC_SHELL_ICON);
+    expect(shellIconUrl(null)).toBe(GENERIC_SHELL_ICON);
+    // Never a path or another kind of address: only what the app read and checked.
+    for (const other of ['file:///C:/x.svg', 'C:\\x.svg', 'https://example.com/x.png', 'data:text/html,<b>x</b>', 'javascript:alert(1)']) {
+      expect(shellIconUrl({ name: 'a', path: 'a', iconUrl: other })).toBe(GENERIC_SHELL_ICON);
+    }
+    expect(GENERIC_SHELL_ICON.startsWith('data:image/svg+xml;charset=utf-8,%3Csvg')).toBe(true);
+  });
+
+  it('fall back to the generic icon when the image does not load', () => {
+    const img = shellIcon({ name: 'a', path: 'a', iconUrl: PNG });
+    expect(img.alt).toBe('');
+    expect(img.className).toBe('shell-icon');
+    img.dispatchEvent(new Event('error'));
+    expect(img.src).toBe(GENERIC_SHELL_ICON);
+  });
+
+  it('show before each shell in + and [+], and in the shell picker', async () => {
+    const dropdown = document.createElement('div');
+    const shells = [{ ...MERGED[0]!, iconUrl: PNG }, MERGED[3]!];
+    renderShellItems(dropdown, shells, [], () => {});
+    const items = [...dropdown.querySelectorAll('.shell-item')];
+    expect(items.map((i) => [i.querySelector('img.shell-icon')?.getAttribute('src'), i.textContent])).toEqual([
+      [PNG, 'Windows PowerShell'], [GENERIC_SHELL_ICON, 'Ubuntu'],
+    ]);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const picked = pickShell(host, shells, null, 'Shell');
+    const rows = [...host.querySelectorAll('.dropdown-item')];
+    expect(rows.map((r) => r.querySelector('img')?.getAttribute('src'))).toEqual([PNG, GENERIC_SHELL_ICON]);
+    expect(rows.map((r) => r.textContent)).toEqual(['Windows PowerShell', 'Ubuntu']);
+    host.querySelector<HTMLElement>('.shell-picker')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(await picked).toBeNull();
+    host.remove();
+  });
+});
+
 describe('the shipped shells files', () => {
   it("are installed with each platform's packages as shells/shells.json", () => {
     for (const platform of ['windows', 'linux', 'macos']) {
       const conf = JSON.parse(readFileSync(join(__dirname, '..', 'src-tauri', `tauri.${platform}.conf.json`), 'utf8'));
       expect(conf.bundle.resources[`shells/${platform}.json`]).toBe('shells/shells.json');
       expect(existsSync(join(__dirname, '..', 'src-tauri', 'shells', `${platform}.json`))).toBe(true);
+      expect(conf.bundle.resources['shells/icons/*.svg']).toBe('shells/icons/');
+    }
+  });
+
+  it('name an icon of their own for every shell, shipped beside them', () => {
+    for (const platform of ['windows', 'linux', 'macos']) {
+      const file = JSON.parse(readFileSync(join(__dirname, '..', 'src-tauri', 'shells', `${platform}.json`), 'utf8'));
+      for (const shell of file.shells) {
+        expect(shell.icon, `${platform}: ${shell.id}`).toMatch(/^icons\/[a-z-]+\.svg$/);
+        const svg = readFileSync(join(__dirname, '..', 'src-tauri', 'shells', shell.icon), 'utf8');
+        expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true);
+        // A picture only: nothing that runs, nothing fetched.
+        expect(svg).not.toMatch(/<script|href=|url\(|on[a-z]+=/i);
+      }
     }
   });
 });
