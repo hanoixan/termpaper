@@ -1,7 +1,7 @@
 {
   "name": "gpu-backgrounds",
   "title": "GPU webpage backgrounds: each page runs, cheaply, and sound only when asked",
-  "description": "The twenty pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; and white noise at any level sets off no onsets; the quality scales the render target against the window's device pixels and a resize drag remakes it only once it ends; each star group lights in turn on onsets, the fireflies' sync rises during an onset's envelope, and the murmuration's birds never change in number; each page holds its frame rate cap on WebGL2 at the default quality with its target the window's size by the device's pixels and the quality, answers an onset of each band group within 100 ms and is back to its no-sound look 10 s after, and draws nothing while hidden, with a shot of each; and every page draws the same pixels in two windows at a forced moment, without sound and with the same sound events, each window drawing only its own part, which lines up with the whole. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
+  "description": "The twenty pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; a beat the harness plays on the machine reaches the page through the system's own capture, onsets low and high, and quiet 10 s after it ends; and white noise at any level sets off no onsets; the quality scales the render target against the window's device pixels and a resize drag remakes it only once it ends; each star group lights in turn on onsets, the fireflies' sync rises during an onset's envelope, and the murmuration's birds never change in number; each page holds its frame rate cap on WebGL2 at the default quality with its target the window's size by the device's pixels and the quality, answers an onset of each band group within 100 ms and is back to its no-sound look 10 s after, and draws nothing while hidden, with a shot of each; and every page draws the same pixels in two windows at a forced moment, without sound and with the same sound events, each window drawing only its own part, which lines up with the whole. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
   "watches": ["backgrounds/*.html", "backgrounds/ship.json", "src-tauri/src/ship_backgrounds.rs", "src-tauri/src/system_sound.rs", "src-tauri/src/system_sound_mac.rs", "src-tauri/src/file_dialog.rs", "src/styles/settings.css"],
   "dependsOn": ["backgrounds-kit", "background-core", "settings", "app-shell", "rust-core"],
   "steps": [
@@ -808,6 +808,178 @@
         }
       ],
       "verify": "The flock moving by itself again."
+    },
+    {
+      "id": "system-sound-heard",
+      "watches": [
+        "src-tauri/src/system_sound.rs",
+        "src-tauri/src/system_sound_mac.rs",
+        "harness/src-tauri/src/sound.rs",
+        "harness/src-tauri/src/beat.rs"
+      ],
+      "title": "A beat played on this machine reaches the page through the system's own sound, and silence after it",
+      "text": "No one at the desktop: the harness plays a beat itself (harness.playSound: 6 s at 120 bpm, a kick on every beat, low, and a hi-hat on every off-beat, high, through the default output; winmm's PlaySoundW on Windows, afplay on macOS, paplay, pw-play or aplay on Linux). The made-up sound off, the murmuration showing and Backgrounds may react to sound on: the capture is the system's (on the Mac only with the screen recording permission given: without it the step fails, saying so, and asks nothing). While the beat plays the page hears it: onsets in the low bands and in the high ones (info.events, its last 10 s), and the capture's loudness over the last 2 s is up (levelMean). 10 s after the beat ends the page has found no onset since (every group's events none) and the bands are quiet (bandsMean under 0.03). Then Backgrounds may react to sound off. The beat plays aloud on this machine.",
+      "kind": "auto",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "run": [
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": false
+          },
+          "expect": "\"synthetic\":false"
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "platforms": [
+            "macos"
+          ],
+          "expect": "\"screenRecording\":true",
+          "note": "The screen recording permission is not given to Termpaper Harness (System Settings, Privacy & Security, Screen & System Audio Recording): Termpaper cannot capture the system's sound, so this step fails until it is given (the step by hand by-hand-mac-permission gives it)"
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundSound",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "expect": "\"capturing\":true,.*\"source\":\"system\"",
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "require": true
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "expect": "\"capturing\":true,.*\"source\":\"system\"",
+          "platforms": [
+            "macos"
+          ],
+          "note": "Termpaper did not capture the Mac's system sound though the permission is given (termpaper.log's 'sound:' lines say how far ScreenCaptureKit got)",
+          "optional": true
+        },
+        {
+          "method": "harness.playSound",
+          "params": {
+            "seconds": 6,
+            "volume": 0.5
+          },
+          "expect": "\"playing\":true",
+          "optional": true
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "sampleMs": 3000,
+            "want": {
+              "heardSome": true,
+              "info.sound": "listening"
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"events\":\\{\"high\":[1-9]\\d*,\"low\":[1-9]\\d*,\"mid\":\\d+\\}.*\"matches\":true",
+          "optional": true
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "expect": "\"capturing\":true,.*\"levelMean\":0\\.(0[5-9]|[1-9])\\d*,.*\"source\":\"system\"",
+          "optional": true
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 11500
+          }
+        },
+        {
+          "method": "harness.stopSound",
+          "params": {}
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "sampleMs": 500,
+            "want": {
+              "heardSome": true,
+              "info.events.low": 0,
+              "info.events.mid": 0,
+              "info.events.high": 0
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true",
+          "optional": true
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "expect": "\"bandsMean\":0(\\.0|\\.0[0-2]\\d*)?,.*\"source\":\"system\"",
+          "optional": true
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundSound",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "background.sound",
+          "params": {},
+          "expect": "\"capturing\":false,.*\"running\":false"
+        }
+      ],
+      "verify": "The flock shaken on the beat while it played, then moving by itself."
     },
     {
       "id": "quality",

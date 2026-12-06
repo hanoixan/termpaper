@@ -78,6 +78,14 @@ fn unfilled(text: &str) -> Option<String> {
     })
 }
 
+/// A command's failure, its `note` (what the failure means) first when it has one.
+fn noted(command: &Command, failure: String) -> String {
+    match &command.note {
+        Some(note) => format!("{note} ({failure})"),
+        None => failure,
+    }
+}
+
 /// The text an `expect` is matched against: a string result, else its `text` or `match`, else the JSON.
 pub fn text_of(result: &Value) -> String {
     match result {
@@ -350,9 +358,9 @@ impl Runner<'_> {
                     if matched {
                         outcome.checks.0 += 1;
                     } else {
-                        outcome.failures.push(format!(
-                            "{}: the result does not match /{pattern}/",
-                            command.method
+                        outcome.failures.push(noted(
+                            command,
+                            format!("{}: the result does not match /{pattern}/", command.method),
                         ));
                     }
                     done.expected = Some(matched);
@@ -360,7 +368,9 @@ impl Runner<'_> {
             }
             Err(e) => {
                 done.error = Some(e.clone());
-                outcome.failures.push(format!("{}: {e}", command.method));
+                outcome
+                    .failures
+                    .push(noted(command, format!("{}: {e}", command.method)));
             }
         }
         self.event(
@@ -488,6 +498,36 @@ impl Runner<'_> {
             "harness.wait" => {
                 std::thread::sleep(Duration::from_millis(params["ms"].as_u64().unwrap_or(1000)));
                 Ok(Value::Null)
+            }
+            // A beat (beat.rs) played through the system's default output, not waited for (sound.rs):
+            // `seconds` long (6), its loudest at `volume` (0 to 1, 0.5). The file goes in Termpaper's
+            // profile, which the harness removes after the run, or else beside the run's results.
+            "harness.playSound" => {
+                let seconds = params["seconds"]
+                    .as_f64()
+                    .unwrap_or(6.0)
+                    .clamp(0.5, crate::beat::LONGEST);
+                let volume = params["volume"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0);
+                let dir = self
+                    .vars
+                    .iter()
+                    .find(|(name, _)| *name == "profile")
+                    .map(|(_, p)| std::path::PathBuf::from(p))
+                    .filter(|p| p.is_dir())
+                    .unwrap_or_else(|| lock(self.results).dir().to_path_buf());
+                let path = dir.join("harness-beat.wav");
+                // A sound still playing from this file stops before it is written again.
+                crate::sound::stop();
+                std::fs::write(&path, crate::beat::beat_wav(seconds, volume))
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let player = crate::sound::play(&path)?;
+                Ok(
+                    json!({ "playing": true, "seconds": seconds, "volume": volume, "player": player, "path": path.to_string_lossy() }),
+                )
+            }
+            "harness.stopSound" => {
+                let stopped = crate::sound::stop();
+                Ok(json!({ "stopped": stopped.is_some(), "player": stopped }))
             }
             // newWindow: a window opened since the step began, whatever its label.
             "harness.waitReady" if params["newWindow"] == json!(true) => {
@@ -969,6 +1009,31 @@ mod tests {
         assert_eq!(asked, 2);
         assert_eq!(outcome.checks, (1, 3));
         assert_eq!(log.last().unwrap()["ok"], json!(false));
+    }
+
+    #[test]
+    fn a_failure_says_its_note_first() {
+        let s = step(json!({
+            "id": "n", "title": "N", "text": "x", "kind": "auto",
+            "run": [
+                { "method": "pane.text", "expect": "nothing like it", "note": "the permission is not given" },
+                { "method": "harness.stopSound", "expect": "\"stopped\":false" },
+            ],
+        }));
+        let (outcome, _) = with_runner("note", |runner, _| runner.run(&s));
+        assert_eq!(outcome.failures.len(), 1);
+        assert!(
+            outcome.failures[0]
+                .starts_with("the permission is not given (pane.text: the result does not match"),
+            "{:?}",
+            outcome.failures
+        );
+        let s = step(json!({
+            "id": "q", "title": "Q", "text": "x", "kind": "auto",
+            "run": [{ "method": "harness.stopSound", "expect": "\"stopped\":false" }],
+        }));
+        let (outcome, _) = with_runner("stop-sound", |runner, _| runner.run(&s));
+        assert!(outcome.ok(), "{:?}", outcome.failures);
     }
 
     #[test]

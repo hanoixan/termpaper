@@ -135,8 +135,9 @@ pub const TERMPAPER_METHODS: [&str; 120] = [
 
 /// The harness's own: restart Termpaper (its profile kept), remember the windows' places and find them
 /// there again, wait, wait for a window's page, capture now, set, read or restore the system clipboard as
-/// a program apart from Termpaper (clipboard.rs), and make a folder of files in Termpaper's profile.
-pub const HARNESS_METHODS: [&str; 12] = [
+/// a program apart from Termpaper (clipboard.rs), make a folder of files in Termpaper's profile, read
+/// Termpaper's CPU, and play a beat through the system's output or stop it (sound.rs).
+pub const HARNESS_METHODS: [&str; 14] = [
     "harness.restart",
     "harness.rememberWindows",
     "harness.windowsAsRemembered",
@@ -149,6 +150,8 @@ pub const HARNESS_METHODS: [&str; 12] = [
     "harness.systemClipboard",
     "harness.files",
     "harness.cpu",
+    "harness.playSound",
+    "harness.stopSound",
 ];
 
 /// The platforms a step may be kept to: an OS, or WSL (Linux under WSLg). "-wsl" in a list keeps it off WSL
@@ -256,6 +259,10 @@ pub struct Command {
     /// apply on this machine. The step stops there and is skipped ("not here"), never failed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub require: bool,
+    /// What its failure means, said with it (its expect unmatched, or an error): the step's failure
+    /// reads as this, then what failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 fn empty_object() -> Value {

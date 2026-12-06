@@ -6,6 +6,7 @@
 //! no release script builds it.
 
 mod agent_env;
+mod beat;
 mod checklist;
 mod clipboard;
 mod layout;
@@ -20,6 +21,7 @@ mod resume;
 mod runner;
 mod server;
 mod soak;
+mod sound;
 mod spawn;
 mod termpaper;
 
@@ -861,6 +863,10 @@ impl Session {
                         Err(e) => json!({ "error": e }),
                     },
                 );
+            }
+            // A sound harness.playSound started stops with the run (its file is in the profile).
+            if let Some(player) = sound::stop() {
+                self.event("harness.soundStopped", json!({ "player": player }));
             }
             self.stop_termpaper();
             let log = termpaper::log_of(&self.launch.profile);
