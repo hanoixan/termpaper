@@ -1,8 +1,10 @@
 //! A made-up beat for `harness.playSound` (sound.rs): a WAV file, 16-bit PCM at 48 kHz, mono, of a clear
 //! pattern at 120 bpm: a kick (a sine thump falling from about 115 Hz to 55 Hz, dying away) on every
-//! beat, and a hi-hat (a short burst of noise, high-passed) on each off-beat. The kick's sound is all in
-//! the low bands and the hi-hat's all in the high ones, so a page that hears it through the system's
-//! capture finds onsets in both groups, apart. The same bytes every time (the noise is a fixed sequence).
+//! beat, and a hi-hat (a burst of noise high-passed at 2.5 kHz, dying away over 35 ms) on each
+//! off-beat. The kick's sound is all in the low bands and the hi-hat's all in the high ones, about as
+//! strong there as the kick in the low ones (a softer hi-hat, noise differenced twice at a third of the
+//! kick, stayed under the pages' floor for the high group: no high onsets on Windows), so a page that
+//! hears it through the system's capture finds onsets in both groups, apart. The same bytes every time (the noise is a fixed sequence).
 
 /// Samples a second.
 pub const RATE: u32 = 48_000;
@@ -22,30 +24,41 @@ fn kick(t: f64) -> f64 {
     phase.sin() * (-9.0 * t).exp() * rise * fade
 }
 
-/// The hi-hat's loudness `t` s after its off-beat: rising over 0.5 ms, gone in 80 ms.
+/// The hi-hat's loudness `t` s after its off-beat: rising over 0.5 ms, dying away over 35 ms, gone
+/// (faded) by 120 ms.
 fn hat(t: f64) -> f64 {
-    if t >= 0.08 {
+    if t >= HAT_LONG {
         return 0.0;
     }
-    (t / 0.0005).min(1.0) * (-60.0 * t).exp()
+    (t / 0.0005).min(1.0) * (-t / 0.035).exp() * ((HAT_LONG - t) / 0.02).min(1.0)
 }
+
+/// How long a hi-hat lasts, s.
+const HAT_LONG: f64 = 0.12;
+/// The hi-hat's noise is high-passed at this, Hz (twice: 12 dB an octave below it).
+const HAT_HZ: f64 = 2500.0;
+/// The hi-hat's loudness against the kick's.
+const HAT_GAIN: f64 = 5.0;
 
 /// The beat's samples, -1 to 1, its loudest at `volume` (0 to 1): `seconds` long (at most LONGEST).
 pub fn samples(seconds: f64, volume: f64) -> Vec<f64> {
     let n = (seconds.clamp(0.0, LONGEST) * RATE as f64).round() as usize;
     let mut noise: u32 = 0x1234_5678;
-    // White noise differenced twice: a high-pass rising 12 dB an octave, its sound well above 2 kHz.
-    let (mut x1, mut x2) = (0.0f64, 0.0f64);
+    // White noise through two one-pole high-passes at HAT_HZ: flat above it, 12 dB an octave down below,
+    // so the hi-hat is in the high bands (above 1.5 kHz) and hardly in the middle ones.
+    let a = 1.0 / (1.0 + std::f64::consts::TAU * HAT_HZ / RATE as f64);
+    let (mut x1, mut y1, mut z1) = (0.0f64, 0.0f64, 0.0f64);
     let mut out: Vec<f64> = (0..n)
         .map(|i| {
             let t = i as f64 / RATE as f64;
             noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let x = (noise >> 8) as f64 / (1u32 << 24) as f64 - 0.5;
-            let high = x - 2.0 * x1 + x2;
-            (x2, x1) = (x1, x);
+            let y = a * (y1 + x - x1);
+            let z = a * (z1 + y - y1);
+            (x1, y1, z1) = (x, y, z);
             let off = t - BEAT / 2.0;
             let hat = if off >= 0.0 { hat(off % BEAT) } else { 0.0 };
-            kick(t % BEAT) + 0.6 * high * hat
+            kick(t % BEAT) + HAT_GAIN * z * hat
         })
         .collect();
     let peak = out.iter().fold(0.0f64, |m, s| m.max(s.abs()));
