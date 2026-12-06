@@ -529,6 +529,35 @@ impl Runner<'_> {
                     None => Err("no capture".into()),
                 }
             }
+            // What covers the bar in macOS's full screen title bar window: its capture of the bar's place
+            // (`png`, Base64) saved in shots/ as the step's, its path in the result instead.
+            "window.barCover" => {
+                let mut result = self
+                    .target
+                    .request(method, params.clone(), timeout)
+                    .map_err(|e| e.message)?;
+                if let Some(encoded) = result.get("png").and_then(Value::as_str) {
+                    let saved = base64::engine::general_purpose::STANDARD
+                        .decode(encoded)
+                        .map_err(|e| e.to_string())
+                        .and_then(|png| lock(self.results).shot(&step.id, "bar-cover", &png));
+                    if let Some(fields) = result.as_object_mut() {
+                        fields.remove("png");
+                    }
+                    match saved {
+                        Ok(path) => {
+                            self.event(
+                                "shot",
+                                json!({ "step": step.id, "window": "bar-cover", "when": "now", "path": path }),
+                            );
+                            outcome.shots.push(path.clone());
+                            result["shot"] = json!(path);
+                        }
+                        Err(e) => result["shotError"] = json!(e),
+                    }
+                }
+                Ok(result)
+            }
             // Termpaper's last window goes only when the step says so (`last`): it would quit Termpaper.
             "window.close" if params["last"] != json!(true) => {
                 let label = params["window"].as_str().unwrap_or("main");

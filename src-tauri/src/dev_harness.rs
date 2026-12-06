@@ -203,7 +203,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 81] = [
+    const PAGE_METHODS: [&str; 82] = [
         "pane.textBox",
         "pane.pageBox",
         "background.state",
@@ -281,6 +281,7 @@ mod live {
         "ui.systemFullScreen",
         "ui.systemMenuBar",
         "ui.barAccessory",
+        "ui.barMarker",
         "ui.popupMenu",
         "ui.choosePopup",
         "tab.dropPoint",
@@ -619,6 +620,16 @@ mod live {
                 "window.maximizeQuietly" => maximize_quietly(app, &params),
                 // macOS's menu bar over the window's top as the app reads it (menu_bar.rs).
                 "window.menuBar" => Ok(crate::menu_bar::describe(&window_of(app, &params)?)),
+                // What covers the bar in macOS's full screen title bar window, and the pixels that prove it
+                // (bar_cover.rs); macOS's full screen entered or left for real.
+                "window.barCover" => Ok(crate::bar_cover::bar_cover(
+                    &window_of(app, &params)?,
+                    &params,
+                )),
+                "window.nativeFullScreen" => Ok(crate::bar_cover::native_full_screen(
+                    &window_of(app, &params)?,
+                    &params,
+                )),
                 "window.captionPresses" => caption_presses(app, &params),
                 "window.captionClick" => caption_click(app, &params),
                 "window.showQuietly" => show_quietly(app, &params),

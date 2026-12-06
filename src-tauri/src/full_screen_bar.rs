@@ -296,6 +296,9 @@ pub mod mac {
     /// NSWindowTitleHidden and NSTitlebarSeparatorStyleNone.
     const TITLE_HIDDEN: isize = 1;
     const SEPARATOR_NONE: isize = 1;
+    /// NSWindowStyleMaskFullSizeContentView.
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
+    pub(crate) const FULL_SIZE_CONTENT_VIEW: usize = 1 << 15;
 
     /// Makes `w`'s title bar transparent, its title hidden and its separator gone, giving its look before.
     unsafe fn make_titlebar_clear(w: &AnyObject) -> TitlebarLook {
@@ -1401,6 +1404,29 @@ pub mod mac {
     }
 
     // ----- the dev harness -----
+
+    /// The accessory's parts for `label` (main thread): the catcher, the window, its web view and the
+    /// accessory's controller (bar_cover.rs).
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
+    pub(crate) fn parts(
+        label: &str,
+    ) -> Option<(
+        Retained<AnyObject>,
+        Retained<AnyObject>,
+        Retained<AnyObject>,
+        Retained<AnyObject>,
+    )> {
+        ATTACHED.with(|all| {
+            all.borrow().get(label).map(|a| {
+                (
+                    a.catcher.clone(),
+                    a.ns_window.clone(),
+                    a.web_view.clone(),
+                    a.controller.clone(),
+                )
+            })
+        })
+    }
 
     /// For the dev harness (in `window.menuBar`): whether the accessory is attached, and its `Description`.
     #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]

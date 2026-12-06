@@ -293,4 +293,23 @@ describe('the dev harness bridge: input to pages (RFC 7.4)', () => {
     document.removeEventListener('termpaper-bar-accessory', listen);
     expect(heard).toEqual([true, false]);
   });
+
+  it('ui.barMarker paints the bar the marker colour and takes it off again', async () => {
+    const { tabs, out } = fixture();
+    const bar = document.createElement('div');
+    bar.id = 'titlebar';
+    const tab = document.createElement('span');
+    bar.appendChild(tab);
+    document.body.appendChild(bar);
+    const on = (await answer(tabs, 'main', 'ui.barMarker', { on: true }, out)) as { on: boolean; rect: unknown };
+    expect(on.on).toBe(true);
+    expect(on.rect).not.toBeNull();
+    expect(document.documentElement.classList.contains('tp-harness-bar-marker')).toBe(true);
+    expect(getComputedStyle(bar).backgroundColor).toBe('rgb(255, 0, 255)');
+    expect(getComputedStyle(tab).visibility).toBe('hidden');
+    expect(await answer(tabs, 'main', 'ui.barMarker', { on: false }, out)).toEqual({ on: false, rect: null });
+    expect(document.documentElement.classList.contains('tp-harness-bar-marker')).toBe(false);
+    expect(getComputedStyle(bar).backgroundColor).not.toBe('rgb(255, 0, 255)');
+    bar.remove();
+  });
 });
