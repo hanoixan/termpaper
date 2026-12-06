@@ -104,6 +104,20 @@ if [ "$(uname -s)" = Darwin ]; then
 </dict>
 </plist>
 PLIST
+  # Signed with a stable identity where the Mac has one ("Termpaper Harness Dev", in its own keychain under
+  # ~/.termpaper-dev-signing, trusted once by hand with setup-once.sh there): macOS keeps a permission
+  # (Screen & System Audio Recording) for the app's identity, which an ad-hoc signature changes with
+  # every build. Without it the app keeps the linker's ad-hoc signature, and each build asks again.
+  devsign="$HOME/.termpaper-dev-signing"
+  if [ -f "$devsign/termpaper-dev.keychain-db" ] && [ -f "$devsign/pass" ]; then
+    security unlock-keychain -p "$(cat "$devsign/pass")" "$devsign/termpaper-dev.keychain-db" 2>/dev/null || true
+    if security find-identity -v -p codesigning "$devsign/termpaper-dev.keychain-db" | grep -q '"Termpaper Harness Dev"'; then
+      codesign --force --identifier com.termpaper.harness -s "Termpaper Harness Dev" "$app"
+      echo "Harness app signed: Termpaper Harness Dev"
+    else
+      echo "Harness app signed ad hoc: the dev identity is not trusted yet (run ~/.termpaper-dev-signing/setup-once.sh once)"
+    fi
+  fi
   echo "Harness app: $app"
 fi
 echo "Termpaper (dev harness): $termpaper"
