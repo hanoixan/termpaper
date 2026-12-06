@@ -2,7 +2,7 @@
  * paneSettings: a pane's settings, opened with the pane's gear (trusted input),
  * with real shells.
  *
- * - There is no pane bar height in it (Settings has it, for every pane).
+ * - There is no pane bar text size in it (Settings has it, for every pane).
  * - A shell chosen there, after its warning, replaces the running one at once:
  *   in the pane's starting folder, entered before its initial command runs, its
  *   history cleared. Cancelled, nothing changes.
@@ -66,9 +66,9 @@ export async function paneSettings(ctx: Ctx): Promise<SceneResult> {
     await w.waitForBuffer(0, /^OLDHISTORY$/m);
     await w.prompt(0);
 
-    await c.step('no pane bar height; the starting folder and initial command set', async () => {
+    await c.step('no pane bar text size; the starting folder and initial command set', async () => {
       const panel = await openSettings();
-      c.ok(!/Pane bar height/.test(panel.textContent ?? ''), 'Pane settings still offer the pane bar height');
+      c.ok(!/Pane bar (height|text size)/.test(panel.textContent ?? ''), 'Pane settings still offer the pane bar text size');
       const [start, command] = [...panel.querySelectorAll<HTMLInputElement>('input[type="text"]')];
       for (const [field, value] of [[start!, folder], [command!, 'echo TPSTART']] as const) {
         await w.input.click(field);

@@ -77,7 +77,7 @@ interface TabElementActions {
 }
 
 /**
- * A tab's element in the tab bar: its title over a line of its shell and its bell, then its corner: the
+ * A tab's element in the tab bar: a line of its shell and its bell over its title, then its corner: the
  * activity glyph, or in its place the close button (titlebar.css). The selected tab shows its close button and
  * no glyph, and no title (its pane bar shows it); another tab shows its glyph, and its close button while the
  * mouse is over it.
@@ -138,8 +138,9 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
   tabLabel.textContent = shellName;
   tabLabel.className = 'tab-title';
 
-  tabTextWrap.appendChild(tabLabel);
+  // The shell line first, the title under it (the owner's order).
   tabTextWrap.appendChild(shellRow);
+  tabTextWrap.appendChild(tabLabel);
   tabEl.appendChild(tabTextWrap);
 
   const closeBtn = document.createElement('button');

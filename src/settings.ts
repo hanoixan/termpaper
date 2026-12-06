@@ -3,7 +3,7 @@ import { contentModeOf, DEFAULT_CONTENT_MODE, type ContentMode } from './protoco
 import { parsePageOptionsMap, withoutRemoved, type PageOptions } from './background-options';
 import { invoke } from './invoke';
 import type { ITheme } from '@xterm/xterm';
-import { stableStringify } from './layout';
+import { PANE_BAR_TEXT_DEFAULT_PT, PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_MIN_PT, stableStringify } from './layout';
 import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
 import { describeError, log, warnWith } from './log';
 import { applyChrome, parseHex } from './chrome';
@@ -87,8 +87,11 @@ export interface Settings {
   fontFamily: string;
   fontSize: number;
   equalizePanes: boolean;
-  /** Height in px of the bar at the top of each pane; 1 is a bare line. */
-  paneHeaderHeight: number;
+  /**
+   * The text size in pt of the bar at the top of each pane; its height follows (layout.ts paneHeaderMetrics).
+   * It replaced the bar's height (`paneHeaderHeight`), whose saved value is not taken: everyone gets 9 pt.
+   */
+  paneBarTextSizePt: number;
   /** Show the pane bar only while the mouse is over the pane. */
   paneHeaderHoverOnly: boolean;
   /** Smallest width the focused pane is shown at, in percent of the tab; 0 is off. */
@@ -164,9 +167,6 @@ export type BackgroundType = 'image' | 'webpage';
 /** The windows' frame: Termpaper's (today's look) or the system's. */
 export type WindowFrame = 'termpaper' | 'system';
 
-/** The least Pane bar height (Settings' slider, and a saved one: `parseSettings`). */
-export const PANE_BAR_MIN_PX = 10;
-
 const DEFAULTS: Readonly<Settings> = {
   windowAudioStartsMuted: true,
   showLaunchWindow: true,
@@ -197,7 +197,7 @@ const DEFAULTS: Readonly<Settings> = {
   fontFamily: 'Cascadia Code',
   fontSize: 14,
   equalizePanes: false,
-  paneHeaderHeight: 18,
+  paneBarTextSizePt: PANE_BAR_TEXT_DEFAULT_PT,
   paneHeaderHoverOnly: false,
   focusMinWidth: 0,
   focusMinHeight: 0,
@@ -260,8 +260,8 @@ export function parseSettings(raw: string): Settings {
   merged.tabTitleSizePt = clampTabSize(merged.tabTitleSizePt, 0, TAB_TITLE_MAX_PT, TAB_TITLE_DEFAULT_PT);
   merged.tabShellSizePt = clampTabSize(merged.tabShellSizePt, TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, TAB_SHELL_DEFAULT_PT);
   merged.tabWidth = clampTabSize(merged.tabWidth, TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, TAB_WIDTH_DEFAULT_PX);
-  // Settings' least pane bar height: one saved lower when it went to 1 px (a bare line) is taken as it.
-  if (merged.paneHeaderHeight < PANE_BAR_MIN_PX) merged.paneHeaderHeight = PANE_BAR_MIN_PX;
+  // The pane bar's text size, within Settings' range (the old `paneHeaderHeight` is not a key: dropped).
+  merged.paneBarTextSizePt = clampTabSize(merged.paneBarTextSizePt, PANE_BAR_TEXT_MIN_PT, PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_DEFAULT_PT);
   merged.allowPageContent = contentModeOf(merged.allowPageContent);
   merged.keyBindings = parseKeyBindings((parsed as Record<string, unknown>).keyBindings);
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);

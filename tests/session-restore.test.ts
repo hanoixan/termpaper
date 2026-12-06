@@ -59,7 +59,7 @@ describe('parseSettings', () => {
     expect(s.defaultShell).toBe('');
     expect(s.fontSize).toBe(16);
     expect('retainWindowPositions' in s).toBe(false);
-    expect(s.paneHeaderHeight).toBe(18);
+    expect(s.paneBarTextSizePt).toBe(9);
     expect(s.paneHeaderHoverOnly).toBe(false);
   });
 
@@ -71,7 +71,7 @@ describe('parseSettings', () => {
   });
 
   it('ignores values of the wrong type', () => {
-    expect(parseSettings(JSON.stringify({ paneHeaderHeight: 'big' })).paneHeaderHeight).toBe(18);
+    expect(parseSettings(JSON.stringify({ paneBarTextSizePt: 'big' })).paneBarTextSizePt).toBe(9);
   });
 
   it('throws on a file that is not a JSON object, so a half-typed edit is not applied', () => {

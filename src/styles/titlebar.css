@@ -385,8 +385,8 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
 .titlebar-tab.dragging { visibility: hidden; }
 
 /*
- * A tab's text (tab-manager.ts): its title, in Settings' Tab title size (none at 0), over a line of its
- * activity glyph, a space, its shell and its bell, in Tab shell size (tab-look.ts). The selected tab's title
+ * A tab's text (tab-manager.ts): a line of its shell and its bell, in Settings' Tab shell size (none at 0),
+ * over its title, in Tab title size (none at 0; tab-look.ts). The selected tab's title
  * is hidden: its pane bar shows it. Each box hides its overflow and clips at its padding box: padding above
  * and below, taken back by a negative margin, gives a font's ink room past its line (accents and descenders,
  * and capitals on WSL's fallback font, were cut) and leaves the lines where they were. A title or shell too
@@ -404,10 +404,10 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
   justify-content: center;
   line-height: 1.2;
 }
-.tab-title { font-size: var(--tp-tab-title-size, 11pt); overflow: hidden; text-overflow: clip; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
+.tab-title { font-size: var(--tp-tab-title-size, 9pt); overflow: hidden; text-overflow: clip; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
 .titlebar-tab.active .tab-title, html.tp-tab-no-title .tab-title { display: none; }
 html.tp-tab-no-shell .tab-shell-row { display: none; }
-.tab-shell-row { display: flex; align-items: baseline; font-size: var(--tp-tab-shell-size, 8pt); overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
+.tab-shell-row { display: flex; align-items: baseline; font-size: var(--tp-tab-shell-size, 6pt); overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
 .tab-shell {
   flex: 1;
   min-width: 0;

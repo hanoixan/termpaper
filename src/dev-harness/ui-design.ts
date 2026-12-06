@@ -15,6 +15,7 @@ import type { Terminal } from '@xterm/xterm';
 import { fullText } from '../tab-fit';
 import { getSettings } from '../settings';
 import { closeButtonSize, tabHeight } from '../tab-look';
+import { paneHeaderMetrics } from '../layout';
 import { frameNow, stripHeightNow } from '../frame';
 import { SCROLL_SETTLE_MS } from '../tab-hover';
 import { blinkEvents } from './blink-trace';
@@ -104,10 +105,10 @@ export function designMetrics() {
       title: parseFloat(getComputedStyle(title).fontSize),
       shell: parseFloat(getComputedStyle(row).fontSize),
       titleShown: shown(title),
-      // Their lines, their padding aside (each has room for its ink above and below, taken back by its margin).
-      // (and the title's centring move, text-centre.ts).
-      above: !shown(title) || title.getBoundingClientRect().bottom - parseFloat(getComputedStyle(title).paddingBottom) - (parseFloat(title.style.top) || 0)
-        <= row.getBoundingClientRect().top + parseFloat(getComputedStyle(row).paddingTop) + 1,
+      // The shell line over the title: their lines, their padding aside (each has room for its ink above and
+      // below, taken back by its margin), and the title's centring move (text-centre.ts).
+      above: !shown(title) || !shown(row) || row.getBoundingClientRect().bottom - parseFloat(getComputedStyle(row).paddingBottom)
+        <= title.getBoundingClientRect().top + parseFloat(getComputedStyle(title).paddingTop) - (parseFloat(title.style.top) || 0) + 1,
       // The glyph in the corner, the close button's place and size, the shell line without it: the selected
       // tab shows its close button and no glyph; another its glyph (with Show tab activity) and no close button
       // until hovered.
@@ -127,7 +128,7 @@ export function designMetrics() {
   const sets = document.getElementById('titlebar-window-sets')!.getBoundingClientRect();
   const gear = document.getElementById('titlebar-settings')!.getBoundingClientRect();
   const buttonWidth = parseFloat(getComputedStyle(document.getElementById('titlebar')!).getPropertyValue('--tp-window-button-width'));
-  const slider = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneHeaderHeight"]');
+  const slider = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneBarTextSizePt"]');
   const labels = [...document.querySelectorAll<HTMLElement>('.settings-panel [data-search-label]')].map((e) => e.dataset.searchLabel);
   const time = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneShowsTimeModified"]');
   // Both upper corners round (6 px), the lower ones square.
@@ -200,7 +201,7 @@ export function designMetrics() {
       && lines.every((l) => near(l.height, bar.height - 2)),
     closeOk: lines.every((l) => !l.close || (l.close.height <= closeRoom + 0.5 && near(l.close.height, closeButtonSize(settings.tabShellSizePt, settings.tabTitleSizePt)))),
     ranges: { title: range('tabTitleSizePt'), shell: range('tabShellSizePt'), width: range('tabWidth') },
-    titleAbove: lines.every((l) => l.above),
+    shellAbove: lines.every((l) => l.above),
     activeTitleHidden: !!active && !shown(active.querySelector('.tab-title')) && others.every((t) => shown(t.querySelector('.tab-title'))),
     glyphCorner: lines.every((l) => l.glyphCorner),
     strip: stripView(),
@@ -216,7 +217,12 @@ export function designMetrics() {
     buttonWidth,
     buttonGap: r1(gap.width),
     buttonsTogether: near(gear.left - sets.right, 2, 0.6),
-    paneBarMin: slider?.min ?? null,
+    paneBarRange: slider ? [Number(slider.min), Number(slider.max)] : null,
+    // The focused pane's bar: its text in Pane bar text size, its height from the text (layout.ts).
+    paneBarText: header ? r1(parseFloat(getComputedStyle(header).fontSize)) : null,
+    paneBarHeight: header ? r1(header.getBoundingClientRect().height) : null,
+    paneBarSizeOk: !!header && near(parseFloat(getComputedStyle(header).fontSize), paneHeaderMetrics(settings.paneBarTextSizePt).fontSize, 0.1)
+      && near(header.getBoundingClientRect().height, paneHeaderMetrics(settings.paneBarTextSizePt).height),
     // Show Time Last Modified last in Settings > Panes (settings-order.md), after Focused pane min height.
     timeInPanes: labels.indexOf('Show Time Last Modified') === labels.indexOf('Focused pane min height') + 1,
     timeBoxOff: !!time && !time.checked,

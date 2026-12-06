@@ -106,7 +106,7 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
   const guard = (await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_GUARD' })) === '1';
   const { counters, undo } = count(guard);
   const setup = ((await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_SETUP' })) ?? '').split(',');
-  const kept = (['backgroundImagePath', 'backgroundImageOpacity', 'terminalPadding', 'paneHeaderHeight'] as const).map((k) => [k, getSettings()[k]] as const);
+  const kept = (['backgroundImagePath', 'backgroundImageOpacity', 'terminalPadding', 'paneBarTextSizePt'] as const).map((k) => [k, getSettings()[k]] as const);
   try {
     if ((await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_HOOK' })) === '1') {
       // The app's own repro (TERMPAPER_REPRO_SPLIT_WHEEL on perfbox and the Mac), here for 15 s.
@@ -121,7 +121,8 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
     }
     if (setup.includes('padding')) {
       updateSetting('terminalPadding', 8);
-      updateSetting('paneHeaderHeight', 15);
+      // 8 pt: a 16 px bar (it was a 15 px height before the text size was set).
+      updateSetting('paneBarTextSizePt', 8);
     }
     if (setup.includes('small')) {
       const scale = window.devicePixelRatio;
