@@ -748,6 +748,55 @@ impl Session {
         self.end(picture, how)
     }
 
+    /// Cut short while it waits on the Mac's screen recording permission step: Quit & Reopen. macOS does
+    /// not always open the harness again (on macOS 26 it quit one started by `open` from ssh and left it
+    /// closed), so a helper does: once this process is gone it opens the app bundle with no arguments, which
+    /// takes the run up, unless a harness is running by then (resume.rs `reopen_script`).
+    fn reopen_after_permission(&self) {
+        if !cfg!(target_os = "macos") || self.state.is_none() {
+            return;
+        }
+        let log = std::fs::read_to_string(self.dir().join("log.jsonl")).unwrap_or_default();
+        let Some(waiting) = resume::waiting_step(&log) else {
+            return;
+        };
+        if !self
+            .check
+            .steps
+            .iter()
+            .any(|s| s.id == waiting && resume::asks_permission(s))
+        {
+            return;
+        }
+        let bundle = std::env::current_exe()
+            .ok()
+            .and_then(|exe| resume::app_bundle(&exe));
+        let Some(bundle) = bundle else {
+            self.event(
+                "harness.reopen",
+                json!({ "step": waiting, "error": "not run from an app bundle: not opened again" }),
+            );
+            return;
+        };
+        let started = spawn::helper("/bin/sh")
+            .arg("-c")
+            .arg(resume::reopen_script())
+            .arg("termpaper-harness-reopen")
+            .arg(std::process::id().to_string())
+            .arg(&bundle)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        self.event(
+            "harness.reopen",
+            match started {
+                Ok(child) => json!({ "step": waiting, "bundle": bundle, "helper": child.id(), "graceS": resume::REOPEN_GRACE_S }),
+                Err(e) => json!({ "step": waiting, "error": e.to_string() }),
+            },
+        );
+    }
+
     /// Start over, in a resumed run's window: the run ends, its saved answers left behind with its record
     /// and profile, and the harness starts again with the same arguments, a new run from the first step.
     fn start_over(&self) -> Result<(), String> {
@@ -798,10 +847,13 @@ impl Session {
                 let _ = lock(&self.results).copy(&old, "termpaper.log.old");
             }
             match how {
-                End::CutShort => self.event(
-                    "run.interrupted",
-                    json!({ "termpaperLog": copied.err(), "profile": format!("kept for the run's resume: {}", self.launch.profile.display()) }),
-                ),
+                End::CutShort => {
+                    self.event(
+                        "run.interrupted",
+                        json!({ "termpaperLog": copied.err(), "profile": format!("kept for the run's resume: {}", self.launch.profile.display()) }),
+                    );
+                    self.reopen_after_permission();
+                }
                 End::Finished | End::StartOver => {
                     self.drop_record();
                     let profile = self.remove_profile();

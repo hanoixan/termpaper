@@ -235,6 +235,56 @@ pub fn wait_gone(pid: u32, timeout: Duration) -> bool {
     true
 }
 
+/// The step the run waits on: the last whose commands ran with no answer to it after (none: the run is
+/// between steps, or not yet in one).
+pub fn waiting_step(log: &str) -> Option<String> {
+    let mut waiting = None;
+    for line in log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    {
+        let step = line["step"].as_str();
+        match line["type"].as_str() {
+            Some("step.run") => waiting = step.map(str::to_string),
+            Some("answer") if step.is_some() && waiting.as_deref() == step => waiting = None,
+            _ => {}
+        }
+    }
+    waiting
+}
+
+/// Whether step `step` is the Mac's screen recording permission step: one of its commands forgets the
+/// permission first (`resetPermission`), so the permission is given while the run waits on it, and macOS
+/// then offers Quit & Reopen.
+pub fn asks_permission(step: &crate::checklist::Step) -> bool {
+    step.run
+        .iter()
+        .any(|c| !c.params["resetPermission"].is_null())
+}
+
+/// The app bundle the harness runs from (`<bundle>.app/Contents/MacOS/<program>`); none outside one.
+pub fn app_bundle(exe: &Path) -> Option<PathBuf> {
+    let bundle = exe.parent()?.parent()?.parent()?;
+    let macos = exe.parent()?.file_name()? == "MacOS";
+    let contents = exe.parent()?.parent()?.file_name()? == "Contents";
+    (macos && contents && bundle.extension().is_some_and(|e| e == "app"))
+        .then(|| bundle.to_path_buf())
+}
+
+/// How long the reopener leaves macOS to open the harness again itself, once the old one is gone.
+pub const REOPEN_GRACE_S: u32 = 5;
+
+/// The shell script that opens the harness again after Quit & Reopen, as macOS does not always (on macOS
+/// 26 a harness started by `open` from ssh was quit and never opened again): it waits for process `$1` to
+/// be gone, leaves macOS `REOPEN_GRACE_S` seconds, and opens bundle `$2` with no arguments, which takes the
+/// run up, unless a harness is running by then (macOS opened it, or the owner did).
+pub fn reopen_script() -> String {
+    format!(
+        "while kill -0 \"$1\" 2>/dev/null; do sleep 0.5; done; sleep {REOPEN_GRACE_S}; \
+         pgrep -qx termpaper-harness || exec open \"$2\""
+    )
+}
+
 /// What the run's log says of it before the restart.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Earlier {
@@ -664,6 +714,69 @@ mod tests {
         };
         assert!(header(&again, &lines).starts_with("after a restart (2 times): 1 answer kept"));
         assert!(header(&again, &lines).ends_with("every step was answered"));
+    }
+
+    #[test]
+    fn the_run_waits_on_the_step_whose_commands_ran_with_no_answer_after() {
+        assert_eq!(
+            waiting_step(&interrupted_log()).as_deref(),
+            Some("permission")
+        );
+        let answered = format!(
+            "{}
+{}",
+            interrupted_log(),
+            answer_line("permission", "pass", None)
+        );
+        assert_eq!(waiting_step(&answered), None);
+        // An answer to another step (a kept one, written on resume) does not end the wait.
+        let other = format!(
+            "{}
+{}",
+            interrupted_log(),
+            answer_line("look", "pass", None)
+        );
+        assert_eq!(waiting_step(&other).as_deref(), Some("permission"));
+        assert_eq!(waiting_step(""), None);
+    }
+
+    #[test]
+    fn the_permission_step_is_the_one_that_forgets_the_permission() {
+        let check = crate::checklist::CheckList::parse(
+            &json!({ "name": "c", "title": "c", "steps": [
+                { "id": "permission", "title": "p", "text": "t", "kind": "manual", "run": [
+                    { "method": "settings.set", "params": { "key": "backgroundSound", "value": false } },
+                    { "method": "background.sound", "params": { "synthetic": false, "resetPermission": "com.termpaper.harness" } }
+                ] },
+                { "id": "sound", "title": "s", "text": "t", "kind": "manual", "run": [
+                    { "method": "background.sound", "params": { "synthetic": false } }
+                ] }
+            ] })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(asks_permission(&check.steps[0]));
+        assert!(!asks_permission(&check.steps[1]));
+    }
+
+    #[test]
+    fn the_harness_reopens_from_its_app_bundle_only() {
+        let exe = Path::new("/Users/me/h/Termpaper Harness.app/Contents/MacOS/termpaper-harness");
+        assert_eq!(
+            app_bundle(exe),
+            Some(PathBuf::from("/Users/me/h/Termpaper Harness.app"))
+        );
+        assert_eq!(
+            app_bundle(Path::new("/Users/me/h/release/termpaper-harness")),
+            None
+        );
+        assert_eq!(app_bundle(Path::new("/a/b.app/Contents/Resources/x")), None);
+        let script = reopen_script();
+        assert!(script.contains("kill -0 \"$1\""), "{script}");
+        assert!(
+            script.contains("pgrep -qx termpaper-harness || exec open \"$2\""),
+            "{script}"
+        );
     }
 
     #[test]
