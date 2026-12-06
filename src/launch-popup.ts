@@ -17,7 +17,7 @@
  * deleted before a choice is made (window-session.ts `lastState`).
  */
 import type { ShellInfo } from './shell-picker';
-import { defaultShellOf, listShells, shellsByName } from './shell-picker';
+import { defaultShellOf, listShells, shellIcon, shellsByName } from './shell-picker';
 import { getSettings, updateSetting } from './settings';
 import { importWindowSet, listWindowSets, parseWindowSet, pickWindowSet } from './window-sets';
 import type { WindowSetFile } from './window-sets';
@@ -96,6 +96,7 @@ export function chooseLaunch(o: LaunchOptions): Promise<LaunchChoice> {
     let first: HTMLButtonElement | null = null;
     for (const shell of o.shells) {
       const b = button(shell.name, 'launch-button', () => finish({ kind: 'shell', shell }));
+      b.prepend(shellIcon(shell));
       b.title = shell.path;
       if (shell.path === o.defaultShell?.path) {
         b.classList.add('launch-default');

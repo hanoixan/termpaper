@@ -298,6 +298,9 @@
   font-family: var(--tp-font-ui);
   font-size: 11px;
 }
+/* A shell's icon before its name (shell-picker.ts shellIcon): in + and [+], the shell pickers and the launch window. */
+.shell-icon { width: 14px; height: 14px; flex: none; vertical-align: -2px; margin-right: 7px; pointer-events: none; }
+.launch-button .shell-icon { width: 16px; height: 16px; vertical-align: -3px; margin-right: 6px; }
 /* Under the shells while the shells files have problems (new-dropdown-menu.ts renderShellItems). */
 .dropdown-section.shells-notice { color: var(--tp-red, #f38ba8); }
 #titlebar-new-dropdown:not([data-mode="window"]) .preset-only { display: none; }

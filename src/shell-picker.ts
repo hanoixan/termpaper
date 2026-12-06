@@ -1,5 +1,6 @@
 import { invoke } from './invoke';
 import { log } from './log';
+import genericIconSvg from '../src-tauri/shells/icons/generic.svg?raw';
 
 /**
  * A shell offered (list_shells: the shipped shells file and the user's, reference/designs/shell-config.md).
@@ -13,8 +14,34 @@ export interface ShellInfo {
   id?: string;
   /** The program it starts (its `path` without `#id`). */
   command?: string;
-  /** Reserved for the shell's icon. */
-  icon?: string | null;
+  /**
+   * Its icon as a `data:` URL, read by the app from the file its shells file names (shell.rs
+   * `icon_data_url`); null or absent for the generic icon.
+   */
+  iconUrl?: string | null;
+}
+
+/** The icon of a shell with none of its own, or whose icon cannot be read (src-tauri/shells/icons/generic.svg). */
+export const GENERIC_SHELL_ICON = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(genericIconSvg.trim())}`;
+
+/** What a shell's icon shows: its own, when the app gave one as a `data:` URL, else the generic one. */
+export function shellIconUrl(shell: ShellInfo | null | undefined): string {
+  const own = shell?.iconUrl;
+  return typeof own === 'string' && /^data:image\/(svg\+xml|png)[;,]/.test(own) ? own : GENERIC_SHELL_ICON;
+}
+
+/**
+ * A shell's icon as an image, decorative (the shell's name is beside it): `shellIconUrl`, and the generic
+ * icon should the image not load.
+ */
+export function shellIcon(shell: ShellInfo | null | undefined, className = 'shell-icon'): HTMLImageElement {
+  const img = document.createElement('img');
+  img.className = className;
+  img.alt = '';
+  img.draggable = false;
+  img.src = shellIconUrl(shell);
+  img.addEventListener('error', () => { if (img.src !== GENERIC_SHELL_ICON) img.src = GENERIC_SHELL_ICON; }, { once: true });
+  return img;
 }
 
 /** What shells_file_status says of the shells files: the user's file, and what was wrong with them. */
@@ -129,7 +156,7 @@ export function pickShell(host: HTMLElement, shells: ShellInfo[], current: strin
       const item = document.createElement('button');
       item.className = 'dropdown-item';
       item.tabIndex = -1;
-      item.textContent = shell.name;
+      item.append(shellIcon(shell), shell.name);
       item.addEventListener('mousedown', (e) => e.preventDefault());
       item.addEventListener('click', () => finish(shell));
       item.addEventListener('mouseenter', () => select(i));

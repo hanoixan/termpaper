@@ -1,8 +1,8 @@
 {
   "name": "shells-file",
-  "title": "A user's shells file adds a shell to + and [+]; a bad one leaves Termpaper's",
+  "title": "A user's shells file adds a shell, with its icon, to + and [+]; a bad one leaves Termpaper's",
   "description": "Settings' Shells file names a shells file (reference/designs/shell-config.md) in the check's assets: its shell, with arguments and a variable, is listed under + and [+] beside Termpaper's own, and starts with them. A file that is not JSON adds nothing: Termpaper's shells stay, and the list says the shells file has problems. All automatic, through the page's own events, with no window focused (run with -AutoOnly).",
-  "watches": ["src/shell-picker.ts", "src/new-dropdown-menu.ts", "src/settings-panel.ts", "src-tauri/src/shell.rs", "src-tauri/src/shell_config.rs", "src-tauri/shells/*.json", "harness/checks/assets/shells-extra.json", "harness/checks/assets/shells-bad.json"],
+  "watches": ["src/shell-picker.ts", "src/new-dropdown-menu.ts", "src/settings-panel.ts", "src-tauri/src/shell.rs", "src-tauri/src/shell_config.rs", "src-tauri/shells/*.json", "src-tauri/shells/icons/*.svg", "harness/checks/assets/icons/shells-check.png", "harness/checks/assets/shells-extra.json", "harness/checks/assets/shells-bad.json"],
   "dependsOn": ["settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
@@ -22,7 +22,7 @@
     {
       "id": "added",
       "title": "The shells file's shell is listed and starts with its arguments",
-      "text": "Shells file is set to the check's shells-extra.json. Within a few seconds + lists Shells File Check after Termpaper's shells, with no problems notice; chosen, it opens a tab whose shell echoes shells-file-check-ok, made of its arguments and its variable.",
+      "text": "Shells file is set to the check's shells-extra.json. Within a few seconds + lists Shells File Check after Termpaper's shells, with no problems notice; each of Termpaper's shells shows its shipped SVG icon, and Shells File Check the PNG beside its shells file; chosen, it opens a tab whose shell echoes shells-file-check-ok, made of its arguments and its variable.",
       "kind": "auto",
       "run": [
         { "method": "settings.set", "params": { "key": "shellsFile", "value": "{{checks}}/assets/shells-extra.json" } },
@@ -30,6 +30,7 @@
         { "method": "ui.query", "params": { "selector": "#titlebar-new-dropdown .shell-item" }, "expect": "\"text\":\"Command Prompt\".*\"text\":\"Shells File Check\"", "platforms": ["windows"] },
         { "method": "ui.query", "params": { "selector": "#titlebar-new-dropdown .shell-item" }, "expect": "\"text\":\"Bash\".*\"text\":\"Shells File Check\"", "platforms": ["linux", "macos"] },
         { "method": "ui.query", "params": { "selector": "#titlebar-new-dropdown .shells-notice" }, "expect": "^\\[\\]$" },
+        { "method": "ui.query", "params": { "selector": "#titlebar-new-dropdown .shell-item img.shell-icon" }, "expect": "^\\[(\\{[^{}]*\"src\":\"data:image/svg\\+xml;base64,[^{}]*\\},)+\\{[^{}]*\"src\":\"data:image/png;base64,[^{}]*\\}\\]$" },
         { "method": "ui.click", "params": { "selector": "#titlebar-new-dropdown .shell-item", "text": "Shells File Check" } },
         { "method": "pane.waitFor", "params": { "pattern": "^shells-file-check-ok\\s*$", "timeoutMs": 20000 } },
         { "method": "ui.state", "expect": "\"index\":1" }

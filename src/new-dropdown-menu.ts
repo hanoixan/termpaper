@@ -4,6 +4,7 @@
  * entries.
  */
 import type { MenuItem } from './native-menu';
+import { shellIcon, type ShellInfo } from './shell-picker';
 
 type Kind = 'shell' | 'template' | 'preset' | 'delete-template' | 'delete-preset';
 const KINDS: readonly Kind[] = ['shell', 'template', 'preset', 'delete-template', 'delete-preset'];
@@ -48,7 +49,7 @@ export function parseChoice(id: string): { kind: Kind; name: string } | null {
  * The shells at the top of the HTML + and [+] list, in place of those it had (the shells files changed),
  * and under them the problems notice when `problems` has any (each in its tooltip). A click chooses a shell.
  */
-export function renderShellItems<S extends { name: string }>(
+export function renderShellItems<S extends ShellInfo>(
   dropdown: HTMLElement, shells: readonly S[], problems: readonly string[], choose: (shell: S) => void,
 ): void {
   dropdown.querySelectorAll('.shell-item').forEach((el) => el.remove());
@@ -56,7 +57,7 @@ export function renderShellItems<S extends { name: string }>(
   for (const shell of shells) {
     const item = document.createElement('button');
     item.className = 'dropdown-item shell-item';
-    item.textContent = shell.name;
+    item.append(shellIcon(shell), shell.name);
     item.addEventListener('click', () => choose(shell));
     dropdown.insertBefore(item, before);
   }
