@@ -97,6 +97,7 @@ mod session;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 mod sessionbus;
 mod shell;
+mod shell_config;
 // build.rs stages the installers' backgrounds with it; compiled here for its tests.
 #[cfg(test)]
 mod ship_backgrounds;
@@ -707,7 +708,23 @@ async fn create_session(
     let spawned = tauri::async_runtime::spawn_blocking(move || match request {
         Some(request) => spawn::app::pane(&app_handle, &request, env).map_err(|e| e.to_string()),
         None => {
-            let shell_path = shell.unwrap_or_else(shell::detect_shell);
+            // A shell named (a reference from list_shells, or a path): its shells file's launch. None: the
+            // app's own default, as it always was.
+            let launch = shell.as_deref().map(|r| shell::launch_for(&app_handle, r));
+            let shell_path = launch
+                .as_ref()
+                .map(|l| l.command.clone())
+                .unwrap_or_else(shell::detect_shell);
+            let shell_args = launch.as_ref().map(|l| l.args.clone()).unwrap_or_default();
+            // The pane's folder first (restored, or its split's); else the shell's own.
+            let cwd = cwd.or_else(|| launch.as_ref().and_then(|l| l.cwd.clone()));
+            // The shell's variables, then the pane's, which are Termpaper's and win.
+            let env: Vec<(String, String)> = launch
+                .map(|l| l.env)
+                .unwrap_or_default()
+                .into_iter()
+                .chain(env)
+                .collect();
             // zsh's folder report comes from Termpaper's startup files (none on Windows).
             let zsh = spawn::launch::kind_of(&shell_path) == spawn::launch::ShellKind::Zsh;
             let scripts = zsh.then(|| spawn::app::scripts(&app_handle)).flatten();
@@ -720,7 +737,7 @@ async fn create_session(
             if let Some(token) = &token {
                 env.push((pty::HISTORY_TOKEN.to_string(), token.clone()));
             }
-            pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env, zdotdir)
+            pty::spawn_shell_with(&shell_path, &shell_args, 24, 80, cwd.as_deref(), &env, zdotdir)
                 .map(|(mut session, reader)| {
                     session.history_token = token;
                     (session, reader)
@@ -1073,12 +1090,32 @@ async fn list_monospace_fonts() -> Vec<String> {
     names
 }
 
+/// The shells offered (shell.rs, reference/designs/shell-config.md): each one's `path` is what a pane keeps
+/// for it and gives create_session.
 #[tauri::command]
-fn list_shells() -> Vec<serde_json::Value> {
-    shell::list_available_shells()
+fn list_shells(app: tauri::AppHandle) -> Vec<serde_json::Value> {
+    shell::list(&app)
+        .shells
         .into_iter()
-        .map(|(name, path)| serde_json::json!({ "name": name, "path": path }))
+        .map(|s| {
+            serde_json::json!({
+                "id": s.id, "name": s.name, "path": s.reference, "command": s.command, "icon": s.icon,
+            })
+        })
         .collect()
+}
+
+/// The shells files as last read: the user's file (and whether it is there), the shipped one (null for
+/// the built-in copy), and what was wrong with them, for Settings and the menus' notice.
+#[tauri::command]
+fn shells_file_status(app: tauri::AppHandle) -> serde_json::Value {
+    let listing = shell::list(&app);
+    serde_json::json!({
+        "userFile": listing.user_file.map(|p| p.to_string_lossy().into_owned()),
+        "userFileExists": listing.user_file_exists,
+        "shippedFile": listing.shipped_file.map(|p| p.to_string_lossy().into_owned()),
+        "problems": listing.problems,
+    })
 }
 
 /// Rounds the window's corners as the platform's own windows are (src-tauri/src/chrome.rs). Windows 11, in Termpaper's frame:
@@ -1628,6 +1665,7 @@ fn app_commands() -> (
         recycle::recycle_deferred,
         teardown::window_destroy,
         list_shells,
+        shells_file_status,
         list_monospace_fonts,
         config::read_settings,
         config::write_settings,

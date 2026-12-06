@@ -53,7 +53,8 @@ export const ON_WINDOWS = typeof navigator !== 'undefined' && /Windows/.test(nav
  */
 export function shellKind(shellPath: string | null, windows: boolean): ShellKind {
   if (!windows) return 'posix';
-  const path = (shellPath ?? '').replace(/\//g, '\\').toLowerCase();
+  // A shells file's `command#id` (shell-picker.ts `shellCommandOf`) is its command's kind.
+  const path = (shellPath ?? '').replace(/#[A-Za-z0-9._-]{1,64}$/, '').replace(/\//g, '\\').toLowerCase();
   const name = (path.split('\\').pop() ?? '').replace(/\.exe$/, '');
   if (name === 'wsl' || (name === 'bash' && path.includes('\\system32\\'))) return 'wsl';
   if (name === 'ssh') return 'ssh';

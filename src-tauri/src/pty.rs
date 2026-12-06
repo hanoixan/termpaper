@@ -414,6 +414,8 @@ fn with_bash_start_dir(
 /// Runs `shell` for a pane, in `cwd` (see `start_dir`), reporting its folder at every prompt.
 /// `zsh_dotdir` is the folder of Termpaper's zsh startup files (`spawn::launch::install_scripts`),
 /// which zsh off Windows starts with for its report; without it zsh starts with no report.
+/// The tests' form of `spawn_shell_with`: a shell with no arguments of its own.
+#[cfg(test)]
 pub fn spawn_shell(
     shell: &str,
     rows: u16,
@@ -422,8 +424,23 @@ pub fn spawn_shell(
     extra_env: &[(String, String)],
     zsh_dotdir: Option<&std::path::Path>,
 ) -> Result<(PtySession, Box<dyn Read + Send>), Box<dyn std::error::Error>> {
+    spawn_shell_with(shell, &[], rows, cols, cwd, extra_env, zsh_dotdir)
+}
+
+/// `spawn_shell` with `shell_args` from its shells file (shell_config.rs) before Termpaper's own
+/// (PowerShell's `-NoExit -EncodedCommand`, which must come last).
+pub fn spawn_shell_with(
+    shell: &str,
+    shell_args: &[String],
+    rows: u16,
+    cols: u16,
+    cwd: Option<&str>,
+    extra_env: &[(String, String)],
+    zsh_dotdir: Option<&std::path::Path>,
+) -> Result<(PtySession, Box<dyn Read + Send>), Box<dyn std::error::Error>> {
     use crate::spawn::launch;
     let mut cmd = CommandBuilder::new(shell);
+    cmd.args(shell_args);
     let (args, mut env) = cwd_report_setup(shell, std::env::var("PROMPT").ok().as_deref());
     if let Some(dir) =
         zsh_dotdir.filter(|_| !cfg!(windows) && launch::kind_of(shell) == launch::ShellKind::Zsh)

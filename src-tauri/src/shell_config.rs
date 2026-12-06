@@ -1,0 +1,683 @@
+//! Shells files (reference/designs/shell-config.md): the shells Termpaper offers, from the file it ships
+//! for the platform (src-tauri/shells/<platform>.json) and the user's own `shells.json`, which adds to it
+//! or changes it by id. This module reads, checks, merges and resolves them; shell.rs finds the files.
+//!
+//! Both files have settings.json's format: JSON (a byte order mark allowed), no comments; keys this
+//! does not know (a `"//"` note) are ignored.
+
+use serde_json::{Map, Value};
+
+/// The file Termpaper ships for this platform, built in: what is offered when the installed copy is
+/// missing or cannot be read (a development build run from elsewhere, a damaged install).
+#[cfg(windows)]
+pub const BUILT_IN: &str = include_str!("../shells/windows.json");
+#[cfg(target_os = "macos")]
+pub const BUILT_IN: &str = include_str!("../shells/macos.json");
+#[cfg(all(unix, not(target_os = "macos")))]
+pub const BUILT_IN: &str = include_str!("../shells/linux.json");
+
+/// This platform's name as entries' `platforms` give it.
+pub const PLATFORM: &str = if cfg!(windows) {
+    "windows"
+} else if cfg!(target_os = "macos") {
+    "macos"
+} else {
+    "linux"
+};
+
+const PLATFORMS: [&str; 3] = ["windows", "linux", "macos"];
+
+/// One entry of a shells file as written: every field but `id` may be left out (a user entry that
+/// changes a shipped one names only what it changes).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Entry {
+    pub id: String,
+    pub name: Option<String>,
+    pub command: Option<String>,
+    pub args: Option<Vec<String>>,
+    pub cwd: Option<String>,
+    pub env: Option<Vec<(String, String)>>,
+    /// Reserved for the shell's icon (a path relative to its file); carried, not yet shown.
+    pub icon: Option<String>,
+    pub platforms: Option<Vec<String>>,
+    /// Offered only when its command is found (on PATH, or its path exists): true when left out.
+    pub only_if_found: Option<bool>,
+    /// Offered, and started, by the full path its command is found at on PATH.
+    pub full_path: Option<bool>,
+    pub hidden: Option<bool>,
+    pub order: Option<f64>,
+}
+
+/// A shell as offered: what the menus list and a pane starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shell {
+    pub id: String,
+    pub name: String,
+    /// The program, as started: the command as written, or its full path with `fullPath`.
+    pub command: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub env: Vec<(String, String)>,
+    pub icon: Option<String>,
+    /// What a pane, a window set or Settings' Default shell keeps for it (`reference_of`).
+    pub reference: String,
+}
+
+impl Shell {
+    /// Whether it starts as its program alone, as every shell did before shells files.
+    pub fn plain(&self) -> bool {
+        self.args.is_empty() && self.env.is_empty() && self.cwd.is_none()
+    }
+}
+
+/// What a pane keeps for a shell: its command alone when the shell is plain (as every stored shell was
+/// before shells files, so those keep working), else `command#id`, which a pane can start again by its
+/// id and, should the id be gone, by its command.
+pub fn reference_of(shell: &Shell) -> String {
+    if shell.plain() {
+        shell.command.clone()
+    } else {
+        format!("{}#{}", shell.command, shell.id)
+    }
+}
+
+/// A reference's command and, for a `command#id` one, its id.
+pub fn split_reference(reference: &str) -> (&str, Option<&str>) {
+    match reference.rfind('#') {
+        Some(at) if at > 0 && valid_id(&reference[at + 1..]) => {
+            (&reference[..at], Some(&reference[at + 1..]))
+        }
+        _ => (reference, None),
+    }
+}
+
+/// An id: 1 to 64 of ASCII letters, digits, `.`, `_` and `-`.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// A file's entries, or why the whole file cannot be read (not JSON, not an object, no `shells` list).
+/// An entry that cannot be taken is left out, and why is in the problems, each starting with `label`.
+pub fn parse(text: &str, label: &str) -> Result<(Vec<Entry>, Vec<String>), String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let value: Value =
+        serde_json::from_str(text).map_err(|e| format!("{label}: not valid JSON: {e}"))?;
+    let Value::Object(top) = value else {
+        return Err(format!("{label}: not a JSON object"));
+    };
+    let Some(list) = top.get("shells") else {
+        return Err(format!("{label}: it has no \"shells\" list"));
+    };
+    let Value::Array(items) = list else {
+        return Err(format!("{label}: \"shells\" is not a list"));
+    };
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut problems = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        match entry(item) {
+            Ok(e) if entries.iter().any(|x| x.id == e.id) => problems.push(format!(
+                "{label}: shell {} (\"{}\"): its id is used before it in the file: left out",
+                i + 1,
+                e.id
+            )),
+            Ok(e) => entries.push(e),
+            Err(why) => problems.push(format!("{label}: shell {}: {why}: left out", i + 1)),
+        }
+    }
+    Ok((entries, problems))
+}
+
+fn entry(item: &Value) -> Result<Entry, String> {
+    let Value::Object(o) = item else {
+        return Err("not a JSON object".into());
+    };
+    let id = match o.get("id") {
+        Some(Value::String(id)) if valid_id(id) => id.clone(),
+        Some(Value::String(id)) => {
+            return Err(format!(
+                "its id \"{id}\" is not 1 to 64 letters, digits, '.', '_' or '-'"
+            ))
+        }
+        Some(_) => return Err("its id is not text".into()),
+        None => return Err("it has no id".into()),
+    };
+    let named = |why: String| format!("\"{id}\": {why}");
+    let text = |key: &str| -> Result<Option<String>, String> {
+        match o.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s.clone())),
+            Some(_) => Err(named(format!("\"{key}\" is not text"))),
+        }
+    };
+    let flag = |key: &str| -> Result<Option<bool>, String> {
+        match o.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Bool(b)) => Ok(Some(*b)),
+            Some(_) => Err(named(format!("\"{key}\" is not true or false"))),
+        }
+    };
+    let texts = |key: &str| -> Result<Option<Vec<String>>, String> {
+        match o.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Array(a)) => a
+                .iter()
+                .map(|v| v.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()
+                .map(Some)
+                .ok_or_else(|| named(format!("\"{key}\" is not a list of text"))),
+            Some(_) => Err(named(format!("\"{key}\" is not a list of text"))),
+        }
+    };
+    let env = match o.get("env") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(m)) => Some(env_of(m).map_err(named)?),
+        Some(_) => return Err(named("\"env\" is not an object of names and text".into())),
+    };
+    let order = match o.get("order") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(_) => return Err(named("\"order\" is not a number".into())),
+    };
+    let command = text("command")?;
+    if command.as_deref().is_some_and(|c| c.trim().is_empty()) {
+        return Err(named("its command is empty".into()));
+    }
+    let platforms = texts("platforms")?;
+    if let Some(unknown) = platforms
+        .iter()
+        .flatten()
+        .find(|p| !PLATFORMS.contains(&p.as_str()))
+    {
+        return Err(named(format!(
+            "\"platforms\" has \"{unknown}\": only windows, linux and macos"
+        )));
+    }
+    Ok(Entry {
+        name: text("name")?,
+        command,
+        args: texts("args")?,
+        cwd: text("cwd")?,
+        env,
+        icon: text("icon")?,
+        platforms,
+        only_if_found: flag("onlyIfFound")?,
+        full_path: flag("fullPath")?,
+        hidden: flag("hidden")?,
+        order,
+        id,
+    })
+}
+
+fn env_of(m: &Map<String, Value>) -> Result<Vec<(String, String)>, String> {
+    m.iter()
+        .map(|(k, v)| match v {
+            Value::String(s) if !k.is_empty() && !k.contains('=') => Ok((k.clone(), s.clone())),
+            Value::String(_) => Err(format!("\"env\" has a name that cannot be one: \"{k}\"")),
+            _ => Err(format!("\"env\": \"{k}\" is not text")),
+        })
+        .collect()
+}
+
+/// The user's entries over the shipped ones: an entry with a shipped id changes what it names of that
+/// shell (`"hidden": true` alone hides it); one with a new id is added after the shipped ones.
+pub fn merge(shipped: Vec<Entry>, user: Vec<Entry>) -> Vec<Entry> {
+    let mut merged = shipped;
+    for over in user {
+        match merged.iter_mut().find(|e| e.id == over.id) {
+            Some(base) => overlay(base, over),
+            None => merged.push(over),
+        }
+    }
+    merged
+}
+
+fn overlay(base: &mut Entry, over: Entry) {
+    fn take<T>(base: &mut Option<T>, over: Option<T>) {
+        if over.is_some() {
+            *base = over;
+        }
+    }
+    take(&mut base.name, over.name);
+    take(&mut base.command, over.command);
+    take(&mut base.args, over.args);
+    take(&mut base.cwd, over.cwd);
+    take(&mut base.env, over.env);
+    take(&mut base.icon, over.icon);
+    take(&mut base.platforms, over.platforms);
+    take(&mut base.only_if_found, over.only_if_found);
+    take(&mut base.full_path, over.full_path);
+    take(&mut base.hidden, over.hidden);
+    take(&mut base.order, over.order);
+}
+
+/// The shells offered on `platform` from the merged entries: not hidden, for this platform, and (unless
+/// `onlyIfFound` is false) found by `locate`, which gives a command's full path. Ordered by `order`
+/// (0 when left out), the file's order among equals. An entry without a command, or with a name an
+/// earlier shell has, is left out with a problem.
+pub fn resolve(
+    entries: &[Entry],
+    platform: &str,
+    locate: impl Fn(&str) -> Option<String>,
+) -> (Vec<Shell>, Vec<String>) {
+    let mut shells: Vec<(f64, Shell)> = Vec::new();
+    let mut problems = Vec::new();
+    for e in entries {
+        if e.hidden == Some(true) {
+            continue;
+        }
+        if let Some(platforms) = &e.platforms {
+            if !platforms.iter().any(|p| p == platform) {
+                continue;
+            }
+        }
+        let Some(command) = e.command.clone() else {
+            problems.push(format!("shell \"{}\" has no command: left out", e.id));
+            continue;
+        };
+        let found = if e.only_if_found != Some(false) || e.full_path == Some(true) {
+            match locate(&command) {
+                Some(path) => Some(path),
+                None if e.only_if_found != Some(false) => continue,
+                None => None,
+            }
+        } else {
+            None
+        };
+        let command = match (e.full_path == Some(true), found) {
+            (true, Some(path)) => path,
+            _ => command,
+        };
+        let name = e.name.clone().unwrap_or_else(|| e.id.clone());
+        if shells
+            .iter()
+            .any(|(_, s)| s.name.eq_ignore_ascii_case(&name))
+        {
+            problems.push(format!(
+                "shell \"{}\": the name \"{name}\" is another shell's: left out",
+                e.id
+            ));
+            continue;
+        }
+        let mut shell = Shell {
+            id: e.id.clone(),
+            name,
+            command,
+            args: e.args.clone().unwrap_or_default(),
+            cwd: e.cwd.clone().filter(|c| !c.trim().is_empty()),
+            env: e.env.clone().unwrap_or_default(),
+            icon: e.icon.clone(),
+            reference: String::new(),
+        };
+        shell.reference = reference_of(&shell);
+        shells.push((e.order.unwrap_or(0.0), shell));
+    }
+    // A stable sort: equals keep the files' order.
+    shells.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    (shells.into_iter().map(|(_, s)| s).collect(), problems)
+}
+
+/// The text of a user file: none (no file), or what reading it gave.
+pub enum UserFile {
+    None,
+    Text(String),
+    Unreadable(String),
+}
+
+/// The shells offered from the shipped file's text (the installed copy, else `BUILT_IN`) and the user's
+/// file, and every problem found. A user file that cannot be read or parsed adds nothing: the shipped
+/// shells are offered as they are.
+pub fn load(
+    shipped: &str,
+    shipped_label: &str,
+    user: UserFile,
+    user_label: &str,
+    platform: &str,
+    locate: impl Fn(&str) -> Option<String>,
+) -> (Vec<Shell>, Vec<String>) {
+    let mut problems = Vec::new();
+    let base = match parse(shipped, shipped_label) {
+        Ok((entries, mut p)) => {
+            problems.append(&mut p);
+            entries
+        }
+        Err(why) => {
+            problems.push(why);
+            parse(BUILT_IN, "the built-in shells")
+                .map(|(e, _)| e)
+                .unwrap_or_default()
+        }
+    };
+    let own = match user {
+        UserFile::None => Vec::new(),
+        UserFile::Unreadable(why) => {
+            problems.push(format!("{user_label}: could not be read: {why}"));
+            Vec::new()
+        }
+        UserFile::Text(text) => match parse(&text, user_label) {
+            Ok((entries, mut p)) => {
+                problems.append(&mut p);
+                entries
+            }
+            Err(why) => {
+                problems.push(why);
+                Vec::new()
+            }
+        },
+    };
+    let (shells, mut p) = resolve(&merge(base, own), platform, locate);
+    problems.append(&mut p);
+    (shells, problems)
+}
+
+/// What a pane given `reference` starts: the shell it names (by `#id`, else the shell whose reference it
+/// is, else the first whose command it is), or its command alone, as before shells files.
+pub fn launch_for<'a>(shells: &'a [Shell], reference: &str) -> Option<&'a Shell> {
+    let (command, id) = split_reference(reference);
+    if let Some(id) = id {
+        return shells.iter().find(|s| s.id == id);
+    }
+    let same = |a: &str, b: &str| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    shells
+        .iter()
+        .find(|s| same(&s.reference, command))
+        .or_else(|| shells.iter().find(|s| same(&s.command, command)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries(text: &str) -> Vec<Entry> {
+        let (e, problems) = parse(text, "test").expect("parses");
+        assert!(problems.is_empty(), "{problems:?}");
+        e
+    }
+
+    /// Every command found, at `/found/<command>`.
+    fn everywhere(command: &str) -> Option<String> {
+        Some(format!("/found/{command}"))
+    }
+
+    fn names(shells: &[Shell]) -> Vec<&str> {
+        shells.iter().map(|s| s.name.as_str()).collect()
+    }
+
+    const SHIPPED: &str = r#"{ "shells": [
+        { "id": "pwsh", "name": "PowerShell", "command": "pwsh.exe" },
+        { "id": "cmd", "name": "Command Prompt", "command": "cmd.exe" },
+        { "id": "bash", "name": "Bash", "command": "bash.exe", "fullPath": true }
+    ] }"#;
+
+    #[test]
+    fn the_shipped_files_parse_and_list_todays_shells() {
+        for (file, text) in [
+            ("windows", include_str!("../shells/windows.json")),
+            ("linux", include_str!("../shells/linux.json")),
+            ("macos", include_str!("../shells/macos.json")),
+        ] {
+            let (e, problems) = parse(text, file).expect(file);
+            assert!(problems.is_empty(), "{file}: {problems:?}");
+            let (shells, problems) = resolve(&e, file, everywhere);
+            assert!(problems.is_empty(), "{file}: {problems:?}");
+            let expected: &[&str] = if file == "windows" {
+                &["PowerShell", "Windows PowerShell", "Command Prompt", "Bash"]
+            } else {
+                &["Bash", "Zsh", "Fish"]
+            };
+            assert_eq!(names(&shells), expected, "{file}");
+            assert!(
+                shells.iter().all(Shell::plain),
+                "{file}: every shipped shell is plain"
+            );
+        }
+    }
+
+    #[test]
+    fn shipped_shells_keep_the_references_panes_stored_before() {
+        let (shells, _) = resolve(&entries(SHIPPED), "windows", |c| {
+            (c != "pwsh.exe").then(|| format!(r"C:\Windows\System32\{c}"))
+        });
+        // pwsh not found: not offered. cmd by its bare name, bash by its full path, as list_shells gave.
+        assert_eq!(names(&shells), ["Command Prompt", "Bash"]);
+        assert_eq!(shells[0].reference, "cmd.exe");
+        assert_eq!(shells[1].reference, r"C:\Windows\System32\bash.exe");
+        assert_eq!(shells[1].command, r"C:\Windows\System32\bash.exe");
+    }
+
+    #[test]
+    fn parses_every_field() {
+        let e = entries(
+            r#"{ "//": "a note", "shells": [{
+            "id": "wsl-ubuntu", "name": "Ubuntu", "command": "wsl.exe", "args": ["-d", "Ubuntu"],
+            "cwd": "~", "env": { "A": "1" }, "icon": "icons/ubuntu.png", "platforms": ["windows"],
+            "onlyIfFound": false, "fullPath": false, "hidden": false, "order": -1, "future": 3 }] }"#,
+        );
+        assert_eq!(
+            e[0],
+            Entry {
+                id: "wsl-ubuntu".into(),
+                name: Some("Ubuntu".into()),
+                command: Some("wsl.exe".into()),
+                args: Some(vec!["-d".into(), "Ubuntu".into()]),
+                cwd: Some("~".into()),
+                env: Some(vec![("A".into(), "1".into())]),
+                icon: Some("icons/ubuntu.png".into()),
+                platforms: Some(vec!["windows".into()]),
+                only_if_found: Some(false),
+                full_path: Some(false),
+                hidden: Some(false),
+                order: Some(-1.0),
+            }
+        );
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_not_part_of_the_json() {
+        assert_eq!(entries("\u{feff}{\"shells\": []}"), vec![]);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_says_why() {
+        for (text, why) in [
+            ("{ \"shells\": [ ", "not valid JSON"),
+            ("[]", "not a JSON object"),
+            ("{}", "no \"shells\" list"),
+            ("{ \"shells\": {} }", "\"shells\" is not a list"),
+            ("{ // a comment\n \"shells\": [] }", "not valid JSON"),
+        ] {
+            let err = parse(text, "my shells.json").unwrap_err();
+            assert!(
+                err.starts_with("my shells.json: ") && err.contains(why),
+                "{text}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_entry_is_left_out_and_the_rest_kept() {
+        let (e, problems) = parse(
+            r#"{ "shells": [
+                { "id": "ok", "command": "a" },
+                { "name": "no id" },
+                { "id": "bad id!" },
+                { "id": "args", "args": "-l" },
+                { "id": "env", "env": { "A": 1 } },
+                { "id": "where", "platforms": ["beos"] },
+                { "id": "empty", "command": " " },
+                { "id": "flag", "hidden": "yes" },
+                "text",
+                { "id": "ok", "command": "again" }
+            ] }"#,
+            "f",
+        )
+        .unwrap();
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].command.as_deref(), Some("a"));
+        assert_eq!(problems.len(), 9, "{problems:#?}");
+        assert!(problems[0].contains("shell 2: it has no id"));
+        assert!(problems[2].contains("\"args\" is not a list of text"));
+        assert!(problems[8].contains("its id is used before it"));
+    }
+
+    #[test]
+    fn a_user_entry_changes_only_what_it_names() {
+        let merged = merge(
+            entries(SHIPPED),
+            entries(
+                r#"{ "shells": [{ "id": "cmd", "name": "cmd", "args": ["/k", "prompt $g"] }] }"#,
+            ),
+        );
+        let (shells, _) = resolve(&merged, "windows", everywhere);
+        let cmd = shells.iter().find(|s| s.id == "cmd").unwrap();
+        assert_eq!(cmd.name, "cmd");
+        assert_eq!(cmd.command, "cmd.exe");
+        assert_eq!(cmd.args, ["/k", "prompt $g"]);
+        // No longer plain: its reference names it.
+        assert_eq!(cmd.reference, "cmd.exe#cmd");
+        assert_eq!(
+            names(&shells),
+            ["PowerShell", "cmd", "Bash"],
+            "it keeps its place"
+        );
+    }
+
+    #[test]
+    fn a_user_entry_can_hide_a_shipped_shell_and_new_ids_are_added() {
+        let merged = merge(
+            entries(SHIPPED),
+            entries(
+                r#"{ "shells": [
+                { "id": "pwsh", "hidden": true },
+                { "id": "nu", "name": "Nushell", "command": "nu" },
+                { "id": "first", "name": "First", "command": "first", "order": -1 }
+            ] }"#,
+            ),
+        );
+        let (shells, problems) = resolve(&merged, "windows", everywhere);
+        assert!(problems.is_empty());
+        assert_eq!(
+            names(&shells),
+            ["First", "Command Prompt", "Bash", "Nushell"]
+        );
+    }
+
+    #[test]
+    fn platforms_and_only_if_found_choose_what_is_offered() {
+        let e = entries(
+            r#"{ "shells": [
+            { "id": "a", "command": "a", "platforms": ["linux", "macos"] },
+            { "id": "b", "command": "b", "platforms": ["windows"] },
+            { "id": "c", "command": "c" },
+            { "id": "d", "command": "d", "onlyIfFound": false }
+        ] }"#,
+        );
+        let (shells, _) = resolve(&e, "windows", |_| None);
+        // Nothing found: only d, which is offered anyway, by its name (the id when it has none).
+        assert_eq!(names(&shells), ["d"]);
+        assert_eq!(shells[0].command, "d");
+        let (shells, _) = resolve(&e, "linux", everywhere);
+        assert_eq!(names(&shells), ["a", "c", "d"]);
+    }
+
+    #[test]
+    fn an_entry_with_no_command_or_a_taken_name_is_left_out() {
+        let merged = merge(
+            entries(SHIPPED),
+            entries(
+                r#"{ "shells": [{ "id": "new" }, { "id": "two", "name": "bash", "command": "x" }] }"#,
+            ),
+        );
+        let (shells, problems) = resolve(&merged, "windows", everywhere);
+        assert_eq!(names(&shells), ["PowerShell", "Command Prompt", "Bash"]);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].contains("\"new\" has no command"));
+        assert!(problems[1].contains("is another shell's"));
+    }
+
+    #[test]
+    fn a_bad_user_file_leaves_the_shipped_shells() {
+        for user in [
+            UserFile::Text("{ not json".into()),
+            UserFile::Unreadable("access denied".into()),
+        ] {
+            let (shells, problems) =
+                load(SHIPPED, "shipped", user, "mine.json", "windows", everywhere);
+            assert_eq!(names(&shells), ["PowerShell", "Command Prompt", "Bash"]);
+            assert_eq!(problems.len(), 1);
+            assert!(problems[0].starts_with("mine.json: "), "{problems:?}");
+        }
+        let (shells, problems) = load(
+            SHIPPED,
+            "shipped",
+            UserFile::None,
+            "mine.json",
+            "windows",
+            everywhere,
+        );
+        assert_eq!(shells.len(), 3);
+        assert!(problems.is_empty());
+    }
+
+    #[test]
+    fn a_damaged_shipped_file_falls_back_to_the_built_in_one() {
+        let (shells, problems) = load(
+            "",
+            "installed",
+            UserFile::None,
+            "mine",
+            PLATFORM,
+            everywhere,
+        );
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].starts_with("installed: "));
+        let (built_in, _) = load(BUILT_IN, "b", UserFile::None, "mine", PLATFORM, everywhere);
+        assert_eq!(shells, built_in);
+    }
+
+    #[test]
+    fn references_split_into_command_and_id() {
+        assert_eq!(split_reference("cmd.exe"), ("cmd.exe", None));
+        assert_eq!(
+            split_reference("wsl.exe#wsl-ubuntu"),
+            ("wsl.exe", Some("wsl-ubuntu"))
+        );
+        // A '#' that is not before an id is the path's own.
+        assert_eq!(
+            split_reference("/opt/c# tools/sh"),
+            ("/opt/c# tools/sh", None)
+        );
+        assert_eq!(split_reference("#x"), ("#x", None));
+    }
+
+    #[test]
+    fn a_pane_finds_its_shell_by_id_then_reference_then_command() {
+        let merged = merge(
+            entries(SHIPPED),
+            entries(
+                r#"{ "shells": [
+                { "id": "pwsh", "args": ["-NoLogo"] },
+                { "id": "cmd2", "name": "cmd 2", "command": "cmd.exe", "args": ["/k"] }
+            ] }"#,
+            ),
+        );
+        let (shells, _) = resolve(&merged, "windows", everywhere);
+        let id = |r: &str| launch_for(&shells, r).map(|s| s.id.as_str());
+        assert_eq!(id("cmd.exe#cmd2"), Some("cmd2"));
+        // The plain cmd's reference is its command: a pane stored with it starts the plain cmd.
+        assert_eq!(id("cmd.exe"), Some("cmd"));
+        // pwsh changed by the user: a pane stored before with plain pwsh.exe starts it as changed.
+        assert_eq!(id("pwsh.exe"), Some("pwsh"));
+        assert_eq!(id("cmd.exe#gone"), None);
+        assert_eq!(id("fish.exe"), None);
+    }
+}

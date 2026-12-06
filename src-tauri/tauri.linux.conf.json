@@ -1,5 +1,8 @@
 {
   "bundle": {
+    "resources": {
+      "shells/linux.json": "shells/shells.json"
+    },
     "targets": [
       "deb",
       "rpm",

@@ -18,7 +18,7 @@ import { ON_MAC, PaneKeys } from './keys/pane-keys';
 import { answerXtversion } from './xtversion';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
 import { computeTerminalTheme, terminalColorTransform, shownBackgroundColor, getSettings, applyPaneBackgrounds, paneColour, transparentPanes } from './settings';
-import { listShells, pickShell } from './shell-picker';
+import { listShells, pickShell, shellCommandOf } from './shell-picker';
 import { normalizeSizes, spawnCwd } from './layout';
 import { focusSizes } from './focus-size';
 import type { PathStep } from './focus-size';
@@ -273,10 +273,10 @@ export function paneHistory(leaf: Pick<ViewLeaf, 'keptScrollback'> & { serialize
   return leaf.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
 }
 
-/** Display name of a shell program: `C:\x\pwsh.exe` gives `pwsh`. */
+/** Display name of a shell program: `C:\x\pwsh.exe` gives `pwsh`, a shells file's `wsl.exe#ubuntu` `wsl`. */
 function shellDisplayName(shellPath: string | null): string {
   if (!shellPath) return 'Terminal';
-  return shellPath.replace(/\\/g, '/').split('/').pop()!.replace(/\.exe$/i, '') || shellPath;
+  return shellCommandOf(shellPath).replace(/\\/g, '/').split('/').pop()!.replace(/\.exe$/i, '') || shellPath;
 }
 
 function paneTitle(leaf: ViewLeaf): string {

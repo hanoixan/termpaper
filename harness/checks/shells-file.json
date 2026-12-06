@@ -1,0 +1,59 @@
+{
+  "name": "shells-file",
+  "title": "A user's shells file adds a shell to + and [+]; a bad one leaves Termpaper's",
+  "description": "Settings' Shells file names a shells file (reference/designs/shell-config.md) in the check's assets: its shell, with arguments and a variable, is listed under + and [+] beside Termpaper's own, and starts with them. A file that is not JSON adds nothing: Termpaper's shells stay, and the list says the shells file has problems. All automatic, through the page's own events, with no window focused (run with -AutoOnly).",
+  "watches": ["src/shell-picker.ts", "src/new-dropdown-menu.ts", "src/settings-panel.ts", "src-tauri/src/shell.rs", "src-tauri/src/shell_config.rs", "src-tauri/shells/*.json", "harness/checks/assets/shells-extra.json", "harness/checks/assets/shells-bad.json"],
+  "dependsOn": ["settings", "xterm", "pane-core", "app-shell", "rust-core"],
+  "steps": [
+    {
+      "id": "start",
+      "title": "A pane at its shell's prompt",
+      "text": "The default shell starts from the launch window.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } }
+      ],
+      "verify": "A prompt in the window's one pane.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "added",
+      "title": "The shells file's shell is listed and starts with its arguments",
+      "text": "Shells file is set to the check's shells-extra.json. Within a few seconds + lists Shells File Check after Termpaper's shells, with no problems notice; chosen, it opens a tab whose shell echoes shells-file-check-ok, made of its arguments and its variable.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "shellsFile", "value": "{{checks}}/assets/shells-extra.json" } },
+        { "method": "ui.waitFor", "params": { "selector": "#titlebar-new-dropdown .shell-item", "text": "Shells File Check", "timeoutMs": 10000 } },
+        { "method": "ui.query", "params": { "selector": "#titlebar-new-dropdown .shell-item" }, "expect": "\"text\":\"Command Prompt\".*\"text\":\"Shells File Check\"", "platforms": ["windows"] },
+        { "method": "ui.query", "params": { "selector": "#titlebar-new-dropdown .shell-item" }, "expect": "\"text\":\"Bash\".*\"text\":\"Shells File Check\"", "platforms": ["linux", "macos"] },
+        { "method": "ui.query", "params": { "selector": "#titlebar-new-dropdown .shells-notice" }, "expect": "^\\[\\]$" },
+        { "method": "ui.click", "params": { "selector": "#titlebar-new-dropdown .shell-item", "text": "Shells File Check" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^shells-file-check-ok\\s*$", "timeoutMs": 20000 } },
+        { "method": "ui.state", "expect": "\"index\":1" }
+      ],
+      "verify": "A second tab, its pane showing shells-file-check-ok above a prompt.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "bad",
+      "title": "A shells file that is not JSON leaves Termpaper's shells",
+      "text": "Shells File is set to the check's shells-bad.json. Shells File Check goes from +, Termpaper's shells stay, and a notice under them says the shells file has problems, naming the file in its tooltip. Then Shells file is set back to blank: the notice goes.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "shellsFile", "value": "{{checks}}/assets/shells-bad.json" } },
+        { "method": "ui.waitFor", "params": { "selector": "#titlebar-new-dropdown .shells-notice", "timeoutMs": 10000 } },
+        { "method": "ui.query", "params": { "selector": "#titlebar-new-dropdown .shells-notice" }, "expect": "shells-bad\\.json: not valid JSON" },
+        { "method": "ui.waitFor", "params": { "selector": "#titlebar-new-dropdown .shell-item", "text": "Shells File Check", "gone": true, "timeoutMs": 10000 } },
+        { "method": "ui.query", "params": { "selector": "#titlebar-new-dropdown .shell-item" }, "expect": "\"text\":\"Command Prompt\"", "platforms": ["windows"] },
+        { "method": "ui.query", "params": { "selector": "#titlebar-new-dropdown .shell-item" }, "expect": "\"text\":\"Bash\"", "platforms": ["linux", "macos"] },
+        { "method": "settings.set", "params": { "key": "shellsFile", "value": "" } },
+        { "method": "ui.waitFor", "params": { "selector": "#titlebar-new-dropdown .shells-notice", "gone": true, "timeoutMs": 10000 } }
+      ],
+      "verify": "Termpaper's own shells under +, Shells File Check gone, and no notice once Shells file is blank again.",
+      "shots": { "windows": "main" }
+    }
+  ]
+}

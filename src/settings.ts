@@ -25,6 +25,12 @@ export interface Settings {
   showLaunchWindow: boolean;
   /** The shell a new window or tab starts in when none is chosen: a path from list_shells; '' for the first listed. */
   defaultShell: string;
+  /**
+   * The user's shells file (reference/designs/shell-config.md), which adds to Termpaper's shells or changes
+   * them by id: a full path, `~/...`, or one relative to the config folder; '' for the config folder's
+   * shells.json. Read in Rust (shell.rs `user_file_in`), which takes it from settings.json itself.
+   */
+  shellsFile: string;
   windowOpacity: number;
   backgroundColor: string;
   /** What is behind the panes: the image (`backgroundImagePath`), or a webpage (`backgroundPageUrl`). */
@@ -171,6 +177,7 @@ const DEFAULTS: Readonly<Settings> = {
   windowAudioStartsMuted: true,
   showLaunchWindow: true,
   defaultShell: '',
+  shellsFile: '',
   windowOpacity: 100,
   backgroundColor: '#1e1e2e',
   backgroundType: 'image',

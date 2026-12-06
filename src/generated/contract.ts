@@ -93,6 +93,7 @@ export const APP_COMMANDS = [
   'recycle_deferred',
   'window_destroy',
   'list_shells',
+  'shells_file_status',
   'list_monospace_fonts',
   'read_settings',
   'write_settings',

@@ -36,7 +36,8 @@ describe('ConPTY bundling', () => {
 
   it('maps both files to the folder root on Windows', () => {
     const conf = JSON.parse(readFileSync(confPath, 'utf8'));
-    expect(conf.bundle.resources).toEqual({
+    // Among the others (the shipped shells file: tests/shells-file.test.ts).
+    expect(conf.bundle.resources).toMatchObject({
       'conpty/x64/conpty.dll': 'conpty.dll',
       'conpty/x64/OpenConsole.exe': 'OpenConsole.exe',
     });

@@ -270,6 +270,8 @@
 .settings-page-error[hidden] { display: none; }
 /* A long reason (a path, an address) wraps anywhere rather than widen the panel. */
 .settings-error { color: var(--tp-red, #f38ba8); overflow-wrap: anywhere; }
+/* Settings > Shells file: one problem a line (settings-panel.ts addShellsFile). */
+.settings-shells-problems { white-space: pre-line; }
 /* The background image: its file's name, ... to choose one, x to clear it */
 .settings-file-row { display: flex; align-items: center; gap: 4px; }
 .settings-filename {
