@@ -1,7 +1,6 @@
 {
   "comment": "The backgrounds the installers ship (pages and images, by file name in this folder). README.html, the pages' guide, always ships. A background not listed here is left out of every installer but is still in development and dev-harness builds. A listed file that is missing fails the build. See docs/backgrounds.md, \"Which backgrounds ship\".",
   "ship": [
-    "ant-farm.html",
     "aquarium.html",
     "aurora-field.html",
     "brick-breaker.html",
@@ -10,10 +9,8 @@
     "fractal-flight.html",
     "gradient.html",
     "gyroid.html",
-    "murmuration.html",
     "night-city-flight.html",
     "oscilloscope.html",
-    "paper-flight.html",
     "phosphor-tunnel.html",
     "plant.html",
     "sky-through-the-screen.html",
