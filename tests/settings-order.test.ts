@@ -30,7 +30,7 @@ const GLOBAL: [string, [string, string][]][] = [
     ['backgroundSoftwareGl', 'Animate without a GPU'], ['backgroundSound', 'Backgrounds may react to sound'], ['backgroundPageNetwork', 'Background has network access'],
   ]],
   ['Panes', [
-    ['paneHeaderHeight', 'Pane bar height'], ['paneHeaderHoverOnly', 'Show pane bar only on hover'],
+    ['paneBarTextSizePt', 'Pane bar text size'], ['paneHeaderHoverOnly', 'Show pane bar only on hover'],
     ['equalizePanes', 'Equal pane sizes on split/close'], ['miniSplitRows', 'Mini split rows'], ['hideScrollbar', 'Hide scroll bar'],
     ['scrollbarWidth', 'Scroll bar width'], ['rememberCommands', 'Remember previous commands'], ['focusMinWidth', 'Focused pane min width'],
     ['focusMinHeight', 'Focused pane min height'], ['paneShowsTimeModified', 'Show Time Last Modified'],

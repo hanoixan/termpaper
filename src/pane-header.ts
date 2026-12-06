@@ -2,9 +2,9 @@
  * The bar at the top of each pane: the pane's title on the left and, with Settings' "Show Time Last
  * Modified" (off by default), the local time its view last changed on the right: the last bytes it received,
  * or its start before any (decision 21; the activity glyph is the tab's alone now); then, at the bar's
- * right end, the pane's gear, which opens its Pane Settings (split-view.ts). Its height comes from Settings
- * (10 px at least, a lower one saved taken as that; the bare line is for a bar given less). Below 14 px the
- * bar has no gear, which would be too small to hit, and a bare one none at all (Pane Settings stay in the
+ * right end, the pane's gear, which opens its Pane Settings (split-view.ts). Its text size comes from
+ * Settings (Pane bar text size, 5 to 24 pt), its height from the text (layout.ts paneHeaderMetrics). Below
+ * 14 px (text under 7 pt) the bar has no gear, which would be too small to hit (Pane Settings stay in the
  * pane menu). The bar can be shown only while hovered.
  */
 
@@ -114,25 +114,24 @@ export function notePaneChange(header: PaneHeader, at = Date.now()): void {
 /** The title bar's buttons' size and their icon's (titlebar.css): the gear's at most. */
 const BUTTON_PX = 28;
 const ICON_PX = 16;
-/** The smallest gear shown: one smaller is too small to hit (a bar under 14 px). */
+/** The smallest gear shown: one smaller is too small to hit (a bar under 14 px: text under 7 pt). */
 const MIN_GEAR_PX = 11;
 
 /**
  * The gear's size in a bar `height` px high (its bottom border included), and its icon's: the title bar's
  * gear (28 px, its icon 16 px) where the bar is as tall, else as tall as the bar leaves with a pixel above
- * and below, its icon 2 px inside it. None (null) on a bare bar (`showText` false), which is a line over the
- * pane, or where it would be smaller than MIN_GEAR_PX.
+ * and below, its icon 2 px inside it. None (null) where it would be smaller than MIN_GEAR_PX.
  * @internal Exported for its tests.
  */
-export function gearMetrics(height: number, showText: boolean): { size: number; icon: number } | null {
+export function gearMetrics(height: number): { size: number; icon: number } | null {
   const size = Math.min(BUTTON_PX, height - 3);
-  if (!showText || size < MIN_GEAR_PX) return null;
+  if (size < MIN_GEAR_PX) return null;
   return { size, icon: Math.min(ICON_PX, size - 2) };
 }
 
 export function applyPaneHeaderSettings(header: PaneHeader, settings: Settings): void {
-  const { height, fontSize, showText } = paneHeaderMetrics(settings.paneHeaderHeight);
-  const gear = gearMetrics(height, showText);
+  const { height, fontSize } = paneHeaderMetrics(settings.paneBarTextSizePt);
+  const gear = gearMetrics(height);
   header.gear.hidden = !gear;
   if (gear) {
     header.gear.style.width = `${gear.size}px`;
@@ -147,7 +146,6 @@ export function applyPaneHeaderSettings(header: PaneHeader, settings: Settings):
   header.title.style.transform = shift ? `translateY(${shift}px)` : '';
   header.time.style.transform = header.title.style.transform;
   header.time.hidden = !settings.paneShowsTimeModified;
-  header.el.classList.toggle('pane-header-bare', !showText);
   header.el.classList.toggle('pane-header-hover', settings.paneHeaderHoverOnly);
 }
 

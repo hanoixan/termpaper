@@ -410,9 +410,24 @@ export function isValidPresetName(name: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$/.test(name) && !name.endsWith(' ');
 }
 
-/** Pane header height in px is at least 1. Text shows only where it fits, in a font scaled to the height. */
-export function paneHeaderMetrics(height: number): { height: number; fontSize: number; showText: boolean } {
-  const h = Math.max(1, Math.min(48, Math.round(Number.isFinite(height) ? height : 1)));
-  const fontSize = Math.round(h * 0.68);
-  return { height: h, fontSize, showText: fontSize >= 7 };
+/** Settings' Pane bar text size, in pt: its range and its default. */
+export const PANE_BAR_TEXT_MIN_PT = 5;
+export const PANE_BAR_TEXT_MAX_PT = 24;
+export const PANE_BAR_TEXT_DEFAULT_PT = 9;
+/** A point in CSS px. */
+const PT_PX = 4 / 3;
+/**
+ * The bar's text for its height, as it was when Settings set the height (the font 0.68 of it): the height
+ * is now the text's over that, so 9 pt (12 px) is the 18 px bar the default height was.
+ */
+const TEXT_OF_HEIGHT = 0.68;
+
+/**
+ * The pane bar for Settings' Pane bar text size `textPt` (within its range): its font in px, and its height,
+ * the font's over TEXT_OF_HEIGHT to a whole pixel (5 pt: 10 px, 9 pt: 18 px, 24 pt: 47 px).
+ */
+export function paneHeaderMetrics(textPt: number): { height: number; fontSize: number } {
+  const pt = Number.isFinite(textPt) ? Math.max(PANE_BAR_TEXT_MIN_PT, Math.min(PANE_BAR_TEXT_MAX_PT, textPt)) : PANE_BAR_TEXT_DEFAULT_PT;
+  const fontSize = pt * PT_PX;
+  return { height: Math.round(fontSize / TEXT_OF_HEIGHT), fontSize };
 }

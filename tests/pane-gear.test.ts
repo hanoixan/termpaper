@@ -70,16 +70,16 @@ describe('placeMenu', () => {
 
 describe('gearMetrics', () => {
   it('is the title bar\'s gear (28 px, its icon 16) where the bar is as tall', () => {
-    expect(gearMetrics(31, true)).toEqual({ size: 28, icon: 16 });
-    expect(gearMetrics(48, true)).toEqual({ size: 28, icon: 16 });
+    expect(gearMetrics(31)).toEqual({ size: 28, icon: 16 });
+    expect(gearMetrics(48)).toEqual({ size: 28, icon: 16 });
   });
   it('fits a shorter bar with a pixel above and below, its icon 2 px inside', () => {
-    expect(gearMetrics(18, true)).toEqual({ size: 15, icon: 13 });
-    expect(gearMetrics(14, true)).toEqual({ size: 11, icon: 9 });
+    expect(gearMetrics(18)).toEqual({ size: 15, icon: 13 });
+    expect(gearMetrics(14)).toEqual({ size: 11, icon: 9 });
   });
-  it('is none on a bar too short to hit it in, nor on a bare bar', () => {
-    expect(gearMetrics(13, true)).toBeNull();
-    expect(gearMetrics(4, false)).toBeNull();
+  it('is none on a bar too short to hit it in', () => {
+    expect(gearMetrics(13)).toBeNull();
+    expect(gearMetrics(14)).not.toBeNull();
   });
 });
 
@@ -89,14 +89,15 @@ describe('the pane header\'s gear', () => {
     expect([...header.el.children].map((c) => c.className)).toEqual(['pane-header-title', 'pane-header-time', 'pane-header-gear']);
     expect(header.gear.getAttribute('aria-label')).toBe('Pane settings');
     expect(header.gear.querySelector('svg')).not.toBeNull();
-    applyPaneHeaderSettings(header, { ...getSettings(), paneHeaderHeight: 18 });
+    applyPaneHeaderSettings(header, { ...getSettings(), paneBarTextSizePt: 9 });
     expect([header.gear.style.width, header.gear.style.height, header.gear.style.getPropertyValue('--tp-pane-gear-icon')]).toEqual(['15px', '15px', '13px']);
     expect(header.gear.hidden).toBe(false);
     // Not in the Tab order (Tab is the terminal's).
     expect(header.gear.tabIndex).toBe(-1);
-    // Bare: no gear over the pane.
-    applyPaneHeaderSettings(header, { ...getSettings(), paneHeaderHeight: 4 });
-    expect(header.el.classList.contains('pane-header-bare')).toBe(true);
+    expect([header.el.style.height, header.el.style.fontSize]).toEqual(['18px', '12px']);
+    // Text under 7 pt: a bar under 14 px, no gear.
+    applyPaneHeaderSettings(header, { ...getSettings(), paneBarTextSizePt: 6 });
+    expect(header.el.style.height).toBe('12px');
     expect(header.gear.hidden).toBe(true);
     releasePaneHeader(header);
   });

@@ -4,7 +4,7 @@ import { invoke } from './invoke';
 import type { Settings } from './settings';
 import { optionsOf, PageOptionsArea, withOptions } from './background-options';
 import { FileArrows } from './background-files';
-import { defaultSetting, onSettingsUnreadable, PANE_BAR_MIN_PX, replaceUnreadableSettings, settingsUnreadable } from './settings';
+import { defaultSetting, onSettingsUnreadable, replaceUnreadableSettings, settingsUnreadable } from './settings';
 import { isDragging, wireSlider } from './slider';
 import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from './scroll-bar';
 import { fontStack } from './terminal';
@@ -18,6 +18,7 @@ import { KeyNav } from './settings-keynav';
 import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 import { FOCUSED_CURSORS, UNFOCUSED_CURSORS } from './cursor-style';
 import { TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX } from './tab-look';
+import { PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_MIN_PT } from './layout';
 import { ctrlVPastesByDefault, keyPlatform } from './keys/clipboard-keys';
 
 /** The settings whose value is of type `T`. */
@@ -254,8 +255,8 @@ export class SettingsPanel {
     );
 
     const panes = this.addGroup('panes', 'Panes');
-    // From PANE_BAR_MIN_PX, where the bar still has its text (a lower one saved is taken as it: parseSettings).
-    this.addSlider(panes, 'paneHeaderHeight', 'Pane bar height', PANE_BAR_MIN_PX, 48, 1, px);
+    // The bar's height follows its text (layout.ts paneHeaderMetrics): 5 pt a 10 px bar, 24 pt a 47 px one.
+    this.addSlider(panes, 'paneBarTextSizePt', 'Pane bar text size', PANE_BAR_TEXT_MIN_PT, PANE_BAR_TEXT_MAX_PT, 1, (v) => `${v} pt`);
     this.addCheckbox(panes, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
     this.addCheckbox(panes, 'equalizePanes', 'Equal pane sizes on split/close', false);
     // Dragging the strip's top edge sets it too, up to a pane's rows less 2 (mini-split.ts).

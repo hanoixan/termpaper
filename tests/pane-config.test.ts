@@ -46,9 +46,9 @@ afterEach(() => {
 });
 
 describe('Pane settings', () => {
-  it('has no pane bar height (Settings sets it, for every pane), and says what applies at the next start', async () => {
+  it('has no pane bar text size (Settings sets it, for every pane), and says what applies at the next start', async () => {
     await openPaneConfig(pane(), { ...noBackground(), restart: vi.fn() });
-    expect(panel().textContent).not.toMatch(/Pane bar height/);
+    expect(panel().textContent).not.toMatch(/Pane bar (height|text size)/);
     expect(panel().querySelector('input[type="number"]')).toBeNull();
     expect(panel().querySelector('.pane-config-note')!.textContent).toBe('Starting folder and initial command apply the next time this pane starts.');
     expect(shellButton().textContent).toBe('Command Prompt');

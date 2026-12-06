@@ -22,7 +22,7 @@
 .split-view-leaf-focused > .pane-header { color: var(--tp-chrome-text); background: var(--tp-chrome-tab-active); }
 /* Windows, the system's frame: the other tabs show the strip's colour (their own is clear), and so do the
    other panes' bars. */
-html.tp-frame-windows .split-view-leaf:not(.split-view-leaf-focused) > .pane-header:not(.pane-header-bare) { background: var(--tp-chrome-bar); }
+html.tp-frame-windows .split-view-leaf:not(.split-view-leaf-focused) > .pane-header { background: var(--tp-chrome-bar); }
 /*
  * Its overflow is hidden for the ellipsis, which clips at its padding box: with line-height 1 that was the
  * em box, and a font whose ink reaches past it (WSL's fallback for Segoe UI: capitals 1 px, accents 3 px)
@@ -32,9 +32,6 @@ html.tp-frame-windows .split-view-leaf:not(.split-view-leaf-focused) > .pane-hea
 .pane-header-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-block: 0.5em; margin-block: -0.5em; }
 /* When the pane last changed (Settings' Show Time Last Modified), in the bar's text colour. */
 .pane-header-time { flex-shrink: 0; }
-/* Too short for text: just a line */
-.pane-header-bare { padding: 0; border-bottom: none; background: var(--tp-surface0); }
-.pane-header-bare > * { display: none; }
 /* Hover-only: overlays the top of the pane, so the terminal doesn't resize */
 .pane-header-hover {
   position: absolute;

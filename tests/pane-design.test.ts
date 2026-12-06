@@ -6,9 +6,8 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async (cmd: string) => (c
 
 import { openPaneConfig, PANEL_SLIDE_MS, slidIn } from '../src/pane-config';
 import { SettingsPanel } from '../src/settings-panel';
-import { defaultSetting, PANE_BAR_MIN_PX, parseSettings } from '../src/settings';
+import { defaultSetting, parseSettings } from '../src/settings';
 import { applyPaneHeaderSettings, createPaneHeader, releasePaneHeader } from '../src/pane-header';
-import { paneHeaderMetrics } from '../src/layout';
 
 const css = (file: string) => readFileSync(resolve(__dirname, '../src/styles', file), 'utf8');
 
@@ -95,22 +94,28 @@ describe('Settings\' pane bar', () => {
   const labels = (panel: SettingsPanel) => [...panel.element.querySelectorAll<HTMLElement>('.settings-label, .settings-row > span:not(.settings-mono)')]
     .map((el) => el.textContent ?? '');
 
-  it('offers a bar 10 px high at the least, first in Panes, Show Time Last Modified last there, off by default', () => {
+  it("offers the bar's text size, 5 to 24 pt, 9 pt by default, first in Panes, Show Time Last Modified last there, off by default", () => {
     const panel = new SettingsPanel(vi.fn());
     panel.loadValues(parseSettings('{}'));
     const order = labels(panel);
-    expect(order.indexOf('Show pane bar only on hover')).toBe(order.indexOf('Pane bar height') + 1);
+    expect(order).not.toContain('Pane bar height');
+    expect(order.indexOf('Show pane bar only on hover')).toBe(order.indexOf('Pane bar text size') + 1);
     expect(order.indexOf('Show Time Last Modified')).toBe(order.indexOf('Focused pane min height') + 1);
     expect(order.indexOf('Tab title size')).toBe(order.indexOf('Show Time Last Modified') + 1);
     expect(order).not.toContain('Pane shows change time');
-    const slider = panel.element.querySelector<HTMLInputElement>('input[data-setting="paneHeaderHeight"]')!;
-    expect(PANE_BAR_MIN_PX).toBe(10);
-    expect(slider.min).toBe('10');
-    // At its least the bar still has its text.
-    expect(paneHeaderMetrics(PANE_BAR_MIN_PX).showText).toBe(true);
-    // A height saved lower, when the slider went to 1 px, is taken as the least.
-    expect(parseSettings('{"paneHeaderHeight": 4}').paneHeaderHeight).toBe(10);
-    expect(parseSettings('{"paneHeaderHeight": 24}').paneHeaderHeight).toBe(24);
+    expect(panel.element.querySelector('input[data-setting="paneHeaderHeight"]')).toBeNull();
+    const slider = panel.element.querySelector<HTMLInputElement>('input[data-setting="paneBarTextSizePt"]')!;
+    expect([slider.min, slider.max, slider.value]).toEqual(['5', '24', '9']);
+    expect(defaultSetting('paneBarTextSizePt')).toBe(9);
+    // The old height is not converted: whatever was saved, the bar has the default 9 pt, and the key is gone.
+    for (const old of ['{"paneHeaderHeight": 4}', '{"paneHeaderHeight": 30}']) {
+      const s = parseSettings(old);
+      expect(s.paneBarTextSizePt).toBe(9);
+      expect('paneHeaderHeight' in s).toBe(false);
+    }
+    expect(parseSettings('{"paneBarTextSizePt": 12}').paneBarTextSizePt).toBe(12);
+    expect(parseSettings('{"paneBarTextSizePt": 1}').paneBarTextSizePt).toBe(5);
+    expect(parseSettings('{"paneBarTextSizePt": 99}').paneBarTextSizePt).toBe(24);
     expect(defaultSetting('paneShowsTimeModified')).toBe(false);
     expect(panel.element.querySelector<HTMLInputElement>('input[data-setting="paneShowsTimeModified"]')!.checked).toBe(false);
     panel.close();

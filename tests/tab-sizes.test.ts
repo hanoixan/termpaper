@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { middleEllipsis } from '../src/tab-fit';
-import { applyTabLook, closeButtonSize, tabHeight, tabStripHeight } from '../src/tab-look';
-import { parseSettings } from '../src/settings';
+import {
+  applyTabLook, closeButtonSize, TAB_SHELL_DEFAULT_PT, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, tabHeight, tabStripHeight,
+} from '../src/tab-look';
+import { defaultSetting, parseSettings } from '../src/settings';
 import { setFrame, setTabStripHeight, stripHeightNow } from '../src/frame';
 
 describe('a middle ellipsis', () => {
@@ -22,9 +24,19 @@ describe('a middle ellipsis', () => {
 });
 
 describe('the tabs\' sizes', () => {
-  it('make a 34 px tab in a 36 px strip at the defaults, taller and shorter with the fonts', () => {
+  it("are 9 pt for the title and 6 pt for the shell line by default, within Settings' ranges", () => {
     const s = parseSettings('{}');
-    expect([s.tabTitleSizePt, s.tabShellSizePt, s.tabWidth]).toEqual([11, 8, 128]);
+    expect([s.tabTitleSizePt, s.tabShellSizePt, s.tabWidth]).toEqual([9, 6, 128]);
+    expect([defaultSetting('tabTitleSizePt'), defaultSetting('tabShellSizePt')]).toEqual([9, 6]);
+    expect(TAB_TITLE_DEFAULT_PT).toBeLessThanOrEqual(TAB_TITLE_MAX_PT);
+    expect(TAB_SHELL_DEFAULT_PT).toBeGreaterThanOrEqual(TAB_SHELL_MIN_PT);
+    expect(TAB_SHELL_DEFAULT_PT).toBeLessThanOrEqual(TAB_SHELL_MAX_PT);
+  });
+  it('make a 27 px tab in a 29 px strip at the defaults, taller and shorter with the fonts', () => {
+    expect(tabHeight(9, 6)).toBe(27);
+    expect(tabStripHeight(9, 6)).toBe(29);
+    expect(closeButtonSize(6, 9)).toBeCloseTo(9.6);
+    // The sizes before: a 34 px tab in a 36 px strip.
     expect(tabHeight(11, 8)).toBe(34);
     expect(tabStripHeight(11, 8)).toBe(36);
     expect(tabHeight(16, 8)).toBeGreaterThan(34);

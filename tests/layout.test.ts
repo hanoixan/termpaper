@@ -182,14 +182,25 @@ describe('spawnCwd', () => {
 });
 
 describe('paneHeaderMetrics', () => {
-  it('never goes below 1px and hides text where it cannot fit', () => {
-    expect(paneHeaderMetrics(0)).toEqual({ height: 1, fontSize: 1, showText: false });
-    expect(paneHeaderMetrics(1).showText).toBe(false);
-    expect(paneHeaderMetrics(18)).toEqual({ height: 18, fontSize: 12, showText: true });
+  it('takes the text size in pt, its height the text over 0.68 (the old height-to-text relation, inverted)', () => {
+    // 9 pt is 12 px: the 18 px bar the old default height (18 px, its text 0.68 of it, 12 px) was.
+    expect(paneHeaderMetrics(9)).toEqual({ height: 18, fontSize: 12 });
+    expect(paneHeaderMetrics(5).height).toBe(10);
+    expect(paneHeaderMetrics(24)).toEqual({ height: 47, fontSize: 32 });
+    for (let pt = 5; pt <= 24; pt++) {
+      const { height, fontSize } = paneHeaderMetrics(pt);
+      expect(fontSize).toBeCloseTo(pt * 4 / 3);
+      expect(height).toBe(Math.round(fontSize / 0.68));
+      // The old relation from that height gives the text back, to a pixel.
+      expect(Math.abs(Math.round(height * 0.68) - fontSize)).toBeLessThanOrEqual(1);
+    }
   });
 
-  it('scales the font with the height', () => {
-    expect(paneHeaderMetrics(30).fontSize).toBeGreaterThan(paneHeaderMetrics(18).fontSize);
+  it('keeps the size within the range, the default for a size that is not a number', () => {
+    expect(paneHeaderMetrics(1)).toEqual(paneHeaderMetrics(5));
+    expect(paneHeaderMetrics(99)).toEqual(paneHeaderMetrics(24));
+    expect(paneHeaderMetrics(Number.NaN)).toEqual(paneHeaderMetrics(9));
+    expect(paneHeaderMetrics(12).height).toBeGreaterThan(paneHeaderMetrics(9).height);
   });
 });
 

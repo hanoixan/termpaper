@@ -4,8 +4,8 @@
  *
  * A tab is as tall as its lines (each 1.2 times its font's size, the title's none at 0) rounded up to a
  * whole pixel, and TAB_PAD_Y above and below; the strip is TAB_GAP_PX more, the gap above the tabs, and
- * the tabs run flush into the pane bar below. At the defaults (11 pt, 8 pt) that is a 34 px tab in a 36 px
- * strip, as before the sizes could be set. The frame may keep the strip taller (frame.ts: the system's
+ * the tabs run flush into the pane bar below. At the defaults (title 9 pt, shell 6 pt) that is a 27 px tab
+ * in a 29 px strip (11 pt and 8 pt, the sizes before, were a 34 px tab in a 36 px strip). The frame may keep the strip taller (frame.ts: the system's
  * caption buttons, the Mac's title bar), never shorter.
  */
 
@@ -18,13 +18,13 @@ const TAB_PAD_Y = 1.5;
 /** The gap above the tabs (titlebar.css `--tp-tab-gap`). */
 const TAB_GAP_PX = 2;
 
-/** The title's size before it could be set: 2 pt over the tab's 12 px, 11 pt. */
-export const TAB_TITLE_DEFAULT_PT = 11;
+/** The title's size: 9 pt by default (the owner's; 11 pt before, 2 pt over the tab's 12 px). */
+export const TAB_TITLE_DEFAULT_PT = 9;
 export const TAB_TITLE_MAX_PT = 24;
-/** The shell line's size: 0 shows no shell line (as 0 shows no title); 8 pt by default. */
+/** The shell line's size: 0 shows no shell line (as 0 shows no title); 6 pt by default (8 pt before). */
 export const TAB_SHELL_MIN_PT = 0;
 export const TAB_SHELL_MAX_PT = 24;
-export const TAB_SHELL_DEFAULT_PT = 8;
+export const TAB_SHELL_DEFAULT_PT = 6;
 /**
  * A tab's width. Before it could be set a tab took its text's width, 80 to 180 px; the default is 128 px, the
  * width the tabs had at their widest with the title's 20 characters cut, kept as the owner saw it.
@@ -59,8 +59,9 @@ export function tabStripHeight(titlePt: number, shellPt: number): number {
 
 /**
  * The close button's side, and the activity glyph's in its place: its 16 px, or the shell line's height where
- * that is less. With no shell line, the tab's own height within its padding, 16 px at most: the title line's
- * (16 px at the default 11 pt), or 5 px in an 8 px tab of neither line.
+ * that is less (9.6 px at the default 6 pt). With no shell line, the tab's own height within its padding,
+ * 16 px at most: the title line's (15 px at the default 9 pt, 16 px at 11 pt), or 5 px in an 8 px tab of
+ * neither line.
  */
 export function closeButtonSize(shellPt: number, titlePt = TAB_TITLE_DEFAULT_PT): number {
   if (shellPt > 0) return Math.min(16, lineHeight(shellPt));

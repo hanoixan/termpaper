@@ -34,11 +34,11 @@ describe('a tab', () => {
     tabs = new TabManager(root, bar);
   });
 
-  it('shows its title over a line of its shell and bell, its activity glyph in its corner with its close button', async () => {
+  it('shows a line of its shell and bell over its title, its activity glyph in its corner with its close button', async () => {
     await tabs.createTab(null, 'PowerShell');
     const tab = document.querySelector<HTMLElement>('.titlebar-tab')!;
     const text = tab.querySelector('.tab-text')!;
-    expect([...text.children].map((c) => c.className)).toEqual(['tab-title', 'tab-shell-row']);
+    expect([...text.children].map((c) => c.className)).toEqual(['tab-shell-row', 'tab-title']);
     const row = text.querySelector('.tab-shell-row')!;
     expect([...row.children].map((c) => c.className)).toEqual(['tab-shell', 'tab-status tab-status-bell']);
     expect(row.querySelector('.tab-shell')!.textContent).toBe('PowerShell');
@@ -81,8 +81,8 @@ describe('the tabs\' look (titlebar.css)', () => {
     expect(titlebar).toMatch(/#titlebar-tabs \{[^}]*--tp-tab-gap: 2px[^}]*padding: var\(--tp-tab-gap\) 0 0 var\(--tp-tab-gap\)/);
   });
   it('takes the title\'s and the shell line\'s sizes, the width and the close button\'s from Settings', () => {
-    expect(titlebar).toMatch(/\.tab-title \{[^}]*font-size: var\(--tp-tab-title-size, 11pt\)/);
-    expect(titlebar).toMatch(/\.tab-shell-row \{[^}]*font-size: var\(--tp-tab-shell-size, 8pt\)/);
+    expect(titlebar).toMatch(/\.tab-title \{[^}]*font-size: var\(--tp-tab-title-size, 9pt\)/);
+    expect(titlebar).toMatch(/\.tab-shell-row \{[^}]*font-size: var\(--tp-tab-shell-size, 6pt\)/);
     expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*width: var\(--tp-tab-width, 128px\)/);
     expect(titlebar).toMatch(/\.tab-close \{[^}]*width: var\(--tp-tab-close-size, 16px\);[^}]*height: var\(--tp-tab-close-size, 16px\)/);
   });

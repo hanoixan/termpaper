@@ -29,9 +29,9 @@ describe('the search\'s words', () => {
   it('find a label by a word, a part of one, a stem or a synonym', () => {
     expect(finds('pane', 'Equal pane sizes on split/close')).toBe(true);
     expect(finds('backg', 'Background color')).toBe(true);
-    expect(finds('panes', 'Pane bar height')).toBe(true);
+    expect(finds('panes', 'Pane bar text size')).toBe(true);
     // The owner's: panel for pane, colour for color, bar for split, picture for image, foreground for color.
-    expect(finds('panel', 'Pane bar height')).toBe(true);
+    expect(finds('panel', 'Pane bar text size')).toBe(true);
     expect(finds('colour', 'Background color')).toBe(true);
     expect(finds('colours', 'Default text color')).toBe(true);
     expect(finds('bar', 'Mini split rows')).toBe(true);
