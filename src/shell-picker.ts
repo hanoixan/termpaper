@@ -1,14 +1,34 @@
 import { invoke } from './invoke';
 import { log } from './log';
 
+/**
+ * A shell offered (list_shells: the shipped shells file and the user's, reference/designs/shell-config.md).
+ * `path` is what a pane, a window set and Settings' Default shell keep for it: its command when it starts
+ * as its program alone (as every shell did before shells files), else `command#id`.
+ */
 export interface ShellInfo {
   name: string;
   path: string;
+  /** Its id in the shells files. */
+  id?: string;
+  /** The program it starts (its `path` without `#id`). */
+  command?: string;
+  /** Reserved for the shell's icon. */
+  icon?: string | null;
+}
+
+/** What shells_file_status says of the shells files: the user's file, and what was wrong with them. */
+export interface ShellsFileStatus {
+  userFile: string | null;
+  userFileExists: boolean;
+  shippedFile: string | null;
+  problems: string[];
 }
 
 let shellsPromise: Promise<ShellInfo[]> | null = null;
+const shellsListeners = new Set<() => void>();
 
-/** The shells offered for new tabs and panes, fetched once per window. */
+/** The shells offered for new tabs and panes, fetched once per window until the shells files change. */
 export function listShells(): Promise<ShellInfo[]> {
   if (!shellsPromise) {
     shellsPromise = invoke<ShellInfo[]>('list_shells').catch((err) => {
@@ -18,6 +38,47 @@ export function listShells(): Promise<ShellInfo[]> {
     });
   }
   return shellsPromise;
+}
+
+/** The shells files changed (or Settings' Shells file names another): listed afresh, and the listeners told. */
+export function shellsChanged(): void {
+  shellsPromise = null;
+  for (const listener of shellsListeners) listener();
+}
+
+/** Calls `listener` whenever the shells may have changed (`shellsChanged`); a stop function. */
+export function onShellsChanged(listener: () => void): () => void {
+  shellsListeners.add(listener);
+  return () => shellsListeners.delete(listener);
+}
+
+/** The shells files' state (shells_file_status); null when it could not be asked. */
+export function shellsFileStatus(): Promise<ShellsFileStatus | null> {
+  return invoke<ShellsFileStatus>('shells_file_status').then(
+    (status) => (status && Array.isArray(status.problems) ? status : null),
+    (err) => {
+      log.warn('shell', "Could not read the shells files' state:", err);
+      return null;
+    },
+  );
+}
+
+/** A shell reference's program: `command#id` without its `#id` (shell_config.rs `split_reference`). */
+export function shellCommandOf(reference: string): string {
+  const m = /^(.+)#[A-Za-z0-9._-]{1,64}$/.exec(reference);
+  return m ? m[1]! : reference;
+}
+
+/**
+ * The listed shell `reference` names: the one it is the reference of, else, for a plain path (stored
+ * before its shell was changed in a shells file), the first whose program it is. Case is ignored, as
+ * Windows does.
+ */
+export function findShell(shells: ShellInfo[], reference: string): ShellInfo | undefined {
+  const want = reference.toLowerCase();
+  const exact = shells.find((s) => s.path.toLowerCase() === want);
+  if (exact || shellCommandOf(reference) !== reference) return exact;
+  return shells.find((s) => (s.command ?? shellCommandOf(s.path)).toLowerCase() === want);
 }
 
 /** The shells in alphabetical order of their names, as the launch window and Settings list them. */
@@ -30,7 +91,7 @@ export function shellsByName(shells: ShellInfo[]): ShellInfo[] {
  * `shells`, else the first listed (the app's own default); null with none listed.
  */
 export function defaultShellOf(shells: ShellInfo[], setting: string): ShellInfo | null {
-  const chosen = setting ? shells.find((s) => s.path.toLowerCase() === setting.toLowerCase()) : undefined;
+  const chosen = setting ? findShell(shells, setting) : undefined;
   return chosen ?? shells[0] ?? null;
 }
 
@@ -41,9 +102,9 @@ export function defaultShellOf(shells: ShellInfo[], setting: string): ShellInfo 
  */
 export function pickerEntries(shells: ShellInfo[], current: string | null): { entries: ShellInfo[]; selected: number } {
   if (current === null) return { entries: shells, selected: 0 };
-  const idx = shells.findIndex((s) => s.path.toLowerCase() === current.toLowerCase());
-  if (idx !== -1) return { entries: shells, selected: idx };
-  const name = current.replace(/\\/g, '/').split('/').pop() || current;
+  const found = findShell(shells, current);
+  if (found) return { entries: shells, selected: shells.indexOf(found) };
+  const name = shellCommandOf(current).replace(/\\/g, '/').split('/').pop() || current;
   return { entries: [{ name, path: current }, ...shells], selected: 0 };
 }
 

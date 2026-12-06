@@ -1,5 +1,8 @@
 {
   "bundle": {
+    "resources": {
+      "shells/macos.json": "shells/shells.json"
+    },
     "targets": [
       "app",
       "dmg"

@@ -8,9 +8,18 @@ import type { MenuItem } from './native-menu';
 type Kind = 'shell' | 'template' | 'preset' | 'delete-template' | 'delete-preset';
 const KINDS: readonly Kind[] = ['shell', 'template', 'preset', 'delete-template', 'delete-preset'];
 
-/** The items for + (`tab`) or [+] (`window`, which lists the presets too). */
-export function newDropdownItems(mode: 'tab' | 'window', shells: string[], templates: string[], presets: string[]): MenuItem[] {
+/** Under the shells while the shells files have problems (shells_file_status): Settings says what they are. */
+export const SHELLS_NOTICE = 'Shells file has problems (see Settings)';
+
+/**
+ * The items for + (`tab`) or [+] (`window`, which lists the presets too). `shellsNotice`: the shells files
+ * have problems, said under the shells.
+ */
+export function newDropdownItems(
+  mode: 'tab' | 'window', shells: string[], templates: string[], presets: string[], shellsNotice = false,
+): MenuItem[] {
   const items: MenuItem[] = shells.map((name) => ({ id: `shell:${name}`, label: name }));
+  if (shellsNotice) items.push({ label: SHELLS_NOTICE, enabled: false });
   const shownPresets = mode === 'window' ? presets : [];
   const section = (title: string, kind: Kind, names: string[]) => {
     if (names.length === 0) return;
@@ -33,4 +42,29 @@ export function parseChoice(id: string): { kind: Kind; name: string } | null {
   if (colon < 0) return null;
   const kind = id.slice(0, colon) as Kind;
   return KINDS.includes(kind) ? { kind, name: id.slice(colon + 1) } : null;
+}
+
+/**
+ * The shells at the top of the HTML + and [+] list, in place of those it had (the shells files changed),
+ * and under them the problems notice when `problems` has any (each in its tooltip). A click chooses a shell.
+ */
+export function renderShellItems<S extends { name: string }>(
+  dropdown: HTMLElement, shells: readonly S[], problems: readonly string[], choose: (shell: S) => void,
+): void {
+  dropdown.querySelectorAll('.shell-item').forEach((el) => el.remove());
+  const before = dropdown.firstChild;
+  for (const shell of shells) {
+    const item = document.createElement('button');
+    item.className = 'dropdown-item shell-item';
+    item.textContent = shell.name;
+    item.addEventListener('click', () => choose(shell));
+    dropdown.insertBefore(item, before);
+  }
+  if (problems.length > 0) {
+    const notice = document.createElement('div');
+    notice.className = 'dropdown-section shell-item shells-notice';
+    notice.textContent = SHELLS_NOTICE;
+    notice.title = problems.join('\n');
+    dropdown.insertBefore(notice, before);
+  }
 }

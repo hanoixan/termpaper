@@ -407,24 +407,28 @@ fn signature(path: &Path) -> Option<Signature> {
     Some((mtime, entries))
 }
 
-/// Poll `settings.json`, `presets/`, `templates/` and `window-sets/` once a second and emit `config-changed`
-/// with `{"kind": "settings" | "presets" | "templates" | "window-sets"}` when one changes, whether edited
-/// by hand or written by any window. Windows ignore changes they already have.
+/// Poll `settings.json`, `presets/`, `templates/`, `window-sets/` and the user's shells file (shell.rs: the
+/// config folder's `shells.json`, or the one Settings' Shells file names) once a second and emit
+/// `config-changed` with `{"kind": "settings" | "presets" | "templates" | "window-sets" | "shells"}` when one
+/// changes, whether edited by hand or written by any window. Windows ignore changes they already have.
 pub fn start_watcher(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let Ok(dir) = data_dir(&app) else { return };
-        let watched = [
+        let mut watched = [
             ("settings", dir.join(SETTINGS_FILE)),
             ("presets", dir.join("presets")),
             ("templates", dir.join("templates")),
             ("window-sets", dir.join(crate::window_sets::DIR)),
+            ("shells", crate::shell::user_file_in(&dir)),
         ];
+        const SHELLS: usize = 4;
         let mut last: Vec<_> = watched.iter().map(|(_, p)| signature(p)).collect();
         // A change saved between setup's read and the signatures just taken is applied too.
         apply_log_setting(&dir);
         loop {
             std::thread::sleep(Duration::from_secs(1));
-            for (i, (kind, path)) in watched.iter().enumerate() {
+            for i in 0..watched.len() {
+                let (kind, path) = &watched[i];
                 let now = signature(path);
                 if now != last[i] {
                     last[i] = now;
@@ -432,6 +436,16 @@ pub fn start_watcher(app: tauri::AppHandle) {
                         apply_log_setting(&dir);
                     }
                     let _ = app.emit("config-changed", serde_json::json!({ "kind": kind }));
+                    // Settings' Shells file may name another file now: that one is watched from here on.
+                    if *kind == "settings" {
+                        let shells = crate::shell::user_file_in(&dir);
+                        if shells != watched[SHELLS].1 {
+                            last[SHELLS] = signature(&shells);
+                            watched[SHELLS].1 = shells;
+                            let _ =
+                                app.emit("config-changed", serde_json::json!({ "kind": "shells" }));
+                        }
+                    }
                 }
             }
         }

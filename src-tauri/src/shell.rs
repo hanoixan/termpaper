@@ -1,57 +1,225 @@
-pub fn list_available_shells() -> Vec<(String, String)> {
-    let mut shells = Vec::new();
+//! The shells Termpaper offers (shell_config.rs: the shipped shells file and the user's own) and the
+//! one a pane starts when none is named.
 
-    #[cfg(windows)]
-    {
-        let candidates: &[(&str, &str)] = &[
-            ("PowerShell", "pwsh.exe"),
-            ("Windows PowerShell", "powershell.exe"),
-            ("Command Prompt", "cmd.exe"),
-            ("Bash", "bash.exe"),
-        ];
-        let path_var = std::env::var_os("PATH").unwrap_or_default();
-        for &(name, exe) in candidates {
-            if which::which(exe).is_ok() {
-                // Bash is offered by its full path: System32's is the WSL launcher, the
-                // others Git Bash, and collapsing tells them apart by it (src/collapse.ts).
-                let path = if exe == "bash.exe" {
-                    resolve_on_path(exe, &path_var, |p| p.is_file())
-                } else {
-                    exe.to_string()
-                };
-                shells.push((name.to_string(), path));
-            }
-        }
+use crate::shell_config::{self, Shell, UserFile};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// The user's shells file in the config folder, unless Settings' Shells file names another.
+pub const USER_FILE: &str = "shells.json";
+
+/// The shells offered, and what was wrong with the files they came from.
+pub struct Listing {
+    pub shells: Vec<Shell>,
+    pub problems: Vec<String>,
+    /// The user's shells file (Settings' Shells file, else the config folder's), read or not.
+    pub user_file: Option<PathBuf>,
+    pub user_file_exists: bool,
+    /// The installed shipped file read, or None for the built-in copy.
+    pub shipped_file: Option<PathBuf>,
+}
+
+/// The shells offered now: the shipped file installed with Termpaper (else its built-in copy) and the
+/// user's, read afresh each time, so an edit to either applies at the next menu.
+pub fn list(app: &tauri::AppHandle) -> Listing {
+    let data = crate::config::data_dir(app).ok();
+    let user_file = data.as_deref().map(user_file_in);
+    load(shipped_file(app), user_file)
+}
+
+/// `list` from these files.
+pub fn load(shipped_file: Option<PathBuf>, user_file: Option<PathBuf>) -> Listing {
+    let installed = shipped_file
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p).ok().map(|t| (p.clone(), t)));
+    let (shipped_text, shipped_label) = match &installed {
+        Some((path, text)) => (text.as_str(), path.display().to_string()),
+        None => (shell_config::BUILT_IN, "the built-in shells".to_string()),
+    };
+    let (user, user_file_exists) = match &user_file {
+        None => (UserFile::None, false),
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => (UserFile::Text(text), true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (UserFile::None, false),
+            Err(e) => (UserFile::Unreadable(e.to_string()), true),
+        },
+    };
+    let user_label = user_file
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| USER_FILE.to_string());
+    let (shells, problems) = shell_config::load(
+        shipped_text,
+        &shipped_label,
+        user,
+        &user_label,
+        shell_config::PLATFORM,
+        locate,
+    );
+    report(&problems);
+    Listing {
+        shells,
+        problems,
+        user_file,
+        user_file_exists,
+        shipped_file: installed.map(|(p, _)| p),
     }
+}
 
-    #[cfg(unix)]
-    {
-        let candidates: &[(&str, &str)] = &[
-            ("Bash", "/bin/bash"),
-            ("Zsh", "/bin/zsh"),
-            ("Fish", "/usr/bin/fish"),
-        ];
-        // In the Flatpak the shells are the host's (flatpak.rs), not the runtime's.
-        let exists = |path: &str| {
-            if crate::flatpak::sandboxed() {
-                crate::flatpak::host_has(std::path::Path::new(path))
-            } else {
-                std::path::Path::new(path).exists()
-            }
+/// The problems in the log when they change: once, not at every menu.
+fn report(problems: &[String]) {
+    static LAST: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut last = LAST.lock().unwrap_or_else(crate::applog::recovered);
+    if last.as_slice() == problems {
+        return;
+    }
+    for problem in problems.iter().filter(|p| !last.contains(p)) {
+        crate::applog::warn(&format!("shells: {problem}"));
+    }
+    if problems.is_empty() {
+        crate::applog::warn("shells: the shells files have no problems now");
+    }
+    *last = problems.to_vec();
+}
+
+/// The shipped shells file installed with Termpaper: in its resources' `shells` folder, else beside
+/// the program (a development build in a target folder not named `target`); None when neither has it.
+fn shipped_file(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    let resources = app.path().resource_dir().ok();
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    resources
+        .into_iter()
+        .chain(beside)
+        .map(|d| d.join("shells").join(USER_FILE))
+        .find(|p| p.is_file())
+}
+
+/// The user's shells file for the config folder `dir`: settings.json's `shellsFile` when it names one
+/// (`~` is the home folder; a relative path is the config folder's), else `dir`'s shells.json.
+pub fn user_file_in(dir: &Path) -> PathBuf {
+    let named = std::fs::read_to_string(dir.join(crate::config::SETTINGS_FILE))
+        .ok()
+        .and_then(|text| shells_file_setting(&text));
+    match named {
+        Some(path) => user_path(&path, dir, home_dir().as_deref()),
+        None => dir.join(USER_FILE),
+    }
+}
+
+/// settings.json's `shellsFile`, when it is text that is not blank.
+pub fn shells_file_setting(json: &str) -> Option<String> {
+    let json = json.strip_prefix('\u{feff}').unwrap_or(json);
+    let v = serde_json::from_str::<serde_json::Value>(json).ok()?;
+    let path = v.get("shellsFile")?.as_str()?.trim();
+    (!path.is_empty()).then(|| path.to_string())
+}
+
+/// The path Settings' Shells file names: `~` and `~/...` in `home`; relative ones in `dir`.
+fn user_path(path: &str, dir: &Path, home: Option<&Path>) -> PathBuf {
+    let expanded = match (path.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home.to_path_buf(),
+        (Some(rest), Some(home)) if rest.starts_with('/') || rest.starts_with('\\') => {
+            home.join(rest.trim_start_matches(['/', '\\']))
+        }
+        _ => PathBuf::from(path),
+    };
+    if expanded.is_absolute() {
+        expanded
+    } else {
+        dir.join(expanded)
+    }
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Where `command` is: its full path when it is found, else None. A bare name is looked for on PATH;
+/// a path (or `~/...`) is checked. In the Flatpak the shells are the host's (flatpak.rs), not the runtime's.
+fn locate(command: &str) -> Option<String> {
+    let command = command.trim();
+    let is_path = command.contains('/') || (cfg!(windows) && command.contains('\\'));
+    if is_path {
+        let path = match command.strip_prefix("~/") {
+            Some(rest) => home_dir()?.join(rest),
+            None => PathBuf::from(command),
         };
-        for &(name, path) in candidates {
-            if exists(path) {
-                shells.push((name.to_string(), path.to_string()));
+        let there = if crate::flatpak::sandboxed() {
+            crate::flatpak::host_has(&path)
+        } else {
+            path.exists()
+        };
+        return there.then(|| path.to_string_lossy().into_owned());
+    }
+    if crate::flatpak::sandboxed() {
+        return ["/usr/local/bin", "/usr/bin", "/bin"]
+            .iter()
+            .map(|dir| Path::new(dir).join(command))
+            .find(|p| crate::flatpak::host_has(p))
+            .map(|p| p.to_string_lossy().into_owned());
+    }
+    let found = which::which(command).ok()?;
+    // The first match on PATH, as Bash was offered before shells files (System32's is the WSL launcher,
+    // the others Git Bash, and collapsing tells them apart by it: src/collapse.ts).
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    let first = resolve_on_path(command, &path_var, |p| p.is_file());
+    Some(if first != command {
+        first
+    } else {
+        found.to_string_lossy().into_owned()
+    })
+}
+
+/// What a pane given `reference` (a shell's, or a path from `--shell` or an older file) starts.
+pub struct Launch {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cwd: Option<String>,
+}
+
+/// The launch for `reference`: the listed shell it names (shell_config::launch_for), else its command
+/// alone, as every pane started before shells files.
+pub fn launch_for(app: &tauri::AppHandle, reference: &str) -> Launch {
+    let (command, id) = shell_config::split_reference(reference);
+    let listing = list(app);
+    match shell_config::launch_for(&listing.shells, reference) {
+        Some(shell) => Launch {
+            command: shell.command.clone(),
+            args: shell.args.clone(),
+            env: shell.env.clone(),
+            cwd: shell.cwd.clone(),
+        },
+        None => {
+            // A path with a "#" of its own (`/opt/c#sh`) is no `command#id`: started whole.
+            let command = if id.is_some() && Path::new(reference).is_file() {
+                reference
+            } else {
+                if let Some(id) = id {
+                    crate::applog::warn(&format!(
+                        "shells: no shell \"{id}\" now: the pane starts {command} alone"
+                    ));
+                }
+                command
+            };
+            Launch {
+                command: command.to_string(),
+                args: Vec::new(),
+                env: Vec::new(),
+                cwd: None,
             }
         }
     }
-
-    shells
 }
 
 /// `name`'s first match in the folders of `path_var` (a PATH value), as a full
 /// path, or `name` itself when no folder has it.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn resolve_on_path(
     name: &str,
     path_var: &std::ffi::OsStr,
@@ -96,8 +264,109 @@ pub fn detect_shell() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_on_path;
+    use super::{load, resolve_on_path, shells_file_setting, user_file_in, user_path, USER_FILE};
     use std::path::{Path, PathBuf};
+
+    fn temp_dir() -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-shells-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_shells_file_setting_is_text_that_is_not_blank() {
+        assert_eq!(
+            shells_file_setting(r#"{"shellsFile":"/srv/shells.json"}"#).as_deref(),
+            Some("/srv/shells.json")
+        );
+        assert_eq!(
+            shells_file_setting("\u{feff}{\"shellsFile\":\" x.json \"}").as_deref(),
+            Some("x.json")
+        );
+        assert_eq!(shells_file_setting(r#"{"shellsFile":"  "}"#), None);
+        assert_eq!(shells_file_setting(r#"{"shellsFile":3}"#), None);
+        assert_eq!(shells_file_setting("{}"), None);
+        assert_eq!(shells_file_setting("not json"), None);
+    }
+
+    #[test]
+    fn the_user_file_is_the_config_folders_unless_settings_name_another() {
+        let dir = temp_dir();
+        assert_eq!(user_file_in(&dir), dir.join(USER_FILE));
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"shellsFile":"team/shells.json"}"#,
+        )
+        .unwrap();
+        assert_eq!(user_file_in(&dir), dir.join("team/shells.json"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_named_path_takes_home_and_the_config_folder() {
+        let dir = Path::new(if cfg!(windows) {
+            r"C:\config"
+        } else {
+            "/config"
+        });
+        let home = Path::new(if cfg!(windows) {
+            r"C:\Users\me"
+        } else {
+            "/home/me"
+        });
+        assert_eq!(
+            user_path("~/shells.json", dir, Some(home)),
+            home.join("shells.json")
+        );
+        assert_eq!(user_path("~", dir, Some(home)), home.to_path_buf());
+        assert_eq!(
+            user_path("mine.json", dir, Some(home)),
+            dir.join("mine.json")
+        );
+        let absolute = if cfg!(windows) {
+            r"\\server\share\shells.json"
+        } else {
+            "/srv/shells.json"
+        };
+        assert_eq!(
+            user_path(absolute, dir, Some(home)),
+            PathBuf::from(absolute)
+        );
+    }
+
+    #[test]
+    fn a_user_file_on_disk_adds_its_shells_and_a_bad_one_leaves_the_shipped() {
+        let dir = temp_dir();
+        let user = dir.join("shells.json");
+        // Offered whether or not it is found: the test machine need not have it.
+        std::fs::write(
+            &user,
+            r#"{ "shells": [{ "id": "mine", "name": "Mine", "command": "mine-shell", "args": ["-l"], "onlyIfFound": false }] }"#,
+        )
+        .unwrap();
+        let listing = load(None, Some(user.clone()));
+        assert!(listing.problems.is_empty(), "{:?}", listing.problems);
+        assert!(listing.user_file_exists);
+        let mine = listing.shells.last().unwrap();
+        assert_eq!(
+            (mine.name.as_str(), mine.reference.as_str()),
+            ("Mine", "mine-shell#mine")
+        );
+        let shipped = load(None, None).shells;
+        assert_eq!(&listing.shells[..listing.shells.len() - 1], &shipped[..]);
+
+        std::fs::write(&user, "{ \"shells\": [").unwrap();
+        let listing = load(None, Some(user.clone()));
+        assert_eq!(listing.shells, shipped);
+        assert_eq!(listing.problems.len(), 1);
+        assert!(listing.problems[0].contains("not valid JSON"));
+
+        let gone = load(None, Some(dir.join("none.json")));
+        assert!(!gone.user_file_exists && gone.problems.is_empty());
+        assert_eq!(gone.shells, shipped);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn path_var(dirs: &[&str]) -> std::ffi::OsString {
         std::env::join_paths(dirs).unwrap()

@@ -312,7 +312,8 @@ async function pickSet(): Promise<string | null> {
     set = null;
   }
   if (!set) throw new Error('not a window set');
-  const installed = (await listShells()).map((s) => s.path);
+  // A shell by its reference, or a plain path by its program (shell-picker.ts `findShell`).
+  const installed = (await listShells()).flatMap((s) => [s.path, s.command ?? s.path]);
   if (!(await confirmForeignSet(picked.stem, set, installed))) return null;
   // Without its panes' history, as the confirmation says.
   return importWindowSet(picked.stem, { ...set, windows: set.windows.map((w) => ({ ...w, scrollback: {} })) });

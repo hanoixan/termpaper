@@ -10,7 +10,7 @@ import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from './scroll-bar';
 import { fontStack } from './terminal';
 import { platformChrome } from './chrome';
 import { log, warnWith } from './log';
-import { listShells, shellsByName } from './shell-picker';
+import { listShells, onShellsChanged, shellsByName, shellsFileStatus } from './shell-picker';
 import type { Updates } from './updates';
 import { labelMatches, searchTerms } from './settings-search';
 import { SettingsToc } from './settings-toc';
@@ -112,6 +112,7 @@ export class SettingsPanel {
   private fontPreview: HTMLElement | null = null;
   /** Default shell's list: the shells listed, and the setting's own path when it is not one of them. */
   private shellSelect: HTMLSelectElement | null = null;
+  private shellsFileInput: HTMLInputElement | null = null;
   /** Each slider's format and scale, by setting. */
   private sliderFormats: Partial<Record<keyof Settings, SliderFormat>> = {};
   /** The platform's settings' buttons that give them the platform's value back, shown while one is set. */
@@ -300,6 +301,7 @@ export class SettingsPanel {
 
     const startup = this.addGroup('startup', 'Startup');
     this.addShellSelect(startup);
+    this.addShellsFile(startup);
     this.addCheckbox(startup, 'showLaunchWindow', 'Show launch window at start', false);
     this.addCheckbox(startup, 'windowAudioStartsMuted', 'Mute at window start', false);
 
@@ -477,12 +479,58 @@ export class SettingsPanel {
     row.dataset.key = 'defaultShell';
     parent.appendChild(row);
 
-    listShells().then((shells) => {
+    // Listed again when the shells files change: the options but Default made afresh.
+    const fill = () => listShells().then((shells) => {
       const current = select.value;
+      for (const option of Array.from(select.options)) if (option.value !== '') option.remove();
       for (const shell of shellsByName(shells)) this.ensureShellOption(shell.path, shell.name);
       if (current) this.ensureShellOption(current);
       select.value = current;
     }).catch(warnWith('settings', 'Could not list the shells:'));
+    onShellsChanged(() => { void fill(); });
+    void fill();
+  }
+
+  /**
+   * Shells file: the user's shells file (reference/designs/shell-config.md), committed as the background
+   * webpage's address is (Enter, or leaving the field). Under it the file read, and what is wrong with the
+   * shells files, kept up to date as they change.
+   */
+  private addShellsFile(parent: HTMLElement): void {
+    const row = document.createElement('div');
+    row.className = 'settings-block';
+    const lbl = document.createElement('div');
+    lbl.textContent = 'Shells file';
+    lbl.className = 'settings-label settings-label-above';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'settings-text';
+    input.dataset.setting = 'shellsFile';
+    input.placeholder = 'shells.json in the config folder';
+    input.addEventListener('change', () => this.onChanged('shellsFile', input.value.trim()));
+    this.shellsFileInput = input;
+    const hint = document.createElement('div');
+    hint.className = 'settings-hint settings-hint-flush';
+    hint.textContent = "Your own shells, added to Termpaper's or changing them by id. A full path (a shared one too), ~/..., or blank for the config folder's.";
+    const where = document.createElement('div');
+    where.className = 'settings-hint settings-hint-flush settings-mono settings-shells-file';
+    const problems = document.createElement('div');
+    problems.className = 'settings-hint settings-hint-flush settings-error settings-shells-problems';
+    problems.hidden = true;
+    const show = () => {
+      shellsFileStatus().then((status) => {
+        if (!status) return;
+        where.textContent = status.userFile ? `${status.userFileExists ? 'Read' : 'None yet'}: ${status.userFile}` : '';
+        problems.hidden = status.problems.length === 0;
+        problems.textContent = status.problems.join('\n');
+      }).catch(warnWith('settings', "Could not read the shells files' state:"));
+    };
+    onShellsChanged(show);
+    show();
+    row.append(lbl, input, hint, where, problems);
+    row.dataset.searchLabel = 'Shells file';
+    row.dataset.key = 'shellsFile';
+    parent.appendChild(row);
   }
 
   private ensureShellOption(path: string, name?: string): void {
@@ -1130,6 +1178,7 @@ export class SettingsPanel {
       this.ensureShellOption(settings.defaultShell);
       this.shellSelect.value = settings.defaultShell;
     }
+    if (this.shellsFileInput && document.activeElement !== this.shellsFileInput) this.shellsFileInput.value = settings.shellsFile;
     if (this.frameHint) this.frameHint.textContent = frameHintText(settings.windowFrame, !!this.platform.systemFrame);
     // Rows shown or hidden by these (Background type's): the search's dividers again; the table of contents.
     if (this.searchInput.value) this.applySearch(this.searchInput.value);

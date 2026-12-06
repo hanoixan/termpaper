@@ -1,0 +1,8 @@
+{
+  "//": "The shells Termpaper offers on macOS (reference/designs/shell-config.md). Your own shells.json adds to these or changes them by id.",
+  "shells": [
+    { "id": "bash", "name": "Bash", "command": "/bin/bash" },
+    { "id": "zsh", "name": "Zsh", "command": "/bin/zsh" },
+    { "id": "fish", "name": "Fish", "command": "/usr/bin/fish" }
+  ]
+}

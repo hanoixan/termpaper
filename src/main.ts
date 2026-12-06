@@ -7,7 +7,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { dropLanding, overStrip, type DropPointer } from './tab-drag';
-import { defaultShellOf, listShells, type ShellInfo } from './shell-picker';
+import { defaultShellOf, listShells, onShellsChanged, shellsChanged, shellsFileStatus, type ShellInfo } from './shell-picker';
 import { AppMenu } from './app-menu';
 import { keyPlatform } from './keys/clipboard-keys';
 import { bindings, tellPagesKeys } from './key-bindings';
@@ -18,7 +18,7 @@ import { BackgroundPage, hearSound, setBackgroundWindowLabel, type SoundFrame } 
 import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
 import { BAR_ACCESSORY_APP_EVENT, BAR_ACCESSORY_EVENT, FullScreen, MENU_BAR_APP_EVENT, MENU_BAR_EVENT, menuBarInPage } from './full-screen';
 import { popupMenu, setPageHeightPt } from './native-menu';
-import { newDropdownItems, parseChoice } from './new-dropdown-menu';
+import { newDropdownItems, parseChoice, renderShellItems } from './new-dropdown-menu';
 import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
 import { setPrimarySelection } from './primary-selection';
 import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
@@ -621,38 +621,43 @@ async function main() {
     appMenu?.changed();
   };
 
-  // settings.json, presets/, templates/ or window-sets/ changed on disk: by hand, or from another window.
+  // settings.json, presets/, templates/, window-sets/ or the shells file changed on disk: by hand, or from another window.
   await listen<{ kind: string }>('config-changed', (event) => {
     if (event.payload.kind === 'settings') reloadSettings().catch(warnWith('settings', 'Could not read the settings again:'));
     else if (event.payload.kind === 'presets') refreshPresets().catch(warnWith('preset', 'Could not list the presets:'));
     else if (event.payload.kind === 'templates') refreshTemplates().catch(warnWith('template', 'Could not list the templates:'));
+    // The shells file changed, or Settings' Shells file names another once settings.json is saved (config.rs).
+    else if (event.payload.kind === 'shells') shellsChanged();
     else if (event.payload.kind === 'window-sets') {
       setManager.refresh().catch(warnWith('window-set', 'Could not list the window sets:'));
       refreshMenuSets().catch(warnWith('window-set', 'Could not list the window sets:'));
     }
   });
 
-  menuShells = await listShells();
+  // The shells (shell-picker.ts: the shipped shells file and the user's), listed again whenever those change.
+  let shellsProblems: string[] = [];
+  const refreshShells = async () => {
+    const [shells, status] = await Promise.all([listShells(), shellsFileStatus()]);
+    menuShells = shells;
+    shellsProblems = status?.problems ?? [];
+    appMenu?.changed();
+    if (!dropdown) return;
+    renderShellItems(dropdown, menuShells, shellsProblems, (shell) => {
+      dropdown.classList.remove('open');
+      if (dropdown.dataset.mode === 'window') {
+        tabManager.createWindow(shell.path, shell.name).catch(warnWith('tab', 'Could not open a window:'));
+      } else {
+        tabManager.createTab(shell.path, shell.name).catch(warnWith('tab', 'Could not open a tab:'));
+      }
+    });
+  };
+  onShellsChanged(() => { refreshShells().catch(warnWith('shell', 'Could not list the shells:')); });
+  await refreshShells();
   if (newTabBtn && newWindowBtn && dropdown) {
-    for (const shell of menuShells) {
-      const item = document.createElement('button');
-      item.className = 'dropdown-item';
-      item.textContent = shell.name;
-      item.addEventListener('click', () => {
-        dropdown.classList.remove('open');
-        if (dropdown.dataset.mode === 'window') {
-          tabManager.createWindow(shell.path, shell.name).catch(warnWith('tab', 'Could not open a window:'));
-        } else {
-          tabManager.createTab(shell.path, shell.name).catch(warnWith('tab', 'Could not open a tab:'));
-        }
-      });
-      dropdown.appendChild(item);
-    }
-
     // The list of + or [+] as a native menu at `anchor`'s bottom left, its choice run as the HTML item's is.
     const openNewMenu = async (mode: NewButtonMode, anchor: HTMLElement): Promise<void> => {
       const box = anchor.getBoundingClientRect();
-      const items = newDropdownItems(mode, menuShells.map((s) => s.name), menuTemplates, menuPresets);
+      const items = newDropdownItems(mode, menuShells.map((s) => s.name), menuTemplates, menuPresets, shellsProblems.length > 0);
       // What had the keyboard (a pane's terminal, from a click on the button) gets it back once the menu is gone;
       // never the button. From tab focus mode nothing had it: the mode's end gave the pane the keyboard already.
       const before = document.activeElement;

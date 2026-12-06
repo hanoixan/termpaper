@@ -1,0 +1,1 @@
+{ "//": "harness/checks/shells-file.json: a shells file that is not JSON (its list never ends).", "shells": [

@@ -298,6 +298,8 @@
   font-family: var(--tp-font-ui);
   font-size: 11px;
 }
+/* Under the shells while the shells files have problems (new-dropdown-menu.ts renderShellItems). */
+.dropdown-section.shells-notice { color: var(--tp-red, #f38ba8); }
 #titlebar-new-dropdown:not([data-mode="window"]) .preset-only { display: none; }
 .preset-item { display: flex; align-items: center; gap: 8px; }
 .preset-item > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
