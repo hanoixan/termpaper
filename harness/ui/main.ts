@@ -39,6 +39,8 @@ interface Step {
   answer?: Answer;
   /** For the release tests only: skipped unless the harness was started with --release. */
   release?: boolean;
+  /** Takes the focus from the user's desktop: skipped unless the harness was started with --allow-focus. */
+  takesFocus?: boolean;
 }
 
 interface Init {
@@ -176,7 +178,8 @@ class Row {
     }
     li.append(gutter, body);
     if (!here) {
-      this.badge.textContent = step.release ? 'release tests only (--release)' : 'not on this platform';
+      // A step that takes the focus says so (notAsked), as the run does not allow it (--allow-focus).
+      this.badge.textContent = notAsked ?? (step.release ? 'release tests only (--release)' : 'not on this platform');
       this.badge.classList.add('here');
       this.recorded = true;
       li.classList.add('recorded');

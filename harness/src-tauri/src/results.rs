@@ -230,6 +230,9 @@ pub struct StepLine {
     pub skipped_here: bool,
     /// For the release tests only (the step's "release"), and this run is not one (no --release).
     pub release_only: bool,
+    /// Takes the focus from the user's desktop (the step's "takesFocus"), and this run does not allow it (no
+    /// --allow-focus): not run, neither passed nor failed.
+    pub focus_only: bool,
     /// A manual step in a run of the automatic steps only (--auto-only): not run, neither passed nor failed.
     pub not_run: bool,
     /// A manual step a run's `--manual` filter leaves out: not asked, neither passed nor failed.
@@ -239,6 +242,9 @@ pub struct StepLine {
     /// What the regression schedule says of the step (regression.rs): active and why, due, or not due.
     pub regression: Option<String>,
 }
+
+/// What the summary says of a step that takes the focus, in a run that does not allow it.
+pub const TAKES_FOCUS: &str = "takes the focus: run with --allow-focus";
 
 /// What the summary says of a manual step in an --auto-only run.
 pub const NOT_RUN: &str = "manual: not run (--auto-only)";
@@ -263,23 +269,39 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
     let here: Vec<&StepLine> = steps
         .iter()
         .filter(|s| {
-            !s.skipped_here && !s.release_only && !s.not_run && !s.not_rechecked && !s.not_due
+            !s.skipped_here
+                && !s.release_only
+                && !s.focus_only
+                && !s.not_run
+                && !s.not_rechecked
+                && !s.not_due
         })
         .collect();
     let release = steps.iter().filter(|s| s.release_only).count();
+    let focus = steps
+        .iter()
+        .filter(|s| s.focus_only && !s.skipped_here && !s.release_only)
+        .count();
     let elsewhere = steps.iter().filter(|s| s.skipped_here).count();
     let not_run = steps
         .iter()
-        .filter(|s| s.not_run && !s.skipped_here && !s.release_only)
+        .filter(|s| s.not_run && !s.skipped_here && !s.release_only && !s.focus_only)
         .count();
     let not_rechecked = steps
         .iter()
-        .filter(|s| s.not_rechecked && !s.not_run && !s.skipped_here && !s.release_only)
+        .filter(|s| {
+            s.not_rechecked && !s.not_run && !s.skipped_here && !s.release_only && !s.focus_only
+        })
         .count();
     let not_due = steps
         .iter()
         .filter(|s| {
-            s.not_due && !s.not_rechecked && !s.not_run && !s.skipped_here && !s.release_only
+            s.not_due
+                && !s.not_rechecked
+                && !s.not_run
+                && !s.skipped_here
+                && !s.release_only
+                && !s.focus_only
         })
         .count();
     let apart: Vec<String> = [
@@ -288,6 +310,7 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
         (not_due, NOT_DUE.to_string()),
         (elsewhere, "not on this platform".into()),
         (release, "for the release tests only: --release".into()),
+        (focus, TAKES_FOCUS.into()),
     ]
     .into_iter()
     .filter(|(n, _)| *n > 0)
@@ -323,6 +346,8 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
             "not here".to_string()
         } else if s.release_only {
             "release tests only".to_string()
+        } else if s.focus_only {
+            TAKES_FOCUS.to_string()
         } else if s.not_run {
             NOT_RUN.to_string()
         } else if s.not_rechecked {
@@ -524,6 +549,7 @@ mod tests {
                 answer: Some(answer("fail")),
                 skipped_here: false,
                 release_only: false,
+                focus_only: false,
                 not_run: false,
                 not_rechecked: false,
                 not_due: false,
@@ -573,6 +599,43 @@ mod tests {
         ));
         assert!(text.contains("| 4 | Mac (mac-only) | manual | not here |"));
         assert!(text.contains("- echo: pane.waitFor: timed out"));
+    }
+
+    #[test]
+    fn a_step_that_takes_the_focus_is_counted_apart_unrun() {
+        let steps = vec![
+            StepLine {
+                id: "echo".into(),
+                title: "Echo".into(),
+                kind: "auto".into(),
+                checks: Some((1, 1)),
+                answer: Some(Answer {
+                    verdict: "pass".into(),
+                    choice: None,
+                    text: None,
+                    note: None,
+                }),
+                ..StepLine::default()
+            },
+            StepLine {
+                id: "cover".into(),
+                title: "Cover".into(),
+                kind: "auto".into(),
+                focus_only: true,
+                ..StepLine::default()
+            },
+        ];
+        let text = summary("Full screen: macos", &[], &steps);
+        assert!(
+            text.contains(
+                "1 passed, 0 failed, 0 skipped, 0 not answered, of 1 (1 takes the focus: run with --allow-focus)"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("| 2 | Cover (cover) | auto | takes the focus: run with --allow-focus |"),
+            "{text}"
+        );
     }
 
     #[test]

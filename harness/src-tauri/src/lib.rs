@@ -69,6 +69,10 @@ pub struct Args {
     /// The release tests: the steps marked "release" run too (they are skipped otherwise)
     #[arg(long)]
     pub release: bool,
+    /// The steps marked "takesFocus" run too: they take the focus from the user's desktop (macOS's real full
+    /// screen, say), so they are not run otherwise, neither passed nor failed
+    #[arg(long)]
+    pub allow_focus: bool,
     /// The automatic steps only: the manual ones are not run, and the harness finishes by itself after
     /// the last automatic one. Neither window takes the focus (as --unfocused)
     #[arg(long)]
@@ -197,6 +201,7 @@ pub(crate) fn step_lines(
     check: &CheckList,
     platform: &Platform,
     release: bool,
+    allow_focus: bool,
     auto_only: bool,
     manual: Option<&[String]>,
     plan: Option<&regression::CheckPlan>,
@@ -214,7 +219,8 @@ pub(crate) fn step_lines(
             }
             .into(),
             skipped_here: !s.applies(platform),
-            release_only: s.applies(platform) && !s.here(platform, release),
+            release_only: s.applies(platform) && !s.here(platform, release, true),
+            focus_only: s.focus_held(platform, release, allow_focus),
             not_run: auto_only && s.kind == Kind::Manual,
             not_rechecked: !auto_only && manual.is_some() && !asks(s, auto_only, manual, None),
             not_due: s.kind == Kind::Manual
@@ -368,6 +374,7 @@ impl Session {
             &check,
             &platform,
             args.release,
+            args.allow_focus,
             args.auto_only,
             manual.as_deref(),
             plan.as_ref(),
@@ -415,9 +422,9 @@ impl Session {
                 "platform": label, "os": platform.os, "wsl": platform.wsl,
                 "harness": env!("CARGO_PKG_VERSION"), "features": FEATURES, "unfocused": args.unfocused,
                 "fakeUser": args.fake_user.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                "release": args.release, "autoOnly": args.auto_only, "manual": manual, "all": args.all,
+                "release": args.release, "allowFocus": args.allow_focus, "autoOnly": args.auto_only, "manual": manual, "all": args.all,
                 "commit": commit.as_ref().map(|c| &c.0), "dirty": commit.as_ref().map(|c| c.1), "regression": schedule,
-                "steps": check.steps.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "here": s.here(&platform, args.release) })).collect::<Vec<_>>(),
+                "steps": check.steps.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "here": s.here(&platform, args.release, args.allow_focus) })).collect::<Vec<_>>(),
                 "record": kept_record,
             }),
             );
@@ -595,6 +602,11 @@ impl Session {
 
     fn run_step(&self, id: &str) -> Result<runner::Outcome, String> {
         let (index, step) = self.line_of(id)?;
+        // Not one this run takes: another platform's, a release step outside --release, or one that takes
+        // the focus outside --allow-focus.
+        if !step.here(&self.platform, self.args.release, self.args.allow_focus) {
+            return Err(format!("step {id} is not run here"));
+        }
         // A manual step runs only what says whether it applies here.
         if step.kind != Kind::Auto && (step.run.is_empty() || !self.asks(step)) {
             return Err(format!("step {id} is a manual one"));
@@ -1057,6 +1069,7 @@ fn plan_only(args: &Args, path: &Path) -> Result<i32, String> {
                     file,
                     &label,
                     args.release,
+                    args.allow_focus,
                     args.all,
                 ));
             }
@@ -1067,6 +1080,7 @@ fn plan_only(args: &Args, path: &Path) -> Result<i32, String> {
                 file,
                 &here,
                 args.release,
+                args.allow_focus,
                 args.all,
             ));
         }
@@ -1133,7 +1147,7 @@ fn harness_init(session: State) -> Value {
         "platform": session.label,
         "os": session.platform.os,
         "wsl": session.platform.wsl,
-        "here": session.check.steps.iter().map(|s| s.here(&session.platform, session.args.release)).collect::<Vec<_>>(),
+        "here": session.check.steps.iter().map(|s| s.here(&session.platform, session.args.release, session.args.allow_focus)).collect::<Vec<_>>(),
         "runDir": session.dir().to_string_lossy(),
         "termpaper": session.launch.program.to_string_lossy(),
         "profile": session.launch.profile.to_string_lossy(),
@@ -1144,7 +1158,9 @@ fn harness_init(session: State) -> Value {
         "autoOnly": session.args.auto_only,
         "manual": session.manual,
         "notAsked": lock(&session.lines).iter().map(|l| {
-            if l.kind != "manual" || l.skipped_here || l.release_only {
+            if l.focus_only && !l.skipped_here && !l.release_only {
+                Some(results::TAKES_FOCUS)
+            } else if l.kind != "manual" || l.skipped_here || l.release_only {
                 None
             } else if l.not_run {
                 Some(results::NOT_RUN)
@@ -1492,7 +1508,15 @@ pub fn run() {
             let check = CheckList::load(path).unwrap_or_else(|e| fail(&e));
             let label = platform_label(args.platform.as_deref(), &Platform::here());
             let mut ctx = regression_context(&args, path, resuming.as_slice());
-            let plan = regression::plan(&mut ctx, &check, path, &label, args.release, args.all);
+            let plan = regression::plan(
+                &mut ctx,
+                &check,
+                path,
+                &label,
+                args.release,
+                args.allow_focus,
+                args.all,
+            );
             eprint!("{}", plan.listing());
             if !plan.selected() {
                 fail(&format!(
@@ -1713,6 +1737,39 @@ mod tests {
     }
 
     #[test]
+    fn allow_focus_is_parsed_and_its_steps_are_lined_apart() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../checks/full-screen.json");
+        let check = CheckList::load(&path).unwrap();
+        assert!(!args_for(&path, &[]).allow_focus);
+        assert!(args_for(&path, &["--allow-focus"]).allow_focus);
+        let mac = Platform {
+            os: "macos".into(),
+            wsl: false,
+        };
+        let windows = Platform {
+            os: "windows".into(),
+            wsl: false,
+        };
+        let line = |platform: &Platform, allow: bool| {
+            step_lines(&check, platform, false, allow, true, None, None)
+                .into_iter()
+                .find(|l| l.id == "mac-bar-cover")
+                .unwrap()
+        };
+        let held = line(&mac, false);
+        assert!(held.focus_only && !held.skipped_here && !held.release_only);
+        assert!(!line(&mac, true).focus_only);
+        // Not on Windows at all: not here, not held.
+        let elsewhere = line(&windows, false);
+        assert!(elsewhere.skipped_here && !elsewhere.focus_only);
+        // The others are not held.
+        assert!(step_lines(&check, &mac, false, false, true, None, None)
+            .iter()
+            .filter(|l| l.id != "mac-bar-cover")
+            .all(|l| !l.focus_only));
+    }
+
+    #[test]
     fn a_manual_filter_is_checked_at_the_start() {
         let (path, check) = ui_design();
         let args = args_for(&path, &["--manual", "cursor-look,tabs-look", "--release"]);
@@ -1748,7 +1805,7 @@ mod tests {
             wsl: false,
         };
         let manual = ["cursor-look".to_string()];
-        let lines = step_lines(&check, &windows, false, false, Some(&manual), None);
+        let lines = step_lines(&check, &windows, false, false, false, Some(&manual), None);
         for (step, line) in check.steps.iter().zip(&lines) {
             let named = step.id == "cursor-look";
             assert_eq!(
@@ -1764,10 +1821,10 @@ mod tests {
             assert!(!line.not_run);
         }
         // Without a filter, or under --auto-only, nothing is "not rechecked".
-        assert!(step_lines(&check, &windows, false, false, None, None)
+        assert!(step_lines(&check, &windows, false, false, false, None, None)
             .iter()
             .all(|l| !l.not_rechecked));
-        assert!(step_lines(&check, &windows, false, true, None, None)
+        assert!(step_lines(&check, &windows, false, false, true, None, None)
             .iter()
             .all(|l| !l.not_rechecked && (l.kind == "auto" || l.not_run)));
         // The summary: the others not rechecked, neither failed nor unanswered.

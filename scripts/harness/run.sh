@@ -4,10 +4,13 @@
 # Termpaper (its dev-harness build, from a scratch profile) to its left; on Wayland the compositor places
 # them itself. Both take the focus, as any app the user starts. Builds both first unless --no-build.
 #
-#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach] [--release] [--auto-only | --manual ID,ID] [--all]
+#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach] [--release] [--allow-focus] [--auto-only | --manual ID,ID] [--all]
 #   bash scripts/harness/run.sh --check ui-design --list-manual
 #   bash scripts/harness/run.sh --check ui-design|all --plan [--release] [--all]
 #   bash scripts/harness/run.sh --soak [--platform NAME] [--results DIR] [--no-build] [--detach] [-- <the harness's soak options>]
+#
+# --allow-focus runs the steps that take the focus from the desktop too (a step's "takesFocus": macOS's real
+# full screen, for now); without it they are not run, neither passed nor failed.
 #
 # --release runs the steps kept for the release tests too (a step's "release": the file dialog's, for
 # now), which are skipped otherwise.
@@ -61,6 +64,7 @@ results="$repo/harness-results"
 build=1
 detach=0
 release=()
+allow_focus=()
 auto_only=()
 manual=()
 list_manual=0
@@ -76,6 +80,7 @@ while [ $# -gt 0 ]; do
     --no-build) build=0; shift ;;
     --detach) detach=1; shift ;;
     --release) release=(--release); shift ;;
+    --allow-focus) allow_focus=(--allow-focus); shift ;;
     --auto-only) auto_only=(--auto-only); shift ;;
     --manual) manual=(--manual "${2:?--manual needs step ids, as a,b}"); shift 2 ;;
     --list-manual) list_manual=1; build=0; shift ;;
@@ -152,7 +157,7 @@ if [ "$soak" -eq 0 ]; then
   done
   mkdir -p "$results"
   code=0
-  "$harness" --check "$planned" --plan --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${all[@]+"${all[@]}"} ${history[@]+"${history[@]}"} || code=$?
+  "$harness" --check "$planned" --plan --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${allow_focus[@]+"${allow_focus[@]}"} ${all[@]+"${all[@]}"} ${history[@]+"${history[@]}"} || code=$?
   if [ "$show_plan" -eq 1 ]; then [ "$code" -eq 3 ] && exit 0; exit "$code"; fi
   if [ "$code" -eq 3 ]; then echo "nothing to run: every step of $check is stable and not due on $platform (--all runs it)"; exit 0; fi
   [ "$code" -eq 0 ] || exit "$code"
@@ -165,7 +170,7 @@ results="$(cd "$results" && pwd)"
 output="$results/$platform/harness-output.txt"
 plan=(--check "$check_file")
 [ "$soak" -eq 0 ] || plan=(--soak "$check_file")
-args=("${plan[@]}" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${auto_only[@]+"${auto_only[@]}"} ${manual[@]+"${manual[@]}"} ${all[@]+"${all[@]}"} ${history[@]+"${history[@]}"} ${extra[@]+"${extra[@]}"})
+args=("${plan[@]}" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${allow_focus[@]+"${allow_focus[@]}"} ${auto_only[@]+"${auto_only[@]}"} ${manual[@]+"${manual[@]}"} ${all[@]+"${all[@]}"} ${history[@]+"${history[@]}"} ${extra[@]+"${extra[@]}"})
 echo "starting the harness on $platform with $check_file"
 [ ${#manual[@]} -eq 0 ] || echo "manual steps asked: ${manual[1]} (the others: not rechecked)"
 echo "results: $results/$platform/$check/<stamp>/"

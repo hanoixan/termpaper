@@ -3,9 +3,12 @@
 # profile) to its left. Both take the focus, as any app the user starts: the user is at them. Builds both
 # first unless -NoBuild.
 #
-#   powershell -File scripts\harness\run.ps1 [-Check smoke] [-NoBuild] [-Platform windows] [-Results <folder>] [-Target <folder>] [-Release] [-AutoOnly | -Manual <id,id>] [-All]
+#   powershell -File scripts\harness\run.ps1 [-Check smoke] [-NoBuild] [-Platform windows] [-Results <folder>] [-Target <folder>] [-Release] [-AllowFocus] [-AutoOnly | -Manual <id,id>] [-All]
 #   powershell -File scripts\harness\run.ps1 -Check ui-design -ListManual
 #   powershell -File scripts\harness\run.ps1 -Check ui-design|all -Plan [-Release] [-All]
+#
+# -AllowFocus runs the steps that take the focus from the desktop too (a step's "takesFocus": macOS's real
+# full screen, for now); without it they are not run, neither passed nor failed.
 #
 # -Release runs the steps kept for the release tests too (a step's "release": the file dialog's, for now),
 # which are skipped otherwise.
@@ -44,6 +47,7 @@ param(
   [string]$Results = '',
   [string]$Target = 'src-tauri\target\dev-harness',
   [switch]$Release,
+  [switch]$AllowFocus,
   [switch]$AutoOnly,
   [string[]]$Manual = @(),
   [switch]$ListManual,
@@ -105,6 +109,7 @@ function Show-Plan {
   New-Item -ItemType Directory -Force $Results | Out-Null
   $list = @('--check', $target, '--plan', '--results', $Results, '--platform', $Platform)
   if ($Release) { $list += '--release' }
+  if ($AllowFocus) { $list += '--allow-focus' }
   if ($All) { $list += '--all' }
   Write-Host -NoNewline (& $harness @list | Out-String)
   $LASTEXITCODE
@@ -131,6 +136,7 @@ if ($code -ne 0) { Write-Error "the harness could not plan the run ($code)" }
 New-Item -ItemType Directory -Force $Results | Out-Null
 $argList = @('--check', "`"$checkFile`"", '--termpaper', "`"$termpaper`"", '--results', "`"$Results`"", '--platform', $Platform)
 if ($Release) { $argList += '--release' }
+if ($AllowFocus) { $argList += '--allow-focus' }
 if ($AutoOnly) { $argList += '--auto-only' }
 if ($Manual.Count -gt 0) { $argList += @('--manual', ($Manual -join ',')) }
 if ($All) { $argList += '--all' }

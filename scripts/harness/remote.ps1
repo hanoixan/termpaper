@@ -1,6 +1,6 @@
 # The dev harness on another machine, from Windows over SSH: perfbox (Linux, KDE) or the Mac.
 #
-#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly | -Manual <id,id>] [-All]
+#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly | -Manual <id,id>] [-All] [-AllowFocus]
 #   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action start -Plan [-Check smoke|all] [-All]
 #   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action start -Soak [-SoakMinutes 1440] [-SampleMinutes 5]
 #                                              [-FirstReportMinutes 60] [-ReportMinutes 60] [-WarmupMinutes 60]
@@ -15,6 +15,8 @@
 #            scripts/harness/run.sh --no-build --detach there: the harness and Termpaper open on that machine's
 #            desktop. Only once its user has said they are ready. -AutoOnly: run.sh --auto-only, the automatic
 #            steps alone, finished by the harness itself, and neither window takes the focus.
+#            -AllowFocus: run.sh --allow-focus, the steps marked takesFocus run too (they take the focus from
+#            that machine's desktop; otherwise they are not run, neither passed nor failed).
 #            -Manual a,b: run.sh --manual a,b, only those manual steps asked (every automatic one runs, the
 #            other manual ones are "not rechecked"); run.sh refuses an id the check has no manual step by,
 #            naming them, before anything starts there. run.ps1 -Check <name> -ListManual lists them here.
@@ -48,6 +50,7 @@ param(
   [switch]$AutoOnly,
   [string[]]$Manual = @(),
   [switch]$All,
+  [switch]$AllowFocus,
   [switch]$Plan,
   [switch]$Soak,
   [double]$SoakMinutes = 1440,
@@ -130,11 +133,12 @@ switch ($Action) {
     $autoOnlyArg = if ($AutoOnly) { ' --auto-only' } else { '' }
     $manualArg = if ($Manual.Count -gt 0) { " --manual '$($Manual -join ',')'" } else { '' }
     $allArg = if ($All) { ' --all' } else { '' }
+    $focusArg = if ($AllowFocus) { ' --allow-focus' } else { '' }
     if ($Plan) {
-      Remote "bash '$dir/scripts/harness/run.sh' --no-build --plan --check '$Check' --platform $platform$allArg"
+      Remote "bash '$dir/scripts/harness/run.sh' --no-build --plan --check '$Check' --platform $platform$allArg$focusArg"
       return
     }
-    Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg$manualArg$allArg"
+    Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg$manualArg$allArg$focusArg"
   }
   'collect' {
     New-Item -ItemType Directory -Force (Join-Path $repo 'harness-results') | Out-Null
