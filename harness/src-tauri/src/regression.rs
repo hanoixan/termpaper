@@ -996,8 +996,10 @@ pub fn classify(
 pub struct StepPlan {
     pub id: String,
     pub kind: Kind,
-    /// On this platform (its `platforms`).
+    /// On this platform (its `platforms`), and taken by this run (release, focus).
     pub here: bool,
+    /// On this platform, but it takes the focus and the run does not allow it (no --allow-focus).
+    pub focus_held: bool,
     pub status: Status,
     /// Its passes in a row here and their commits, and its last pass.
     pub streak: (usize, usize),
@@ -1098,6 +1100,8 @@ impl CheckPlan {
                 format!("{} (runs: its check runs)", s.text(&self.platform))
             } else if s.here {
                 s.text(&self.platform)
+            } else if s.focus_held {
+                crate::results::TAKES_FOCUS.into()
             } else {
                 "not on this platform".into()
             };
@@ -1204,6 +1208,7 @@ pub fn plan(
     path: &Path,
     platform: &str,
     release: bool,
+    allow_focus: bool,
     all: bool,
 ) -> CheckPlan {
     let here_platform = platform_of(platform);
@@ -1294,7 +1299,8 @@ pub fn plan(
         steps.push(StepPlan {
             id: step.id.clone(),
             kind: step.kind,
-            here: step.here(&here_platform, release),
+            here: step.here(&here_platform, release, allow_focus),
+            focus_held: step.focus_held(&here_platform, release, allow_focus),
             status,
             streak: (streak, commits),
             last_pass,
@@ -1380,7 +1386,7 @@ pub fn replay(
             repo.at = Some(commit.clone());
         }
         ctx.now = run.time;
-        let plan = plan(&mut ctx, check, path, &run.platform, false, false);
+        let plan = plan(&mut ctx, check, path, &run.platform, false, true, false);
         let e = out.entry(run.platform.clone()).or_default();
         e.0 += 1;
         e.1 += answered.len();
@@ -1819,7 +1825,7 @@ mod tests {
         };
         let path = Path::new("smoke.json");
         // No repository: what changed is not known, so every step with history is active.
-        let plan = plan(&mut ctx, &check, path, "windows", false, false);
+        let plan = plan(&mut ctx, &check, path, "windows", false, false, false);
         assert!(plan.selected());
         assert!(plan.steps.iter().all(|s| s.runs));
         // The classification alone, as a repository with nothing changed would give it.
@@ -1841,6 +1847,7 @@ mod tests {
                 id: "start".into(),
                 kind: Kind::Auto,
                 here: true,
+                focus_held: false,
                 status: Status::Active(vec![Reason::Always(START_UP.into())]),
                 streak: (5, 5),
                 last_pass: Some(NOW),
@@ -1850,6 +1857,7 @@ mod tests {
                 id: "look".into(),
                 kind: Kind::Manual,
                 here: true,
+                focus_held: false,
                 status: Status::NotDue {
                     next_due: NOW + 3 * DAY,
                 },
@@ -1948,14 +1956,14 @@ mod tests {
             now: NOW,
         };
         let status = |ctx: &mut Context, id: &str| {
-            plan(ctx, &check, &path, "windows", false, false)
+            plan(ctx, &check, &path, "windows", false, false, false)
                 .step(id)
                 .unwrap()
                 .status
                 .clone()
         };
         // Nothing changed: stable, and not due; the check has nothing to run.
-        let quiet = plan(&mut ctx, &check, &path, "windows", false, false);
+        let quiet = plan(&mut ctx, &check, &path, "windows", false, false, false);
         assert!(matches!(
             quiet.step("look").unwrap().status,
             Status::NotDue { .. }

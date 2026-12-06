@@ -116,6 +116,29 @@ function popupStandIn(on: boolean): void {
   setPopupStandIn(on ? (items) => new Promise((resolve) => { pendingPopup = { items, choose: resolve }; }) : null);
 }
 
+/** The class ui.barMarker puts on the document element, and its style's element. */
+const BAR_MARKER_CLASS = 'tp-harness-bar-marker';
+const BAR_MARKER_STYLE_ID = 'tp-harness-bar-marker-style';
+
+/**
+ * The bar painted the marker (`on`: solid magenta, everything on it hidden) or as it was; its rect (CSS px)
+ * while painted.
+ */
+function barMarker(on: boolean): { on: boolean; rect: { left: number; top: number; width: number; height: number } | null } {
+  const doc = document.documentElement;
+  if (on && !document.getElementById(BAR_MARKER_STYLE_ID)) {
+    const style = document.createElement('style');
+    style.id = BAR_MARKER_STYLE_ID;
+    style.textContent =
+      `html.${BAR_MARKER_CLASS} #titlebar { background: rgb(255, 0, 255) !important; }\n` +
+      `html.${BAR_MARKER_CLASS} #titlebar * { visibility: hidden !important; }`;
+    document.head.appendChild(style);
+  }
+  doc.classList.toggle(BAR_MARKER_CLASS, on);
+  const bar = on ? document.getElementById('titlebar')?.getBoundingClientRect() : undefined;
+  return { on, rect: bar ? { left: bar.left, top: bar.top, width: bar.width, height: bar.height } : null };
+}
+
 function numberOf(params: Params, key: string): number | undefined {
   const value = params[key];
   if (value === undefined || value === null) return undefined;
@@ -1384,6 +1407,10 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       document.dispatchEvent(new CustomEvent(BAR_ACCESSORY_EVENT, { detail: on }));
       return { on, standIn };
     }
+    case 'ui.barMarker':
+      // The bar painted one solid marker colour (magenta) with nothing on it, or as it was: what the app's
+      // window.barCover (src-tauri/src/bar_cover.rs) looks for in the screen's pixels where the bar is.
+      return barMarker(params.on === true);
     case 'ui.popupMenu':
       // The native menu the page asked for and nobody has chosen from.
       return { open: popupOpen() && pendingPopup !== null, items: pendingPopup?.items ?? [] };

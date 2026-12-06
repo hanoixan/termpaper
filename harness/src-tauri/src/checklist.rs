@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The methods Termpaper answers.
-pub const TERMPAPER_METHODS: [&str; 117] = [
+pub const TERMPAPER_METHODS: [&str; 120] = [
     "app.info",
     "background.state",
     "background.stats",
@@ -118,6 +118,9 @@ pub const TERMPAPER_METHODS: [&str; 117] = [
     "ui.systemFullScreen",
     "ui.systemMenuBar",
     "ui.barAccessory",
+    "ui.barMarker",
+    "window.barCover",
+    "window.nativeFullScreen",
     "ui.popupMenu",
     "ui.choosePopup",
     "tab.dropOnWindow",
@@ -213,6 +216,10 @@ pub struct Step {
     /// Only in the release tests: skipped unless the harness is started with --release.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub release: bool,
+    /// The step takes the focus from the user's desktop (macOS's real full screen, say): run only with
+    /// --allow-focus, and otherwise neither passed nor failed ("takes the focus").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_focus: bool,
     /// Why the step must run and pass on every platform: it may not be kept to some platforms, to the release
     /// tests, or be made "not here" by a `require` command (`validate`), and if it ever ends not here it fails
     /// (runner.rs). What the check stands for rests on it.
@@ -308,9 +315,15 @@ impl Step {
         platform.is_in(self.platforms.as_deref())
     }
 
-    /// Whether the step runs in this run: on its platforms, and a release step only in a `--release` run.
-    pub fn here(&self, platform: &Platform, release: bool) -> bool {
-        self.applies(platform) && (release || !self.release)
+    /// Whether the step runs in this run: on its platforms, a release step only in a `--release` run, and a
+    /// step that takes the focus only in an `--allow-focus` one.
+    pub fn here(&self, platform: &Platform, release: bool, allow_focus: bool) -> bool {
+        self.applies(platform) && (release || !self.release) && (allow_focus || !self.takes_focus)
+    }
+
+    /// Whether the step would run here but takes the focus, and the run does not allow it.
+    pub fn focus_held(&self, platform: &Platform, release: bool, allow_focus: bool) -> bool {
+        self.here(platform, release, true) && !self.here(platform, release, allow_focus)
     }
 }
 
@@ -468,10 +481,11 @@ impl CheckList {
                 if step.kind != Kind::Auto
                     || step.platforms.is_some()
                     || step.release
+                    || step.takes_focus
                     || step.run.iter().any(|c| c.require)
                 {
                     return Err(format!(
-                        "{what}: a required step is an auto one run everywhere: no platforms, no release, no require"
+                        "{what}: a required step is an auto one run everywhere: no platforms, no release, no takesFocus, no require"
                     ));
                 }
             }
@@ -686,11 +700,59 @@ mod tests {
         let runs = |release: bool| {
             list.steps
                 .iter()
-                .map(|s| s.here(&here, release))
+                .map(|s| s.here(&here, release, false))
                 .collect::<Vec<_>>()
         };
         assert_eq!(runs(false), [true, false]);
         assert_eq!(runs(true), [true, true]);
+    }
+
+    #[test]
+    fn a_step_that_takes_the_focus_runs_only_when_allowed() {
+        let run = json!([{ "method": "ui.state" }]);
+        let list = CheckList::parse(
+            &json!({
+                "name": "f", "title": "F",
+                "steps": [
+                    { "id": "plain", "title": "A", "text": "a", "kind": "auto", "run": run },
+                    { "id": "focus", "title": "B", "text": "b", "kind": "auto", "takesFocus": true, "run": run },
+                    { "id": "mac", "title": "C", "text": "c", "kind": "auto", "takesFocus": true, "platforms": ["macos"], "run": run }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(list.steps[1].takes_focus && !list.steps[0].takes_focus);
+        let here = Platform {
+            os: "windows".into(),
+            wsl: false,
+        };
+        let runs = |allow: bool| {
+            list.steps
+                .iter()
+                .map(|s| s.here(&here, false, allow))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(runs(false), [true, false, false]);
+        assert_eq!(runs(true), [true, true, false]);
+        // Held back only where it would run: not on another platform's step.
+        let held: Vec<bool> = list
+            .steps
+            .iter()
+            .map(|s| s.focus_held(&here, false, false))
+            .collect();
+        assert_eq!(held, [false, true, false]);
+        assert!(!list.steps[1].focus_held(&here, false, true));
+        // A required step runs everywhere, so it may not take the focus.
+        let err = CheckList::parse(
+            &json!({
+                "name": "f", "title": "F",
+                "steps": [{ "id": "r", "title": "R", "text": "r", "kind": "auto", "required": "why", "takesFocus": true, "run": run }]
+            })
+            .to_string(),
+        )
+        .unwrap_err();
+        assert!(err.contains("no takesFocus"), "{err}");
     }
 
     #[test]

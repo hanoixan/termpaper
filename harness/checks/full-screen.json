@@ -318,6 +318,33 @@
       "verify": "The bar was at each reading's place, and hidden at once as the reading went up with the mouse in it."
     },
     {
+      "id": "mac-bar-cover",
+      "watches": ["src-tauri/src/full_screen_bar.rs", "src-tauri/src/bar_cover.rs", "src/full-screen.ts", "src/styles/titlebar.css", "src/dev-harness/bridge.ts"],
+      "title": "macOS: in real full screen with the bars down, nothing of macOS's draws over the bar",
+      "text": "With the setting on, the window taken into macOS's real full screen (window.nativeFullScreen: macOS activates a window going full screen, so this step has the focus for about 3 s, and gives it back to the app that had it once out; it is marked takesFocus and runs only with the harness's --allow-focus): the bar hides and is put in full screen's title bar window (src-tauri/src/full_screen_bar.rs). The bars taken for down as macOS has them with the pointer at the screen's top (window.barCover's reveal: the title bar and the accessory shown; an automatic run cannot move the mouse, and macOS's own menu bar stays up): the page shows its bar under the accessory. The bar painted one marker colour (ui.barMarker), window.barCover (src-tauri/src/bar_cover.rs) lists every window of the app above the window over the bar and every view of theirs there that draws, and captures the screen there (CGWindowListCreateImage, no screen recording permission for the app's own windows), the window alone and each window above it alone: nothing covers the bar (covered false, no coverers) and the composite is the marker (pixelsMatch true). The capture is saved in the run's shots. Then the bars up, out of full screen, the setting off.",
+      "kind": "auto",
+      "platforms": ["macos"],
+      "takesFocus": true,
+      "run": [
+        { "method": "settings.set", "params": { "key": "hideBarWhenMaximized", "value": true }, "expect": "true" },
+        { "method": "window.nativeFullScreen", "params": { "on": true }, "expect": "\"on\":true", "timeoutMs": 30000, "optional": true },
+        { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden.tp-bar-accessory", "timeoutMs": 10000 }, "optional": true },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "window.barCover", "params": { "reveal": true, "measure": false }, "expect": "\"revealed\":true", "optional": true },
+        { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-shown", "timeoutMs": 5000 }, "optional": true },
+        { "method": "ui.barMarker", "params": { "on": true }, "expect": "\"on\":true", "optional": true },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "window.barCover", "expect": "\"covered\":false", "optional": true },
+        { "method": "window.barCover", "expect": "\"pixelsMatch\":true", "optional": true },
+        { "method": "ui.barMarker", "params": { "on": false }, "expect": "\"on\":false", "optional": true },
+        { "method": "window.barCover", "params": { "reveal": false, "measure": false }, "optional": true },
+        { "method": "window.nativeFullScreen", "params": { "on": false }, "expect": "\"fullSizeContentView\":false.*\"on\":false|\"on\":false.*\"fullSizeContentView\":false", "timeoutMs": 30000, "optional": true },
+        { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden", "gone": true, "timeoutMs": 10000 }, "optional": true },
+        { "method": "settings.set", "params": { "key": "hideBarWhenMaximized", "value": false }, "expect": "false" }
+      ],
+      "verify": "The bar-cover capture is the marker colour across the bar: nothing of macOS's over it."
+    },
+    {
       "id": "screen-top",
       "watches": ["src/full-screen.ts", "src/frame.ts", "src/styles/titlebar.css", "src-tauri/src/frame.rs", "src-tauri/src/os_input.rs"],
       "title": "Windows: the screen's very top is the top edge's, and the bar used through the system's input path",

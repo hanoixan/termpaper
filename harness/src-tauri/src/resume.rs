@@ -144,6 +144,7 @@ pub struct Key {
     profile: Option<PathBuf>,
     fake_user: Option<PathBuf>,
     release: bool,
+    allow_focus: bool,
     auto_only: bool,
     manual: Option<Vec<String>>,
     all: bool,
@@ -160,6 +161,7 @@ pub fn key(args: &Args, cwd: &Path, platform: &str) -> Option<Key> {
         profile: args.profile.as_ref().map(abs),
         fake_user: args.fake_user.as_ref().map(abs),
         release: args.release,
+        allow_focus: args.allow_focus,
         auto_only: args.auto_only,
         manual: args.manual.clone(),
         all: args.all,
@@ -357,6 +359,7 @@ pub fn read_log(text: &str) -> Earlier {
 fn asked(line: &StepLine) -> bool {
     !line.skipped_here
         && !line.release_only
+        && !line.focus_only
         && !line.not_run
         && !line.not_rechecked
         && !line.not_due
