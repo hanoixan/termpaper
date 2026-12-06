@@ -7,9 +7,10 @@
 //!
 //! The harness started with no check list while a record is there takes up the newest run; started with
 //! the same check list and options, it takes up that one (`--no-resume` starts afresh). The run goes on in
-//! its results folder (log.jsonl appended, `run.resume` in it) with its profile: each manual step already
-//! answered keeps its answer and is not asked again; every automatic step runs again, from a fresh
-//! Termpaper, to build the state the later steps rest on, its new result replacing the old. The manual step
+//! its results folder (log.jsonl appended, `run.resume` in it), its profile emptied (the Termpaper log of
+//! the part before kept as `termpaper-before-restart-<n>.log`): each manual step already answered keeps
+//! its answer and is not asked again; every automatic step runs again, from a fresh Termpaper, to build the
+//! state the later steps rest on, its new result replacing the old. The manual step
 //! the run was cut short at is asked again, without its commands if they ran already: the Mac's screen
 //! recording step forgets the permission in them, which the user has just given before Quit & Reopen.
 
@@ -283,6 +284,30 @@ pub fn reopen_script() -> String {
         "while kill -0 \"$1\" 2>/dev/null; do sleep 0.5; done; sleep {REOPEN_GRACE_S}; \
          pgrep -qx termpaper-harness || exec open \"$2\""
     )
+}
+
+/// A resumed run's Termpaper starts from an empty profile: every automatic step runs again from the start,
+/// and what the run's first part saved in the profile (a page's quality for its address, the plant's growth
+/// rate, ...) is not what those steps expect to find. Only the harness's own profile (a folder of `temp`
+/// named `termpaper-harness-*`) is emptied; whether it was.
+pub fn empty_profile(profile: &Path, temp: &Path) -> Result<bool, String> {
+    let ours = profile.is_absolute()
+        && profile.parent() == Some(temp)
+        && profile
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("termpaper-harness-"));
+    if !ours || !profile.is_dir() {
+        return Ok(false);
+    }
+    std::fs::remove_dir_all(profile).map_err(|e| format!("{}: {e}", profile.display()))?;
+    std::fs::create_dir(profile).map_err(|e| format!("{}: {e}", profile.display()))?;
+    Ok(true)
+}
+
+/// What a resumed run calls the Termpaper log of its part before restart `n` (1: the first restart), so the
+/// log of the part after it does not replace it.
+pub fn log_before_restart(n: usize) -> String {
+    format!("termpaper-before-restart-{n}.log")
 }
 
 /// What the run's log says of it before the restart.
@@ -777,6 +802,34 @@ mod tests {
             script.contains("pgrep -qx termpaper-harness || exec open \"$2\""),
             "{script}"
         );
+    }
+
+    #[test]
+    fn a_resumed_run_empties_only_the_harness_own_profile() {
+        let temp = scratch("profiles");
+        let ours = temp.join("termpaper-harness-gpu-backgrounds-mac-20261206-032250Z");
+        std::fs::create_dir_all(ours.join("pages")).unwrap();
+        std::fs::write(ours.join("settings.json"), "{\"quality\":1}").unwrap();
+        assert_eq!(empty_profile(&ours, &temp), Ok(true));
+        assert!(ours.is_dir());
+        assert_eq!(std::fs::read_dir(&ours).unwrap().count(), 0);
+
+        let given = temp.join("my-profile");
+        std::fs::create_dir_all(&given).unwrap();
+        std::fs::write(given.join("settings.json"), "{}").unwrap();
+        assert_eq!(empty_profile(&given, &temp), Ok(false));
+        assert!(given.join("settings.json").exists());
+        let elsewhere = temp.join("x").join("termpaper-harness-a");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("f"), "").unwrap();
+        assert_eq!(empty_profile(&elsewhere, &temp), Ok(false));
+        assert!(elsewhere.join("f").exists());
+        assert_eq!(
+            empty_profile(&temp.join("termpaper-harness-gone"), &temp),
+            Ok(false)
+        );
+        assert_eq!(log_before_restart(2), "termpaper-before-restart-2.log");
+        let _ = std::fs::remove_dir_all(&temp);
     }
 
     #[test]
