@@ -156,14 +156,15 @@ pub fn native_full_screen(window: &tauri::WebviewWindow, params: &Value) -> Valu
 
 #[cfg(all(target_os = "macos", feature = "dev-harness"))]
 mod mac {
-    use super::{overlaps, seen, to_global, Rect, Seen, COVER_SHARE, MATCH_SHARE};
+    use super::{overlaps, seen, to_global, Rect, Seen, COVER_SHARE, MARKER, MATCH_SHARE};
+    use crate::full_screen_bar::mac::CGColor;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send, sel};
     use objc2_foundation::{NSRect, NSString};
     use serde_json::{json, Value};
     use std::ffi::{c_char, c_void};
-    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::atomic::{AtomicI32, AtomicIsize, Ordering};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -200,7 +201,7 @@ mod mac {
         ) -> *mut c_void;
         fn CGContextDrawImage(context: *mut c_void, rect: NSRect, image: CFTypeRef);
         fn CGContextRelease(context: *mut c_void);
-        fn CGColorGetAlpha(color: CFTypeRef) -> f64;
+        fn CGColorGetAlpha(color: *const CGColor) -> f64;
         static kCGColorSpaceSRGB: CFTypeRef;
     }
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -330,7 +331,7 @@ mod mac {
             let layer: Option<Retained<AnyObject>> = msg_send![view, layer];
             let (background, contents, layer_opacity) = match &layer {
                 Some(layer) => {
-                    let colour: CFTypeRef = msg_send![&**layer, backgroundColor];
+                    let colour: *const CGColor = msg_send![&**layer, backgroundColor];
                     let contents: *mut AnyObject = msg_send![&**layer, contents];
                     let opacity: f32 = msg_send![&**layer, opacity];
                     let alpha = (!colour.is_null()).then(|| CGColorGetAlpha(colour));
@@ -543,19 +544,15 @@ mod mac {
             f.size.height
         });
         let global = to_global(&bar, main_height);
+        let mask: usize = msg_send![ns_window, styleMask];
         let mut answer = json!({
             "attached": true,
             "down": down,
-            "fullScreen": {
-                let mask: usize = msg_send![ns_window, styleMask];
-                mask & FULL_SCREEN != 0
-            },
-            "fullSizeContentView": {
-                let mask: usize = msg_send![ns_window, styleMask];
-                mask & crate::full_screen_bar::mac::FULL_SIZE_CONTENT_VIEW != 0
-            },
+            "fullScreen": mask & FULL_SCREEN != 0,
+            "fullSizeContentView": mask & crate::full_screen_bar::mac::FULL_SIZE_CONTENT_VIEW != 0,
             "bar": bar,
             "barGlobal": global,
+            "marker": MARKER,
             "catcher": whole,
         });
         if !down {
@@ -742,6 +739,16 @@ mod mac {
 
     /// The app that had the focus before `native_full_screen` took the window into full screen (its pid).
     static FOCUSED_BEFORE: AtomicI32 = AtomicI32::new(0);
+    /// The app's activation policy before `native_full_screen` made it a regular app (-1: not changed).
+    static POLICY_BEFORE: AtomicIsize = AtomicIsize::new(-1);
+    /// NSApplicationActivationPolicyRegular.
+    const REGULAR: isize = 0;
+
+    /// The app's activation policy set to `policy` (main thread).
+    unsafe fn set_policy(policy: isize) {
+        let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+        let _: bool = msg_send![&*app, setActivationPolicy: policy];
+    }
 
     pub fn native_full_screen(window: &tauri::WebviewWindow, params: &Value) -> Value {
         let on = params["on"].as_bool() != Some(false);
@@ -768,6 +775,15 @@ mod mac {
                 });
                 if pid != std::process::id() as i32 {
                     FOCUSED_BEFORE.store(pid, Ordering::SeqCst);
+                }
+                // A dev harness run that takes no focus is an accessory app (lib.rs), and an accessory app's
+                // window does not go full screen: a regular app meanwhile (its icon in the Dock).
+                let app: Retained<AnyObject> =
+                    msg_send![class!(NSApplication), sharedApplication];
+                let policy: isize = msg_send![&*app, activationPolicy];
+                if policy != REGULAR {
+                    POLICY_BEFORE.store(policy, Ordering::SeqCst);
+                    set_policy(REGULAR);
                 }
             }
             let none: Option<&AnyObject> = None;
@@ -799,6 +815,13 @@ mod mac {
         }
         let now = full();
         let mut gave_back = Value::Null;
+        // Out of full screen (or never in): the app's activation policy as it was.
+        if !now {
+            let policy = POLICY_BEFORE.swap(-1, Ordering::SeqCst);
+            if policy >= 0 {
+                on_main(window, Duration::from_secs(2), move || unsafe { set_policy(policy) });
+            }
+        }
         if !on && toggled {
             let pid = FOCUSED_BEFORE.swap(0, Ordering::SeqCst);
             if pid > 0 {
@@ -816,7 +839,16 @@ mod mac {
             }
         }
         let attached = crate::full_screen_bar::attached(window.label());
-        json!({ "on": now, "toggled": toggled, "attached": attached, "focusGivenBack": gave_back })
+        // Whether the window's content view is full size (the accessory makes it so; put back at the detach).
+        let w = window.clone();
+        let full_size = on_main(window, Duration::from_secs(2), move || unsafe {
+            w.ns_window().ok().map(|ns| {
+                let mask: usize = msg_send![ns as *mut AnyObject, styleMask];
+                mask & crate::full_screen_bar::mac::FULL_SIZE_CONTENT_VIEW != 0
+            })
+        })
+        .flatten();
+        json!({ "on": now, "toggled": toggled, "attached": attached, "focusGivenBack": gave_back, "fullSizeContentView": full_size })
     }
 }
 

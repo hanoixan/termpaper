@@ -8,8 +8,8 @@
 //! pointer is on it. The page draws its bar where the catcher is, and the catcher hands every mouse event it
 //! gets (moves, presses, drags, the wheel) on to the page's web view at the same screen point, so the bar
 //! under it works as anywhere else. The toolbar window's own backgrounds are hidden meanwhile, and the window's
-//! title bar made transparent with its title hidden (its look before put back at the detach), so the page
-//! shows through.
+//! title bar made transparent with its title hidden and its content view full size (its look before put back
+//! at the detach), so the page shows through.
 //!
 //! The page is told the accessory is there (`EVENT`), and while it is, readings of the bar's place come from
 //! the accessory, on menu_bar.rs's event (`menu_bar::EVENT`, whose watcher stands down for the window
@@ -286,37 +286,55 @@ pub mod mac {
 
     /// The window's title bar look before the accessory was attached: while it is, the title bar is
     /// transparent, its title hidden and its separator gone (as in the spike's window), so AppKit paints no
-    /// title bar material over the accessory in the full screen toolbar window.
+    /// title bar material over the accessory in the full screen toolbar window; and its content view is full
+    /// size (`full_size`: whether it was already).
     struct TitlebarLook {
         transparent: bool,
         visibility: isize,
         separator: isize,
+        full_size: bool,
     }
 
     /// NSWindowTitleHidden and NSTitlebarSeparatorStyleNone.
     const TITLE_HIDDEN: isize = 1;
     const SEPARATOR_NONE: isize = 1;
     /// NSWindowStyleMaskFullSizeContentView.
-    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
     pub(crate) const FULL_SIZE_CONTENT_VIEW: usize = 1 << 15;
 
-    /// Makes `w`'s title bar transparent, its title hidden and its separator gone, giving its look before.
+    /// Makes `w`'s title bar transparent, its title hidden and its separator gone, and its content view full
+    /// size, giving its look before.
+    ///
+    /// The full size content view is what lets the page show under full screen's title bar window: without it
+    /// (a window in the system's frame), while that window is down the window server draws it opaque, the
+    /// window background's grey, over the title bar and the accessory, though none of its views draws and the
+    /// window is clear; the page's bar under the accessory was hidden by it. The dev harness's window.barCover
+    /// found it (bar_cover.rs: the toolbar window's own capture grey across the bar, no view of it drawing).
     unsafe fn make_titlebar_clear(w: &AnyObject) -> TitlebarLook {
         let transparent: bool = msg_send![w, titlebarAppearsTransparent];
         let visibility: isize = msg_send![w, titleVisibility];
         let separator: isize = msg_send![w, titlebarSeparatorStyle];
+        let mask: usize = msg_send![w, styleMask];
         let _: () = msg_send![w, setTitlebarAppearsTransparent: true];
         let _: () = msg_send![w, setTitleVisibility: TITLE_HIDDEN];
         let _: () = msg_send![w, setTitlebarSeparatorStyle: SEPARATOR_NONE];
+        let full_size = mask & FULL_SIZE_CONTENT_VIEW != 0;
+        if !full_size {
+            let _: () = msg_send![w, setStyleMask: mask | FULL_SIZE_CONTENT_VIEW];
+        }
         TitlebarLook {
             transparent,
             visibility,
             separator,
+            full_size,
         }
     }
 
     /// `w`'s title bar look as `make_titlebar_clear` found it.
     unsafe fn restore_titlebar(w: &AnyObject, look: &TitlebarLook) {
+        if !look.full_size {
+            let mask: usize = msg_send![w, styleMask];
+            let _: () = msg_send![w, setStyleMask: mask & !FULL_SIZE_CONTENT_VIEW];
+        }
         let _: () = msg_send![w, setTitlebarAppearsTransparent: look.transparent];
         let _: () = msg_send![w, setTitleVisibility: look.visibility];
         let _: () = msg_send![w, setTitlebarSeparatorStyle: look.separator];

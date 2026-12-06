@@ -99,7 +99,11 @@ While attached, the window itself is also set as the spike's was: `titlebarAppea
 `titleVisibility = hidden`, `titlebarSeparatorStyle = none` (its earlier values put back at the detach).
 Without that, a system-frame window (no full-size content view, its title shown) has AppKit paint the
 title bar's material across the toolbar window over the transparent accessory, covering the page's bar
-even with every background view hidden. The page fills the title strip above the bar (the window buttons'
+even with every background view hidden. The window's content view is also made full size
+(`NSWindowStyleMaskFullSizeContentView`, put back at the detach): without it, while the title bar is down the
+window server draws the toolbar window opaque (the window background's grey) over the title bar and the
+accessory, though the window is clear and none of its views draws (found by the dev harness's
+`window.barCover`, src-tauri/src/bar_cover.rs, full-screen.json `mac-bar-cover`). The page fills the title strip above the bar (the window buttons'
 row, now transparent) with the bar's own background (`#titlebar::before` under `tp-bar-accessory`).
 
 Detach on `windowWillExitFullScreen` or when the bar stops hiding.

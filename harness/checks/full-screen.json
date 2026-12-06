@@ -337,7 +337,7 @@
         { "method": "window.barCover", "expect": "\"pixelsMatch\":true", "optional": true },
         { "method": "ui.barMarker", "params": { "on": false }, "expect": "\"on\":false", "optional": true },
         { "method": "window.barCover", "params": { "reveal": false, "measure": false }, "optional": true },
-        { "method": "window.nativeFullScreen", "params": { "on": false }, "expect": "\"on\":false", "timeoutMs": 30000, "optional": true },
+        { "method": "window.nativeFullScreen", "params": { "on": false }, "expect": "\"fullSizeContentView\":false.*\"on\":false|\"on\":false.*\"fullSizeContentView\":false", "timeoutMs": 30000, "optional": true },
         { "method": "ui.waitFor", "params": { "selector": "html.tp-bar-hidden", "gone": true, "timeoutMs": 10000 }, "optional": true },
         { "method": "settings.set", "params": { "key": "hideBarWhenMaximized", "value": false }, "expect": "false" }
       ],
