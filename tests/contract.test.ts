@@ -16,8 +16,9 @@ describe('src-tauri/contract.json, what the frontend and Rust share', () => {
     for (const [name, constant] of Object.entries<{ value: unknown }>(contract.constants)) {
       values[name] = Array.isArray(constant.value) ? constant.value.join(' ') : constant.value;
     }
-    const { APP_COMMANDS, SELF_TEST_COMMANDS, ...constants } = generated;
+    const { APP_COMMANDS, SELF_TEST_COMMANDS, EXPERIMENTAL_FLAGS, ...constants } = generated;
     expect(constants).toEqual(values);
+    expect(EXPERIMENTAL_FLAGS).toEqual(contract.experimental.flags);
     expect(APP_COMMANDS).toEqual(contract.commands.app);
     expect(SELF_TEST_COMMANDS).toEqual(contract.commands.selfTest);
   });

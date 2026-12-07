@@ -19,6 +19,7 @@ import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 import { FOCUSED_CURSORS, UNFOCUSED_CURSORS } from './cursor-style';
 import { TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX } from './tab-look';
 import { PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_MIN_PT } from './layout';
+import { experimentalFlags } from './experimental';
 
 /** The settings whose value is of type `T`. */
 type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
@@ -72,6 +73,9 @@ function frameHintText(chosen: Settings['windowFrame'], runningSystem: boolean):
   if ((chosen === 'system') === runningSystem) return FRAME_HINT;
   return `${chosen === 'system' ? 'System' : 'Termpaper'} applies at the next start: close every Termpaper window, then open Termpaper again.`;
 }
+
+/** Said under each experimental feature: Termpaper reads them only as it starts (experimental.ts). */
+const EXPERIMENTAL_HINT = 'Takes effect when Termpaper next starts.';
 
 /** The line under Screen space where it can be had. */
 const SCREEN_SPACE_HINT = 'The background spans every monitor as one picture; each window shows its own part of it.';
@@ -136,6 +140,8 @@ export class SettingsPanel {
   private toc: SettingsToc;
   /** The keys between its controls, and a field's selection and typing (settings-keynav.ts). */
   private nav: KeyNav;
+  /** The Experimental section's checkboxes, by flag id. */
+  private experimentalBoxes = new Map<string, HTMLInputElement>();
 
   constructor(onChanged: SettingChanged, platform: PanelPlatform = { windowOpacity: true }) {
     this.onChanged = onChanged;
@@ -313,6 +319,9 @@ export class SettingsPanel {
 
     // Where Termpaper updates itself.
     if (platform.updates) this.addUpdates(platform.updates);
+
+    // The experimental features (experimental.ts), at the very bottom; none declared, no section.
+    this.addExperimental();
 
     // Said while a search finds nothing.
     const empty = document.createElement('div');
@@ -604,6 +613,39 @@ export class SettingsPanel {
     row.dataset.searchLabel = 'Updates';
     parent.appendChild(row);
     updates.loadStatus().catch(warnWith('update', 'update_status failed:'));
+  }
+
+  /**
+   * Experimental: a checkbox for each experimental feature (contract.json's experimental.flags), with its
+   * description and that it applies at the next start. Each saves the whole section, the ids no flag
+   * declares as they were (`experimental` in settings.ts). Left out while no flag is declared.
+   */
+  private addExperimental(): void {
+    const flags = experimentalFlags();
+    if (flags.length === 0) return;
+    const parent = this.addGroup('experimental', 'Experimental');
+    for (const flag of flags) {
+      const key = `experimental.${flag.id}`;
+      const row = document.createElement('div');
+      row.className = 'settings-row';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.className = 'settings-checkbox';
+      // Named by its setting, as the dev harness finds it.
+      input.dataset.setting = key;
+      const lbl = document.createElement('span');
+      lbl.textContent = flag.label;
+      row.append(input, lbl);
+      input.addEventListener('change', () => {
+        this.onChanged('experimental', { ...this.loaded?.experimental, [flag.id]: input.checked });
+      });
+      // Found by its label, and by the section's name.
+      row.dataset.searchLabel = `${flag.label} (Experimental)`;
+      row.dataset.key = key;
+      parent.appendChild(row);
+      this.experimentalBoxes.set(flag.id, input);
+      this.addHint(parent, `${flag.description} ${EXPERIMENTAL_HINT}`);
+    }
   }
 
   private addFontPreview(parent: HTMLElement): void {
@@ -1089,6 +1131,8 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     this.keyboard?.load(settings.keyBindingLists);
+    // As saved: this run's may differ until the next start.
+    for (const [id, box] of this.experimentalBoxes) box.checked = settings.experimental[id] === true;
     // Checkboxes
     for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];

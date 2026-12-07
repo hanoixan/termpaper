@@ -64,6 +64,7 @@ mod echo_strip;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod edit_menu;
 pub mod engine;
+mod experimental;
 pub mod file_dialog;
 mod flatpak;
 mod flow;
@@ -449,6 +450,9 @@ struct WindowPlatform {
     /// WebKit shows a frame only once the next is drawn (WSLg with the DMA-BUF renderer off,
     /// `backend::late_frames`): the page follows each drawing with one more frame (src/late-frames.ts).
     late_frames: bool,
+    /// The run's experimental flags, by id (experimental.rs: settings.json's at the start, kept for the
+    /// run), which src/experimental.ts freezes.
+    experimental: std::collections::BTreeMap<String, bool>,
 }
 
 /// Windows 11 22H2 (build 22621) and later, which have DWM's system backdrops (Mica).
@@ -624,6 +628,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             kwin: kwin::here(),
             late_frames: backend::late_frames(),
             screen_space_off: screen_space::unavailable(),
+            experimental: experimental::values(),
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -645,6 +650,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             kwin: false,
             late_frames: false,
             screen_space_off: screen_space::unavailable(),
+            experimental: experimental::values(),
         }
     }
 }
@@ -2252,6 +2258,8 @@ pub fn run() {
             // without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
             // The window frame (Settings > Window frame) for every window of this run.
             frame::init(app.handle());
+            // The experimental flags (Settings > Experimental), likewise for the whole run.
+            experimental::init(app.handle());
             // Settings' detailed log, from Tauri's own settings folder (open_log_early read it already
             // from where it is expected to be); then followed as settings.json changes (start_watcher).
             if let Ok(dir) = config::data_dir(app.handle()) {

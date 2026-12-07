@@ -172,3 +172,18 @@ export type SelfTestCommand = (typeof SELF_TEST_COMMANDS)[number];
 
 /** Every command a page of the app may invoke (src/invoke.ts). */
 export type Command = AppCommand | SelfTestCommand;
+
+/** An experimental feature (contract.json's experimental.flags): off until settings.json's `experimental.<id>` is true at a start (src/experimental.ts). */
+export interface ExperimentalFlag {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  /** The sides that read it: the frontend ('ts'), the Rust side ('rust'). */
+  readonly sides: readonly ('ts' | 'rust')[];
+}
+
+/** The experimental features (contract.json). */
+export const EXPERIMENTAL_FLAGS = [
+] as const satisfies readonly ExperimentalFlag[];
+/** An experimental feature's id. */
+export type ExperimentalId = (typeof EXPERIMENTAL_FLAGS)[number]['id'];

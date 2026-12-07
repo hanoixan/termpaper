@@ -124,6 +124,7 @@ fn contract() {
         writeln!(ts, "export type {ty} = (typeof {name})[number];").unwrap();
     }
     ts.push_str("\n/** Every command a page of the app may invoke (src/invoke.ts). */\nexport type Command = AppCommand | SelfTestCommand;\n");
+    experimental(&contract, &mut rust, &mut ts);
 
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
     write_if_changed(&Path::new(&out).join("contract.rs"), &rust);
@@ -149,6 +150,105 @@ fn contract() {
             window["label"]
         );
     }
+}
+
+/// contract.json's experimental flags (reference/designs/feature-flags.md), checked (an id camelCase and
+/// once, a label and a description, sides "ts" and/or "rust") and written for both sides:
+/// `EXPERIMENTAL_FLAGS` in crate::contract and in src/generated/contract.ts, with its ids as a type there.
+fn experimental(contract: &serde_json::Value, rust: &mut String, ts: &mut String) {
+    let flags = contract["experimental"]["flags"]
+        .as_array()
+        .expect("contract.json: experimental.flags");
+    let mut ids = std::collections::BTreeSet::new();
+    let mut rust_items = String::new();
+    let mut ts_items = String::new();
+    for flag in flags {
+        let text = |key: &str| {
+            let s = flag[key]
+                .as_str()
+                .unwrap_or_else(|| panic!("contract.json: an experimental flag's {key}"));
+            assert!(
+                !s.trim().is_empty(),
+                "contract.json: an experimental flag's {key} is empty"
+            );
+            s.to_string()
+        };
+        let (id, label, description) = (text("id"), text("label"), text("description"));
+        let mut chars = id.chars();
+        assert!(
+            chars.next().is_some_and(|c| c.is_ascii_lowercase())
+                && chars.all(|c| c.is_ascii_alphanumeric()),
+            "contract.json: experimental flag {id:?} is not camelCase"
+        );
+        assert!(
+            ids.insert(id.clone()),
+            "contract.json: experimental flag {id:?} twice"
+        );
+        let sides: Vec<&str> = flag["sides"]
+            .as_array()
+            .unwrap_or_else(|| panic!("contract.json: experimental flag {id}'s sides"))
+            .iter()
+            .map(|s| s.as_str().expect("contract.json: a side"))
+            .collect();
+        assert!(
+            !sides.is_empty() && sides.iter().all(|s| matches!(*s, "ts" | "rust")),
+            "contract.json: experimental flag {id}'s sides are \"ts\" and/or \"rust\""
+        );
+        let (on_ts, on_rust) = (sides.contains(&"ts"), sides.contains(&"rust"));
+        writeln!(
+            rust_items,
+            "    ExperimentalFlag {{ id: {id:?}, label: {label:?}, description: {description:?}, ts: {on_ts}, rust: {on_rust} }},"
+        )
+        .unwrap();
+        let side_list = sides
+            .iter()
+            .map(|s| format!("'{s}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            ts_items,
+            "  {{ id: {}, label: {}, description: {}, sides: [{side_list}] }},",
+            serde_json::to_string(&id).unwrap(),
+            serde_json::to_string(&label).unwrap(),
+            serde_json::to_string(&description).unwrap()
+        )
+        .unwrap();
+    }
+    rust.push_str(concat!(
+        "\n/// An experimental feature (contract.json's experimental.flags): off until settings.json's\n",
+        "/// `experimental.<id>` is true at a start (experimental.rs).\n",
+        "#[derive(Debug, Clone, Copy)]\n",
+        "pub struct ExperimentalFlag {\n",
+        "    pub id: &'static str,\n",
+        "    pub label: &'static str,\n",
+        "    pub description: &'static str,\n",
+        "    /// The frontend reads it.\n",
+        "    pub ts: bool,\n",
+        "    /// This side reads it.\n",
+        "    pub rust: bool,\n",
+        "}\n",
+    ));
+    writeln!(
+        rust,
+        "\n/// The experimental features (contract.json).\npub const EXPERIMENTAL_FLAGS: &[ExperimentalFlag] = &[\n{rust_items}];"
+    )
+    .unwrap();
+    ts.push_str(concat!(
+        "\n/** An experimental feature (contract.json's experimental.flags): off until settings.json's `experimental.<id>` is true at a start (src/experimental.ts). */\n",
+        "export interface ExperimentalFlag {\n",
+        "  readonly id: string;\n",
+        "  readonly label: string;\n",
+        "  readonly description: string;\n",
+        "  /** The sides that read it: the frontend ('ts'), the Rust side ('rust'). */\n",
+        "  readonly sides: readonly ('ts' | 'rust')[];\n",
+        "}\n",
+    ));
+    writeln!(
+        ts,
+        "\n/** The experimental features (contract.json). */\nexport const EXPERIMENTAL_FLAGS = [\n{ts_items}] as const satisfies readonly ExperimentalFlag[];"
+    )
+    .unwrap();
+    ts.push_str("/** An experimental feature's id. */\nexport type ExperimentalId = (typeof EXPERIMENTAL_FLAGS)[number]['id'];\n");
 }
 
 fn json(path: &Path) -> serde_json::Value {

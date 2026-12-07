@@ -188,5 +188,15 @@
       "selftest_snapshot",
       "selftest_frame_hits"
     ]
+  },
+  "experimental": {
+    "$comment": [
+      "The features that call themselves experimental (reference/designs/feature-flags.md): each is off until",
+      "settings.json's experimental section turns it on, read once as Termpaper starts (src-tauri/src/experimental.rs)",
+      "and kept for the run; the Settings panel's Experimental section lists them. Each flag: its id (the key",
+      "under experimental, camelCase), its label and one-line description as Settings shows them, and the sides",
+      "that read it (\"ts\", \"rust\" or both). A gated feature with its flag off is absent, not hidden."
+    ],
+    "flags": []
   }
 }

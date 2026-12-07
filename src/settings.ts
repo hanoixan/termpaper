@@ -12,6 +12,7 @@ import {
   clampTabSize, TAB_SHELL_DEFAULT_PT, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_DEFAULT_PX,
   TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX,
 } from './tab-look';
+import { experimentalDefaults, parseExperimental } from './experimental';
 import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, type UnfocusedCursor } from './cursor-style';
 
 export interface Settings {
@@ -163,6 +164,12 @@ export interface Settings {
   rememberCommands: boolean;
   /** A program may set the clipboard with OSC 52 (osc52.ts), as NEXT.md asks: on by default; off, such a set is refused. Reading it never is allowed. */
   programsSetClipboard: boolean;
+  /**
+   * The experimental features (experimental.ts, contract.json's experimental.flags), by id: each declared one
+   * true or false (off by default), and ids no flag declares kept as they were, unread. Read once, as
+   * Termpaper starts: the run keeps what it found (`isExperimentalEnabled`), and a change applies at the next.
+   */
+  experimental: Record<string, unknown>;
 }
 
 /** What Settings' Background type is: an image or a webpage. */
@@ -221,6 +228,7 @@ const DEFAULTS: Readonly<Settings> = {
   shiftRightClickToProgram: false,
   programsSetClipboard: true,
   rememberCommands: false,
+  experimental: experimentalDefaults(),
   frozenContentCapture: 'page',
 };
 
@@ -269,6 +277,7 @@ export function parseSettings(raw: string): Settings {
   merged.paneBarTextSizePt = clampTabSize(merged.paneBarTextSizePt, PANE_BAR_TEXT_MIN_PT, PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_DEFAULT_PT);
   merged.allowPageContent = contentModeOf(merged.allowPageContent);
   merged.keyBindingLists = parseKeyBindings((parsed as Record<string, unknown>).keyBindingLists);
+  merged.experimental = parseExperimental((parsed as Record<string, unknown>).experimental);
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
   merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
