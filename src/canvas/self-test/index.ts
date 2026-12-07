@@ -9,6 +9,7 @@ import { navigationBlocked } from './isolation';
 import { selectionOverTexture } from './overlay';
 import { textureAlpha, texelClamp } from './textures';
 import { transparentBackground } from './background';
+import { contentLookUnchanged, contentMasks, contentNoFg, contentOverlap, contentSelection } from './content-layers';
 import { tint, glyphBleed, noForeground, animatedGlyphs } from './tint';
 import { animateLive, imageMaskDry, imageMaskLive, selectCopyLive } from './scripts';
 import { blobImage, blobVideo, drawHtml } from './pages';
@@ -49,6 +50,11 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'noForeground', run: noForeground },
     { name: 'animatedGlyphs', run: animatedGlyphs },
     { name: 'transparentBackground', run: transparentBackground },
+    { name: 'contentMasks', run: contentMasks },
+    { name: 'contentNoFg', run: contentNoFg },
+    { name: 'contentSelection', run: contentSelection },
+    { name: 'contentOverlap', run: contentOverlap },
+    { name: 'contentLookUnchanged', run: contentLookUnchanged },
     { name: 'navigationBlocked', run: navigationBlocked, expectsViolations: true },
     { name: 'splitKeepsCanvasLive', run: splitKeepsCanvasLive },
     { name: 'texelClamp', run: texelClamp },

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SegmentManager } from '../src/segment-manager';
-import { placementOfRows } from '../src/protocol/placement';
+import { DEFAULT_BLEND, parsePlacement, placementOfRows } from '../src/protocol/placement';
+import { parseBody } from '../src/protocol/wire';
 import { expectFrameFocus } from '../src/frame-focus';
 import { createMockTerminal, createRoot } from './protocol/mock-terminal';
 import { Terminal as HeadlessTerminal } from '@xterm/headless';
@@ -645,5 +646,169 @@ describe('SegmentManager: a screen clear takes content partly on the screen too 
     for (let i = 0; i < 20; i++) await write(term, `output ${i}\r\n`);
     await write(term, '\x1b[H\x1b[2J');
     expect(removed).not.toHaveBeenCalled();
+  });
+});
+
+describe('SegmentManager: content placed by its rectangle (RFC 8.2 to 8.5)', () => {
+  let root: HTMLElement;
+  let manager: SegmentManager;
+  let terminal: any;
+  const place = (body: string) => parsePlacement(parseBody(`c;k=1;i=0;${body}`)!.keys)!;
+  const lineFeeds = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      if (terminal.buffer.active.cursorY < terminal.rows - 1) terminal.buffer.active.cursorY++;
+      else terminal.buffer.active.baseY++;
+      terminal.lineFeedCallbacks.forEach((cb: () => void) => cb());
+    }
+    terminal.scrollCallbacks.forEach((cb: (y: number) => void) => cb(0));
+  };
+  const items = () => [...root.querySelectorAll<HTMLElement>('.termpaper-content-item')];
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    root = createRoot();
+    manager = new SegmentManager(root);
+    terminal = createMockTerminal();
+    terminal.buffer.active.cursorY = 4;
+    manager.init(terminal);
+  });
+
+  it('places content that reserves no rows at once, in any column (RFC 8.3)', () => {
+    terminal.buffer.active.cursorY = 23;
+    terminal.buffer.active.cursorX = 12;
+    manager.insertIframe('a', document.createElement('iframe'), { placement: place('cb=2;nr') });
+    expect(manager.isPending('a')).toBe(false);
+    expect(items()[0].style.top).toBe(`${23 * 17}px`);
+  });
+
+  it('grows end-tied content with the output, follows a scroll, and never shrinks it (RFC 8.2)', () => {
+    manager.insertIframe('a', document.createElement('iframe'), { placement: place('cb=-0;nr') });
+    lineFeeds(3);
+    expect(manager.linesOf('a')).toEqual([4, 7]);
+    terminal.buffer.active.cursorY = 5; // cursor up
+    lineFeeds(0);
+    terminal.onWriteParsed.mock.calls.forEach(([cb]: [() => void]) => cb());
+    expect(manager.linesOf('a')).toEqual([4, 7]);
+    terminal.buffer.active.cursorY = 23;
+    lineFeeds(3); // the screen scrolls: lines move into the scrollback, the span keeps its buffer lines
+    expect(manager.linesOf('a')).toEqual([4, 26]);
+  });
+
+  it('places the end row again at the cursor when its marker goes with its line (a scroll region)', () => {
+    manager.insertIframe('a', document.createElement('iframe'), { placement: place('ct=-1;cb=-0;nr') });
+    lineFeeds(4);
+    const end = terminal.markers[terminal.markers.length - 1];
+    end.dispose();
+    lineFeeds(1);
+    expect(manager.linesOf('a')).toEqual([8, 9]);
+  });
+
+  it('keeps end-only content when its anchor leaves the scrollback; its span then starts at line 0 (RFC 8.7)', () => {
+    const removed = vi.fn();
+    manager.onRemoved = removed;
+    manager.insertIframe('a', document.createElement('iframe'), { placement: place('ct=-1;cb=-0;nr') });
+    manager.insertIframe('b', document.createElement('iframe'), { placement: place('cb=-0;nr') });
+    terminal.markers[0].dispose(); // a's anchor
+    terminal.markers[2].dispose(); // b's anchor
+    expect(removed.mock.calls).toEqual([['b', 'trimmed']]);
+    expect(manager.linesOf('a')).not.toBeNull();
+  });
+
+  it('removes content by its rectangle: ED 2 takes end-tied content, whose end row is on the screen (RFC 8.7, A5)', () => {
+    const removed = vi.fn();
+    manager.onRemoved = removed;
+    manager.insertIframe('a', document.createElement('iframe'), { placement: place('cb=-0;nr') });
+    lineFeeds(30); // the anchor scrolls far into the scrollback
+    terminal.csi.get('J')([2]);
+    expect(removed).toHaveBeenCalledWith('a', 'erased');
+  });
+
+  it('keeps a row inside any content\'s rectangle from collapsing, nr content included (RFC 8.1)', () => {
+    manager.insertIframe('a', document.createElement('iframe'), { placement: place('ct=1;cb=2;nr') });
+    expect([4, 5, 6, 7].map((l) => manager.covers(l))).toEqual([false, true, true, false]);
+  });
+
+  it('erases and marks only the rows content reserved when l=r content ends', () => {
+    terminal.queueWrites = true;
+    manager.insertIframe('nr', document.createElement('iframe'), { placement: place('cb=2;nr') });
+    terminal.flush();
+    const done = vi.fn();
+    manager.vacate('nr', done);
+    terminal.flush();
+    expect(terminal.eraseLines).not.toHaveBeenCalled();
+  });
+
+  it('tells the pane when content under the text appears and when the last goes (its default background then transparent)', () => {
+    const under = vi.fn();
+    manager.onUnderChange = under;
+    manager.insertIframe('over', document.createElement('iframe'), { placement: { ...place('cb=2'), over: true } });
+    expect(under).not.toHaveBeenCalled();
+    manager.insertIframe('a', document.createElement('iframe'), 2);
+    manager.insertIframe('b', document.createElement('iframe'), 2);
+    expect(under.mock.calls).toEqual([[true]]);
+    manager.removeIframe('a', false);
+    manager.removeIframe('b', false);
+    expect(under.mock.calls).toEqual([[true], [false]]);
+    // Hidden with its buffer, it does not count.
+    manager.insertIframe('c', document.createElement('iframe'), 2);
+    terminal.switchBuffer('alternate');
+    expect(under.mock.calls).toEqual([[true], [false], [true], [false]]);
+  });
+
+  it('gives the renderer each covered cell: the topmost under-text mask, and nf from any covering item (RFC 8.4)', () => {
+    terminal.rows = 10;
+    terminal.cols = 20;
+    const changed = vi.fn();
+    manager.contentLayers().onChange(changed);
+    manager.insertIframe('a', document.createElement('iframe'), { placement: place('cb=1;cl=0;cr=9'), blend: { ...DEFAULT_BLEND, mask: { kind: 'default' } } });
+    manager.insertIframe('b', document.createElement('iframe'), { placement: place('cb=0;cl=5;cr=14'), blend: { ...DEFAULT_BLEND, noFg: true } });
+    manager.insertIframe('c', document.createElement('iframe'), { placement: { ...place('cb=0;cl=12;cr=-0'), over: true }, blend: { ...DEFAULT_BLEND, noFg: true } });
+    expect(changed).toHaveBeenCalled();
+    const cover = manager.contentLayers().cover()!;
+    const at = (row: number, col: number) => [cover.mask[row * 20 + col] === -1 ? null : cover.masks[cover.mask[row * 20 + col]].kind, cover.noFg[row * 20 + col]];
+    // Row 4 is the anchor row: a covers columns 0–9 on rows 4 and 5, b (newer, *) columns 5–14 on row 4, c is over the text.
+    expect([at(4, 0), at(4, 6), at(4, 13), at(4, 18), at(5, 6), at(6, 0)]).toEqual([
+      ['default', 0], ['any', 1], ['any', 1], [null, 1], ['default', 0], [null, 0],
+    ]);
+    // Asked again with nothing moved: the same cover, the same version.
+    expect(manager.contentLayers().cover()).toBe(cover);
+    // Maximized content has no mask or nf (RFC 8.9).
+    root.querySelectorAll<HTMLButtonElement>('button.termpaper-maximize-toggle')[1].click();
+    expect(manager.contentLayers().cover()!.noFg[4 * 20 + 6]).toBe(0);
+  });
+
+  it('scales a page that states its size into its rectangle, and maps a press through the scale', () => {
+    const frame = document.createElement('iframe');
+    manager.insertIframe('a', frame, { placement: place('cb=9;cl=0;cr=19'), blend: { ...DEFAULT_BLEND, justify: 'lt' } });
+    manager.setNatural('a', { width: 80, height: 85, statedWidth: true, statedHeight: true });
+    // 160 × 170 px fits 80 × 85 at 2.
+    expect([frame.style.width, frame.style.height, frame.style.transform]).toEqual(['80px', '85px', 'translate(0px, 0px) scale(2, 2)']);
+    const wrapper = items()[0];
+    wrapper.getBoundingClientRect = () => ({ left: 100, top: 50, right: 260, bottom: 220, width: 160, height: 170 } as DOMRect);
+    expect(manager.under('a', 110, 60)).toBe(true);
+  });
+
+  it('freezes a tall item to its screen part, anchored to that part\'s top line (RFC 8.5)', () => {
+    terminal.rows = 10;
+    manager.insertIframe('a', document.createElement('iframe'), { placement: place('cb=-0;nr') });
+    terminal.buffer.active.cursorY = 9;
+    lineFeeds(20); // the span runs from line 4 to line 29; the screen is lines 20–29
+    expect(manager.linesOf('a')).toEqual([4, 29]);
+    const slice = manager.stillSlice('a')!;
+    expect(slice).toEqual({ top: 16 * 17, height: 10 * 17, width: 640 });
+    expect(manager.freezeTo('a', document.createElement('img'), slice)).toBe(true);
+    expect(manager.linesOf('a')).toEqual([20, 29]);
+    // It no longer follows the output.
+    lineFeeds(3);
+    expect(manager.linesOf('a')).toEqual([20, 29]);
+  });
+
+  it('keeps a still of its last screen of rows for content scrolled back when it ends (RFC 8.5, R4)', () => {
+    terminal.rows = 10;
+    manager.insertIframe('a', document.createElement('iframe'), { placement: place('cb=14') });
+    terminal.buffer.active.cursorY = 9;
+    lineFeeds(40);
+    const slice = manager.stillSlice('a')!;
+    expect(slice).toEqual({ top: 5 * 17, height: 10 * 17, width: 640 });
   });
 });

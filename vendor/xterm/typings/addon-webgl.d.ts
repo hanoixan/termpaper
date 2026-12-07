@@ -41,6 +41,12 @@ declare module '@xterm/addon-webgl' {
     public setTransparentBackground(on: boolean): void;
 
     /**
+     * Termpaper line feed content (RFC 8.4, patch 34): the content under and over the text, whose masks
+     * make cells' backgrounds holes and whose nf hides glyphs.
+     */
+    public setContentLayers(layers: any): void;
+
+    /**
      * Activates the addon.
      * @param terminal The terminal the addon is being loaded in.
      */

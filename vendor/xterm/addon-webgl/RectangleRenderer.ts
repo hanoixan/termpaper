@@ -264,7 +264,12 @@ export class RectangleRenderer extends Disposable {
     );
   }
 
-  public updateBackgrounds(model: IRenderModel): void {
+  /**
+   * Termpaper line feed content (RFC 8.4, patch 34): `content` per viewport cell, 0 for none, 1 a hole (the cell's
+   * background matched the mask: none drawn, so the content under the canvas shows), 2 opaque (its background drawn
+   * over the content, the default one included).
+   */
+  public updateBackgrounds(model: IRenderModel, content?: Uint8Array): void {
     const terminal = this._terminal;
     const vertices = this._vertices;
 
@@ -281,33 +286,44 @@ export class RectangleRenderer extends Disposable {
     let fg: number;
     let inverse: boolean;
     let offset: number;
+    let state: number;
+    let currentState: number;
 
     for (y = 0; y < terminal.rows; y++) {
       currentStartX = -1;
       currentBg = 0;
       currentFg = 0;
       currentInverse = false;
+      currentState = 0;
       for (x = 0; x < terminal.cols; x++) {
         modelIndex = ((y * terminal.cols) + x) * RENDER_MODEL_INDICIES_PER_CELL;
         bg = model.cells[modelIndex + RENDER_MODEL_BG_OFFSET];
         fg = model.cells[modelIndex + RENDER_MODEL_FG_OFFSET];
         inverse = !!(fg & FgFlags.INVERSE);
-        if (bg !== currentBg || (fg !== currentFg && (currentInverse || inverse))) {
+        // Termpaper (patch 34): a hole draws no background at all, an opaque cell its own whatever it is.
+        state = content ? content[y * terminal.cols + x] : 0;
+        if (state === 1) {
+          bg = 0;
+          fg = 0;
+          inverse = false;
+        }
+        if (bg !== currentBg || state !== currentState || (fg !== currentFg && (currentInverse || inverse))) {
           // A rectangle needs to be drawn if going from non-default to another color
-          if (currentBg !== 0 || (currentInverse && currentFg !== 0)) {
+          if (currentBg !== 0 || (currentInverse && currentFg !== 0) || currentState === 2) {
             offset = rectangleCount++ * INDICES_PER_RECTANGLE;
-            this._updateRectangle(vertices, offset, currentFg, currentBg, currentStartX, x, y);
+            this._updateRectangle(vertices, offset, currentFg, currentBg, currentStartX, x, y, currentState === 2);
           }
           currentStartX = x;
           currentBg = bg;
           currentFg = fg;
           currentInverse = inverse;
+          currentState = state;
         }
       }
       // Finish rectangle if it's still going
-      if (currentBg !== 0 || (currentInverse && currentFg !== 0)) {
+      if (currentBg !== 0 || (currentInverse && currentFg !== 0) || currentState === 2) {
         offset = rectangleCount++ * INDICES_PER_RECTANGLE;
-        this._updateRectangle(vertices, offset, currentFg, currentBg, currentStartX, terminal.cols, y);
+        this._updateRectangle(vertices, offset, currentFg, currentBg, currentStartX, terminal.cols, y, currentState === 2);
       }
     }
     vertices.count = rectangleCount;
@@ -380,7 +396,7 @@ export class RectangleRenderer extends Disposable {
     vertices.count = rectangleCount;
   }
 
-  private _updateRectangle(vertices: Vertices, offset: number, fg: number, bg: number, startX: number, endX: number, y: number): void {
+  private _updateRectangle(vertices: Vertices, offset: number, fg: number, bg: number, startX: number, endX: number, y: number, opaque = false): void {
     // Termpaper canvas mode (RFC 9): a default background drawn as a rectangle (a cell
     // with extended attributes, such as a bound one) is transparent too, like the viewport's.
     let transparent = false;
@@ -421,7 +437,7 @@ export class RectangleRenderer extends Disposable {
     $r = (($rgba >> 24) & 0xFF) / 255;
     $g = (($rgba >> 16) & 0xFF) / 255;
     $b = (($rgba >> 8 ) & 0xFF) / 255;
-    $a = transparent ? 0 : 1;  // Termpaper canvas mode (RFC 9)
+    $a = transparent && !opaque ? 0 : 1;  // Termpaper canvas mode (RFC 9); over line feed content opaque (patch 34)
 
     this._addRectangle(vertices.attributes, offset, $x1, $y1, (endX - startX) * this._dimensions.device.cell.width, this._dimensions.device.cell.height, $r, $g, $b, $a);
   }

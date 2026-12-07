@@ -48,6 +48,12 @@ interface Fixed {
   cols: number | null;
 }
 
+/** What the renderer reads of the content (vendor patch 34, IContentLayers): the cover now, and when it changed. */
+export interface ContentLayers {
+  cover(): ContentCover | null;
+  onChange(listener: () => void): { dispose(): void };
+}
+
 /** The part of ended content its still holds (RFC 8.5), CSS px within its rectangle. */
 export interface StillSlice {
   top: number;
@@ -129,8 +135,8 @@ export class SegmentManager {
   onPlaced?: (id: string, info: PlacedInfo) => void;
   /** Content under the text appeared in the buffer shown, or the last left it: the pane's default background then goes transparent. */
   onUnderChange?: (on: boolean) => void;
-  /** The content over the viewport's cells changed: the renderer draws again. */
-  onCoverChange?: () => void;
+  /** Told when the content over the viewport's cells changed: the renderer draws again. */
+  private readonly coverListeners = new Set<() => void>();
   private underShown = false;
   private coverVersion = 0;
   private cover: ContentCover | null = null;
@@ -464,9 +470,7 @@ export class SegmentManager {
     const key = [...this.iframes.entries()].map(([id, e]) => (e.resolved ? `${id}:${e.resolved.lines}:${e.resolved.columns}:${e.resolved.ok}:${e.maximized}:${e.fixed ? 1 : 0}` : '')).join('|');
     if (key === this.coverKey) return;
     this.coverKey = key;
-    this.cover = null;
-    this.coverVersion++;
-    this.onCoverChange?.();
+    for (const listener of [...this.coverListeners]) listener();
   }
 
   /**
@@ -478,15 +482,21 @@ export class SegmentManager {
     if (!this.terminal || !this.iframes.size) return null;
     const { cols, rows } = this.terminal;
     const viewportY = this.terminal.buffer.active.viewportY;
-    if (this.cover && this.cover.cols === cols && this.cover.rows === rows && this.coverViewport === viewportY) return this.cover;
+    // Resolved now, at the render, so the cells follow the content in the same frame (not at onRender, after it).
+    const now = [...this.iframes.values()].map((entry) => (
+      entry.maximized || entry.buffer !== this.terminal.buffer.active.type || !(entry.element || entry.picture) ? null : this.resolveEntry(entry)));
+    const key = `${cols}x${rows}@${viewportY}:${now.map((r, i) => (r && r.ok ? `${i}:${r.lines}:${r.columns}` : '')).join('|')}`;
+    if (key === this.coverViewKey) return this.cover;
+    this.coverViewKey = key;
     const masks: DrawMask[] = [];
     const mask = new Int16Array(cols * rows).fill(-1);
     const noFg = new Uint8Array(cols * rows);
     let any = false;
     // In order of making: a newer item lies over an older one.
+    let index = 0;
     for (const entry of this.iframes.values()) {
-      const r = entry.resolved;
-      if (!r || !r.ok || entry.maximized || entry.buffer !== this.terminal.buffer.active.type) continue;
+      const r = now[index++];
+      if (!r || !r.ok) continue;
       const first = Math.max(r.lines[0], viewportY);
       const last = Math.min(r.lines[1], viewportY + rows - 1);
       const c0 = Math.max(r.columns[0], 0);
@@ -502,12 +512,23 @@ export class SegmentManager {
       }
       any = true;
     }
-    this.coverViewport = viewportY;
-    this.cover = any ? { version: this.coverVersion, cols, rows, masks, mask, noFg } : null;
+    this.cover = any ? { version: ++this.coverVersion, cols, rows, masks, mask, noFg } : null;
     return this.cover;
   }
 
-  private coverViewport = -1;
+  /** The content layers the pane's renderer reads (vendor patch 34). */
+  contentLayers(): ContentLayers {
+    return {
+      cover: () => this.contentCover(),
+      onChange: (listener) => {
+        const own = () => listener();
+        this.coverListeners.add(own);
+        return { dispose: () => { this.coverListeners.delete(own); } };
+      },
+    };
+  }
+
+  private coverViewKey = '';
 
   private toggleMaximize(id: string): void {
     const entry = this.iframes.get(id);
@@ -625,7 +646,7 @@ export class SegmentManager {
    */
   linesOf(id: string): [number, number] | null {
     const entry = this.iframes.get(id);
-    if (!entry || entry.marker.isDisposed || entry.buffer !== this.terminal.buffer.active.type) return null;
+    if (!entry || (entry.marker.isDisposed && !entry.anchorGone) || entry.buffer !== this.terminal.buffer.active.type) return null;
     if (entry.maximized) {
       const top = this.terminal.buffer.active.viewportY;
       return [top, top + this.terminal.rows - 1];
@@ -639,7 +660,7 @@ export class SegmentManager {
    */
   rowsBack(id: string): number | null {
     const entry = this.iframes.get(id);
-    if (!entry || entry.marker.isDisposed) return null;
+    if (!entry || (entry.marker.isDisposed && !entry.anchorGone)) return null;
     const buffer = entry.buffer === 'normal' ? this.terminal.buffer.normal : this.terminal.buffer.alternate;
     const lines = this.rectLines(entry);
     return lines ? Math.max(0, buffer.length - (lines[1] + 1)) : null;
@@ -809,7 +830,15 @@ export class SegmentManager {
    * back to the terminal, as a canvas does when its page ends (RFC 9):
    * otherwise focus falls to the body and the shell hears nothing.
    */
+  /** No page under the text has the keyboard now: the canvas takes the pointer again. */
+  private underFocusGone(): void {
+    const active = document.activeElement;
+    const held = [...this.iframes.values()].some((e) => !e.placement.over && e.element && e.element === active);
+    if (!held) this.root.querySelector('.xterm-screen')?.classList.remove('termpaper-under-focused');
+  }
+
   private releaseFocus(entry: TrackedIframe): void {
+    if (!entry.placement.over) queueMicrotask(() => this.underFocusGone());
     const active = document.activeElement;
     if (entry.element) releaseFrameHold();
     if (active && entry.wrapper.contains(active)) this.terminal.focus();
@@ -880,6 +909,8 @@ export class SegmentManager {
     if (!entry || !element) return false;
     expectFrameFocus(element, press ? () => { this.giveKeyboard(id); } : undefined);
     if (entry.shield) entry.shield.style.display = 'none';
+    // Under the text, the canvas passes the pointer to the page while it has the keyboard (RFC 8.9: modal focus).
+    if (!entry.placement.over) entry.wrapper.parentElement?.classList.add('termpaper-under-focused');
     element.focus();
     element.contentWindow?.focus();
     return true;
@@ -1007,7 +1038,10 @@ export class SegmentManager {
     // only lost the focus (the frame is still the active element).
     frame.addEventListener('blur', () => {
       setTimeout(() => {
-        if (document.activeElement !== frame && this.iframes.get(id)?.element === frame) shield.style.display = '';
+        if (document.activeElement !== frame && this.iframes.get(id)?.element === frame) {
+          shield.style.display = '';
+          this.underFocusGone();
+        }
       }, 0);
     });
     return shield;

@@ -1,3 +1,5 @@
+import { DrawMask } from 'common/canvas/Types';
+
 /**
  * Termpaper canvas mode (RFC 9): what the texture pass reads. Mirrors
  * src/canvas/provider.ts in Termpaper; keep the two identical.
@@ -24,6 +26,27 @@ export interface ITextureInfo {
   readonly edges: string;
   readonly noFg: boolean;
   readonly tint: boolean;
+}
+
+/**
+ * Termpaper line feed content under and over the text (RFC 8.4, patch 34): per viewport cell, the topmost
+ * under-text item's mask (an index into `masks`, -1 for none) and whether a covering item hides the glyph (`nf`).
+ * Mirrors ContentCover in Termpaper's src/segment-manager.ts.
+ */
+export interface IContentCover {
+  readonly version: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly masks: readonly DrawMask[];
+  readonly mask: Int16Array;
+  readonly noFg: Uint8Array;
+}
+
+export interface IContentLayers {
+  /** The cover now, asked at each render; null when no content covers a cell. */
+  cover(): IContentCover | null;
+  /** The cover changed outside a render (content placed, moved or gone): draw again. */
+  onChange(listener: () => void): { dispose(): void };
 }
 
 export interface ITextureProvider {
