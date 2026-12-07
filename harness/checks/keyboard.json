@@ -693,7 +693,34 @@
             "action": "paste",
             "answer": "yes"
           },
-          "expect": "\"bindings\":\\{([^\"}]|\"[^p\"][^\"]*\"|\"p[^a\"][^\"]*\")*\\},.*\"shown\":\"Ctrl\\+V, Ctrl\\+Shift\\+V\""
+          "expect": "\"bindings\":\\{([^\"}]|\"[^p\"][^\"]*\"|\"p[^a\"][^\"]*\")*\\},.*\"shown\":\"Ctrl\\+V, Ctrl\\+Shift\\+V\"",
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "keys.capture",
+          "params": {
+            "op": "revert",
+            "action": "paste",
+            "answer": "yes"
+          },
+          "expect": "\"bindings\":\\{([^\"}]|\"[^p\"][^\"]*\"|\"p[^a\"][^\"]*\")*\\},.*\"shown\":\"Ctrl\\+Shift\\+V\"",
+          "platforms": [
+            "linux"
+          ]
+        },
+        {
+          "method": "keys.capture",
+          "params": {
+            "op": "revert",
+            "action": "paste",
+            "answer": "yes"
+          },
+          "expect": "\"bindings\":\\{([^\"}]|\"[^p\"][^\"]*\"|\"p[^a\"][^\"]*\")*\\},.*\"shown\":\"Cmd\\+V, Ctrl\\+Shift\\+V\"",
+          "platforms": [
+            "macos"
+          ]
         },
         {
           "method": "keys.capture",

@@ -8,7 +8,7 @@
     {
       "id": "start",
       "title": "A window at its shell's prompt, its cursor the default's from the start",
-      "text": "In a fresh profile, Settings untouched (settings.json has no cursor setting yet): the default shell starts from the launch window (its New Shell clicked while no window has the focus), and its pane's cursor is the default's at once, a vertical line blinking 500 ms on and 500 ms off with the focus, a faint one without it. First as a person sees it: the pane given the focus as a click on it gives it (the harness's stand-in for the window's focus, and the window's focus event), nothing of xterm's set or started again, it is drawn focused and blinks from the renderer's own timer. Its shell then sets a long title, and the window is made 900 by 600 px, so a dozen tabs overflow its strip.",
+      "text": "In a fresh profile, Settings untouched (settings.json has no cursor setting yet): the default shell starts from the launch window (its New Shell clicked while no window has the focus), and its pane's cursor is the default's at once, a vertical line blinking 500 ms on and 500 ms off with the focus, a faint one without it. First as a person sees it: the pane given the focus as a click on it gives it (the harness's stand-in for the window's focus, and the window's focus event), nothing of xterm's set or started again, it is drawn focused and blinks from the renderer's own timer. Its shell then sets a long title (on Linux its prompt first made plain, so the prompt does not set the title back), and the window is made 900 by 600 px, so a dozen tabs overflow its strip.",
       "kind": "auto",
       "run": [
         {
@@ -82,10 +82,18 @@
         {
           "method": "pane.run",
           "params": {
+            "command": "PROMPT_COMMAND=; PS1='$ '; printf '\\033]0;ui-design a very long title for the middle ellipsis, its start and its end kept\\007'"
+          },
+          "platforms": [
+            "linux"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
             "command": "printf '\\033]0;ui-design a very long title for the middle ellipsis, its start and its end kept\\007'"
           },
           "platforms": [
-            "linux",
             "macos"
           ]
         },
