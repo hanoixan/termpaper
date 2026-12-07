@@ -1858,6 +1858,113 @@
       ]
     },
     {
+      "id": "search-shift-insert",
+      "title": "Shift+Insert pastes into Settings' search, as in a native field",
+      "text": "With the system's clipboard holding another program's text: Settings opened, its search selected (no typing) and Shift+Insert pressed through the system's input path. Shift+Insert is no longer one of Termpaper's Paste keys by default, so the engine's own paste puts the text in, as in any native field: the key gives the selected field typing (settings-keynav.ts) and the text lands. Windows and Linux; not on Wayland, nor where the system clipboard cannot be used (as the system step).",
+      "kind": "auto",
+      "platforms": [
+        "windows",
+        "linux",
+        "wsl"
+      ],
+      "watches": [
+        "src/settings-keynav.ts",
+        "src/context-menu.ts",
+        "src/keys/clipboard-keys.ts",
+        "src/keys/bindings.ts"
+      ],
+      "run": [
+        {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
+          "method": "app.clipboardAccess",
+          "expect": "\"access\":\"(alwaysAllow|none|x11)\"",
+          "require": true
+        },
+        {
+          "method": "harness.clipboardSet",
+          "params": {
+            "text": "search-ins-{{run}}"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel-open",
+            "timeoutMs": 5000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "ui.type",
+          "params": {
+            "selector": ".settings-search",
+            "text": ""
+          }
+        },
+        {
+          "method": "ui.select",
+          "params": {
+            "selector": ".settings-search"
+          }
+        },
+        {
+          "method": "os.key",
+          "params": {
+            "key": "Insert",
+            "shift": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-search"
+          },
+          "expect": "\"value\":\"search-ins-{{run}}\""
+        },
+        {
+          "method": "ui.type",
+          "params": {
+            "selector": ".settings-search",
+            "text": ""
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel-open",
+            "gone": true,
+            "timeoutMs": 5000
+          }
+        }
+      ]
+    },
+    {
       "id": "clipboard-back",
       "title": "The clipboard's text from before the run is put back",
       "text": "However the system clipboard step went (the harness's finish does it again if a step left it out).",

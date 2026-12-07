@@ -597,7 +597,7 @@
             "chord": "Ctrl+Shift+T",
             "answer": "yes"
           },
-          "expect": "\"bindings\":\\{\"newTab\":\\[\\],\"openSettings\":\\[\"Ctrl\\+Comma\",\"Ctrl\\+Shift\\+T\"\\]\\}",
+          "expect": "\"bindings\":\\{(\"newTab\":\\[\\],\"openSettings\":\\[\"Ctrl\\+Comma\",\"Ctrl\\+Shift\\+T\"\\]|\"openSettings\":\\[\"Ctrl\\+Comma\",\"Ctrl\\+Shift\\+T\"\\],\"newTab\":\\[\\])\\}",
           "platforms": [
             "windows",
             "linux"
@@ -610,7 +610,7 @@
             "chord": "Cmd+T",
             "answer": "yes"
           },
-          "expect": "\"bindings\":\\{\"newTab\":\\[\\],\"openSettings\":\\[\"Cmd\\+Comma\",\"Cmd\\+T\"\\]\\}",
+          "expect": "\"bindings\":\\{(\"newTab\":\\[\\],\"openSettings\":\\[\"Cmd\\+Comma\",\"Cmd\\+T\"\\]|\"openSettings\":\\[\"Cmd\\+Comma\",\"Cmd\\+T\"\\],\"newTab\":\\[\\])\\}",
           "platforms": [
             "macos"
           ]
@@ -622,7 +622,7 @@
             "chord": "Ctrl+R",
             "answer": "escape"
           },
-          "expect": "\"asked\":\"Programs commonly use Ctrl\\+R: it searches a shell's history\\. Bound here, no program in a pane gets it\\.\",\"bindings\":\\{\"newTab\":\\[\\],.*\"settingsOpen\":true"
+          "expect": "\"asked\":\"Programs commonly use Ctrl\\+R: it searches a shell's history\\. Bound here, no program in a pane gets it\\.\",\"bindings\":\\{[^}]*\"newTab\":\\[\\][,}].*\"settingsOpen\":true"
         },
         {
           "method": "keys.capture",
@@ -631,7 +631,7 @@
             "chord": "Ctrl+R",
             "answer": "yes"
           },
-          "expect": "\"bindings\":\\{\"newTab\":\\[\"Ctrl\\+R\"\\],"
+          "expect": "\"bindings\":\\{[^}]*\"newTab\":\\[\"Ctrl\\+R\"\\][,}]"
         },
         {
           "method": "keys.capture",
@@ -648,7 +648,7 @@
             "action": "paste",
             "chord": "Ctrl+Shift+V"
           },
-          "expect": "\"asked\":null,\"bindings\":\\{.*\"paste\":\\[\"Ctrl\\+V\"\\]\\}.*\"shown\":\"Ctrl\\+V\"",
+          "expect": "\"asked\":null,\"bindings\":\\{[^}]*\"paste\":\\[\"Ctrl\\+V\"\\][,}].*\"shown\":\"Ctrl\\+V\"",
           "platforms": [
             "windows"
           ]
@@ -660,7 +660,7 @@
             "action": "paste",
             "chord": "Ctrl+Shift+V"
           },
-          "expect": "\"asked\":null,\"bindings\":\\{.*\"paste\":\\[\\]\\}.*\"shown\":\"\"",
+          "expect": "\"asked\":null,\"bindings\":\\{[^}]*\"paste\":\\[\\][,}].*\"shown\":\"\"",
           "platforms": [
             "linux"
           ]
@@ -672,7 +672,7 @@
             "action": "paste",
             "chord": "Ctrl+Shift+V"
           },
-          "expect": "\"asked\":null,\"bindings\":\\{.*\"paste\":\\[\"Cmd\\+V\"\\]\\}.*\"shown\":\"Cmd\\+V\"",
+          "expect": "\"asked\":null,\"bindings\":\\{[^}]*\"paste\":\\[\"Cmd\\+V\"\\][,}].*\"shown\":\"Cmd\\+V\"",
           "platforms": [
             "macos"
           ]
@@ -693,7 +693,7 @@
             "action": "paste",
             "answer": "yes"
           },
-          "expect": "\"bindings\":\\{\"newTab\":\\[\"Ctrl\\+R\"\\],\"openSettings\":\\[[^\\]]*\\],\"closeTab\":\\[[^\\]]*\\]\\},.*\"shown\":\"[^\"]*Ctrl\\+Shift\\+V\""
+          "expect": "\"bindings\":\\{([^\"}]|\"[^p\"][^\"]*\"|\"p[^a\"][^\"]*\")*\\},.*\"shown\":\"Ctrl\\+V, Ctrl\\+Shift\\+V\""
         },
         {
           "method": "keys.capture",
@@ -759,14 +759,16 @@
         {
           "method": "keys.capture",
           "params": {
-            "op": "open"
+            "op": "open",
+            "still": ".settings-key-row[data-action=\"newTab\"] .settings-key-add"
           },
-          "expect": "\"opened\":true"
+          "expect": "\"opened\":true,\"still\":true"
         },
         {
-          "method": "ui.scrollTo",
+          "method": "ui.query",
           "params": {
-            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-add"
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-add",
+            "rects": true
           }
         },
         {
@@ -820,6 +822,14 @@
             "selector": ".settings-key-clash-no"
           },
           "platforms": ["windows", "linux", "wsl"]
+        },
+        {
+          "method": "keys.capture",
+          "params": {
+            "op": "open",
+            "still": ".settings-key-row[data-action=\"newTab\"] .settings-key-add"
+          },
+          "expect": "\"still\":true"
         },
         {
           "method": "os.mouse",

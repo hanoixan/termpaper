@@ -9,9 +9,10 @@
  * - Left from a control goes to its section's entry in the table of contents; Right from an entry to its
  *   section's first control. A slider keeps Left and Right (they move it). Right in the content goes nowhere.
  * - A text field arrived at (Tab, the arrows) is selected: it takes no text. Enter, or a printable key (which
- *   goes in, at the end), gives it typing; so does a press on it with the pointer, or a paste key. Typing,
- *   every key but Tab, Enter and Esc is the field's; Enter or Esc commits and goes back to selection, the
- *   field still selected. (Esc in selection is the panel's own: `escape` says whether it was taken here.)
+ *   goes in, at the end), gives it typing; so does a press on it with the pointer, or a paste key (Ctrl+V,
+ *   Cmd+V, Ctrl+Shift+V, Shift+Insert). Typing, every key but Tab, Enter and Esc is the field's; Enter or Esc
+ *   commits and goes back to selection, the field still selected. (Esc in selection is the panel's own:
+ *   `escape` says whether it was taken here.)
  * - Enter on a selected box ticks it, as Space does; on a list it opens it (Space does too).
  * Every look is Termpaper's (settings.css; context-menu.ts's ring, which a field being typed in does not have).
  */
@@ -182,8 +183,10 @@ export class KeyNav {
         at.dispatchEvent(new InputEvent('input', { bubbles: true, data: e.key, inputType: 'insertText' }));
         return;
       }
-      // A paste key: the field types, and the paste goes in.
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v') {
+      // A paste key: the field types, and the paste goes in (Shift+Insert: the engine's own paste, as in any
+      // native field; it is no longer one of Termpaper's Paste keys by default).
+      const shiftInsert = e.key === 'Insert' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
+      if (shiftInsert || ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v')) {
         this.type(at);
         return;
       }

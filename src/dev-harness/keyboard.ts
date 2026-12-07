@@ -7,7 +7,7 @@
  * - `keys.capture`: Settings > Keyboard used as the user does, its key bindings' fold-out opened: an action's
  *   + pressed and a key pressed on it (`op` add, the default), a key's − (remove), its ↺ (revert) or Reset all
  *   keys (resetAll); the question that raises read and answered; the bindings saved after. `op` open: the
- *   fold-out opened, nothing else.
+ *   fold-out opened, nothing else; with `still`, that element too, waited for until it stays put.
  * - `keys.press`: a chord pressed at the document (outside a pane), as the user's key; and where the keyboard is.
  * - `keys.settingsNav`: Settings' (or the open Pane Settings') selection and typing (settings-keynav.ts) used
  *   from the keyboard: the arrows through the table of contents and the settings, a text field's typing.
@@ -137,7 +137,34 @@ export async function keysCapture(params: Record<string, unknown>) {
   // The key bindings' fold-out opened, as the user opens it.
   const fold = panel.querySelector<HTMLButtonElement>('[data-section="keyboard"] .settings-expander[aria-expanded="false"]');
   fold?.click();
-  if (op === 'open') return { opened: !!panel.querySelector('[data-section="keyboard"] .settings-expander[aria-expanded="true"]') };
+  if (op === 'open') {
+    const opened = !!panel.querySelector('[data-section="keyboard"] .settings-expander[aria-expanded="true"]');
+    // With `still`: that element scrolled into view, and waited for until it stays where it is, the panel's
+    // slide in finished (its animations done) and two reads of its box 100 ms apart the same, for a click
+    // through the system's input path at its place (os.mouse takes the place at once).
+    const sel = typeof params.still === 'string' ? params.still : null;
+    if (!sel) return { opened };
+    const el = panel.querySelector<HTMLElement>(sel);
+    if (!el) throw new Error(`nothing matches ${sel}`);
+    el.scrollIntoView({ block: 'center' });
+    const start = performance.now();
+    const box = () => { const r = el.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`; };
+    const first = box();
+    let animating = 0;
+    for (const a of panel.getAnimations({ subtree: true })) {
+      animating++;
+      await Promise.race([a.finished.catch(() => {}), pause(3000)]);
+    }
+    let last = box();
+    let still = false;
+    for (let i = 0; i < 50 && !still; i++) {
+      await pause(100);
+      const now = box();
+      still = now === last;
+      last = now;
+    }
+    return { opened, still, first, at: last, moved: first !== last, animating, waitedMs: Math.round(performance.now() - start) };
+  }
   const row = panel.querySelector<HTMLElement>(`.settings-key-row[data-action="${action}"]`);
   if (!row && op !== 'resetAll') throw new Error(`no Keyboard row for ${action}`);
   let waiting: string | null = null;
