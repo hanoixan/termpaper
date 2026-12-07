@@ -1,0 +1,9 @@
+#!/bin/sh
+# Termpaper's .deb: withdraws Termpaper as x-terminal-emulator when it is removed (not upgraded).
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
+    if command -v update-alternatives >/dev/null 2>&1; then
+        update-alternatives --remove x-terminal-emulator /usr/bin/termpaper || true
+    fi
+fi
+exit 0

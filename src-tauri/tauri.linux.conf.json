@@ -15,7 +15,9 @@
     "linux": {
       "deb": {
         "section": "utils",
-        "desktopTemplate": "linux/termpaper.desktop"
+        "desktopTemplate": "linux/termpaper.desktop",
+        "postInstallScript": "linux/deb/postinst",
+        "preRemoveScript": "linux/deb/prerm"
       },
       "rpm": {
         "release": "1",

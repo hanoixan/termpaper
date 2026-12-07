@@ -38,7 +38,26 @@ pub struct Args {
     /// Windows: the waiter -W leaves, holding the connection it inherited (its handle)
     #[arg(long, hide = true)]
     pub spawn_waiter: Option<String>,
+    /// Open a new Termpaper window running COMMAND, and return at once (as -W): what a desktop's
+    /// terminal launcher asks of its terminal (xdg-terminal-exec, x-terminal-emulator). Everything
+    /// after -e (or after --) is the command
+    #[arg(short = 'e', value_name = "COMMAND", num_args = 0.., allow_hyphen_values = true)]
+    pub exec: Option<Vec<String>>,
+    /// Run the command after -- (or -e) with no window at all: its output passes through, and
+    /// Termpaper exits with its exit code. For scripts: termpaper --silent -- COMMAND [ARGS...]
+    #[arg(long)]
+    pub silent: bool,
+    /// A title for the window (x-terminal-emulator's -T): accepted, not used yet
+    #[arg(short = 'T', long, value_name = "TITLE", hide = true)]
+    pub title: Option<String>,
 }
+
+/// The flags after which the rest of the line is the command, word for word.
+const COMMAND_MARKERS: [&str; 4] = ["-w", "-W", "-e", "--"];
+
+/// How `--silent` was used wrongly.
+pub const SILENT_USAGE: &str =
+    "--silent needs a command after -- (or -e): termpaper --silent -- COMMAND [ARGS...]";
 
 /// Whether `termpaper -w`/`-W` waits for the command (`Wait`) or returns at once (`Detach`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,9 +74,9 @@ pub struct Spawn {
 }
 
 impl Args {
-    /// Parses a command line (the program first). Everything after the first `-w` or `-W` is the
-    /// command, taken as it is, flags and all (`termpaper -w ls -la --color`): only what comes
-    /// before it is Termpaper's.
+    /// Parses a command line (the program first). Everything after the first `-w`, `-W`, `-e` or
+    /// `--` is the command, taken as it is, flags and all (`termpaper -w ls -la --color`): only what
+    /// comes before it is Termpaper's.
     pub fn parse_line<I, T>(line: I) -> Result<Args, clap::Error>
     where
         I: IntoIterator<Item = T>,
@@ -67,7 +86,7 @@ impl Args {
         let at = line
             .iter()
             .skip(1)
-            .position(|a| a == "-w" || a == "-W")
+            .position(|a| COMMAND_MARKERS.iter().any(|m| a == m))
             .map(|i| i + 1);
         let Some(at) = at else {
             return Args::try_parse_from(line);
@@ -79,14 +98,35 @@ impl Args {
             .collect();
         if line[at] == "-w" {
             args.wait = Some(command);
-        } else {
+        } else if line[at] == "-W" {
             args.detach = Some(command);
+        } else {
+            args.exec = Some(command);
         }
         Ok(args)
     }
 
-    /// What `-w`/`-W` asked for, if either was given.
+    /// The command `--silent` runs (None without `--silent`); an error for `--silent` with no
+    /// command, or with `-w`/`-W` (which open a window).
+    pub fn silent_command(&self) -> Result<Option<Vec<String>>, &'static str> {
+        if !self.silent {
+            return Ok(None);
+        }
+        match &self.exec {
+            Some(command)
+                if !command.is_empty() && self.wait.is_none() && self.detach.is_none() =>
+            {
+                Ok(Some(command.clone()))
+            }
+            _ => Err(SILENT_USAGE),
+        }
+    }
+
+    /// What `-w`/`-W` asked for, if either was given; `-e`/`--` (without `--silent`) asks as `-W`.
     pub fn spawn(&self) -> Option<Spawn> {
+        if self.silent {
+            return None;
+        }
         match (&self.wait, &self.detach) {
             (Some(command), _) => Some(Spawn {
                 mode: SpawnMode::Wait,
@@ -96,7 +136,10 @@ impl Args {
                 mode: SpawnMode::Detach,
                 command: command.clone(),
             }),
-            (None, None) => None,
+            (None, None) => self.exec.as_ref().map(|command| Spawn {
+                mode: SpawnMode::Detach,
+                command: command.clone(),
+            }),
         }
     }
 }
@@ -182,6 +225,59 @@ mod tests {
             spawn_of(&["termpaper", "-W", "-w", "x"]),
             detach(&["-w", "x"])
         );
+    }
+
+    #[test]
+    fn dash_e_and_dash_dash_open_a_window_and_return_as_dash_capital_w() {
+        assert_eq!(spawn_of(&["termpaper", "-e", "top"]), detach(&["top"]));
+        assert_eq!(
+            spawn_of(&["termpaper", "--", "vim", "-R", "--", "f"]),
+            detach(&["vim", "-R", "--", "f"])
+        );
+        assert_eq!(spawn_of(&["termpaper", "-e"]), detach(&[]));
+        assert_eq!(
+            spawn_of(&["termpaper", "-e", "ls", "-w", "x"]),
+            detach(&["ls", "-w", "x"])
+        );
+        // x-terminal-emulator's caller gives a title first.
+        let args = Args::parse_line(["termpaper", "-T", "Mail", "-e", "mutt"]).unwrap();
+        assert_eq!(args.title.as_deref(), Some("Mail"));
+        assert_eq!(args.spawn(), detach(&["mutt"]));
+    }
+
+    #[test]
+    fn silent_runs_the_command_after_dash_dash_or_dash_e_and_opens_nothing() {
+        let args =
+            Args::parse_line(["termpaper", "--silent", "--", "git", "status", "-s"]).unwrap();
+        assert_eq!(
+            args.silent_command(),
+            Ok(Some(vec!["git".into(), "status".into(), "-s".into()]))
+        );
+        assert_eq!(args.spawn(), None, "a silent run asks for no window");
+        let args = Args::parse_line(["termpaper", "--silent", "-e", "make", "--silent"]).unwrap();
+        assert_eq!(
+            args.silent_command(),
+            Ok(Some(vec!["make".into(), "--silent".into()]))
+        );
+        let args = Args::parse_line(["termpaper", "--", "x", "--silent"]).unwrap();
+        assert_eq!(
+            args.silent_command(),
+            Ok(None),
+            "the command's own --silent"
+        );
+    }
+
+    #[test]
+    fn silent_without_a_command_is_a_mistake() {
+        for line in [
+            &["termpaper", "--silent"][..],
+            &["termpaper", "--silent", "--"],
+            &["termpaper", "--silent", "-w", "top"],
+            &["termpaper", "--silent", "-W", "top"],
+        ] {
+            let args = Args::parse_line(line).unwrap();
+            assert_eq!(args.silent_command(), Err(SILENT_USAGE), "{line:?}");
+        }
     }
 
     #[test]

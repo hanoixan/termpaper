@@ -8,6 +8,9 @@
       "app",
       "dmg"
     ],
-    "category": "DeveloperTool"
+    "category": "DeveloperTool",
+    "macOS": {
+      "infoPlist": "macos/Info.plist"
+    }
   }
 }
