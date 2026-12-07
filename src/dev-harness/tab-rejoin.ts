@@ -2,7 +2,7 @@
  * The dev harness's half of a tab dropped into another window (harness/checks/tab-rejoin.json), through the
  * page's own events, with no window focused. Rust's `tab.dropOnWindow` asks the window the tab goes to where
  * on its strip to drop it (`tab.dropPoint`), then the window it comes from to drag it there (`tab.tearTo`):
- * a press on the tab, moves off the strip carrying the drop's screen point, and a release, as a mouse gives
+ * a press on the tab, moves off the strip and the page carrying the drop's screen point, and a release, as a mouse gives
  * them. What happens after the release is the app's own: the tear-off, the drop announced to the windows,
  * and the one under the pointer taking it.
  */
@@ -59,19 +59,21 @@ export async function tearTo(params: Record<string, unknown>) {
   // As the drag measures it at the press (tab-drag.ts attachTab).
   const slotLeft = s.querySelector<HTMLElement>('.titlebar-tab')?.getBoundingClientRect().left ?? t.left;
   const anchor = { x: slotLeft + (x0 - t.left), y: y0 };
-  // Off the strip: well below it, in the window's panes.
+  // Off the strip and off the page, as a real pointer over another window (or none) is: a point in this
+  // page's panes would drop the tab into the pane there (pane-drop.ts) instead of tearing it off.
   const off = Math.min(window.innerHeight - 4, s.getBoundingClientRect().bottom + 120);
+  const outX = window.innerWidth + 200;
   const ev = (type: string, clientX: number, clientY: number, sx: number, sy: number, buttons: number) =>
     new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, screenX: sx, screenY: sy, button: 0, buttons });
   tab.dispatchEvent(ev('mousedown', x0, y0, x0, y0, 1));
   document.dispatchEvent(ev('mousemove', x0 + 10, y0 + 10, x0 + 10, y0 + 10, 1));
   await pause(60);
   for (let i = 0; i < 4; i++) {
-    document.dispatchEvent(ev('mousemove', x0, off, screenX, screenY, 1));
+    document.dispatchEvent(ev('mousemove', outX, off, screenX, screenY, 1));
     await pause(60);
   }
   // The other windows have the last move (and their placeholder) before the drop.
   await pause(300);
-  document.dispatchEvent(ev('mouseup', x0, off, screenX, screenY, 0));
+  document.dispatchEvent(ev('mouseup', outX, off, screenX, screenY, 0));
   return { from, dragged: tab.dataset.tabId ?? null, anchor };
 }
