@@ -7,11 +7,15 @@
 //! pipe whose name carries the user's SID, made with a DACL that lets in that user alone, refusing
 //! remote clients, the first instance made with FILE_FLAG_FIRST_PIPE_INSTANCE (so a pipe someone
 //! else made first is never served on), and each side checks the other process's user (the client
-//! connects at the identification level only). An elevated app listens on no pipe: an unelevated
-//! caller would run commands elevated through it.
+//! connects at the identification level only). An elevated app serves no `-w`/`-W` pipe: an
+//! unelevated caller would run commands elevated through it.
 //!
 //! The app takes the channel as it starts (`instance::claim`): a later plain launch finds it there
-//! and hands itself over.
+//! and hands itself over. On Windows an elevated launch (Run as administrator) and an unelevated one
+//! claim different channels (`launch_leaf`): the windows opened as Administrator share one elevated
+//! app, the others one unelevated app, and neither ever hands a launch to the other. The elevated
+//! channel's pipe carries a High mandatory label (no read or write up), so only an elevated process
+//! can open it, and each side checks the other's elevation (`elevation_refusal`).
 //!
 //! No network, no ports, nothing a web page can reach. A run with a profile of its own (`--profile`,
 //! every self-test run) has a channel of its own, named after the profile's folder, and never
@@ -25,6 +29,9 @@ use std::path::{Path, PathBuf};
 pub struct Channel {
     /// The socket's path (Linux, macOS) or the pipe's name (Windows).
     pub address: PathBuf,
+    /// Windows: the elevated launch channel, which only an elevated app serves and only elevated
+    /// launches reach (`launch_leaf`). Always false elsewhere, and for `-w`/`-W`'s channel.
+    pub elevated: bool,
 }
 
 impl Channel {
@@ -146,6 +153,16 @@ fn leaf_of(identifier: &str, profile: Option<&Path>) -> String {
         None => format!("spawn{id}"),
         Some(p) => format!("spawn{id}-{}", profile_key(p)),
     }
+}
+
+/// The end of the launch channel's pipe name (Windows; after `termpaper-<user SID>-`): per logon
+/// session, and per elevation, so an elevated launch and an unelevated one never find each other's
+/// app (the owner's ruling of 2026-12-06: windows opened as Administrator share one elevated app,
+/// the others one unelevated app). Termpaper's own unelevated name is unchanged from before.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn launch_leaf(session: u32, elevated: bool, identifier: &str) -> String {
+    let elevation = if elevated { "-elevated" } else { "" };
+    format!("{session}-launch{elevation}{}", identity_suffix(identifier))
 }
 
 #[cfg(unix)]
@@ -326,6 +343,7 @@ mod unix {
     pub fn channel_in(runtime: &Path, profile: Option<&Path>) -> Channel {
         Channel {
             address: runtime.join(format!("{}.sock", leaf(profile))),
+            elevated: false,
         }
     }
 
@@ -659,6 +677,14 @@ mod windows {
         Ok(buf)
     }
 
+    /// Whether `token` is elevated (TOKEN_ELEVATION: one u32, TokenIsElevated); unknown counts as
+    /// not.
+    fn token_elevated(token: Handle) -> bool {
+        token_info(token, TOKEN_ELEVATION)
+            .map(|info| info.first().is_some_and(|&w| w & 0xffff_ffff != 0))
+            .unwrap_or(false)
+    }
+
     fn token_of(process: Handle) -> io::Result<Owned> {
         let mut token = 0;
         if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
@@ -692,6 +718,8 @@ mod windows {
         pub app_container: bool,
         /// A restricted token (a sandbox's, with restricting SIDs).
         pub restricted: bool,
+        /// An elevated token (Run as administrator).
+        pub elevated: bool,
         /// The program it runs.
         pub image: PathBuf,
     }
@@ -725,11 +753,13 @@ mod windows {
             .map(|info| info.first().is_some_and(|&w| w & 0xffff_ffff != 0))
             .unwrap_or(true);
         let restricted = unsafe { IsTokenRestricted(token.0) } != 0;
+        let elevated = token_elevated(token.0);
         Ok(Peer {
             user: user_sid(process)?,
             integrity,
             app_container,
             restricted,
+            elevated,
             image: image_of(process)?,
         })
     }
@@ -767,6 +797,27 @@ mod windows {
             return Some("it runs with a restricted token".into());
         }
         None
+    }
+
+    /// Why a peer elevated as `peer_elevated` may not be at the other end of a channel elevated as
+    /// `channel_elevated`, if it may not: the server must be as elevated as the launch channel says
+    /// (an elevated launch never hands itself to an unelevated app, nor the other way); a caller on
+    /// the elevated channel must be elevated (the pipe's label already keeps others out). A caller
+    /// on an unelevated channel may be elevated, as before (`refusal`).
+    pub fn elevation_refusal(
+        peer_elevated: bool,
+        channel_elevated: bool,
+        expect: Expect,
+    ) -> Option<String> {
+        match (expect, peer_elevated, channel_elevated) {
+            (Expect::Server, true, false) => {
+                Some("it runs elevated, and this launch does not".into())
+            }
+            (Expect::Server, false, true) | (Expect::Caller, false, true) => {
+                Some("it does not run elevated, and this channel is the elevated one".into())
+            }
+            _ => None,
+        }
     }
 
     /// Which program may be at the other end: the server must be this Termpaper (or the one
@@ -826,13 +877,7 @@ mod windows {
 
     /// Whether this process runs elevated.
     pub fn elevated() -> bool {
-        let Ok(token) = token_of(unsafe { GetCurrentProcess() }) else {
-            return false;
-        };
-        // TOKEN_ELEVATION: one u32, TokenIsElevated.
-        token_info(token.0, TOKEN_ELEVATION)
-            .map(|info| info.first().is_some_and(|&w| w & 0xffff_ffff != 0))
-            .unwrap_or(false)
+        token_of(unsafe { GetCurrentProcess() }).is_ok_and(|token| token_elevated(token.0))
     }
 
     /// The user's runtime folder of Termpaper's (bash and zsh's startup files are not needed on
@@ -860,20 +905,27 @@ mod windows {
                 current_user()?,
                 leaf(profile)
             )),
+            elevated: false,
         })
     }
 
     /// The channel a plain launch claims (`instance`): per user and per logon session, as the
     /// single-instance mutex was (`Local\`), so a launch in another session of the user's (Remote
-    /// Desktop) gets an app of its own there, not a window in a session it cannot see.
+    /// Desktop) gets an app of its own there, not a window in a session it cannot see; and per
+    /// elevation (`launch_leaf`), so a launch run as administrator reaches only the elevated app.
     pub fn launch_channel() -> io::Result<Channel> {
+        launch_channel_as(elevated())
+    }
+
+    /// `launch_channel` for a launch elevated as `elevated`.
+    pub fn launch_channel_as(elevated: bool) -> io::Result<Channel> {
         Ok(Channel {
             address: PathBuf::from(format!(
-                r"\\.\pipe\termpaper-{}-{}-launch{}",
+                r"\\.\pipe\termpaper-{}-{}",
                 current_user()?,
-                current_session()?,
-                identity_suffix(crate::IDENTIFIER)
+                launch_leaf(current_session()?, elevated, crate::IDENTIFIER)
             )),
+            elevated,
         })
     }
 
@@ -883,7 +935,7 @@ mod windows {
     }
 
     /// Whether process `pid`, at the other end, may be (`refusal`): an error saying why not.
-    fn trusted(pid: u32, what: &str, expect: Expect) -> io::Result<()> {
+    fn trusted(pid: u32, what: &str, expect: Expect, elevated_channel: bool) -> io::Result<()> {
         let peer = process_peer(pid).map_err(|e| {
             io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -893,6 +945,7 @@ mod windows {
         let own = std::env::current_exe()?;
         let trust = trusted_server(std::env::var_os(TRUST_SERVER));
         let why = refusal(&peer, &current_user()?)
+            .or_else(|| elevation_refusal(peer.elevated, elevated_channel, expect))
             .or_else(|| image_refusal(&peer.image, expect, &own, trust.as_deref()));
         match why {
             None => Ok(()),
@@ -964,6 +1017,8 @@ mod windows {
     /// The pipe's name and DACL, which every instance is made with.
     struct Pipe {
         name: Vec<u16>,
+        /// The elevated launch channel's (`Channel::elevated`): its callers must be elevated.
+        elevated: bool,
         /// The DACL's descriptor (LocalFree'd on drop).
         descriptor: *mut std::ffi::c_void,
     }
@@ -1034,7 +1089,7 @@ mod windows {
             {
                 return Err(io::Error::last_os_error());
             }
-            trusted(peer, "a caller", Expect::Caller)?;
+            trusted(peer, "a caller", Expect::Caller, self.elevated)?;
             Ok(Conn { file, peer })
         }
     }
@@ -1067,14 +1122,31 @@ mod windows {
 
     impl Listener {
         pub fn bind(channel: &Channel) -> io::Result<Listener> {
-            if elevated() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "an elevated Termpaper takes no requests (it would run them elevated)",
-                ));
+            match (elevated(), channel.elevated) {
+                (true, false) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "an elevated Termpaper takes no requests from unelevated programs (it \
+                         would run them elevated)",
+                    ))
+                }
+                (false, true) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "only an elevated Termpaper serves the elevated launch channel",
+                    ))
+                }
+                _ => {}
             }
+            // The elevated channel's pipe: a High mandatory label, no read up and no write up, so
+            // an unelevated process (medium integrity) cannot open it at all.
+            let label = if channel.elevated {
+                "S:(ML;;NWNR;;;HI)"
+            } else {
+                ""
+            };
             let sddl = wide(std::ffi::OsStr::new(&format!(
-                "D:P(A;;GA;;;{})(A;;GA;;;SY)",
+                "D:P(A;;GA;;;{})(A;;GA;;;SY){label}",
                 current_user()?
             )));
             let mut descriptor = std::ptr::null_mut();
@@ -1091,6 +1163,7 @@ mod windows {
             }
             let pipe = std::sync::Arc::new(Pipe {
                 name: wide(channel.address.as_os_str()),
+                elevated: channel.elevated,
                 descriptor,
             });
             let listener = Listener {
@@ -1211,6 +1284,7 @@ mod windows {
                 peer,
                 "another program holds Termpaper's channel: it",
                 Expect::Server,
+                channel.elevated,
             )?;
             return Ok(Conn { file, peer });
         }
@@ -1512,8 +1586,8 @@ pub(crate) mod tests {
         assert!(spawn.ends_with("-spawn"), "{spawn}");
         let user = current_user().unwrap();
         assert_eq!(spawn, format!(r"\\.\pipe\termpaper-{user}-spawn"));
-        // A plain launch: per user and logon session.
-        let launch = launch_channel()
+        // A plain launch: per user and logon session (and elevation: its own test below).
+        let launch = launch_channel_as(false)
             .unwrap()
             .address
             .to_string_lossy()
@@ -1523,6 +1597,94 @@ pub(crate) mod tests {
             launch,
             format!(r"\\.\pipe\termpaper-{user}-{session}-launch")
         );
+    }
+
+    #[test]
+    fn an_elevated_launch_names_a_launch_channel_of_its_own() {
+        // Termpaper's own unelevated name is as it was; the elevated one differs only in the mark.
+        assert_eq!(launch_leaf(1, false, OWN_IDENTIFIER), "1-launch");
+        assert_eq!(launch_leaf(1, true, OWN_IDENTIFIER), "1-launch-elevated");
+        let test = "com.termpaper.installtest";
+        assert_eq!(
+            launch_leaf(2, true, test),
+            "2-launch-elevated-com.termpaper.installtest"
+        );
+        assert_ne!(launch_leaf(2, true, test), launch_leaf(2, false, test));
+        // Never another session's.
+        assert_ne!(
+            launch_leaf(1, true, OWN_IDENTIFIER),
+            launch_leaf(2, true, OWN_IDENTIFIER)
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_elevated_and_unelevated_launch_pipes_differ() {
+        let plain = launch_channel_as(false).unwrap();
+        let admin = launch_channel_as(true).unwrap();
+        assert!(!plain.elevated);
+        assert!(admin.elevated);
+        assert_ne!(plain.address, admin.address);
+        let user = current_user().unwrap();
+        let session = current_session().unwrap();
+        assert_eq!(
+            admin.address.to_string_lossy(),
+            format!(r"\\.\pipe\termpaper-{user}-{session}-launch-elevated")
+        );
+        // This run's own is the one of its elevation.
+        let own = launch_channel().unwrap();
+        assert_eq!(own.elevated, elevated());
+        assert_eq!(own, launch_channel_as(elevated()).unwrap());
+        // -w/-W's channel is never the elevated one.
+        assert!(!channel(None).unwrap().elevated);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_launch_hands_itself_only_to_an_app_of_its_own_elevation() {
+        use Expect::{Caller, Server};
+        assert_eq!(elevation_refusal(false, false, Server), None);
+        assert_eq!(elevation_refusal(true, true, Server), None);
+        // An unelevated launch never reaches an elevated app, nor an elevated one an unelevated app.
+        assert!(elevation_refusal(true, false, Server)
+            .unwrap()
+            .contains("runs elevated"));
+        assert!(elevation_refusal(false, true, Server)
+            .unwrap()
+            .contains("does not run elevated"));
+        // The elevated channel's callers are elevated; the unelevated one's may be, as before.
+        assert!(elevation_refusal(false, true, Caller).is_some());
+        assert_eq!(elevation_refusal(true, true, Caller), None);
+        assert_eq!(elevation_refusal(true, false, Caller), None);
+        assert_eq!(elevation_refusal(false, false, Caller), None);
+        let me = this_process().unwrap();
+        assert_eq!(me.elevated, elevated());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn an_app_serves_only_the_launch_channel_of_its_own_elevation() {
+        // Pipes of the test's own, never the user's.
+        let name = |what: &str| {
+            PathBuf::from(format!(
+                r"\\.\pipe\termpaper-test-{what}-{}",
+                std::process::id()
+            ))
+        };
+        let wrong = Channel {
+            address: name("other-elevation"),
+            elevated: !elevated(),
+        };
+        let Err(e) = Listener::bind(&wrong) else {
+            panic!("bound the other elevation's channel");
+        };
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
+        assert!(!taken(&e), "not a channel some app holds: {e}");
+        let right = Channel {
+            address: name("own-elevation"),
+            elevated: elevated(),
+        };
+        drop(Listener::bind(&right).unwrap());
     }
 
     #[test]
