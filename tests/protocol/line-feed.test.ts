@@ -436,6 +436,18 @@ describe('LineFeedHandler', () => {
     await vi.waitFor(() => expect(u.freeze).toHaveBeenCalledWith(frame, expect.anything()));
   });
 
+  it('restores an older build\'s carried content, with rows, as cb = rows - 1 (RFC 8.9: tear-off)', async () => {
+    const u = setup();
+    u.handler.restoreState([
+      { rows: 3, srcdoc: '<!DOCTYPE html><p>old</p>', lifetime: 'f' },
+      { rows: 2, still: 'data:image/png;base64,QQ==' },
+    ] as SavedContent[]);
+    const items = [...u.root.querySelectorAll<HTMLElement>('.termpaper-content-item')];
+    expect(items.map((i) => i.style.height)).toEqual([`${3 * 17}px`, `${2 * 17}px`]);
+    load(u.frames()[0]);
+    await vi.waitFor(() => expect(u.freeze).toHaveBeenCalled());
+  });
+
   it('freezes replaced l=f content and vacates replaced l=r content (spec 1.2)', async () => {
     const t = setup();
     t.term.buffer.active.cursorY = 3;

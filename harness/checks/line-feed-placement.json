@@ -1,0 +1,242 @@
+{
+  "name": "line-feed-placement",
+  "title": "Line feed content: its rectangle, reserved rows, order and blending",
+  "description": "Line feed content placed by ct, cb, cl and cr (RFC 8.2), reserving rows only where both row edges count from the anchor (8.3), under the text by default or over it with ov, with a texture's blend keys (8.4), and freezing only what was on the screen (8.5). A probe (assets/placement_pages.py) places four items: three reserved rows under the text, an end-tied footer over the latest output, a badge of its page's own size, and a page stating its size fitted into reserved rows with nf. The automatic steps read their boxes in cells, under or over, the pane's transparent default background and the cells the renderer is told are masked or hidden (pane.placement), hear placed for the footer and again on a resize (a split), see the items end (stills, the footer removed) and a screen clear take the stills. The GPU self-test's content scenes (contentMasks, contentNoFg, contentSelection, contentOverlap, contentLookUnchanged: scripts/self-test.ps1 -Suite canvas) check the renderer's pixels. Run with --auto-only: no window takes the focus. Without it, hand steps follow for what only eyes can judge.",
+  "watches": [
+    "src/segment-manager.ts",
+    "src/protocol/placement.ts",
+    "src/protocol/handlers/line-feed.ts",
+    "src/styles/panes.css",
+    "vendor/xterm/addon-webgl/WebglRenderer.ts",
+    "vendor/xterm/addon-webgl/RectangleRenderer.ts",
+    "harness/checks/assets/placement_pages.py"
+  ],
+  "dependsOn": [
+    "pages",
+    "xterm",
+    "pane-core",
+    "app-shell",
+    "rust-core"
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "title": "A window at its shell's prompt, with Python for the probe",
+      "text": "In a fresh profile, Allow Page Content is Always, the default; the default shell starts from the launch window.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "settings.get",
+          "expect": "\"allowPageContent\":\"always\""
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "py"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "require": true
+        },
+        {
+          "method": "app.which",
+          "params": {
+            "program": "python3"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ],
+          "require": true
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "A prompt."
+    },
+    {
+      "id": "placed",
+      "title": "Four items in their rectangles: reserved rows under the text, a footer and a badge over it, a fitted page",
+      "text": "The probe places its items and prints. Each item's box in cells: the reserved rows 3 high and the pane's width, under the text; the footer 3 rows over the latest output, over the text; the badge at a line's right end, as wide as its page; the fitted page 4 rows, under the text. With content under its text the pane's default background is transparent, and the renderer is told the cells under masked content and those whose glyphs nf hides.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "py \"{{checks}}\\assets\\placement_pages.py\" 25"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "python3 \"{{checks}}/assets/placement_pages.py\" 25"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^probe-ready",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "pane.placement",
+          "expect": "\"items\":\\[\\{\"shown\":true,\"under\":true,\"still\":false,\"row\":-?[\\d.]+,\"col\":0,\"rows\":(2\\.9|3|3\\.1),\"cols\":\\d+\\},\\{\"shown\":true,\"under\":false,\"still\":false,\"row\":[\\d.]+,\"col\":0,\"rows\":(2\\.9|3|3\\.1),\"cols\":\\d+\\},\\{\"shown\":true,\"under\":false,\"still\":false,\"row\":[\\d.]+,\"col\":[1-9][\\d.]*,\"rows\":(1|1\\.\\d),\"cols\":([1-9]|1\\d)(\\.\\d)?\\},\\{\"shown\":true,\"under\":true,\"still\":false,\"row\":[\\d.]+,\"col\":0,\"rows\":(3\\.9|4|4\\.1),\"cols\":\\d+\\}\\],\"transparent\":true,\"masked\":[1-9]\\d*,\"hidden\":[1-9]\\d*"
+        },
+        {
+          "method": "pane.text",
+          "expect": "placed#\\d+ rows=3 cols=\\d+ screen=\\d+"
+        },
+        {
+          "method": "harness.shot",
+          "params": {
+            "window": "main",
+            "name": "placed"
+          }
+        }
+      ],
+      "verify": "Four items, each where its keys put it."
+    },
+    {
+      "id": "resize",
+      "title": "A resize sends placed with the new screen",
+      "text": "The pane is split: its columns change, and the footer's program hears placed with the new screen's columns.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.split",
+          "params": {
+            "direction": "vertical",
+            "pane": 0
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^placed-resized from \\d+ to \\d+",
+            "timeoutMs": 10000
+          }
+        }
+      ],
+      "verify": "placed-resized in the probe's output."
+    },
+    {
+      "id": "ended",
+      "title": "When the program ends, l=f items become stills and the l=r footer goes; a screen clear takes the stills",
+      "text": "The probe ends: the reserved rows, the badge and the fitted page freeze to stills where they were; the footer, made with l=r, is removed. Then the screen is cleared (cls, clear): every still on the screen goes with its rows.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^probe-done",
+            "timeoutMs": 40000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "pane.placement",
+          "params": {
+            "pane": 0
+          },
+          "expect": "\"items\":\\[\\{\"shown\":true,\"under\":true,\"still\":true,[^}]*\\},\\{\"shown\":true,\"under\":false,\"still\":true,[^}]*\\},\\{\"shown\":true,\"under\":true,\"still\":true,[^}]*\\}\\]"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "cls"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "clear"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.placement",
+          "params": {
+            "pane": 0
+          },
+          "expect": "\"items\":\\[\\]"
+        }
+      ],
+      "verify": "Three stills, then none."
+    },
+    {
+      "id": "look",
+      "title": "Text over a page under the text looks crisp, and the masked colours are right",
+      "text": "Run python examples/masked.py and python examples/footer.py in a pane.",
+      "kind": "manual",
+      "verify": "In masked.py, with m=d the blue bar hides the striped page; with m=* the bar's blue is gone where the page is and its white text stays, crisp. The footer moves down with the output, its edges without flicker while it scrolls."
+    }
+  ]
+}

@@ -117,7 +117,7 @@ export interface Natural {
   statedHeight: boolean;
 }
 
-export interface ResolveInput {
+interface ResolveInput {
   /** The anchor row and the end row, buffer lines. */
   anchor: number;
   end: number;
@@ -220,7 +220,11 @@ function axis(start: number | null, end: number | null, extent: number, origin: 
   return [origin, origin + extent];
 }
 
-/** The viewport cells content covers, as [row, firstCol, lastCol] runs (RFC 8.4: a cell any part of which counts). */
+/**
+ * The viewport cells content covers, as [row, firstCol, lastCol] runs (RFC 8.4: a cell any part of which counts);
+ * the renderer's cover (SegmentManager.contentCover) is built by the same rule.
+ * @internal Exported for its tests.
+ */
 export function coverage(r: Resolved, viewportY: number, rows: number, cols: number): [number, number, number][] {
   if (!r.ok) return [];
   const out: [number, number, number][] = [];

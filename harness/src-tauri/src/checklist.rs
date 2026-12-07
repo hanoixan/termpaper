@@ -102,6 +102,7 @@ pub const TERMPAPER_METHODS: [&str; 124] = [
     "settings.toc",
     "pane.cursor",
     "pane.pageContent",
+    "pane.placement",
     "ui.keyWalk",
     "keys.capture",
     "keys.press",

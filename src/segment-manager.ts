@@ -21,7 +21,7 @@ export interface ContentInput {
 type BufferType = 'normal' | 'alternate';
 
 /** How content is placed (RFC 8.2 to 8.4); a number of rows is `cb=rows-1` with the defaults (today's `h`). */
-export interface PlaceOptions {
+interface PlaceOptions {
   placement: Placement;
   blend?: Blend;
   /** Whether its end row follows the cursor now: false after a prompt mark, until its scope is heard from (RFC 8.2). */
@@ -55,7 +55,7 @@ export interface ContentLayers {
 }
 
 /** The part of ended content its still holds (RFC 8.5), CSS px within its rectangle. */
-export interface StillSlice {
+interface StillSlice {
   top: number;
   height: number;
   width: number;
