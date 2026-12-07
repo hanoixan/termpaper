@@ -362,7 +362,8 @@ function paneKey(leaf: ViewLeaf, params: Params) {
 /**
  * Wheel turns over pane `leaf`'s text, as the engine dispatches them (on its screen, so the pane's own handlers hear
  * them first): `deltas` (deltaY each, in `deltaMode`), `intervalMs` apart, with Ctrl if `ctrl`. A notch as smooth
- * scrolling or a high-resolution wheel sends it: many small turns. Answers with the pane's font size after them.
+ * scrolling or a high-resolution wheel sends it: many small turns. Answers with the pane's font size after them, what
+ * the turns sent the program (`sent`: arrow keys, wheel reports or nothing) and the screen and modes they met.
  */
 async function paneWheel(leaf: ViewLeaf, params: Params) {
   const deltas = Array.isArray(params.deltas) ? params.deltas.filter((d): d is number => typeof d === 'number') : [];
@@ -372,13 +373,21 @@ async function paneWheel(leaf: ViewLeaf, params: Params) {
   const screen = leaf.container.querySelector<HTMLElement>('.xterm-screen');
   if (!screen) throw new Error('the pane has no terminal screen');
   const r = screen.getBoundingClientRect();
-  for (const [i, deltaY] of deltas.entries()) {
-    if (i && interval) await new Promise((resolve) => setTimeout(resolve, interval));
-    screen.dispatchEvent(new WheelEvent('wheel', {
-      deltaY, deltaMode, ctrlKey: params.ctrl === true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true,
-    }));
+  // What the turns sent the program (arrow keys or wheel reports), with the screen and modes they met.
+  const met = { buffer: leaf.terminal.buffer.active.type, mouse: leaf.terminal.modes.mouseTrackingMode, applicationCursor: leaf.terminal.modes.applicationCursorKeysMode, bracketedPaste: leaf.terminal.modes.bracketedPasteMode };
+  const sent: string[] = [];
+  const listening = leaf.terminal.onData((d) => sent.push(d));
+  try {
+    for (const [i, deltaY] of deltas.entries()) {
+      if (i && interval) await new Promise((resolve) => setTimeout(resolve, interval));
+      screen.dispatchEvent(new WheelEvent('wheel', {
+        deltaY, deltaMode, ctrlKey: params.ctrl === true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true,
+      }));
+    }
+  } finally {
+    listening.dispose();
   }
-  return { turns: deltas.length, fontSize: leaf.terminal.options.fontSize, fontOffset: leaf.fontOffset };
+  return { turns: deltas.length, fontSize: leaf.terminal.options.fontSize, fontOffset: leaf.fontOffset, ...met, sent: sent.join('') };
 }
 
 /** Pane `leaf`'s live pages under the harness's pointer: content (its shield) and canvas pages (their cells). */

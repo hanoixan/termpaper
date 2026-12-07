@@ -14,6 +14,9 @@ const DEFAULT_MODES: IModes = Object.freeze({
 });
 
 const DEFAULT_DEC_PRIVATE_MODES: IDecPrivateModes = Object.freeze({
+  // Termpaper: on by default, as in Windows Terminal, VTE, kitty, Alacritty and Ghostty (xterm's is off).
+  alternateScroll: true,
+  mouseDeclined: false,
   applicationCursorKeys: false,
   applicationKeypad: false,
   bracketedPasteMode: false,

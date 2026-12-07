@@ -278,6 +278,17 @@ export interface IModes {
 }
 
 export interface IDecPrivateModes {
+  /**
+   * Termpaper: alternate scroll (DECSET 1007), on by default: a wheel over a buffer with no scrollback (the
+   * alternate screen) that the program does not read as mouse reports becomes arrow keys.
+   */
+  alternateScroll: boolean;
+  /**
+   * Termpaper: the program on the alternate screen turned mouse reporting off (DECRST 9, 1000, 1002, 1003)
+   * there, as tmux does at its start: it has said what it wants of the mouse (nothing, here), so the wheel is
+   * not made into its keys. Cleared as the alternate screen is entered or left, and by DECSET 1007.
+   */
+  mouseDeclined: boolean;
   applicationCursorKeys: boolean;
   applicationKeypad: boolean;
   bracketedPasteMode: boolean;
