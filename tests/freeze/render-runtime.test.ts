@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LINE_FEED_CLICK, LINE_FEED_RUNTIME, RENDER_RUNTIME, TERMPAPER_RUNTIME } from '../../src/protocol/page-runtime';
+import { LINE_FEED_CLICK, LINE_FEED_SIZE, LINE_FEED_RUNTIME, RENDER_RUNTIME, TERMPAPER_RUNTIME } from '../../src/protocol/page-runtime';
 
 const original = HTMLCanvasElement.prototype.getContext;
 afterEach(() => { HTMLCanvasElement.prototype.getContext = original; });
 
 describe('RENDER_RUNTIME (spec 2.3)', () => {
   it('is part of every line feed frame\'s runtime', () => {
-    expect(LINE_FEED_RUNTIME).toBe(TERMPAPER_RUNTIME + RENDER_RUNTIME + LINE_FEED_CLICK);
+    expect(LINE_FEED_RUNTIME).toBe(TERMPAPER_RUNTIME + RENDER_RUNTIME + LINE_FEED_CLICK + LINE_FEED_SIZE);
     expect(TERMPAPER_RUNTIME).not.toContain('_capture');
   });
 

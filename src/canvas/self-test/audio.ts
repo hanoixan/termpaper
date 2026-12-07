@@ -107,7 +107,7 @@ async function canvasSoundPage(pane: TestPane): Promise<SoundPage> {
 }
 
 async function lineFeedSoundPage(pane: TestPane, kind: Kind, html: string): Promise<SoundPage> {
-  await pane.send(`c;k=${KEY};i=0;h=6`, html);
+  await pane.send(`c;k=${KEY};i=0;cb=5`, html);
   await pane.feed('\x1b[12;1H\n\n');
   await pane.settle(1000);
   const frame = screenOf(pane).querySelector('iframe');

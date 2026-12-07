@@ -45,7 +45,8 @@ export function pageRender(frame: HTMLIFrameElement, size: Size, timeoutMs = REN
     };
     window.addEventListener('message', onMessage);
   });
-  target.postMessage({ name: '_render', data: { id, width: size.width, height: size.height, scale } }, '*');
+  // A slice (RFC 8.5) is rendered from `top` CSS px down the page.
+  target.postMessage({ name: '_render', data: { id, width: size.width, height: size.height, scale, ...(size.top ? { top: size.top } : {}) } }, '*');
   return withTimeout(answered, timeoutMs, (late) => late?.bitmap.close()).then((still) => {
     // Kept: the page may let go of its drawing now (RENDER_RUNTIME). A late or refused answer gets no word,
     // and the page keeps its drawing for the screen capture the policy falls back to.

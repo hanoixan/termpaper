@@ -68,7 +68,7 @@ async function frozen(pane: TestPane, frame: HTMLIFrameElement, index = 0, ms = 
 
 /** Shows `html` as line feed content of `rows` rows in an output-only pane, lets it draw, and returns its frame. */
 async function content(pane: TestPane, html: string, rows: number, keys = '') {
-  await pane.send(`c;k=${pane.k};i=0;h=${rows}${keys}`, html);
+  await pane.send(`c;k=${pane.k};i=0;cb=${rows - 1}${keys}`, html);
   await pane.feed('\n'.repeat(rows));
   await pane.settle(800);
   const frame = frameOf(pane);

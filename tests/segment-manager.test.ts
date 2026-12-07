@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SegmentManager } from '../src/segment-manager';
+import { placementOfRows } from '../src/protocol/placement';
 import { expectFrameFocus } from '../src/frame-focus';
 import { createMockTerminal, createRoot } from './protocol/mock-terminal';
 import { Terminal as HeadlessTerminal } from '@xterm/headless';
@@ -72,7 +73,9 @@ describe('SegmentManager', () => {
     expect(wrapper).toBeTruthy();
     expect(computed(wrapper!).position).toBe('absolute');
     expect(wrapper!.style.height).toBe(`${5 * 17}px`);
-    expect(wrapper!.style.zIndex).toBe('10');
+    // Under the text by default (RFC 8.4): the wrapper makes no stacking context, so its frame lies under the canvas.
+    expect(wrapper!.style.zIndex).toBe('');
+    expect(wrapper!.classList.contains('termpaper-content-under')).toBe(true);
   });
 
   it('insertIframe appends iframe inside wrapper', () => {
@@ -390,7 +393,16 @@ describe('SegmentManager', () => {
       // Restore
       btn.click();
 
+      expect(wrapper.style.zIndex).toBe(''); // under the text again
+      expect(wrapper.style.height).toBe(`${5 * 17}px`);
+      expect(wrapper.style.top).toBe(`${4 * 17}px`);
+    });
+
+    it('puts content over the text with ov, at z-index 10 (RFC 8.4)', () => {
+      manager.insertIframe('over', document.createElement('iframe'), { placement: { ...placementOfRows(5), over: true } });
+      const wrapper = root.querySelector('.xterm-screen')!.querySelector('div')!;
       expect(wrapper.style.zIndex).toBe('10');
+      expect(wrapper.classList.contains('termpaper-content-under')).toBe(false);
       expect(wrapper.style.height).toBe(`${5 * 17}px`);
       expect(wrapper.style.top).toBe(`${4 * 17}px`);
     });

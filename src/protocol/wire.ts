@@ -27,6 +27,14 @@ const COMMAND = /^[a-z]{1,2}$/;
 const TOKEN = /^[\x20-\x7e]+$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const DECIMAL = /^(0|[1-9][0-9]{0,15})$/;
+/** An edge of line feed content (RFC 8.2): 0–65535 with an optional sign, "-0" apart from "0". */
+const EDGE = /^(-?)(0|[1-9][0-9]{0,4})$/;
+
+/**
+ * The keys whose definition allows an empty value (RFC 3.1), as `cmd;key`: the four edges of `c` (RFC 8.2), where
+ * an empty value leaves the side free. An empty value on any other key makes the message malformed.
+ */
+const EMPTY_ALLOWED = new Set(['c;ct', 'c;cb', 'c;cl', 'c;cr']);
 
 export function parseBody(body: string): Message | null {
   const colon = body.indexOf(':');
@@ -41,7 +49,11 @@ export function parseBody(body: string): Message | null {
     const key = eq < 0 ? field : field.slice(0, eq);
     const value: KeyValue = eq < 0 ? true : field.slice(eq + 1);
     if (!TOKEN.test(key)) return null;
-    if (value !== true && (!TOKEN.test(value) || value.includes('='))) return null;
+    if (value === '') {
+      if (!EMPTY_ALLOWED.has(`${cmd};${key}`)) return null;
+    } else if (value !== true && (!TOKEN.test(value) || value.includes('='))) {
+      return null;
+    }
     keys.set(key, value);
   }
   return { cmd, keys, payload, body };
@@ -52,6 +64,23 @@ export function decimal(v: KeyValue | undefined, min: number, max: number): numb
   if (typeof v !== 'string' || !DECIMAL.test(v)) return undefined;
   const n = Number(v);
   return n >= min && n <= max ? n : undefined;
+}
+
+/** An edge of line feed content (RFC 8.2): counted from the start (0 the first) or the end (`-0` the last). */
+export interface Edge {
+  from: 'start' | 'end';
+  n: number;
+}
+
+/** An edge's value: an Edge, null for an empty value (a free side), undefined when malformed. */
+export function edge(v: KeyValue | undefined): Edge | null | undefined {
+  if (v === '') return null;
+  if (typeof v !== 'string') return undefined;
+  const m = EDGE.exec(v);
+  if (!m) return undefined;
+  const n = Number(m[2]);
+  if (n > 65535) return undefined;
+  return { from: m[1] ? 'end' : 'start', n };
 }
 
 /** A key's value when it has one (not a flag). */

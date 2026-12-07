@@ -188,8 +188,8 @@ describe('Allow Page Content in a pane', () => {
     expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
     t.p.setConsent('y');
     await settle();
-    t.p.feed(sc('c;k=AAAAAA;i=0;h=2:PGI+'));
-    t.p.feed(sc('c;k=AAAAAA;i=1;h=2:PGI+'));
+    t.p.feed(sc('c;k=AAAAAA;i=0;cb=1:PGI+'));
+    t.p.feed(sc('c;k=AAAAAA;i=1;cb=1:PGI+'));
     await settle();
     expect(t.shown).toHaveLength(2);
     expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
@@ -202,7 +202,7 @@ describe('Allow Page Content in a pane', () => {
     // Denied for that run alone.
     t.p.setConsent('n');
     await settle();
-    t.p.feed(sc('c;k=BBBBBB;i=0;h=2:PGI+'));
+    t.p.feed(sc('c;k=BBBBBB;i=0;cb=1:PGI+'));
     t.p.feed(sc('sc;k=BBBBBB;x'));
     await settle();
     expect(t.shown).toHaveLength(2);
@@ -213,7 +213,7 @@ describe('Allow Page Content in a pane', () => {
   it('Always shows content without asking', async () => {
     const t = pane('y');
     t.p.feed(sc('sc;k=AAAAAA'));
-    t.p.feed(sc('c;k=AAAAAA;i=0;h=2:PGI+'));
+    t.p.feed(sc('c;k=AAAAAA;i=0;cb=1:PGI+'));
     await settle();
     expect(t.shown).toHaveLength(1);
     expect(t.io.promptConsent).not.toHaveBeenCalled();
@@ -223,15 +223,15 @@ describe('Allow Page Content in a pane', () => {
   it("Ignore never asks nor shows, and tells the pane once each time a program runs; never carried as the user's Deny", async () => {
     const t = pane('n');
     t.p.feed(sc('sc;k=AAAAAA'));
-    t.p.feed(sc('c;k=AAAAAA;i=0;h=2:PGI+'));
-    t.p.feed(sc('c;k=AAAAAA;i=1;h=2:PGI+'));
+    t.p.feed(sc('c;k=AAAAAA;i=0;cb=1:PGI+'));
+    t.p.feed(sc('c;k=AAAAAA;i=1;cb=1:PGI+'));
     await settle();
     expect(t.shown).toHaveLength(0);
     expect(t.io.promptConsent).not.toHaveBeenCalled();
     expect(t.io.contentIgnored).toHaveBeenCalledTimes(1);
     t.p.feed(sc('sc;k=AAAAAA;x'));
     t.p.feed(sc('sc;k=BBBBBB'));
-    t.p.feed(sc('c;k=BBBBBB;i=0;h=2:PGI+'));
+    t.p.feed(sc('c;k=BBBBBB;i=0;cb=1:PGI+'));
     await settle();
     expect(t.io.contentIgnored).toHaveBeenCalledTimes(2);
     expect(t.p.userConsent()).toBeNull();

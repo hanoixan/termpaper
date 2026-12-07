@@ -12,7 +12,7 @@ interface ParsedTexture {
 const SCALES = new Set(['fit', 'fill', 'stretch']);
 
 /** The keys of a `td` message (RFC 9.3), or null if any is malformed. */
-export function parseTexture(keys: Map<string, KeyValue>): ParsedTexture | null {
+export function parseTexture(keys: ReadonlyMap<string, KeyValue>): ParsedTexture | null {
   const t = decimal(keys.get('t'), 0, 65535);
   if (t === undefined) return null;
   const out: TextureOptions = {};
@@ -44,7 +44,20 @@ export function parseTexture(keys: Map<string, KeyValue>): ParsedTexture | null 
     if (!mask) return null;
     out.mask = mask;
   }
-  for (const [field, key] of [['noFg', 'nf'], ['tint', 'tn'], ['interactive', 'in']] as const) {
+  if (keys.has('in')) {
+    if (keys.get('in') !== true) return null;
+    out.interactive = true;
+  }
+  const blend = parseBlendKeys(keys);
+  if (!blend) return null;
+  Object.assign(out, blend);
+  return { t, v, keys: out };
+}
+
+/** The blend keys a texture shares with line feed content (RFC 9.3, 8.4): nf, tn, a, j, ed; null if one is malformed. */
+export function parseBlendKeys(keys: ReadonlyMap<string, KeyValue>): Pick<TextureOptions, 'noFg' | 'tint' | 'scale' | 'justify' | 'edges'> | null {
+  const out: Pick<TextureOptions, 'noFg' | 'tint' | 'scale' | 'justify' | 'edges'> = {};
+  for (const [field, key] of [['noFg', 'nf'], ['tint', 'tn']] as const) {
     if (!keys.has(key)) continue;
     if (keys.get(key) !== true) return null;
     out[field] = true;
@@ -64,11 +77,11 @@ export function parseTexture(keys: Map<string, KeyValue>): ParsedTexture | null 
     if (!ed || !/^[ct]{1,2}$/.test(ed)) return null;
     out.edges = ed.length === 1 ? ed + ed : ed;
   }
-  return { t, v, keys: out };
+  return out;
 }
 
 /** m: `*`, `d`, a palette index 0–255, or `#rrggbb` (RFC 9.3). */
-function parseMask(value: KeyValue | undefined): DrawMask | null {
+export function parseMask(value: KeyValue | undefined): DrawMask | null {
   const m = text(value);
   if (m === '*') return { kind: 'any' };
   if (m === 'd') return { kind: 'default' };

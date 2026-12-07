@@ -30,7 +30,7 @@ describe('pane pipeline', () => {
   it('shows content from an output-only program, with its text around it', () => {
     allowWarnings(LOADED_NOT_SENT);
     const p = pane();
-    p.protocol.feed(enc('before\x1b]1338;sc;k=AAAAAA\x07\x1b]1338;c;k=AAAAAA;i=0;h=2:PGI+aGk8L2I+\x07\n\nafter'));
+    p.protocol.feed(enc('before\x1b]1338;sc;k=AAAAAA\x07\x1b]1338;c;k=AAAAAA;i=0;cb=1:PGI+aGk8L2I+\x07\n\nafter'));
     expect(p.text.join('')).toBe('before\n\nafter');
     expect(p.root.querySelector('iframe')!.srcdoc).toContain('<b>hi</b>');
     expect(p.pty).toEqual([]);
@@ -39,7 +39,7 @@ describe('pane pipeline', () => {
   it('keeps the sandbox and content policy, whatever the page contains', () => {
     const p = pane();
     const html = btoa('<script>parent.document.title="x"</script><img src="https://evil.example/x.png">');
-    p.protocol.feed(enc(`\x1b]1338;sc;k=AAAAAA\x07\x1b]1338;c;k=AAAAAA;i=0;h=2:${html}\x07`));
+    p.protocol.feed(enc(`\x1b]1338;sc;k=AAAAAA\x07\x1b]1338;c;k=AAAAAA;i=0;cb=1:${html}\x07`));
     const frame = p.root.querySelector('iframe')!;
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     expect(frame.srcdoc).toContain("default-src 'none'");
@@ -48,7 +48,7 @@ describe('pane pipeline', () => {
 
   it('survives malformed and truncated messages', () => {
     const p = pane();
-    for (const bad of ['\x1b]1338;\x07', '\x1b]1338;C;k=1\x07', '\x1b]1338;c;k=AAAAAA;i=0;h=2:!!\x07', '\x1b]1338;sc;k=AAAAAA;h;' + 'x'.repeat(70000) + '\x07']) {
+    for (const bad of ['\x1b]1338;\x07', '\x1b]1338;C;k=1\x07', '\x1b]1338;c;k=AAAAAA;i=0;cb=1:!!\x07', '\x1b]1338;sc;k=AAAAAA;h;' + 'x'.repeat(70000) + '\x07']) {
       p.protocol.feed(enc(bad));
     }
     p.protocol.feed(enc('ok'));
@@ -82,7 +82,7 @@ const c = (body: string) => `\x1b]1338;${body}\x07`;
 describe('pane pipeline: placement against queued writes', () => {
   it('anchors after the text that came before the message in the same read', () => {
     const p = queuedPane();
-    p.protocol.feed(enc(`Title\r\n${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=3:PGI+')}\n\n\n`));
+    p.protocol.feed(enc(`Title\r\n${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;cb=2:PGI+')}\n\n\n`));
     p.term.flush();
     expect(p.term.markers.map((m: { line: number }) => m.line)).toEqual([1]);
   });
@@ -93,21 +93,21 @@ describe('pane pipeline: placement against queued writes', () => {
     p.term.scrollback = 10;
     p.term.buffer.active.baseY = 10;
     p.term.buffer.active.cursorY = 4;
-    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=3:PGI+')}\n\n\n`));
+    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;cb=2:PGI+')}\n\n\n`));
     p.term.flush();
     expect(p.term.markers.map((m: { line: number }) => m.line)).toEqual([11]);
   });
 
   it('does not place content removed before its turn in the stream', () => {
     const p = queuedPane();
-    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=2;l=r:PGI+')}\n\n${c('sc;k=AAAAAA;x')}`));
+    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;cb=1;l=r:PGI+')}\n\n${c('sc;k=AAAAAA;x')}`));
     p.term.flush();
     expect(p.root.querySelectorAll('iframe')).toHaveLength(0);
   });
 
   it('places both contents with the same id; the first has ended (spec 1.2)', () => {
     const p = queuedPane();
-    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=2:PGI+')}\n\n${c('c;k=AAAAAA;i=0;h=2:PGk+')}\n\n`));
+    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;cb=1:PGI+')}\n\n${c('c;k=AAAAAA;i=0;cb=1:PGk+')}\n\n`));
     p.term.flush();
     expect(p.root.querySelectorAll('iframe')).toHaveLength(2);
   });
