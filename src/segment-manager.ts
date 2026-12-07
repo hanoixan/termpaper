@@ -455,6 +455,21 @@ export class SegmentManager {
     this.reposition(id);
   }
 
+  /** Each item's anchor line, end row and resolved rectangle now, in order of making (the dev harness's pane.placement). */
+  placements(): { anchor: number | null; end: number | null; lines: [number, number] | null; ok: boolean; viewportY: number; buffer: string }[] {
+    return [...this.iframes.values()].map((entry) => {
+      const r = this.resolveEntry(entry);
+      return {
+        anchor: entry.marker.isDisposed ? null : entry.marker.line,
+        end: entry.end && !entry.end.isDisposed ? entry.end.line : null,
+        lines: r ? r.lines : null,
+        ok: !!r?.ok,
+        viewportY: this.terminal.buffer.active.viewportY,
+        buffer: entry.buffer,
+      };
+    });
+  }
+
   /** The content placed, and how (for its handler). */
   placementOf(id: string): Placement | null {
     return this.iframes.get(id)?.placement ?? null;

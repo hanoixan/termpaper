@@ -63,6 +63,8 @@ interface ContentItem {
   placed?: PlacedInfo;
   /** Cancels that wait. */
   unplace?: () => void;
+  /** What its page was last told of its place (_rect, _view): told again once it has loaded, which may be later. */
+  told?: { rect: unknown; view: unknown };
   /** live; freezing once ended, until its still is shown; frozen: a still. */
   state: 'live' | 'freezing' | 'frozen';
   /** Resolves at the frame's load. */
@@ -263,6 +265,8 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     }
     element.addEventListener('load', () => {
       loaded();
+      // Placed before its runtime listened: told again, so a free side is measured (RFC 8.2).
+      if (item.state === 'live') this.tellPlace(item);
       if (!item.scope) return;
       // Termpaper's own event (RFC appendix B.3): the page has loaded.
       this.sendX(item, { name: 'loaded', data: {} });
@@ -433,11 +437,18 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       if (!placed || item.state !== 'live' || this.items.get(id) !== item) return;
       const p = item.placement;
       const free = { width: p.cl === null || p.cr === null, height: p.ct === null || p.cb === null };
-      item.element?.contentWindow?.postMessage({ name: '_rect', data: { rect: placed.rect, free } }, '*');
-      item.element?.contentWindow?.postMessage({ name: '_view', data: placed.view }, '*');
+      item.told = { rect: { rect: placed.rect, free }, view: placed.view };
+      this.tellPlace(item);
       // Termpaper's own event (RFC appendix B.3), to a live handshake scope only.
       if (item.scope?.handshake) this.sendX(item, { name: 'placed', data: { rect: placed.rect, screen: placed.screen } });
     });
+  }
+
+  /** Its page hears where it lies (_rect, with which sides are free, and _view). */
+  private tellPlace(item: ContentItem): void {
+    if (!item.told) return;
+    item.element?.contentWindow?.postMessage({ name: '_rect', data: item.told.rect }, '*');
+    item.element?.contentWindow?.postMessage({ name: '_view', data: item.told.view }, '*');
   }
 
   private transmit(item: ContentItem, data: Uint8Array | null): void {

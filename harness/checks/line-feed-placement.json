@@ -126,7 +126,15 @@
         },
         {
           "method": "pane.placement",
-          "expect": "\"items\":\\[\\{\"shown\":true,\"under\":true,\"still\":false,\"row\":-?[\\d.]+,\"col\":0,\"rows\":(2\\.9|3|3\\.1),\"cols\":\\d+\\},\\{\"shown\":true,\"under\":false,\"still\":false,\"row\":[\\d.]+,\"col\":0,\"rows\":(2\\.9|3|3\\.1),\"cols\":\\d+\\},\\{\"shown\":true,\"under\":false,\"still\":false,\"row\":[\\d.]+,\"col\":[1-9][\\d.]*,\"rows\":(1|1\\.\\d),\"cols\":([1-9]|1\\d)(\\.\\d)?\\},\\{\"shown\":true,\"under\":true,\"still\":false,\"row\":[\\d.]+,\"col\":0,\"rows\":(3\\.9|4|4\\.1),\"cols\":\\d+\\}\\],\"transparent\":true,\"masked\":[1-9]\\d*,\"hidden\":[1-9]\\d*"
+          "expect": "\"items\":\\[\\{\"col\":0,\"cols\":\\d+,\"row\":-?[\\d.]+,\"rows\":(2\\.9|3|3\\.1),\"shown\":true,\"still\":false,\"under\":true\\},\\{\"col\":0,\"cols\":\\d+,\"row\":[\\d.]+,\"rows\":(2\\.9|3|3\\.1),\"shown\":true,\"still\":false,\"under\":false\\},\\{\"col\":[1-9][\\d.]*,\"cols\":([1-9]|1\\d)(\\.\\d)?,\"row\":[\\d.]+,\"rows\":(1|1\\.\\d),\"shown\":true,\"still\":false,\"under\":false\\},\\{\"col\":0,\"cols\":\\d+,\"row\":[\\d.]+,\"rows\":(3\\.9|4|4\\.1),\"shown\":true,\"still\":false,\"under\":true\\}\\],\"masked\":[1-9]\\d*"
+        },
+        {
+          "method": "pane.placement",
+          "expect": "\"hidden\":[1-9]\\d*"
+        },
+        {
+          "method": "pane.placement",
+          "expect": "\"transparent\":true"
         },
         {
           "method": "pane.text",
@@ -191,7 +199,7 @@
           "params": {
             "pane": 0
           },
-          "expect": "\"items\":\\[\\{\"shown\":true,\"under\":true,\"still\":true,[^}]*\\},\\{\"shown\":true,\"under\":false,\"still\":true,[^}]*\\},\\{\"shown\":true,\"under\":true,\"still\":true,[^}]*\\}\\]"
+          "expect": "\"items\":\\[\\{[^}]*\"still\":true,\"under\":true\\},\\{[^}]*\"still\":true,\"under\":false\\},\\{[^}]*\"still\":true,\"under\":true\\}\\]"
         },
         {
           "method": "pane.run",

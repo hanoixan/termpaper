@@ -198,6 +198,22 @@ describe('LineFeedHandler', () => {
     }
   });
 
+  it('tells a page its rect and which sides are free, so its runtime measures them (RFC 8.2)', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      t.handler.handle(message('c;k=1;i=0;cb=;cl=;cr=-0;nr;ov', 'badge'), live);
+      const [frame] = t.frames();
+      const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+      await vi.advanceTimersByTimeAsync(20);
+      const rects = () => post.mock.calls.filter((c) => (c[0] as { name?: string }).name === '_rect');
+      expect(rects().length).toBeGreaterThanOrEqual(1);
+      expect((rects()[0]![0] as { data: { free: unknown } }).data.free).toEqual({ width: true, height: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('takes a page\'s natural size from its own frame only, for a free side (RFC 8.2)', () => {
     const t = setup();
     t.handler.handle(message('c;k=1;i=0;cb=;cl=;cr=-0;nr;ov', 'badge'), live);

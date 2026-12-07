@@ -1395,7 +1395,7 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
         if (cover.mask[k]! >= 0) masked++;
         if (cover.noFg[k]) hidden++;
       }
-      return { items, transparent: leaf.renderer.transparentBackground, masked, hidden, rows: leaf.terminal.rows, cols: leaf.terminal.cols };
+      return { items, transparent: leaf.renderer.transparentBackground, masked, hidden, rows: leaf.terminal.rows, cols: leaf.terminal.cols, placements: leaf.segmentManager.placements() };
     }
     case 'pane.textBox':
       return paneTextBox(leafOf(tabs, params), params);
