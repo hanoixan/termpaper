@@ -26,6 +26,7 @@ import { backgroundPage } from './scenes/background-page';
 import { paneGear, paneRightClick } from './scenes/pane-gear';
 import { bigPaste, vimAfterPaste } from './scenes/paste';
 import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, paneLifecycleHeap, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
+import { contentLayersSpike } from './scenes/content-layers';
 import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop, firstFocus, focusByHand, underText } from './scenes/content';
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
 import { consentCarried, consentHeldCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
@@ -96,6 +97,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'firstFocus', run: firstFocus, timeoutMs: 90000 },
   { name: 'focusByHand', run: focusByHand, timeoutMs: 90000 },
   { name: 'underText', run: underText, timeoutMs: 90000 },
+  { name: 'contentLayersSpike', run: contentLayersSpike, timeoutMs: 180000 },
   { name: 'fileDrop', run: fileDrop, timeoutMs: 300000 },
   { name: 'canvasDrop', run: canvasDrop, timeoutMs: 60000 },
   { name: 'manyTabs', run: manyTabs, timeoutMs: 180000 },
