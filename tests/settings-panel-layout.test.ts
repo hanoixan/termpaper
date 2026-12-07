@@ -71,14 +71,19 @@ describe('the Settings panel\'s order', () => {
     expect(order).not.toContain('Brightness override');
   });
 
-  it('shows Settings > Keyboard\'s key bindings right under its heading, with no fold-out of its own', () => {
+  it('keeps Settings > Keyboard\'s key bindings in a fold-out under its heading, collapsed until its heading is clicked', () => {
     const panel = new Panel(vi.fn());
     const group = panel.element.querySelector<HTMLElement>('.settings-group[data-section="keyboard"]')!;
     expect(group.querySelector('.settings-group-heading')!.textContent).toBe('Keyboard');
-    expect(group.querySelector('.settings-expander, .settings-section')).toBeNull();
-    expect([...panel.element.querySelectorAll('.settings-expander')].map((h) => h.textContent)).not.toContain('Keyboard');
-    const rows = [...group.querySelectorAll<HTMLElement>('.settings-key-row')];
+    const heading = group.querySelector<HTMLButtonElement>('.settings-expander')!;
+    expect(heading.textContent).toBe('Key bindings');
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    const section = heading.nextElementSibling as HTMLElement;
+    const rows = [...section.querySelectorAll<HTMLElement>('.settings-key-row')];
     expect(rows.length).toBeGreaterThan(3);
+    expect(section.hidden).toBe(true);
+    heading.click();
+    expect(section.hidden).toBe(false);
     for (const row of rows) {
       for (let at: Element | null = row; at && at !== group; at = at.parentElement) expect(at.hasAttribute('hidden')).toBe(false);
     }

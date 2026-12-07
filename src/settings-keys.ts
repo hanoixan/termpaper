@@ -1,13 +1,20 @@
 /**
- * Settings > Keyboard: Termpaper's own key bindings (keys/bindings.ts), each changed, unbound or put back to
- * its default, and all of them back at once. A key already Termpaper's elsewhere is a clash the user resolves
- * by unbinding it there; a key programs commonly use (Ctrl+C, Ctrl+R, ...) is kept only once confirmed. The
- * editor says which. Everything here is done from the keyboard as with the mouse: each row's buttons are in
- * the Tab order, Change takes the next key pressed (Esc leaves it as it was), and a clash's question takes
- * the keyboard with its first answer.
+ * Settings > Keyboard: Termpaper's own key bindings (keys/bindings.ts), each action with its list of keys, as
+ * the owner laid it out:
+ *
+ *     <action> [↺] [+]
+ *        [−] <key>
+ *        ...
+ *
+ * − removes that key; + takes the next key pressed (Esc leaves it as it was) and adds it; ↺ puts back the
+ * action's default keys once confirmed, and Reset all keys every action's. A key already Termpaper's elsewhere
+ * is a clash: once confirmed it is moved here (removed there); a key programs commonly use (Ctrl+C, Ctrl+R, ...)
+ * is added only once confirmed. The questions are Termpaper's own, under the row. Everything here is done from
+ * the keyboard as with the mouse: each row's buttons are in the Tab order and the arrows' (settings-keynav.ts),
+ * and a question takes the keyboard with its first answer.
  */
-import { ACTIONS, Bindings, chordOf, programUse, shownChord, type ActionDef, type ActionId, type KeyBindings } from './keys/bindings';
-import { keyPlatform } from './keys/clipboard-keys';
+import { ACTIONS, Bindings, chordNote, chordOf, onlyWithSelection, programUse, shownChord, type ActionDef, type ActionId, type KeyBindings } from './keys/bindings';
+import { keyPlatform, type KeyPlatform } from './keys/clipboard-keys';
 
 /**
  * What a program does with `chord` that binding it would take away, or null.
@@ -27,28 +34,43 @@ export function programClash(chord: string): string | null {
   return null;
 }
 
+/** A row's parts: the action's row, its list of keys, and its ↺ and + buttons. */
+interface Row {
+  el: HTMLElement;
+  list: HTMLElement;
+  reset: HTMLButtonElement;
+  add: HTMLButtonElement;
+}
+
+const labelOf = (id: ActionId) => ACTIONS.find((d) => d.id === id)!.label;
+
 /** The section's rows, and what it asks. */
 export class KeyboardSettings {
   private user: KeyBindings = {};
-  private readonly rows = new Map<ActionId, { chords: HTMLElement; change: HTMLButtonElement; unbind: HTMLButtonElement; reset: HTMLButtonElement }>();
-  private question: HTMLElement | null = null;
+  private readonly rows = new Map<ActionId, Row>();
+  private readonly resetAll: HTMLButtonElement;
+  /** The question open, and where the keyboard goes back to when it is answered. */
+  private question: { el: HTMLElement; back: () => HTMLElement | undefined } | null = null;
   private capturing: ActionId | null = null;
-  private readonly mac = keyPlatform() === 'mac';
 
-  constructor(private readonly section: HTMLElement, private readonly save: (bindings: KeyBindings) => void) {
+  constructor(private readonly section: HTMLElement, private readonly save: (bindings: KeyBindings) => void, private readonly platform: KeyPlatform = keyPlatform()) {
     const hint = document.createElement('div');
     hint.className = 'settings-hint';
-    hint.textContent = 'Change takes the next key you press (Esc leaves it as it was). A key Termpaper already uses elsewhere '
-      + 'must be unbound there first; a key programs commonly use is kept only once you confirm. The keys that open Settings, '
-      + 'Pane Settings and Window Sets only open them: Esc closes them.';
+    hint.textContent = '+ adds the next key you press (Esc leaves it as it was); − removes that key; ↺ puts back the '
+      + "action's default keys. A key Termpaper uses for another action is moved here only once you confirm; a key "
+      + 'programs commonly use is added only once you confirm. The keys that open Settings, Pane Settings and Window '
+      + 'Sets only open them: Esc closes them.';
     section.appendChild(hint);
     for (const def of ACTIONS) section.appendChild(this.row(def));
     const all = document.createElement('button');
     all.type = 'button';
     all.className = 'settings-key-reset-all';
     all.textContent = 'Reset all keys';
-    all.addEventListener('click', () => this.commit({}));
+    all.addEventListener('click', () => this.ask((q) => all.after(q), 'Put back the default keys of every action?',
+      ['Put back all the defaults', () => this.commit({})], () => this.rows.get(ACTIONS[0]!.id)?.add));
     section.appendChild(all);
+    this.resetAll = all;
+    this.refresh();
   }
 
   /** The saved bindings, shown. */
@@ -58,58 +80,105 @@ export class KeyboardSettings {
   }
 
   private get bindings(): Bindings {
-    return new Bindings(this.user, this.mac);
+    return new Bindings(this.user, this.platform);
+  }
+
+  private button(text: string, cls: string, title: string): HTMLButtonElement {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `settings-key-button ${cls}`;
+    b.textContent = text;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    return b;
   }
 
   private row(def: ActionDef): HTMLElement {
-    const row = document.createElement('div');
-    row.className = 'settings-row settings-key-row';
-    row.dataset.searchLabel = def.label;
-    row.dataset.action = def.id;
+    const el = document.createElement('div');
+    el.className = 'settings-key-row';
+    el.dataset.searchLabel = def.label;
+    el.dataset.action = def.id;
+    const head = document.createElement('div');
+    head.className = 'settings-key-head';
     const label = document.createElement('span');
     label.className = 'settings-label';
     label.textContent = def.label;
-    const chords = document.createElement('span');
-    chords.className = 'settings-key-chords';
-    const button = (text: string, cls: string, title: string) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `settings-key-button ${cls}`;
-      b.textContent = text;
-      b.setAttribute('aria-label', `${title}: ${def.label}`);
-      return b;
-    };
-    const change = button('Change', 'settings-key-change', 'Change the key');
-    const unbind = button('Unbind', 'settings-key-unbind', 'Unbind the key');
-    const reset = button('Default', 'settings-key-reset', 'Put back the default key');
-    change.addEventListener('click', () => this.capture(def.id));
-    change.addEventListener('keydown', (e) => this.captured(def.id, e), true);
-    change.addEventListener('blur', () => { if (this.capturing === def.id) this.endCapture(); });
-    unbind.addEventListener('click', () => this.commit({ ...this.user, [def.id]: [] }));
-    reset.addEventListener('click', () => {
-      const next = { ...this.user };
-      delete next[def.id];
-      this.commit(next);
-    });
-    row.append(label, chords, change, unbind, reset);
-    this.rows.set(def.id, { chords, change, unbind, reset });
-    return row;
+    const reset = this.button('↺', 'settings-key-reset', `Put back the default keys: ${def.label}`);
+    const add = this.button('+', 'settings-key-add', `Add a key: ${def.label}`);
+    reset.addEventListener('click', () => this.askRevert(def.id));
+    add.addEventListener('click', () => this.capture(def.id));
+    add.addEventListener('keydown', (e) => this.captured(def.id, e), true);
+    add.addEventListener('blur', () => { if (this.capturing === def.id) this.endCapture(); });
+    head.append(label, reset, add);
+    const list = document.createElement('div');
+    list.className = 'settings-key-list';
+    el.append(head, list);
+    this.rows.set(def.id, { el, list, reset, add });
+    return el;
   }
 
-  /** Each row's keys as in force, and whether it can be unbound or put back. */
+  /** Each row's keys as in force, each with its −; ↺ only where the keys are not the defaults. */
   private refresh(): void {
     const b = this.bindings;
     for (const def of ACTIONS) {
       const row = this.rows.get(def.id)!;
       const chords = b.chords(def.id);
-      const note = !b.changed(def.id) ? def.defaultNote?.(this.mac) : '';
-      const text = chords.map(shownChord).join(', ');
-      row.chords.textContent = [text, note].filter(Boolean).join(', ') || 'None';
-      row.chords.classList.toggle('settings-key-none', chords.length === 0 && !note);
-      row.unbind.disabled = chords.length === 0 && b.changed(def.id);
+      const lines: HTMLElement[] = chords.map((chord) => {
+        const line = document.createElement('div');
+        line.className = 'settings-key-binding';
+        line.dataset.chord = chord;
+        const remove = this.button('−', 'settings-key-remove', `Remove ${shownChord(chord)}: ${def.label}`);
+        remove.addEventListener('click', () => this.remove(def.id, chord));
+        const text = document.createElement('span');
+        text.className = 'settings-key-chord';
+        text.textContent = shownChord(chord);
+        line.append(remove, text);
+        const note = chordNote(def.id, chord);
+        if (note) {
+          const n = document.createElement('span');
+          n.className = 'settings-key-chord-note';
+          n.textContent = note;
+          line.appendChild(n);
+        }
+        return line;
+      });
+      // Said of the defaults where their chords do not say it all (the number pad's keys, a chord of arrows).
+      const note = !b.changed(def.id) ? def.defaultNote?.(this.platform) : '';
+      if (note) {
+        const n = document.createElement('div');
+        n.className = 'settings-key-note';
+        n.textContent = note;
+        lines.push(n);
+      }
+      if (lines.length === 0) {
+        const none = document.createElement('div');
+        none.className = 'settings-key-none';
+        none.textContent = 'None';
+        lines.push(none);
+      }
+      row.list.replaceChildren(...lines);
       row.reset.disabled = !b.changed(def.id);
-      if (this.capturing !== def.id) row.change.textContent = 'Change';
+      if (this.capturing !== def.id) row.add.textContent = '+';
     }
+    this.resetAll.disabled = Object.keys(this.user).length === 0;
+  }
+
+  /** `chord` taken from `id`'s keys; the keyboard to the next key's −, else the one before, else to +. */
+  private remove(id: ActionId, chord: string): void {
+    this.closeQuestion();
+    const at = this.bindings.chords(id).indexOf(chord);
+    this.commit(this.bindings.removed(id, chord));
+    const row = this.rows.get(id)!;
+    const removes = [...row.list.querySelectorAll<HTMLButtonElement>('.settings-key-remove')];
+    (removes[Math.min(at, removes.length - 1)] ?? row.add).focus();
+  }
+
+  /** ↺: asks, then puts back `id`'s default keys. */
+  private askRevert(id: ActionId): void {
+    const row = this.rows.get(id)!;
+    const defaults = this.bindings.defaults(id).map(shownChord).join(', ') || 'none';
+    this.ask((q) => row.el.appendChild(q), `Put back the default keys of ${labelOf(id)} (${defaults})?`,
+      ['Put back the defaults', () => this.commit(this.bindings.reverted(id))], () => row.add);
   }
 
   private capture(id: ActionId): void {
@@ -117,9 +186,9 @@ export class KeyboardSettings {
     if (this.capturing && this.capturing !== id) this.endCapture();
     this.capturing = id;
     const row = this.rows.get(id)!;
-    row.change.textContent = 'Press a key…';
-    row.change.classList.add('settings-key-capturing');
-    row.change.focus();
+    row.add.textContent = 'Press a key…';
+    row.add.classList.add('settings-key-capturing');
+    row.add.focus();
   }
 
   private endCapture(): void {
@@ -127,11 +196,11 @@ export class KeyboardSettings {
     this.capturing = null;
     if (!id) return;
     const row = this.rows.get(id)!;
-    row.change.classList.remove('settings-key-capturing');
-    row.change.textContent = 'Change';
+    row.add.classList.remove('settings-key-capturing');
+    row.add.textContent = '+';
   }
 
-  /** A key pressed on a row's Change while it waits for one: Esc leaves it, Tab moves on, any other is taken. */
+  /** A key pressed on a row's + while it waits for one: Esc leaves it, Tab moves on, any other is taken. */
   private captured(id: ActionId, e: KeyboardEvent): void {
     if (this.capturing !== id) return;
     if (e.key === 'Escape') {
@@ -154,43 +223,45 @@ export class KeyboardSettings {
   }
 
   /**
-   * `chord` for `id`: set at once where it clashes with nothing; else a question. Two of Termpaper's own
-   * actions never share a key: the other must be unbound (Unbind there), or the change is left. A key
-   * programs use is kept for Termpaper only when confirmed.
+   * `chord` added to `id`'s keys: at once where it clashes with nothing; else a question. Two of Termpaper's
+   * own actions never share a key: confirmed, it is moved from the other one, else nothing changes. A key
+   * programs use is added only when confirmed (not Copy's Ctrl+C, which copies only while text is selected).
    * @internal Public for its tests.
    */
   propose(id: ActionId, chord: string): void {
     const b = this.bindings;
-    if (b.chords(id).length === 1 && b.chords(id)[0] === chord) return;
+    if (b.chords(id).includes(chord)) return;
+    const row = this.rows.get(id)!;
+    const back = () => row.add;
     const holder = b.holder(chord, id);
-    const label = (a: ActionId) => ACTIONS.find((d) => d.id === a)!.label;
     if (holder) {
-      this.ask(id, `${shownChord(chord)} is already ${label(holder)}. A key does one thing: unbind it from ${label(holder)} to use it here.`,
-        [`Unbind from ${label(holder)} and use here`, () => {
-          const next = { ...this.user, [holder]: b.chords(holder).filter((c) => c !== chord), [id]: [chord] };
-          this.commit(next);
-        }]);
+      this.ask((q) => row.el.appendChild(q), `${shownChord(chord)} is already ${labelOf(holder)}. A key does one thing: remove it from ${labelOf(holder)} to add it here.`,
+        [`Remove from ${labelOf(holder)} and add here`, () => this.commit(b.moved(chord, holder, id))], back);
       return;
     }
-    const use = programClash(chord);
+    const use = onlyWithSelection(id, chord) ? null : programClash(chord);
     if (use) {
-      this.ask(id, `Programs commonly use ${shownChord(chord)}: it ${use}. Bound here, no program in a pane gets it.`,
-        ['Keep it for Termpaper', () => this.commit({ ...this.user, [id]: [chord] })]);
+      this.ask((q) => row.el.appendChild(q), `Programs commonly use ${shownChord(chord)}: it ${use}. Bound here, no program in a pane gets it.`,
+        ['Keep it for Termpaper', () => this.commit(b.added(id, chord))], back);
       return;
     }
-    this.commit({ ...this.user, [id]: [chord] });
+    this.commit(b.added(id, chord));
   }
 
-  /** A question under `id`'s row: its text, its one answer, and Cancel; the answer takes the keyboard. */
-  private ask(id: ActionId, text: string, [yes, act]: [string, () => void]): void {
+  /**
+   * A question, put in by `place` (at the end of a row, so a search shows it with the row; after Reset all
+   * keys): its text, its one answer, and Cancel; the answer takes the keyboard, and when answered the keyboard
+   * goes to `back`. Esc answers Cancel, and goes no further (Settings stays open).
+   */
+  private ask(place: (q: HTMLElement) => void, text: string, [yes, act]: [string, () => void], back: () => HTMLElement | undefined): void {
     this.closeQuestion();
-    const row = this.section.querySelector<HTMLElement>(`.settings-key-row[data-action="${id}"]`)!;
     const q = document.createElement('div');
     q.className = 'settings-key-clash';
     q.setAttribute('role', 'alertdialog');
     const p = document.createElement('div');
     p.className = 'settings-key-clash-text';
     p.textContent = text;
+    q.setAttribute('aria-label', text);
     const ok = document.createElement('button');
     ok.type = 'button';
     ok.className = 'settings-key-clash-yes';
@@ -199,9 +270,8 @@ export class KeyboardSettings {
     cancel.type = 'button';
     cancel.className = 'settings-key-clash-no';
     cancel.textContent = 'Cancel';
-    ok.addEventListener('click', () => { this.closeQuestion(); act(); this.rows.get(id)?.change.focus(); });
-    cancel.addEventListener('click', () => { this.closeQuestion(); this.rows.get(id)?.change.focus(); });
-    // Esc answers Cancel, and goes no further (Settings stays open).
+    ok.addEventListener('click', () => { this.closeQuestion(); act(); back()?.focus(); });
+    cancel.addEventListener('click', () => { this.closeQuestion(); back()?.focus(); });
     q.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
@@ -209,20 +279,20 @@ export class KeyboardSettings {
       cancel.click();
     });
     q.append(p, ok, cancel);
-    row.after(q);
-    this.question = q;
+    place(q);
+    this.question = { el: q, back };
     ok.focus();
   }
 
   /**
-   * Esc in Settings: a question open is answered Cancel, a Change waiting for its key is left as it was; true
+   * Esc in Settings: a question open is answered Cancel, a + waiting for its key is left as it was; true
    * when it was one of them (Settings stays open).
    */
   escape(): boolean {
     if (this.question) {
-      const id = this.question.previousElementSibling?.getAttribute('data-action') as ActionId | null;
+      const { back } = this.question;
       this.closeQuestion();
-      if (id) this.rows.get(id)?.change.focus();
+      back()?.focus();
       return true;
     }
     if (this.capturing) {
@@ -233,7 +303,7 @@ export class KeyboardSettings {
   }
 
   private closeQuestion(): void {
-    this.question?.remove();
+    this.question?.el.remove();
     this.question = null;
   }
 

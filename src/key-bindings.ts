@@ -1,5 +1,5 @@
 /**
- * The key bindings in force (keys/bindings.ts), from Settings' keyBindings: made again when they change.
+ * The key bindings in force (keys/bindings.ts), from Settings' keyBindingLists: made again when they change.
  */
 import { Bindings, type ActionId } from './keys/bindings';
 import { getSettings } from './settings';
@@ -8,7 +8,7 @@ let made: { from: unknown; bindings: Bindings } | null = null;
 
 /** Termpaper's own key bindings now. */
 export function bindings(): Bindings {
-  const user = getSettings().keyBindings;
+  const user = getSettings().keyBindingLists;
   if (!made || made.from !== user) made = { from: user, bindings: new Bindings(user) };
   return made.bindings;
 }

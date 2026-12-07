@@ -341,11 +341,16 @@
 .settings-update-button { flex: none; padding: 2px 8px; font-size: 11px; }
 .settings-update-button:disabled { opacity: 0.4; cursor: default; }
 
-/* Settings > Keyboard (settings-keys.ts): each action, its keys, and Change, Unbind, Default. */
-.settings-key-row { flex-wrap: wrap; }
-.settings-key-row .settings-label { flex: 1 1 40%; }
-.settings-key-chords { flex: 1 1 30%; color: var(--tp-text); font-family: var(--tp-font-mono, monospace); font-size: 11px; }
-.settings-key-chords.settings-key-none { color: var(--tp-overlay0); font-style: italic; }
+/* Settings > Keyboard (settings-keys.ts): each action, its ↺ and + after its name, and its keys under it, each
+   with its − at the left. */
+.settings-key-row { padding: 4px 0; }
+.settings-key-head { display: flex; align-items: center; gap: 6px; }
+.settings-key-list { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 0 18px; }
+.settings-key-binding { display: flex; align-items: center; gap: 6px; }
+.settings-key-chord { color: var(--tp-text); font-family: var(--tp-font-mono, monospace); font-size: 11px; }
+.settings-key-chord-note, .settings-key-note { color: var(--tp-overlay0); font-size: 11px; }
+.settings-key-none { color: var(--tp-overlay0); font-size: 11px; font-style: italic; }
+.settings-key-remove, .settings-key-reset, .settings-key-add { min-width: 22px; line-height: 1.1; }
 .settings-key-button, .settings-key-reset-all, .settings-key-clash button {
   background: var(--tp-surface0);
   border: 1px solid var(--tp-surface1);

@@ -1,19 +1,21 @@
 /**
- * Termpaper's own key bindings (Settings > Keyboard): each action's keys, its defaults or the user's own,
- * saved in settings.json as `keyBindings` (only the actions changed: an empty list unbinds one).
+ * Termpaper's own key bindings (Settings > Keyboard): each action's list of keys (none, one or more), its
+ * platform's defaults or the user's own list, saved in settings.json as `keyBindingLists` (only the actions
+ * whose list differs from the defaults: an empty list unbinds one). The older `keyBindings` is not read: keys
+ * changed before the lists are back at the defaults.
  *
  * A key is a chord: its modifiers and its key, as "Ctrl+Shift+C" ("Cmd" for the Mac's Command key, the
  * DOM's metaKey). Letters and digits are named by the key's place (the event's code: KeyC, Digit0), so a
  * binding holds whatever the layout types there; punctuation the same (Comma, Equal, Minus, Backquote),
  * and other keys by name (F11, Insert, ArrowLeft, Delete, ContextMenu).
  *
- * While an action keeps its defaults, its keys are matched as they always were (`builtin`: Ctrl+C copies
- * only with a selection, the number pad's + makes the font bigger, a layout's own minus key, Shift+Alt+← and
- * → together split); once bound by the user, by its chords alone. The keys pipeline (split-view.ts
- * handleKeyAccelerator, keys/font-keys.ts, keys/clipboard-keys.ts, keys/pane-keys.ts, main.ts and the pages'
- * runtime) asks here.
+ * While an action keeps its defaults, its keys are matched as they always were (`builtin`: the number pad's
+ * + makes the font bigger, a layout's own minus key, Shift+Alt+← and → together split); once its list is the
+ * user's, by its chords alone. Copy's Ctrl+C copies only while text is selected (else it is the program's ^C),
+ * as a default or added by the user. The keys pipeline (split-view.ts handleKeyAccelerator, keys/font-keys.ts,
+ * keys/clipboard-keys.ts, keys/pane-keys.ts, main.ts and the pages' runtime) asks here.
  */
-import { keyPlatform } from './clipboard-keys';
+import { keyPlatform, type KeyPlatform } from './clipboard-keys';
 
 export type ActionId =
   | 'openSettings' | 'openPaneSettings' | 'openWindowSets' | 'paneMenu'
@@ -29,13 +31,34 @@ export interface ActionDef {
   id: ActionId;
   label: string;
   group: 'Settings' | 'Font' | 'Clipboard' | 'Tabs and windows' | 'Panes';
-  /** Its default chords, on the Mac or not. */
-  defaults: (mac: boolean) => string[];
-  /** Said of the defaults where their chords do not say it all (Ctrl+C with a selection, a chord of arrows). */
-  defaultNote?: (mac: boolean) => string;
+  /** Its default chords on each platform. */
+  defaults: (platform: KeyPlatform) => string[];
+  /** Said of the defaults where their chords do not say it all (the number pad's keys, a chord of arrows). */
+  defaultNote?: (platform: KeyPlatform) => string;
 }
 
-const both = (pc: string[], mac: string[]) => (m: boolean) => (m ? mac : pc);
+/** Windows' and Linux's chords, and the Mac's. */
+const both = (pc: string[], mac: string[]) => (p: KeyPlatform) => (p === 'mac' ? mac : pc);
+
+/** Paste's defaults: Ctrl+V pastes on Windows, and is the program's (^V) on Linux; the Mac's Cmd+V. */
+const PASTE_DEFAULTS: Readonly<Record<KeyPlatform, string[]>> = {
+  windows: ['Ctrl+V', 'Ctrl+Shift+V'],
+  linux: ['Ctrl+Shift+V'],
+  mac: ['Cmd+V', 'Ctrl+Shift+V'],
+};
+
+/** Copy's chord that copies only while text is selected, and is the program's (^C) otherwise. */
+const SELECTION_CHORD = 'Ctrl+C';
+
+/** Whether `chord` of action `id` acts only while text is selected (Copy's Ctrl+C). */
+export function onlyWithSelection(id: ActionId, chord: string | null): boolean {
+  return id === 'copy' && chord === SELECTION_CHORD;
+}
+
+/** What Settings says beside one of `id`'s chords, or ''. */
+export function chordNote(id: ActionId, chord: string): string {
+  return onlyWithSelection(id, chord) ? 'while text is selected' : '';
+}
 
 /** The actions, in Settings' order. */
 export const ACTIONS: readonly ActionDef[] = [
@@ -43,11 +66,12 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: 'openPaneSettings', label: 'Open Pane Settings', group: 'Settings', defaults: both(['Ctrl+Shift+Comma'], ['Shift+Cmd+Comma']) },
   { id: 'openWindowSets', label: 'Open Window Sets', group: 'Settings', defaults: both(['Ctrl+Shift+O'], ['Shift+Cmd+O']) },
   { id: 'paneMenu', label: 'Pane menu', group: 'Settings', defaults: both(['ContextMenu', 'Shift+F10'], ['ContextMenu']) },
-  { id: 'fontBigger', label: 'Font bigger', group: 'Font', defaults: both(['Ctrl+Equal'], ['Cmd+Equal']), defaultNote: (m) => `${m ? 'Cmd' : 'Ctrl'} with +, = or the number pad's +` },
-  { id: 'fontSmaller', label: 'Font smaller', group: 'Font', defaults: both(['Ctrl+Minus'], ['Cmd+Minus']), defaultNote: (m) => `${m ? 'Cmd' : 'Ctrl'} with - or the number pad's -` },
+  { id: 'fontBigger', label: 'Font bigger', group: 'Font', defaults: both(['Ctrl+Equal'], ['Cmd+Equal']), defaultNote: (p) => `and ${p === 'mac' ? 'Cmd' : 'Ctrl'} with + or the number pad's +` },
+  { id: 'fontSmaller', label: 'Font smaller', group: 'Font', defaults: both(['Ctrl+Minus'], ['Cmd+Minus']), defaultNote: (p) => `and ${p === 'mac' ? 'Cmd' : 'Ctrl'} with the number pad's -` },
   { id: 'fontReset', label: 'Font size from Settings', group: 'Font', defaults: both(['Ctrl+0'], ['Cmd+0']) },
-  { id: 'copy', label: 'Copy', group: 'Clipboard', defaults: both(['Ctrl+Shift+C', 'Ctrl+Insert'], ['Cmd+C']), defaultNote: (m) => (m ? '' : 'and Ctrl+C while text is selected') },
-  { id: 'paste', label: 'Paste', group: 'Clipboard', defaults: both(['Ctrl+Shift+V', 'Shift+Insert'], ['Cmd+V']), defaultNote: (m) => (m ? '' : 'and Ctrl+V where Settings says so') },
+  // Ctrl+C copies only while text is selected (SELECTION_CHORD).
+  { id: 'copy', label: 'Copy', group: 'Clipboard', defaults: both(['Ctrl+Shift+C', 'Ctrl+Insert', 'Ctrl+C'], ['Cmd+C']) },
+  { id: 'paste', label: 'Paste', group: 'Clipboard', defaults: (p) => PASTE_DEFAULTS[p] },
   { id: 'selectionCursor', label: 'Select with the keyboard', group: 'Clipboard', defaults: () => ['Alt+Backquote'] },
   { id: 'newTab', label: 'New tab', group: 'Tabs and windows', defaults: both(['Ctrl+Shift+T'], ['Cmd+T']) },
   { id: 'closeTab', label: 'Close tab', group: 'Tabs and windows', defaults: both(['Ctrl+Shift+W'], ['Cmd+W']) },
@@ -70,6 +94,7 @@ export const ACTIONS: readonly ActionDef[] = [
 
 const BY_ID = new Map(ACTIONS.map((a) => [a.id, a]));
 
+/** Action `id`'s definition. */
 function actionDef(id: ActionId): ActionDef {
   return BY_ID.get(id)!;
 }
@@ -151,18 +176,23 @@ export function parseKeyBindings(value: unknown): KeyBindings {
   return out;
 }
 
-/** The bindings in force: the user's where they have changed an action, else its defaults. */
+/** The bindings in force: the user's list where they have changed an action, else its platform's defaults. */
 export class Bindings {
-  constructor(readonly user: KeyBindings, readonly mac: boolean = keyPlatform() === 'mac') {}
+  constructor(readonly user: KeyBindings, readonly platform: KeyPlatform = keyPlatform()) {}
 
-  /** Whether the user changed `id` (its chords then are all of its keys). */
+  /** Whether the user changed `id` (its list then is all of its keys). */
   changed(id: ActionId): boolean {
     return this.user[id] !== undefined;
   }
 
+  /** `id`'s default chords here. */
+  defaults(id: ActionId): string[] {
+    return actionDef(id).defaults(this.platform);
+  }
+
   /** `id`'s chords in force. */
   chords(id: ActionId): string[] {
-    return this.user[id] ?? actionDef(id).defaults(this.mac);
+    return this.user[id] ?? this.defaults(id);
   }
 
   /** Whether `e` is one of `id`'s chords (`builtin`: how its defaults are matched while unchanged). */
@@ -172,16 +202,19 @@ export class Bindings {
     return chord !== null && this.chords(id).includes(chord);
   }
 
-  /** The action among `ids` whose chord `e` is, or null. */
+  /**
+   * The action among `ids` whose chord `e` is, or null. Copy's Ctrl+C is left out: it is Termpaper's only
+   * while text is selected (keys/clipboard-keys.ts decides it), the program's otherwise.
+   */
   actionOf(e: KeyEventLike, ids: readonly ActionId[] = ACTIONS.map((a) => a.id)): ActionId | null {
     const chord = chordOf(e);
     if (chord === null) return null;
-    return ids.find((id) => this.chords(id).includes(chord)) ?? null;
+    return ids.find((id) => this.chords(id).includes(chord) && !onlyWithSelection(id, chord)) ?? null;
   }
 
-  /** The action whose chord `chord` is, or null. */
+  /** The action whose chord `chord` is, or null (Copy's Ctrl+C left out, as in `actionOf`). */
   actionOfChord(chord: string): ActionId | null {
-    return ACTIONS.find((a) => this.chords(a.id).includes(chord))?.id ?? null;
+    return ACTIONS.find((a) => this.chords(a.id).includes(chord) && !onlyWithSelection(a.id, chord))?.id ?? null;
   }
 
   /** The action other than `except` that has `chord`, or null: a clash between Termpaper's own keys. */
@@ -189,9 +222,40 @@ export class Bindings {
     return ACTIONS.find((a) => a.id !== except && this.chords(a.id).includes(chord))?.id ?? null;
   }
 
-  /** Every chord in force, for the pages' runtime (keys a page leaves to Termpaper). */
+  /** Every chord always Termpaper's, for the pages' runtime (keys a page leaves to Termpaper). */
   allChords(): string[] {
-    return [...new Set(ACTIONS.flatMap((a) => this.chords(a.id)))];
+    return [...new Set(ACTIONS.flatMap((a) => this.chords(a.id).filter((c) => !onlyWithSelection(a.id, c))))];
+  }
+
+  /** The user's bindings with `chord` added to `id`'s list (at its end). */
+  added(id: ActionId, chord: string): KeyBindings {
+    const list = this.chords(id);
+    return list.includes(chord) ? { ...this.user } : this.settled({ ...this.user, [id]: [...list, chord] }, id);
+  }
+
+  /** The user's bindings with `chord` taken from `id`'s list. */
+  removed(id: ActionId, chord: string): KeyBindings {
+    return this.settled({ ...this.user, [id]: this.chords(id).filter((c) => c !== chord) }, id);
+  }
+
+  /** The user's bindings with `chord` taken from `from` and added to `to`: a clash resolved. */
+  moved(chord: string, from: ActionId, to: ActionId): KeyBindings {
+    return new Bindings(this.removed(from, chord), this.platform).added(to, chord);
+  }
+
+  /** The user's bindings with `id` back at its defaults. */
+  reverted(id: ActionId): KeyBindings {
+    const next = { ...this.user };
+    delete next[id];
+    return next;
+  }
+
+  /** `next` with `id`'s list left out where it holds just its defaults (in any order): only what differs is saved. */
+  private settled(next: KeyBindings, id: ActionId): KeyBindings {
+    const list = next[id];
+    const defaults = this.defaults(id);
+    if (list && list.length === defaults.length && defaults.every((c) => list.includes(c))) delete next[id];
+    return next;
   }
 }
 

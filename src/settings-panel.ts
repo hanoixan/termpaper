@@ -19,12 +19,11 @@ import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 import { FOCUSED_CURSORS, UNFOCUSED_CURSORS } from './cursor-style';
 import { TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX } from './tab-look';
 import { PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_MIN_PT } from './layout';
-import { ctrlVPastesByDefault, keyPlatform } from './keys/clipboard-keys';
 
 /** The settings whose value is of type `T`. */
 type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
 /** The settings whose default is the platform's: absent from settings.json until set here. */
-type PlatformKey = 'hideScrollbar' | 'scrollbarWidth' | 'windowChromeColor' | 'ctrlVPastes';
+type PlatformKey = 'hideScrollbar' | 'scrollbarWidth' | 'windowChromeColor';
 
 /** A setting changed in the panel: its key, and its new value. */
 type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
@@ -195,17 +194,16 @@ export class SettingsPanel {
       { value: 'screen', label: 'Screen capture' },
     ]);
 
-    // Termpaper's own key bindings (settings-keys.ts), shown whole under the section's heading.
+    // Termpaper's own key bindings (settings-keys.ts): each action's list of keys, in a fold-out under the
+    // section's heading, closed at first (a search opens it to show what it found).
     const keys = this.addGroup('keyboard', 'Keyboard');
-    this.keyboard = new KeyboardSettings(this.addBlock(keys, 'Keyboard', 'keyBindings'), (keyBindings) => this.onChanged('keyBindings', keyBindings));
+    const bindingsSection = this.addSection(keys, 'Key bindings');
+    (bindingsSection.previousElementSibling as HTMLElement).dataset.key = 'keyBindingLists';
+    this.keyboard = new KeyboardSettings(bindingsSection, (lists) => this.onChanged('keyBindingLists', lists));
 
-    // Copy and paste: Ctrl+V (not the Mac's, which is always the program's: Cmd+V pastes there), the question
-    // before a multi-line paste (paste-warning.ts), whose a Shift+right click is (pane-right-click.ts), and OSC 52.
+    // Copy and paste: the question before a multi-line paste (paste-warning.ts), whose a Shift+right click is
+    // (pane-right-click.ts), and OSC 52. Copy's and Paste's keys are Settings > Keyboard's.
     const clipboard = this.addGroup('clipboard', 'Clipboard');
-    if (keyPlatform() !== 'mac') {
-      this.addSystemCheckbox(clipboard, 'ctrlVPastes', 'Ctrl+V pastes');
-      this.addHint(clipboard, 'Off: Ctrl+V goes to the program. Ctrl+Shift+V and Shift+Insert always paste. System: on for Windows, off for Linux.');
-    }
     this.addCheckbox(clipboard, 'warnMultiLinePaste', 'Warn before a multi-line paste', false);
     this.addHint(clipboard, 'Asks first when the program has not asked for bracketed paste, so each line would run as it is pasted.');
     this.addCheckbox(clipboard, 'shiftRightClickToProgram', 'Shift+right-click goes to the program', false);
@@ -376,11 +374,10 @@ export class SettingsPanel {
           continue;
         }
         const label = child.dataset.searchLabel;
-        // A section (its expander, the box after it) or a block (Settings > Keyboard's: always open): found
+        // A section (its expander, the box after it: Color override, Settings > Keyboard's key bindings): found
         // whole by its name, else by the rows in it.
-        const block = child.classList.contains('settings-rows');
-        if (block || child.classList.contains('settings-expander')) {
-          const section = block ? child : child.nextElementSibling as HTMLElement | null;
+        if (child.classList.contains('settings-expander')) {
+          const section = child.nextElementSibling as HTMLElement | null;
           const whole = labelMatches(label ?? '', terms);
           let any = false;
           for (const row of Array.from(section?.children ?? []) as HTMLElement[]) {
@@ -391,7 +388,7 @@ export class SettingsPanel {
           const show = !searching || whole || any;
           child.classList.toggle(HIDE, !show);
           section?.classList.toggle(HIDE, !show);
-          if (!block) section?.classList.toggle(OPEN, searching && show);
+          section?.classList.toggle(OPEN, searching && show);
           seq.push({ el: child, sep: false, shown: show && natural(child) });
           lastFound = show;
           continue;
@@ -663,19 +660,6 @@ export class SettingsPanel {
     return section;
   }
 
-  /**
-   * A block of rows, always shown, its settings in the element returned: found whole by a search for `name`,
-   * else by its rows' own labels. `key`: the setting it holds whole (Settings > Keyboard's).
-   */
-  private addBlock(parent: HTMLElement, name: string, key: keyof Settings): HTMLElement {
-    const block = document.createElement('div');
-    block.className = 'settings-rows';
-    block.dataset.searchLabel = name;
-    block.dataset.key = key;
-    parent.appendChild(block);
-    return block;
-  }
-
   /** A line of small text under the control before it. */
   private addHint(parent: HTMLElement, text: string): HTMLElement {
     const hint = document.createElement('div');
@@ -892,7 +876,7 @@ export class SettingsPanel {
    * A checkbox for a setting whose default is the platform's (`hideScrollbar`): while it is not set it
    * shows the platform's value and says so; once set, a button gives it the platform's back (unset).
    */
-  private addSystemCheckbox(parent: HTMLElement, key: 'hideScrollbar' | 'ctrlVPastes', label: string): void {
+  private addSystemCheckbox(parent: HTMLElement, key: 'hideScrollbar', label: string): void {
     const row = document.createElement('div');
     row.className = 'settings-row';
     const input = document.createElement('input');
@@ -1104,7 +1088,7 @@ export class SettingsPanel {
   }
 
   loadValues(settings: Settings): void {
-    this.keyboard?.load(settings.keyBindings);
+    this.keyboard?.load(settings.keyBindingLists);
     // Checkboxes
     for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
@@ -1128,15 +1112,6 @@ export class SettingsPanel {
     if (hideSystem) {
       hideSystem.textContent = settings.hideScrollbar === undefined ? 'System' : `System: ${system.hide ? 'On' : 'Off'}`;
       hideSystem.disabled = settings.hideScrollbar === undefined;
-    }
-    // Ctrl+V pastes: the platform's while unset, said so; a button to go back to it once set.
-    const ctrlV = this.controls.ctrlVPastes;
-    const pastesByDefault = ctrlVPastesByDefault(keyPlatform());
-    if (ctrlV) ctrlV.checked = settings.ctrlVPastes ?? pastesByDefault;
-    const ctrlVSystem = this.systemButtons.ctrlVPastes;
-    if (ctrlVSystem) {
-      ctrlVSystem.textContent = settings.ctrlVPastes === undefined ? 'System' : `System: ${pastesByDefault ? 'On' : 'Off'}`;
-      ctrlVSystem.disabled = settings.ctrlVPastes === undefined;
     }
     const width = this.labels.scrollbarWidth;
     if (width && settings.scrollbarWidth === undefined && !(this.controls.scrollbarWidth && isDragging(this.controls.scrollbarWidth))) {

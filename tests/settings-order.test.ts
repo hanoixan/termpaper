@@ -13,9 +13,9 @@ import type { Updates } from '../src/updates';
  */
 const GLOBAL: [string, [string, string][]][] = [
   ['Content', [['allowPageContent', 'Allow Page Content'], ['frozenContentCapture', 'Frozen Content Capture']]],
-  ['Keyboard', [['keyBindings', 'Keyboard']]],
+  ['Keyboard', [['keyBindingLists', 'Key bindings']]],
   ['Clipboard', [
-    ['ctrlVPastes', 'Ctrl+V pastes'], ['warnMultiLinePaste', 'Warn before a multi-line paste'],
+    ['warnMultiLinePaste', 'Warn before a multi-line paste'],
     ['shiftRightClickToProgram', 'Shift+right-click goes to the program'], ['programsSetClipboard', 'Programs may set the clipboard'],
   ]],
   ['Cursor', [['focusedCursor', 'Focused Cursor'], ['unfocusedCursor', 'Unfocused Cursor']]],

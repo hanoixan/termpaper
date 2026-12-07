@@ -142,9 +142,9 @@ describe("Settings' table of contents", () => {
     entry('cursor').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
     expect(document.activeElement).toBe(panel.element.querySelector('[data-key="focusedCursor"] select'));
     expect(current(toc)).toEqual(['cursor']);
-    // Keyboard's first control: its first key's Change (no fold-out to open first).
+    // Keyboard's first control: its Key bindings fold-out (closed at first).
     entry('keyboard').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
-    expect(document.activeElement).toBe(panel.element.querySelector('[data-section="keyboard"] .settings-key-row .settings-key-change'));
+    expect(document.activeElement).toBe(panel.element.querySelector('[data-section="keyboard"] [data-key="keyBindingLists"]'));
     entry('cursor').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
     // A press with the pointer leaves the keyboard where it was.
     entry('window').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
@@ -172,7 +172,7 @@ describe("Settings' table of contents", () => {
     const shown = [...toc.querySelectorAll<HTMLElement>('.settings-toc-item')].filter((e) => !e.hidden).map((e) => e.dataset.section);
     expect(shown).toEqual(['keyboard']);
     entry('keyboard').click();
-    const found = panel.element.querySelector<HTMLElement>('[data-key="keyBindings"]')!;
+    const found = panel.element.querySelector<HTMLElement>('[data-key="keyBindingLists"]')!;
     expect(found.getBoundingClientRect().top).toBe(view.getBoundingClientRect().top);
   });
 });

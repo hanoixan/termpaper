@@ -152,10 +152,10 @@ A command is what the shell marks as one: the text from the end of its prompt to
 | | Windows and Linux | macOS |
 |---|---|---|
 | Copy | **Ctrl+Shift+C**, **Ctrl+Insert**; **Ctrl+C** when text is selected (it clears the selection), otherwise Ctrl+C goes to the program as an interrupt | **Cmd+C** |
-| Paste | **Ctrl+Shift+V**, **Shift+Insert**; **Ctrl+V** on Windows (on Linux Ctrl+V goes to the program, `^V`) | **Cmd+V** |
+| Paste | **Ctrl+Shift+V**; **Ctrl+V** on Windows (on Linux Ctrl+V goes to the program, `^V`) | **Cmd+V**, **Ctrl+Shift+V** |
 | Select all | the pane menu's Select All | **Cmd+A** |
 
-Settings' **Ctrl+V pastes** changes Ctrl+V on Windows and Linux (System: on for Windows, off for Linux). Pasting with Ctrl+V on Windows takes it from programs that use it themselves, such as vim's and Neovim's visual block (`^V`): there use vim's Ctrl+Q, or turn the setting off. A selection of blank cells alone copies nothing: Ctrl+C lets it go and goes to the program. On macOS Ctrl+C and Ctrl+V always go to the program, whether or not text is selected; Copy, Paste and Select All are also in the menu bar's Edit menu. None of these keys reaches the program, whatever keyboard mode it asked for (win32-input-mode, the kitty protocol, modifyOtherKeys), but a page that takes keys is offered them first ([Content from programs](#content-from-programs)): Termpaper copies or pastes only when the page leaves the key. The same keys copy and paste in Termpaper's own text fields (Settings, Pane Settings, the dialogs), and in a program's page that has the keyboard (a field it shows): there the page asks Termpaper to copy its selection or to paste into its field, which Termpaper does only while its window and frame have the keyboard, and only for your own press of that key in that window (as the engine reports the keyboard's keys: WebView2's accelerator keys on Windows, GTK's key events on Linux; a page's script cannot make one), one press for one request, so a page can never read the clipboard on its own. On Windows a page's field takes Shift+Insert and Ctrl+Insert from the engine itself. On the Mac a page's field takes Cmd+C and Cmd+V from the Edit menu, and Edit > Select All selects all of the page's field. In selection cursor mode the copy keys copy and the paste keys do nothing.
+These are the defaults of Copy and Paste in [Settings > Keyboard](#settings--keyboard), where each is a list of keys you can add to or remove from (Shift+Insert, for one, can be added to Paste). Pasting with Ctrl+V on Windows takes it from programs that use it themselves, such as vim's and Neovim's visual block (`^V`): there use vim's Ctrl+Q, or remove Ctrl+V from Paste's keys. Copy's Ctrl+C copies only while text is selected, whether it is a default or you added it. A selection of blank cells alone copies nothing: Ctrl+C lets it go and goes to the program. On macOS Ctrl+C and Ctrl+V always go to the program, whether or not text is selected; Copy, Paste and Select All are also in the menu bar's Edit menu. None of these keys reaches the program, whatever keyboard mode it asked for (win32-input-mode, the kitty protocol, modifyOtherKeys), but a page that takes keys is offered them first ([Content from programs](#content-from-programs)): Termpaper copies or pastes only when the page leaves the key. The same keys copy and paste in Termpaper's own text fields (Settings, Pane Settings, the dialogs; there Shift+Insert pastes too, as in a native field), and in a program's page that has the keyboard (a field it shows): there the page asks Termpaper to copy its selection or to paste into its field, which Termpaper does only while its window and frame have the keyboard, and only for your own press of that key in that window (as the engine reports the keyboard's keys: WebView2's accelerator keys on Windows, GTK's key events on Linux; a page's script cannot make one), one press for one request, so a page can never read the clipboard on its own. On Windows a page's field takes Shift+Insert and Ctrl+Insert from the engine itself. On the Mac a page's field takes Cmd+C and Cmd+V from the Edit menu, and Edit > Select All selects all of the page's field. In selection cursor mode the copy keys copy and the paste keys do nothing.
 
 A paste is typed into the program as typed text, without its control characters (all but tab and line breaks, ESC among them, so a paste cannot end bracketed paste early or send escape sequences of its own), through the pane's input (a large one shows its progress, and Esc stops it). When the program asks for bracketed paste (DECSET 2004, as bash, zsh, PowerShell's line editor and most editors do), the paste is wrapped so the program knows it is one, and a multi-line paste waits at the prompt. Without it, each line of a multi-line paste would run as it arrives, so Termpaper asks first (**Paste Multiple Lines**: Paste or Cancel, Cancel having the keyboard); Settings' **Warn before a multi-line paste** turns the question off.
 
@@ -194,7 +194,7 @@ Claude Code does not say so. What it shows about Shift+Enter (the hint under the
 
 If Shift+Enter sends the prompt instead (a Claude Code before 2.1.269, which did not turn the protocol on from the terminal's answer; or something between Termpaper and Claude Code that drops it, such as tmux without `extended-keys`), use Alt+Enter, Ctrl+J or `\` then Enter: each reaches Claude Code as a new line whatever the terminal says of its keys.
 
-Termpaper's own keys stay its own whatever the program asked: the pane and tab shortcuts, the [copy and paste keys](#copy-and-paste) (Ctrl+C with a selection copies; Ctrl+Shift+C and Ctrl+Insert copy; Ctrl+Shift+V, Shift+Insert and, where it pastes, Ctrl+V paste), Shift+PageUp and Shift+PageDown, the menu key and (on Windows and Linux) Shift+F10, which open the pane menu, the [font size keys](#font-size) (Ctrl+=, Ctrl+- and Ctrl+0), and on macOS the Cmd keys. A page that takes keys is offered them first, as always ([Content from programs](#content-from-programs)).
+Termpaper's own keys stay its own whatever the program asked: the pane and tab shortcuts, the [copy and paste keys](#copy-and-paste) (Ctrl+C with a selection copies; Ctrl+Shift+C and Ctrl+Insert copy; Ctrl+Shift+V and, where it pastes, Ctrl+V paste: the defaults of Settings > Keyboard's Copy and Paste), Shift+PageUp and Shift+PageDown, the menu key and (on Windows and Linux) Shift+F10, which open the pane menu, the [font size keys](#font-size) (Ctrl+=, Ctrl+- and Ctrl+0), and on macOS the Cmd keys. A page that takes keys is offered them first, as always ([Content from programs](#content-from-programs)).
 
 ---
 
@@ -573,14 +573,21 @@ These shortcuts work wherever the keyboard is: a pane, a page in it, the tab str
 
 ### Settings > Keyboard
 
-Settings' **Keyboard** section lists each of Termpaper's own actions with its keys: opening Settings, Pane Settings and Window Sets, the pane menu, the font size keys, copy and paste, selecting with the keyboard, tabs and windows, maximizing, splitting, closing, moving between and growing panes. For each:
+Settings' **Keyboard** section has **Key bindings**, closed at first (click it, or press Enter on it, to open it; a search opens it to show what it finds). It lists each of Termpaper's own actions with its list of keys, none, one or more: opening Settings, Pane Settings and Window Sets, the pane menu, the font size keys, copy and paste, selecting with the keyboard, tabs and windows, maximizing, splitting, closing, moving between and growing panes. Each is shown as
 
-- **Change** takes the next key you press (with its modifiers); **Escape** leaves it as it was.
-- **Unbind** leaves the action without a key; **Default** puts its default keys back. **Reset all keys** puts every action back.
-- A key another of Termpaper's actions already has is a clash: Settings names that action and offers to unbind it there; a key does one thing, so either it is unbound there or nothing changes.
-- A key programs commonly use (Ctrl+C, Ctrl+D, Ctrl+R, Ctrl+W, Tab, the arrows, a key that types a character, a function key, ...) asks first, saying what programs do with it: once kept, no program in a pane gets that key.
+```
+<action> [↺] [+]
+   [−] <key>
+   ...
+```
 
-The keys you change are saved in `settings.json` as `keyBindings` (only the actions you changed; an empty list for one you unbound). While an action keeps its defaults, they work as they always have (Ctrl+C copies only while text is selected, the number pad's + makes the font bigger, Shift+Alt with two opposite arrows splits); once changed, only the keys you gave it do. A page in a pane with the keyboard leaves Termpaper's keys to it, except copy, paste, the font size keys and selecting, which a page keeps for its own fields.
+- **+** takes the next key you press (with its modifiers) and adds it to the action's keys; **Escape** leaves them as they were.
+- **−** removes that key. An action with no keys left shows None.
+- **↺** puts the action's default keys back, once you confirm. **Reset all keys** puts every action back, once you confirm.
+- A key another of Termpaper's actions already has is a clash: Settings names that action and offers to remove it there and add it here; a key does one thing, so either it moves or nothing changes.
+- A key programs commonly use (Ctrl+D, Ctrl+R, Ctrl+W, Tab, the arrows, a key that types a character, a function key, ...) asks first, saying what programs do with it: once kept, no program in a pane gets that key.
+
+The defaults are each platform's: Paste's are Ctrl+V and Ctrl+Shift+V on Windows, Ctrl+Shift+V on Linux, and Cmd+V and Ctrl+Shift+V on macOS. The lists you change are saved in `settings.json` as `keyBindingLists` (only the actions whose keys differ from the defaults; an empty list for one with no keys). Keys changed in a Termpaper from before the lists (saved as `keyBindings`), and its **Ctrl+V pastes** setting, are not read: those keys are back at the defaults. While an action keeps its defaults, they work as they always have (the number pad's + makes the font bigger, Shift+Alt with two opposite arrows splits); once changed, only the keys in its list do. A page in a pane with the keyboard leaves Termpaper's keys to it, except copy, paste, the font size keys and selecting, which a page keeps for its own fields.
 
 ---
 
@@ -594,8 +601,8 @@ Standard terminal input is active. The following shortcuts are intercepted befor
 |----------|--------|
 | `Ctrl+Shift+C`, `Ctrl+Insert` | Copy the selection (macOS: `Cmd+C`) |
 | `Ctrl+C` | Copy the selection if text is selected (it clears it); otherwise sends interrupt to shell. On macOS always the shell's |
-| `Ctrl+Shift+V`, `Shift+Insert` | Paste (macOS: `Cmd+V`) |
-| `Ctrl+V` | Paste on Windows; sent to the shell on Linux and macOS (Settings: **Ctrl+V pastes**) |
+| `Ctrl+Shift+V` | Paste (macOS: `Cmd+V` and `Ctrl+Shift+V`) |
+| `Ctrl+V` | Paste on Windows; sent to the shell on Linux and macOS (Settings > Keyboard: Paste's keys) |
 | `Cmd+A` | macOS: select all of the pane |
 
 #### Enter Selection Cursor Mode

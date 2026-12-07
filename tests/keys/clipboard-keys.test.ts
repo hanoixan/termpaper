@@ -1,21 +1,22 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ClipboardKeys, clipboardKeyOf, ctrlVPastesByDefault, ctrlVPastesSetting, type ClipboardKeyState, type KeyPlatform } from '../../src/keys/clipboard-keys';
+import { ClipboardKeys, clipboardKeyOf, type ClipboardKeyState, type KeyPlatform } from '../../src/keys/clipboard-keys';
+import { Bindings } from '../../src/keys/bindings';
 
 const key = (k: string, code: string, mods: { ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean } = {}) => ({
   key: k, code, ctrlKey: !!mods.ctrl, shiftKey: !!mods.shift, altKey: !!mods.alt, metaKey: !!mods.meta,
 });
 const state = (platform: KeyPlatform, more: Partial<ClipboardKeyState> = {}): ClipboardKeyState => ({
-  platform, ctrlVPastes: ctrlVPastesByDefault(platform), hasSelection: false, ...more,
+  platform, hasSelection: false, ...more,
 });
 
 describe('the copy and paste keys on Windows and Linux', () => {
   for (const platform of ['windows', 'linux'] as const) {
-    it(`${platform}: Ctrl+Shift+C and Ctrl+Insert copy, Ctrl+Shift+V and Shift+Insert paste, selection or not`, () => {
+    it(`${platform}: Ctrl+Shift+C and Ctrl+Insert copy, Ctrl+Shift+V pastes, selection or not; Shift+Insert is the program's`, () => {
       const s = state(platform);
       expect(clipboardKeyOf(key('C', 'KeyC', { ctrl: true, shift: true }), s)).toBe('copy');
       expect(clipboardKeyOf(key('V', 'KeyV', { ctrl: true, shift: true }), s)).toBe('paste');
       expect(clipboardKeyOf(key('Insert', 'Insert', { ctrl: true }), s)).toBe('copy');
-      expect(clipboardKeyOf(key('Insert', 'Insert', { shift: true }), s)).toBe('paste');
+      expect(clipboardKeyOf(key('Insert', 'Insert', { shift: true }), s)).toBeNull();
       // Insert alone, or with both, is the program's (ESC [2~ and its modified forms).
       expect(clipboardKeyOf(key('Insert', 'Insert'), s)).toBeNull();
       expect(clipboardKeyOf(key('Insert', 'Insert', { ctrl: true, shift: true }), s)).toBeNull();
@@ -27,7 +28,7 @@ describe('the copy and paste keys on Windows and Linux', () => {
     });
 
     it(`${platform}: Alt, AltGr (Ctrl+Alt) and the Windows key make none of them`, () => {
-      const s = state(platform, { hasSelection: true, ctrlVPastes: true });
+      const s = state(platform, { hasSelection: true });
       expect(clipboardKeyOf(key('c', 'KeyC', { ctrl: true, alt: true }), s)).toBeNull();
       expect(clipboardKeyOf(key('V', 'KeyV', { ctrl: true, shift: true, alt: true }), s)).toBeNull();
       expect(clipboardKeyOf(key('v', 'KeyV', { meta: true }), s)).toBeNull();
@@ -35,18 +36,30 @@ describe('the copy and paste keys on Windows and Linux', () => {
     });
   }
 
-  it('Ctrl+V pastes on Windows by default, and is the program\'s on Linux; the setting changes it on both', () => {
-    expect(ctrlVPastesByDefault('windows')).toBe(true);
-    expect(ctrlVPastesByDefault('linux')).toBe(false);
-    expect(ctrlVPastesSetting(undefined, 'windows')).toBe(true);
-    expect(ctrlVPastesSetting(undefined, 'linux')).toBe(false);
-    expect(ctrlVPastesSetting(false, 'windows')).toBe(false);
-    expect(ctrlVPastesSetting(true, 'linux')).toBe(true);
+  it('Ctrl+V pastes on Windows by default, and is the program\'s on Linux; Paste\'s list changes it on both', () => {
     const ctrlV = key('v', 'KeyV', { ctrl: true });
     expect(clipboardKeyOf(ctrlV, state('windows'))).toBe('paste');
     expect(clipboardKeyOf(ctrlV, state('linux'))).toBeNull();
-    expect(clipboardKeyOf(ctrlV, state('windows', { ctrlVPastes: false }))).toBeNull();
-    expect(clipboardKeyOf(ctrlV, state('linux', { ctrlVPastes: true }))).toBe('paste');
+    // With the defaults as the bindings say them, the same.
+    expect(clipboardKeyOf(ctrlV, state('windows', { bindings: new Bindings({}, 'windows') }))).toBe('paste');
+    expect(clipboardKeyOf(ctrlV, state('linux', { bindings: new Bindings({}, 'linux') }))).toBeNull();
+    // Ctrl+V removed from Windows' Paste: the program's; added to Linux's: it pastes.
+    const windows = new Bindings(new Bindings({}, 'windows').removed('paste', 'Ctrl+V'), 'windows');
+    expect(clipboardKeyOf(ctrlV, state('windows', { bindings: windows }))).toBeNull();
+    expect(clipboardKeyOf(key('V', 'KeyV', { ctrl: true, shift: true }), state('windows', { bindings: windows }))).toBe('paste');
+    const linux = new Bindings(new Bindings({}, 'linux').added('paste', 'Ctrl+V'), 'linux');
+    expect(clipboardKeyOf(ctrlV, state('linux', { bindings: linux }))).toBe('paste');
+  });
+
+  it('Copy\'s Ctrl+C copies only with a selection, as a default or in the user\'s list; removed, it is always the program\'s', () => {
+    const ctrlC = key('c', 'KeyC', { ctrl: true });
+    const kept = new Bindings(new Bindings({}, 'windows').removed('copy', 'Ctrl+Insert'), 'windows');
+    expect(kept.changed('copy')).toBe(true);
+    expect(clipboardKeyOf(ctrlC, state('windows', { bindings: kept, hasSelection: true }))).toBe('copy');
+    expect(clipboardKeyOf(ctrlC, state('windows', { bindings: kept, hasSelection: false }))).toBeNull();
+    const gone = new Bindings(new Bindings({}, 'linux').removed('copy', 'Ctrl+C'), 'linux');
+    expect(clipboardKeyOf(ctrlC, state('linux', { bindings: gone, hasSelection: true }))).toBeNull();
+    expect(clipboardKeyOf(key('C', 'KeyC', { ctrl: true, shift: true }), state('linux', { bindings: gone }))).toBe('copy');
   });
 
   it('takes the letter by its place on a layout whose letters are not Latin, and by its key on one that moves them', () => {
@@ -62,7 +75,7 @@ describe('the copy and paste keys on Windows and Linux', () => {
 describe('noPaste (selection cursor mode)', () => {
   it('keeps the paste keys from acting, and the copy keys not', () => {
     for (const platform of ['windows', 'linux', 'mac'] as const) {
-      const s = state(platform, { noPaste: true, hasSelection: true, ctrlVPastes: true });
+      const s = state(platform, { noPaste: true, hasSelection: true });
       expect(clipboardKeyOf(platform === 'mac' ? key('v', 'KeyV', { meta: true }) : key('V', 'KeyV', { ctrl: true, shift: true }), s)).toBeNull();
       expect(clipboardKeyOf(platform === 'mac' ? key('c', 'KeyC', { meta: true }) : key('C', 'KeyC', { ctrl: true, shift: true }), s)).toBe('copy');
     }
@@ -70,15 +83,17 @@ describe('noPaste (selection cursor mode)', () => {
 });
 
 describe('the copy and paste keys on the Mac', () => {
-  it('Cmd+C copies, Cmd+V pastes, Cmd+A selects all, selection or not', () => {
+  it('Cmd+C copies, Cmd+V and Ctrl+Shift+V paste, Cmd+A selects all, selection or not', () => {
     const s = state('mac');
     expect(clipboardKeyOf(key('c', 'KeyC', { meta: true }), s)).toBe('copy');
     expect(clipboardKeyOf(key('v', 'KeyV', { meta: true }), s)).toBe('paste');
+    expect(clipboardKeyOf(key('V', 'KeyV', { ctrl: true, shift: true }), s)).toBe('paste');
+    expect(clipboardKeyOf(key('V', 'KeyV', { ctrl: true, shift: true }), state('mac', { bindings: new Bindings({}, 'mac') }))).toBe('paste');
     expect(clipboardKeyOf(key('a', 'KeyA', { meta: true }), s)).toBe('selectAll');
   });
 
-  it('Ctrl+C and Ctrl+V are always the program\'s: no copy-if-selected rule, whatever the setting', () => {
-    const s = state('mac', { hasSelection: true, ctrlVPastes: true });
+  it('Ctrl+C and Ctrl+V are the program\'s: no copy-if-selected rule', () => {
+    const s = state('mac', { hasSelection: true });
     expect(clipboardKeyOf(key('c', 'KeyC', { ctrl: true }), s)).toBeNull();
     expect(clipboardKeyOf(key('v', 'KeyV', { ctrl: true }), s)).toBeNull();
     expect(clipboardKeyOf(key('C', 'KeyC', { ctrl: true, shift: true }), s)).toBeNull();
@@ -135,7 +150,7 @@ describe('ClipboardKeys', () => {
 
   it('forgets its presses when the pane loses the keyboard: their releases went elsewhere', () => {
     const keys = new ClipboardKeys(() => state('linux'), () => {});
-    keys.handle(event('keydown', 'Insert', 'Insert', { shift: true }));
+    keys.handle(event('keydown', 'Insert', 'Insert', { ctrl: true }));
     keys.clear();
     expect(keys.handle(event('keyup', 'Insert', 'Insert'))).toBe(false);
   });

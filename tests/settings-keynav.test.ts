@@ -109,8 +109,8 @@ describe('Settings from the keyboard', () => {
     press('ArrowDown');
     expect(at()).toBe('frozenContentCapture');
     press('ArrowDown');
-    // The Keyboard section's first row's Change.
-    expect(active().classList.contains('settings-key-change')).toBe(true);
+    // The Keyboard section's Key bindings fold-out (closed: its keys are not on the way).
+    expect(at()).toBe('keyBindingLists');
     press('ArrowUp');
     press('ArrowUp');
     expect(at()).toBe('allowPageContent');
@@ -132,9 +132,11 @@ describe('Settings from the keyboard', () => {
     expect(keys).not.toContain('overrideTemperature');
     expect(keys).not.toContain('backgroundPageUrl');
     expect(keys).toContain('backgroundImagePath');
+    expect(keys.some((k) => k.includes('settings-key-'))).toBe(false);
     // Opened, Color override's sliders are on the way.
-    panel.element.querySelector<HTMLButtonElement>('.settings-expander')!.click();
-    panel.element.querySelector<HTMLButtonElement>('.settings-expander')!.focus();
+    const override = [...panel.element.querySelectorAll<HTMLButtonElement>('.settings-expander')].find((h) => h.textContent === 'Color override')!;
+    override.click();
+    override.focus();
     press('ArrowDown');
     expect(at()).toBe('overrideTemperature');
   });
@@ -188,11 +190,12 @@ describe('Settings from the keyboard', () => {
     expect(changed).toHaveBeenCalledWith('warnMultiLinePaste', !was);
   });
 
-  it('leaves a Change waiting for its key alone', () => {
+  it('leaves a + waiting for its key alone', () => {
     const { panel } = settings();
-    const change = panel.element.querySelector<HTMLButtonElement>('.settings-key-change')!;
-    change.focus();
-    change.click();
+    panel.element.querySelector<HTMLButtonElement>('[data-key="keyBindingLists"]')!.click();
+    const add = panel.element.querySelector<HTMLButtonElement>('.settings-key-add')!;
+    add.focus();
+    add.click();
     press('ArrowDown');
     // The arrow was the key taken (its question asks about it): the keyboard stays with the row.
     expect(active().closest('.settings-key-row, .settings-key-clash')).not.toBeNull();

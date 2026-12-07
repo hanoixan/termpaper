@@ -39,7 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useClipboardForChecks(null);
-  delete getSettings().ctrlVPastes;
+  getSettings().keyBindingLists = {};
 });
 
 describe('the copy and paste keys under win32-input-mode', () => {
@@ -53,9 +53,8 @@ describe('the copy and paste keys under win32-input-mode', () => {
     await settle();
     expect(pane.written()).toBe('pasted');
     pane.press('V', 'KeyV', { ctrl: true, shift: true });
-    pane.press('Insert', 'Insert', { shift: true });
     await settle();
-    expect(pane.written()).toBe('pastedpasted');
+    expect(pane.written()).toBe('pasted');
     pane.leaf.terminal.selectAll();
     pane.press('c', 'KeyC', { ctrl: true });
     pane.leaf.terminal.selectAll();
@@ -72,12 +71,12 @@ describe('the copy and paste keys under win32-input-mode', () => {
     pane.dispose();
   });
 
-  it('with the setting off, Ctrl+V is the program\'s: its records', async () => {
+  it('with Ctrl+V gone from Paste\'s keys, it is the program\'s: its records', async () => {
     const pane = await makePane(invoke, SplitViewTree);
     await pane.output('\x1b[?9001h');
     await settle();
     pane.written();
-    getSettings().ctrlVPastes = false;
+    getSettings().keyBindingLists = { paste: ['Ctrl+Shift+V'] };
     pane.press('v', 'KeyV', { ctrl: true });
     await settle();
     expect(pane.written()).toMatch(/^\x1b\[86;\d+;22;1;8;1_\x1b\[86;\d+;22;0;8;1_$/);

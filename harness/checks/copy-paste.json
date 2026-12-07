@@ -1,9 +1,9 @@
 {
   "name": "copy-paste",
   "title": "Copy and paste: the keys on each platform, a key page first, bracketed paste, the multi-line question, OSC 52",
-  "description": "The copy and paste keys (src/keys/clipboard-keys.ts): Ctrl+Shift+C and V, Ctrl+Insert and Shift+Insert, Ctrl+C with a selection, Ctrl+V on Windows (a setting), Cmd+C, Cmd+V and Cmd+A on the Mac, where Ctrl+C and Ctrl+V are always the program's. They are offered to the pane's key page first (RFC 7.4) and act only when it leaves them; taken ahead of the keyboard modes, the program reads none of them under win32-input-mode (Windows) or kitty flags 11 (elsewhere). Bracketed paste wraps a paste; without it a multi-line paste asks first (src/paste-warning.ts, a setting). A program sets the clipboard with OSC 52 and cannot read it (src/osc52.ts). Settings' Shift+right-click goes to the program, and Shift+drag past mouse reporting. A text field takes the same keys. The automatic steps act through the page's own events, with no window focused (run with -AutoOnly), and use a clipboard of the check's own (app.checkClipboard) but for the system step, which the harness allows only under --auto-only (systemClipboard) and which puts the clipboard's text back. The later steps press the keys and drag through the system's input path (os.key, os.mouse), with no window focused. The manual steps are the Mac's Allow Paste alert and Linux's primary selection with another program.",
+  "description": "The copy and paste keys (src/keys/clipboard-keys.ts): Copy's and Paste's default keys (Settings > Keyboard's lists, src/keys/bindings.ts): Ctrl+Shift+C and V, Ctrl+Insert, Ctrl+C with a selection, Ctrl+V on Windows, Cmd+C, Cmd+V, Ctrl+Shift+V and Cmd+A on the Mac, where Ctrl+C and Ctrl+V are the program's. They are offered to the pane's key page first (RFC 7.4) and act only when it leaves them; taken ahead of the keyboard modes, the program reads none of them under win32-input-mode (Windows) or kitty flags 11 (elsewhere). Bracketed paste wraps a paste; without it a multi-line paste asks first (src/paste-warning.ts, a setting). A program sets the clipboard with OSC 52 and cannot read it (src/osc52.ts). Settings' Shift+right-click goes to the program, and Shift+drag past mouse reporting. A text field takes the same keys. The automatic steps act through the page's own events, with no window focused (run with -AutoOnly), and use a clipboard of the check's own (app.checkClipboard) but for the system step, which the harness allows only under --auto-only (systemClipboard) and which puts the clipboard's text back. The later steps press the keys and drag through the system's input path (os.key, os.mouse), with no window focused. The manual steps are the Mac's Allow Paste alert and Linux's primary selection with another program.",
   "systemClipboard": true,
-  "watches": ["src/clipboard.ts", "src/paste-warning.ts", "src/osc52.ts", "src/primary-selection.ts", "src/page-clipboard.ts", "src/context-menu.ts", "src/selection-cursor.ts", "src/pane-right-click.ts", "src/pane-menu.ts", "src/pane-config.ts", "src-tauri/src/clipboard.rs", "src-tauri/src/edit_menu.rs", "src/styles/dialogs.css", "src/styles/menus.css", "harness/checks/assets/clipboard_probe.py", "harness/checks/assets/osc52_probe.py", "harness/checks/assets/mouse_reader.py", "harness/checks/assets/page_field_probe.py"],
+  "watches": ["src/keys/clipboard-keys.ts", "src/keys/bindings.ts", "src/clipboard.ts", "src/paste-warning.ts", "src/osc52.ts", "src/primary-selection.ts", "src/page-clipboard.ts", "src/context-menu.ts", "src/selection-cursor.ts", "src/pane-right-click.ts", "src/pane-menu.ts", "src/pane-config.ts", "src-tauri/src/clipboard.rs", "src-tauri/src/edit_menu.rs", "src/styles/dialogs.css", "src/styles/menus.css", "harness/checks/assets/clipboard_probe.py", "harness/checks/assets/osc52_probe.py", "harness/checks/assets/mouse_reader.py", "harness/checks/assets/page_field_probe.py"],
   "dependsOn": ["keys", "settings", "xterm", "pages", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
@@ -101,7 +101,7 @@
     {
       "id": "claimed",
       "title": "A key page that claims the copy and paste keys keeps them",
-      "text": "harness/checks/assets/clipboard_probe.py shows a first-focus page with a key handler and prints what the program reads; on Windows ConPTY has asked for win32-input-mode, elsewhere the probe asks for kitty flags 11 (every key and its release as an escape code). With k the page claims every key with Ctrl or Cmd, and Insert. With the pane's text selected, each copy and paste key of the platform is offered to the page first, which keeps it: the page hears each (Windows and Linux: Ctrl+Shift+C and V, Ctrl+Insert, Shift+Insert, Ctrl+C with a selection, and on Windows Ctrl+V; the Mac: Cmd+C, Cmd+V, Cmd+A), nothing is copied (the clipboard's copies are none), the selection stays, and the program reads none of them: after u (claiming off), the first thing it reads is z.",
+      "text": "harness/checks/assets/clipboard_probe.py shows a first-focus page with a key handler and prints what the program reads; on Windows ConPTY has asked for win32-input-mode, elsewhere the probe asks for kitty flags 11 (every key and its release as an escape code). With k the page claims every key with Ctrl or Cmd, and Insert. With the pane's text selected, each copy and paste key of the platform is offered to the page first, which keeps it: the page hears each (Windows and Linux: Ctrl+Shift+C and V, Ctrl+Insert, Ctrl+C with a selection, and on Windows Ctrl+V; the Mac: Cmd+C, Cmd+V, Cmd+A), nothing is copied (the clipboard's copies are none), the selection stays, and the program reads none of them: after u (claiming off), the first thing it reads is z.",
       "kind": "auto",
       "run": [
         {
@@ -271,32 +271,6 @@
           "method": "pane.waitFor",
           "params": {
             "pattern": "^C1 heard kept ctrl\\+Insert$",
-            "timeoutMs": 10000
-          },
-          "platforms": [
-            "windows",
-            "linux",
-            "wsl"
-          ]
-        },
-        {
-          "method": "pane.key",
-          "params": {
-            "key": "Insert",
-            "code": "Insert",
-            "keyCode": 45,
-            "shift": true
-          },
-          "platforms": [
-            "windows",
-            "linux",
-            "wsl"
-          ]
-        },
-        {
-          "method": "pane.waitFor",
-          "params": {
-            "pattern": "^C1 heard kept shift\\+Insert$",
             "timeoutMs": 10000
           },
           "platforms": [
@@ -485,7 +459,7 @@
     {
       "id": "paste",
       "title": "The paste keys paste, and the program reads the text, not the key",
-      "text": "Claiming off. The check's clipboard holds known text; each paste key pastes it, and the program reads the text alone (no key of it): Ctrl+Shift+V and Shift+Insert on Windows and Linux, Cmd+V on the Mac, Ctrl+V on Windows by default. On Linux and the Mac Ctrl+V is the program's (kitty's CSI 118;5u, its press and release). The setting turned the other way: on Windows Ctrl+V is the program's (^V, from its win32-input-mode records), on Linux it pastes.",
+      "text": "Claiming off. The check's clipboard holds known text; each of Paste's default keys pastes it, and the program reads the text alone (no key of it): Ctrl+Shift+V everywhere, Cmd+V on the Mac, Ctrl+V on Windows. On Linux and the Mac Ctrl+V is the program's (kitty's CSI 118;5u, its press and release). Paste's keys changed in Settings > Keyboard (keyBindingLists): Ctrl+V removed on Windows, it is the program's (^V, from its win32-input-mode records); added on Linux, it pastes. Then the defaults again.",
       "kind": "auto",
       "run": [
         {
@@ -534,23 +508,20 @@
             "text": "cp2-{{run}}"
           },
           "platforms": [
-            "windows",
-            "linux",
-            "wsl"
+            "macos"
           ]
         },
         {
           "method": "pane.key",
           "params": {
-            "key": "Insert",
-            "code": "Insert",
-            "keyCode": 45,
+            "key": "V",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true,
             "shift": true
           },
           "platforms": [
-            "windows",
-            "linux",
-            "wsl"
+            "macos"
           ]
         },
         {
@@ -560,9 +531,7 @@
             "timeoutMs": 10000
           },
           "platforms": [
-            "windows",
-            "linux",
-            "wsl"
+            "macos"
           ]
         },
         {
@@ -625,10 +594,14 @@
         {
           "method": "settings.set",
           "params": {
-            "key": "ctrlVPastes",
-            "value": false
+            "key": "keyBindingLists",
+            "value": {
+              "paste": [
+                "Ctrl+Shift+V"
+              ]
+            }
           },
-          "expect": "false",
+          "expect": "^\\{\"paste\":\\[\"Ctrl\\+Shift\\+V\"\\]\\}$",
           "platforms": [
             "windows"
           ]
@@ -658,10 +631,15 @@
         {
           "method": "settings.set",
           "params": {
-            "key": "ctrlVPastes",
-            "value": true
+            "key": "keyBindingLists",
+            "value": {
+              "paste": [
+                "Ctrl+Shift+V",
+                "Ctrl+V"
+              ]
+            }
           },
-          "expect": "true",
+          "expect": "\"Ctrl\\+V\"",
           "platforms": [
             "linux",
             "wsl"
@@ -704,9 +682,10 @@
         {
           "method": "settings.set",
           "params": {
-            "key": "ctrlVPastes",
-            "value": null
+            "key": "keyBindingLists",
+            "value": {}
           },
+          "expect": "^\\{\\}$",
           "platforms": [
             "windows",
             "linux",
@@ -2056,7 +2035,7 @@
     {
       "id": "fields",
       "title": "Windows and Linux: a text field takes the pane's copy and paste keys",
-      "text": "In Pane Settings' Initial command field, with its text selected: Ctrl+Shift+C and Ctrl+Insert copy it, Ctrl+Shift+V and Shift+Insert paste over it, through Termpaper's clipboard (the engine would open devtools at Ctrl+Shift+C, or do nothing). The field is emptied again. On the Mac a field's Cmd keys are the Edit menu's, the by-hand step's.",
+      "text": "In Pane Settings' Initial command field, with its text selected: Ctrl+Shift+C and Ctrl+Insert copy it, Ctrl+Shift+V and Shift+Insert paste over it, through Termpaper's clipboard (the engine would open devtools at Ctrl+Shift+C, or do nothing). Shift+Insert is no longer a pane's Paste key by default, but a field still takes it. The field is emptied again. On the Mac a field's Cmd keys are the Edit menu's, the by-hand step's.",
       "kind": "auto",
       "platforms": [
         "windows",
@@ -2427,7 +2406,7 @@
       "title": "Windows and Linux: the copy and paste keys, through the system",
       "kind": "auto",
       "platforms": ["windows", "linux", "wsl"],
-      "text": "Through the system's input path (os.key, os.mouse; no window focused), with the check's own clipboard: echo cpr-one two typed and run; a real drag over its output selects it; Ctrl+Shift+C copies it and the selection goes; Ctrl+Shift+V types it at the prompt. Ctrl+C with a selection copies, and Ctrl+Insert copies; Shift+Insert pastes; on Windows Ctrl+V pastes. In Pane Settings' Initial command field Ctrl+Shift+C copies its selected text, and Ctrl+Shift+V and Shift+Insert paste over it.",
+      "text": "Through the system's input path (os.key, os.mouse; no window focused), with the check's own clipboard: echo cpr-one two typed and run; a real drag over its output selects it; Ctrl+Shift+C copies it and the selection goes; Ctrl+Shift+V types it at the prompt. Ctrl+C with a selection copies, and Ctrl+Insert copies; on Windows Ctrl+V pastes. In Pane Settings' Initial command field Ctrl+Shift+C copies its selected text, and Ctrl+Shift+V and Shift+Insert paste over it.",
       "run": [
         {
           "method": "app.checkClipboard",
@@ -2612,53 +2591,6 @@
             "read": true
           },
           "expect": "\"copies\":\\[\"cpr-one two\",\"cpr-one two\",\"cpr-one two\"\\]"
-        },
-        {
-          "method": "app.checkClipboard",
-          "params": {
-            "text": "cpr-ins-{{run}}"
-          }
-        },
-        {
-          "method": "harness.clipboardSet",
-          "params": {
-            "text": "cpr-ins-{{run}}"
-          },
-          "platforms": ["windows"]
-        },
-        {
-          "method": "os.key",
-          "params": {
-            "key": "Insert",
-            "shift": true
-          }
-        },
-        {
-          "method": "pane.waitFor",
-          "params": {
-            "pattern": "[>$#%] ?cpr-ins-{{run}} *$",
-            "timeoutMs": 8000
-          }
-        },
-        {
-          "method": "os.key",
-          "params": {
-            "key": "Escape"
-          },
-          "platforms": ["windows"]
-        },
-        {
-          "method": "pane.send",
-          "params": {
-            "text": "\u0015"
-          },
-          "platforms": ["linux", "wsl", "macos"]
-        },
-        {
-          "method": "harness.wait",
-          "params": {
-            "ms": 500
-          }
         },
         {
           "method": "app.checkClipboard",

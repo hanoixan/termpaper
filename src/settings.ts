@@ -116,8 +116,12 @@ export interface Settings {
    * replaced "Always allow content from programs" (alwaysAllowContent), whose saved value is dropped.
    */
   allowPageContent: ContentMode;
-  /** Settings > Keyboard: Termpaper's own key bindings the user changed (keys/bindings.ts); the rest are the defaults. */
-  keyBindings: KeyBindings;
+  /**
+   * Settings > Keyboard: the lists of keys of Termpaper's own actions the user changed (keys/bindings.ts); the
+   * rest are their platform's defaults. The older `keyBindings` is not read (no key name of it is kept): keys
+   * changed before the lists start again at the defaults.
+   */
+  keyBindingLists: KeyBindings;
   /** How ended line feed content is frozen to a still: page render (default) or screen capture (spec 2.6). */
   frozenContentCapture: CaptureMethod;
   /**
@@ -148,12 +152,6 @@ export interface Settings {
   detailedLog: boolean;
   /** The first window asks GitHub's releases for a later Termpaper a while after the start (updates.ts). */
   checkForUpdates: boolean;
-  /**
-   * Windows and Linux: Ctrl+V pastes in a pane (keys/clipboard-keys.ts); off, it is the program's (^V). Absent
-   * (the default), the platform's: it pastes on Windows, and is the program's on Linux. The Mac's Ctrl+V is
-   * always the program's (Cmd+V pastes).
-   */
-  ctrlVPastes?: boolean;
   /** A question before a paste of more than one line into a program that has not asked for bracketed paste (paste-warning.ts). */
   warnMultiLinePaste: boolean;
   /**
@@ -213,7 +211,7 @@ const DEFAULTS: Readonly<Settings> = {
   unfocusedCursor: 'faintBar',
   paneShowsTimeModified: false,
   allowPageContent: DEFAULT_CONTENT_MODE,
-  keyBindings: {},
+  keyBindingLists: {},
   windowFrame: 'system',
   windowMica: false,
   hideBarWhenMaximized: false,
@@ -270,15 +268,14 @@ export function parseSettings(raw: string): Settings {
   // The pane bar's text size, within Settings' range (the old `paneHeaderHeight` is not a key: dropped).
   merged.paneBarTextSizePt = clampTabSize(merged.paneBarTextSizePt, PANE_BAR_TEXT_MIN_PT, PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_DEFAULT_PT);
   merged.allowPageContent = contentModeOf(merged.allowPageContent);
-  merged.keyBindings = parseKeyBindings((parsed as Record<string, unknown>).keyBindings);
+  merged.keyBindingLists = parseKeyBindings((parsed as Record<string, unknown>).keyBindingLists);
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
   merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
   if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
-  const { hideScrollbar, scrollbarWidth, windowChromeColor, ctrlVPastes } = parsed as Record<string, unknown>;
+  const { hideScrollbar, scrollbarWidth, windowChromeColor } = parsed as Record<string, unknown>;
   if (typeof hideScrollbar === 'boolean') merged.hideScrollbar = hideScrollbar;
-  if (typeof ctrlVPastes === 'boolean') merged.ctrlVPastes = ctrlVPastes;
   if (typeof scrollbarWidth === 'number' && Number.isFinite(scrollbarWidth)) merged.scrollbarWidth = scrollbarWidth;
   if (typeof windowChromeColor === 'string' && parseHex(windowChromeColor)) merged.windowChromeColor = windowChromeColor.toLowerCase();
   return merged;

@@ -260,6 +260,7 @@ describe("a text field's copy and paste keys, as a pane's", () => {
     expect(press(field, 'V', { ctrl: true, shift: true })).toBe(true);
     await new Promise((r) => setTimeout(r, 0));
     expect(field.value).toBe('from the clipboard world');
+    // Shift+Insert, though no longer a pane's Paste key by default, still pastes in a field.
     field.setSelectionRange(field.value.length, field.value.length);
     expect(press(field, 'Insert', { shift: true })).toBe(true);
     await new Promise((r) => setTimeout(r, 0));

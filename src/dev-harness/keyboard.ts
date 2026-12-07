@@ -4,8 +4,10 @@
  * - `ui.keyWalk`: Settings opened by its bound key, every section opened, and every control in it: whether
  *   each enabled one is in the Tab order (Tab alone reaches it), and whether the keyboard's ring shows on it;
  *   then Esc backs out of Settings.
- * - `keys.capture`: Settings > Keyboard used as the user does: an action's Change pressed, a key pressed on
- *   it, the question that clash raises read and answered; the bindings saved after.
+ * - `keys.capture`: Settings > Keyboard used as the user does, its key bindings' fold-out opened: an action's
+ *   + pressed and a key pressed on it (`op` add, the default), a key's − (remove), its ↺ (revert) or Reset all
+ *   keys (resetAll); the question that raises read and answered; the bindings saved after. `op` open: the
+ *   fold-out opened, nothing else; with `still`, that element too, waited for until it stays put.
  * - `keys.press`: a chord pressed at the document (outside a pane), as the user's key; and where the keyboard is.
  * - `keys.settingsNav`: Settings' (or the open Pane Settings') selection and typing (settings-keynav.ts) used
  *   from the keyboard: the arrows through the table of contents and the settings, a text field's typing.
@@ -127,16 +129,61 @@ export async function keyWalk(params: Record<string, unknown>) {
 }
 
 export async function keysCapture(params: Record<string, unknown>) {
-  const action = String(params.action) as ActionId;
-  const chord = String(params.chord);
+  const op = String(params.op ?? 'add');
+  const action = String(params.action ?? '') as ActionId;
+  const chord = String(params.chord ?? '');
   await openSettings();
   const panel = document.querySelector<HTMLElement>('.settings-panel')!;
+  // The key bindings' fold-out opened, as the user opens it.
+  const fold = panel.querySelector<HTMLButtonElement>('[data-section="keyboard"] .settings-expander[aria-expanded="false"]');
+  fold?.click();
+  if (op === 'open') {
+    const opened = !!panel.querySelector('[data-section="keyboard"] .settings-expander[aria-expanded="true"]');
+    // With `still`: that element scrolled into view, and waited for until it stays where it is, the panel's
+    // slide in finished (its animations done) and two reads of its box 100 ms apart the same, for a click
+    // through the system's input path at its place (os.mouse takes the place at once).
+    const sel = typeof params.still === 'string' ? params.still : null;
+    if (!sel) return { opened };
+    const el = panel.querySelector<HTMLElement>(sel);
+    if (!el) throw new Error(`nothing matches ${sel}`);
+    el.scrollIntoView({ block: 'center' });
+    const start = performance.now();
+    const box = () => { const r = el.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`; };
+    const first = box();
+    let animating = 0;
+    for (const a of panel.getAnimations({ subtree: true })) {
+      animating++;
+      await Promise.race([a.finished.catch(() => {}), pause(3000)]);
+    }
+    let last = box();
+    let still = false;
+    for (let i = 0; i < 50 && !still; i++) {
+      await pause(100);
+      const now = box();
+      still = now === last;
+      last = now;
+    }
+    return { opened, still, first, at: last, moved: first !== last, animating, waitedMs: Math.round(performance.now() - start) };
+  }
   const row = panel.querySelector<HTMLElement>(`.settings-key-row[data-action="${action}"]`);
-  if (!row) throw new Error(`no Keyboard row for ${action}`);
-  const change = row.querySelector<HTMLButtonElement>('.settings-key-change')!;
-  change.click();
-  const waiting = change.textContent;
-  press(change, chord);
+  if (!row && op !== 'resetAll') throw new Error(`no Keyboard row for ${action}`);
+  let waiting: string | null = null;
+  if (op === 'add') {
+    const add = row!.querySelector<HTMLButtonElement>('.settings-key-add')!;
+    add.click();
+    waiting = add.textContent;
+    press(add, chord);
+  } else if (op === 'remove') {
+    const remove = row!.querySelector<HTMLButtonElement>(`.settings-key-binding[data-chord="${chord}"] .settings-key-remove`);
+    if (!remove) throw new Error(`${action} has no ${chord}`);
+    remove.click();
+  } else if (op === 'revert') {
+    row!.querySelector<HTMLButtonElement>('.settings-key-reset')!.click();
+  } else if (op === 'resetAll') {
+    panel.querySelector<HTMLButtonElement>('.settings-key-reset-all')!.click();
+  } else {
+    throw new Error(`keys.capture: no op ${op}`);
+  }
   await frame();
   const question = panel.querySelector<HTMLElement>('.settings-key-clash');
   const asked = question?.querySelector('.settings-key-clash-text')?.textContent ?? null;
@@ -150,10 +197,10 @@ export async function keysCapture(params: Record<string, unknown>) {
   await pause(100);
   return {
     asked,
-    bindings: getSettings().keyBindings,
+    bindings: getSettings().keyBindingLists,
     questionHasKeys,
     settingsOpen: panelOpen(),
-    shown: row.querySelector('.settings-key-chords')?.textContent ?? null,
+    shown: row ? [...row.querySelectorAll('.settings-key-chord')].map((c) => c.textContent).join(', ') : null,
     waiting,
     yes,
   };

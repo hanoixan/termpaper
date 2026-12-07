@@ -106,8 +106,8 @@ describe('Settings\' search', () => {
     // Color override's heading found: all of it.
     expect(view(p)).toEqual(['Default text color', 'Background color', 'Color override', 'Temperature', 'Saturation', 'Brightness', 'Contrast', '|', 'Window chrome color']);
     type(p, 'font');
-    // The font's keys too, in Settings > Keyboard (its block, named Keyboard, shown with them).
-    expect(view(p)).toEqual(['Keyboard', 'Font bigger', 'Font smaller', 'Font size from Settings', '|', 'Font', 'Font size']);
+    // The font's keys too, in Settings > Keyboard (its Key bindings fold-out, opened and shown with them).
+    expect(view(p)).toEqual(['Key bindings', 'Font bigger', 'Font smaller', 'Font size from Settings', '|', 'Font', 'Font size']);
     type(p, 'opacity mute');
     expect(view(p)).toEqual(['Background opacity', '|', 'Window opacity', '|', 'Mute at window start']);
     type(p, '');
@@ -140,9 +140,11 @@ describe('Settings\' search', () => {
     expect(shown(section, p)).toBe(false);
   });
 
-  it('finds Settings > Keyboard whole by its name, and by an action\'s label its row alone', () => {
+  it('finds Settings > Keyboard\'s key bindings whole by their name, and by an action\'s label its row alone, opening them', () => {
     const p = panel();
-    const block = p.element.querySelector<HTMLElement>('.settings-group[data-section="keyboard"] [data-key="keyBindings"]')!;
+    const block = p.element.querySelector<HTMLElement>('.settings-group[data-section="keyboard"] [data-key="keyBindingLists"] + .settings-section')!;
+    // Closed until a search finds something in them.
+    expect(shown(block, p)).toBe(false);
     const rows = [...block.querySelectorAll<HTMLElement>('.settings-key-row')];
     expect(rows.length).toBeGreaterThan(3);
     for (const phrase of ['keyboard', 'shortcut']) {
@@ -158,7 +160,7 @@ describe('Settings\' search', () => {
     type(p, 'opacity');
     expect(shown(block, p)).toBe(false);
     type(p, '');
-    expect(shown(block, p)).toBe(true);
+    expect(shown(block, p)).toBe(false);
   });
 
   it('shows a setting\'s hint with it, and says when nothing is found', () => {
@@ -204,8 +206,8 @@ describe('Allow Page Content found by its words and its choices', () => {
   });
 });
 
-describe('Settings > Keyboard found by its words', () => {
-  it.each(['keyboard', 'keys', 'shortcut', 'hotkey', 'binding', 'rebind'])('"%s" finds it', (phrase) => {
-    expect(finds(phrase, 'Keyboard')).toBe(true);
+describe('Settings > Keyboard\'s key bindings found by their words', () => {
+  it.each(['keyboard', 'keys', 'shortcut', 'hotkey', 'binding', 'keybinding', 'rebind', 'chord'])('"%s" finds them', (phrase) => {
+    expect(finds(phrase, 'Key bindings')).toBe(true);
   });
 });
