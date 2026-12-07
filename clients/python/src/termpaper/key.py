@@ -1,4 +1,6 @@
 """Scope keys (RFC 6.1): 32 bits of PID and random bits, as 6 Base62 characters."""
+from __future__ import annotations
+
 import os
 import secrets
 import sys
