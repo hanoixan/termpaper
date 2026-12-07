@@ -140,9 +140,10 @@ export function applyPaneHeaderSettings(header: PaneHeader, settings: Settings):
   }
   header.el.style.height = `${height}px`;
   header.el.style.fontSize = `${fontSize}px`;
-  // The title's and the time's capitals centred in the bar, whatever the font's ascent and descent.
+  // The title's and the time's capitals centred in the bar, whatever the font's ascent and descent (their
+  // lines as high as the text: the bar's line-height 1).
   const family = typeof document !== 'undefined' ? getComputedStyle(document.documentElement).getPropertyValue('--tp-font-ui').trim() : '';
-  const shift = shiftFor(fontSize, family);
+  const shift = shiftFor(fontSize, family, fontSize);
   header.title.style.transform = shift ? `translateY(${shift}px)` : '';
   header.time.style.transform = header.title.style.transform;
   header.time.hidden = !settings.paneShowsTimeModified;

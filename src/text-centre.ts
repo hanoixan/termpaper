@@ -2,11 +2,15 @@
  * Chrome text centred by its capitals' ink, not by its font's ascent and descent. A line of text sits
  * in its line box by the font's ascent and descent, so a font whose ascent is tall for its capitals
  * draws them high: WSL's fallback for Segoe UI (13 and 8 px at 12 px) drew the pane bar's title and the
- * tabs' text 2 to 3.5 px high (hand check 6). The shift is the font's own: its ascent, descent and capital
- * height, measured on a canvas, whatever the line's height.
+ * tabs' text 2 to 3.5 px high (hand check 6). The shift is the font's own, as the page lays it out: where a
+ * line of it puts its baseline, and its capitals' height, whatever the line's height.
  */
 
-/** A font's ascent, descent and capital height at a size, as a canvas measures them. */
+/**
+ * A font's ascent, descent and capital height at a size. From the page's layout, the ascent is the line's
+ * top to its baseline and the descent the baseline to the line's bottom (the line's half-leading on each);
+ * the difference, all the shift needs, is the font's own as the page uses it.
+ */
 interface CapMetrics {
   ascent: number;
   descent: number;
@@ -28,25 +32,69 @@ export function capCentreShift(fontSize: number, family: string, measure: (size:
   return Math.abs(shift) < 1 ? 0 : Math.round(shift);
 }
 
-/** A font's ascent, descent and capital height at `fontSize`, from a canvas; null without one. */
-function measureCap(fontSize: number, family: string, weight = ''): CapMetrics | null {
+/** A font's capital height at `fontSize`, from a canvas, and its context; null without one. */
+function canvasCap(fontSize: number, family: string): { g: CanvasRenderingContext2D; m: TextMetrics } | null {
   const g = typeof document !== 'undefined' ? document.createElement('canvas').getContext?.('2d') : null;
   if (!g) return null;
-  g.font = `${weight} ${fontSize}px ${family}`.trim();
+  g.font = `${fontSize}px ${family}`;
   const m = g.measureText('H');
   if (!Number.isFinite(m.fontBoundingBoxAscent) || !Number.isFinite(m.actualBoundingBoxAscent)) return null;
-  return { ascent: m.fontBoundingBoxAscent, descent: m.fontBoundingBoxDescent, cap: m.actualBoundingBoxAscent };
+  return { g, m };
 }
 
-/** The shifts worked out, by size and font. */
+/**
+ * A font's ascent, descent and capital height at `fontSize`: from a line of it laid out in the page,
+ * `lineHeight` px high (the line's real height and its baseline, measured), else from a canvas's font
+ * metrics; null without either. The canvas's alone were not the layout's: on the Mac, at 8 px, it gave a
+ * whole-pixel ascent 9 and descent 5 for a 0.85 px shift where the line drew the capitals 1.4 px high.
+ */
+function measureCap(fontSize: number, family: string, lineHeight?: number): CapMetrics | null {
+  const c = canvasCap(fontSize, family);
+  if (!c) return null;
+  const cap = c.m.actualBoundingBoxAscent;
+  const laid = layoutLine(fontSize, family, lineHeight ?? fontSize * 1.2);
+  if (laid) return { ascent: laid.baseline, descent: laid.height - laid.baseline, cap };
+  return { ascent: c.m.fontBoundingBoxAscent, descent: c.m.fontBoundingBoxDescent, cap };
+}
+
+/**
+ * A line of capitals in `family` laid out in the page, out of sight: its height and its baseline below its
+ * top, in px; null where nothing is laid out (no page body, or no layout, as in tests).
+ */
+function layoutLine(fontSize: number, family: string, lineHeight: number): { height: number; baseline: number } | null {
+  if (typeof document === 'undefined' || !document.body) return null;
+  const line = document.createElement('div');
+  line.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;'
+    + 'margin:0;padding:0;border:0;white-space:nowrap;font-style:normal;font-weight:normal;';
+  line.style.fontSize = `${fontSize}px`;
+  line.style.fontFamily = family;
+  line.style.lineHeight = `${lineHeight}px`;
+  line.textContent = 'H';
+  const mark = document.createElement('span');
+  mark.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+  line.appendChild(mark);
+  document.body.appendChild(line);
+  try {
+    const box = line.getBoundingClientRect();
+    const baseline = mark.getBoundingClientRect().bottom - box.top;
+    return box.height > 0 && baseline > 0 ? { height: box.height, baseline } : null;
+  } finally {
+    line.remove();
+  }
+}
+
+/** The shifts worked out, by size, font and line height. */
 const shifts = new Map<string, number>();
 
-/** The shift for text `fontSize` px high in `family`, worked out once. */
-export function shiftFor(fontSize: number, family: string): number {
-  const key = `${fontSize} ${family}`;
+/**
+ * The shift for text `fontSize` px high in `family`, in lines `lineHeight` px high (1.2 times the size by
+ * default), worked out once.
+ */
+export function shiftFor(fontSize: number, family: string, lineHeight?: number): number {
+  const key = `${fontSize} ${family} ${lineHeight ?? ''}`;
   let shift = shifts.get(key);
   if (shift === undefined) {
-    shift = family ? capCentreShift(fontSize, family) : 0;
+    shift = family ? capCentreShift(fontSize, family, (size, fam) => measureCap(size, fam, lineHeight)) : 0;
     shifts.set(key, shift);
   }
   return shift;
@@ -60,7 +108,8 @@ export function centreCaps(el: HTMLElement): void {
   const cs = getComputedStyle(el);
   const size = parseFloat(cs.fontSize);
   if (!Number.isFinite(size) || !cs.fontFamily) return;
-  const shift = shiftFor(size, cs.fontFamily);
+  const lineHeight = parseFloat(cs.lineHeight);
+  const shift = shiftFor(size, cs.fontFamily, Number.isFinite(lineHeight) && lineHeight > 0 ? lineHeight : undefined);
   el.style.position = shift ? 'relative' : '';
   el.style.top = shift ? `${shift}px` : '';
 }
