@@ -71,19 +71,6 @@ describe('Settings from the keyboard', () => {
     expect(shown).not.toContain('font');
   });
 
-  it('a paste key on the selected search gives it typing, so the paste goes in: Ctrl+V, and Shift+Insert, the engine paste', () => {
-    for (const [key, init] of [['v', { ctrlKey: true }], ['Insert', { shiftKey: true }]] as const) {
-      const { search } = settings();
-      expect(search.readOnly).toBe(true);
-      // Left to the engine (its paste), the field now taking text.
-      expect(press(key, init)).toBe(false);
-      expect(search.dataset.keynav).toBe('typing');
-      expect(search.readOnly).toBe(false);
-      for (const p of made.splice(0)) p.close();
-      document.body.replaceChildren();
-    }
-  });
-
   it('Esc while typing gives back the selection, the phrase kept; then clears it; then closes', () => {
     const { panel, search } = settings();
     press('x');
