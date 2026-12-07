@@ -84,6 +84,10 @@ describe('first focus over line feed content (the shield)', () => {
     const t = content({ b: 'offer' });
     t.fire('pointerdown');
     t.offers[0]!.settle(FOCUS, t.offers[0]!.event);
+    // Under the text the shield keeps the press's release and click, which would reach the terminal under it.
+    expect(t.shield.style.display).not.toBe('none');
+    expect(t.fire('pointerup').defaultPrevented).toBe(true);
+    t.fire('click');
     expect(t.shield.style.display).toBe('none');
     expect(t.post).toHaveBeenCalledWith({ name: '_click', data: expect.objectContaining({}) }, '*');
   });
@@ -92,6 +96,9 @@ describe('first focus over line feed content (the shield)', () => {
     const t = content({ b: 'today' });
     t.fire('pointerdown');
     expect(t.offers).toEqual([]);
+    const up = t.fire('mouseup');
+    expect(up.defaultPrevented).toBe(true);
+    t.fire('click');
     expect(t.shield.style.display).toBe('none');
   });
 
