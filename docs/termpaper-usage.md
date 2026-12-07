@@ -130,6 +130,7 @@ Shift+right-click anywhere in a terminal pane to open the pane menu at the point
 | **New H Split** | Split pane horizontally (top/bottom) |
 | **New V Split** | Split pane vertically (left/right) |
 | **Remove Pane** | Close this pane (hidden if it is the only pane) |
+| **Restart Pane** | End whatever runs in this pane, without asking, and start its shell again as restarting Termpaper would: same place and size, shell, Pane Settings and background, in the folder it was in, its history above the new prompt, its last command typed (not run) and its Previous Commands kept |
 | *(separator)* | |
 | **Mute Window Audio** | Mute or unmute sound from every pane of this window (a checkbox) |
 | *(separator)* | |

@@ -1,7 +1,7 @@
 {
   "name": "command-history",
   "title": "Previous commands in the pane menu",
-  "description": "Hand check of Remember previous commands: off by default; on, each pane keeps the last 16 unique commands typed at its shell's prompt, as the shell marks them (OSC 133 B to C), in the pane menu's Previous Commands dropdown; one chosen is typed at the prompt as a paste, never run; they are saved with the pane and back after a restart; off again, the menu has none. The shell is given prompt marks by the check itself (PowerShell's prompt and Enter key, bash's PS1 and PS0, zsh's PS1 and preexec), as a shell integration does; then (own-hook, plain-shell) a plain shell as Termpaper starts it, marked by Termpaper's own prompt hook, where a REPL's line and a password are never kept; then (self-marked) a shell whose prompt marks itself (assets/own_marks.*, as fish 4, Starship or oh-my-posh does), where Termpaper adds no A or B; and cmd.exe, which keeps none.",
+  "description": "Hand check of Remember previous commands: off by default; on, each pane keeps the last 16 unique commands typed at its shell's prompt, as the shell marks them (OSC 133 B to C), in the pane menu's Previous Commands dropdown; one chosen is typed at the prompt as a paste, never run; they are saved with the pane and back after a restart, and after the pane menu's Restart Pane (restart-pane), which keeps the pane's folder and buffer too; off again, the menu has none. The shell is given prompt marks by the check itself (PowerShell's prompt and Enter key, bash's PS1 and PS0, zsh's PS1 and preexec), as a shell integration does; then (own-hook, plain-shell) a plain shell as Termpaper starts it, marked by Termpaper's own prompt hook, where a REPL's line and a password are never kept; then (self-marked) a shell whose prompt marks itself (assets/own_marks.*, as fish 4, Starship or oh-my-posh does), where Termpaper adds no A or B; and cmd.exe, which keeps none.",
   "watches": ["src/command-history.ts", "src-tauri/src/pty.rs", "src-tauri/src/spawn/launch.rs", "harness/checks/assets/own_marks.*", "harness/checks/assets/line_repl.*", "src/dev-harness/bridge.ts", "src/pane-menu.ts", "src/pane-right-click.ts", "src/context-menu.ts", "src/last-command.ts", "src/styles/menus.css"],
   "dependsOn": ["settings", "keys", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
@@ -162,6 +162,44 @@
         { "method": "settings.set", "params": { "key": "rememberCommands", "value": false }, "expect": "false" }
       ],
       "verify": "A shell with no integration of its own had its two commands kept, from Termpaper's own marks."
+    },
+    {
+      "id": "restart-pane",
+      "title": "Restart Pane keeps what a restart of the app keeps",
+      "text": "The setting on, a new tab of a plain shell (PowerShell on Windows, /bin/bash on Linux and the Mac). The pane goes to a new folder rp-<run> (under the temp folder), runs an echo, then a program that keeps running (Start-Sleep 600, sleep 600). The pane menu's Restart Pane, right under where Remove Pane is, ends it, not asked, and starts the shell again: the pane's buffer is back above a restored line, the program's command is typed at the new prompt without Enter (as a restore types its last command), and once that is cleared the shell says it is in rp-<run>. The pane's menu has its previous commands still.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "rememberCommands", "value": true }, "expect": "true" },
+        { "method": "tab.new", "platforms": ["windows"] },
+        { "method": "tab.new", "params": { "shell": "/bin/bash" }, "platforms": ["linux", "macos"] },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.run", "params": { "command": "New-Item -ItemType Directory -Force -Path \"$env:TEMP\\rp-{{run}}\" | Out-Null; Set-Location \"$env:TEMP\\rp-{{run}}\"" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "mkdir -p /tmp/rp-{{run}} && cd /tmp/rp-{{run}}" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.run", "params": { "command": "echo kept-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^kept-{{run}}", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "ui.state", "expect": "\"cwd\":\"[^\"]*rp-{{run}}\"" },
+        { "method": "pane.run", "params": { "command": "Start-Sleep 600" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "sleep 600" }, "platforms": ["linux", "macos"] },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"New V Split\",\"Restart Pane\",\"Mute Window Audio\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "pane.menuItem", "params": { "label": "Restart Pane" }, "expect": "\"menu\":false" },
+        { "method": "pane.waitFor", "params": { "pattern": "── restored ──", "timeoutMs": 20000 } },
+        { "method": "pane.waitFor", "params": { "pattern": "^kept-{{run}}", "timeoutMs": 1000 } },
+        { "method": "pane.waitFor", "params": { "pattern": "(Start-Sleep 600|sleep 600)\\s*$", "flags": "", "timeoutMs": 20000 } },
+        { "method": "harness.shot" },
+        { "method": "pane.send", "params": { "text": "\u0003" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.run", "params": { "command": "echo \"at:$PWD\"" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^at:.*rp-{{run}}\\s*$", "timeoutMs": 15000 } },
+        { "method": "ui.state", "expect": "\"cwd\":\"[^\"]*rp-{{run}}\"" },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"Previous Commands\",[^\\]]*\"echo kept-{{run}}\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "settings.set", "params": { "key": "rememberCommands", "value": false }, "expect": "false" }
+      ],
+      "verify": "The pane came back in its folder, its buffer above a restored line, the program's command typed at its prompt and its previous commands in its menu.",
+      "shots": { "windows": "main" }
     },
     {
       "id": "plain-shell",
