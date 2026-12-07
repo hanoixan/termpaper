@@ -812,3 +812,22 @@ describe('SegmentManager: content placed by its rectangle (RFC 8.2 to 8.5)', () 
     expect(slice).toEqual({ top: 5 * 17, height: 10 * 17, width: 640 });
   });
 });
+
+describe('SegmentManager: content under the text takes real presses (its shield over the WebGL addon\'s layers)', () => {
+  it('lies its shield and buttons over the link layer\'s canvas (z-index 2), and its frame under the text', () => {
+    document.body.innerHTML = '';
+    loadAppStyles();
+    const root = createRoot();
+    const manager = new SegmentManager(root);
+    manager.init(createMockTerminal());
+    const frame = document.createElement('iframe');
+    manager.insertIframe('a', frame, 2);
+    const wrapper = root.querySelector<HTMLElement>('.termpaper-content-item')!;
+    const shield = wrapper.querySelector<HTMLElement>('[data-termpaper-shield]')!;
+    const button = wrapper.querySelector<HTMLElement>('.termpaper-content-button')!;
+    const LINK_LAYER = 2; // vendor/xterm/addon-webgl/WebglRenderer.ts: new LinkRenderLayer(…, 2, …)
+    expect(Number(getComputedStyle(shield).zIndex)).toBeGreaterThan(LINK_LAYER);
+    expect(Number(getComputedStyle(button).zIndex)).toBeGreaterThan(Number(getComputedStyle(shield).zIndex));
+    expect(getComputedStyle(frame).zIndex).toBe('-1');
+  });
+});

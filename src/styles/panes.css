@@ -215,7 +215,6 @@
    has the keyboard (modal focus) the canvas lets the pointer through to it. */
 .segment-root .xterm-screen { isolation: isolate; }
 .termpaper-content-under > .termpaper-content-frame { position: relative; z-index: -1; }
-.termpaper-content-under > [data-termpaper-shield] { z-index: 1; }
 .xterm-screen.termpaper-under-focused > canvas { pointer-events: none; }
 .termpaper-content-button {
   position: absolute;
@@ -236,6 +235,11 @@
 }
 .termpaper-content-item:hover > .termpaper-content-button { opacity: 1; }
 .termpaper-content-button svg { stroke: var(--tp-text); }
+/* Over every layer the WebGL addon puts in the screen: its link layer's canvas is at z-index 2 and covers the screen,
+   so a real press under it reached xterm, not the shield (a press dispatched to the shield itself got through). */
+.termpaper-content-under > [data-termpaper-shield] { z-index: 3; }
+.termpaper-content-under > .termpaper-content-button { z-index: 4; }
+.termpaper-content-item.termpaper-content-under.termpaper-key-page:not(.termpaper-iframe-focused)::after { z-index: 5; }
 .termpaper-maximize-toggle { right: 24px; }
 .termpaper-kill-toggle { right: 2px; }
 
