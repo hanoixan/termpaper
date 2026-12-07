@@ -464,6 +464,8 @@ export class SplitViewTree {
   onSavePreset: ((x: number, y: number) => void) | null = null;
   /** "Save Tab as Template…" was chosen in the pane menu at (x, y). */
   onSaveTemplate: ((x: number, y: number) => void) | null = null;
+  /** The left button pressed on a pane's bar (not its gear): a drag of the pane may start (pane-drag.ts). */
+  onHeaderPress: ((leaf: ViewLeaf, e: MouseEvent) => void) | null = null;
 
   clearFocusHighlight(): void {
     this.__focusedLeaf?.container.classList.remove('split-view-leaf-focused');
@@ -794,7 +796,13 @@ export class SplitViewTree {
 
     setPaneHeaderTitle(header, paneTitle(leaf));
     header.el.addEventListener('mousedown', (e) => {
-      if (e.button === 0) requestAnimationFrame(() => terminal.focus());
+      if (e.button !== 0) return;
+      requestAnimationFrame(() => terminal.focus());
+      // A press on the bar may start dragging the pane (pane-drag.ts): its title is no text to select.
+      if (this.onHeaderPress) {
+        e.preventDefault();
+        this.onHeaderPress(leaf, e);
+      }
     });
     const titleHandlers = wireTitleHandlers(leaf, () => {
       setPaneHeaderTitle(header, paneTitle(leaf));
@@ -1097,33 +1105,136 @@ export class SplitViewTree {
    * options (a tab torn off from another window).
    */
   buildLayout(layout: LayoutNode, sessions: Map<string, PaneSession>, scrollback: Record<string, string>, runCommands: boolean, carried?: (paneId: string) => LeafOptions): void {
-    const build = (node: LayoutNode, parentEl: HTMLElement, parent: SplitNode | null): ViewNode => {
-      if (node.type === 'pane') {
-        const session = sessions.get(node.id)!;
-        const leaf = this.createLeaf(session.sessionId, parentEl, node.shell, {
-          ...restoredLeafOptions(node, session, scrollback[node.id] ?? null, runCommands),
-          ...(carried?.(node.id) ?? {}),
-        });
-        leaf.parent = parent;
-        return leaf;
-      }
-      const container = document.createElement('div');
-      container.className = `split-container ${node.direction}`;
-      parentEl.appendChild(container);
-      const split: SplitNode = { kind: 'split', direction: node.direction, children: [], sizes: [...node.sizes], dividers: [], container, parent };
-      node.children.forEach((child, i) => {
-        if (i > 0) {
-          const divider = createDivider(node.direction);
-          container.appendChild(divider);
-          split.dividers.push(divider);
-        }
-        split.children.push(build(child, container, split));
+    this._root = this.buildNode(layout, this.rootContainer, null, sessions, scrollback, runCommands, carried);
+  }
+
+  /** A saved layout's node built in `parentEl` under `parent` (`buildLayout`, `insertLayoutAt`). */
+  private buildNode(node: LayoutNode, parentEl: HTMLElement, parent: SplitNode | null, sessions: Map<string, PaneSession>, scrollback: Record<string, string>, runCommands: boolean, carried?: (paneId: string) => LeafOptions): ViewNode {
+    if (node.type === 'pane') {
+      const session = sessions.get(node.id)!;
+      const leaf = this.createLeaf(session.sessionId, parentEl, node.shell, {
+        ...restoredLeafOptions(node, session, scrollback[node.id] ?? null, runCommands),
+        ...(carried?.(node.id) ?? {}),
       });
-      this.applyLayout(split);
-      for (const divider of split.dividers) this.wireDivider(split, divider);
-      return split;
+      leaf.parent = parent;
+      return leaf;
+    }
+    const container = document.createElement('div');
+    container.className = `split-container ${node.direction}`;
+    parentEl.appendChild(container);
+    const split: SplitNode = { kind: 'split', direction: node.direction, children: [], sizes: [...node.sizes], dividers: [], container, parent };
+    node.children.forEach((child, i) => {
+      if (i > 0) {
+        const divider = createDivider(node.direction);
+        container.appendChild(divider);
+        split.dividers.push(divider);
+      }
+      split.children.push(this.buildNode(child, container, split, sessions, scrollback, runCommands, carried));
+    });
+    this.applyLayout(split);
+    for (const divider of split.dividers) this.wireDivider(split, divider);
+    return split;
+  }
+
+  /**
+   * A dropped tab's or pane's layout (`layout`, its sessions in `sessions` by pane id, `carried` adding to each
+   * pane's options as `buildLayout` takes them) put in the half of pane `target` on its `edge` side: the pane
+   * keeps the other half, and what came keeps its own splits, in proportion, within its half. Its pane
+   * `focusPaneId` (else its first) takes the keyboard. Its leaves, in order.
+   */
+  insertLayoutAt(target: ViewLeaf, edge: Edge, layout: LayoutNode, sessions: Map<string, PaneSession>, carried?: (paneId: string) => LeafOptions, focusPaneId?: string | null): ViewLeaf[] {
+    // Built in the page beside the pane (a terminal is opened in the page), then moved to its place.
+    const holder = document.createElement('div');
+    holder.className = 'split-view-holder';
+    (target.container.parentElement ?? this.rootContainer).appendChild(holder);
+    let node: ViewNode;
+    try {
+      node = this.buildNode(layout, holder, null, sessions, {}, false, carried);
+      this.insertNodeAt(target, edge, node);
+    } finally {
+      holder.remove();
+    }
+    const leaves: ViewLeaf[] = [];
+    this.collectLeaves(node, leaves);
+    const focus = leaves.find((l) => l.paneId === focusPaneId) ?? leaves[0];
+    if (focus) {
+      this._focusedIframeId = null;
+      this._focusedLeaf = focus;
+      requestAnimationFrame(() => focus.terminal.focus());
+    }
+    return leaves;
+  }
+
+  /**
+   * Pane `leaf` moved, as it is (its terminal and session kept), to the half of pane `target` (of this tree) on
+   * its `edge` side; the gap it leaves closes, as when a pane is removed. False, and nothing moves, where
+   * `target` is `leaf` itself or either is not in this tree.
+   */
+  moveLeaf(leaf: ViewLeaf, target: ViewLeaf, edge: Edge): boolean {
+    if (leaf === target) return false;
+    const leaves = this.getAllLeaves();
+    if (!leaves.includes(leaf) || !leaves.includes(target)) return false;
+    leaf.container.remove();
+    this.closeGap(leaf, false);
+    leaf.container.style.flex = '';
+    this.insertNodeAt(target, edge, leaf);
+    this._focusedIframeId = null;
+    this._focusedLeaf = leaf;
+    requestAnimationFrame(() => leaf.terminal.focus());
+    return true;
+  }
+
+  /**
+   * Pane `leaf` taken out of the tree, its session kept (it went to another tab or window, carried there):
+   * what it held in this window is released, and the gap it leaves closes, as when a pane is removed.
+   */
+  takeOutLeaf(leaf: ViewLeaf): void {
+    disposeLeafParts(leaf);
+    this.callbacks.onLeafRemoved(leaf);
+    this.closeGap(leaf, true);
+  }
+
+  /**
+   * `node` (not in the tree) put in the half of `target` on its `edge` side: beside it in its split where that
+   * split goes the same way (`target`'s share halved between them), else with it in a split of its own, half
+   * each.
+   */
+  private insertNodeAt(target: ViewLeaf, edge: Edge, node: ViewNode): void {
+    const direction = edgeDirection(edge);
+    const first = newPaneFirst(edge);
+    const parent = target.parent;
+    const divider = createDivider(direction);
+    if (parent && parent.direction === direction) {
+      const idx = parent.children.indexOf(target);
+      const size = nth(parent.sizes, idx);
+      if (first) target.container.before(node.container, divider);
+      else target.container.after(divider, node.container);
+      node.parent = parent;
+      parent.children.splice(first ? idx : idx + 1, 0, node);
+      parent.sizes.splice(idx, 1, size / 2, size / 2);
+      if (getSettings().equalizePanes) parent.sizes = equalSizes(parent.children.length);
+      parent.shown = undefined;
+      parent.dividers.splice(idx, 0, divider);
+      this.applyLayout(parent);
+      this.wireDivider(parent, divider);
+      return;
+    }
+    const container = document.createElement('div');
+    container.className = `split-container ${direction}`;
+    target.container.replaceWith(container);
+    container.append(...(first ? [node.container, divider, target.container] : [target.container, divider, node.container]));
+    const split: SplitNode = {
+      kind: 'split', direction, children: first ? [node, target] : [target, node], sizes: [0.5, 0.5], dividers: [divider], container, parent,
     };
-    this._root = build(layout, this.rootContainer, null);
+    target.parent = split;
+    node.parent = split;
+    if (this._root === target) this._root = split;
+    else if (parent) {
+      this.replaceChild(parent, target, split);
+      this.applyLayout(parent);
+    }
+    this.applyLayout(split);
+    this.wireDivider(split, divider);
   }
 
   private _startingDefault = new Set<ViewLeaf>();
@@ -1284,7 +1395,14 @@ export class SplitViewTree {
 
   removeLeaf(leaf: ViewLeaf): void {
     this.disposeLeaf(leaf);
+    this.closeGap(leaf, true);
+  }
 
+  /**
+   * The place of `leaf`, gone from the page, closed in the tree: its neighbour takes its share, and a split
+   * left with one child gives its place to that child. With `refocus`, the pane next to it takes the keyboard.
+   */
+  private closeGap(leaf: ViewLeaf, refocus: boolean): void {
     const parent = leaf.parent;
     if (!parent) {
       // Was the only leaf
@@ -1333,7 +1451,7 @@ export class SplitViewTree {
       focusNode = nth(parent.children, Math.min(idx, parent.children.length - 1));
     }
 
-    const firstLeaf = this.findFirstLeaf(focusNode);
+    const firstLeaf = refocus ? this.findFirstLeaf(focusNode) : null;
     if (firstLeaf) {
       this._focusedLeaf = firstLeaf;
       requestAnimationFrame(() => firstLeaf.terminal.focus());

@@ -57,6 +57,7 @@ import { hidePaneMenu } from '../pane-menu';
 import { traceBlinks } from './blink-trace';
 import { keysCapture, keyWalk, keysPress, settingsNav } from './keyboard';
 import { dropPoint, tearTo } from './tab-rejoin';
+import { dragTo as paneDragTo, dropPoint as paneDropPoint, paneLayout } from './pane-drag';
 import { designMetrics, fieldMenu, focusStandIn, paneCursor, paneSettingsClose, settingsSearch, settingsToc, stripView, tabDrag, tabHover } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
@@ -1470,6 +1471,12 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return tabDrag(params);
     case 'tab.dropPoint':
       return dropPoint(params);
+    case 'pane.dragTo':
+      return paneDragTo(tabs, params);
+    case 'pane.dropPoint':
+      return paneDropPoint(tabs, params);
+    case 'pane.layout':
+      return paneLayout(tabs, params);
     case 'tab.tearTo':
       return tearTo(params);
     case 'tab.keySelect': {

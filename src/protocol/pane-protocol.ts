@@ -393,6 +393,8 @@ export class PaneProtocol implements HandlerContext {
     this.frameRequested = true;
     this.io.requestFrame(() => {
       this.frameRequested = false;
+      // The pane went before its frame: its terminal has no size to tell.
+      if (this.disposed) return;
       const m = this.io.metrics();
       for (const change of this.subs.changed(m, this.scopes.consent)) {
         const scope = this.scopes.find(change.k);

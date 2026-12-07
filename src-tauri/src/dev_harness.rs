@@ -203,7 +203,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 82] = [
+    const PAGE_METHODS: [&str; 85] = [
         "pane.textBox",
         "pane.pageBox",
         "background.state",
@@ -286,6 +286,9 @@ mod live {
         "ui.choosePopup",
         "tab.dropPoint",
         "tab.tearTo",
+        "pane.dragTo",
+        "pane.dropPoint",
+        "pane.layout",
     ];
 
     /// How long a page has to answer, beyond the wait a request asks for (timeoutMs).
@@ -646,6 +649,7 @@ mod live {
                 "dialog.answer" => dialog_answer(app, &params),
                 "tab.dropOnWindow" => drop_on_window(app, &params),
                 "tab.tearOff" => tear_off(app, &params),
+                "pane.dropOnWindow" => pane_drop_on_window(app, &params),
                 "windowSet.place" => window_set_place(app, &params),
                 // The links the app was asked to open, taken instead of opened (links.rs).
                 "app.links" => Ok(links(&params)),
@@ -900,6 +904,112 @@ mod live {
         }))
     }
 
+    /// `pane.dropOnWindow`: what `drag` names in window `window` (main) — `{ "tab": i }`, a tab of its strip, or
+    /// `{ "pane": i }`, a pane of its shown tab by its bar — dragged by the page's own mouse events onto window
+    /// `target` at `to` (`{ "pane": j, "edge": "right" }`, that slice of pane j of its shown tab, `"centre"`
+    /// its middle; `{ "before": k }`, its strip over tab k) and let go (src/dev-harness/pane-drag.ts). Where the
+    /// windows' places are known the drag's screen point is that spot's; where they are not (Wayland) the
+    /// pointer is stood in for over it (`drop_pointer`), as `tab.dropOnWindow` does. Then waited for (up to
+    /// `waitMs`, 15 s) until `target` has a pane more; a drop it refuses (a pane's middle) waits `waitMs`
+    /// (3 s by default for it). What the page dragged from showed before the release (`shown`), the target's
+    /// panes and tabs before and after, the windows opened, and whether the pointer was stood in for.
+    fn pane_drop_on_window(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let source = label_of(params).to_string();
+        let target = params["target"]
+            .as_str()
+            .ok_or("pane.dropOnWindow needs a target window")?
+            .to_string();
+        if target == source {
+            return Err(RpcError::failed(
+                "the target is the window dragged from (pane.dragTo drags within a window)",
+            ));
+        }
+        let target_window = app
+            .get_webview_window(&target)
+            .ok_or_else(|| RpcError::failed(format!("no window {target}")))?;
+        let windows_before: Vec<String> = app.webview_windows().into_keys().collect();
+        let point = ask_page(
+            app,
+            "pane.dropPoint",
+            json!({ "window": target, "to": params["to"] }),
+        )?;
+        let (x, y, inner_width) = (
+            point["x"].as_f64().ok_or("pane.dropPoint gave no x")?,
+            point["y"].as_f64().ok_or("pane.dropPoint gave no y")?,
+            point["innerWidth"].as_f64().unwrap_or(0.0),
+        );
+        let panes_before = point["panes"].as_u64().unwrap_or(0);
+        let tabs_before = point["tabs"].as_u64().unwrap_or(0);
+        let stood_in = places_unknown(&target_window)?;
+        let (screen_x, screen_y) = if stood_in {
+            *lock(&DROP_POINTER) = Some((
+                target.clone(),
+                x,
+                y,
+                inner_width,
+                Instant::now() + DROP_POINTER_HOLDS,
+            ));
+            (x, y)
+        } else {
+            let scale = target_window.scale_factor().unwrap_or(1.0);
+            let place = target_window
+                .inner_position()
+                .map_err(|e| RpcError::failed(e.to_string()))?
+                .to_logical::<f64>(scale);
+            (place.x + x, place.y + y)
+        };
+        let dragged = ask_page(
+            app,
+            "pane.dragTo",
+            json!({ "window": source, "drag": params["drag"], "screenX": screen_x, "screenY": screen_y }),
+        );
+        let refused = params["to"]["edge"] == json!("centre");
+        let wait = Duration::from_millis(params["waitMs"].as_u64().unwrap_or(if refused {
+            3000
+        } else {
+            15000
+        }));
+        let counts = || -> Result<(u64, u64), RpcError> {
+            let p = ask_page(
+                app,
+                "pane.dropPoint",
+                json!({ "window": target, "to": params["to"] }),
+            )
+            .or_else(|_| {
+                ask_page(
+                    app,
+                    "pane.dropPoint",
+                    json!({ "window": target, "to": { "before": 0 } }),
+                )
+            })?;
+            Ok((
+                p["panes"].as_u64().unwrap_or(0),
+                p["tabs"].as_u64().unwrap_or(0),
+            ))
+        };
+        let asked = Instant::now();
+        let mut after = counts()?;
+        while dragged.is_ok() && after.0 <= panes_before && asked.elapsed() < wait {
+            std::thread::sleep(Duration::from_millis(100));
+            after = counts()?;
+        }
+        // Whatever came of it, a later drop reads GDK again.
+        *lock(&DROP_POINTER) = None;
+        let dragged = dragged?;
+        // A window opened for it instead would show up a moment after.
+        std::thread::sleep(Duration::from_millis(500));
+        let windows_after: Vec<String> = app.webview_windows().into_keys().collect();
+        Ok(json!({
+            "standIn": stood_in,
+            "shown": dragged["shown"],
+            "panesBefore": panes_before,
+            "panes": after.0,
+            "tabsBefore": tabs_before,
+            "tabs": after.1,
+            "newWindows": windows_after.iter().filter(|w| !windows_before.contains(w)).collect::<Vec<_>>(),
+        }))
+    }
+
     /// Where `window` is on the screen and how big, logical px: under KWin, KWin's reading (Wayland reads
     /// 0, 0); elsewhere the system's (outer place, inner size). None where it cannot be read.
     fn window_rect(window: &tauri::WebviewWindow) -> Option<[f64; 4]> {
@@ -1013,11 +1123,19 @@ mod live {
             ));
         }
         let pointer_before = if place && kwin { kwin_pointer() } else { None };
-        let dragged = ask_page(
-            app,
-            "tab.tearTo",
-            json!({ "window": source, "from": from, "screenX": screen_x, "screenY": screen_y }),
-        );
+        // With `pane`, that pane of the shown tab dragged by its bar instead (src/dev-harness/pane-drag.ts).
+        let dragged = match params["pane"].as_u64() {
+            Some(pane) => ask_page(
+                app,
+                "pane.dragTo",
+                json!({ "window": source, "drag": { "pane": pane }, "screenX": screen_x, "screenY": screen_y }),
+            ),
+            None => ask_page(
+                app,
+                "tab.tearTo",
+                json!({ "window": source, "from": from, "screenX": screen_x, "screenY": screen_y }),
+            ),
+        };
         let asked = Instant::now();
         let mut opened: Option<String> = None;
         while dragged.is_ok() && asked.elapsed() < Duration::from_secs(15) {

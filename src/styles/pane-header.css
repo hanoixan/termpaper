@@ -67,3 +67,40 @@ html.tp-frame-windows .split-view-leaf:not(.split-view-leaf-focused) > .pane-hea
 .pane-header-gear:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
 .pane-header-gear[hidden] { display: none; }
 .pane-header-gear:focus { outline: none; }
+
+/*
+ * A pane dragged by its bar (pane-drag.ts): a ghost of its bar follows the pointer, Termpaper's own (no
+ * browser drag image). Where a dragged tab or pane would land (tab-manager.ts showDropMark): the half of the
+ * pane it would take, tinted, and the splitter it would make at the pane's middle.
+ */
+.pane-drag-ghost {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  max-width: 280px;
+  padding: 4px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--tp-font-ui);
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--tp-chrome-text);
+  background: var(--tp-chrome-tab-active);
+  border: 1px solid var(--tp-surface0);
+  opacity: 0.85;
+  box-shadow: 0 2px 8px var(--tp-shadow-light);
+}
+.pane-drop-half {
+  position: fixed;
+  z-index: 9000;
+  pointer-events: none;
+  background: var(--tp-blue);
+  opacity: 0.22;
+}
+.pane-drop-splitter {
+  position: fixed;
+  z-index: 9001;
+  pointer-events: none;
+  background: var(--tp-blue);
+}

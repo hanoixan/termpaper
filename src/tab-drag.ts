@@ -93,6 +93,19 @@ interface TabDragCallbacks {
   canTearOff(): boolean;
   onDragMove?(tabId: string, screenX: number, screenY: number): void;
   onDragEnd?(): void;
+  /**
+   * The dragged tab is off the strip at (`clientX`, `clientY`), in the page or not: show where it would land
+   * (a pane's half, pane-drop.ts). True where a release there would not tear it off (a pane's edge slice, or
+   * a pane's middle, where a drop does nothing).
+   */
+  overBody?(tabId: string, clientX: number, clientY: number): boolean;
+  /**
+   * The dragged tab let go off the strip at (`clientX`, `clientY`): true if that was handled here (dropped
+   * into a pane, or nothing done in a pane's middle); false, and it tears off as before.
+   */
+  dropOnBody?(tabId: string, clientX: number, clientY: number): boolean;
+  /** The dragged tab is back on the strip: clear what `overBody` showed. */
+  leaveBody?(): void;
 }
 
 export class TabDragController {
@@ -205,15 +218,17 @@ export class TabDragController {
     const inTabBar = this.isInTabBar(e.clientX, e.clientY);
 
     if (inTabBar) {
-      // Reorder mode
+      // Reorder mode: no pane shows where it would land.
+      this.callbacks.leaveBody?.();
       this.ghost!.classList.remove('tearing');
       this.ensurePlaceholder();
       this.positionPlaceholder(e.clientX);
       this.edgeScroll(e.clientX);
     } else {
       this.stopEdgeScroll();
-      // Tear-off mode
-      this.ghost!.classList.add('tearing');
+      // Tear-off mode, unless it is over a pane, where it would go into the pane or nowhere.
+      const kept = this.callbacks.overBody?.(this.dragTab!.dataset.tabId!, e.clientX, e.clientY) ?? false;
+      this.ghost!.classList.toggle('tearing', !kept);
       this.removePlaceholder();
 
       // Broadcast position for cross-window placeholder (throttled to 50ms)
@@ -261,7 +276,11 @@ export class TabDragController {
     const inTabBar = this.isInTabBar(e.clientX, e.clientY);
     const tabId = this.dragTab!.dataset.tabId!;
 
-    if (!inTabBar && this.callbacks.canTearOff()) {
+    if (!inTabBar && this.callbacks.dropOnBody?.(tabId, e.clientX, e.clientY)) {
+      // Into a pane, or nowhere (a pane's middle).
+      this.cleanup();
+      this.callbacks.onDragEnd?.();
+    } else if (!inTabBar && this.callbacks.canTearOff()) {
       // Tear off — don't fire onDragEnd; target window needs placeholder until tab-drop
       this.cleanup();
       this.callbacks.onTearOff(tabId, e.screenX, e.screenY, this.anchor);
