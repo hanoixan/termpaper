@@ -923,31 +923,7 @@ export class SegmentManager {
     const element = entry?.element;
     if (!entry || !element) return false;
     expectFrameFocus(element, press ? () => { this.giveKeyboard(id); } : undefined);
-    const shield = entry.shield;
-    if (shield && press && !entry.placement.over) {
-      // Under the text, the press's release and click would land on the terminal's own elements once the shield
-      // went (its frame is under the canvas), and the terminal would take the keyboard back: the shield keeps
-      // them, and goes after the click (or soon, should none come).
-      const swallow = (e: Event) => {
-        e.stopPropagation();
-        e.preventDefault();
-      };
-      const done = () => {
-        clearTimeout(timer);
-        for (const type of ['pointerup', 'mouseup']) shield.removeEventListener(type, swallow);
-        shield.removeEventListener('click', finish);
-        if (document.activeElement === element) shield.style.display = 'none';
-      };
-      const finish = (e: Event) => {
-        swallow(e);
-        done();
-      };
-      const timer = setTimeout(done, 1000);
-      for (const type of ['pointerup', 'mouseup']) shield.addEventListener(type, swallow);
-      shield.addEventListener('click', finish);
-    } else if (shield) {
-      shield.style.display = 'none';
-    }
+    if (entry.shield) entry.shield.style.display = 'none';
     // Under the text, the canvas passes the pointer to the page while it has the keyboard (RFC 8.9: modal focus).
     if (!entry.placement.over) entry.wrapper.parentElement?.classList.add('termpaper-under-focused');
     element.focus();
