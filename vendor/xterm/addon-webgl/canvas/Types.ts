@@ -40,6 +40,10 @@ export interface IContentCover {
   readonly masks: readonly DrawMask[];
   readonly mask: Int16Array;
   readonly noFg: Uint8Array;
+  /** Per cell, a tinted item's virtual binding (handle < 0, row, column offset), 0 for none (`tn`, patch 35). */
+  readonly tint: Int32Array;
+  /** Each virtual handle's texture. */
+  readonly textures: ReadonlyMap<number, ITextureInfo>;
 }
 
 export interface IContentLayers {

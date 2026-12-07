@@ -876,9 +876,29 @@ export const LINE_FEED_SIZE = `
     document.addEventListener('DOMContentLoaded', function() { if (document.body) watch.observe(document.body); });
   }
   window.addEventListener('load', schedule);
+  // A tinted page (tn, RFC 8.4) is shown only by snapshots: once asked (_tint_watch), it says when its document
+  // changed (_dirty), at most every 100 ms, so the terminal takes another.
+  var watching = false, dirtyQueued = false;
+  function dirty() {
+    if (dirtyQueued) return;
+    dirtyQueued = true;
+    setTimeout(function() {
+      dirtyQueued = false;
+      window.parent.postMessage({ type: 'termpaper', name: '_dirty' }, '*');
+    }, 100);
+  }
   window.addEventListener('message', function(event) {
     if (event.source !== window.parent) return;
     var m = event.data || {};
+    if (m.name === '_tint_watch' && !watching) {
+      watching = true;
+      if (window.MutationObserver) {
+        new MutationObserver(dirty).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+      }
+      window.addEventListener('resize', dirty);
+      dirty();
+      return;
+    }
     if (m.name === '_rect' && m.data) {
       var f = m.data.free || {};
       if (!!f.width !== free.width || !!f.height !== free.height) {

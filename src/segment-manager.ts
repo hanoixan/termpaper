@@ -72,6 +72,37 @@ export interface ContentCover {
   masks: DrawMask[];
   mask: Int16Array;
   noFg: Uint8Array;
+  /**
+   * Per cell, a `tn` item's virtual binding (RFC 8.4): handle (negative, 0 for none), row and column offset in its
+   * rectangle's cells; the renderer draws it as a tinted texture, as it draws a bound cell.
+   */
+  tint: Int32Array;
+  /** Each virtual handle's texture: the page's last snapshot, stretched over its rectangle's cells. */
+  textures: Map<number, TintTexture>;
+}
+
+/** A `tn` item's texture, as the renderer's texture pass reads a canvas texture (vendor ITextureInfo). */
+export interface TintTexture {
+  canvas: { id: number; width: number; height: number; frame: number; source: TexImageSource | null };
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rows: number;
+  cols: number;
+  scale: 'stretch';
+  justify: string;
+  edges: string;
+  noFg: true;
+  tint: true;
+}
+
+/** A `tn` item's picture of its page (a snapshot), and how many it has had. */
+interface TintSource {
+  bitmap: ImageBitmap;
+  width: number;
+  height: number;
+  frame: number;
 }
 
 interface TrackedIframe {
@@ -100,6 +131,9 @@ interface TrackedIframe {
   resolved: Resolved | null;
   /** What `placed` last said, to send only changes. */
   placedKey: string;
+  /** A `tn` item's snapshot of its page (RFC 8.4), and its virtual texture handle. */
+  tint: TintSource | null;
+  tintHandle: number;
   maximized: boolean;
   reposition: () => void;
   toggleButton: HTMLButtonElement;
@@ -319,6 +353,8 @@ export class SegmentManager {
       fixed: null,
       resolved: null,
       placedKey: '',
+      tint: null,
+      tintHandle: -(++this.tintHandles),
       maximized: false,
       reposition,
       toggleButton,
@@ -374,7 +410,7 @@ export class SegmentManager {
       wrapper.style.width = '';
       wrapper.style.height = `${this.terminal.rows * rowHeight}px`;
       wrapper.style.zIndex = '20';
-      if (page) Object.assign(page.style, { width: '', height: '', transform: '' });
+      if (page) Object.assign(page.style, { width: '', height: '', transform: '', opacity: '' });
       entry.resolved = null;
       this.coverChanged();
       return;
@@ -392,6 +428,8 @@ export class SegmentManager {
       wrapper.style.left = `${r.left}px`;
       wrapper.style.width = `${r.width}px`;
       wrapper.style.height = `${r.height}px`;
+      // A `tn` item's page shows only as its tint, once it has a snapshot; its frame stays laid out for input.
+      if (page) page.style.opacity = entry.blend.tint && entry.tint ? '0' : '';
       if (page && !entry.fixed) {
         const p = r.page;
         const identity = p.x === 0 && p.y === 0 && p.sx === 1 && p.sy === 1;
@@ -500,12 +538,15 @@ export class SegmentManager {
     // Resolved now, at the render, so the cells follow the content in the same frame (not at onRender, after it).
     const now = [...this.iframes.values()].map((entry) => (
       entry.maximized || entry.buffer !== this.terminal.buffer.active.type || !(entry.element || entry.picture) ? null : this.resolveEntry(entry)));
-    const key = `${cols}x${rows}@${viewportY}:${now.map((r, i) => (r && r.ok ? `${i}:${r.lines}:${r.columns}` : '')).join('|')}`;
+    const entries = [...this.iframes.values()];
+    const key = `${cols}x${rows}@${viewportY}:${now.map((r, i) => (r && r.ok ? `${i}:${r.lines}:${r.columns}:${entries[i]!.tint?.frame ?? 0}` : '')).join('|')}`;
     if (key === this.coverViewKey) return this.cover;
     this.coverViewKey = key;
     const masks: DrawMask[] = [];
     const mask = new Int16Array(cols * rows).fill(-1);
     const noFg = new Uint8Array(cols * rows);
+    const tint = new Int32Array(cols * rows * 3);
+    const textures = new Map<number, TintTexture>();
     let any = false;
     // In order of making: a newer item lies over an older one.
     let index = 0;
@@ -518,16 +559,31 @@ export class SegmentManager {
       const c1 = Math.min(r.columns[1], cols - 1);
       if (first > last || c0 > c1) continue;
       const m = entry.placement.over ? -1 : masks.push(entry.blend.mask) - 1;
+      const t = entry.blend.tint && entry.tint ? entry.tint : null;
+      if (t) {
+        textures.set(entry.tintHandle, {
+          canvas: { id: entry.tintHandle, width: t.width, height: t.height, frame: t.frame, source: t.bitmap },
+          x: 0, y: 0, w: t.width, h: t.height,
+          rows: r.lines[1] - r.lines[0] + 1, cols: r.columns[1] - r.columns[0] + 1,
+          scale: 'stretch', justify: 'cc', edges: 'cc', noFg: true, tint: true,
+        });
+      }
       for (let line = first; line <= last; line++) {
         const base = (line - viewportY) * cols;
         for (let c = c0; c <= c1; c++) {
           if (m >= 0) mask[base + c] = m;
           if (entry.blend.noFg && (entry.element || entry.fixed)) noFg[base + c] = 1;
+          if (t) {
+            const k = (base + c) * 3;
+            tint[k] = entry.tintHandle;
+            tint[k + 1] = line - r.lines[0];
+            tint[k + 2] = c - r.columns[0];
+          }
         }
       }
       any = true;
     }
-    this.cover = any ? { version: ++this.coverVersion, cols, rows, masks, mask, noFg } : null;
+    this.cover = any ? { version: ++this.coverVersion, cols, rows, masks, mask, noFg, tint, textures } : null;
     return this.cover;
   }
 
@@ -544,6 +600,24 @@ export class SegmentManager {
   }
 
   private coverViewKey = '';
+  private tintHandles = 0;
+
+  /**
+   * A `tn` item's new snapshot of its page (RFC 8.4): its alpha is drawn in each cell's foreground colour. The page's
+   * own frame is hidden meanwhile, still laid out for its input. The old snapshot's bitmap is closed.
+   */
+  setTint(id: string, still: { bitmap: ImageBitmap; width: number; height: number }): void {
+    const entry = this.iframes.get(id);
+    if (!entry || !entry.blend.tint) {
+      still.bitmap.close();
+      return;
+    }
+    const old = entry.tint;
+    entry.tint = { ...still, frame: (old?.frame ?? 0) + 1 };
+    old?.bitmap.close();
+    this.reposition(id);
+    for (const listener of [...this.coverListeners]) listener();
+  }
 
   private toggleMaximize(id: string): void {
     const entry = this.iframes.get(id);
@@ -601,6 +675,8 @@ export class SegmentManager {
     for (const d of entry.disposables) d.dispose();
     entry.marker.dispose();
     entry.end?.dispose();
+    entry.tint?.bitmap.close();
+    entry.tint = null;
     entry.wrapper.remove();
     this.coverChanged();
   }
@@ -824,6 +900,8 @@ export class SegmentManager {
     this.iframes.delete(id);
     this.releaseFocus(entry);
     for (const d of entry.disposables) d.dispose();
+    entry.tint?.bitmap.close();
+    entry.tint = null;
     entry.wrapper.remove();
     const { marker, buffer } = entry;
     // Only the rows it reserved are erased and marked (RFC 8.1, 8.3): content that reserved none lay over the

@@ -452,13 +452,17 @@ export class WebglRenderer extends Disposable implements IRenderer {
     }
   }
 
-  /** Termpaper canvas mode: note a viewport cell's binding (handle, row, column). */
-  private _captureBinding(cell: ICellData, x: number, y: number): void {
+  /**
+   * Termpaper canvas mode: note a viewport cell's binding (handle, row, column). A cell no texture binds takes the
+   * virtual binding of a tinted line feed item over it (`tn`, patch 35), if any.
+   */
+  private _captureBinding(cell: ICellData, x: number, y: number, virtual?: Int32Array): void {
     const i = (y * this._terminal.cols + x) * 3;
     const bound = (cell.bg & BgFlags.HAS_EXTENDED) !== 0 && cell.extended.texHandle !== 0;
-    const handle = bound ? cell.extended.texHandle : 0;
-    const row = bound ? cell.extended.texRow : 0;
-    const col = bound ? cell.extended.texCol : 0;
+    const tinted = !bound && !!virtual && virtual[i] !== 0;
+    const handle = bound ? cell.extended.texHandle : tinted ? virtual![i] : 0;
+    const row = bound ? cell.extended.texRow : tinted ? virtual![i + 1] : 0;
+    const col = bound ? cell.extended.texCol : tinted ? virtual![i + 2] : 0;
     if (this._bindings[i] !== handle || this._bindings[i + 1] !== row || this._bindings[i + 2] !== col) {
       this._bindings[i] = handle;
       this._bindings[i + 1] = row;
@@ -467,10 +471,27 @@ export class WebglRenderer extends Disposable implements IRenderer {
     }
   }
 
-  /** Termpaper canvas mode: the texture a cell is bound to, once its canvas has a frame. */
-  private _boundTexture(cell: ICellData): ITextureInfo | undefined {
-    if (!(cell.bg & BgFlags.HAS_EXTENDED) || !cell.extended.texHandle) return undefined;
+  /** Termpaper canvas mode: the texture a cell is bound to, once its canvas has a frame (a tinted item's, patch 35). */
+  private _boundTexture(cell: ICellData, x: number, y: number): ITextureInfo | undefined {
+    if (!(cell.bg & BgFlags.HAS_EXTENDED) || !cell.extended.texHandle) {
+      const cover = this._contentCover;
+      if (!cover || cover.cols !== this._terminal.cols || cover.rows !== this._terminal.rows) return undefined;
+      const virtual = cover.tint[(y * this._terminal.cols + x) * 3];
+      return virtual ? cover.textures.get(virtual) : undefined;
+    }
     return this._textureProvider?.texture(cell.extended.texHandle);
+  }
+
+  /** The texture pass's provider: the canvases' textures, and tinted line feed items' (negative handles, patch 35). */
+  private _texturesNow(): ITextureProvider | undefined {
+    const cover = this._contentCover;
+    const own = this._textureProvider;
+    if (!cover || !cover.textures.size) return own;
+    return {
+      texture: (handle: number) => (handle < 0 ? cover.textures.get(handle) : own?.texture(handle)),
+      onFrame: () => ({ dispose: () => {} }),
+      onChange: () => ({ dispose: () => {} }),
+    };
   }
 
   /** Termpaper canvas mode (RFC 9.7.4): the colour xterm would draw this cell's own glyph in. */
@@ -532,7 +553,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
       textures.updateForeground(this._fgColors, this._terminal.cols, this._terminal.rows);
       this._fgChanged = false;
     }
-    textures.render(this._textureProvider);
+    textures.render(this._texturesNow());
   }
 
   private _updateCursorBlink(): void {
@@ -672,8 +693,8 @@ export class WebglRenderer extends Disposable implements IRenderer {
         // hidden (a space keeps underline and the other decorations), and tn records its colour.
         // The selection, block cursor and highlights draw over the texture (9.7.4 step 4); under
         // the block cursor the glyph stays, so the cursor shows what it is on.
-        this._captureBinding(cell, x, y);
-        const texture = this._boundTexture(cell);
+        this._captureBinding(cell, x, y, cover ? cover.tint : undefined);
+        const texture = this._boundTexture(cell, x, y);
         // Termpaper (patch 34): a cell under the text's content is a hole where its stored background matches the
         // topmost item's mask (9.7.1: inverse ignored), else opaque; its overlays draw as over a texture.
         content = 0;

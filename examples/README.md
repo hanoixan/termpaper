@@ -90,7 +90,7 @@ Short Python programs, one feature each, for line feed content's rectangle, rows
 | `fitted.py` | A page of a stated size (`termpaper.setSize`) fitted into 6 reserved rows, aligned left | `cb=5, scale="fit", justify="lc"` |
 | `masked.py` | A page under a coloured status bar: `m=d` (the bar hides it), then `m=*` (the bar's colour is transparent; its text stays) | `mask="d"`, `mask="*"` |
 | `nofg.py` | A frosted panel that hides the text under it | `no_fg=True` |
-| `tinted.py` | An icon painted in each cell's colour (Termpaper does not draw the tint yet: RFC B.1) | `tint=True` |
+| `tinted.py` | An icon painted in each cell's colour | `tint=True` |
 | `longlog.py` | A page as tall as a long output, drawing only `termpaper.view` | `cb=end(0)` |
 
 ## Live checks

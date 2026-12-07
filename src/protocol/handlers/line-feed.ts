@@ -5,6 +5,7 @@ import type { RowCollapse } from '../../collapse';
 import { FrozenBudget, type FrozenHolder, frozenSeq, windowFrozen } from '../../canvas/frozen-budget';
 import { freezeContent } from '../../freeze';
 import { LOAD_WAIT_MS } from '../../freeze/policy';
+import { pageRender } from '../../freeze/page-render';
 import { savedPicture, type Size, type Still, stillPicture } from '../../freeze/still';
 import { SegmentManager, type ContentInput, type PlacedInfo } from '../../segment-manager';
 import { type Blend, DEFAULT_BLEND, type Natural, type Placement, parseBlend, parsePlacement, placementOfRows, reserved } from '../placement';
@@ -35,6 +36,8 @@ export type SavedContent =
   | { rows: number; still: string; col?: number; cols?: number | null; over?: boolean; mask?: DrawMask; noFg?: boolean };
 
 export interface LineFeedOptions {
+  /** Takes a tinted page's snapshot (RFC 8.4). Default: page render, the page kept running. */
+  renderTint?: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   /** Makes the still of ended l=f content (spec 2.3). Default: page render, then screen capture. */
   freeze?: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   /** The still as an element: an <img>, or an empty box without one (default stillPicture). */
@@ -63,6 +66,8 @@ interface ContentItem {
   placed?: PlacedInfo;
   /** Cancels that wait. */
   unplace?: () => void;
+  /** A `tn` item's snapshots (RFC 8.4): one taking now, another wanted after it. */
+  tinting?: { busy: boolean; again: boolean; last: number };
   /** What its page was last told of its place (_rect, _view): told again once it has loaded, which may be later. */
   told?: { rect: unknown; view: unknown };
   /** live; freezing once ended, until its still is shown; frozen: a still. */
@@ -92,6 +97,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   private readonly audioResolver: { dispose(): void } | undefined;
   private readonly freeze: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   private readonly picture: (still: Still | null) => Promise<HTMLElement>;
+  private readonly renderTint: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   private readonly places: { dispose(): void } | undefined;
   /** The pane's frozen budget and the window's, which content stills count against (RFC 3.8). */
   private readonly budgets: FrozenBudget[];
@@ -112,6 +118,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     this.audioResolver = audio?.addResolver((source) => this.audioPage(source));
     this.freeze = options.freeze ?? ((frame, size) => freezeContent(frame, size, 'page'));
     this.picture = options.picture ?? stillPicture;
+    this.renderTint = options.renderTint ?? ((frame, size) => pageRender(frame, size, undefined, true));
     const frozenWindow = options.frozenWindow === undefined ? windowFrozen : options.frozenWindow;
     this.budgets = [ctx.frozen, frozenWindow].filter((b): b is FrozenBudget => !!b);
     // Where live content is, to rank its page against the pane's others (RFC 3.8).
@@ -267,6 +274,8 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       loaded();
       // Placed before its runtime listened: told again, so a free side is measured (RFC 8.2).
       if (item.state === 'live') this.tellPlace(item);
+      // Tinted (RFC 8.4): shown by snapshots of the page, taken as it changes.
+      if (item.blend.tint && item.state === 'live') element.contentWindow?.postMessage({ name: '_tint_watch' }, '*');
       if (!item.scope) return;
       // Termpaper's own event (RFC appendix B.3): the page has loaded.
       this.sendX(item, { name: 'loaded', data: {} });
@@ -376,6 +385,12 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   private pageMessage(event: MessageEvent): void {
     // The page's handlers and its answers to offered events (RFC 7.4): the terminal's own, never relayed.
     const posted = event.data as { type?: unknown; name?: unknown; data?: unknown } | null;
+    // A tinted page changed (RFC 8.4): another snapshot, from its own frame only.
+    if (posted?.type === 'termpaper' && posted.name === '_dirty') {
+      const item = [...this.items.values()].find((i) => i.state === 'live' && i.blend.tint && i.element && i.element.contentWindow === event.source);
+      if (item) this.snapshot(item);
+      return;
+    }
     // A page's natural size (RFC 8.2), from its own frame only.
     if (posted?.type === 'termpaper' && posted.name === '_size') {
       const item = [...this.items.values()].find((i) => i.state === 'live' && i.element && i.element.contentWindow === event.source);
@@ -442,6 +457,36 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       // Termpaper's own event (RFC appendix B.3), to a live handshake scope only.
       if (item.scope?.handshake) this.sendX(item, { name: 'placed', data: { rect: placed.rect, screen: placed.screen } });
     });
+  }
+
+  /**
+   * A `tn` item's next snapshot of its page (RFC 8.4, appendix B.1): page render, at most 10 a second and one at a
+   * time, at the page's own laid-out size; the renderer draws its alpha in each cell's foreground colour.
+   */
+  private snapshot(item: ContentItem): void {
+    const state = item.tinting ??= { busy: false, again: false, last: 0 };
+    if (state.busy) {
+      state.again = true;
+      return;
+    }
+    const element = item.element;
+    const size = this.segments.sizeOf(item.id);
+    if (!element || !size || item.state !== 'live') return;
+    state.busy = true;
+    const wait = Math.max(0, state.last + TINT_INTERVAL_MS - Date.now());
+    setTimeout(() => {
+      state.last = Date.now();
+      this.renderTint(element, size).then((still) => {
+        if (still && this.items.get(item.id) === item && item.element === element) this.segments.setTint(item.id, still);
+        else still?.bitmap.close();
+      }, () => {}).finally(() => {
+        state.busy = false;
+        if (state.again && item.state === 'live') {
+          state.again = false;
+          this.snapshot(item);
+        }
+      });
+    }, wait);
   }
 
   /** Its page hears where it lies (_rect, with which sides are free, and _view). */
@@ -560,6 +605,9 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     };
   }
 }
+
+/** Snapshots of a tinted page are at least this far apart (RFC 8.4: at most 10 a second). */
+const TINT_INTERVAL_MS = 100;
 
 /** At the next frame's start, or soon where there are no frames (a test, a hidden window); returns its cancel. */
 function nextFrame(fn: () => void): () => void {

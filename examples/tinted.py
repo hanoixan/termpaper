@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tinted: an icon whose alpha is painted in each cell's foreground colour (RFC 8.4: tn).
 
-tint=True implies no_fg. The page draws its icon into termpaper.canvas where it can. Termpaper does not
-draw the tint yet (RFC appendix B.1): it shows the plain page, with the glyphs under it hidden."""
+tint=True implies no_fg. Termpaper shows the page only by snapshots of it, taken as its document changes, whose
+alpha it paints in each cell's colour (RFC appendix B.1): here each row's own colour."""
 from termpaper import Termpaper
 
 PAGE = """

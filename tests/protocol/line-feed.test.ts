@@ -214,6 +214,39 @@ describe('LineFeedHandler', () => {
     }
   });
 
+  it('shows a tn item by snapshots of its page, taken as it changes, drawn as a tinted texture (RFC 8.4)', async () => {
+    const bitmap = () => ({ close: vi.fn() } as unknown as ImageBitmap);
+    const shots: ImageBitmap[] = [];
+    const renderTint = vi.fn(async () => {
+      const b = bitmap();
+      shots.push(b);
+      return { bitmap: b, width: 40, height: 20 };
+    });
+    const t = setup({ renderTint });
+    t.handler.handle(message('c;k=1;i=0;cb=1;cl=2;cr=5;tn', 'icon'), live);
+    t.handler.handle(message('c;k=1;i=1;cb=1', 'plain'), live);
+    const [frame, other] = t.frames();
+    const post = vi.spyOn(frame!.contentWindow!, 'postMessage');
+    load(frame!);
+    expect(post).toHaveBeenCalledWith({ name: '_tint_watch' }, '*');
+    const dirty = (f: HTMLIFrameElement) => window.dispatchEvent(new MessageEvent('message', { source: f.contentWindow, data: { type: 'termpaper', name: '_dirty' } }));
+    dirty(other!); // not tinted: nothing
+    dirty(frame!);
+    await vi.waitFor(() => expect(renderTint).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(frame!.style.opacity).toBe('0')); // shown only as its tint, still laid out
+    const cover = t.segments.contentLayers().cover()!;
+    const k = 3 * 3; // anchor row 0 (the mock's cursor), column 3: offsets 0, 1
+    const handle = cover.tint[k]!;
+    expect(handle).toBeLessThan(0);
+    expect([cover.tint[k + 1], cover.tint[k + 2]]).toEqual([0, 1]);
+    expect(cover.textures.get(handle)).toMatchObject({ rows: 2, cols: 4, w: 40, h: 20, tint: true, noFg: true, scale: 'stretch' });
+    expect(cover.noFg[3]).toBe(1); // tn implies nf
+    // A new snapshot replaces the old, whose bitmap is closed.
+    dirty(frame!);
+    await vi.waitFor(() => expect(renderTint).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(shots[0]!.close).toHaveBeenCalled());
+  });
+
   it('takes a page\'s natural size from its own frame only, for a free side (RFC 8.2)', () => {
     const t = setup();
     t.handler.handle(message('c;k=1;i=0;cb=;cl=;cr=-0;nr;ov', 'badge'), live);

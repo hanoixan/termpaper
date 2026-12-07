@@ -14,7 +14,8 @@ let nextRender = 1;
 const isBitmap = (b: unknown): b is ImageBitmap =>
   !!b && typeof (b as ImageBitmap).width === 'number' && typeof (b as ImageBitmap).close === 'function';
 
-export function pageRender(frame: HTMLIFrameElement, size: Size, timeoutMs = RENDER_TIMEOUT_MS): Promise<Still | null> {
+/** `live`: a snapshot of a page that goes on running (a `tn` item's tint, RFC 8.4): it keeps its drawing. */
+export function pageRender(frame: HTMLIFrameElement, size: Size, timeoutMs = RENDER_TIMEOUT_MS, live = false): Promise<Still | null> {
   const target = frame.contentWindow;
   if (!target || !(size.width > 0) || !(size.height > 0)) return Promise.resolve(null);
   const id = nextRender++;
@@ -50,7 +51,7 @@ export function pageRender(frame: HTMLIFrameElement, size: Size, timeoutMs = REN
   return withTimeout(answered, timeoutMs, (late) => late?.bitmap.close()).then((still) => {
     // Kept: the page may let go of its drawing now (RENDER_RUNTIME). A late or refused answer gets no word,
     // and the page keeps its drawing for the screen capture the policy falls back to.
-    if (still) {
+    if (still && !live) {
       try {
         target.postMessage({ name: '_render_done', data: { id } }, '*');
       } catch { /* the frame is gone */ }

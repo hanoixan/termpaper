@@ -25,7 +25,7 @@ function cover(masks: (DrawMask | null)[], spans: [number, number, number][], no
   });
   const nf = new Uint8Array(COLS * ROWS);
   for (const [row, col] of noFg) nf[row * COLS + col] = 1;
-  return { version: Math.random(), cols: COLS, rows: ROWS, masks: used, mask, noFg: nf };
+  return { version: Math.random(), cols: COLS, rows: ROWS, masks: used, mask, noFg: nf, tint: new Int32Array(COLS * ROWS * 3), textures: new Map() };
 }
 
 const layersOf = (value: ContentCover | null): ContentLayers => ({ cover: () => value, onChange: () => ({ dispose() {} }) });
@@ -98,4 +98,29 @@ export async function contentLookUnchanged(): Promise<SceneResult> {
   const empty = await drawn(ROW, layersOf(null), at);
   const passed = JSON.stringify(plain) === JSON.stringify(empty);
   return { name: 'contentLookUnchanged', passed, detail: `without ${JSON.stringify(plain)}, with empty layers ${JSON.stringify(empty)}` };
+}
+
+/**
+ * A tinted item (`tn`, vendor patch 35): its snapshot's alpha drawn in each cell's foreground colour, by a virtual
+ * binding the cover gives an unbound cell. An opaque white snapshot over red text (SGR 31) draws red; a cell outside
+ * the item keeps its plain background (transparent).
+ */
+export async function contentTint(): Promise<SceneResult> {
+  const canvas = new OffscreenCanvas(16, 16);
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, 16, 16);
+  const bitmap = canvas.transferToImageBitmap();
+  const value = cover([null], [[0, 0, 3]], [[0, 0], [0, 1], [0, 2], [0, 3]]);
+  const handle = -1;
+  for (let c = 0; c < 4; c++) value.tint.set([handle, 0, c], c * 3);
+  value.textures.set(handle, {
+    canvas: { id: handle, width: 16, height: 16, frame: 1, source: bitmap },
+    x: 0, y: 0, w: 16, h: 16, rows: 1, cols: 4, scale: 'stretch', justify: 'cc', edges: 'cc', noFg: true, tint: true,
+  });
+  const [tinted = [], outside = []] = await drawn('\x1b[31m    \x1b[0m', layersOf(value), [[1, 0], [10, 0]]);
+  bitmap.close();
+  const red = (p: number[]) => (p[0] ?? 0) > 120 && (p[1] ?? 255) < 90 && (p[2] ?? 255) < 90 && (p[3] ?? 0) > 200;
+  const passed = red(tinted) && outside[3] === 0;
+  return { name: 'contentTint', passed, detail: `tinted cell ${tinted}, outside ${outside}` };
 }
