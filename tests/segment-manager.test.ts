@@ -394,7 +394,8 @@ describe('SegmentManager', () => {
       // Restore
       btn.click();
 
-      expect(wrapper.style.zIndex).toBe(''); // under the text again
+      // The toggle gave the page the keyboard: under the text, it is raised over it until the keyboard leaves.
+      expect(wrapper.style.zIndex).toBe('10');
       expect(wrapper.style.height).toBe(`${5 * 17}px`);
       expect(wrapper.style.top).toBe(`${4 * 17}px`);
     });
@@ -810,5 +811,25 @@ describe('SegmentManager: content placed by its rectangle (RFC 8.2 to 8.5)', () 
     lineFeeds(40);
     const slice = manager.stillSlice('a')!;
     expect(slice).toEqual({ top: 5 * 17, height: 10 * 17, width: 640 });
+  });
+});
+
+describe('SegmentManager: a page under the text with the keyboard (modal focus)', () => {
+  it('is raised over the text while it has the keyboard, and goes back under when the keyboard leaves', async () => {
+    document.body.innerHTML = '';
+    const root = createRoot();
+    const manager = new SegmentManager(root);
+    const terminal = createMockTerminal();
+    manager.init(terminal);
+    const frame = document.createElement('iframe');
+    manager.insertIframe('a', frame, 2);
+    const wrapper = root.querySelector<HTMLElement>('.termpaper-content-item')!;
+    expect(wrapper.style.zIndex).toBe('');
+    manager.focusIframe('a');
+    expect(wrapper.style.zIndex).toBe('10');
+    (document.activeElement as HTMLElement | null)?.blur();
+    frame.dispatchEvent(new FocusEvent('blur'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(wrapper.style.zIndex).toBe('');
   });
 });

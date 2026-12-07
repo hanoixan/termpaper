@@ -212,11 +212,10 @@
 /* Content under the text (RFC 8.4, segment-manager.ts): the screen is a stacking context of its own, so a frame at
    z-index -1 lies over the pane's background and under the text's canvas, which draws its default background
    transparent meanwhile; the shield and buttons stay over the canvas, whenever the canvas was made. While such a page
-   has the keyboard (modal focus) the canvas lets the pointer through to it. */
+   has the keyboard (modal focus) it is raised over the canvas (its wrapper's z-index, segment-manager.ts). */
 .segment-root .xterm-screen { isolation: isolate; }
 .termpaper-content-under > .termpaper-content-frame { position: relative; z-index: -1; }
 .termpaper-content-under > [data-termpaper-shield] { z-index: 1; }
-.xterm-screen.termpaper-under-focused > canvas { pointer-events: none; }
 .termpaper-content-button {
   position: absolute;
   top: 2px;
