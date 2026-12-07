@@ -338,3 +338,6 @@
   font-family: var(--tp-font-mono);
   white-space: pre;
 }
+/* "Paste as one line" (off each time): the box, under the text it would join. */
+.paste-warning-one-line { padding: 8px 0 0; color: var(--tp-subtext0); }
+.paste-warning-one-line input:focus-visible { outline: 1px solid var(--tp-focus-ring); outline-offset: 2px; }
