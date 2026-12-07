@@ -16,9 +16,11 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "clients", "python", "src"))
 from termpaper import Termpaper, end  # noqa: E402
 
-PAGE = '<div style="font:13px system-ui;color:#fff;background:rgba(40,90,160,0.85);height:100%">{}</div>'
+# The pages fill their rectangles, with no margins of their own (a stated size is laid out exactly).
+FILL = '<style>html, body {{ margin: 0; height: 100%; overflow: hidden; }}</style>'
+PAGE = FILL + '<div style="font:13px system-ui;color:#fff;background:rgba(40,90,160,0.85);height:100%">{}</div>'
 BADGE = '<span style="display:inline-block;padding:2px 8px;background:#2a7;color:#fff;font:12px system-ui">badge</span>'
-FITTED = ('<div style="width:200px;height:50px;background:#f80;color:#fff;font:14px system-ui">fitted 200x50</div>'
+FITTED = ('<style>body { margin: 0; overflow: hidden; }</style><div style="width:200px;height:50px;background:#f80;color:#fff;font:14px system-ui">fitted 200x50</div>'
           '<script>termpaper.setSize({ width: 200, height: 50 });</script>')
 
 wait = float(sys.argv[1]) if len(sys.argv) > 1 else 8.0
