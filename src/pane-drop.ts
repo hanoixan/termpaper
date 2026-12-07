@@ -14,7 +14,7 @@ import type { Edge } from './edge-split';
 import { overStrip, type StripBox } from './tab-drag';
 
 /** A box in the page, CSS px (a DOMRect's fields). */
-export interface Box {
+interface Box {
   left: number;
   top: number;
   right: number;
@@ -76,7 +76,7 @@ export function landing(box: Box, edge: Edge): { half: Rect; splitter: Rect } {
 }
 
 /** A pane a drag may land on: its id, its box, and whether it is what is dragged (or in the tab dragged). */
-export interface DropPane {
+interface DropPane {
   id: string;
   box: Box;
   self: boolean;
@@ -91,7 +91,7 @@ export interface DropPane {
  * - `self`: over what is dragged itself (the pane, or a pane of the tab dragged);
  * - `window`: in the window, over none of those (a divider, the title bar's buttons).
  */
-export type DropAt =
+type DropAt =
   | { kind: 'outside' }
   | { kind: 'strip' }
   | { kind: 'pane'; id: string; edge: Edge }

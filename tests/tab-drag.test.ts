@@ -11,7 +11,7 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
 }
 
 /** A tab bar at y 0..32 spanning x 100..500, holding two 120px tabs. */
-function setup() {
+function setup(extra: Record<string, unknown> = {}) {
   document.body.innerHTML = '';
   const tabBar = document.createElement('div');
   tabBar.getBoundingClientRect = () => rect(100, 0, 400, 32);
@@ -33,7 +33,7 @@ function setup() {
     onDragMove: vi.fn(),
     onDragEnd: vi.fn(),
   };
-  const controller = new TabDragController(tabBar, callbacks);
+  const controller = new TabDragController(tabBar, { ...callbacks, ...extra });
   tabs.forEach((t) => controller.attachTab(t));
   return { tabBar, tabs, callbacks };
 }
@@ -114,6 +114,50 @@ describe('TabDragController horizontal drag out of the window', () => {
 
     expect(ctx.callbacks.onTearOff).not.toHaveBeenCalled();
     expect(ctx.callbacks.onReorder).toHaveBeenCalledWith(0, 2);
+  });
+});
+
+describe('TabDragController over the panes', () => {
+  /** A controller whose body hooks say a pane is under x < 600 (the window's left part), none right of it. */
+  function withPanes() {
+    const body = {
+      overBody: vi.fn((_id: string, x: number) => x < 600),
+      dropOnBody: vi.fn((_id: string, x: number) => x < 600),
+      leaveBody: vi.fn(),
+    };
+    return { ...setup(body), body };
+  }
+
+  it('asks where it would land off the strip: over a pane the ghost is not torn off, else it is', () => {
+    const ctx = withPanes();
+    mouse(ctx.tabs[0], 'mousedown', 150, 18);
+    mouse(document, 'mousemove', 300, 300);
+    expect(ctx.body.overBody).toHaveBeenLastCalledWith('s0', 300, 300);
+    expect(document.querySelector('.tab-drag-ghost')!.classList.contains('tearing')).toBe(false);
+    mouse(document, 'mousemove', 800, 300);
+    expect(document.querySelector('.tab-drag-ghost')!.classList.contains('tearing')).toBe(true);
+    // Back on the strip: nothing shown over the panes.
+    mouse(document, 'mousemove', 300, 18);
+    expect(ctx.body.leaveBody).toHaveBeenCalled();
+    mouse(document, 'mouseup', 300, 18);
+  });
+
+  it('let go over a pane: dropped there (or nothing, in a middle), never torn off', () => {
+    const ctx = withPanes();
+    mouse(ctx.tabs[0], 'mousedown', 150, 18);
+    mouse(document, 'mousemove', 300, 300);
+    mouse(document, 'mouseup', 300, 300);
+    expect(ctx.body.dropOnBody).toHaveBeenCalledWith('s0', 300, 300);
+    expect(ctx.callbacks.onTearOff).not.toHaveBeenCalled();
+    expect(ctx.callbacks.onDragEnd).toHaveBeenCalled();
+  });
+
+  it('let go where no pane takes it: torn off, as before', () => {
+    const ctx = withPanes();
+    mouse(ctx.tabs[0], 'mousedown', 150, 18);
+    mouse(document, 'mousemove', 800, 300);
+    mouse(document, 'mouseup', 800, 300);
+    expect(ctx.callbacks.onTearOff).toHaveBeenCalledTimes(1);
   });
 });
 
