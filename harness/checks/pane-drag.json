@@ -120,10 +120,13 @@
     {
       "id": "across-windows",
       "title": "Panes and tabs dropped into another window's panes and strip",
-      "text": "From the first window to the second: PD-C's bar onto PD-A's right slice (PD-C goes there, its shell with it); a new tab printing PD-E onto PD-A's bottom slice (it goes there, its tab closing); PD-D's bar into the middle of PD-A (refused: PD-D stays where it was and is still its shell); PD-D's bar onto the second window's strip (a tab of its own there).",
+      "text": "The two windows side by side, apart. From the first window to the second: PD-C's bar onto PD-A's right slice (PD-C goes there, its shell with it); a new tab printing PD-E onto PD-A's bottom slice (it goes there, its tab closing); PD-D's bar into the middle of PD-A (refused: PD-D stays where it was and is still its shell); PD-D's bar onto the second window's strip (a tab of its own there).",
       "kind": "auto",
       "required": "moving panes and tabs between windows is the feature",
       "run": [
+        { "method": "window.move", "params": { "window": "main", "x": 40, "y": 60, "width": 560, "height": 380 } },
+        { "method": "window.move", "params": { "window": "{{newestWindow}}", "x": 640, "y": 60, "width": 560, "height": 380 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
         { "method": "pane.dropOnWindow", "params": { "window": "main", "drag": { "pane": 2 }, "target": "{{newestWindow}}", "to": { "pane": 0, "edge": "right" } }, "expect": "\"newWindows\":\\[\\],\"panes\":2,\"panesBefore\":1," },
         { "method": "pane.layout", "params": { "window": "{{newestWindow}}" }, "expect": "\"layout\":\"\\(PD-A\\|PD-C\\)\"" },
         { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-D/PD-B\\)\"" },
@@ -149,7 +152,7 @@
     {
       "id": "window-left-empty",
       "title": "A window whose last pane is dragged out closes",
-      "text": "A third window printing PD-F; its only pane's bar dragged onto PD-B's right slice in the first window: PD-F goes there, and the third window, left with no tab, closes. No window took the focus.",
+      "text": "A third window printing PD-F, placed below the first, apart from both (windows overlapping a drop's point all try to take it, the first to claim it wins); its only pane's bar dragged onto PD-B's right slice in the first window: PD-F goes there, and the third window, left with no tab, closes. On Windows no window took the focus (on WSLg the compositor gives a window opened by window.new the focus, and another window it when that one closes).",
       "kind": "auto",
       "run": [
         { "method": "window.new" },
@@ -157,11 +160,14 @@
         { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "\\S", "timeoutMs": 20000 } },
         { "method": "pane.run", "params": { "window": "{{newestWindow}}", "command": "echo PD-F" } },
         { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "^PD-F\\s*$", "timeoutMs": 10000 } },
+        { "method": "window.move", "params": { "window": "{{newestWindow}}", "x": 40, "y": 480, "width": 560, "height": 300 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
         { "method": "window.list", "expect": "^\\[(\\{[^{}]*\\},?){3}\\]$" },
         { "method": "pane.dropOnWindow", "params": { "window": "{{newestWindow}}", "drag": { "pane": 0 }, "target": "main", "to": { "pane": 0, "edge": "right" } }, "expect": "\"panes\":2,\"panesBefore\":1," },
         { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-B\\|PD-F\\)\"" },
         { "method": "harness.wait", "params": { "ms": 1000 } },
-        { "method": "window.list", "expect": "^\\[(\\{\"focused\":false,[^{}]*\\},?){2}\\]$" }
+        { "method": "window.list", "expect": "^\\[(\\{[^{}]*\\},?){2}\\]$" },
+        { "method": "window.list", "expect": "^\\[(\\{\"focused\":false,[^{}]*\\},?){2}\\]$", "platforms": ["windows"] }
       ],
       "verify": "Two windows left, the first with PD-B and PD-F side by side."
     },
