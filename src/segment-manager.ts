@@ -100,8 +100,6 @@ interface TrackedIframe {
   resolved: Resolved | null;
   /** What `placed` last said, to send only changes. */
   placedKey: string;
-  /** Under the text, raised over it while its page has the keyboard (modal focus). */
-  raised: boolean;
   maximized: boolean;
   reposition: () => void;
   toggleButton: HTMLButtonElement;
@@ -321,7 +319,6 @@ export class SegmentManager {
       fixed: null,
       resolved: null,
       placedKey: '',
-      raised: false,
       maximized: false,
       reposition,
       toggleButton,
@@ -382,7 +379,7 @@ export class SegmentManager {
       this.coverChanged();
       return;
     }
-    wrapper.style.zIndex = entry.placement.over || entry.raised ? '10' : '';
+    wrapper.style.zIndex = entry.placement.over ? '10' : '';
     const r = this.resolveEntry(entry);
     entry.resolved = r;
     const top = r ? r.top - this.terminal.buffer.active.viewportY * rowHeight : 0;
@@ -848,14 +845,15 @@ export class SegmentManager {
    * back to the terminal, as a canvas does when its page ends (RFC 9):
    * otherwise focus falls to the body and the shell hears nothing.
    */
-  /** A page under the text raised while it had the keyboard goes back under it. */
-  private lower(entry: TrackedIframe): void {
-    if (!entry.raised) return;
-    entry.raised = false;
-    if (!entry.maximized) entry.wrapper.style.zIndex = entry.placement.over ? '10' : '';
+  /** No page under the text has the keyboard now: the canvas takes the pointer again. */
+  private underFocusGone(): void {
+    const active = document.activeElement;
+    const held = [...this.iframes.values()].some((e) => !e.placement.over && e.element && e.element === active);
+    if (!held) this.root.querySelector('.xterm-screen')?.classList.remove('termpaper-under-focused');
   }
 
   private releaseFocus(entry: TrackedIframe): void {
+    if (!entry.placement.over) queueMicrotask(() => this.underFocusGone());
     const active = document.activeElement;
     if (entry.element) releaseFrameHold();
     if (active && entry.wrapper.contains(active)) this.terminal.focus();
@@ -926,12 +924,8 @@ export class SegmentManager {
     if (!entry || !element) return false;
     expectFrameFocus(element, press ? () => { this.giveKeyboard(id); } : undefined);
     if (entry.shield) entry.shield.style.display = 'none';
-    // Under the text, a page with the keyboard (modal focus) is raised over the canvas until the keyboard leaves:
-    // under it, a real press's release went to the terminal's own elements, which took the keyboard back.
-    if (!entry.placement.over) {
-      entry.raised = true;
-      if (!entry.maximized) entry.wrapper.style.zIndex = '10';
-    }
+    // Under the text, the canvas passes the pointer to the page while it has the keyboard (RFC 8.9: modal focus).
+    if (!entry.placement.over) entry.wrapper.parentElement?.classList.add('termpaper-under-focused');
     element.focus();
     element.contentWindow?.focus();
     return true;
@@ -1059,10 +1053,9 @@ export class SegmentManager {
     // only lost the focus (the frame is still the active element).
     frame.addEventListener('blur', () => {
       setTimeout(() => {
-        const entry = this.iframes.get(id);
-        if (document.activeElement !== frame && entry?.element === frame) {
+        if (document.activeElement !== frame && this.iframes.get(id)?.element === frame) {
           shield.style.display = '';
-          this.lower(entry);
+          this.underFocusGone();
         }
       }, 0);
     });
