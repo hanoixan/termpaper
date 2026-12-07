@@ -15,8 +15,9 @@ pub enum Claim {
     Listen(Listener),
     /// An app listens: the connection to it.
     Running(Conn),
-    /// Neither: the channel cannot be had (an elevated run on Windows takes no requests; a folder
-    /// not the user's), so this run is an app of its own that hears no later launch.
+    /// Neither: the channel cannot be had (a folder not the user's; on Windows, a pipe of the
+    /// launch's elevation another program holds), so this run is an app of its own that hears no
+    /// later launch.
     Neither(io::Error),
 }
 
