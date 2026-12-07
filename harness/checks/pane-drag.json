@@ -1,0 +1,176 @@
+{
+  "name": "pane-drag",
+  "title": "Tabs dropped into panes, and panes dragged by their bars",
+  "description": "A tab dragged off its strip onto a pane, or a pane dragged by its bar, shows the half of the pane under the pointer it would take (the pane cut by its diagonals into four edge slices, each reaching a quarter in; the middle shows nothing and takes nothing) with the splitter at the pane's middle, and dropped there takes that half: a tab with all its panes, its splits kept in proportion, its tab closing; a pane moved as it is within its tab, or carried with its session to another tab or window. A pane dropped on a strip becomes a tab there; dropped on no window, a window of its own; a tab or window it leaves empty closes. Esc abandons a drag, a click on the bar is no drag, and a drop in a pane's middle, in this window or another, leaves everything where it was. A check cannot move the pointer, so the drags are the page's own mouse events (pane.dragTo; across windows pane.dropOnWindow, as tab.dropOnWindow, the pointer GDK reads after a drop stood in for on Wayland). Each pane prints a name (PD-A, PD-B...) that pane.layout reads its layout by: (X|Y) side by side, (X/Y) one above the other. Run with --auto-only: no window takes the focus.",
+  "watches": ["src/pane-drag.ts", "src/pane-drop.ts", "src/tab-drag.ts", "src/tab-manager.ts", "src/tear-off.ts", "src/split-view.ts", "src/main.ts", "src/dev-harness/pane-drag.ts", "src-tauri/src/tear_off.rs"],
+  "dependsOn": ["pane-core", "app-shell", "rust-core", "webview"],
+  "steps": [
+    {
+      "id": "start",
+      "title": "A tab of two panes",
+      "text": "From the launch window, a tab in the Default shell printing PD-A, split side by side, the new pane printing PD-B.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "command": "echo PD-A" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^PD-A\\s*$", "timeoutMs": 10000 } },
+        { "method": "pane.split", "params": { "direction": "vertical" }, "expect": "\"index\":1,\"panes\":2" },
+        { "method": "pane.waitFor", "params": { "pane": 1, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "pane": 1, "command": "echo PD-B" } },
+        { "method": "pane.waitFor", "params": { "pane": 1, "pattern": "^PD-B\\s*$", "timeoutMs": 10000 } },
+        { "method": "pane.layout", "expect": "^\\{\"tabs\":\\[\\{\"active\":true,\"focused\":[^,]*,\"layout\":\"\\(PD-A\\|PD-B\\)\"\\}\\]\\}$" }
+      ],
+      "verify": "One tab: PD-A on the left, PD-B on the right."
+    },
+    {
+      "id": "move-in-tab",
+      "title": "A pane dragged by its bar onto its neighbour's bottom slice",
+      "text": "PD-A's bar dragged onto the bottom slice of PD-B: the bottom half of PD-B shows, with a horizontal splitter at its middle; let go, PD-A moves there as it is (the same shell: it echoes SAME-A after), the split turned.",
+      "kind": "auto",
+      "required": "moving a pane within its tab is the feature",
+      "run": [
+        { "method": "pane.dragTo", "params": { "drag": { "pane": 0 }, "to": { "pane": 1, "edge": "bottom" } }, "expect": "\"ghost\":true,.*\"shown\":\\{\"edge\":\"bottom\",\"half\":\\{[^}]*\\},\"placeholder\":false,\"splitter\":\\{\"height\":4,[^}]*\\}\\}" },
+        { "method": "pane.layout", "expect": "\"focused\":\"PD-A\",\"layout\":\"\\(PD-B/PD-A\\)\"" },
+        { "method": "pane.run", "params": { "pane": 1, "command": "echo SAME-A" } },
+        { "method": "pane.waitFor", "params": { "pane": 1, "pattern": "^SAME-A\\s*$", "timeoutMs": 10000 } },
+        { "method": "ui.query", "params": { "selector": ".pane-drop-half, .pane-drop-splitter, .pane-drag-ghost" }, "expect": "^\\[\\]$" }
+      ],
+      "verify": "PD-B above, PD-A below, PD-A still its own shell; nothing of the drag left on the page."
+    },
+    {
+      "id": "nothing",
+      "title": "A pane's middle, Esc, and a click on the bar do nothing",
+      "text": "PD-B's bar dragged into the middle of PD-A: nothing shows, and let go nothing moves. Dragged to PD-A's right slice the right half shows, but Esc before letting go: nothing moves. A click on PD-B's bar (no move): no drag, nothing moves.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.dragTo", "params": { "drag": { "pane": 0 }, "to": { "pane": 1, "edge": "centre" } }, "expect": "\"shown\":\\{\"edge\":null,\"placeholder\":false\\}" },
+        { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-B/PD-A\\)\"" },
+        { "method": "pane.dragTo", "params": { "drag": { "pane": 0 }, "to": { "pane": 1, "edge": "right" }, "esc": true }, "expect": "\"after\":\\{\"edge\":null,.*\"shown\":\\{\"edge\":\"right\",\"half\":\\{[^}]*\\},\"placeholder\":false,\"splitter\":\\{[^}]*\"width\":4\\}" },
+        { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-B/PD-A\\)\"" },
+        { "method": "pane.dragTo", "params": { "drag": { "pane": 0 }, "click": true }, "expect": "\"ghost\":false" },
+        { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-B/PD-A\\)\"" }
+      ],
+      "verify": "Still PD-B above PD-A."
+    },
+    {
+      "id": "tab-into-pane",
+      "title": "A tab of two panes dropped onto a pane's right slice",
+      "text": "A second tab, PD-C above PD-D. The first tab shown, the second tab dragged off the strip onto the right slice of PD-B: it takes PD-B's right half with both its panes, one above the other as they were, and its tab closes; PD-C is still its own shell.",
+      "kind": "auto",
+      "required": "dropping a tab into a pane is the feature",
+      "run": [
+        { "method": "tab.new", "expect": "\"tabs\":2" },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "tab": 1, "command": "echo PD-C" } },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pattern": "^PD-C\\s*$", "timeoutMs": 10000 } },
+        { "method": "pane.split", "params": { "tab": 1, "direction": "horizontal" }, "expect": "\"index\":1,\"panes\":2" },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pane": 1, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "tab": 1, "pane": 1, "command": "echo PD-D" } },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pane": 1, "pattern": "^PD-D\\s*$", "timeoutMs": 10000 } },
+        { "method": "tab.select", "params": { "tab": 0 } },
+        { "method": "pane.dragTo", "params": { "drag": { "tab": 1 }, "to": { "pane": 0, "edge": "right" } }, "expect": "\"shown\":\\{\"edge\":\"right\",.*\"tabs\":1" },
+        { "method": "pane.layout", "expect": "^\\{\"tabs\":\\[\\{\"active\":true,\"focused\":\"PD-[CD]\",\"layout\":\"\\(\\(PD-B\\|\\(PD-C/PD-D\\)\\)/PD-A\\)\"\\}\\]\\}$" },
+        { "method": "pane.run", "params": { "match": "PD-C", "command": "echo STILL-C" } },
+        { "method": "pane.waitFor", "params": { "match": "PD-C", "pattern": "^STILL-C\\s*$", "timeoutMs": 10000 } }
+      ],
+      "verify": "One tab: PD-B with PD-C over PD-D to its right, PD-A below them all."
+    },
+    {
+      "id": "pane-to-strip",
+      "title": "A pane dragged by its bar onto the strip becomes a tab there",
+      "text": "PD-D's bar dragged onto the strip before the first tab: the strip's marker shows; let go, PD-D is a tab of its own, first and shown, and its old tab keeps the rest.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.dragTo", "params": { "drag": { "pane": 2 }, "to": { "before": 0 } }, "expect": "\"shown\":\\{\"edge\":null,\"placeholder\":true\\},\"tabs\":2" },
+        { "method": "pane.layout", "expect": "^\\{\"tabs\":\\[\\{\"active\":true,\"focused\":\"PD-D\",\"layout\":\"PD-D\"\\},\\{\"active\":false,[^}]*\"layout\":\"\\(\\(PD-B\\|PD-C\\)/PD-A\\)\"\\}\\]\\}$" },
+        { "method": "pane.run", "params": { "tab": 0, "command": "echo STILL-D" } },
+        { "method": "pane.waitFor", "params": { "tab": 0, "pattern": "^STILL-D\\s*$", "timeoutMs": 10000 } }
+      ],
+      "verify": "Two tabs: PD-D alone first, then the rest."
+    },
+    {
+      "id": "pane-to-other-tab",
+      "title": "A pane rested on another tab, then dropped onto one of its panes",
+      "text": "PD-D's bar (its tab's only pane) dragged onto the second tab of the strip and rested there: that tab is shown; then onto PD-B's top slice: PD-D takes PD-B's top half, and its own tab, left empty, closes.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.dragTo", "params": { "drag": { "pane": 0 }, "springTab": 1, "to": { "pane": 0, "edge": "top" } }, "expect": "\"shown\":\\{\"edge\":\"top\",.*\"tabs\":1" },
+        { "method": "pane.layout", "expect": "^\\{\"tabs\":\\[\\{\"active\":true,\"focused\":\"PD-D\",\"layout\":\"\\(\\(\\(PD-D/PD-B\\)\\|PD-C\\)/PD-A\\)\"\\}\\]\\}$" }
+      ],
+      "verify": "One tab: PD-D over PD-B, PD-C right of them, PD-A below."
+    },
+    {
+      "id": "pane-to-new-window",
+      "title": "A pane dropped on no window opens a window of its own",
+      "text": "PD-A's bar dragged off its window and let go over no window: a window opens with PD-A in it, the same shell; the first window closes its gap.",
+      "kind": "auto",
+      "run": [
+        { "method": "tab.tearOff", "params": { "window": "main", "pane": 3 } },
+        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 20000 } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "^PD-A\\s*$", "timeoutMs": 10000 } },
+        { "method": "pane.run", "params": { "window": "{{newestWindow}}", "command": "echo STILL-A" } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "^STILL-A\\s*$", "timeoutMs": 10000 } },
+        { "method": "pane.layout", "expect": "\"layout\":\"\\(\\(PD-D/PD-B\\)\\|PD-C\\)\"" }
+      ],
+      "verify": "A second window with PD-A; the first has PD-D over PD-B, PD-C to the right."
+    },
+    {
+      "id": "across-windows",
+      "title": "Panes and tabs dropped into another window's panes and strip",
+      "text": "From the first window to the second: PD-C's bar onto PD-A's right slice (PD-C goes there, its shell with it); a new tab printing PD-E onto PD-A's bottom slice (it goes there, its tab closing); PD-D's bar into the middle of PD-A (refused: PD-D stays where it was and is still its shell); PD-D's bar onto the second window's strip (a tab of its own there).",
+      "kind": "auto",
+      "required": "moving panes and tabs between windows is the feature",
+      "run": [
+        { "method": "pane.dropOnWindow", "params": { "window": "main", "drag": { "pane": 2 }, "target": "{{newestWindow}}", "to": { "pane": 0, "edge": "right" } }, "expect": "\"newWindows\":\\[\\],\"panes\":2,\"panesBefore\":1," },
+        { "method": "pane.layout", "params": { "window": "{{newestWindow}}" }, "expect": "\"layout\":\"\\(PD-A\\|PD-C\\)\"" },
+        { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-D/PD-B\\)\"" },
+        { "method": "pane.run", "params": { "window": "{{newestWindow}}", "match": "PD-C", "command": "echo MOVED-C" } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "match": "PD-C", "pattern": "^MOVED-C\\s*$", "timeoutMs": 10000 } },
+        { "method": "tab.new", "expect": "\"tabs\":2" },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "tab": 1, "command": "echo PD-E" } },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pattern": "^PD-E\\s*$", "timeoutMs": 10000 } },
+        { "method": "pane.dropOnWindow", "params": { "window": "main", "drag": { "tab": 1 }, "target": "{{newestWindow}}", "to": { "pane": 0, "edge": "bottom" } }, "expect": "\"newWindows\":\\[\\],\"panes\":3,\"panesBefore\":2," },
+        { "method": "pane.layout", "params": { "window": "{{newestWindow}}" }, "expect": "\"layout\":\"\\(\\(PD-A/PD-E\\)\\|PD-C\\)\"" },
+        { "method": "pane.layout", "expect": "^\\{\"tabs\":\\[\\{[^}]*\"layout\":\"\\(PD-D/PD-B\\)\"\\}\\]\\}$" },
+        { "method": "pane.dropOnWindow", "params": { "window": "main", "drag": { "pane": 0 }, "target": "{{newestWindow}}", "to": { "pane": 0, "edge": "centre" } }, "expect": "\"newWindows\":\\[\\],\"panes\":3,\"panesBefore\":3," },
+        { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-D/PD-B\\)\"" },
+        { "method": "pane.run", "params": { "pane": 0, "command": "echo BACK-D" } },
+        { "method": "pane.waitFor", "params": { "pane": 0, "pattern": "^BACK-D\\s*$", "timeoutMs": 10000 } },
+        { "method": "pane.dropOnWindow", "params": { "window": "main", "drag": { "pane": 0 }, "target": "{{newestWindow}}", "to": { "before": 0 } }, "expect": "\"newWindows\":\\[\\],\"panes\":4,\"panesBefore\":3,.*\"tabs\":2,\"tabsBefore\":1" },
+        { "method": "pane.layout", "params": { "window": "{{newestWindow}}" }, "expect": "^\\{\"tabs\":\\[\\{\"active\":true,\"focused\":\"PD-D\",\"layout\":\"PD-D\"\\}," },
+        { "method": "pane.layout", "expect": "^\\{\"tabs\":\\[\\{[^}]*\"layout\":\"PD-B\"\\}\\]\\}$" }
+      ],
+      "verify": "The second window: PD-D as its first tab, then PD-A over PD-E with PD-C to the right; the first window: PD-B alone."
+    },
+    {
+      "id": "window-left-empty",
+      "title": "A window whose last pane is dragged out closes",
+      "text": "A third window printing PD-F; its only pane's bar dragged onto PD-B's right slice in the first window: PD-F goes there, and the third window, left with no tab, closes. No window took the focus.",
+      "kind": "auto",
+      "run": [
+        { "method": "window.new" },
+        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 20000 } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "window": "{{newestWindow}}", "command": "echo PD-F" } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "^PD-F\\s*$", "timeoutMs": 10000 } },
+        { "method": "window.list", "expect": "^\\[(\\{[^{}]*\\},?){3}\\]$" },
+        { "method": "pane.dropOnWindow", "params": { "window": "{{newestWindow}}", "drag": { "pane": 0 }, "target": "main", "to": { "pane": 0, "edge": "right" } }, "expect": "\"panes\":2,\"panesBefore\":1," },
+        { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-B\\|PD-F\\)\"" },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "window.list", "expect": "^\\[(\\{\"focused\":false,[^{}]*\\},?){2}\\]$" }
+      ],
+      "verify": "Two windows left, the first with PD-B and PD-F side by side."
+    },
+    {
+      "id": "real-drag",
+      "title": "Real drags of tabs and panes",
+      "text": "With the mouse: drag a pane by its title bar over another pane, and watch the half under the pointer light up with a splitter at the pane's middle (nothing in the middle of the pane); let go on a side and it moves there. Drag a tab from the strip down onto a pane of the shown tab: it goes into that half with all its panes. Drag a pane by its bar onto the strip of this window and of another window, and over the desktop. Press Esc mid-drag: nothing moves.",
+      "kind": "manual",
+      "answer": { "type": "choice", "options": ["All as described", "Something is off (say what in the note)"] }
+    }
+  ]
+}
