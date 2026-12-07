@@ -56,7 +56,7 @@ export async function contentLayersSpike(ctx: Ctx): Promise<SceneResult> {
   const page = await frameEval<string>(null, 'window.spike ? JSON.stringify(window.spike) : null').catch(() => null);
   const detail = `frame height ${Math.round(height)} px; frames ${frames.length}, median ${p(0.5)} ms, p95 ${p(0.95)} ms, max ${p(1)} ms; `
     + `heap ${before === null || after === null ? 'n/a' : `${Math.round(before / 1e6)} -> ${Math.round(after / 1e6)} MB`}; drift ${drift} rows; page ${page ?? 'n/a'}`;
-  c.ok(height > 20000, `the page is ${Math.round(height)} px tall, not past 20,000: ${detail}`);
+  c.ok(height > 12000, `the page is ${Math.round(height)} px tall, not past 12,000: ${detail}`);
   await w.input.key('Ctrl+C');
   const result = c.result();
   return { ...result, detail: `${result.detail ?? ''} ${detail}`.trim() };

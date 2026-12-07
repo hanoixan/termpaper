@@ -492,11 +492,13 @@ export async function underText(ctx: Ctx): Promise<SceneResult> {
   const picture = items[1]!.querySelector<HTMLElement>('.termpaper-content-frame')!;
   c.ok(getComputedStyle(picture).zIndex === '-1', 'the page is not under the canvas');
   c.ok(leaf.renderer.transparentBackground, 'the pane\'s default background is not transparent');
-  // A live page: the topmost element over it is its shield.
+  // A live page, in a tab of its own: the topmost element over it is its shield.
+  await newTab(ctx);
+  const live = leafOf(ctx);
   await w.run(0, `python ${examples()}\\..\\harness\\checks\\assets\\focus_pages.py`);
   await c.step('the focus pages show', () => w.waitForBuffer(0, /^focus-pages ready/m, 30000));
   const shield = await c.step('a live page\'s shield', () => until(() => {
-    const all = [...leaf.container.querySelectorAll<HTMLElement>('.termpaper-content-under [data-termpaper-shield]')];
+    const all = [...live.container.querySelectorAll<HTMLElement>('.termpaper-content-under [data-termpaper-shield]')];
     return all[all.length - 1] ?? null;
   }, 'a shield', 10000, 50));
   if (shield) {

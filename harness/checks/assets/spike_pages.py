@@ -2,7 +2,7 @@
 
 Three items: a page under the text that draws its visible slice (termpaper.view) and a canvas sized to
 innerHeight, as tall as the whole output (cb=end(0), no reserved rows); then 1500 lines printed, one a
-millisecond, so the page grows past 25,000 CSS px while the scene times frames; "spike-done" at the end.
+millisecond, so the page grows to about 900 rows (15,000 CSS px and more; Termpaper keeps 1000 lines of scrollback, and content whose anchor leaves it goes) while the scene times frames; "spike-done" at the end.
 """
 import os
 import sys
@@ -27,7 +27,7 @@ PAGE = """<style>html, body { margin: 0; height: 100%; } #c { display: block; wi
 
 tp = Termpaper()
 tp.content(0, PAGE, cb=end(0), reserve=False)
-for n in range(1500):
+for n in range(900):
     print(f"spike line {n}")
     if n % 50 == 0:
         time.sleep(0.05)
