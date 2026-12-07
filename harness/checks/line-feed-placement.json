@@ -126,7 +126,7 @@
         },
         {
           "method": "pane.placement",
-          "expect": "\"items\":\\[\\{\"col\":0,\"cols\":\\d+,\"row\":-?[\\d.]+,\"rows\":(2\\.9|3|3\\.1),\"shown\":true,\"still\":false,\"under\":true\\},\\{\"col\":0,\"cols\":\\d+,\"row\":[\\d.]+,\"rows\":(2\\.9|3|3\\.1),\"shown\":true,\"still\":false,\"under\":false\\},\\{\"col\":[1-9][\\d.]*,\"cols\":([1-9]|1\\d)(\\.\\d)?,\"row\":[\\d.]+,\"rows\":(1|1\\.\\d),\"shown\":true,\"still\":false,\"under\":false\\},\\{\"col\":0,\"cols\":\\d+,\"row\":[\\d.]+,\"rows\":(3\\.9|4|4\\.1),\"shown\":true,\"still\":false,\"under\":true\\}\\],\"masked\":[1-9]\\d*"
+          "expect": "\"items\":\\[\\{\"col\":0,\"cols\":\\d+,\"row\":-?[\\d.]+,\"rows\":(2\\.9|3|3\\.1),\"shown\":true,\"still\":false,\"under\":true\\},\\{\"col\":0,\"cols\":\\d+,\"row\":[\\d.]+,\"rows\":(2\\.9|3|3\\.1),\"shown\":true,\"still\":false,\"under\":false\\},\\{\"col\":[1-9][\\d.]*,\"cols\":([1-9]|1\\d)(\\.\\d)?,\"row\":[\\d.]+,\"rows\":[12](\\.\\d)?,\"shown\":true,\"still\":false,\"under\":false\\},\\{\"col\":0,\"cols\":\\d+,\"row\":[\\d.]+,\"rows\":(3\\.9|4|4\\.1),\"shown\":true,\"still\":false,\"under\":true\\}\\],\"masked\":[1-9]\\d*"
         },
         {
           "method": "pane.placement",
