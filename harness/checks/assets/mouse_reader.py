@@ -8,12 +8,22 @@ and any other input as `read <bytes>`. q, or 120 s, ends it: the reports are tur
 many it read: `mouse-reader done: right presses 1, right releases 1, other reports 0`.
 The pane-gear check (harness/checks/pane-gear.json) and the app suite's paneRightClick scene run it.
 
-    python mouse_reader.py
+With `--leave-on` it turns the reports on (with focus reports, ?1004h) and ends at once without turning them off,
+as a program that reads the mouse does when it is killed or its ssh connection drops; it says
+`mouse-reader left them on`. The shell's next prompt must stop them (src/split-view.ts).
+
+    python mouse_reader.py [--leave-on]
 """
 import os
 import re
 import sys
 import time
+
+if sys.argv[1:] == ["--leave-on"]:
+    sys.stdout.write("\x1b[?1000h\x1b[?1006h\x1b[?1004h")
+    sys.stdout.write("mouse-reader left them on\r\n")
+    sys.stdout.flush()
+    sys.exit(0)
 
 LIMIT_S = 120
 REPORT = re.compile(rb"\x1b\[<(\d+);(\d+);(\d+)([Mm])")

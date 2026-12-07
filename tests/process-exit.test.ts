@@ -27,6 +27,7 @@ function pane() {
       afterFeed(fn: () => void) { write('', fn); },
     },
     terminal: { write },
+    stopReports: vi.fn(() => calls.push('stopReports')),
     parse() {
       while (queue.length > 0) {
         const { text, done } = queue.shift()!;
@@ -43,7 +44,7 @@ describe('paneExited', () => {
     const close = vi.fn(() => p.calls.push('close'));
     paneExited(p, 0, close);
     p.parse();
-    expect(p.calls).toEqual(['processExited', 'close']);
+    expect(p.calls).toEqual(['processExited', 'stopReports', 'close']);
   });
 
   it('keeps the pane with a notice on any other code', () => {
@@ -52,7 +53,7 @@ describe('paneExited', () => {
     paneExited(p, 3, close);
     p.parse();
     expect(close).not.toHaveBeenCalled();
-    expect(p.calls).toEqual(['processExited', 'write \r\n[Process exited with code 3]\r\n']);
+    expect(p.calls).toEqual(['processExited', 'stopReports', 'write \r\n[Process exited with code 3]\r\n']);
   });
 
   it('treats an unknown code as nonzero', () => {
@@ -62,7 +63,7 @@ describe('paneExited', () => {
       paneExited(p, code, close);
       p.parse();
       expect(close).not.toHaveBeenCalled();
-      expect(p.calls).toEqual(['processExited', 'write \r\n[Process exited]\r\n']);
+      expect(p.calls).toEqual(['processExited', 'stopReports', 'write \r\n[Process exited]\r\n']);
     }
   });
 
@@ -74,7 +75,7 @@ describe('paneExited', () => {
     expect(close).not.toHaveBeenCalled();
     expect(p.protocol.processExited).not.toHaveBeenCalled();
     p.parse();
-    expect(p.calls).toEqual(['write \x1b]0;last title\x07', 'processExited', 'close']);
+    expect(p.calls).toEqual(['write \x1b]0;last title\x07', 'processExited', 'stopReports', 'close']);
   });
 });
 
@@ -88,7 +89,7 @@ describe('paneExited behind the consent bar', () => {
     p.parse();
     expect(p.calls).toEqual([]);
     held.splice(0).forEach((fn) => fn());
-    expect(p.calls).toEqual(['processExited', 'close']);
+    expect(p.calls).toEqual(['processExited', 'stopReports', 'close']);
   });
 });
 

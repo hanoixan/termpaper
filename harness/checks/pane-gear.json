@@ -338,6 +338,27 @@
       }
     },
     {
+      "id": "left-on",
+      "title": "Mouse reports a program left on stop at the shell's next prompt",
+      "text": "The reader with --leave-on turns on button and focus reports (?1000h, ?1006h, ?1004h) and ends without turning them off, as a program that reads the mouse does when it is killed or its ssh connection drops. At the shell's next prompt they stop: a right click sends the shell nothing (it had been a press and a release, shown at the prompt as text, at every click and until the pane was restarted).",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.run", "params": { "command": "py \"{{checks}}\\assets\\mouse_reader.py\" --leave-on" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "python3 \"{{checks}}/assets/mouse_reader.py\" --leave-on" }, "platforms": ["linux", "wsl"] },
+        { "method": "pane.run", "params": { "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/mouse_reader.py\" --leave-on" }, "platforms": ["macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^mouse-reader left them on", "timeoutMs": 30000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        {
+          "method": "pane.rightClick",
+          "expect": "^\\{\"at\":\"[^\"]*\",\"atPointer\":false,\"items\":\\[\\],\"menu\":false,\"prevented\":true,\"reports\":\\[\\],\"selection\":false,\"sent\":\"\"\\}$"
+        }
+      ],
+      "verify": "The reader's line, then the shell's prompt; nothing after it.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
       "id": "gear",
       "title": "The gear opens Pane Settings, slid in at the pane's right",
       "text": "The pane's gear sits in its bar, after the change time, at the bar's right end. Pressed, it opens the pane's Pane Settings, sliding in along the pane's right side from under its bar to its bottom, 370 px wide, its table of contents at its left (the pane's width where narrower), and no menu. In a second pane, side by side, its own gear opens that pane's settings, slid in there.",

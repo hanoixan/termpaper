@@ -111,18 +111,20 @@ describe('modes a program left on, when the shell has the keyboard again', () =>
     t.modes.foreground(true);
     expect(t.modes.kitty).toBe(0);
     // A program run from the prompt pushes; another group, the same; the shell's again: they go.
-    t.modes.foreground(false);
+    expect(t.modes.foreground(false)).toBe(false);
     await t.write('\x1b[>1u');
-    t.modes.foreground(false);
+    expect(t.modes.foreground(false)).toBe(false);
     expect(t.modes.kitty).toBe(1);
-    t.modes.foreground(true);
+    // Back to the shell's: said, for the pane's mouse and focus reports (split-view.ts).
+    expect(t.modes.foreground(true)).toBe(true);
     expect(t.modes.kitty).toBe(0);
+    expect(t.modes.foreground(true)).toBe(false);
   });
 
   it("are not touched at the first report when it is the shell's", async () => {
     const t = pane({ kitty: true });
     await t.write('\x1b[>1u');
-    t.modes.foreground(true);
+    expect(t.modes.foreground(true)).toBe(false);
     expect(t.modes.kitty).toBe(1);
   });
 

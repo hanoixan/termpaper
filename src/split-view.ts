@@ -170,6 +170,12 @@ export interface ViewLeaf extends PaneMeta {
   header: PaneHeader;
   /** Live strip over the bottom of the pane while it is scrolled back. */
   miniSplit: MiniSplit;
+  /**
+   * The mouse and focus reports its program asked for stop, in the pane's terminal and its strip's: that
+   * program is gone (the shell has the keyboard again, or the pane's process exited), and reports it left
+   * on would go to the shell as text with every mouse move.
+   */
+  stopReports(): void;
   /** The terminal's scroll bar, Termpaper's own (scroll-bar.ts). */
   scrollBar: PaneScrollBar;
   /** The pane's input: in order, a big paste in chunks, its progress shown, Esc and Ctrl+C dropping its rest. */
@@ -594,15 +600,24 @@ export class SplitViewTree {
       typed: opts.typeLastCommand && !opts.failed ? opts.lastCommand ?? null : null,
       quietMs: INITIAL_COMMAND_QUIET_MS,
     });
+    // The shell has the keyboard again: what a program before it left on goes (keys/modes.ts), its mouse and
+    // focus reports too, on either screen. A program that read the mouse and ended without turning it off
+    // (killed, crashed, its ssh connection dropped: tmux, vim, htop, less --mouse) left every mouse move
+    // over the pane going to the shell as `ESC [ < 35 ; x ; y M`, shown as text, until the pane was
+    // restarted. The alternate screen too: such a program leaves it behind, and the prompt comes over it.
+    const shellHasKeyboard = () => {
+      keyModes.shellHasKeyboard();
+      withLeaf((leaf) => leaf.stopReports(), undefined);
+    };
     const promptMarks = terminal.parser.registerOscHandler(133, (data) => {
       startInput.mark(data.charAt(0));
-      // A prompt: the shell has the keyboard, whatever a program before it left on (keys/modes.ts).
-      if (data.charAt(0) === 'A') keyModes.shellHasKeyboard();
+      // A prompt: the shell has the keyboard, whatever a program before it left on.
+      if (data.charAt(0) === 'A') shellHasKeyboard();
       return false;
     });
     // PowerShell's prompt reports its folder (OSC 9;9, pty.rs's prompt wrapper): a prompt too.
     const cwdMarks = terminal.parser.registerOscHandler(9, (data) => {
-      if (data.startsWith('9;')) keyModes.shellHasKeyboard();
+      if (data.startsWith('9;')) shellHasKeyboard();
       return false;
     });
 
@@ -647,7 +662,10 @@ export class SplitViewTree {
       foreground: (pgid, shell) => {
         protocol.foregroundChanged(pgid);
         // Once xterm has parsed the output before it (the program's last words).
-        terminal.write('', () => keyModes.foreground(shell));
+        terminal.write('', () => {
+          // The shell's group back in the foreground: the program before it is gone (POSIX).
+          if (keyModes.foreground(shell)) withLeaf((leaf) => leaf.stopReports(), undefined);
+        });
       },
       held: () => withLeaf((leaf) => this.callbacks.onLeafHeld(leaf), undefined),
       exit: (code) => withLeaf((leaf) => this.callbacks.onLeafExit(leaf, code), undefined),
@@ -733,6 +751,13 @@ export class SplitViewTree {
       ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
       header,
       miniSplit,
+      stopReports: () => {
+        terminal.resetReportModes();
+        // The strip parses the same output on its own, after the pane's terminal: once it has parsed what
+        // came before (the program turning them on, in the output the pane's terminal has just parsed).
+        const strip = miniSplit.terminal;
+        strip?.write('', () => { if (miniSplit.terminal === strip) strip.resetReportModes(); });
+      },
       scrollBar,
       input,
       startOutput: () => output.start(),

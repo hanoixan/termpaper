@@ -137,6 +137,10 @@ export class Terminal extends Disposable implements ITerminalApi {
   public holdRendering(on: boolean): void {
     this._core.holdRendering(on);
   }
+  // Termpaper
+  public resetReportModes(): void {
+    this._core.resetReportModes();
+  }
   // Termpaper (RFC 8.1)
   public deleteLines(start: number, count: number): boolean {
     return this._core.deleteLines(start, count);

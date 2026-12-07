@@ -290,6 +290,16 @@ export class Terminal extends CoreTerminal implements ITerminal {
     this._renderService?.hold(on);
   }
 
+  /**
+   * Termpaper: the mouse and focus reports a program asked for stop, as its DECRST 9, 1000-1003 and 1004
+   * would, and the mouse encoding (1005, 1006, 1015) is the default again. The mouse is the terminal's own
+   * again (selection, the wheel) at once.
+   */
+  public resetReportModes(): void {
+    this.coreMouseService.reset();
+    this.coreService.decPrivateModes.sendFocus = false;
+  }
+
   // Termpaper (RFC 8.1)
   /**
    * Termpaper (RFC 8.1): CoreTerminal.deleteLines, then a redraw and the scroll

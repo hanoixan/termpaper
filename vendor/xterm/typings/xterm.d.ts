@@ -813,6 +813,12 @@ declare module '@xterm/xterm' {
     programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[];
     // Termpaper: hold rendering (the screen keeps the last frame drawn), or let it go on with a full redraw
     holdRendering(on: boolean): void;
+    /**
+     * Termpaper: the mouse and focus reports a program asked for stop, as its DECRST 9, 1000-1003 and 1004
+     * would, and the mouse encoding (1005, 1006, 1015) is the default again: for when that program is known
+     * to be gone (it left them on), so the mouse no longer sends its reports to whatever reads the input next.
+     */
+    resetReportModes(): void;
     // Termpaper (RFC 8.1)
     deleteLines(start: number, count: number): boolean;
     // Termpaper canvas mode (RFC 9.8)
