@@ -72,7 +72,10 @@ class FakeTerminal:
         self.client._frame(body)
 
     def _handle(self, body: str) -> None:
-        cmd, keys, _ = parse(body)
+        parsed = parse(body)
+        if parsed is None:
+            return  # an output body the input-direction parser refuses (a c's empty edge, RFC 8.2): nothing to answer
+        cmd, keys, _ = parsed
         k = keys.get("k")
         if cmd == "sc" and keys.get("x") is True:
             if k == self.live:

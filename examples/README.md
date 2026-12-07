@@ -78,6 +78,21 @@ python examples/banner.py -- -h
 
 *(GIF to come: the three styles and a gradient.)*
 
+## Placing line feed content
+
+Short Python programs, one feature each, for line feed content's rectangle, rows, order and blending (RFC 8.2 to 8.4). Each states its keys in its docstring; `clients/python/tests/test_examples_placement.py` checks what each sends.
+
+| Example | Shows | Keys |
+|---|---|---|
+| `footer.py` (and `c/footer.c`) | A 3-row status bar over the program's latest output, updated by `x` | `ct=end(2), cb=end(0), reserve=False, over=True, lifetime="r"` |
+| `backdrop.py` | A chart under the whole span as it prints; presses over it still select text | `cb=end(0), reserve=False`, `accepts` without buttons |
+| `badge.py` | A badge at a line's right end, as wide and tall as its page | `cb=None, cl=None, reserve=False, over=True` |
+| `fitted.py` | A page of a stated size (`termpaper.setSize`) fitted into 6 reserved rows, aligned left | `cb=5, scale="fit", justify="lc"` |
+| `masked.py` | A page under a coloured status bar: `m=d` (the bar hides it), then `m=*` (the bar's colour is transparent; its text stays) | `mask="d"`, `mask="*"` |
+| `nofg.py` | A frosted panel that hides the text under it | `no_fg=True` |
+| `tinted.py` | An icon painted in each cell's colour (Termpaper does not draw the tint yet: RFC B.1) | `tint=True` |
+| `longlog.py` | A page as tall as a long output, drawing only `termpaper.view` | `cb=end(0)` |
+
 ## Live checks
 
 Use a release build of Termpaper. Run each example in Python and in C, in a WSL bash pane (`python3 examples/<name>.py`, `examples/c/out/<name>` after `sh examples/c/build.sh`) and in a PowerShell pane (`python examples\<name>.py`, `examples\c\out\<name>.exe` after `examples\c\build.bat`). Record each result. Use any local picture and video for the files below (the player wants an `.mp4` or `.webm`; use your own, or make a short test clip).
