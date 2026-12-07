@@ -169,11 +169,13 @@ export class KeyModes implements KeyModesView {
   /**
    * The pane's foreground process group changed (POSIX), at its place in the output: `shell`, it is the pane's
    * own process's (Rust compares the group's leader with the child it started). Back to it from another, the
-   * shell has the keyboard again.
+   * shell has the keyboard again: true then.
    */
-  foreground(shell: boolean): void {
-    if (shell && this.lastShell === false) this.shellHasKeyboard();
+  foreground(shell: boolean): boolean {
+    const back = shell && this.lastShell === false;
+    if (back) this.shellHasKeyboard();
     this.lastShell = shell;
+    return back;
   }
 
   get win32(): boolean {

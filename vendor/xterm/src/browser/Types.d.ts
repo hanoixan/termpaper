@@ -29,6 +29,7 @@ export interface ITerminal extends InternalPassthroughApis, ICoreTerminal {
   cellAt(clientX: number, clientY: number): ICellHit | undefined;  // Termpaper canvas mode (RFC 9.11)
   cellSize(): { css: IDimensions, device: IDimensions } | undefined;  // Termpaper
   holdRendering(on: boolean): void;  // Termpaper
+  resetReportModes(): void;  // Termpaper
   setColorTransform(transform: ((rgb: number) => number) | undefined): void;  // Termpaper
   programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[];  // Termpaper
   deleteLines(start: number, count: number): boolean;  // Termpaper (RFC 8.1)

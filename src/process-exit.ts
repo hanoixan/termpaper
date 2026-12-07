@@ -5,6 +5,8 @@ interface ExitingPane {
   protocol: { processExited(): void; afterFeed(fn: () => void): void };
   /** xterm's: `callback` runs once this write, and all before it, are parsed. */
   terminal: { write(data: string, callback?: () => void): void };
+  /** The mouse and focus reports its program left on stop (split-view.ts ViewLeaf's). */
+  stopReports(): void;
 }
 
 /** Sessions whose process has exited, with its code (null if unknown); input and resizes for them go nowhere. */
@@ -41,14 +43,16 @@ export function exitNotice(code: number | null | undefined): string {
  * A pane's process exited with `code` (null or undefined if unknown). Input
  * stops at once. Once the output that came before the exit is handled and
  * parsed (so final title and folder reports land, and output held behind
- * the consent bar has its scopes), its scopes end; then code 0
- * closes the pane through `closePane`, the way the user closes it, and any
- * other code keeps it with a notice.
+ * the consent bar has its scopes), its scopes end, and the mouse and focus
+ * reports its program left on stop (the mouse selects in the kept pane);
+ * then code 0 closes the pane through `closePane`, the way the user closes
+ * it, and any other code keeps it, its text as it was, with a notice.
  */
 export function paneExited(pane: ExitingPane, code: number | null | undefined, closePane: () => void): void {
   exited.set(pane.sessionId, code ?? null);
   pane.protocol.afterFeed(() => {
     pane.protocol.processExited();
+    pane.stopReports();
     if (code === 0) {
       closePane();
     } else {

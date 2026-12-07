@@ -195,7 +195,7 @@ describe('a torn-off tab\'s payload', () => {
       paneId: 'p9', sessionId: 'exited-session',
       serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [still] }, protocol: { userConsent: () => 'n' as const, heldOutput: () => null },
     };
-    paneExited({ sessionId: leaf.sessionId, protocol: { processExited: () => {}, afterFeed: (fn: () => void) => fn() }, terminal: { write: (_d: string, cb?: () => void) => cb?.() } }, 5, () => {});
+    paneExited({ sessionId: leaf.sessionId, protocol: { processExited: () => {}, afterFeed: (fn: () => void) => fn() }, terminal: { write: (_d: string, cb?: () => void) => cb?.() }, stopReports: () => {} }, 5, () => {});
     expect(carryPane(leaf)).toEqual({ paneId: 'p9', scrollback: 'buffer', content: [still], consent: 'n', exited: { code: 5, notice: exitNotice(5) } });
   });
 });

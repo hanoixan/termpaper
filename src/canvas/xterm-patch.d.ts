@@ -30,6 +30,8 @@ declare module '@xterm/xterm' {
     cellSize(): { css: { width: number; height: number }; device: { width: number; height: number } } | undefined;
     /** Hold rendering (the screen keeps the last frame drawn), or let it go on with a full redraw (patch 23). */
     holdRendering(on: boolean): void;
+    /** Stop the mouse and focus reports a program asked for, the mouse encoding back to the default (patch 32). */
+    resetReportModes(): void;
     /** Every colour drawn through `transform` (0xRRGGBB in and out, cached per colour), or none (patch 25). */
     setColorTransform(transform: ((rgb: number) => number) | undefined): void;
     /** The colours the program set (OSC 4, 10, 11, 12) and still has, as set, before the transform (patch 25). */
