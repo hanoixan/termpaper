@@ -202,6 +202,27 @@
       }
     },
     {
+      "id": "left-on",
+      "title": "Mouse reports a program left on stop at the shell's next prompt",
+      "text": "The reader with --leave-on turns on button and focus reports (?1000h, ?1006h, ?1004h) and ends without turning them off, as a program that reads the mouse does when it is killed or its ssh connection drops. At the shell's next prompt they stop: a right click sends the shell nothing (it had been a press and a release, shown at the prompt as text, at every click and until the pane was restarted).",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.run", "params": { "command": "py \"{{checks}}\\assets\\mouse_reader.py\" --leave-on" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "python3 \"{{checks}}/assets/mouse_reader.py\" --leave-on" }, "platforms": ["linux", "wsl"] },
+        { "method": "pane.run", "params": { "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/mouse_reader.py\" --leave-on" }, "platforms": ["macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^mouse-reader left them on", "timeoutMs": 30000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        {
+          "method": "pane.rightClick",
+          "expect": "^\\{\"at\":\"[^\"]*\",\"atPointer\":false,\"items\":\\[\\],\"menu\":false,\"prevented\":true,\"reports\":\\[\\],\"selection\":false,\"sent\":\"\"\\}$"
+        }
+      ],
+      "verify": "The reader's line, then the shell's prompt; nothing after it.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
       "id": "prompt",
       "title": "A right click at the shell's prompt; the menu from the keyboard",
       "text": "At the prompt, with nothing reading the mouse: a right click sends nothing to the shell, selects nothing and shows no menu, and the engine's menu is kept off. A Shift+right click there opens the pane menu, and sends nothing. Shift+F10 (Windows and Linux; on macOS it stays the program's) opens the pane menu with the keyboard in it, on its first item; Down moves to the next, and Escape closes it. Alt+Shift+M is the program's: no menu.",
@@ -333,27 +354,6 @@
         }
       ],
       "verify": "Nothing changed in the pane.",
-      "shots": {
-        "windows": "main"
-      }
-    },
-    {
-      "id": "left-on",
-      "title": "Mouse reports a program left on stop at the shell's next prompt",
-      "text": "The reader with --leave-on turns on button and focus reports (?1000h, ?1006h, ?1004h) and ends without turning them off, as a program that reads the mouse does when it is killed or its ssh connection drops. At the shell's next prompt they stop: a right click sends the shell nothing (it had been a press and a release, shown at the prompt as text, at every click and until the pane was restarted).",
-      "kind": "auto",
-      "run": [
-        { "method": "pane.run", "params": { "command": "py \"{{checks}}\\assets\\mouse_reader.py\" --leave-on" }, "platforms": ["windows"] },
-        { "method": "pane.run", "params": { "command": "python3 \"{{checks}}/assets/mouse_reader.py\" --leave-on" }, "platforms": ["linux", "wsl"] },
-        { "method": "pane.run", "params": { "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/mouse_reader.py\" --leave-on" }, "platforms": ["macos"] },
-        { "method": "pane.waitFor", "params": { "pattern": "^mouse-reader left them on", "timeoutMs": 30000 } },
-        { "method": "harness.wait", "params": { "ms": 1500 } },
-        {
-          "method": "pane.rightClick",
-          "expect": "^\\{\"at\":\"[^\"]*\",\"atPointer\":false,\"items\":\\[\\],\"menu\":false,\"prevented\":true,\"reports\":\\[\\],\"selection\":false,\"sent\":\"\"\\}$"
-        }
-      ],
-      "verify": "The reader's line, then the shell's prompt; nothing after it.",
       "shots": {
         "windows": "main"
       }
