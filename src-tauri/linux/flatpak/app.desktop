@@ -7,5 +7,7 @@ Icon=@ID@
 Categories=Development;System;TerminalEmulator;
 Keywords=terminal;shell;console;prompt;command line;
 Terminal=false
+X-TerminalArgExec=-e
+X-ExecArg=-e
 StartupNotify=true
 StartupWMClass=@BINARY@

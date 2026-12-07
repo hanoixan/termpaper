@@ -1,0 +1,9 @@
+#!/bin/sh
+# Termpaper's .deb: offers Termpaper as x-terminal-emulator (Debian's update-alternatives), at a
+# priority below the desktops' own terminals (40), so it is chosen only when picked:
+#   sudo update-alternatives --config x-terminal-emulator
+set -e
+if [ "$1" = "configure" ] && command -v update-alternatives >/dev/null 2>&1; then
+    update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/termpaper 30
+fi
+exit 0

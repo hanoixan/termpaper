@@ -81,6 +81,9 @@ mod links;
 // Only macOS has a menu bar to watch; elsewhere its reading is the tests' alone (menu_bar.rs).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod menu_bar;
+// Its handler is macOS's; what each URL runs is worked out (and tested) everywhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod open_with;
 #[cfg(feature = "dev-harness")]
 mod os_input;
 mod pane_idle;
@@ -98,6 +101,7 @@ mod session;
 mod sessionbus;
 mod shell;
 mod shell_config;
+mod silent;
 // build.rs stages the installers' backgrounds with it; compiled here for its tests.
 #[cfg(test)]
 mod ship_backgrounds;
@@ -112,6 +116,9 @@ mod updates;
 mod window_files;
 #[cfg(target_os = "linux")]
 pub mod window_opacity;
+// The values for Windows' default terminal handoff, not written until Termpaper answers it.
+#[allow(dead_code)]
+mod win_handoff;
 mod window_sets;
 #[cfg(any(target_os = "macos", test))]
 mod zoom;
@@ -737,15 +744,23 @@ async fn create_session(
             if let Some(token) = &token {
                 env.push((pty::HISTORY_TOKEN.to_string(), token.clone()));
             }
-            pty::spawn_shell_with(&shell_path, &shell_args, 24, 80, cwd.as_deref(), &env, zdotdir)
-                .map(|(mut session, reader)| {
-                    session.history_token = token;
-                    (session, reader)
-                })
-                .map_err(|e| {
-                    applog::warn(&format!("pane: {shell_path} could not be started: {e}"));
-                    e.to_string()
-                })
+            pty::spawn_shell_with(
+                &shell_path,
+                &shell_args,
+                24,
+                80,
+                cwd.as_deref(),
+                &env,
+                zdotdir,
+            )
+            .map(|(mut session, reader)| {
+                session.history_token = token;
+                (session, reader)
+            })
+            .map_err(|e| {
+                applog::warn(&format!("pane: {shell_path} could not be started: {e}"));
+                e.to_string()
+            })
         }
     })
     .await
@@ -1838,7 +1853,8 @@ pub fn run() {
         // A caller's mistake (`termpaper --nope -w top`) is said, not taken for a plain launch.
         // So is a terminal's (`termpaper --nope`, Linux and macOS): a launcher's is not.
         Err(e)
-            if std::env::args_os().any(|a| a == "-w" || a == "-W")
+            if std::env::args_os()
+                .any(|a| ["-w", "-W", "-e", "--", "--silent"].iter().any(|m| a == *m))
                 || (cfg!(unix) && spawn::detach::on_a_terminal()) =>
         {
             // --help and --version are output, not errors: stdout, where a pipe takes them.
@@ -1853,7 +1869,16 @@ pub fn run() {
         }
         Err(_) => Args::default(),
     };
-    // termpaper -w / -W: the caller's side, which opens no window of its own.
+    // termpaper --silent -- COMMAND: the command alone, with no window at all (`silent`).
+    match launch_args.silent_command() {
+        Ok(Some(command)) => std::process::exit(silent::run(&command)),
+        Ok(None) => {}
+        Err(usage) => {
+            spawn::client::say(&format!("termpaper: {usage}"));
+            std::process::exit(2);
+        }
+    }
+    // termpaper -w / -W (and -e / --, as -W): the caller's side, which opens no window of its own.
     if let Some(spawn) = launch_args.spawn() {
         std::process::exit(spawn::client::run(&launch_args, spawn));
     }
@@ -2309,6 +2334,12 @@ pub fn run() {
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen { .. } = &event {
             becomes_ordinary(app_handle);
+        }
+        // macOS: a script (.command, .tool, .sh) or a terminal URL (x-man-page:, ssh:) opened with
+        // Termpaper (Info.plist): a window running it.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = &event {
+            open_with::open(app_handle, urls);
         }
         if let tauri::RunEvent::Exit = event {
             // Said, so a log that ends shows how: a quit, not a crash (which says nothing).

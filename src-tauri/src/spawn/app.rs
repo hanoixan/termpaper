@@ -273,6 +273,27 @@ pub fn listen(app: &tauri::AppHandle, claimed: Option<crate::spawn::channel::Lis
     }
 }
 
+/// A window running `command` in folder `cwd`, as a `termpaper -W` request from the app itself would
+/// open one (the app's environment, its default shell): for a script or URL the system opens with
+/// Termpaper (`open_with`). Nobody hears the exit.
+pub fn open_command(
+    app: &tauri::AppHandle,
+    command: Vec<String>,
+    cwd: String,
+) -> Result<(), String> {
+    let request = Request {
+        cwd,
+        env: std::env::vars().collect(),
+        shell: None,
+        command,
+        window: None,
+        wait: false,
+        note: None,
+    };
+    let spawner = AppSpawner { app: app.clone() };
+    spawner.spawn(request, ExitNotice::new(|_| {})).map(|_| ())
+}
+
 /// The caller's Ctrl+C (`OnInterrupt` by its phase), or its going away before the pane ran.
 fn on_interrupt(app: &tauri::AppHandle, token: &str, label: &str, phase: &SharedPhase, gone: bool) {
     let action = {

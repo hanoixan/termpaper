@@ -20,6 +20,14 @@ use std::path::{Path, PathBuf};
 /// The app id the windows have (the program's name: GTK's program name, X11's WM_CLASS).
 const APP_ID: &str = "termpaper";
 
+/// What a terminal's desktop entry says for the launchers that start a command in it (the
+/// xdg-terminal-exec spec's `X-TerminalArgExec`, and `X-ExecArg`, its earlier name): `-e`, after
+/// which the rest of the line is the command (cli.rs). The packages' entry (linux/termpaper.desktop)
+/// says the same.
+pub const TERMINAL_KEYS: &str = "X-TerminalArgExec=-e
+X-ExecArg=-e
+";
+
 /// The line that marks an entry this module made: one without it is the user's or an installer's.
 const MADE_HERE: &str = "X-Termpaper-Generated=true";
 
@@ -110,7 +118,7 @@ pub enum Outcome {
 fn entry(exe: &Path) -> Option<String> {
     Some(format!(
         "[Desktop Entry]\nType=Application\nName=Termpaper\nComment=Terminal\nExec={}\nIcon={APP_ID}\n\
-         Terminal=false\nCategories=System;TerminalEmulator;\nStartupWMClass={APP_ID}\n{MADE_HERE}\n",
+         Terminal=false\nCategories=System;TerminalEmulator;\n{TERMINAL_KEYS}StartupWMClass={APP_ID}\n{MADE_HERE}\n",
         exec_quoted(exe.to_str()?)
     ))
 }
@@ -279,6 +287,9 @@ mod tests {
             "Icon=termpaper",
             "StartupWMClass=termpaper",
             "Name=Termpaper",
+            "Categories=System;TerminalEmulator;",
+            "X-TerminalArgExec=-e",
+            "X-ExecArg=-e",
             MADE_HERE,
         ] {
             assert!(
@@ -424,6 +435,19 @@ mod tests {
         assert!(ensure(exe, &at).is_err());
         assert!(!at.data_home.join("applications/termpaper.desktop").exists());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The packages' entry (deb, rpm: linux/termpaper.desktop) is a terminal's, as the one made here.
+    #[test]
+    fn the_packages_entry_is_a_terminals_for_launchers() {
+        let template = include_str!("../linux/termpaper.desktop");
+        let lines: Vec<&str> = template.lines().collect();
+        assert!(lines
+            .iter()
+            .any(|l| l.starts_with("Categories=") && l.contains("TerminalEmulator;")));
+        for key in TERMINAL_KEYS.lines() {
+            assert!(lines.contains(&key), "{key} missing from the template");
+        }
     }
 
     #[test]
