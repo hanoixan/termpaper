@@ -31,6 +31,7 @@ import { Viewport } from 'browser/Viewport';
 import { BufferDecorationRenderer } from 'browser/decorations/BufferDecorationRenderer';
 import { OverviewRulerRenderer } from 'browser/decorations/OverviewRulerRenderer';
 import { CompositionHelper } from 'browser/input/CompositionHelper';
+import { wheelSendsArrows } from 'browser/input/AlternateScroll';
 import { DomRenderer } from 'browser/renderer/dom/DomRenderer';
 import { IRenderer } from 'browser/renderer/shared/Types';
 import { CharSizeService } from 'browser/services/CharSizeService';
@@ -893,6 +894,12 @@ export class Terminal extends CoreTerminal implements ITerminal {
       }
 
       if (!this.buffer.hasScrollback) {
+        // Termpaper: unless the program turned alternate scroll off, or declined the mouse (tmux at its
+        // start): then the wheel sends nothing (browser/input/AlternateScroll.ts).
+        const modes = this.coreService.decPrivateModes;
+        if (!wheelSendsArrows({ hasScrollback: false, alternateScroll: modes.alternateScroll, mouseDeclined: modes.mouseDeclined })) {
+          return;
+        }
         // Convert wheel events into up/down events when the buffer does not have scrollback, this
         // enables scrolling in apps hosted in the alt buffer such as vim or tmux.
         const amount = this.viewport!.getLinesScrolled(ev);

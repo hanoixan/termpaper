@@ -1961,6 +1961,10 @@ export class InputHandler extends Disposable implements IInputHandler {
         // FALL-THROUGH
         case 47: // alt screen buffer
         case 1047: // alt screen buffer
+          // Termpaper: a program entering the alternate screen has said nothing of the mouse there yet.
+          if (this._bufferService.buffer === this._bufferService.buffers.normal) {
+            this._coreService.decPrivateModes.mouseDeclined = false;
+          }
           this._bufferService.buffers.activateAltBuffer(this._eraseAttrData());
           this._coreService.isCursorInitialized = true;
           this._onRequestRefreshRows.fire(0, this._bufferService.rows - 1);
@@ -1968,6 +1972,10 @@ export class InputHandler extends Disposable implements IInputHandler {
           break;
         case 2004: // bracketed paste mode (https://cirw.in/blog/bracketed-paste)
           this._coreService.decPrivateModes.bracketedPasteMode = true;
+          break;
+        case 1007: // Termpaper: alternate scroll, asked for (whatever the program said of the mouse before)
+          this._coreService.decPrivateModes.alternateScroll = true;
+          this._coreService.decPrivateModes.mouseDeclined = false;
           break;
       }
     }
@@ -2159,6 +2167,11 @@ export class InputHandler extends Disposable implements IInputHandler {
         case 1002: // button event mouse
         case 1003: // any event mouse
           this._coreMouseService.activeProtocol = 'NONE';
+          // Termpaper: a program that turns the mouse off on the alternate screen (tmux, at its start) wants
+          // none of it, the wheel's arrow keys included.
+          if (this._bufferService.buffer === this._bufferService.buffers.alt) {
+            this._coreService.decPrivateModes.mouseDeclined = true;
+          }
           break;
         case 1004: // send focusin/focusout events
           this._coreService.decPrivateModes.sendFocus = false;
@@ -2187,6 +2200,8 @@ export class InputHandler extends Disposable implements IInputHandler {
         case 1047: // normal screen buffer - clearing it first
           // Ensure the selection manager has the correct buffer
           this._bufferService.buffers.activateNormalBuffer();
+          // Termpaper: what the program on the alternate screen said of the mouse goes with it.
+          this._coreService.decPrivateModes.mouseDeclined = false;
           if (params.params[i] === 1049) {
             this.restoreCursor();
           }
@@ -2196,6 +2211,9 @@ export class InputHandler extends Disposable implements IInputHandler {
           break;
         case 2004: // bracketed paste mode (https://cirw.in/blog/bracketed-paste)
           this._coreService.decPrivateModes.bracketedPasteMode = false;
+          break;
+        case 1007: // Termpaper: alternate scroll off
+          this._coreService.decPrivateModes.alternateScroll = false;
           break;
       }
     }
@@ -2286,6 +2304,7 @@ export class InputHandler extends Disposable implements IInputHandler {
     if (p === 1004) return f(p, b2v(dm.sendFocus));
     if (p === 1005) return f(p, V.PERMANENTLY_RESET);
     if (p === 1006) return f(p, b2v(mouseEncoding === 'SGR'));
+    if (p === 1007) return f(p, b2v(dm.alternateScroll)); // Termpaper
     if (p === 1015) return f(p, V.PERMANENTLY_RESET);
     if (p === 1016) return f(p, b2v(mouseEncoding === 'SGR_PIXELS'));
     if (p === 1048) return f(p, V.SET); // xterm always returns SET here
