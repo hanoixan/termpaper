@@ -697,7 +697,7 @@ def main():
     </script>
     """
 
-    tp.content(0, html, rows=args.lines)
+    tp.content(0, html, cb=args.lines - 1)
 
     @tp.on("gameover")
     def on_gameover(data):

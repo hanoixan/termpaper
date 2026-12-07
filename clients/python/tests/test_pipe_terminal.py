@@ -34,7 +34,7 @@ def test_parts_gzip_and_json_spacing_do_not_matter():
 
 def test_key_order_and_payloads_still_matter():
     assert transcript(msg("td;k=1;t=1;v=1;r=2;c=4")) != transcript(msg("td;k=1;t=1;v=1;c=4;r=2"))
-    assert transcript(msg("c;k=1;i=0;h=1:" + b64(b"<b>a</b>"))) != transcript(msg("c;k=1;i=0;h=1:" + b64(b"<b>b</b>")))
+    assert transcript(msg("c;k=1;i=0;cb=0:" + b64(b"<b>a</b>"))) != transcript(msg("c;k=1;i=0;cb=0:" + b64(b"<b>b</b>")))
     assert transcript("a" + msg("dr;k=1;t=1")) != transcript("b" + msg("dr;k=1;t=1"))
     assert transcript("a\n") != transcript("a\r\n")  # a raw-mode staircase shows
     assert transcript("a\r\r\n") == transcript("a\r\n")
@@ -70,9 +70,9 @@ def test_quiet_is_the_raw_output_without_heartbeats():
 
 
 def test_scope_keys_and_cache_tokens_are_named_not_compared():
-    raw = (msg("sc;k=4fT0bQ;h;bc=AAAABBBBCCCCDDDDEEEEFF") + msg("sc;k=Zz9Yy8") + msg("c;k=Zz9Yy8;i=0;h=1:" + b64(b"x"))
+    raw = (msg("sc;k=4fT0bQ;h;bc=AAAABBBBCCCCDDDDEEEEFF") + msg("sc;k=Zz9Yy8") + msg("c;k=Zz9Yy8;i=0;cb=0:" + b64(b"x"))
            + msg("sc;k=1;x"))
-    assert heads(transcript(raw)) == ["sc;k=KEY1;h;bc=TOKEN1", "sc;k=KEY2", "c;k=KEY2;i=0;h=1", "sc;k=1;x"]
+    assert heads(transcript(raw)) == ["sc;k=KEY1;h;bc=TOKEN1", "sc;k=KEY2", "c;k=KEY2;i=0;cb=0", "sc;k=1;x"]
 
 
 def test_a_stale_scope_key_differs_from_the_live_one():

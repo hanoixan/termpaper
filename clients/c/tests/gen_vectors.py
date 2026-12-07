@@ -65,13 +65,36 @@ for v in wire["encodeOutput"]:
 lines.append("};")
 
 canvas = load("canvas")
-lines.append("static const struct { const char *call; int t, v, n; const char *html; int w, h; const char *keys; const char *bodies; int i, rows; const char *lifetime; } CLIENTS[] = {")
+lines.append("static const struct { const char *call; int t, v, n; const char *html; int w, h; const char *keys; const char *bodies; int i, cb; const char *lifetime; } CLIENTS[] = {")
 for case in canvas["clients"]:
     a = case["args"]
     lines.append(
         f"    {{ {c(case['call'])}, {a.get('t', -1)}, {a.get('v', -1)}, {a.get('n', 1)}, {c(a.get('html'))}, "
         f"{a.get('w', 0)}, {a.get('h', 0)}, {c(case['c_keys'])}, {c(chr(10).join(case['bodies']))}, "
-        f"{a.get('i', 0)}, {a.get('rows', 0)}, {c(a.get('lifetime'))} }},"
+        f"{a.get('i', 0)}, {a.get('cb', 0)}, {c(a.get('lifetime'))} }},"
+    )
+lines.append("};")
+
+# content.json: termpaper_content_placed's keys and line feeds (RFC 8.2 to 8.4), as the Python client's.
+def edge(v):
+    if v is None:
+        return "TERMPAPER_FREE"
+    if isinstance(v, dict):
+        return f"TERMPAPER_END({v['end']})"
+    return str(v)
+
+
+content = load("content")
+lines.append("static const struct { const char *name; int ct, cb; unsigned sides; int left, right, no_reserve, over; const char *mask; "
+             "int no_fg, tint; const char *scale, *justify, *edges, *lifetime; const char *keys; int line_feeds; } CONTENT[] = {")
+for case in content["client"]:
+    a = case["args"]
+    sides = ("TERMPAPER_SIDE_LEFT" if "cl" in a else "0") + (" | TERMPAPER_SIDE_RIGHT" if "cr" in a else "")
+    lines.append(
+        f"    {{ {c(case['name'])}, {edge(a.get('ct', 0))}, {edge(a.get('cb', 9))}, {sides}, {edge(a.get('cl', 0))}, "
+        f"{edge(a.get('cr', {'end': 0}))}, {0 if a.get('reserve', True) else 1}, {1 if a.get('over') else 0}, {c(a.get('mask'))}, "
+        f"{1 if a.get('no_fg') else 0}, {1 if a.get('tint') else 0}, {c(a.get('scale'))}, {c(a.get('justify'))}, {c(a.get('edges'))}, "
+        f"{c(a.get('lifetime'))}, {c(case['keys'])}, {case['lineFeeds']} }},"
     )
 lines.append("};")
 

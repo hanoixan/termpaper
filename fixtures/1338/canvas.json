@@ -77,8 +77,8 @@
     { "call": "release_canvas", "args": { "v": 3, "n": 2 }, "c_keys": "", "bodies": ["cx;k=1;v=3;n=2"] },
     { "call": "release_texture", "args": { "t": 4 }, "c_keys": "", "bodies": ["tx;k=1;t=4"] },
     { "call": "canvas", "args": { "v": 1, "html": "<p>", "w": 64, "h": 32, "lifetime": "r" }, "c_keys": "", "bodies": ["cv;k=1;v=1;w=64;h=32;l=r:PHA+"] },
-    { "call": "content", "args": { "i": 0, "html": "<b>hi</b>", "rows": 2, "lifetime": "r" }, "c_keys": "", "bodies": ["c;k=1;i=0;h=2;l=r:PGI+aGk8L2I+"] },
-    { "call": "content", "args": { "i": 0, "html": "<b>hi</b>", "rows": 2 }, "c_keys": "", "bodies": ["c;k=1;i=0;h=2:PGI+aGk8L2I+"] }
+    { "call": "content", "args": { "i": 0, "html": "<b>hi</b>", "cb": 1, "lifetime": "r" }, "c_keys": "", "bodies": ["c;k=1;i=0;cb=1;l=r:PGI+aGk8L2I+"] },
+    { "call": "content", "args": { "i": 0, "html": "<b>hi</b>", "cb": 1 }, "c_keys": "", "bodies": ["c;k=1;i=0;cb=1:PGI+aGk8L2I+"] }
   ],
   "blobs": {
     "sha256": [

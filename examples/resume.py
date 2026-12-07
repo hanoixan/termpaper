@@ -44,7 +44,7 @@ def main() -> None:
             print(f"\rrebuilt: new short id {tp.status()['short']}, count {count}")
         rebuilds[0] += 1
 
-    tp.content(0, HTML, rows=3, lifetime="r")
+    tp.content(0, HTML, cb=2, lifetime="r")
     tp.on("loaded", push, item=0)
     closed = threading.Event()
     tp.on("closed", lambda _: closed.set(), item=0)  # the user closed the pane's item

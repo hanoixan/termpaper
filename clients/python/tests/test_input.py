@@ -54,7 +54,7 @@ def test_page_keys_vectors(v):
         kwargs["input_filter"] = lambda ev: Route.PAGE
     kwargs["signal_keys"] = o["signalKeys"]
     if v["cmd"] == "c":
-        tp.content(v["id"], "<p>", rows=1, **kwargs)
+        tp.content(v["id"], "<p>", cb=0, **kwargs)
     else:
         tp.canvas(v["id"], "<p>", 8, 8, **kwargs)
     assert term.bodies[-1] == v["body"]
@@ -68,7 +68,7 @@ def test_event_vectors(v):
     if want["canvas"]:
         tp.canvas(want["item"], "<p>", 8, 8, input_filter=got.append)
     else:
-        tp.content(want["item"], "<p>", rows=1, input_filter=got.append)
+        tp.content(want["item"], "<p>", cb=0, input_filter=got.append)
     tp._frame(v["body"])
     ev = got[0]
     for key, value in want.items():
@@ -77,12 +77,12 @@ def test_event_vectors(v):
 
 def test_pages_declare_their_input_only_where_it_differs_from_the_defaults():
     term, tp, _ = connect()
-    tp.content(1, "<p>", rows=1)
-    tp.content(2, "<p>", rows=1, focus="modal")
-    tp.content(3, "<p>", rows=1, accepts=Input.KEY | Input.BUTTON, input_filter=lambda ev: Route.PAGE)
+    tp.content(1, "<p>", cb=0)
+    tp.content(2, "<p>", cb=0, focus="modal")
+    tp.content(3, "<p>", cb=0, accepts=Input.KEY | Input.BUTTON, input_filter=lambda ev: Route.PAGE)
     tp.canvas(4, "<p>", 8, 8, accepts=Input.NONE)
     assert [b for b in term.bodies if b.startswith(("c;", "cv;"))] == [
-        "c;k=1;i=1;h=1:PHA+", "c;k=1;i=2;h=1;fo=m:PHA+", "c;k=1;i=3;h=1;ac=kb;rf:PHA+", "cv;k=1;v=4;w=8;h=8;ac=0:PHA+",
+        "c;k=1;i=1;cb=0:PHA+", "c;k=1;i=2;cb=0;fo=m:PHA+", "c;k=1;i=3;cb=0;ac=kb;rf:PHA+", "cv;k=1;v=4;w=8;h=8;ac=0:PHA+",
     ]
     with pytest.raises(ValueError):
         tp.content(5, "<p>", focus="sideways")
@@ -93,19 +93,19 @@ def test_pages_declare_their_input_only_where_it_differs_from_the_defaults():
 def test_an_output_only_scope_never_asks_to_route():
     out = io.StringIO()
     tp = Termpaper(interactive=False, out=out)
-    tp.content(0, "<b>hi</b>", rows=1, input_filter=lambda ev: Route.PAGE)
+    tp.content(0, "<b>hi</b>", cb=0, input_filter=lambda ev: Route.PAGE)
     assert ";rf" not in out.getvalue()
 
 
 def test_the_scope_filter_applies_to_pages_made_after_it():
     term, tp, _ = connect()
-    tp.content(1, "<p>", rows=1)
+    tp.content(1, "<p>", cb=0)
 
     @tp.input_filter
     def route(ev):
         return Route.PAGE
 
-    tp.content(2, "<p>", rows=1)
+    tp.content(2, "<p>", cb=0)
     assert [";rf" in b for b in term.bodies if b.startswith("c;")] == [False, True]
 
 
@@ -117,7 +117,7 @@ def test_the_filter_routes_each_event_and_an_unclaimed_key_is_typed():
         seen.append((ev.kind, ev.key, ev.item, ev.canvas))
         return Route.CONSOLE if ev.ctrl else Route.PAGE
 
-    tp.content(1, "<p>", rows=1, input_filter=route)
+    tp.content(1, "<p>", cb=0, input_filter=route)
     ie(tp, 1, key="a", typed="a")
     ie(tp, 2, key="c", ctrl=True, typed="\x03")
     assert routes(term) == ["ir;k=1;n=1;r=p", "ir;k=1;n=2;r=c"]
@@ -131,7 +131,7 @@ def test_the_filter_routes_each_event_and_an_unclaimed_key_is_typed():
 
 def test_a_claimed_key_is_not_typed_and_drop_types_nothing():
     term, tp, typed = connect()
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.DROP if ev.key == "x" else None)
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: Route.DROP if ev.key == "x" else None)
     ie(tp, 1, key="a", typed="a")
     ie(tp, 2, key="x", typed="x")
     ia(tp, 1, "y")
@@ -147,7 +147,7 @@ def test_on_claimed_takes_the_event_and_runs_when_the_page_answers():
         ev.on_claimed(lambda claimed: answers.append((ev.key, claimed)))
         return Route.PAGE
 
-    tp.content(1, "<p>", rows=1, input_filter=route)
+    tp.content(1, "<p>", cb=0, input_filter=route)
     ie(tp, 1, key="a", typed="a")
     ie(tp, 2, key="b", typed="b")
     ia(tp, 1, "y")
@@ -163,7 +163,7 @@ def test_as_typed_types_a_taken_key():
         ev.on_claimed(lambda claimed: None if claimed else ev.as_typed())
         return Route.PAGE
 
-    tp.content(1, "<p>", rows=1, input_filter=route)
+    tp.content(1, "<p>", cb=0, input_filter=route)
     ie(tp, 1, key="ArrowUp", typed="\x1b[A")
     ia(tp, 1, "n")
     assert typed == ["\x1b", "[", "A"]
@@ -182,7 +182,7 @@ def test_claimed_waits_on_another_thread_and_refuses_the_reader_thread():
             errors.append(err)
         return Route.PAGE
 
-    tp.content(1, "<p>", rows=1, input_filter=route)
+    tp.content(1, "<p>", cb=0, input_filter=route)
     ie(tp, 1, kind="b", type="down", x=3, y=4, button=0, t=7)
     ev = taken[0]
     assert errors  # this test's thread plays the reader: a wait here would never end
@@ -204,7 +204,7 @@ def test_claimed_waits_on_another_thread_and_refuses_the_reader_thread():
 def test_take_outside_the_filter_is_refused():
     term, tp, _ = connect()
     got = []
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: got.append(ev))
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: got.append(ev))
     ie(tp, 1, key="a", typed="a")
     with pytest.raises(RuntimeError):
         got[0].take()
@@ -213,7 +213,7 @@ def test_take_outside_the_filter_is_refused():
 def test_the_future_serves_asyncio():
     term, tp, _ = connect()
     got = []
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: got.append(ev.take()))
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: got.append(ev.take()))
     ie(tp, 1, kind="w", x=1, y=1, dx=0, dy=120, mode=0)
     ia(tp, 1, "n")
 
@@ -225,8 +225,8 @@ def test_the_future_serves_asyncio():
 
 def test_a_filter_that_fails_or_returns_nonsense_sends_the_event_to_the_page(capsys):
     term, tp, _ = connect()
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: 1 / 0)
-    tp.content(2, "<p>", rows=1, input_filter=lambda ev: "console")
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: 1 / 0)
+    tp.content(2, "<p>", cb=0, input_filter=lambda ev: "console")
     ie(tp, 1, key="a", typed="a")
     ie(tp, 2, item="i=2", key="b", typed="b")
     assert routes(term) == ["ir;k=1;n=1;r=p", "ir;k=1;n=2;r=p"]
@@ -235,7 +235,7 @@ def test_a_filter_that_fails_or_returns_nonsense_sends_the_event_to_the_page(cap
 
 def test_a_rebuild_types_the_keys_still_waiting():
     term, tp, typed = connect()
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: Route.PAGE)
     ie(tp, 1, key="a", typed="a")
     term.lapsed = True
     tp._beat()
@@ -245,7 +245,7 @@ def test_a_rebuild_types_the_keys_still_waiting():
 
 def test_ignores_events_for_another_scope_and_malformed_ones():
     term, tp, typed = connect()
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: Route.PAGE)
     tp._frame("ie;k=zz;i=1;n=1;t=k:" + base64.b64encode(b'{"key":"a"}').decode())
     tp._frame(f"ie;k={tp._k};i=1;n=x;t=k:" + base64.b64encode(b'{"key":"a"}').decode())
     tp._frame(f"ie;k={tp._k};i=1;n=1;t=q:" + base64.b64encode(b'{"key":"a"}').decode())
@@ -258,7 +258,7 @@ def test_a_rebuild_on_another_thread_leaves_the_typing_to_the_reader_thread():
     term, tp, _ = connect()
     callers = []
     tp._input_cb = lambda ch: callers.append((ch, threading.get_ident()))
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: Route.PAGE)
     ie(tp, 1, key="a", typed="a")
     other = threading.Thread(target=tp._settle_inputs)
     other.start()
@@ -270,7 +270,7 @@ def test_a_rebuild_on_another_thread_leaves_the_typing_to_the_reader_thread():
 
 def test_close_types_the_keys_still_waiting_once_the_reader_is_gone():
     term, tp, typed = connect()
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: Route.PAGE)
     ie(tp, 1, key="a", typed="a")
     tp.close()
     assert typed == ["a"]
@@ -287,7 +287,7 @@ def test_a_failing_on_input_loses_no_other_key(capsys):
         got.append(ch)
 
     tp._input_cb = on_input
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: Route.PAGE)
     ie(tp, 1, key="ArrowUp", typed="\u001b[A")
     ie(tp, 2, key="b", typed="b")
     ia(tp, 2, "n")
@@ -300,7 +300,7 @@ def test_fields_of_the_wrong_type_take_their_defaults():
     """Review M9: an event with a field of the wrong type is still routed, never lost."""
     term, tp, _ = connect()
     got = []
-    tp.content(1, "<p>", rows=1, input_filter=got.append)
+    tp.content(1, "<p>", cb=0, input_filter=got.append)
     ie(tp, 1, kind="b", type=5, x="abc", y=[1], button="1.5", buttons=None, t=True, alt="yes", dy={"a": 1})
     assert routes(term) == ["ir;k=1;n=1;r=p"]
     ev = got[0]
@@ -312,7 +312,7 @@ def test_fields_of_the_wrong_type_take_their_defaults():
 
 def test_a_page_that_claims_ctrl_c_keeps_the_program_running():
     term, tp, typed = connect()
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: Route.PAGE)
     ie(tp, 1, key="c", ctrl=True, typed="\x03")
     ia(tp, 1, "y")
     assert tp.raised == [] and typed == []
@@ -320,7 +320,7 @@ def test_a_page_that_claims_ctrl_c_keeps_the_program_running():
 
 def test_ctrl_c_the_page_leaves_is_raised_and_one_dropped_is_not():
     term, tp, typed = connect()
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.DROP if ev.shift else Route.PAGE)
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: Route.DROP if ev.shift else Route.PAGE)
     ie(tp, 1, key="c", ctrl=True, typed="\x03")
     ia(tp, 1, "n")
     ie(tp, 2, key="C", ctrl=True, shift=True, typed="\x03")
@@ -330,10 +330,10 @@ def test_ctrl_c_the_page_leaves_is_raised_and_one_dropped_is_not():
 def test_signals_are_off_only_while_a_first_focus_page_takes_keys():
     term, tp, typed = connect()
     assert not tp._signals_off
-    tp.content(1, "<p>", rows=1, accepts=Input.MOVE | Input.BUTTON)
-    tp.content(2, "<p>", rows=1, focus="modal")
+    tp.content(1, "<p>", cb=0, accepts=Input.MOVE | Input.BUTTON)
+    tp.content(2, "<p>", cb=0, focus="modal")
     assert not tp._signals_off
-    tp.content(3, "<p>", rows=1)
+    tp.content(3, "<p>", cb=0)
     assert tp._signals_off
     tp._frame(f"e;k={tp._k};i=3")  # the terminal ended it
     assert not tp._signals_off
@@ -341,7 +341,7 @@ def test_signals_are_off_only_while_a_first_focus_page_takes_keys():
     assert tp._signals_off
     tp.release_canvas(4)
     assert not tp._signals_off
-    tp.content(5, "<p>", rows=1)
+    tp.content(5, "<p>", cb=0)
     tp.close()
     assert not tp._signals_off
 
@@ -350,7 +350,7 @@ def test_a_signal_key_read_as_a_byte_is_raised_only_while_signals_are_off():
     term, tp, typed = connect()
     tp._text("\x03")
     assert typed == ["\x03"] and tp.raised == []  # signals on: a byte that came anyway is typed
-    tp.content(1, "<p>", rows=1)
+    tp.content(1, "<p>", cb=0)
     tp._text("\x03")
     tp._text("x")
     assert typed == ["\x03", "x"] and tp.raised == ["\x03"]
@@ -359,7 +359,7 @@ def test_a_signal_key_read_as_a_byte_is_raised_only_while_signals_are_off():
 def test_an_output_only_scope_leaves_the_signals_alone():
     out = io.StringIO()
     tp = Termpaper(interactive=False, out=out)
-    tp.content(0, "<p>", rows=1)
+    tp.content(0, "<p>", cb=0)
     assert not tp._signals_off
 
 
@@ -367,7 +367,7 @@ def test_infinite_and_nan_numbers_take_their_defaults():
     """Re-review N4: JSON's Infinity and NaN, which json.loads accepts, never raise."""
     term, tp, _ = connect()
     got = []
-    tp.content(1, "<p>", rows=1, input_filter=got.append)
+    tp.content(1, "<p>", cb=0, input_filter=got.append)
     ie(tp, 1, kind="w", x=float("inf"), y=float("nan"), dx=float("-inf"), dy=1.0, mode=float("inf"))
     ev = got[0]
     assert (ev.x, ev.y, ev.dx, ev.dy, ev.mode) == (0.0, 0.0, 0.0, 1.0, 0)
@@ -399,7 +399,7 @@ def test_a_ctrl_c_waiting_at_close_is_raised_after_close_has_given_everything_ba
     given_back = tp._give_back_exit_signals
     tp._give_back_exit_signals = lambda: (order.append(("given back",)), given_back())[1]
     tp._input_cb = lambda ch: order.append(("typed", ch))
-    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: Route.PAGE)
     ie(tp, 1, key="c", ctrl=True, typed="\x03")
     ie(tp, 2, key="a", typed="a")
     tp.close()

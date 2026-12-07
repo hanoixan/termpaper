@@ -88,7 +88,7 @@ html = """
 </script>
 """
 
-tp.content(0, html, rows=20)
+tp.content(0, html, cb=19)
 
 
 @tp.on("drop")

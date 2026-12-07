@@ -2505,7 +2505,7 @@ def main():
     tp = Termpaper()
     editor = Editor(filename=args.filename, visible_rows=args.lines)
 
-    tp.content(0, HTML, rows=args.lines, lifetime="r", focus="modal")
+    tp.content(0, HTML, cb=args.lines - 1, lifetime="r", focus="modal")
 
     def send_view():
         try:

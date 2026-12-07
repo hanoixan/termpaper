@@ -197,7 +197,7 @@ def main():
     </script>
     """
 
-    tp.content(0, html, rows=args.lines)
+    tp.content(0, html, cb=args.lines - 1)
     tp.on("closed", lambda _: tp.stop(), item=0)  # the user closed the pane's item
     try:
         tp.run()

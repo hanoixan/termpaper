@@ -426,7 +426,7 @@ def test_disappear_shows_both_pages_with_l_r_and_ends_its_scope(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["disappear.py"])
     term, tp = run_script(monkeypatch, "disappear.py")
     heads = [b.split(":")[0] for b in term.bodies]
-    assert "c;k=1;i=0;h=3;l=r" in heads
+    assert "c;k=1;i=0;cb=2;l=r" in heads
     assert "cv;k=1;v=1;w=64;h=64;l=r" in heads
     assert any(b.startswith("x;k=1;i=0:") for b in term.bodies)  # the progress
     assert term.bodies[-1] == "sc;k=1;x"

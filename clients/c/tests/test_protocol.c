@@ -76,7 +76,7 @@ static void run_client(termpaper_t *tp, int i) {
         if (CLIENTS[i].lifetime) termpaper_canvas_lifetime(tp, CLIENTS[i].v, CLIENTS[i].html, CLIENTS[i].w, CLIENTS[i].h, CLIENTS[i].lifetime);
         else termpaper_canvas(tp, CLIENTS[i].v, CLIENTS[i].html, CLIENTS[i].w, CLIENTS[i].h);
     }
-    else if (!strcmp(call, "content")) termpaper_content(tp, (unsigned)CLIENTS[i].i, CLIENTS[i].html, CLIENTS[i].rows, CLIENTS[i].lifetime);
+    else if (!strcmp(call, "content")) termpaper_content(tp, (unsigned)CLIENTS[i].i, CLIENTS[i].html, 0, CLIENTS[i].cb, CLIENTS[i].lifetime);
     else if (!strcmp(call, "texture")) termpaper_texture(tp, CLIENTS[i].t, CLIENTS[i].v, CLIENTS[i].keys);
     else if (!strcmp(call, "pen") || !strcmp(call, "glyphs")) termpaper_pen(tp, CLIENTS[i].t, CLIENTS[i].keys);
     else if (!strcmp(call, "pen_end")) termpaper_pen_end(tp);
@@ -740,14 +740,14 @@ static void test_raw_mode_console(void) {
     tp->interactive = 1;
     tp->available = 1;
     tp__enter_raw(tp);
-    termpaper_content_with(tp, 3, "<p>", 1, NULL);
+    termpaper_content_with(tp, 3, "<p>", 0, 0, NULL);
     CHECK(console_mode & ENABLE_PROCESSED_INPUT, "processed input off for a page with the default options: %#lx", (unsigned long)console_mode);
-    termpaper_content_with(tp, 1, "<p>", 1, &(termpaper_page_options_t){ .signal_keys = 1 });
+    termpaper_content_with(tp, 1, "<p>", 0, 0, &(termpaper_page_options_t){ .signal_keys = 1 });
     CHECK(!(console_mode & ENABLE_PROCESSED_INPUT), "processed input on with a page that takes keys: %#lx", (unsigned long)console_mode);
     tp__key_page_set(tp, 'i', 1, 0);
     tp__update_signals(tp);
     CHECK(console_mode & ENABLE_PROCESSED_INPUT, "processed input off with no page: %#lx", (unsigned long)console_mode);
-    termpaper_content_with(tp, 2, "<p>", 1, &(termpaper_page_options_t){ .signal_keys = 1 });
+    termpaper_content_with(tp, 2, "<p>", 0, 0, &(termpaper_page_options_t){ .signal_keys = 1 });
     termpaper_close(tp);
     CHECK(console_mode == original, "close gives back %#lx, not %#lx", (unsigned long)original, (unsigned long)console_mode);
 }
@@ -755,7 +755,7 @@ static void test_raw_mode_console(void) {
 
 static void bad_content(termpaper_t *tp, const void *arg) {
     (void)arg;
-    CHECK(termpaper_content(tp, 0, "x", 1, "con") == -1, "lifetime con accepted");
+    CHECK(termpaper_content(tp, 0, "x", 0, 0, "con") == -1, "lifetime con accepted");
     termpaper_canvas_lifetime(tp, 1, "x", 8, 8, "inf");
 }
 
@@ -796,7 +796,7 @@ static void count_draws(termpaper_t *tp, void *ctx) {
 static void suspend_and_resume(termpaper_t *tp, const void *arg) {
     (void)arg;
     termpaper_on_rebuild(tp, count_draws, NULL);
-    termpaper_content(tp, 0, "<b>hi</b>", 1, "r");
+    termpaper_content(tp, 0, "<b>hi</b>", 0, 0, "r");
     raise(SIGTSTP);
     CHECK(test_stops == 1, "Ctrl+Z stopped the job %d times", test_stops);
     raise(SIGCONT);
@@ -840,7 +840,7 @@ static void suspend_and_resume_handshake(termpaper_t *tp, const void *arg) {
     char reply[96];
     const char *next_key = (const char *)arg;
     termpaper_on_rebuild(tp, count_draws, NULL);
-    termpaper_content(tp, 0, "<b>hi</b>", 1, "r");
+    termpaper_content(tp, 0, "<b>hi</b>", 0, 0, "r");
     raise(SIGTSTP);
     CHECK(test_stops == 1, "Ctrl+Z stopped the job %d times", test_stops);
     raise(SIGCONT);
@@ -860,7 +860,7 @@ static void test_job_control(void) {
     test_stops = 0;
     snprintf(old, sizeof old, "%s", tp->k);
     capture(tp, suspend_and_resume, old, got, sizeof got);
-    snprintf(want, sizeof want, "c;k=%s;i=0;h=1;l=r:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;h=1;l=r:PGI+aGk8L2I+", old, old, tp->k, tp->k);
+    snprintf(want, sizeof want, "c;k=%s;i=0;cb=0;l=r:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;h=1;l=r:PGI+aGk8L2I+", old, old, tp->k, tp->k);
     CHECK(strcmp(got, want) == 0, "suspend and resume: got \"%s\", want \"%s\"", got, want);
     CHECK(strcmp(old, tp->k) != 0, "the resumed scope kept its key");
     CHECK(plain_draws == 1 && resumed_draws == 1, "draws: %d plain, %d after the resume", plain_draws, resumed_draws);
@@ -886,7 +886,7 @@ static void test_job_control_handshake(void) {
     CHECK(!strcmp(tp->k, "Xk2Q9"), "the handshake gave short id \"%s\"", tp->k);
     capture(tp, suspend_and_resume_handshake, next_key, got, sizeof got);
     random_repeats = -1;
-    snprintf(want, sizeof want, "c;k=Xk2Q9;i=0;h=1;l=r;sk=0:PGI+aGk8L2I+\nsc;k=Xk2Q9;x\nsc;k=%s;h;bc=%s\nc;k=b7RwM;i=0;h=1;l=r;sk=0:PGI+aGk8L2I+",
+    snprintf(want, sizeof want, "c;k=Xk2Q9;i=0;cb=0;l=r;sk=0:PGI+aGk8L2I+\nsc;k=Xk2Q9;x\nsc;k=%s;h;bc=%s\nc;k=b7RwM;i=0;h=1;l=r;sk=0:PGI+aGk8L2I+",
              next_key, tp__blob_token());
     CHECK(strcmp(got, want) == 0, "suspend and resume, handshake: got \"%s\", want \"%s\"", got, want);
     CHECK(!strcmp(tp->k, "b7RwM"), "the resumed scope's short id is \"%s\"", tp->k);
@@ -905,10 +905,10 @@ static void test_held_back_content(void) {
     if (!f) { CHECK(0, "cannot open out/held.txt"); termpaper_close(tp); return; }
     termpaper_set_output(tp, f);
     snprintf(old, sizeof old, "%s", tp->k);
-    termpaper_content(tp, 0, "<b>hi</b>", 1, NULL);
+    termpaper_content(tp, 0, "<b>hi</b>", 0, 0, NULL);
     raise(SIGTSTP);
     raise(SIGCONT);
-    termpaper_content(tp, 1, "<b>hi</b>", 2, "r");
+    termpaper_content(tp, 1, "<b>hi</b>", 0, 1, "r");
     termpaper_poll(tp);
     fflush(f);
     rewind(f);
@@ -918,7 +918,7 @@ static void test_held_back_content(void) {
     termpaper_set_output(tp, stdout);
     for (size_t i = 0; i < n; i++) rows += raw[i] == '\n';
     bodies(raw, got, sizeof got);
-    snprintf(want, sizeof want, "c;k=%s;i=0;h=1:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;h=1:PGI+aGk8L2I+\nc;k=%s;i=1;h=2;l=r:PGI+aGk8L2I+",
+    snprintf(want, sizeof want, "c;k=%s;i=0;cb=0:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;h=1:PGI+aGk8L2I+\nc;k=%s;i=1;h=2;l=r:PGI+aGk8L2I+",
              old, old, tp->k, tp->k, tp->k);
     CHECK(strcmp(got, want) == 0, "held back: got \"%s\", want \"%s\"", got, want);
     CHECK(rows == 4, "held back: %lu rows, want 1 before the stop and 3 replayed", (unsigned long)rows);
@@ -1138,7 +1138,7 @@ static void deliver_ia(termpaper_t *tp, unsigned n, const char *c) {
 typedef struct { int i; const termpaper_page_options_t *o; } page_arg;
 static void make_content(termpaper_t *tp, const void *arg) {
     const page_arg *a = (const page_arg *)arg;
-    termpaper_content_with(tp, (unsigned)a->i, "<p>", 1, a->o);
+    termpaper_content_with(tp, (unsigned)a->i, "<p>", 0, 0, a->o);
 }
 static void make_canvas(termpaper_t *tp, const void *arg) {
     const page_arg *a = (const page_arg *)arg;
@@ -1174,25 +1174,25 @@ static void test_page_input_keys(void) {
     bad.accepts = 99;
     a.i = 1; a.o = NULL;
     capture(tp, make_content, &a, out, sizeof out);
-    CHECK(!strcmp(out, "c;k=1;i=1;h=1;sk=0:PHA+"), "default page keys (the system keeps the signal keys): %s", out);
+    CHECK(!strcmp(out, "c;k=1;i=1;cb=0;sk=0:PHA+"), "default page keys (the system keeps the signal keys): %s", out);
     a.o = &modal;
     capture(tp, make_content, &a, out, sizeof out);
-    CHECK(!strcmp(out, "c;k=1;i=1;h=1;fo=m:PHA+"), "modal: %s", out);
+    CHECK(!strcmp(out, "c;k=1;i=1;cb=0;fo=m:PHA+"), "modal: %s", out);
     a.i = 2; a.o = &some;
     capture(tp, make_content, &a, out, sizeof out);
-    CHECK(!strcmp(out, "c;k=1;i=2;h=1;ac=kb;rf;sk=0:PHA+"), "kinds and a filter: %s", out);
+    CHECK(!strcmp(out, "c;k=1;i=2;cb=0;ac=kb;rf;sk=0:PHA+"), "kinds and a filter: %s", out);
     a.i = 3; a.o = &none;
     capture(tp, make_canvas, &a, out, sizeof out);
     CHECK(!strcmp(out, "cv;k=1;v=3;w=8;h=8;l=r;ac=0:PHA+"), "a canvas accepting nothing: %s", out);
     a.o = &bad;
     capture(tp, make_canvas, &a, out, sizeof out);
     CHECK(out[0] == '\0', "a bad accepts sent \"%s\"", out);
-    CHECK(termpaper_content_with(tp, 4, "<p>", 1, &bad) == -1, "a bad accepts is refused");
+    CHECK(termpaper_content_with(tp, 4, "<p>", 0, 0, &bad) == -1, "a bad accepts is refused");
     /* The scope's filter, for pages made from now on. */
     termpaper_set_input_filter(tp, route_page, NULL);
     a.i = 5; a.o = NULL;
     capture(tp, make_content, &a, out, sizeof out);
-    CHECK(!strcmp(out, "c;k=1;i=5;h=1;rf;sk=0:PHA+"), "the scope's filter: %s", out);
+    CHECK(!strcmp(out, "c;k=1;i=5;cb=0;rf;sk=0:PHA+"), "the scope's filter: %s", out);
     termpaper_close(tp);
 }
 
@@ -1207,7 +1207,7 @@ static void test_input_routes(void) {
     ie_arg e4 = { 4, "k", "i=1", "{\"key\":\"b\",\"typed\":\"b\"}" };
     memset(&o, 0, sizeof o);
     o.filter = route_ctrl_to_console;
-    termpaper_content_with(tp, 1, "<p>", 1, &o);
+    termpaper_content_with(tp, 1, "<p>", 0, 0, &o);
     n_typed = 0;
     typed[0] = '\0';
     termpaper_on_input(tp, on_typed, NULL);
@@ -1250,7 +1250,7 @@ static void test_input_on_claimed(void) {
     ie_arg a = { 2, "k", "i=1", "{\"key\":\"a\",\"typed\":\"a\"}" };
     memset(&o, 0, sizeof o);
     o.filter = route_with_callback;
-    termpaper_content_with(tp, 1, "<p>", 1, &o);
+    termpaper_content_with(tp, 1, "<p>", 0, 0, &o);
     n_typed = 0;
     typed[0] = '\0';
     n_claimed_seen = 0;
@@ -1349,7 +1349,7 @@ static void test_input_claimed_refused_in_callbacks(void) {
     ie_arg press = { 1, "b", "i=1", "{\"type\":\"down\",\"x\":1,\"y\":1}" };
     memset(&o, 0, sizeof o);
     o.filter = route_take_for_wait;
-    termpaper_content_with(tp, 1, "<p>", 1, &o);
+    termpaper_content_with(tp, 1, "<p>", 0, 0, &o);
     capture(tp, deliver_ie, &press, out, sizeof out);
     termpaper_on_input(tp, input_waits, tp);
     read_typed(tp, "k");  /* a key read from stdin, as termpaper_poll reads it */
@@ -1378,13 +1378,13 @@ static void test_signal_keys(void) {
     termpaper_on_input(tp, on_typed, NULL);
     memset(&pointer_only, 0, sizeof pointer_only);
     pointer_only.accepts = TERMPAPER_INPUT_MOVE | TERMPAPER_INPUT_BUTTON;
-    termpaper_content_with(tp, 1, "<p>", 1, &pointer_only);
+    termpaper_content_with(tp, 1, "<p>", 0, 0, &pointer_only);
     CHECK(!tp->signals_off, "signals off for a page that takes no keys");
     tp__feed(tp, '\x03');
     CHECK(n_raised == 0 && !strcmp(typed, "\x03"), "signals on: a Ctrl+C byte is typed (raised %d)", n_raised);
-    termpaper_content_with(tp, 4, "<p>", 1, NULL);
+    termpaper_content_with(tp, 4, "<p>", 0, 0, NULL);
     CHECK(!tp->signals_off, "signals off for a page with the default options (the system keeps Ctrl+C)");
-    termpaper_content_with(tp, 2, "<p>", 1, &(termpaper_page_options_t){ .signal_keys = 1 });
+    termpaper_content_with(tp, 2, "<p>", 0, 0, &(termpaper_page_options_t){ .signal_keys = 1 });
     CHECK(tp->signals_off, "signals still the system's with a first-focus page that asked for the signal keys");
     tp__feed(tp, '\x03');
     tp__feed(tp, 'x');
@@ -1392,7 +1392,7 @@ static void test_signal_keys(void) {
     memset(&routed, 0, sizeof routed);
     routed.filter = route_page;
     routed.signal_keys = 1;
-    termpaper_content_with(tp, 3, "<p>", 1, &routed);
+    termpaper_content_with(tp, 3, "<p>", 0, 0, &routed);
     capture(tp, deliver_ie, &kept, out, sizeof out);
     deliver_ia(tp, 1, "y");
     CHECK(n_raised == 1, "a Ctrl+C the page kept was raised");
@@ -1442,7 +1442,7 @@ static void test_page_input_vectors(void) {
         memset(&o, 0, sizeof o);
         o.filter = route_keep;
         if (PAGE_EVENTS[i].canvas) termpaper_canvas_with(tp, (int)PAGE_EVENTS[i].item, "<p>", 8, 8, &o);
-        else termpaper_content_with(tp, PAGE_EVENTS[i].item, "<p>", 1, &o);
+        else termpaper_content_with(tp, PAGE_EVENTS[i].item, "<p>", 0, 0, &o);
         vector_events = 0;
         snprintf(body, sizeof body, "%s", PAGE_EVENTS[i].body);
         tp__handle(tp, body);
@@ -1468,7 +1468,7 @@ static void test_input_settled_by_a_rebuild(void) {
     ie_arg a = { 1, "k", "i=1", "{\"key\":\"a\",\"typed\":\"a\"}" };
     memset(&o, 0, sizeof o);
     o.filter = route_page;
-    termpaper_content_with(tp, 1, "<p>", 1, &o);
+    termpaper_content_with(tp, 1, "<p>", 0, 0, &o);
     n_typed = 0;
     typed[0] = '\0';
     termpaper_on_input(tp, on_typed, NULL);
@@ -1820,17 +1820,17 @@ static void test_input_keeps_raw_mode_pty(void) {
         tp->interactive = 1;
         tp->available = 1;
         termpaper_on_input(tp, on_typed, NULL);
-        termpaper_content_with(tp, 3, "<p>", 1, NULL);
+        termpaper_content_with(tp, 3, "<p>", 0, 0, NULL);
         tcgetattr(slave, &now);
         CHECK(now.c_lflag & ISIG, "ISIG off for a page with the default options");
-        termpaper_content_with(tp, 1, "<p>", 1, &(termpaper_page_options_t){ .signal_keys = 1 });
+        termpaper_content_with(tp, 1, "<p>", 0, 0, &(termpaper_page_options_t){ .signal_keys = 1 });
         tcgetattr(slave, &now);
         CHECK(!(now.c_lflag & ISIG), "ISIG on with a page that takes keys");
         tp__key_page_set(tp, 'i', 1, 0);
         tp__update_signals(tp);
         tcgetattr(slave, &now);
         CHECK(now.c_lflag & ISIG, "ISIG off with no page");
-        termpaper_content_with(tp, 2, "<p>", 1, &(termpaper_page_options_t){ .signal_keys = 1 });
+        termpaper_content_with(tp, 2, "<p>", 0, 0, &(termpaper_page_options_t){ .signal_keys = 1 });
         termpaper_close(tp);
         tcgetattr(slave, &now);
         CHECK((now.c_lflag & ISIG) && pty_cooked(slave), "close did not give the terminal back, ISIG included");
@@ -1896,7 +1896,7 @@ static void test_busy_program_interrupted(void) {
         tp->interactive = 1;
         tp->available = 1;
         termpaper_on_input(tp, on_typed, NULL);
-        termpaper_content(tp, 1, "<p>", 1, NULL);  /* the default options */
+        termpaper_content(tp, 1, "<p>", 0, 0, NULL);  /* the default options */
         for (;;) tp__sleep_ms(50);  /* busy: never polls */
     }
     tp__sleep_ms(500);
@@ -2040,6 +2040,63 @@ int main(void) {
                 }
             }
             CHECK(strcmp(got, want) == 0, "%s: got \"%s\", want \"%s\"", CLIENTS[i].call, got, want);
+        }
+        /* Line feed content's placement and blend keys, and the line feeds after it (RFC 8.2 to 8.4,
+           fixtures/1338/content.json), as the Python client sends them. */
+        for (int i = 0; i < (int)COUNT(CONTENT); i++) {
+            FILE *f = fopen("out/capture.txt", "w+b");
+            char raw3[1024], want3[512];
+            const char *start, *stop;
+            size_t n3;
+            int feeds = 0;
+            termpaper_page_options_t o3;
+            termpaper_place_t p3;
+            if (!f) { CHECK(0, "cannot open out/capture.txt"); break; }
+            memset(&o3, 0, sizeof o3);
+            memset(&p3, 0, sizeof p3);
+            o3.lifetime = CONTENT[i].lifetime;
+            p3.sides = CONTENT[i].sides;
+            p3.left = CONTENT[i].left;
+            p3.right = CONTENT[i].right;
+            p3.no_reserve = CONTENT[i].no_reserve;
+            p3.over = CONTENT[i].over;
+            p3.mask = CONTENT[i].mask;
+            p3.no_fg = CONTENT[i].no_fg;
+            p3.tint = CONTENT[i].tint;
+            p3.scale = CONTENT[i].scale;
+            p3.justify = CONTENT[i].justify;
+            p3.edges = CONTENT[i].edges;
+            termpaper_set_output(tp, f);
+            termpaper_content_placed(tp, 0, "<b>hi</b>", CONTENT[i].ct, CONTENT[i].cb, &o3, &p3);
+            fflush(f);
+            rewind(f);
+            n3 = fread(raw3, 1, sizeof raw3 - 1, f);
+            raw3[n3] = '\0';
+            fclose(f);
+            snprintf(want3, sizeof want3, "\x1b]1338;c;k=%s;%s:PGI+aGk8L2I+\a", tp->k, CONTENT[i].keys);
+            start = strstr(raw3, "\x1b]1338;c;");
+            stop = start ? strchr(start, '\a') : NULL;
+            CHECK(start && stop && (size_t)(stop + 1 - start) == strlen(want3) && !strncmp(start, want3, strlen(want3)),
+                  "content %s: got \"%s\", want \"%s\"", CONTENT[i].name, start ? start + 1 : raw3, want3 + 1);
+            for (const char *q = stop ? stop + 1 : raw3 + n3; *q == '\n'; q++) feeds++;
+            CHECK(feeds == CONTENT[i].line_feeds, "content %s: %d line feeds, want %d", CONTENT[i].name, feeds, CONTENT[i].line_feeds);
+        }
+        {
+            /* Edges out of range, and on the wrong side of their partners, are refused (RFC 8.2). */
+            termpaper_place_t crossed;
+            memset(&crossed, 0, sizeof crossed);
+            crossed.sides = TERMPAPER_SIDE_LEFT | TERMPAPER_SIDE_RIGHT;
+            crossed.left = 5;
+            crossed.right = 3;
+            CHECK(termpaper_content_placed(tp, 0, "x", 0, 1, NULL, &crossed) == -1, "cl right of cr accepted");
+            CHECK(termpaper_content(tp, 0, "x", 5, 3, NULL) == -1, "ct below cb accepted");
+            CHECK(termpaper_content(tp, 0, "x", TP_END(0), TP_END(3), NULL) == -1, "ct=-0 below cb=-3 accepted");
+            CHECK(termpaper_content(tp, 0, "x", TP_END(2), 5, NULL) == -1, "ct from the end above cb from the start accepted");
+            CHECK(termpaper_content(tp, 0, "x", 0, 65536, NULL) == -1, "cb=65536 accepted");
+            CHECK(termpaper_content(tp, 0, "x", 0, TP_END(65536), NULL) == -1, "cb=-65536 accepted");
+            crossed.sides = 0;
+            crossed.mask = "x";
+            CHECK(termpaper_content_placed(tp, 0, "x", 0, 1, NULL, &crossed) == -1, "mask x accepted");
         }
         {
             /* the live td message is in td key order whatever order the caller passes */

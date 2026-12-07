@@ -37,7 +37,7 @@ print("EXPECT: a progress bar and a spinning arc. Both vanish when this ends (af
 print("and at the next prompt the rows they used are deleted, so the prompt moves up (WSL, SSH, macOS, Linux; the rows stay on PowerShell, cmd and Git Bash).")
 print("The progress bar takes the keyboard when it appears: press Escape first to give it back to the terminal, then Ctrl+Z or Ctrl+C.")
 print("Ctrl+Z: both vanish; fg: both come back below the new prompt.")
-tp.content(0, CONTENT, rows=3, lifetime="r")
+tp.content(0, CONTENT, cb=2, lifetime="r")
 tp.canvas(1, SPINNER, 64, 64, lifetime="r")
 tp.texture(1, 1, rows=3, cols=6)
 draw_in_place(tp, lambda: tp.draw_rect(1), rows=3, lines_under=0)

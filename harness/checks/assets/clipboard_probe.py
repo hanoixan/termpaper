@@ -139,7 +139,7 @@ def idle() -> None:
 setup = (f"\x1b[>{flags}u" if flags is not None else "") + ("\x1b[?2004h" if bracketed else "")
 undo = ("\x1b[<u" if flags is not None else "") + ("\x1b[?2004l" if bracketed else "")
 tp.on_input(typed)
-tp.content(0, PAGE, rows=3)
+tp.content(0, PAGE, cb=2)
 if setup:
     with lock:
         sys.stdout.write(setup)

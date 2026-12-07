@@ -55,6 +55,7 @@
 #ifndef TERMPAPER_H
 #define TERMPAPER_H
 
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -87,10 +88,20 @@ termpaper_t *termpaper_open(int interactive);
 int  termpaper_available(const termpaper_t *tp);
 /** Register the redraw callback; it is called once now and after every rebuild. */
 void termpaper_on_rebuild(termpaper_t *tp, termpaper_rebuild_cb cb, void *ctx);
-/** Line feed content: `rows` 1-65535. `lifetime`: what happens when it ends (the program exits, is
- *  suspended, or replaces it): "f" or NULL freezes it to a still, "r" removes it and its blank rows go at
- *  the next prompt. Any other value: -1, nothing sent. Send it at column 1. */
-int  termpaper_content(termpaper_t *tp, unsigned i, const char *html, int rows, const char *lifetime);
+/** Line feed content's edges (RFC 8.2): a row or column n (0-65535) counts from the start; TERMPAPER_END(n) counts
+ *  from the end (the last row the program has printed, or the pane's last column), sent as "-n"; TERMPAPER_FREE
+ *  leaves a side free (the page's own size), sent as an empty value. TP_END and TP_FREE are the short names. */
+#define TERMPAPER_FREE INT_MIN
+#define TERMPAPER_END(n) (-(n) - 1)
+#define TP_FREE TERMPAPER_FREE
+#define TP_END(n) TERMPAPER_END(n)
+
+/** Line feed content in rows `ct` to `cb` of its span, inclusive, as wide as the pane (RFC 8.2):
+ *  termpaper_content(tp, i, html, 0, 9, NULL) is ten rows (what rows = 10 was). With both row edges counted from
+ *  the start, the library prints cb + 1 line feeds after it (8.3): send it at column 1. `lifetime`: what happens
+ *  when it ends (the program exits, is suspended, or replaces it): "f" or NULL freezes it to a still, "r" removes
+ *  it and its blank rows go at the next prompt. Any other value, or a bad edge: -1, nothing sent. */
+int  termpaper_content(termpaper_t *tp, unsigned i, const char *html, int ct, int cb, const char *lifetime);
 /** Send an event to item i's page; `data_json` is JSON text, or NULL. */
 void termpaper_send(termpaper_t *tp, unsigned i, const char *name, const char *data_json);
 void termpaper_on(termpaper_t *tp, unsigned i, const char *name, termpaper_event_cb cb, void *ctx);
@@ -192,7 +203,24 @@ typedef struct {
 } termpaper_page_options_t;
 
 /** termpaper_content with options (`o` NULL: the defaults). -1 for a bad lifetime, focus or accepts. */
-int  termpaper_content_with(termpaper_t *tp, unsigned i, const char *html, int rows, const termpaper_page_options_t *o);
+int  termpaper_content_with(termpaper_t *tp, unsigned i, const char *html, int ct, int cb, const termpaper_page_options_t *o);
+
+enum { TERMPAPER_SIDE_LEFT = 1, TERMPAPER_SIDE_RIGHT = 2 };
+/** Where line feed content lies and how it blends (RFC 8.2 to 8.4). A zeroed struct: the pane's width, under the
+ *  text, rows reserved by RFC 8.3. */
+typedef struct {
+    unsigned sides;                     /* which of left and right are given (TERMPAPER_SIDE_); the others keep 0 and TP_END(0) */
+    int left, right;                    /* columns, inclusive; TP_END(n) and TP_FREE as for rows */
+    int no_reserve;                     /* nr: no line feeds; it lies over or under the text there */
+    int over;                           /* ov: drawn over the text; by default under it */
+    const char *mask;                   /* under the text, the cell background it shows through: NULL or "*", "d", "0"-"255", "#rrggbb" */
+    int no_fg, tint;                    /* nf: glyphs over it hidden; tn: its alpha in each cell's colour */
+    const char *scale, *justify, *edges;/* a, j (a page that states its size), ed (accepted); NULL: the defaults */
+} termpaper_place_t;
+/** termpaper_content_with with a placement (`p` NULL: the defaults). -1 for a bad edge, an edge on the wrong side
+ *  of its partner (RFC 8.2's static errors), or a bad blend value. */
+int  termpaper_content_placed(termpaper_t *tp, unsigned i, const char *html, int ct, int cb,
+                              const termpaper_page_options_t *o, const termpaper_place_t *p);
 /** termpaper_canvas with options (`o` NULL: the defaults). -1 for a bad lifetime, focus or accepts. */
 int  termpaper_canvas_with(termpaper_t *tp, int v, const char *html, int w, int h, const termpaper_page_options_t *o);
 /** The filter for pages made from now on that name none of their own; NULL removes it. A filter set after a
@@ -2652,18 +2680,79 @@ static const char *tp__lifetime_key(const char *lifetime) {
     return NULL;
 }
 
-int termpaper_content(termpaper_t *tp, unsigned i, const char *html, int rows, const char *lifetime) {
+int termpaper_content(termpaper_t *tp, unsigned i, const char *html, int ct, int cb, const char *lifetime) {
     termpaper_page_options_t o;
     memset(&o, 0, sizeof o);
     o.lifetime = lifetime;
-    return termpaper_content_with(tp, i, html, rows, &o);
+    return termpaper_content_placed(tp, i, html, ct, cb, &o, NULL);
 }
 
-int termpaper_content_with(termpaper_t *tp, unsigned i, const char *html, int rows, const termpaper_page_options_t *o) {
-    char keys[96], input[32], routing[24], id[32];
+int termpaper_content_with(termpaper_t *tp, unsigned i, const char *html, int ct, int cb, const termpaper_page_options_t *o) {
+    return termpaper_content_placed(tp, i, html, ct, cb, o, NULL);
+}
+
+/* An edge (RFC 8.2) as its wire value: "n", "-n" for TP_END(n), "" for TP_FREE; -1 when out of range. */
+static int tp__edge(int v, char *out, size_t cap) {
+    if (v == TERMPAPER_FREE) { out[0] = '\0'; return 0; }
+    if (v >= 0 && v <= 65535) { snprintf(out, cap, "%d", v); return 0; }
+    if (v < 0 && v >= TERMPAPER_END(65535)) { snprintf(out, cap, "-%d", -(v + 1)); return 0; }
+    return -1;
+}
+
+/* Whether edge a may be the upper (or left) side of b before they resolve (RFC 8.2's static errors). */
+static int tp__upper_ok(int a, int b) {
+    if (a == TERMPAPER_FREE || b == TERMPAPER_FREE) return 1;
+    if (a < 0 && b < 0) return a <= b;  /* both from the end: TP_END(n) is -(n)-1, so a farther from the end is lower */
+    if (a < 0) return 0;                /* from the end above one from the start: they cross as the program prints */
+    return b < 0 || a <= b;
+}
+
+/* A blend value (RFC 9.3): a mask, a scale, a justification or an edge mode; NULL is not one. */
+static int tp__mask_ok(const char *m) {
+    size_t n = strlen(m), k;
+    if (!strcmp(m, "*") || !strcmp(m, "d")) return 1;
+    if (n == 7 && m[0] == '#') {
+        for (k = 1; k < 7; k++) if (!strchr("0123456789abcdefABCDEF", m[k])) return 0;
+        return 1;
+    }
+    if (n < 1 || n > 3 || (n > 1 && m[0] == '0')) return 0;
+    for (k = 0; k < n; k++) if (m[k] < '0' || m[k] > '9') return 0;
+    return atoi(m) <= 255;
+}
+
+int termpaper_content_placed(termpaper_t *tp, unsigned i, const char *html, int ct, int cb,
+                             const termpaper_page_options_t *o, const termpaper_place_t *p) {
+    char keys[256], input[32], routing[24], id[32], e[4][8];
     const char *l = tp__lifetime_key(o ? o->lifetime : NULL);
-    if (!tp || !html || rows < 1 || rows > 65535 || !l || tp__input_keys(tp, 'i', i, o, input, sizeof input) < 0) return -1;
-    snprintf(keys, sizeof keys, ";i=%u;h=%d%s%s", i, rows, l, input);
+    termpaper_place_t none;
+    int cl, cr, rows;
+    if (!p) { memset(&none, 0, sizeof none); p = &none; }
+    cl = (p->sides & TERMPAPER_SIDE_LEFT) ? p->left : 0;
+    cr = (p->sides & TERMPAPER_SIDE_RIGHT) ? p->right : TERMPAPER_END(0);
+    if (!tp || !html || !l || tp__input_keys(tp, 'i', i, o, input, sizeof input) < 0) return -1;
+    if (tp__edge(cb, e[0], sizeof e[0]) < 0 || tp__edge(ct, e[1], sizeof e[1]) < 0 || tp__edge(cl, e[2], sizeof e[2]) < 0
+        || tp__edge(cr, e[3], sizeof e[3]) < 0 || !tp__upper_ok(ct, cb) || !tp__upper_ok(cl, cr)) return -1;
+    if ((p->mask && !tp__mask_ok(p->mask))
+        || (p->scale && strcmp(p->scale, "fit") && strcmp(p->scale, "fill") && strcmp(p->scale, "stretch"))
+        || (p->justify && (strlen(p->justify) != 2 || !strchr("lcr", p->justify[0]) || !strchr("tcb", p->justify[1])))
+        || (p->edges && (!*p->edges || strlen(p->edges) > 2 || strspn(p->edges, "ct") != strlen(p->edges)))) return -1;
+    /* The keys in the clients' order, each only where it differs from its default (fixtures/1338/content.json). */
+    snprintf(keys, sizeof keys, ";i=%u;cb=%s", i, e[0]);
+    if (ct != 0) { strcat(keys, ";ct="); strcat(keys, e[1]); }
+    if (cl != 0) { strcat(keys, ";cl="); strcat(keys, e[2]); }
+    if (cr != TERMPAPER_END(0)) { strcat(keys, ";cr="); strcat(keys, e[3]); }
+    if (p->no_reserve) strcat(keys, ";nr");
+    if (p->over) strcat(keys, ";ov");
+    if (p->mask) { strcat(keys, ";m="); strcat(keys, p->mask); }
+    if (p->no_fg) strcat(keys, ";nf");
+    if (p->tint) strcat(keys, ";tn");
+    if (p->scale) { strcat(keys, ";a="); strcat(keys, p->scale); }
+    if (p->justify) { strcat(keys, ";j="); strcat(keys, p->justify); }
+    if (p->edges) { strcat(keys, ";ed="); strcat(keys, p->edges); }
+    strcat(keys, l);
+    strcat(keys, input);
+    /* The rows it reserves (RFC 8.3): cb + 1 when both row edges count from the start and nr is not set. */
+    rows = (!p->no_reserve && ct >= 0 && cb >= 0) ? cb + 1 : 0;
     snprintf(routing, sizeof routing, ";i=%u", i);
     snprintf(id, sizeof id, "c:%u", i);
     tp__message(tp, "c", keys, routing, (const unsigned char *)html, strlen(html), id, rows);  /* and its rows */

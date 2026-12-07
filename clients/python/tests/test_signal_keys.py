@@ -45,7 +45,7 @@ from termpaper import Termpaper
 note("before " + signals())
 tp = Termpaper(heartbeat=None)
 note("available %s" % tp.available)
-tp.content(1, "<p>", rows=1)  # first focus, keys: the signals are the client's now
+tp.content(1, "<p>", cb=0)  # first focus, keys: the signals are the client's now
 note("page " + signals())
 try:
     time.sleep(10)

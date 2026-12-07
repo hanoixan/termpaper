@@ -29,7 +29,7 @@ html = """
 </script>
 """
 
-tp.content(0, html, rows=5)
+tp.content(0, html, cb=4)
 
 @tp.on("ready")
 def on_ready(data):

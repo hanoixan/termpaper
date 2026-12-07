@@ -108,7 +108,7 @@ def on_heard(data) -> None:
 
 tp.on("heard", on_heard)
 tp.on("heard", on_heard, canvas=True)
-tp.content(0, CONTENT, rows=2)
+tp.content(0, CONTENT, cb=1)
 tp.canvas(1, CANVAS, 240, 24)
 tp.texture(1, 1, rows=1, cols=30, scale="stretch", no_fg=True)
 with tp.drawing(1):
