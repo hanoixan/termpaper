@@ -166,7 +166,7 @@
     {
       "id": "restart-pane",
       "title": "Restart Pane keeps what a restart of the app keeps",
-      "text": "The setting on, a new tab of a plain shell (PowerShell on Windows, /bin/bash on Linux and the Mac). The pane goes to a new folder rp-<run> (under the temp folder), runs an echo, then a program that keeps running (Start-Sleep 600, sleep 600). The pane menu's Restart Pane, right under where Remove Pane is, ends it, not asked, and starts the shell again: the pane's buffer is back above a restored line, the program's command is typed at the new prompt without Enter (as a restore types its last command), and once that is cleared the shell says it is in rp-<run>. The pane's menu has its previous commands still.",
+      "text": "The setting on, a new tab of a plain shell (PowerShell on Windows, /bin/bash on Linux and the Mac). The pane goes to a new folder rp-<run> (under the temp folder), runs an echo, then a program that keeps running (Start-Sleep 600, sleep 600). The pane menu's Restart Pane, right under where Remove Pane is, ends it, not asked, and starts the shell again: the pane's buffer is back above a restored line, the pane's last command is typed at the new prompt without Enter, as a restore types it (the echo on Windows: the program, cut off, never finished), and once that is cleared the shell says it is in rp-<run>. The pane's menu has its previous commands still.",
       "kind": "auto",
       "run": [
         { "method": "settings.set", "params": { "key": "rememberCommands", "value": true }, "expect": "true" },
@@ -187,7 +187,7 @@
         { "method": "pane.menuItem", "params": { "label": "Restart Pane" }, "expect": "\"menu\":false" },
         { "method": "pane.waitFor", "params": { "pattern": "── restored ──", "timeoutMs": 20000 } },
         { "method": "pane.waitFor", "params": { "pattern": "^kept-{{run}}", "timeoutMs": 1000 } },
-        { "method": "pane.waitFor", "params": { "pattern": "(Start-Sleep 600|sleep 600)\\s*$", "flags": "", "timeoutMs": 20000 } },
+        { "method": "pane.waitFor", "params": { "pattern": "(echo kept-{{run}}|Start-Sleep 600|sleep 600)\\s*$", "flags": "", "timeoutMs": 20000 } },
         { "method": "harness.shot" },
         { "method": "pane.send", "params": { "text": "\u0003" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
@@ -198,7 +198,7 @@
         { "method": "ui.key", "params": { "key": "Escape" } },
         { "method": "settings.set", "params": { "key": "rememberCommands", "value": false }, "expect": "false" }
       ],
-      "verify": "The pane came back in its folder, its buffer above a restored line, the program's command typed at its prompt and its previous commands in its menu.",
+      "verify": "The pane came back in its folder, its buffer above a restored line, its last command typed at its prompt and its previous commands in its menu.",
       "shots": { "windows": "main" }
     },
     {
