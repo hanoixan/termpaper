@@ -334,8 +334,8 @@ describe('the pane menu', () => {
   it("offers at a Shift+right click every item the right click's menu did, and each does its work", async () => {
     const leaf = leaves[0];
     shiftRight(leaf);
-    expect(items()).toEqual(['Copy', 'Paste', 'Select All', 'New H Split', 'New V Split', 'Remove Pane', 'Mute Window Audio',
-      'Pane Settings…', 'Save Tab as Template…', 'Save Window as Preset…']);
+    expect(items()).toEqual(['Copy', 'Paste', 'Select All', 'New H Split', 'New V Split', 'Remove Pane', 'Restart Pane',
+      'Mute Window Audio', 'Pane Settings…', 'Save Tab as Template…', 'Save Window as Preset…']);
     // The clipboard is Termpaper's (clipboard.ts), never the engine's API: a stand-in for the system's here.
     const clipboard = { read: vi.fn(async () => 'pasted'), write: vi.fn(async (_t: string) => {}) };
     const webApi = { readText: vi.fn(), writeText: vi.fn() };
@@ -376,8 +376,13 @@ describe('the pane menu', () => {
     shiftRight(leaf);
     choose('Remove Pane');
     expect(tree.getAllLeaves()).toHaveLength(1);
-    // The last pane has no Remove Pane.
+    // The last pane has no Remove Pane; Restart Pane, under where it would be, it has.
     shiftRight(tree.getAllLeaves()[0]);
     expect(items()).not.toContain('Remove Pane');
+    expect(items().slice(3, 6)).toEqual(['New H Split', 'New V Split', 'Restart Pane']);
+    const restore = vi.spyOn(tree, 'restorePane').mockResolvedValue(null);
+    choose('Restart Pane');
+    expect(shown()).toBe(false);
+    expect(restore).toHaveBeenCalledWith(tree.getAllLeaves()[0]);
   });
 });

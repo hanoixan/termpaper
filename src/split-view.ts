@@ -28,7 +28,7 @@ import { CommandHistory } from './command-history';
 import { PaneBackdrop } from './pane-backdrop';
 import type { PaneBackground } from './layout';
 import { StartupInput } from './startup-input';
-import type { LayoutNode } from './layout';
+import type { LayoutNode, PaneLayout } from './layout';
 import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
 import type { PaneHeader } from './pane-header';
@@ -65,7 +65,7 @@ import { nth } from './bounds';
 import { edgeDirection, newPaneFirst, wireEdgePull } from './edge-split';
 import type { Edge } from './edge-split';
 import { holdDragCursor } from './drag-cursor';
-import { warnWith } from './log';
+import { errorKind, log, warnWith } from './log';
 import { bindings, pageChords } from './key-bindings';
 import { runAppAction } from './app-actions';
 import type { ActionId } from './keys/bindings';
@@ -277,6 +277,34 @@ export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrol
 export function paneHistory(leaf: Pick<ViewLeaf, 'keptScrollback'> & { serializer: Pick<SerializeAddon, 'serialize'> }): string | null {
   if (leaf.keptScrollback !== undefined) return leaf.keptScrollback;
   return leaf.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
+}
+
+/** A pane as session and preset files save it: what a restart of the app keeps of it (`captureLayout`). */
+export function capturePane(leaf: Pick<ViewLeaf, 'paneId' | 'shellPath' | 'startCwd' | 'cwd' | 'initialCommand' | 'header'> & {
+  lastCommand: Pick<LastCommand, 'command'>; commandHistory: Pick<CommandHistory, 'commands'>; backdrop: Pick<PaneBackdrop, 'background'>;
+}): PaneLayout {
+  return {
+    type: 'pane', id: leaf.paneId, shell: leaf.shellPath, startCwd: leaf.startCwd, cwd: leaf.cwd, command: leaf.initialCommand,
+    ...(leaf.lastCommand.command ? { lastCommand: leaf.lastCommand.command } : {}),
+    // Kept only while Remember previous commands is on: off, a pane's are forgotten at its next save.
+    ...(getSettings().rememberCommands && leaf.commandHistory.commands.length > 0 ? { history: [...leaf.commandHistory.commands] } : {}),
+    ...(leaf.backdrop.background ? { background: leaf.backdrop.background } : {}),
+    ...(leaf.header?.changedAt !== undefined ? { changedAt: leaf.header.changedAt } : {}),
+  };
+}
+
+/**
+ * The options a restore makes a saved pane's leaf with (`buildLayout`, `restorePane`): its id, shell's
+ * settings, folder, saved buffer `scrollback`, last command and previous commands, background and change
+ * time; with `runCommands`, its initial command run and its last command typed (without Enter).
+ */
+export function restoredLeafOptions(pane: PaneLayout, session: PaneSession, scrollback: string | null, runCommands: boolean): LeafOptions {
+  return {
+    paneId: pane.id, startCwd: pane.startCwd, command: pane.command, runCommand: runCommands,
+    cwd: pane.cwd, scrollback, failed: session.failed,
+    lastCommand: pane.lastCommand ?? null, typeLastCommand: runCommands, history: pane.history ?? [], background: pane.background ?? null,
+    ...(pane.changedAt !== undefined ? { changedAt: pane.changedAt } : {}),
+  };
 }
 
 /** Display name of a shell program: `C:\x\pwsh.exe` gives `pwsh`, a shells file's `wsl.exe#ubuntu` `wsl`. */
@@ -1057,14 +1085,7 @@ export class SplitViewTree {
   /** The tree as saved in session and preset files. */
   captureLayout(): LayoutNode | null {
     const capture = (node: ViewNode): LayoutNode => node.kind === 'leaf'
-      ? {
-        type: 'pane', id: node.paneId, shell: node.shellPath, startCwd: node.startCwd, cwd: node.cwd, command: node.initialCommand,
-        ...(node.lastCommand.command ? { lastCommand: node.lastCommand.command } : {}),
-        // Kept only while Remember previous commands is on: off, a pane's are forgotten at its next save.
-        ...(getSettings().rememberCommands && node.commandHistory.commands.length > 0 ? { history: [...node.commandHistory.commands] } : {}),
-        ...(node.backdrop.background ? { background: node.backdrop.background } : {}),
-        ...(node.header?.changedAt !== undefined ? { changedAt: node.header.changedAt } : {}),
-      }
+      ? capturePane(node)
       : { type: 'split', direction: node.direction, sizes: normalizeSizes(node.sizes, node.children.length), children: node.children.map(capture) };
     return this._root ? capture(this._root) : null;
   }
@@ -1080,10 +1101,7 @@ export class SplitViewTree {
       if (node.type === 'pane') {
         const session = sessions.get(node.id)!;
         const leaf = this.createLeaf(session.sessionId, parentEl, node.shell, {
-          paneId: node.id, startCwd: node.startCwd, command: node.command, runCommand: runCommands,
-          cwd: node.cwd, scrollback: scrollback[node.id] ?? null, failed: session.failed,
-          lastCommand: node.lastCommand ?? null, typeLastCommand: runCommands, history: node.history ?? [], background: node.background ?? null,
-          ...(node.changedAt !== undefined ? { changedAt: node.changedAt } : {}),
+          ...restoredLeafOptions(node, session, scrollback[node.id] ?? null, runCommands),
           ...(carried?.(node.id) ?? {}),
         });
         leaf.parent = parent;
@@ -1182,6 +1200,54 @@ export class SplitViewTree {
       made.outputSinceSnapshot = true;
       this.replaceLeaf(leaf, made);
       invoke('close_session', { sessionId: leaf.sessionId }).catch(warnWith('session', 'close_session failed:'));
+      return made;
+    } finally {
+      this._restarting.delete(leaf);
+    }
+  }
+
+  /**
+   * The pane menu's Restart Pane: the pane's process ends, whatever runs in it (not asked), and its shell
+   * starts again with what a restart of the app keeps of the pane, by the same path (`capturePane`, then
+   * `restoredLeafOptions` as `buildLayout`): its id, place, shell, settings and background, its folder, its
+   * buffer above the new prompt, its last command typed and its previous commands. The new pane, or null if
+   * the shell could not start (the pane keeps its own and says why) or the pane went meanwhile.
+   */
+  async restorePane(leaf: ViewLeaf): Promise<ViewLeaf | null> {
+    if (this._restarting.has(leaf)) return null;
+    this._restarting.add(leaf);
+    try {
+      const saved = capturePane(leaf);
+      let sessionId: string;
+      try {
+        // As a restore spawns it (TabManager.restoreTabs).
+        ({ sessionId } = await spawnSession(saved.shell, { paneId: saved.id, cwd: spawnCwd(saved), startCwd: saved.startCwd, command: saved.command }));
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e);
+        leaf.terminal.write(`\r\n\x1b[31mCould not restart ${saved.shell ?? 'the default shell'}:\x1b[0m ${why}\r\n`);
+        return null;
+      }
+      // Closed while the shell started: it has no pane.
+      if (!this.getAllLeaves().includes(leaf)) {
+        invoke('close_session', { sessionId }).catch(warnWith('session', 'close_session failed:'));
+        return null;
+      }
+      // As saved now: what the pane had until its process ends, and the commands it ran meanwhile.
+      const pane = capturePane(leaf);
+      let scrollback: string | null = null;
+      try {
+        scrollback = paneHistory(leaf);
+      } catch (e) {
+        log.warn('split', 'Could not serialize the pane to restart:', errorKind(e));
+      }
+      const made = this.createLeaf(sessionId, leaf.container.parentElement!, pane.shell, restoredLeafOptions(pane, { sessionId }, scrollback, true));
+      // Its history (the old one marked restored) is saved anew.
+      made.outputSinceSnapshot = true;
+      const old = leaf.sessionId;
+      // A placeholder (its shell failed to start) has no session to end.
+      const live = leaf.keptScrollback === undefined;
+      this.replaceLeaf(leaf, made);
+      if (live) invoke('close_session', { sessionId: old }).catch(warnWith('session', 'close_session failed:'));
       return made;
     } finally {
       this._restarting.delete(leaf);
@@ -1647,6 +1713,8 @@ export class SplitViewTree {
       if (this._root !== leaf || leaf.parent !== null) {
         menu.item('Remove Pane', () => this.removeLeaf(leaf));
       }
+      // Its process ends and its shell starts again, as a restart of the app would start it.
+      menu.item('Restart Pane', () => { this.restorePane(leaf).catch(warnWith('split', 'Could not restart the pane:')); });
 
       menu.divider();
 
