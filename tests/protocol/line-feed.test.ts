@@ -247,6 +247,23 @@ describe('LineFeedHandler', () => {
     await vi.waitFor(() => expect(shots[0]!.close).toHaveBeenCalled());
   });
 
+  it('freezes a tall end-tied item to the part on the screen (RFC 8.5)', async () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;cb=-0;nr', 'tall'), live);
+    for (let i = 0; i < 40; i++) {
+      if (t.term.buffer.active.cursorY < 23) t.term.buffer.active.cursorY++;
+      else t.term.buffer.active.baseY++;
+      t.term.lineFeedCallbacks.forEach((cb: () => void) => cb());
+    }
+    // The span: lines 0 to 40; the screen: lines 17 to 40.
+    load(t.frames()[0]!);
+    t.handler.handle(message('e;k=1;i=0'), live);
+    await vi.waitFor(() => expect(t.freeze).toHaveBeenCalled());
+    expect(t.freeze.mock.calls[0]![1]).toEqual({ width: 640, height: 24 * 17, top: 17 * 17 });
+    await vi.waitFor(() => expect(t.root.querySelector('img')).not.toBeNull());
+    expect(t.segments.linesOf('0')).toEqual([17, 40]);
+  });
+
   it('takes a page\'s natural size from its own frame only, for a free side (RFC 8.2)', () => {
     const t = setup();
     t.handler.handle(message('c;k=1;i=0;cb=;cl=;cr=-0;nr;ov', 'badge'), live);
