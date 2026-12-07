@@ -482,7 +482,7 @@ export async function underText(ctx: Ctx): Promise<SceneResult> {
   await newTab(ctx);
   const w = ctx.main;
   const leaf = leafOf(ctx);
-  await w.run(0, `python ${examples()}\masked.py`);
+  await w.run(0, `python ${examples()}\\masked.py`);
   await c.step('the program ends', () => w.waitForBuffer(0, /^more plain text/m, 30000));
   const items = await c.step('two items under the text', () => until(() => {
     const found = [...leaf.container.querySelectorAll<HTMLElement>('.termpaper-content-item.termpaper-content-under')];
@@ -493,7 +493,7 @@ export async function underText(ctx: Ctx): Promise<SceneResult> {
   c.ok(getComputedStyle(picture).zIndex === '-1', 'the page is not under the canvas');
   c.ok(leaf.renderer.transparentBackground, 'the pane\'s default background is not transparent');
   // A live page: the topmost element over it is its shield.
-  await w.run(0, `python ${examples()}\..\harness\checks\assets\focus_pages.py`);
+  await w.run(0, `python ${examples()}\\..\\harness\\checks\\assets\\focus_pages.py`);
   await c.step('the focus pages show', () => w.waitForBuffer(0, /^focus-pages ready/m, 30000));
   const shield = await c.step('a live page\'s shield', () => until(() => {
     const all = [...leaf.container.querySelectorAll<HTMLElement>('.termpaper-content-under [data-termpaper-shield]')];

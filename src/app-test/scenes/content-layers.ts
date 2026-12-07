@@ -43,7 +43,7 @@ export async function contentLayersSpike(ctx: Ctx): Promise<SceneResult> {
     const wrapperRow = Math.max(0, parseFloat(wrapper.style.top) / rowHeight);
     drift = Math.max(drift, Math.abs(Math.floor(first / cover.cols) - Math.floor(wrapperRow + 1e-6)));
   });
-  await w.run(0, `python ${examples()}\..\harness\checks\assets\spike_pages.py`);
+  await w.run(0, `python ${examples()}\\..\\harness\\checks\\assets\\spike_pages.py`);
   await c.step('the output ends', () => w.waitForBuffer(0, /^spike-done/m, 120000));
   measuring = false;
   watch.dispose();
