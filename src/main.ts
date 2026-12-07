@@ -13,6 +13,7 @@ import { keyPlatform } from './keys/clipboard-keys';
 import { bindings, tellPagesKeys } from './key-bindings';
 import { APP_ACTION_EVENT, runAppAction } from './app-actions';
 import type { ActionId } from './keys/bindings';
+import { freezeExperimental } from './experimental';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes, setRedrawTerminals } from './settings';
 import { BackgroundPage, hearSound, setBackgroundWindowLabel, type SoundFrame } from './background-page';
 import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
@@ -111,13 +112,13 @@ async function main() {
   const platformAsked = invoke<{
     windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean; reproSplitWheel?: boolean;
     chrome?: unknown; windowRadius?: number; frame?: unknown; mica?: boolean; kwin?: boolean; lateFrames?: boolean;
-    screenSpaceOff?: string | null;
+    screenSpaceOff?: string | null; experimental?: unknown;
   }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
     return {
       windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, reproSplitWheel: false, chrome: undefined, windowRadius: 0,
       // The frame the page was opened in (its first paint's), not Termpaper's: the window's is the run's.
-      frame: pageFrame(), mica: false, kwin: false, lateFrames: false, screenSpaceOff: null,
+      frame: pageFrame(), mica: false, kwin: false, lateFrames: false, screenSpaceOff: null, experimental: {},
     };
   });
   // Load settings before creating tabs
@@ -125,6 +126,9 @@ async function main() {
   watchWheelGestures();
   await loadSettings();
   const platform = await platformAsked;
+  // The run's experimental flags (experimental.ts), before anything they gate is made: settings.json's as
+  // Termpaper started, the same in every window of the run (none, every flag off, if window_platform failed).
+  freezeExperimental(platform.experimental);
   // The run's window frame (frame.ts), before the row is coloured: the system's has the system's colour.
   setFrame(platform.frame);
   // KDE on Wayland: KWin places and tells this window's place (window-session.ts).
