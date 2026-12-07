@@ -73,7 +73,7 @@ const REPLY_EVENT = 'devharness-reply';
 const READY_EVENT = 'devharness-ready';
 
 /** The settings whose default is the platform's (settings.ts): absent from the settings until set. */
-const PLATFORM_DEFAULT_SETTINGS: readonly string[] = ['hideScrollbar', 'scrollbarWidth', 'windowChromeColor', 'ctrlVPastes'];
+const PLATFORM_DEFAULT_SETTINGS: readonly string[] = ['hideScrollbar', 'scrollbarWidth', 'windowChromeColor'];
 
 /** How long pane.waitFor waits by default. */
 const WAIT_MS = 10_000;

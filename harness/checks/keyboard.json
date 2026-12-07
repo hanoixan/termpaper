@@ -19,7 +19,7 @@
         },
         {
           "method": "settings.get",
-          "expect": "\"keyBindings\":\\{\\}"
+          "expect": "\"keyBindingLists\":\\{\\}"
         },
         {
           "method": "harness.wait",
@@ -207,7 +207,7 @@
     {
       "id": "settings-walk",
       "title": "Tab alone reaches every control in Settings, each with the keyboard's ring; Esc backs out",
-      "text": "Settings opened by its key, every fold-out opened (Color override); every enabled control in it (each setting, the search, each entry of its table of contents, each fold-out's heading, every Keyboard row's Change, Unbind and Default, Reset all keys) is in the Tab order, and the keyboard's ring (2 px) shows on each; then Esc, from the control the walk ended on, closes Settings.",
+      "text": "Settings opened by its key, every fold-out opened (Color override); every enabled control in it (each setting, the search, each entry of its table of contents, each fold-out's heading, the Key bindings fold-out's heading and every action's + and every key's −, Reset all keys once a key is changed (↺ only then too)) is in the Tab order, and the keyboard's ring (2 px) shows on each; then Esc, from the control the walk ended on, closes Settings.",
       "kind": "auto",
       "run": [
         {
@@ -368,7 +368,7 @@
     {
       "id": "rebind",
       "title": "A key rebound acts, and its old key no longer does",
-      "text": "Font bigger bound to Ctrl+Shift+F8 (saved in settings.json's keyBindings): it makes the pane's font a point bigger, and Ctrl+= (Cmd+=) no longer does; Open Settings bound to Ctrl+Shift+F9 opens Settings, and Ctrl+, no longer does. Back to the defaults: Ctrl+0 puts the font back.",
+      "text": "Font bigger's keys set to Ctrl+Shift+F8 alone (saved in settings.json's keyBindingLists): it makes the pane's font a point bigger, and Ctrl+= (Cmd+=) no longer does; Open Settings bound to Ctrl+Shift+F9 opens Settings, and Ctrl+, no longer does. Back to the defaults: Ctrl+0 puts the font back.",
       "kind": "auto",
       "run": [
         {
@@ -378,7 +378,7 @@
         {
           "method": "settings.set",
           "params": {
-            "key": "keyBindings",
+            "key": "keyBindingLists",
             "value": {
               "fontBigger": [
                 "Ctrl+Shift+F8"
@@ -513,7 +513,7 @@
         {
           "method": "settings.set",
           "params": {
-            "key": "keyBindings",
+            "key": "keyBindingLists",
             "value": {}
           }
         },
@@ -561,8 +561,8 @@
     },
     {
       "id": "clashes",
-      "title": "Settings > Keyboard warns and asks at a clash",
-      "text": "In Settings > Keyboard, as the user does it: Open Settings's Change, then the New tab key (Ctrl+Shift+T; Cmd+T on the Mac): it asks, naming New tab, with the keyboard on its answer; Cancel leaves both; asked again and answered, New tab is unbound and Open Settings takes the key. New tab's Change, then Ctrl+R: it asks, saying programs use it to search a shell's history; Cancel leaves it; confirmed, it is kept. Close tab's Change, then Ctrl+Shift+F7: no question. Then every key back to its default.",
+      "title": "Settings > Keyboard adds, removes and puts back keys, and asks at a clash",
+      "text": "In Settings > Keyboard's Key bindings (its fold-out opened), as the user does it: Open Settings's +, then the New tab key (Ctrl+Shift+T; Cmd+T on the Mac): it asks, naming New tab, with the keyboard on its answer; Cancel leaves both; asked again and answered, the key is removed from New tab and added to Open Settings's keys. New tab's +, then Ctrl+R: it asks, saying programs use it to search a shell's history; Cancel (Esc) leaves it; confirmed, it is added. Close tab's +, then Ctrl+Shift+F7: no question, added after Close tab's own key. Paste's − on Ctrl+Shift+V removes it, leaving the platform's other keys. Paste's ↺ asks first, naming its defaults: Cancel leaves it; confirmed, Paste is back at its defaults (nothing saved for it). Reset all keys asks first; confirmed, every key is back at its default.",
       "kind": "auto",
       "run": [
         {
@@ -572,7 +572,7 @@
             "chord": "Ctrl+Shift+T",
             "answer": "no"
           },
-          "expect": "\"asked\":\"[^\"]* is already New tab\\. A key does one thing: unbind it from New tab to use it here\\.\",\"bindings\":\\{\\},\"questionHasKeys\":true",
+          "expect": "\"asked\":\"[^\"]* is already New tab\\. A key does one thing: remove it from New tab to add it here\\.\",\"bindings\":\\{\\},\"questionHasKeys\":true",
           "platforms": [
             "windows",
             "linux"
@@ -585,7 +585,7 @@
             "chord": "Cmd+T",
             "answer": "no"
           },
-          "expect": "\"asked\":\"[^\"]* is already New tab\\. A key does one thing: unbind it from New tab to use it here\\.\",\"bindings\":\\{\\},\"questionHasKeys\":true",
+          "expect": "\"asked\":\"[^\"]* is already New tab\\. A key does one thing: remove it from New tab to add it here\\.\",\"bindings\":\\{\\},\"questionHasKeys\":true",
           "platforms": [
             "macos"
           ]
@@ -597,7 +597,7 @@
             "chord": "Ctrl+Shift+T",
             "answer": "yes"
           },
-          "expect": "\"bindings\":\\{\"newTab\":\\[\\],\"openSettings\":\\[\"(Ctrl\\+Shift|Cmd)\\+T\"\\]\\}",
+          "expect": "\"bindings\":\\{\"newTab\":\\[\\],\"openSettings\":\\[\"Ctrl\\+Comma\",\"Ctrl\\+Shift\\+T\"\\]\\}",
           "platforms": [
             "windows",
             "linux"
@@ -610,7 +610,7 @@
             "chord": "Cmd+T",
             "answer": "yes"
           },
-          "expect": "\"bindings\":\\{\"newTab\":\\[\\],\"openSettings\":\\[\"(Ctrl\\+Shift|Cmd)\\+T\"\\]\\}",
+          "expect": "\"bindings\":\\{\"newTab\":\\[\\],\"openSettings\":\\[\"Cmd\\+Comma\",\"Cmd\\+T\"\\]\\}",
           "platforms": [
             "macos"
           ]
@@ -639,23 +639,73 @@
             "action": "closeTab",
             "chord": "Ctrl+Shift+F7"
           },
-          "expect": "\"asked\":null,\"bindings\":\\{\"closeTab\":\\[\"Ctrl\\+Shift\\+F7\"\\],"
+          "expect": "\"asked\":null,\"bindings\":\\{.*\"closeTab\":\\[\"(Ctrl\\+Shift|Cmd)\\+W\",\"Ctrl\\+Shift\\+F7\"\\]"
         },
         {
-          "method": "ui.click",
+          "method": "keys.capture",
           "params": {
-            "selector": ".settings-key-reset-all"
-          }
+            "op": "remove",
+            "action": "paste",
+            "chord": "Ctrl+Shift+V"
+          },
+          "expect": "\"asked\":null,\"bindings\":\\{.*\"paste\":\\[\"Ctrl\\+V\"\\]\\}.*\"shown\":\"Ctrl\\+V\"",
+          "platforms": [
+            "windows"
+          ]
         },
         {
-          "method": "harness.wait",
+          "method": "keys.capture",
           "params": {
-            "ms": 300
-          }
+            "op": "remove",
+            "action": "paste",
+            "chord": "Ctrl+Shift+V"
+          },
+          "expect": "\"asked\":null,\"bindings\":\\{.*\"paste\":\\[\\]\\}.*\"shown\":\"\"",
+          "platforms": [
+            "linux"
+          ]
+        },
+        {
+          "method": "keys.capture",
+          "params": {
+            "op": "remove",
+            "action": "paste",
+            "chord": "Ctrl+Shift+V"
+          },
+          "expect": "\"asked\":null,\"bindings\":\\{.*\"paste\":\\[\"Cmd\\+V\"\\]\\}.*\"shown\":\"Cmd\\+V\"",
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "keys.capture",
+          "params": {
+            "op": "revert",
+            "action": "paste",
+            "answer": "no"
+          },
+          "expect": "\"asked\":\"Put back the default keys of Paste \\([^)]*Ctrl\\+Shift\\+V\\)\\?\",\"bindings\":\\{.*\"paste\":.*\"questionHasKeys\":true"
+        },
+        {
+          "method": "keys.capture",
+          "params": {
+            "op": "revert",
+            "action": "paste",
+            "answer": "yes"
+          },
+          "expect": "\"bindings\":\\{\"newTab\":\\[\"Ctrl\\+R\"\\],\"openSettings\":\\[[^\\]]*\\],\"closeTab\":\\[[^\\]]*\\]\\},.*\"shown\":\"[^\"]*Ctrl\\+Shift\\+V\""
+        },
+        {
+          "method": "keys.capture",
+          "params": {
+            "op": "resetAll",
+            "answer": "yes"
+          },
+          "expect": "\"asked\":\"Put back the default keys of every action\\?\",\"bindings\":\\{\\},\"questionHasKeys\":true"
         },
         {
           "method": "settings.get",
-          "expect": "\"keyBindings\":\\{\\}"
+          "expect": "\"keyBindingLists\":\\{\\}"
         },
         {
           "method": "ui.key",
@@ -673,7 +723,7 @@
           }
         }
       ],
-      "verify": "Each clash asked as described; the keys are the defaults again."
+      "verify": "Each key added, removed and put back as described, each clash asked; the keys are the defaults again."
     },
     {
       "id": "keyboard-settings-look",
@@ -692,7 +742,7 @@
       "id": "rebind-real",
       "title": "Settings > Keyboard with keys through the system",
       "kind": "auto",
-      "text": "New tab's Change, then keys through the system's input path: Ctrl+D asks first (programs use it), Cancel; Ctrl+Shift+F7 is taken at once, and pressed in the pane it opens a new tab; Reset all keys gives the defaults again; a search for shortcut finds the Keyboard section.",
+      "text": "The Key bindings fold-out opened, New tab's +, then keys through the system's input path: Ctrl+D asks first (programs use it), Cancel; Ctrl+Shift+F7 is added at once, and pressed in the pane it opens a new tab; Reset all keys, confirmed, gives the defaults again; a search for shortcut finds the key bindings.",
       "run": [
         {
           "method": "ui.click",
@@ -707,22 +757,29 @@
           }
         },
         {
+          "method": "keys.capture",
+          "params": {
+            "op": "open"
+          },
+          "expect": "\"opened\":true"
+        },
+        {
           "method": "ui.scrollTo",
           "params": {
-            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-add"
           }
         },
         {
           "method": "os.mouse",
           "params": {
-            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-add"
           },
           "platforms": ["windows", "linux", "wsl"]
         },
         {
           "method": "ui.click",
           "params": {
-            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-add"
           },
           "platforms": ["macos"]
         },
@@ -767,14 +824,14 @@
         {
           "method": "os.mouse",
           "params": {
-            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-add"
           },
           "platforms": ["windows", "linux", "wsl"]
         },
         {
           "method": "ui.click",
           "params": {
-            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-change"
+            "selector": ".settings-key-row[data-action=\"newTab\"] .settings-key-add"
           },
           "platforms": ["macos"]
         },
@@ -853,28 +910,24 @@
           }
         },
         {
-          "method": "ui.click",
+          "method": "keys.capture",
           "params": {
-            "selector": ".settings-key-reset-all"
-          }
-        },
-        {
-          "method": "harness.wait",
-          "params": {
-            "ms": 500
-          }
+            "op": "resetAll",
+            "answer": "yes"
+          },
+          "expect": "\"asked\":\"Put back the default keys of every action\\?\""
         },
         {
           "method": "settings.get",
           "params": {},
-          "expect": "\"keyBindings\":\\{\\}"
+          "expect": "\"keyBindingLists\":\\{\\}"
         },
         {
           "method": "settings.search",
           "params": {
             "phrase": "shortcut"
           },
-          "expect": "Keyboard"
+          "expect": "\"found\":\\[\"Key bindings\""
         },
         {
           "method": "ui.click",
@@ -888,7 +941,7 @@
       "id": "keyboard-rebind-look",
       "title": "Settings > Keyboard by hand",
       "kind": "manual",
-      "text": "Open Settings > Keyboard. Is each of Termpaper's actions listed with its keys right under the section's heading, its Change and Default buttons and the clash questions in Settings' own look?",
+      "text": "Open Settings > Keyboard. Are its Key bindings closed at first, and opened, is each of Termpaper's actions shown as its name with ↺ and + after it, and its keys under it, each with − at its left (Paste on Windows: Ctrl+V and Ctrl+Shift+V)? Add a key with +, remove one with −, and put an action back with ↺: are the buttons and the questions (↺, a clash, Reset all keys) in Settings' own look?",
       "answer": {
         "type": "choice",
         "options": ["As described", "Something else (say what in the note)"]

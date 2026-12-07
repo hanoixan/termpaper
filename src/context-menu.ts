@@ -12,9 +12,9 @@
  * (src-tauri/src/engine.rs).
  *
  * A text field takes the copy and paste keys a pane takes (keys/clipboard-keys.ts), so they are the same
- * everywhere in Termpaper: on Windows and Linux Ctrl+Shift+C and Ctrl+Insert copy, Ctrl+Shift+V and
- * Shift+Insert paste, besides the engine's own Ctrl+C and Ctrl+V; on the Mac Cmd+C, Cmd+V and Cmd+A, through
- * the Edit menu (its Select All is the app's: `selectAllInField`).
+ * everywhere in Termpaper: on Windows and Linux Ctrl+Shift+C and Ctrl+Insert copy, Ctrl+Shift+V pastes,
+ * besides the engine's own Ctrl+C and Ctrl+V; on the Mac Ctrl+Shift+V pastes, and Cmd+C, Cmd+V and Cmd+A are
+ * the Edit menu's (its Select All is the app's: `selectAllInField`).
  */
 
 import { copyText, pasteNatively, readClipboard } from './clipboard';
@@ -108,13 +108,15 @@ export function editMenuSelectAll(doc: Document, pane: { container: HTMLElement;
 /**
  * A copy or paste key in a text field, as a pane takes it (keys/clipboard-keys.ts): done here, through
  * Termpaper's clipboard, where the engine would do something else or nothing (Ctrl+Shift+C opens no devtools,
- * Ctrl+Shift+V and the Insert keys paste and copy the same in every engine). Ctrl+C, Ctrl+V and the Mac's Cmd
- * keys are the engine's own (the Mac's through its Edit menu), which do the same. True when it was done here.
+ * Ctrl+Shift+V, the Mac's too, and Ctrl+Insert paste and copy the same in every engine). Ctrl+C, Ctrl+V and the
+ * Mac's Cmd keys are the engine's own (the Mac's through its Edit menu), which do the same. True when it was
+ * done here.
  */
 function fieldClipboardKey(e: KeyboardEvent, field: HTMLElement, platform = keyPlatform()): boolean {
-  if (platform === 'mac' || e.type !== 'keydown') return false;
+  if (e.type !== 'keydown') return false;
+  if (platform === 'mac' && !(e.ctrlKey && e.shiftKey && !e.metaKey)) return false;
   if (e.ctrlKey && !e.shiftKey && e.key !== 'Insert') return false;
-  const action = clipboardKeyOf(e, { platform, ctrlVPastes: true, hasSelection: true });
+  const action = clipboardKeyOf(e, { platform, hasSelection: true });
   if (!action || action === 'selectAll') return false;
   e.preventDefault();
   // The press is the field's: no program's page in this window may take it for a request of its own

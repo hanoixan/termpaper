@@ -50,7 +50,7 @@ import type { PaneSession, SpawnFailure } from './failed-pane';
 import { spawnSession } from './session';
 import type { PaneMeta } from './session';
 import { copyPrimary, copySelection, copyText, pasteClipboard } from './clipboard';
-import { ClipboardKeys, ctrlVPastesSetting, type ClipboardAction, type KeyPlatform } from './keys/clipboard-keys';
+import { ClipboardKeys, type ClipboardAction, type KeyPlatform } from './keys/clipboard-keys';
 import { wireOsc52 } from './osc52';
 import { pasteChecked, wirePasteWarning } from './paste-warning';
 import { createPaneServices } from './pane-services';
@@ -145,7 +145,7 @@ export interface ViewLeaf extends PaneMeta {
   fontOffset: number;
   /** Its font size keys (keys/font-keys.ts): Ctrl++, Ctrl+- and Ctrl+0, Cmd's on macOS. */
   fontKeys: FontKeys;
-  /** Its copy and paste keys (keys/clipboard-keys.ts): Ctrl+Shift+C and V, Ctrl and Shift+Insert, Ctrl+C and V; Cmd's on macOS. */
+  /** Its copy and paste keys (keys/clipboard-keys.ts): Settings > Keyboard's Copy and Paste lists, their defaults the platform's. */
   clipboardKeys: ClipboardKeys;
   /** Working directory last reported by the shell (OSC 7 or OSC 9;9), if any. */
   cwd: string | null;
@@ -707,7 +707,7 @@ export class SplitViewTree {
         const platform = keysPlatform();
         // Selection cursor mode keeps the paste keys (it takes the keys); copy acts there.
         return {
-          platform, ctrlVPastes: ctrlVPastesSetting(getSettings().ctrlVPastes, platform), hasSelection: () => hasSelectionIn(leaf),
+          platform, hasSelection: () => hasSelectionIn(leaf),
           noPaste: leaf.selectionCursor.active,
           bindings: bindings(),
         };

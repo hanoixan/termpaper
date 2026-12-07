@@ -1,9 +1,9 @@
 /**
- * The copy and paste keys, the same in a pane and in Termpaper's own text fields (context-menu.ts):
- * - Windows and Linux: Ctrl+Shift+C and Ctrl+Insert copy; Ctrl+Shift+V and Shift+Insert paste. Ctrl+C copies
- *   when something is selected, and is the program's (^C) otherwise. Ctrl+V pastes where the setting says so
- *   (`ctrlVPastes`: on Windows by default), and is the program's (^V) otherwise.
- * - macOS: Cmd+C copies, Cmd+V pastes, Cmd+A selects all. Ctrl+C and Ctrl+V are always the program's.
+ * The copy and paste keys, the same in a pane and in Termpaper's own text fields (context-menu.ts), by
+ * default (Settings > Keyboard's Copy and Paste lists, keys/bindings.ts, change them):
+ * - Windows and Linux: Ctrl+Shift+C and Ctrl+Insert copy; Ctrl+C copies when something is selected, and is the
+ *   program's (^C) otherwise. Ctrl+Shift+V pastes; on Windows Ctrl+V does too (on Linux it is the program's, ^V).
+ * - macOS: Cmd+C copies, Cmd+V and Ctrl+Shift+V paste, Cmd+A selects all. Ctrl+C and Ctrl+V are the program's.
  *
  * In a pane they are handled ahead of the keyboard modes' encoder (keys/pane-keys.ts), as the font size keys
  * and the pane menu's keys are (split-view.ts handleKeyAccelerator): under win32-input-mode, kitty or
@@ -11,7 +11,7 @@
  * the pane's key page is offered it first (reference/designs/focus-model.md): the key acts only when no page
  * claims it.
  */
-import type { Bindings } from './bindings';
+import { chordOf, onlyWithSelection, type Bindings } from './bindings';
 import type { KeyLike } from './win32-input';
 
 /** What a copy or paste key does. */
@@ -27,26 +27,15 @@ export function keyPlatform(): KeyPlatform {
   return /Windows/.test(navigator.userAgent) ? 'windows' : 'linux';
 }
 
-/** Ctrl+V's default where the setting is not set: it pastes on Windows, and is the program's on Linux (^V). */
-export function ctrlVPastesByDefault(platform: KeyPlatform): boolean {
-  return platform === 'windows';
-}
-
-/** Whether Ctrl+V pastes: Settings' `ctrlVPastes`, or where it is not set the platform's default. */
-export function ctrlVPastesSetting(setting: boolean | undefined, platform: KeyPlatform): boolean {
-  return setting ?? ctrlVPastesByDefault(platform);
-}
-
-/** What decides a key: the platform, the Ctrl+V setting, and whether anything is selected (Ctrl+C's copy). */
+/** What decides a key: the platform, the bindings, and whether anything is selected (Ctrl+C's copy). */
 export interface ClipboardKeyState {
   platform: KeyPlatform;
-  ctrlVPastes: boolean;
   /** Whether text is selected: asked only for Ctrl+C, the one key it decides (a function, so other keys cost nothing). */
   hasSelection: boolean | (() => boolean);
   /** No paste key acts (a pane's selection cursor mode, which takes the keys): they go on as any key. */
   noPaste?: boolean;
   /** Settings > Keyboard's bindings (bindings.ts): Copy's and Paste's keys, where the user changed them. */
-  bindings?: Pick<Bindings, 'matches'>;
+  bindings?: Pick<Bindings, 'matches' | 'changed'>;
 }
 
 /**
@@ -76,28 +65,29 @@ function boundAction(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 
   const b = state.bindings;
   if (!b) return keyAction(e, state);
   const builtin = keyAction(e, state);
-  if (b.matches('copy', e, () => builtin === 'copy')) return 'copy';
+  // Copy's Ctrl+C in the user's list copies only while text is selected, as the default does.
+  if (b.matches('copy', e, () => builtin === 'copy') && (!b.changed('copy') || !onlyWithSelection('copy', chordOf(e)) || selected(state))) return 'copy';
   if (b.matches('paste', e, () => builtin === 'paste')) return 'paste';
   return builtin === 'selectAll' ? 'selectAll' : null;
 }
 
+const selected = (state: ClipboardKeyState) => (typeof state.hasSelection === 'function' ? state.hasSelection() : state.hasSelection);
+
+/** The platform's default copy and paste keys (keys/bindings.ts's Copy and Paste defaults), the letters as typed. */
 function keyAction(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>, state: ClipboardKeyState): ClipboardAction | null {
   if (e.altKey) return null;
   const letter = letterOf(e);
   if (state.platform === 'mac') {
+    if (e.ctrlKey && e.shiftKey && !e.metaKey) return letter === 'v' ? 'paste' : null;
     if (!e.metaKey || e.ctrlKey || e.shiftKey) return null;
     return letter === 'c' ? 'copy' : letter === 'v' ? 'paste' : letter === 'a' ? 'selectAll' : null;
   }
   if (e.metaKey) return null;
-  if (e.key === 'Insert') {
-    if (e.ctrlKey && !e.shiftKey) return 'copy';
-    if (e.shiftKey && !e.ctrlKey) return 'paste';
-    return null;
-  }
+  if (e.key === 'Insert') return e.ctrlKey && !e.shiftKey ? 'copy' : null;
   if (!e.ctrlKey) return null;
   if (e.shiftKey) return letter === 'c' ? 'copy' : letter === 'v' ? 'paste' : null;
-  if (letter === 'c' && (typeof state.hasSelection === 'function' ? state.hasSelection() : state.hasSelection)) return 'copy';
-  if (letter === 'v' && state.ctrlVPastes) return 'paste';
+  if (letter === 'c' && selected(state)) return 'copy';
+  if (letter === 'v' && state.platform === 'windows') return 'paste';
   return null;
 }
 

@@ -44,7 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useClipboardForChecks(null);
-  delete getSettings().ctrlVPastes;
+  getSettings().keyBindingLists = {};
   getSettings().warnMultiLinePaste = true;
   document.querySelectorAll('.paste-warning-overlay').forEach((e) => e.remove());
 });
@@ -73,10 +73,6 @@ describe('the copy and paste keys in a Linux pane', () => {
       pane.press('V', 'KeyV', { ctrl: true, shift: true });
       await settle();
       expect(pane.written()).toBe('pasted');
-      clipboard = 'again';
-      pane.press('Insert', 'Insert', { shift: true });
-      await settle();
-      expect(pane.written()).toBe('again');
       pane.dispose();
     });
 
@@ -99,12 +95,12 @@ describe('the copy and paste keys in a Linux pane', () => {
     });
   }
 
-  it("Ctrl+V is the program's by default (^V); the setting makes it paste", async () => {
+  it("Ctrl+V is the program's by default (^V); added to Paste's keys, it pastes", async () => {
     const pane = await makePane(invoke, SplitViewTree);
     pane.press('v', 'KeyV', { ctrl: true });
     await settle();
     expect(pane.written()).toBe('\x16');
-    getSettings().ctrlVPastes = true;
+    getSettings().keyBindingLists = { paste: ['Ctrl+Shift+V', 'Ctrl+V'] };
     pane.press('v', 'KeyV', { ctrl: true });
     await settle();
     expect(pane.written()).toBe('pasted');

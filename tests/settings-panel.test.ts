@@ -192,25 +192,13 @@ describe('the Window frame setting', () => {
 });
 
 describe('Settings: copy and paste', () => {
-  it('Ctrl+V pastes: the platform\'s while unset (off on Linux), said so, and back to it', () => {
-    const changed = vi.fn();
-    const panel = new SettingsPanel(changed);
+  it('has no Ctrl+V pastes (Paste\'s keys are Settings > Keyboard\'s), and drops its saved value', () => {
+    const panel = new SettingsPanel(vi.fn());
     panel.loadValues(settings());
-    const row = rowOf(panel, 'Ctrl+V pastes');
-    const box = row.querySelector<HTMLInputElement>('input')!;
-    const system = row.querySelector<HTMLButtonElement>('button')!;
-    expect(box.checked).toBe(false);
-    expect(system.disabled).toBe(true);
-    box.checked = true;
-    box.dispatchEvent(new Event('change'));
-    expect(changed).toHaveBeenLastCalledWith('ctrlVPastes', true);
-    panel.loadValues({ ...settings(), ctrlVPastes: true });
-    expect(box.checked).toBe(true);
-    expect(system.textContent).toBe('System: Off');
-    system.click();
-    expect(changed).toHaveBeenLastCalledWith('ctrlVPastes', undefined);
-    expect('ctrlVPastes' in settings()).toBe(false);
-    expect(parseSettings('{"ctrlVPastes":"yes"}').ctrlVPastes).toBeUndefined();
+    expect(panel.element.querySelector('[data-key="ctrlVPastes"]')).toBeNull();
+    const clipboard = panel.element.querySelector<HTMLElement>('.settings-group[data-section="clipboard"]')!;
+    expect(clipboard.textContent).not.toContain('Ctrl+V');
+    expect('ctrlVPastes' in parseSettings('{"ctrlVPastes":true}')).toBe(false);
   });
 
   it('the multi-line paste warning (on by default) and Shift+right-click to the program (off by default)', () => {

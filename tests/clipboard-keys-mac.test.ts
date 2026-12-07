@@ -42,7 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useClipboardForChecks(null);
-  delete getSettings().ctrlVPastes;
+  getSettings().keyBindingLists = {};
 });
 
 describe('the copy and paste keys on the Mac', () => {
@@ -59,15 +59,18 @@ describe('the copy and paste keys on the Mac', () => {
     pane.press('v', 'KeyV', { meta: true });
     await settle();
     expect(pane.written()).toBe('pasted');
+    // Ctrl+Shift+V pastes too.
+    pane.press('V', 'KeyV', { ctrl: true, shift: true });
+    await settle();
+    expect(pane.written()).toBe('pasted');
     pane.dispose();
   });
 
-  it("Ctrl+C and Ctrl+V are the program's, with a selection too, whatever the Ctrl+V setting", async () => {
+  it("Ctrl+C and Ctrl+V are the program's, with a selection too", async () => {
     const pane = await makePane(invoke, SplitViewTree);
     await pane.output('words');
     await settle();
     pane.written();
-    getSettings().ctrlVPastes = true;
     pane.leaf.terminal.selectAll();
     pane.press('c', 'KeyC', { ctrl: true });
     pane.press('v', 'KeyV', { ctrl: true });

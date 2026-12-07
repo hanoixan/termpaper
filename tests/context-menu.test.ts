@@ -245,7 +245,7 @@ describe("a text field's copy and paste keys, as a pane's", () => {
     return e.defaultPrevented;
   };
 
-  it('Ctrl+Shift+C and Ctrl+Insert copy the selected text; Ctrl+Shift+V and Shift+Insert paste over it', async () => {
+  it('Ctrl+Shift+C and Ctrl+Insert copy the selected text; Ctrl+Shift+V pastes over it; Shift+Insert left to the engine', async () => {
     const field = document.createElement('input');
     field.value = 'hello world';
     document.body.appendChild(field);
@@ -260,10 +260,7 @@ describe("a text field's copy and paste keys, as a pane's", () => {
     expect(press(field, 'V', { ctrl: true, shift: true })).toBe(true);
     await new Promise((r) => setTimeout(r, 0));
     expect(field.value).toBe('from the clipboard world');
-    field.setSelectionRange(field.value.length, field.value.length);
-    expect(press(field, 'Insert', { shift: true })).toBe(true);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(field.value).toBe('from the clipboard worldfrom the clipboard');
+    expect(press(field, 'Insert', { shift: true })).toBe(false);
   });
 
   it("leaves Ctrl+C and Ctrl+V to the engine's own copy and paste, and a dialog that keeps its keys still has them", async () => {

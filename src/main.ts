@@ -279,7 +279,7 @@ async function main() {
   let barInAccessory: () => boolean = () => false;
   /** Whether the strip's height has been told to the frame (window_set_strip_height) in this window. */
   let stripSent = false;
-  let keysTold: unknown = getSettings().keyBindings;
+  let keysTold: unknown = getSettings().keyBindingLists;
   /** macOS: Termpaper's menus in the system's menu bar (app-menu.ts), once the bar's lists are known (below). */
   let appMenu: AppMenu | null = null;
   // The window's background shown or gone: every terminal drawn again over it (settings.ts setRedrawTerminals).
@@ -290,8 +290,8 @@ async function main() {
   }));
   setOnSettingsChanged((settings) => {
     // Settings > Keyboard changed: the pages are told which keys are Termpaper's now.
-    if (settings.keyBindings !== keysTold) {
-      keysTold = settings.keyBindings;
+    if (settings.keyBindingLists !== keysTold) {
+      keysTold = settings.keyBindingLists;
       tellPagesKeys();
       appMenu?.changed();
     }
