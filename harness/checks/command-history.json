@@ -166,12 +166,13 @@
     {
       "id": "restart-pane",
       "title": "Restart Pane keeps what a restart of the app keeps",
-      "text": "The setting on, a new tab of a plain shell (PowerShell on Windows, /bin/bash on Linux and the Mac). The pane goes to a new folder rp-<run> (under the temp folder), runs an echo, then a program that keeps running (Start-Sleep 600, sleep 600). The pane menu's Restart Pane, right under where Remove Pane is, ends it, not asked, and starts the shell again: the pane's buffer is back above a restored line, the pane's last command is typed at the new prompt without Enter, as a restore types it (the echo: the program, cut off, never finished), and once that is cleared the shell says it is in rp-<run>. The pane's menu has its previous commands still.",
+      "text": "The setting on, a new tab of a plain shell (PowerShell on Windows, /bin/bash on Linux, /bin/zsh on the Mac: its /bin/bash, 3.2, reports no last command, src-tauri/src/pty.rs BASH_LAST_COMMAND). The pane goes to a new folder rp-<run> (under the temp folder), runs an echo, then a program that keeps running (Start-Sleep 600, sleep 600). The pane menu's Restart Pane, right under where Remove Pane is, ends it, not asked, and starts the shell again: the pane's buffer is back above a restored line, the pane's last command is typed at the new prompt without Enter, as a restore types it (the echo: the program, cut off, never finished), and once that is cleared the shell says it is in rp-<run>. The pane's menu has its previous commands still.",
       "kind": "auto",
       "run": [
         { "method": "settings.set", "params": { "key": "rememberCommands", "value": true }, "expect": "true" },
         { "method": "tab.new", "platforms": ["windows"] },
-        { "method": "tab.new", "params": { "shell": "/bin/bash" }, "platforms": ["linux", "macos"] },
+        { "method": "tab.new", "params": { "shell": "/bin/bash" }, "platforms": ["linux"] },
+        { "method": "tab.new", "params": { "shell": "/bin/zsh" }, "platforms": ["macos"] },
         { "method": "harness.wait", "params": { "ms": 2000 } },
         { "method": "pane.run", "params": { "command": "New-Item -ItemType Directory -Force -Path \"$env:TEMP\\rp-{{run}}\" | Out-Null; Set-Location \"$env:TEMP\\rp-{{run}}\"" }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "command": "mkdir -p /tmp/rp-{{run}} && cd /tmp/rp-{{run}}" }, "platforms": ["linux", "macos"] },

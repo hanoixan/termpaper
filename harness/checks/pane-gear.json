@@ -136,7 +136,7 @@
           "params": {
             "shift": true
           },
-          "expect": "\"atPointer\":true,\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\",\"New V Split\",\"Mute Window Audio\",\"Pane Settings…\",\"Save Tab as Template…\",\"Save Window as Preset…\"\\],\"menu\":true,\"prevented\":true,\"reports\":\\[\\]"
+          "expect": "\"atPointer\":true,\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\",\"New V Split\",\"Restart Pane\",\"Mute Window Audio\",\"Pane Settings…\",\"Save Tab as Template…\",\"Save Window as Preset…\"\\],\"menu\":true,\"prevented\":true,\"reports\":\\[\\]"
         },
         {
           "method": "harness.shot"
@@ -397,7 +397,7 @@
           "params": {
             "shift": true
           },
-          "expect": "\"atPointer\":true,\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\",\"New V Split\",\"Mute Window Audio\",\"Pane Settings…\",\"Save Tab as Template…\",\"Save Window as Preset…\"\\],\"menu\":true,\"prevented\":true,\"reports\":\\[\\],\"selection\":false,\"sent\":\"\"\\}$"
+          "expect": "\"atPointer\":true,\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\",\"New V Split\",\"Restart Pane\",\"Mute Window Audio\",\"Pane Settings…\",\"Save Tab as Template…\",\"Save Window as Preset…\"\\],\"menu\":true,\"prevented\":true,\"reports\":\\[\\],\"selection\":false,\"sent\":\"\"\\}$"
         },
         {
           "method": "ui.key",
