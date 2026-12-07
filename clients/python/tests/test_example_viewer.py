@@ -33,7 +33,7 @@ def payloads(result, cmd):
 def test_text_mode_is_one_content_item_in_an_output_only_scope(photo):
     r = viewer("--mode", "text", photo)
     assert r.code == 0, r.err
-    assert r.heads == ["sc;k=KEY1", "mq;h=q1;r;c;cw;ch;dpr;cs", "c;k=KEY1;i=0;h=20", "sc;k=KEY1;x"]
+    assert r.heads == ["sc;k=KEY1", "mq;h=q1;r;c;cw;ch;dpr;cs", "c;k=KEY1;i=0;cb=19", "sc;k=KEY1;x"]
     content = payloads(r, "c")[0]
     assert content.startswith("<style>html,body{margin:0;") and '<img src="data:image/png;base64,' in content
     assert r.text.endswith("\n" * 20 + "photo.png  320x160  text\r\n\x1b[0m")
@@ -146,7 +146,7 @@ def test_a_tall_picture_takes_at_most_1000_rows(tmp_path):
     assert r.code == 0, r.err
     assert "cv;k=1;v=1;w=2;h=4096" in r.heads and "td;k=1;t=1;v=1;r=1000;c=1" in r.heads
     t = viewer("--mode", "text", path)
-    assert "c;k=KEY1;i=0;h=1000" in t.heads
+    assert "c;k=KEY1;i=0;cb=999" in t.heads
 
 
 def test_text_mode_gives_a_picture_of_unknown_size_12_rows(tmp_path):
@@ -154,7 +154,7 @@ def test_text_mode_gives_a_picture_of_unknown_size_12_rows(tmp_path):
     path.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', encoding="utf-8")
     r = viewer("--mode", "text", path)
     assert r.code == 0, r.err
-    assert "c;k=KEY1;i=0;h=12" in r.heads
+    assert "c;k=KEY1;i=0;cb=11" in r.heads
     assert '<img src="data:image/svg+xml;base64,' in payloads(r, "c")[0]
     assert r.text.endswith("\n" * 12 + "logo.svg  size unknown  text\r\n\x1b[0m")
 
@@ -162,7 +162,7 @@ def test_text_mode_gives_a_picture_of_unknown_size_12_rows(tmp_path):
 def test_rows_sets_the_height_in_text_mode(photo):
     r = viewer("--mode", "text", "--rows", "5", photo)
     assert r.code == 0, r.err
-    assert "c;k=KEY1;i=0;h=5" in r.heads and r.text.endswith("\n" * 5 + "photo.png  320x160  text\r\n\x1b[0m")
+    assert "c;k=KEY1;i=0;cb=4" in r.heads and r.text.endswith("\n" * 5 + "photo.png  320x160  text\r\n\x1b[0m")
 
 
 def test_an_error_from_the_real_canvas_exits_1_after_the_scope_ends(photo):

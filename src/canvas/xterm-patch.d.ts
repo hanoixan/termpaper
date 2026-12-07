@@ -4,6 +4,7 @@
  */
 import type { ITextureProvider } from './provider';
 import type { CellHit, DrawPen } from './types';
+import type { ContentLayers } from '../segment-manager';
 
 declare module '@xterm/xterm' {
   interface ITerminalOptions {
@@ -51,5 +52,7 @@ declare module '@xterm/addon-webgl' {
     setTextureProvider(provider: ITextureProvider | undefined): void;
     /** Termpaper canvas mode: draw the default background transparent (a background image shows through). */
     setTransparentBackground(on: boolean): void;
+    /** Termpaper line feed content under and over the text (RFC 8.4, vendor patch 34). */
+    setContentLayers(layers: ContentLayers | undefined): void;
   }
 }

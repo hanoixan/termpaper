@@ -1,0 +1,51 @@
+{
+  "about": "Line feed content's keys (RFC 8.2 to 8.4). `valid`: c bodies, the placement and blending they parse to (edges as wire text: \"-0\" counts from the end, \"\" is free) and the line feeds they reserve (8.3). `malformed`: c bodies a terminal ignores. `client`: the keys both clients send after k for a call ({\"end\": n} is end(n) in Python and TP_END(n) in C; null is None and TP_FREE), in their order: i, cb, ct, cl, cr (each only when not its default), nr, ov, m, nf, tn, a, j, ed, l, then the input keys.",
+  "valid": [
+    { "name": "the old h=10", "body": "c;k=1;i=0;cb=9", "placement": { "ct": "0", "cb": "9", "cl": "0", "cr": "-0", "nr": false, "ov": false }, "blend": { "m": { "kind": "any" }, "nf": false, "tn": false, "a": "fit", "j": "cc" }, "reserved": 10 },
+    { "name": "-0 is not 0", "body": "c;k=1;i=0;cb=-0;nr", "placement": { "ct": "0", "cb": "-0", "cl": "0", "cr": "-0", "nr": true, "ov": false }, "blend": { "m": { "kind": "any" }, "nf": false, "tn": false, "a": "fit", "j": "cc" }, "reserved": 0 },
+    { "name": "a footer over the latest output", "body": "c;k=1;i=0;ct=-2;cb=-0;nr;ov", "placement": { "ct": "-2", "cb": "-0", "cl": "0", "cr": "-0", "nr": true, "ov": true }, "blend": { "m": { "kind": "any" }, "nf": false, "tn": false, "a": "fit", "j": "cc" }, "reserved": 0 },
+    { "name": "a badge: free bottom and left", "body": "c;k=1;i=0;cb=;cl=;cr=-0;nr;ov", "placement": { "ct": "0", "cb": "", "cl": "", "cr": "-0", "nr": true, "ov": true }, "blend": { "m": { "kind": "any" }, "nf": false, "tn": false, "a": "fit", "j": "cc" }, "reserved": 0 },
+    { "name": "fitted, aligned left", "body": "c;k=1;i=0;cb=5;a=fit;j=lc", "placement": { "ct": "0", "cb": "5", "cl": "0", "cr": "-0", "nr": false, "ov": false }, "blend": { "m": { "kind": "any" }, "nf": false, "tn": false, "a": "fit", "j": "lc" }, "reserved": 6 },
+    { "name": "rows above the content are reserved too", "body": "c;k=1;i=0;ct=2;cb=4", "placement": { "ct": "2", "cb": "4", "cl": "0", "cr": "-0", "nr": false, "ov": false }, "blend": { "m": { "kind": "any" }, "nf": false, "tn": false, "a": "fit", "j": "cc" }, "reserved": 5 },
+    { "name": "from the anchor to the end may cross while it resolves", "body": "c;k=1;i=0;ct=5;cb=-0", "placement": { "ct": "5", "cb": "-0", "cl": "0", "cr": "-0", "nr": false, "ov": false }, "blend": { "m": { "kind": "any" }, "nf": false, "tn": false, "a": "fit", "j": "cc" }, "reserved": 0 },
+    { "name": "masks and blending", "body": "c;k=1;i=0;cb=3;m=d;nf;ed=t", "placement": { "ct": "0", "cb": "3", "cl": "0", "cr": "-0", "nr": false, "ov": false }, "blend": { "m": { "kind": "default" }, "nf": true, "tn": false, "a": "fit", "j": "cc" }, "reserved": 4 },
+    { "name": "tint implies nf", "body": "c;k=1;i=0;cb=3;m=#ff8800;tn;a=stretch", "placement": { "ct": "0", "cb": "3", "cl": "0", "cr": "-0", "nr": false, "ov": false }, "blend": { "m": { "kind": "rgb", "rgb": 16746496 }, "nf": true, "tn": true, "a": "stretch", "j": "cc" }, "reserved": 4 },
+    { "name": "a palette mask, columns from both ends", "body": "c;k=1;i=0;cb=1;m=4;cl=2;cr=-3", "placement": { "ct": "0", "cb": "1", "cl": "2", "cr": "-3", "nr": false, "ov": false }, "blend": { "m": { "kind": "palette", "index": 4 }, "nf": false, "tn": false, "a": "fit", "j": "cc" }, "reserved": 2 },
+    { "name": "an old h beside cb is unknown", "body": "c;k=1;i=0;h=7;cb=2", "placement": { "ct": "0", "cb": "2", "cl": "0", "cr": "-0", "nr": false, "ov": false }, "blend": { "m": { "kind": "any" }, "nf": false, "tn": false, "a": "fit", "j": "cc" }, "reserved": 3 },
+    { "name": "the largest edge", "body": "c;k=1;i=0;cb=65535", "placement": { "ct": "0", "cb": "65535", "cl": "0", "cr": "-0", "nr": false, "ov": false }, "blend": { "m": { "kind": "any" }, "nf": false, "tn": false, "a": "fit", "j": "cc" }, "reserved": 65536 }
+  ],
+  "malformed": [
+    { "name": "no cb", "body": "c;k=1;i=0" },
+    { "name": "an old h alone", "body": "c;k=1;i=0;h=10" },
+    { "name": "a plus sign", "body": "c;k=1;i=0;cb=+1" },
+    { "name": "a fraction", "body": "c;k=1;i=0;cb=1.5" },
+    { "name": "a sign alone", "body": "c;k=1;i=0;cb=-" },
+    { "name": "two signs", "body": "c;k=1;i=0;cb=--1" },
+    { "name": "past 65535", "body": "c;k=1;i=0;cb=100000" },
+    { "name": "a leading zero", "body": "c;k=1;i=0;cb=01" },
+    { "name": "ct below cb from the anchor", "body": "c;k=1;i=0;ct=5;cb=3" },
+    { "name": "ct below cb from the end", "body": "c;k=1;i=0;ct=-0;cb=-3" },
+    { "name": "ct from the end, cb from the anchor", "body": "c;k=1;i=0;ct=-2;cb=5" },
+    { "name": "cl right of cr", "body": "c;k=1;i=0;cb=1;cl=5;cr=3" },
+    { "name": "cl from the end, cr from the left", "body": "c;k=1;i=0;cb=1;cl=-1;cr=4" },
+    { "name": "an empty value on another key", "body": "c;k=1;i=0;cb=1;l=" },
+    { "name": "a bad mask", "body": "c;k=1;i=0;cb=1;m=x" },
+    { "name": "a bad scale", "body": "c;k=1;i=0;cb=1;a=big" },
+    { "name": "a bad justification", "body": "c;k=1;i=0;cb=1;j=zz" },
+    { "name": "a bad edge mode", "body": "c;k=1;i=0;cb=1;ed=q" },
+    { "name": "nr with a value", "body": "c;k=1;i=0;cb=1;nr=1" },
+    { "name": "ct from the end at its largest, cb from the anchor", "body": "c;k=1;i=0;cb=65535;ct=-65535" }
+  ],
+  "client": [
+    { "name": "the defaults: ten reserved rows", "args": {}, "keys": "i=0;cb=9", "lineFeeds": 10 },
+    { "name": "the old rows=4", "args": { "cb": 3 }, "keys": "i=0;cb=3", "lineFeeds": 4 },
+    { "name": "a footer", "args": { "ct": { "end": 2 }, "cb": { "end": 0 }, "reserve": false, "over": true, "lifetime": "r" }, "keys": "i=0;cb=-0;ct=-2;nr;ov;l=r", "lineFeeds": 0 },
+    { "name": "a badge", "args": { "cb": null, "cl": null, "reserve": false, "over": true }, "keys": "i=0;cb=;cl=;nr;ov", "lineFeeds": 0 },
+    { "name": "columns and a free right side", "args": { "cb": 1, "cl": 4, "cr": null }, "keys": "i=0;cb=1;cl=4;cr=", "lineFeeds": 2 },
+    { "name": "fitted", "args": { "cb": 5, "scale": "fit", "justify": "lc" }, "keys": "i=0;cb=5;a=fit;j=lc", "lineFeeds": 6 },
+    { "name": "blending", "args": { "cb": 2, "mask": "d", "no_fg": true, "edges": "t" }, "keys": "i=0;cb=2;m=d;nf;ed=t", "lineFeeds": 3 },
+    { "name": "tinted", "args": { "cb": 2, "tint": true }, "keys": "i=0;cb=2;tn", "lineFeeds": 3 },
+    { "name": "rows above it reserved too", "args": { "ct": 2, "cb": 4 }, "keys": "i=0;cb=4;ct=2", "lineFeeds": 5 },
+    { "name": "end-tied reserves nothing, nr or not", "args": { "cb": { "end": 0 } }, "keys": "i=0;cb=-0", "lineFeeds": 0 }
+  ]
+}

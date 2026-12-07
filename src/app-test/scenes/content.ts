@@ -470,3 +470,43 @@ async function pixels(clip: { x: number; y: number; width: number; height: numbe
   const { data } = await cdp<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 } });
   return data;
 }
+
+/**
+ * Content under the text (RFC 8.4): masked.py places a page under a coloured bar. Its frame lies under the
+ * pane's canvas, whose default background is transparent meanwhile; whatever is topmost where the page is, is its
+ * shield (over the WebGL addon's link layer, a canvas at z-index 2 that took real presses before: focus.json
+ * by-hand).
+ */
+export async function underText(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('underText');
+  await newTab(ctx);
+  const w = ctx.main;
+  const leaf = leafOf(ctx);
+  await w.run(0, `python ${examples()}\\masked.py`);
+  await c.step('the program ends', () => w.waitForBuffer(0, /^more plain text/m, 30000));
+  const items = await c.step('two items under the text', () => until(() => {
+    const found = [...leaf.container.querySelectorAll<HTMLElement>('.termpaper-content-item.termpaper-content-under')];
+    return found.length >= 2 ? found : null;
+  }, 'two items under the text', 10000, 50));
+  if (!items) return c.result();
+  const picture = items[1]!.querySelector<HTMLElement>('.termpaper-content-frame')!;
+  c.ok(getComputedStyle(picture).zIndex === '-1', 'the page is not under the canvas');
+  c.ok(leaf.renderer.transparentBackground, 'the pane\'s default background is not transparent');
+  // A live page, in a tab of its own: the topmost element over it is its shield.
+  await newTab(ctx);
+  const live = leafOf(ctx);
+  await w.run(0, `python ${examples()}\\..\\harness\\checks\\assets\\focus_pages.py`);
+  await c.step('the focus pages show', () => w.waitForBuffer(0, /^focus-pages ready/m, 30000));
+  const shield = await c.step('a live page\'s shield', () => until(() => {
+    const all = [...live.container.querySelectorAll<HTMLElement>('.termpaper-content-under [data-termpaper-shield]')];
+    return all[all.length - 1] ?? null;
+  }, 'a shield', 10000, 50));
+  if (shield) {
+    const r = shield.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    c.ok(top === shield, `the topmost element over the page is ${top?.className || top?.tagName}, not its shield`);
+  }
+  await w.input.key('Ctrl+C');
+  await w.input.key('Ctrl+C');
+  return c.result();
+}

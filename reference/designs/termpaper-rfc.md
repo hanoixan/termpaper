@@ -4,6 +4,9 @@
 
 Pre-RFC draft, 2026-11-17. Not yet released.
 
+**Changes since 2026-11-17.**
+- **Line feed content placement (8, 8.2 to 8.5, new; wire change):** `c` places content by a rectangle of four inclusive edges, `ct`, `cb`, `cl` and `cr`: rows of its span, counted from its anchor row or (with a sign, `-0` the last) from its end row, the lowest the cursor has reached; columns from the left or the right; an empty value leaves a side free, to the page's natural size. `h` is gone: `h=N` is `cb=N-1`, and a `c` without `cb` is malformed. Content reserves `cb + 1` rows only when both row edges count from the anchor and `nr` is not set. Content now lies under the text by default (`ov` puts it over), with a texture's blend keys: `m` (the matching cell background is transparent over it), `nf`, `tn`, `a` and `j`; `ed` is accepted and ignored. An ended item's still holds only what was on the screen. 3.1 allows empty values where a key's definition says so. The default placement, `cb=9`, looks as `h=10` did.
+
 **Changes since 2026-10-22.**
 - **Input to pages (7.4, new):** a page has first focus (the default: it is offered the keys, pointer events and wheel turns over it, no click needed, and claims or leaves each) or modal focus (as before: a click gives it the keyboard). Its program states the mode, the kinds it accepts (`fo`, `ac` on `c` and `cv`), and whether it routes each event itself (`rf`, with the new `ie`, `ir` and `ia`). A page is offered only kinds it has a handler for, so a page that knows nothing of this behaves as before. Output-only scopes have modal focus only. 11 and 11.3 say what first focus does to keystrokes.
 
@@ -83,6 +86,10 @@ In examples, `E]` is ESC `]` (0x1B 0x5D), `\a` is BEL (0x07), `E[` is ESC `[`, a
 | Focus mode | How a page gets input (7.4): **first focus**, offered the input over it without a click, or **modal focus**, input only once the user gives it the keyboard |
 | Offer, claim | Under first focus the terminal offers a page each event of a kind it accepts; the page claims it, and keeps it, or leaves it to the terminal (7.4) |
 | Key page | The page a pane's keys are offered to under first focus (7.4) |
+| Span, anchor row, end row | Line feed content's rows: from the line it was placed on (the anchor row, row 0) to the lowest line the cursor has reached since (the end row) (8.2) |
+| Rectangle | Where line feed content lies: from row `ct` to row `cb` of its span, and from column `cl` to column `cr`, inclusive (8.2) |
+| End-tied, anchored | Line feed content with a row edge counted from the end row, which moves or grows as the program prints; content whose row edges count from the anchor, which scrolls with its rows (8.2) |
+| Natural size | The size a page's document takes, laid out within its rectangle's constrained sides; a free side takes it (8.2) |
 
 ### 1.3 Overview
 
@@ -260,6 +267,7 @@ command  = 1*2( %x61-7A )         (one or two lowercase letters)
 ```
 
 - **Keys and values** consist of printable ASCII (0x20–0x7E), excluding `;`, `=` and `:`. A key without `=` is a **flag**. Keys may appear in any order, and a key given twice takes its last value.
+- **Empty values.** A key followed by `=` and nothing has an **empty value**. A key's definition says whether an empty value is allowed; where it does not, the message is malformed. Only the four edges of `c` allow one (8.2).
 - **Unknown keys** MUST be ignored. Applications rely on this to probe for features (5.3).
 - **Unknown commands** MUST be ignored.
 - **Malformed messages** MUST be ignored as a whole. A message is malformed when it lacks a required key, has a value out of range or of the wrong form, or lacks a scope key where one is required.
@@ -269,6 +277,7 @@ command  = 1*2( %x61-7A )         (one or two lowercase letters)
 Every numeric value is a decimal integer without sign or leading `+`, unless its key defines otherwise. The exceptions are:
 - `cw`, `ch` and `dpr` in `mr`, which may have a decimal fraction (5.2);
 - `o` in `d` and `dr`, whose parts may be negative (9.4);
+- `ct`, `cb`, `cl` and `cr` in `c`, which may carry a sign, `-0` included (8.2);
 - hashes, which are hexadecimal (6.5).
 
 ### 3.3 Payload
@@ -341,6 +350,7 @@ Output can make a terminal hold pages, images, blobs and messages. Every resourc
 | A canvas page that has not loaded | Holds 1024 messages or 16 MiB for it (blobs not counted), and waits 10 s for it to load | The same | Past what it holds, the terminal reads the PTY more slowly until the page loads; nothing is dropped. A page not loaded within 10 s ends, as by a live-page limit |
 | Textures | 4096 per pane, across scopes | 4096, less what the pane's other scopes hold | The `td` is refused: `le` |
 | Canvas size | 4096 × 4096 pixels | 4096 × 4096 | Malformed, and ignored (9.2) |
+| A free side of line feed content (8.2) | 8192 CSS px, or the pane's extent on that axis if more | The same | Shown at the limit, clipped |
 | `dr` size | The screen's width; the screen's height or 1000 rows, whichever is more | The same | The `dr` MAY be ignored as a whole (9.5) |
 | `x` from programs | 1000 messages and 8 MiB a second, per pane | The same | The terminal reads the PTY more slowly until the rate falls back; nothing is dropped |
 | Events waiting for `ir` (7.4) | 256 per scope | 256 | Further pointer moves are dropped; keys and buttons wait their turn, so nothing typed is lost |
@@ -350,7 +360,7 @@ Output can make a terminal hold pages, images, blobs and messages. Every resourc
 **Ending live pages.** A canvas, or line feed content, is a live page from its `cv` or `c` until it ends (8, 9.8). A page that has ended but still runs, such as a canvas waiting for its first frame to freeze, still counts.
 - **A program's own limit.** A scope past its own limit ends one of its own pages. A terminal MUST NOT end another scope's page for it.
 - **Shared totals.** Past the pane's total, the terminal ends a page of any scope in the pane. A terminal MAY also keep a total across panes (Termpaper: per window, B.2), no lower than one pane's; past it, it ends a page of any pane.
-- **Which page.** The terminal SHOULD end the page with the highest score: (rows from the bottom of the buffer + 1) × the time since the page was last on screen. A page's rows are its content's last row, or its canvas's lowest bound cell, counted from the bottom of the buffer that holds them: the normal buffer's pages keep their distance while the alternate buffer is shown. A page on screen scores 0, so pages on screen end last. A page with no row or bound cell in either buffer counts as farther back than the normal buffer's first line. Among equal scores, the oldest page ends. A page that has ended and still runs ends before any other.
+- **Which page.** The terminal SHOULD end the page with the highest score: (rows from the bottom of the buffer + 1) × the time since the page was last on screen. A page's rows are its content's rectangle's last row (end-tied content is on the screen), or its canvas's lowest bound cell, counted from the bottom of the buffer that holds them: the normal buffer's pages keep their distance while the alternate buffer is shown. A page on screen scores 0, so pages on screen end last. A page with no row or bound cell in either buffer counts as farther back than the normal buffer's first line. Among equal scores, the oldest page ends. A page that has ended and still runs ends before any other.
 
 **Output-only scopes have no timeout.** They have no heartbeat to lapse (6.6). One ends only by a prompt mark (9.8), by `sc;…;x` or its key opening a scope again (6.2), with the pane's process, or, past the pane's open scopes, to make room for a new one (the table). Until then, only the live-page limits end its pages.
 
@@ -688,8 +698,8 @@ Pages of output-only scopes always have modal focus: they have no program to rou
 - **not accepted:** the terminal's own, as if the page were not there (a press starts a text selection, the wheel scrolls).
 
 **Over the page.**
-- **Pointer and wheel.** Over line feed content's rows, or over a canvas page's interactive cells (9.11, which also gives the canvas position). A press the page claims makes it the target of the following moves and the release, as 9.11 says; a press it leaves captures nothing. Either way an offered press is the user's act on the page's pane: the terminal gives the pane the keyboard (from another pane, or from a page with modal focus), and the page none unless it takes modal focus with it. Anything with the terminal's selection modifier held (Termpaper: Shift) is never offered.
-- **Keys.** The terminal keeps the keyboard, so keys go to the pane's **key page**: a page with modal focus, if there is one (it has the keys natively, and no first-focus page is offered them); otherwise, among the first-focus pages of the pane's live handshake scopes that accept keys and have a key handler, the one under the pointer, or else the newest with a row or cell on screen. After the shell's prompt mark a scope's pages are offered no keys until the scope is heard from again (its next heartbeat), so a program that died without ending its scope is not offered the shell's keys until it lapses. Keys bound to a terminal command, keys that type nothing on their own (a modifier alone), key releases, pastes and text from an input method are never offered.
+- **Pointer and wheel.** Over line feed content's rectangle, where its page is (not a gap `fit` leaves, 8.2), under the text or over it, or over a canvas page's interactive cells (9.11, which also gives the canvas position). A press the page claims makes it the target of the following moves and the release, as 9.11 says; a press it leaves captures nothing. Either way an offered press is the user's act on the page's pane: the terminal gives the pane the keyboard (from another pane, or from a page with modal focus), and the page none unless it takes modal focus with it. Anything with the terminal's selection modifier held (Termpaper: Shift) is never offered.
+- **Keys.** The terminal keeps the keyboard, so keys go to the pane's **key page**: a page with modal focus, if there is one (it has the keys natively, and no first-focus page is offered them); otherwise, among the first-focus pages of the pane's live handshake scopes that accept keys and have a key handler, the one under the pointer, or else the newest with part of its rectangle or a cell on screen. After the shell's prompt mark a scope's pages are offered no keys until the scope is heard from again (its next heartbeat), so a program that died without ending its scope is not offered the shell's keys until it lapses. Keys bound to a terminal command, keys that type nothing on their own (a modifier alone), key releases, pastes and text from an input method are never offered.
 
 **The page's answer.** A page answers each offer at once: it claims the event, leaves it, or, for a press only, takes modal focus with it (the user's own press, which the terminal received first, 11.3). A page that does not answer within 200 ms leaves the event; one that has not answered three offers in a row is offered nothing more until it answers, registers a handler again, or 10 s have passed (then one more unanswered offer skips it again), and meanwhile is given nothing either: its events are the terminal's, as for a kind it does not accept. Keys are settled in order: the terminal writes nothing typed to the PTY, a paste included, while an earlier key of the pane still waits for its answer.
 
@@ -705,7 +715,7 @@ SOH 1338;ia;k=<short id>;n=<seq>;c=<y|n|t> BEL                                  
   - keys: `key` and `code` (as the browser names them), `typed` (exactly what the terminal would have written to the PTY for the key, in its current modes: `"\u001b[A"` for Up, `"\u001bOA"` in application cursor mode, `"\u001b[13;5u"` for Ctrl+Enter under the kitty keyboard protocol; under win32-input-mode, which only ConPTY asks for and reads, the key's bytes without it, which is what the program reads of the key), `alt`, `ctrl`, `shift`, `meta`, `repeat`;
   - pointer moves and buttons: `type` (`move`, `enter`, `leave`; `down`, `up`, `cancel`), `x`, `y`, `button`, `buttons`, `pointerType`, the modifiers, and `t`;
   - the wheel: `x`, `y`, `dx`, `dy`, `mode` (0 pixels, 1 lines, 2 pages), the modifiers, and `t`.
-  - `x` and `y` are CSS pixels from line feed content's top-left corner, or canvas pixels (9.11), fractions allowed. `t` is the canvas texture under the pointer (`null` in line feed content, and for a captured pointer off the texture).
+  - `x` and `y` are CSS pixels of line feed content's own layout, from its top-left corner, before `a` scales it (8.2), or canvas pixels (9.11), fractions allowed. `t` is the canvas texture under the pointer (`null` in line feed content, and for a captured pointer off the texture).
 - **`ir`** routes it, or a run of them (`n=40-45`): `p` to the page, which answers with `ia`; `c` to the console, as if the page were not there (the wheel scrolls; a key is the program's already, in `ie`, and it types it itself); `d` nowhere. `ir` is hashed like any other output message (6.5).
 - **`ia`** is the page's answer to an event routed `p`: `y` claimed (or a press that took modal focus), `n` left, `t` no answer in 200 ms, or the page ended first. `t` counts as left.
 - **Ctrl+C** (and Ctrl+Z and Ctrl+\ where they are signals) is offered like any key: a page may keep it, and one no page keeps interrupts as usual. A program whose pages are offered it MUST turn its terminal's own handling of these keys off (a tty's ISIG, a console's processed input) while it has a first-focus page that takes keys, so the key reaches the page first, and raise the signal itself for one no page keeps, promptly even while it is busy; the clients do (B.4). A program that cannot (one that reads its input only now and then) sends `sk=0` on the page's `c` or `cv`: the terminal then never offers or routes these keys for it; they are typed, and the tty or console makes them signals as in any terminal.
@@ -720,51 +730,165 @@ Without `rf`, the terminal asks the page itself and the program hears nothing ne
 ## 8. Line feed mode: `c`
 
 ```
-E]1338;c;k=<scope>;i=<content>;h=<rows>[;l=<f|r>][;z][;p]:<base64 html> ST
+E]1338;c;k=<scope>;i=<content>;cb=[<edge>][;ct=[<edge>]][;cl=[<edge>]][;cr=[<edge>]][;nr][;ov]
+        [;m=<mask>][;nf][;tn][;a=<scale>][;j=<hv>][;ed=<modes>][;l=<f|r>][;z][;p]:<base64 html> ST
+
+edge = [ "-" ] 1*5DIGIT          0–65535, either sign; "-0" is not "0"
 ```
 
 | Key | Req | Value | Meaning |
 |---|---|---|---|
 | `k` | yes | | Scope. Content always belongs to a scope; an output-only scope (6.2) is enough for content the program never talks to |
 | `i` | yes | 0–65535 | Content id |
-| `h` | yes | 1–65535 | Rows the content occupies |
+| `cb` | yes | edge, or empty | The content's last row (8.2). Empty: free |
+| `ct` | no | edge, or empty; default `0` | Its first row |
+| `cl` | no | edge, or empty; default `0` | Its first column |
+| `cr` | no | edge, or empty; default `-0` | Its last column |
+| `nr` | no | flag | No reserved rows: the program prints no line feeds (8.3) |
+| `ov` | no | flag | Over: drawn over the text. Without it, under the text (8.4) |
+| `m` | no | as `td` (9.3); default `*` | Under the text only: the cells whose background the content shows through (8.4). Ignored with `ov` |
+| `nf` | no | flag | The glyphs of cells in the rectangle are not drawn (8.4) |
+| `tn` | no | flag | Tint: the content's alpha painted in each cell's foreground colour. Implies `nf` (8.4) |
+| `a`, `j` | no | as `td`; default `fit`, `cc` | How the page's natural size is scaled and placed in the rectangle (8.2) |
+| `ed` | no | as `td` | Accepted and ignored |
 | `l` | no | `f` or `r` | Lifetime: what happens when the item ends (below). `f`: it freezes to a still. `r`: it is removed. Default `f`; any other value is `f` |
-| `fo`, `ac`, `rf` | no | | Input: focus mode, kinds accepted, route first (7.4). Default first focus, every kind, not routed |
+| `fo`, `ac`, `rf`, `sk` | no | | Input: focus mode, kinds accepted, route first, signal keys (7.4). Default first focus, every kind, not routed |
 | `z`, `p`, `q` | no | flags | Compression and multipart (3.6) |
 
-**Placing content.**
-1. **Column 1.** The program MUST send `c` with the cursor in column 1. If the cursor may be elsewhere, it prints CR LF first.
-2. **The anchor.** The terminal anchors the content to the cursor's line, identified by its position in the buffer (scrollback included), not in the viewport.
-3. **The rows.** The program MUST follow `c` with `h` line feeds, so that the rows exist and the cursor moves below them. The terminal does not move the cursor. In a terminal without the protocol, those line feeds leave `h` blank rows, which is the fallback.
+**Malformed** (3.1: ignored as a whole):
+- a missing `cb`;
+- an edge not of the form above, or past 65535 (`+1`, `1.5`, `-`, `--1`, `100000`);
+- an empty value on any key other than the four edges;
+- the static errors of 8.2;
+- an `m`, `a`, `j` or `ed` that `td` would not accept.
 
-**Showing content.** The payload is shown as the body of an HTML document in a sandboxed frame (11).
-- The frame is `h` rows tall and as wide as the pane, and follows its anchor line as the buffer scrolls.
-- A `c` without a valid `h` MUST be ignored.
+`h` is not a key of `c`. A `c` that carries it gets the unknown-key rule (3.1), so `h` is ignored, and without `cb` the `c` is malformed. What `h=N` was is `cb=N-1`.
+
+**Placing content.**
+1. **Column 1.** Unless the content reserves no rows (8.3), the program MUST send `c` with the cursor in column 1. If the cursor may be elsewhere, it prints CR LF first.
+2. **The anchor.** The terminal anchors the content to the cursor's line, identified by its position in the buffer (scrollback included), not in the viewport. That line is row 0 of the content's **span**.
+3. **The rows.** Where the content reserves rows, the program MUST follow `c` with the line feeds 8.3 gives, so that the rows exist and the cursor moves below them. The terminal does not move the cursor.
+
+**Showing content.** The payload is shown as the body of an HTML document in a sandboxed frame (11). The frame is laid out at the page's natural size and shown in the content's rectangle (8.2), under or over the text (8.4). It follows the rectangle as the buffer scrolls, the program prints and the page's size changes.
 
 **Replacing content.** A scoped `c` whose `i` already exists replaces that item: the old item ends (below), and the new content anchors where the new `c` is sent.
 
 **Removing content.** Content is removed, and its channel ended (7.3), when:
-- its rows are erased (ED, or the screen is cleared);
-- its anchor line leaves the scrollback;
-- the user dismisses it.
+- **its rows are erased.** ED 0 and ED 1 remove content whose rectangle's top row is in the erased range. ED 2 and ED 3 remove content with any row of its rectangle on the screen; end-tied content (8.2) always has its end row on the screen, so a screen clear removes it. EL removes nothing;
+- **its anchor line leaves the scrollback.** This applies to content with a row edge counted from the anchor, a free one included, and to stills: a still goes when its own top line leaves. Content whose two row edges both count from the end stays; its span's top becomes the buffer's first line;
+- **the user dismisses it.**
 
 Removing content leaves its rows in the buffer.
 
 **Ending content.** An item ends when its scope ends (`sc;…;x`, the same key opening a scope again, a lapse (6.6), the pane's process exiting, or a prompt mark ending an output-only scope, 9.8), when its channel ends (`e`, either side), or when content with the same `i` replaces it. It then follows its `l`:
-- `f`: it freezes. The terminal replaces the page with a still image of it, at the same rows and size and with its own transparency, and destroys the page. Until the still is ready the page stays in place, but nothing is sent to or from it.
-- `r`: it is removed, and its rows are erased to blank. Those rows may then collapse (8.1).
+- `f`: it freezes (8.5). The terminal replaces the page with a still image of it, with its own transparency, and destroys the page. Until the still is ready the page stays in place, but nothing is sent to or from it.
+- `r`: it is removed, and the rows it reserved (8.3) are erased to blank. Those rows may then collapse (8.1).
 
 An item that has ended is never live again. Removing content for the reasons above (erased rows, the anchor leaving the scrollback, the user dismissing it) removes it without a still, whatever its `l`.
 
-**Screen buffers.** Content placed on the alternate screen buffer is removed when that buffer is left. Content on the main buffer MUST NOT be shown while the alternate buffer is displayed.
+**Screen buffers.** Content placed on the alternate screen buffer is removed when that buffer is left. Content on the main buffer MUST NOT be shown while the alternate buffer is displayed. On the alternate screen the end row soon reaches its bottom, and stays there.
 
 ### 8.1 Collapsing rows
 
 A terminal MAY delete the blank rows that removed `l=r` items leave (8, 9.8), so that what follows them moves up:
-- **Marking.** When an `l=r` item is removed, the rows it covered are marked: the content's `h` rows, or each row that had a cell bound to the canvas. The marks follow their rows as the buffer scrolls, reflows and resizes.
-- **Collapsing.** At the next shell prompt mark (OSC 133;A, OSC 7 or OSC 9;9), the terminal deletes each marked row that is entirely blank (spaces only, with default attributes), is not a wrapped continuation, is not covered by other content, and lies above the cursor's row. Everything below moves up. A row written to since it was marked is therefore kept.
+- **Marking.** When an `l=r` item is removed, the rows it covered are marked: the rows the content reserved (8.3; none if it reserved none), or each row that had a cell bound to the canvas. The marks follow their rows as the buffer scrolls, reflows and resizes.
+- **Collapsing.** At the next shell prompt mark (OSC 133;A, OSC 7 or OSC 9;9), the terminal deletes each marked row that is entirely blank (spaces only, with default attributes), is not a wrapped continuation, is covered by no content's rectangle, and lies above the cursor's row. Everything below moves up. A row written to since it was marked is therefore kept.
 - **When nothing collapses.** A terminal MUST NOT collapse rows on the alternate screen, or while a draw run is open (9.4), since deleting rows would move cells under its pen. It SHOULD NOT collapse where deleting rows would put it out of step with what draws the prompt: a line editor that tracks absolute positions through an intermediate copy of the screen, such as ConPTY's.
 - **Expiry.** Marks are dropped at the first prompt mark, whether or not their rows were deleted, and 60 seconds after they were made if no prompt mark comes.
+
+
+### 8.2 The rectangle
+
+**The span.** The content's span runs from its **anchor row** (row 0) to its **end row**. The end row is the lowest buffer line the cursor has reached since the content was placed. It moves down as the program prints and never up. It stops moving at a shell prompt mark (OSC 133;A, OSC 7, OSC 9;9), and moves again once the scope is heard from again (its next heartbeat). The view does not matter: rows are the live buffer's, even while the user has scrolled back.
+
+**Edges are rows and columns, inclusive.**
+- **Rows.** `n` (0, 1, …) is the `n`th row of the span, counted down from the anchor row. `-n` (`-0`, `-1`, …) is the `n`th row counted up from the end row: `-0` is the end row itself. A row counted from the end never lies above the anchor row: it is clamped to row 0.
+- **Columns.** `n` is the pane's column `n`, counted from the left (0 the first). `-n` counts from the right (`-0` the last).
+- **The rectangle** runs from the top of row `ct` to the bottom of row `cb`, and from the left of column `cl` to the right of column `cr`. `ct=0;cb=9` is 10 rows. `cl=0;cr=-0` is the pane's width.
+- **End-tied and anchored.** Content with a row edge counted from the end (`ct` or `cb` negative) is **end-tied**: it moves or grows as the program prints. Content whose row edges are all counted from the anchor (or free) is **anchored**: it scrolls with its rows, as content always has.
+
+**Resolution**, with `A` the anchor line, `E` the end row and `C` the pane's columns:
+
+```
+row(+n)    = A + n
+row(-n)    = max(A, E - n)
+column(+n) = n
+column(-n) = C - 1 - n
+```
+
+**`ct` is the upper side.**
+- **Static errors** (malformed):
+  - both row edges counted the same way, with `ct` below `cb` (`ct=5;cb=3`, `ct=-0;cb=-3`);
+  - `ct` counted from the end and `cb` from the anchor (`ct=-2;cb=5`). The two would cross as soon as the program prints.
+  - The same rules hold for `cl` right of `cr`.
+- **Resolved errors.** `ct` counted from the anchor and `cb` from the end can resolve with `ct` below `cb` (`ct=5;cb=-0` while the program has printed 3 rows). Columns can cross on a narrow pane. Such content is live but not shown, and shows once it resolves in order.
+
+**Defaults are per side:** `ct=0`, `cl=0`, `cr=-0`. `cb` has none.
+
+**Free sides take the page's natural size.** A key with an empty value (`ct=`) leaves its side free.
+- **One side free:** the free edge lies the page's natural extent from the other edge (below `ct`, above `cb`, right of `cl`, left of `cr`).
+- **Both sides of an axis free:** the rectangle starts at row 0 or column 0 and is the natural extent long.
+- **The natural size** is the size in CSS pixels the page's document takes when laid out within the constrained sides. On a constrained axis it is the rectangle's extent. On a free axis it is what the content needs: its width as CSS `fit-content` within the pane's width, its height as laid out.
+- **The page states or reports it** (Termpaper: B.3), and the terminal follows it as it changes.
+- **The cap.** A free extent is at least 1 CSS pixel and at most 8192 CSS pixels or the pane's extent on that axis, whichever is more (3.8). A free edge need not lie on a cell boundary.
+
+**Scaling (`a`, `j`).**
+- The page, at its natural size `w × h`, is placed in the rectangle by 9.7.2's geometry, with the rectangle in place of `C·cw × R·ch`.
+- On a free axis, the rectangle's extent is the natural extent times the scale of the constrained axis (`fit`, `fill`), or times 1 (`stretch`, or both axes free).
+- Where the page does not reach (a gap `fit` leaves), nothing of it is drawn, and the pointer there is not over the page (7.4). `fill` is clipped to the rectangle.
+- A page with no stated size, on two constrained axes, is laid out at the rectangle's size, so `a` and `j` change nothing.
+
+**Clipping.** The rectangle is clipped to the pane's screen area as the view shows it. Columns past the pane are cut off.
+
+**Examples.**
+
+| Keys | What it does |
+|---|---|
+| `cb=9` | 10 rows from the anchor, the pane's width, scrolling away with its rows (what `h=10` was) |
+| `cb=-0;nr` | The whole span the program has printed, growing as it prints. Scrolled back, it may be very long |
+| `ct=-9;cb=-0;nr` | The span's last 10 rows: a band following the output's end |
+| `ct=-2;cb=-0;nr;ov` | A 3-row footer over the program's latest output |
+| `cb=;cl=;cr=-0;nr;ov` | A badge at the anchor row's right end, as wide and tall as its page |
+| `cb=5;a=fit;j=lc` | 6 reserved rows, a page of a stated size fitted into them and aligned left |
+
+### 8.3 Reserving rows
+
+- **Which content reserves rows.** Content reserves rows when both row edges are counted from the anchor (`0 ≤ ct ≤ cb`, `ct` defaulting to 0) and it has no `nr`. The program then prints `cb + 1` line feeds after `c`. Rows `0` to `cb` then exist, and the cursor sits just below the content. With `ct > 0` the rows above the content are reserved too, as blank rows; otherwise the cursor would end inside the content.
+- **Other content reserves nothing**, whatever `nr` says:
+  - **End-tied:** its bottom follows the output, so line feeds would only make it grow.
+  - **A free `cb`:** the program cannot know the height in advance. It may reserve rows itself after `placed` tells it the height (B.3).
+- **With `nr`**, content whose rows are all counted from the anchor reserves none. It lies over or under the text already there, and under text printed there later. Collapsing marks no rows for it (8.1). Its cursor may be in any column.
+- **The fallback.** In a terminal without the protocol, reserved rows are blank rows, as before; content that reserves none has no fallback.
+
+### 8.4 Order and blending
+
+**Order.**
+- **Under the text** (the default). The content is drawn under the pane's text layer. Each cell's background is drawn over it where the mask does not match. Above it come the glyphs, decorations, bound textures, the selection, the cursor and highlights. Reserved rows are blank, so content in them looks as it would over the text.
+- **Over the text** (`ov`). The content is drawn over everything in its rectangle. `m` is ignored.
+- **Among items.** Within each order, newer content is drawn over older. The terminal's own view of one page (Termpaper's maximize) is over all of them.
+
+**Blending.** The keys mean what they mean for a texture (9.3, 9.7), with the content's rectangle in place of a texture's cells.
+
+| Key | Under the text | Over the text |
+|---|---|---|
+| `m` | Tested on each cell's stored background (9.7.1's rules) whenever the cell is drawn. The matching background colour counts as transparent, as in canvas mode: there the cell draws no background and the content shows. Elsewhere the cell's background, the default included, is drawn over the content. Text draws over it everywhere | Ignored |
+| `nf` | The glyphs in the rectangle are not drawn; decorations are; under the block cursor the glyph is drawn | The same |
+| `tn` | Each pixel is `mix(background, foreground, a)`, `a` the content's alpha (9.7.4). Implies `nf` | The same |
+| `a`, `j` | 8.2 | 8.2 |
+| `ed` | Ignored | Ignored |
+
+- **Content alpha.** Unlike a texture (9.7.4), content does not blend over the matching cell's own colour: where the page itself is transparent, the pane's default background shows.
+- **Overlapping masks.** Where several items under the text cover a cell, the topmost one's mask decides it.
+- **Partial cells.** A cell any part of which the rectangle covers counts as covered for `m` and `nf`.
+- **Input.** A page under the text still takes the input over its rectangle (7.4). A backdrop meant to leave presses to text selection SHOULD be made with `ac` without `b`.
+- **Updating.** Content that changes often SHOULD be updated with `x`, or made with `l=r`. Each replacement of `l=f` content leaves a still.
+
+### 8.5 Content that ends
+
+When content ends with `l=f`, its still holds only what was on the screen at that moment: the part of its rectangle within the screen's rows (the buffer's last rows), not the part in the scrollback.
+- **The still** is anchored to the buffer line of its own top row and scrolls with it. It keeps the content's order, mask, `nf` and scale, and no longer follows the output, the end row or the page's size.
+- **The rest of the span shows nothing of the content.** Its rows show their own text and backgrounds, as if no content had been there. Reserved rows show blank, and `nf` no longer hides their glyphs.
+- **Content with nothing on the screen** when it ends (it has scrolled back) keeps a still of at most one screen's height: its rectangle's last rows. The rows above that show nothing of it, as above.
 
 ---
 
@@ -935,6 +1059,8 @@ The mask is tested once, when a character is printed. A cell whose background do
 
 Inverse (SGR 7) does not affect the test.
 
+Line feed content's mask (8.4) is tested the same way, but as each cell is drawn, not when it is printed: content binds no cells.
+
 #### 9.7.2 Geometry, scaling and edge modes
 
 For a texture of `R` rows and `C` columns, a source rectangle of `w × h` pixels, and a cell size of `cw × ch`:
@@ -1078,7 +1204,7 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
 |---|---|
 | SGR | Applies as usual. The stored background decides the mask; the foreground colour is used unless `nf` or `tn` |
 | Alternate screen | Both modes work there. Content and bindings on the alternate buffer go with it when it is left |
-| Line feed content over bound cells | Content covers whatever cells its rows hold |
+| Line feed content and the cells under it | Content over the text covers the cells of its rectangle; content under it shows through them by its mask (8.4) |
 | Selection and copy | Copy the text, never images |
 | Session save and restore | A terminal MAY save and restore content and bindings. One that does not restores the text and colours, which show the fallback. Restored items belong to no live scope |
 | Several programs in one pane | Each has its own scope, and names it on every message (3.7) |
@@ -1140,7 +1266,7 @@ When consent is granted always, or for a pane, it is granted to the output, not 
 ### 11.3 Spoofing
 
 A page draws whatever it likes inside the rows or cells it is given, and output can put those rows and cells over text the user trusts:
-- **Painting over text.** A canvas drawn in a run, for instance a fake prompt in a custom font, or line feed content placed after a cursor move, can cover a URL, a file name, a command's real output or the shell's prompt with a picture of other text. Copying from the screen always yields the real text (10). Terminals SHOULD let the user reveal the plain text under bound cells and content.
+- **Painting over text.** A canvas drawn in a run, for instance a fake prompt in a custom font, or line feed content placed after a cursor move, can cover a URL, a file name, a command's real output or the shell's prompt with a picture of other text. Copying from the screen always yields the real text (10). Terminals SHOULD let the user reveal the plain text under bound cells and content. End-tied content, and content with `nr`, can lie over the latest output and the shell's prompt line until its end row stops (8.2) and its scope ends.
 - **Posing as a prompt.** Line feed content can look like a `sudo` password prompt, a login form or the shell's own line. If it took the keyboard when it loaded, the user's next keys, a password among them, would go to the page and from it, by `x`, to whatever program holds the scope. A terminal MUST NOT give a page keyboard focus when it loads, or because a program or page asks: only when the user clicks it, presses on one of its interactive cells (9.11), or moves to it with a key the terminal defines. **First focus (7.4) is not keyboard focus:** the terminal keeps the keyboard and offers each key to the page's handler, which may keep the key from the program but cannot take the keyboard (it cannot put a caret in a field of its own), and a terminal MUST offer keys only to pages of a live handshake scope, whose program could read the same keys from the PTY. A page that takes modal focus with a press (7.4) does so with the user's own press, received by the terminal first. A terminal SHOULD also turn back focus a page takes by its own script (an `input.focus()` in the page), and SHOULD act on a page's keyboard shortcuts only from the page that has the keyboard. The pointer resting over a page is no grant: the page sees its own pointer, and could focus itself whenever a parked mouse or scrolling output puts the pointer there. The grant SHOULD be an act of the user on the terminal's own controls, such as a press the terminal receives before the page does. Termpaper does all of this (B.3). Terminals SHOULD also show which input target has the keyboard, and SHOULD let the user see what is a page and what is text. Termpaper outlines line feed content that has the keyboard, and the pane of a canvas page that has it, and does not yet mark pages apart from text (sub-project D backlog). Under first focus it outlines the key page faintly, dotted, drawn over the page (line feed content around its own box, a canvas page around its cells), so the user sees which page is offered the keys; content with the keyboard has a solid outline, as a canvas page's pane has.
 - **No attribution.** Nothing on screen says which program, or which output, a page came from: a page from a `cat`'d file and one from the program the user started look alike. Terminals SHOULD attribute each page to its scope and the process that opened it (for instance in a tooltip, a frame, or the pane's bar), and SHOULD reveal it on demand. Termpaper does not yet.
 
@@ -1204,7 +1330,7 @@ Keys in these examples: `4fT0bQ` is a program's scope key; `3` is the short id a
 
 ```
 E]1338;sc;k=4fT0bQ\a
-E]1338;c;k=4fT0bQ;i=0;h=8:<base64 html with a data: image>\a  then 8 line feeds
+E]1338;c;k=4fT0bQ;i=0;cb=7:<base64 html with a data: image>\a  then 8 line feeds
 ```
 
 Two messages plus the rows, and no reply to wait for.
@@ -1214,7 +1340,7 @@ Two messages plus the rows, and no reply to wait for.
 ```
 app:  E]1338;mq;h=1;cs\a                    term: SOH 1338;mr;h=1;cs=y\a
 app:  E]1338;sc;k=4fT0bQ;h\a                term: SOH 1338;sr;k=4fT0bQ;s=3;cs=y\a
-app:  E]1338;c;k=3;i=0;h=10;p:<part 1>\a  E]1338;c;k=3;i=0;q:<part 2>\a  then 10 line feeds
+app:  E]1338;c;k=3;i=0;cb=9;p:<part 1>\a  E]1338;c;k=3;i=0;q:<part 2>\a  then 10 line feeds
 term: SOH 1338;x;k=3;i=0:<{"name":"loaded","data":{}}>\a
 app:  E]1338;x;k=3;i=0:<{"name":"update","data":…}>\a
 app:  E]1338;hb;k=3\a                       term: SOH 1338;hr;k=3;y;f=8d1c…;cs=y\a   (every 3 s)
@@ -1268,7 +1394,7 @@ A program without a SIGTSTP handler (on Windows, say) finds its scope lapsed whe
 A page made with `rf` (7.4). The user types `a` over it, then turns the wheel; the program's filter sends the key to the page, which leaves it, and the wheel to the console.
 
 ```
-app:  E]1338;c;k=3;i=0;h=4;ac=kw;rf:<page>\a   then 4 line feeds
+app:  E]1338;c;k=3;i=0;cb=3;ac=kw;rf:<page>\a   then 4 line feeds
 term: SOH 1338;ie;k=3;i=0;n=1;t=k:<{"key":"a","code":"KeyA","typed":"a",…}>\a
 app:  E]1338;ir;k=3;n=1;r=p\a
 term: SOH 1338;ia;k=3;n=1;c=n\a                 the program types "a" itself
@@ -1286,6 +1412,8 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 |---|---|---|---|
 | 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, a `{"foreground": pgid}` message on the pane's output channel) but not yet run: Termpaper runs only on Windows so far. Not in the Flatpak, whose panes' process groups are the host's (`src-tauri/src/flatpak.rs`): scopes there lapse only by the heartbeat |
 | 24 | 9.4 | A run ends at a shell prompt mark | Termpaper adds OSC 9;9 to the prompts of cmd, PowerShell and bash (Git Bash and WSL bash, through `PROMPT_COMMAND` and `WSLENV`; `src-tauri/src/pty.rs`). On Linux and macOS it adds OSC 7 to the prompts of bash (`PROMPT_COMMAND`, `pty.rs`) and zsh (a `precmd` hook in the startup files it gives zsh, `ZSH_ENV` in `src-tauri/src/spawn/launch.rs`). Other shells (fish, zsh on Windows, MSYS2 shells other than bash) must send OSC 133;A or OSC 7 in their prompt themselves, or a drawing program interrupted mid-run leaves its run open over the prompt (`docs/termpaper-usage.md`) |
+| 27 | 8.4 | `m`, `nf` and `tn` under and over the text | The WebGL renderer draws `m` and `nf` (vendor patch 34), and `tn` from page-render snapshots of the page, taken as its document changes (at most 10 a second, one at a time), its frame hidden but laid out for input (patch 35); a page that changes only by drawing into a canvas (no DOM change) is not taken again, and `termpaper.canvas` is not offered to content. The DOM renderer (a pane given up on WebGL) draws content under the text under its rows, which draw no default background: `m` acts as `d`, `nf` and `tn` are not drawn, and a `tn` item, its frame hidden, does not show |
+| 28 | 8.5 | The still holds the on-screen slice, with the content's order, mask, `nf` and scale | Page render renders the slice (`_render`'s `top`). A page shown scaled (`a`, `j` with a stated size) keeps a still of its whole rectangle. Screen capture captures a frame only when it is shown whole, so a slice of a taller frame falls back to page render |
 | 26 | 8.1 | A terminal MAY collapse rows where it stays in step with the shell | Termpaper is designed to collapse on macOS and Linux (not yet run there, see row 20), and collapses in Windows panes whose shell is WSL (`wsl.exe`, System32's `bash.exe`) or SSH (`ssh.exe`); never in PowerShell, cmd or Git Bash panes, whose line editors run on ConPTY (`collapseAllowed` in `src/collapse.ts`). An SSH or WSL session started from inside another shell counts as that shell |
 
 ### B.2 Transport handling
@@ -1334,16 +1462,21 @@ The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
 | `focusMode`, `accepts` | What the program declared (`'first'` or `'modal'`; `{key, move, button, wheel}`), set before the page's own scripts run |
 | `releaseOnEscape(enabled)` | Modal focus: when on (the default), Escape returns keyboard focus to the terminal |
 | `trapEscape(enabled)` | The old name of `releaseOnEscape`, kept until the public release, with its old meaning: a falsy value (none, 0, null) keeps Escape for the page |
+| `setSize({width, height})` | Line feed content: the page's natural size in CSS px (8.2), either null to be measured. Unstated, a free side is measured: the document's height as laid out, its width at CSS `fit-content` on a free width |
+| `rect`, `on('rect', fn)` | Line feed content: its rectangle, `{row, col, rows, cols, width, height}` (`row` from the anchor row, cells; `width` and `height` in CSS px) |
+| `view`, `on('view', fn)` | Line feed content: the visible slice of the page, `{x, y, width, height}` in its own CSS px; null while none of it is on screen. A page as tall as the output (`cb=-0`) draws only this, as a virtual list does: a canvas sized to `innerHeight` passes the browsers' canvas limits, and a `100vh` element is as tall as the span |
 
 Events the terminal itself sends to the program:
 - `loaded`, when the frame has loaded (`src/protocol/handlers/line-feed.ts`);
+- `placed`, line feed content's rectangle and the screen, `{"rect": {"row", "col", "rows", "cols", "width", "height"}, "screen": {"rows", "cols", "width", "height"}}` (`row` from the anchor row; width and height in CSS px), for every change of either: placement, a natural size change, end-row growth and every pane resize (when the program's text will rewrap). Only the last change in each rendered frame is sent, and only to a live handshake scope. A program SHOULD NOT print in answer to every `placed` for end-tied content (8.2): each line it prints moves the end row, which changes the rectangle and sends `placed` again, so it would print without end, a line a frame. It answers only the changes it needs (the screen's columns, a height it reserves rows for), or updates the page by `x`;
 - `drop`, with `{name, size, type, data}` (Base64), when a file is dropped on the content. A file is sent if it is at most 7.5 MiB less 4 KiB (`MAX_DROP_BYTES`): Base64 inside JSON inside an `x`, it then decodes to under the 10 MiB an `x` may carry (3.5). A larger file is not sent, and the page hears `send-error` with `{name: 'drop', error}`.
 
 Internal messages, all with names beginning with `_`, are never relayed:
 - `_focus_release` (Escape, modal focus only);
 - `_offer`, `_answer` and `_handlers`: an event offered to the page, its answer, and the kinds it handles (7.4);
 - `_nav_key` (Alt+arrows, Alt+F11);
-- `_render` and `_render_result` (line feed content, below);
+- `_render` and `_render_result` (line feed content, below; `_render` may carry `top`, a slice of the page from that many CSS px down, 8.5);
+- `_size`, a line feed page's natural size, taken only from the item's own frame and capped (8.2, 3.8); `_rect` and `_view`, its rectangle and visible slice, to the page;
 - `_click`, the press that gave line feed content the keyboard (above);
 - `_drop`, files dropped on the shield over line feed content, which the runtime reads and sends as `drop`, as it does a drop on the page itself;
 - `_send_error`, to the page, heard as `send-error` (above).
@@ -1375,6 +1508,7 @@ Two client libraries implement the program side: Python (`clients/python/src/ter
 - **Split and compress** payloads: parts of 48,000 Base64 characters (whole quads), each later one repeating `k` and the routing keys with `q`, and gzip above 4,096 bytes (in C, only when built with `TERMPAPER_USE_ZLIB`). They assemble an `x` the terminal sent in parts (Python `PartAssembler`, C `tp__assemble`).
 - **Send blobs** from a path or bytes (Python `blob`; C `termpaper_blob_file`, `termpaper_blob_bytes`), refusing a name outside 9.9's grammar, with a cache token chosen once per process (`bc`). A file is hashed when first sent and read only to send its data. A rebuild sends a reference for each hash the `sr` listed in `bh`, and data for the rest. A `be` is answered once per name and hash; a second refusal fires `blob-error`.
 - **Give items a lifetime** (Python `content(…, lifetime="f"|"r")`, `canvas(…, lifetime=…)`; C `termpaper_content(…, lifetime)`, `termpaper_canvas_lifetime`), sent as `l=r` only; any other value is refused.
+- **Place line feed content** (8.2 to 8.4): Python `content(i, html, *, ct=0, cb=9, cl=0, cr=end(0), reserve=True, over=False, mask=, no_fg=, tint=, scale=, justify=, edges=)`, where `end(n)` is sent as `-n` and `None` as an empty value (a free side), and a plain negative number is refused; C `termpaper_content(tp, i, html, ct, cb, lifetime)`, `termpaper_content_with` and `termpaper_content_placed` with a `termpaper_place_t` (a zeroed struct: the pane's width, under the text, rows reserved by 8.3), `TP_END(n)` (`TERMPAPER_END`) and `TP_FREE` (`TERMPAPER_FREE`). Keys are sent only where they differ from the defaults. Both print `cb + 1` line feeds only where 8.3 reserves rows, a replay included. `fixtures/1338/content.json` holds the vectors.
 - **End the scope on Ctrl+Z** (POSIX): the SIGTSTP handler writes `sc;…;x`, never inside another message, before the job stops; after SIGCONT a new scope opens and everything is replayed, with `resuming` (Python) or `termpaper_resuming()` (C) true while the program's `on_rebuild` runs, so it draws at the cursor.
 - **Reserve rows** by printing the `h` line feeds after `c` themselves.
 - **Input to pages** (7.4): a page's focus mode and kinds (Python `content(…, focus=, accepts=Input.KEY | …)`, `canvas(…)`; C `termpaper_content_with`, `termpaper_canvas_with` and `termpaper_page_options_t`, a zeroed struct being the default), sent only where they differ from the defaults. An input filter (Python `input_filter=` or `Termpaper.input_filter`; C `.filter` or `termpaper_set_input_filter`) makes the page `rf`: each `ie` runs it (Python on the reader thread, C inside `termpaper_poll`), it returns a route (`Route.PAGE`, `CONSOLE`, `DROP`; `TERMPAPER_ROUTE_…`), sent as `ir`, and `ia` settles the event. A filter may take the event: an answer callback (Python `ev.on_claimed(cb)`, C `termpaper_on_claimed`), or a wait from elsewhere (Python `ev.take()`, then `ev.claimed(timeout)` or `ev.future`; C `termpaper_input_take`, a ticket the program frees, and `termpaper_input_claimed`, which polls while it waits). A wait is refused where it would hang: on Python's reader thread, inside a C callback. An event not taken is the library's: a key the page leaves, or routed to the console, reaches the program's input callback as typed, in order with every other key; a taken one is typed only by `ev.as_typed()` or `termpaper_input_type`. A rebuild or close types the keys still waiting. `fixtures/1338/page-input.json` holds the vectors.

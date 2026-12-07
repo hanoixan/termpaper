@@ -95,6 +95,7 @@ export function createMockTerminal() {
     csi,
     markers,
     scrollCallbacks,
+    lineFeedCallbacks,
     switchBuffer(type: BufferType) {
       active.type = type;
       bufferListeners.forEach((cb) => cb({ type }));

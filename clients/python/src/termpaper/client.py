@@ -45,6 +45,116 @@ def _merge(old: Keys, new: Keys) -> Keys:
     return [(k, merged[k]) for k in TD_ORDER if k in merged]
 
 
+class End:
+    """A row or column counted from the end (RFC 8.2): end(0) is the end row, or the pane's last column."""
+
+    __slots__ = ("n",)
+
+    def __init__(self, n: int):
+        if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= 65535:
+            raise ValueError(f"end(n) takes 0 to 65535 rows or columns from the end, not {n!r}")
+        self.n = n
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, End) and other.n == self.n
+
+    def __hash__(self) -> int:
+        return hash(("end", self.n))
+
+    def __repr__(self) -> str:
+        return f"end({self.n})"
+
+
+def end(n: int = 0) -> End:
+    """An edge counted from the end (RFC 8.2), sent as -n: end(0) is the last row printed, or the last column."""
+    return End(n)
+
+
+_END0 = End(0)
+
+
+def _edge(name: str, value) -> str:
+    """A content edge on the wire (RFC 8.2): n from the start, end(n) as -n, None as an empty value (a free side).
+    A plain negative number is refused, so -9 is never taken for end(9)."""
+    if value is None:
+        return ""
+    if isinstance(value, End):
+        return f"-{value.n}"
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} takes a row or column number, end(n) or None, not {value!r}")
+    if not 0 <= value <= 65535:
+        raise ValueError(f"{name}={value}: rows and columns are 0 to 65535 from the start; use end(n) to count from the end")
+    return str(value)
+
+
+def _upper_ok(a, b) -> bool:
+    """Whether edge a may be the upper (or left) side of b before they resolve (RFC 8.2's static errors)."""
+    if a is None or b is None:
+        return True
+    if isinstance(a, End) and isinstance(b, End):
+        return a.n >= b.n
+    if isinstance(a, End):
+        return False  # from the end above one from the start: they cross as soon as the program prints
+    return isinstance(b, End) or a <= b
+
+
+def content_keys(*, ct=0, cb=9, cl=0, cr=_END0, reserve: bool = True, over: bool = False, mask=None,
+                 no_fg: bool = False, tint: bool = False, scale: str | None = None, justify: str | None = None,
+                 edges: str | None = None) -> Keys:
+    """The placement and blend keys of a c (RFC 8.2 to 8.4), defaults left out, in the clients' order
+    (fixtures/1338/content.json)."""
+    for name, value in (("ct", ct), ("cb", cb), ("cl", cl), ("cr", cr)):
+        _edge(name, value)
+    if not _upper_ok(ct, cb):
+        raise ValueError(f"ct={ct!r} lies below cb={cb!r} (RFC 8.2: ct is the upper side)")
+    if not _upper_ok(cl, cr):
+        raise ValueError(f"cl={cl!r} lies right of cr={cr!r} (RFC 8.2)")
+    keys: Keys = [("cb", _edge("cb", cb))]
+    if not (ct == 0 and not isinstance(ct, (End, bool)) and ct is not None):
+        keys.append(("ct", _edge("ct", ct)))
+    if not (cl == 0 and not isinstance(cl, (End, bool)) and cl is not None):
+        keys.append(("cl", _edge("cl", cl)))
+    if cr != _END0:
+        keys.append(("cr", _edge("cr", cr)))
+    if not reserve:
+        keys.append(("nr", True))
+    if over:
+        keys.append(("ov", True))
+    if mask is not None:
+        m = str(mask)
+        if not (m in ("*", "d") or (m.isdigit() and str(int(m)) == m and int(m) <= 255)
+                or (len(m) == 7 and m[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in m[1:]))):
+            raise ValueError(f"mask must be '*', 'd', a palette index 0-255 or '#rrggbb', not {mask!r}")
+        keys.append(("m", m))
+    if no_fg:
+        keys.append(("nf", True))
+    if tint:
+        keys.append(("tn", True))
+    if scale is not None:
+        if scale not in ("fit", "fill", "stretch"):
+            raise ValueError(f"scale must be 'fit', 'fill' or 'stretch', not {scale!r}")
+        keys.append(("a", scale))
+    if justify is not None:
+        if not (isinstance(justify, str) and len(justify) == 2 and justify[0] in "lcr" and justify[1] in "tcb"):
+            raise ValueError(f"justify is l, c or r then t, c or b ('cc', 'lt'), not {justify!r}")
+        keys.append(("j", justify))
+    if edges is not None:
+        if not (isinstance(edges, str) and 1 <= len(edges) <= 2 and all(c in "ct" for c in edges)):
+            raise ValueError(f"edges is c (clamp) or t (tile), once or for each axis, not {edges!r}")
+        keys.append(("ed", edges))
+    return keys
+
+
+def reserved(keys) -> int:
+    """The line feeds a c's program prints after it (RFC 8.3): cb + 1 when both row edges count from the anchor and
+    nr is not set; else none (end-tied, a free side)."""
+    k = dict(keys)
+    cb, ct = k.get("cb", ""), k.get("ct", "0")
+    if "nr" in k or not isinstance(cb, str) or not cb.isdigit() or not isinstance(ct, str) or not ct.isdigit():
+        return 0
+    return int(cb) + 1
+
+
 def _lifetime_keys(lifetime: str) -> Keys:
     """l (spec 1.1): sent only as l=r; f is the default."""
     if lifetime not in _LIFETIMES:
@@ -201,10 +311,20 @@ class Termpaper:
 
     # ---- public API ---------------------------------------------------------
 
-    def content(self, i: int, html: str, rows: int = 10, lifetime: str = "f", *, focus: str = "first",
-                accepts: Input = Input.ALL, input_filter: Callable[[InputEvent], Route | None] | None = None,
-                signal_keys: bool = True) -> None:
-        """Show `html` in `rows` rows at the cursor (line feed mode). Send it at column 1.
+    def content(self, i: int, html: str, *, ct=0, cb=9, cl=0, cr=_END0, lifetime: str = "f",
+                reserve: bool = True, over: bool = False, mask=None, no_fg: bool = False, tint: bool = False,
+                scale: str | None = None, justify: str | None = None, edges: str | None = None,
+                focus: str = "first", accepts: Input = Input.ALL,
+                input_filter: Callable[[InputEvent], Route | None] | None = None, signal_keys: bool = True) -> None:
+        """Show `html` at the cursor (line feed mode, RFC 8). Its rectangle (8.2): rows ct to cb of its span and
+        columns cl to cr, inclusive; n counts from the line it starts on (rows) or the left (columns), end(n) from
+        the last row the program has printed or the right, None leaves a side free (the page's own size). The
+        default, cb=9, is ten rows as wide as the pane. reserve: with both row edges counted from the start, the
+        library prints cb + 1 line feeds after it (8.3), so the rows exist; send it at column 1 then. False (nr):
+        it lies over or under the text there, and prints none. over (ov): drawn over the text; by default it lies
+        under it, each cell's background drawn over it but where its colour matches mask (8.4: '*', 'd', a
+        palette index or '#rrggbb'). no_fg (nf) hides the glyphs over it, tint (tn) paints its alpha in each cell's
+        colour; scale and justify place a page that states its size (termpaper.setSize); edges is accepted.
         lifetime: what happens when it ends (the program exits, is suspended, or replaces it):
         "f" freezes it to a still; "r" removes it, and its blank rows go at the next prompt.
         focus: "first" (the page is offered the input over it, no click needed) or "modal" (a click gives it
@@ -214,9 +334,11 @@ class Termpaper:
         while it is up the system's handling of them is off; the client's reader raises one no page keeps, so
         they still interrupt a busy program (RFC 7.4). False (sk=0): they are never offered to the page, and the
         system keeps them."""
-        keys: Keys = [("i", str(i)), ("h", str(rows)), *_lifetime_keys(lifetime),
+        place = content_keys(ct=ct, cb=cb, cl=cl, cr=cr, reserve=reserve, over=over, mask=mask, no_fg=no_fg,
+                             tint=tint, scale=scale, justify=justify, edges=edges)
+        keys: Keys = [("i", str(i)), *place, *_lifetime_keys(lifetime),
                       *self._page_input(("i", i), focus, accepts, input_filter, signal_keys)]
-        self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}", rows=rows)
+        self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}", rows=reserved(keys))
 
     def input_filter(self, fn: Callable[[InputEvent], Route | None] | None):
         """The input filter for pages made from now on that name none of their own (RFC 7.4); None removes it.
@@ -696,7 +818,7 @@ class Termpaper:
                 if opened is None:
                     return
                 for cmd, keys, data in replay:
-                    rows = int(dict(keys)["h"]) if cmd == "c" else 0
+                    rows = reserved(keys) if cmd == "c" else 0
                     if not self._message(cmd, keys, data, rows=rows):
                         return  # a Ctrl+Z ended the scope: the resume replays it all
                     if cmd == "cv":

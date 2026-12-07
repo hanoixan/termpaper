@@ -107,22 +107,22 @@ describe('PaneProtocol', () => {
     const t = pane();
     const r = recorder(['c']);
     t.p.addHandler(r.h);
-    const wire = 'A\x1b]1338;sc;k=BBBBBB\x07B\x1b]1338;c;k=BBBBBB;i=0;h=2:PGI+aGk8L2I+\x07C';
+    const wire = 'A\x1b]1338;sc;k=BBBBBB\x07B\x1b]1338;c;k=BBBBBB;i=0;cb=1:PGI+aGk8L2I+\x07C';
     for (const ch of wire) t.p.feed(enc(ch));
     expect(t.text.join('')).toBe('ABC');
-    expect(r.seen).toEqual([{ cmd: 'c', keys: { k: 'BBBBBB', i: '0', h: '2' }, data: '<b>hi</b>', k: 'BBBBBB' }]);
+    expect(r.seen).toEqual([{ cmd: 'c', keys: { k: 'BBBBBB', i: '0', cb: '1' }, data: '<b>hi</b>', k: 'BBBBBB' }]);
   });
 
   it('ignores display messages before the handshake, for unknown k, and after a lapse', () => {
     const t = pane();
     const r = recorder(['c', 'x:i']);
     t.p.addHandler(r.h);
-    t.p.feed(out('c;k=1;i=0;h=2:PGI+'));
+    t.p.feed(out('c;k=1;i=0;cb=1:PGI+'));
     t.p.feed(out('sc;k=AAAAAA;h'));
     t.replies();
-    t.p.feed(out('c;k=9;i=0;h=2:PGI+'));
+    t.p.feed(out('c;k=9;i=0;cb=1:PGI+'));
     t.clock.advance(6001);
-    t.p.feed(out('c;k=1;i=0;h=2:PGI+'));
+    t.p.feed(out('c;k=1;i=0;cb=1:PGI+'));
     expect(r.seen).toEqual([]);
     expect(t.written).toEqual([]);
   });
@@ -160,8 +160,8 @@ describe('PaneProtocol', () => {
     t.p.addHandler(r.h);
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(out('sc;k=BBBBBB'));
-    t.p.feed(out('c;k=AAAAAA;i=0;h=2;p:PGI+'));
-    t.p.feed(out('c;k=BBBBBB;i=0;h=3;p:PGk+'));
+    t.p.feed(out('c;k=AAAAAA;i=0;cb=1;p:PGI+'));
+    t.p.feed(out('c;k=BBBBBB;i=0;cb=2;p:PGk+'));
     t.p.feed(out('c;k=BBBBBB;i=0;q:aGk8L2k+'));
     t.p.feed(out('c;k=AAAAAA;i=0;q:aGk8L2I+'));
     expect(r.seen.map((s) => [s.k, s.data])).toEqual([['BBBBBB', '<i>hi</i>'], ['AAAAAA', '<b>hi</b>']]);
@@ -182,7 +182,7 @@ describe('PaneProtocol', () => {
     ).arrayBuffer());
     const b64 = btoa(String.fromCharCode(...gz));
     t.p.feed(out('sc;k=AAAAAA'));
-    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${b64}\x07after`));
+    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;cb=0;z:${b64}\x07after`));
     await drained(t.p);
     expect(order).toEqual(['c:<b>z</b>', 'text:after']);
   });
@@ -193,7 +193,7 @@ describe('PaneProtocol', () => {
     t.p.addHandler(r.h);
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(out('sc;k=BBBBBB'));
-    t.p.feed(out('c;k=AAAAAA;i=0;h=2:PGI+'));
+    t.p.feed(out('c;k=AAAAAA;i=0;cb=1:PGI+'));
     expect(r.seen).toEqual([]);
     expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
     t.p.setConsent('y');
@@ -364,7 +364,7 @@ describe('PaneProtocol: a failing compressed message', () => {
     const good = btoa(String.fromCharCode(...gz));
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
-    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${good}\x07\x1b]1338;c;k=AAAAAA;i=1;h=1;z:bm90IGd6aXA=\x07after1`));
+    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;cb=0;z:${good}\x07\x1b]1338;c;k=AAAAAA;i=1;cb=0;z:bm90IGd6aXA=\x07after1`));
     await drained(t.p);
     expect(t.text.join('')).toBe('after1');
     t.p.feed(enc('after2'));
@@ -379,7 +379,7 @@ describe('PaneProtocol: a failing compressed message', () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
     let bad = '';
-    for (let i = 0; i < 20; i++) bad += `]1338;c;k=AAAAAA;i=${i};h=1;z:bm90IGd6aXA=`;
+    for (let i = 0; i < 20; i++) bad += `]1338;c;k=AAAAAA;i=${i};cb=0;z:bm90IGd6aXA=`;
     t.p.feed(enc(`${bad}after`));
     await drained(t.p);
     expect(t.text.join('')).toBe('after');
@@ -401,7 +401,7 @@ describe('PaneProtocol: a payload that inflates past the limit (RFC 3.5)', () =>
     expect(big.length).toBeLessThan(65536 - 64);
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
-    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${big}\x07\x1b]1338;c;k=AAAAAA;i=1;h=1;z:${small}\x07after`));
+    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;cb=0;z:${big}\x07\x1b]1338;c;k=AAAAAA;i=1;cb=0;z:${small}\x07after`));
     await drained(t.p);
     expect(t.text.join('')).toBe('after');
     expect(r.seen.map((m) => [m.keys.i, m.data])).toEqual([['1', '<b>ok</b>']]);
@@ -424,7 +424,7 @@ describe('PaneProtocol: Allow Page Content turned to Ask First', () => {
     expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
     t.p.feed(out('sc;k=BBBBBB'));
     t.p.feed(out('sc;k=CCCCCC'));
-    t.p.feed(out('c;k=BBBBBB;i=0;h=2:PGI+'));
+    t.p.feed(out('c;k=BBBBBB;i=0;cb=1:PGI+'));
     expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
     expect(r.seen).toEqual([]);
     t.p.setConsent('n');
@@ -439,7 +439,7 @@ describe('PaneProtocol: Allow Page Content turned to Ask First', () => {
     t.p.addHandler(r.h);
     t.p.setContentMode('ask');
     t.p.feed(out('sc;k=BBBBBB'));
-    t.p.feed(out('c;k=BBBBBB;i=0;h=2:PGI+'));
+    t.p.feed(out('c;k=BBBBBB;i=0;cb=1:PGI+'));
     expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
     expect(r.seen).toEqual([]);
     t.p.setConsent('y');
@@ -504,7 +504,7 @@ describe('PaneProtocol: turning the setting off under a running program', () => 
     t.p.feed(out('tx;k=1;i=1'));
     t.p.feed(out('e;k=1;i=1'));
     t.p.feed(out('x;k=1;i=1:aGk='));
-    t.p.feed(out('c;k=1;i=2;h=2:PGI+'));
+    t.p.feed(out('c;k=1;i=2;cb=1:PGI+'));
     t.p.feed(out('cv;k=1;i=3;w=4;h=4'));
     expect(r.seen).toEqual([]);
     t.p.setConsent('n');
@@ -536,7 +536,7 @@ function heldPane() {
 }
 
 /** A one-shot output-only program (cat of a .tans file), then the shell's prompt. */
-const ONE_SHOT = `before${'\x1b]1338;sc;k=AAAAAA\x07'}${'\x1b]1338;c;k=AAAAAA;i=0;h=2:PGI+aGk8L2I+\x07'}\n\nafter${MARK}$ `;
+const ONE_SHOT = `before${'\x1b]1338;sc;k=AAAAAA\x07'}${'\x1b]1338;c;k=AAAAAA;i=0;cb=1:PGI+aGk8L2I+\x07'}\n\nafter${MARK}$ `;
 
 describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () => {
   it('writes nothing past the sc that raised the bar; on Allow shows the content, then its text, and ends the scope at the prompt mark', async () => {
@@ -683,7 +683,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     expect(t.replies()).toEqual(['sr;k=BBBBBB;s=1;cs=p']);
     t.p.feed(out('hb;k=1'));
     expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
-    t.p.feed(out('c;k=1;i=0;h=2:PGI+'));
+    t.p.feed(out('c;k=1;i=0;cb=1:PGI+'));
     t.p.setConsent('y');
     await settle();
     expect(t.order).toEqual(['text:"A output"', 'text:"$ b"', 'c:1']);
@@ -712,9 +712,9 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     t.p.addHandler(r.h);
     t.p.feed(out('sc;k=AAAAAA;h'));
     t.replies();
-    t.p.feed(out('c;k=1;i=0;h=2;p:PGI+')); // assembled before the bar rises
+    t.p.feed(out('c;k=1;i=0;cb=1;p:PGI+')); // assembled before the bar rises
     t.p.setContentMode('ask');
-    t.p.feed(out('c;k=1;i=1;h=2:PGI+')); // the stream waits from here, so the part's timeout moves on by the wait
+    t.p.feed(out('c;k=1;i=1;cb=1:PGI+')); // the stream waits from here, so the part's timeout moves on by the wait
     t.clock.advance(120000);
     t.p.feed(out('sc;k=BBBBBB;h')); // answered at once, while the last part is still to come
     t.p.feed(out('c;k=1;i=0;q:aGk8L2I+'));
@@ -759,7 +759,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     t.p.foregroundChanged(5);
     t.p.feed(out('sc;k=AAAAAA;h'));
     t.replies();
-    t.p.feed(out('c;k=1;i=0;h=2:PGI+'));
+    t.p.feed(out('c;k=1;i=0;cb=1:PGI+'));
     t.p.feed(enc('text'));
     t.p.foregroundChanged(6); // the program exited, or was stopped
     t.p.feed(out('hb;k=1')); // read after the change: its program is gone, and no reply goes to the shell
@@ -828,15 +828,15 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
 
   it('gives back what follows a handshake sc it has answered, without that sc or the hb it answered', () => {
     const t = heldPane();
-    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA;h\x07\x1b]1338;hb;k=1\x07\x1b]1338;c;k=1;i=0;h=2:PGI+\x07text'));
-    expect(dec(t.p.heldOutput()!)).toBe('\x1b]1338;c;k=1;i=0;h=2:PGI+\x07text');
+    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA;h\x07\x1b]1338;hb;k=1\x07\x1b]1338;c;k=1;i=0;cb=1:PGI+\x07text'));
+    expect(dec(t.p.heldOutput()!)).toBe('\x1b]1338;c;k=1;i=0;cb=1:PGI+\x07text');
   });
 
   it('gives back the start of a message still arriving, so the new pane parses its rest', async () => {
     const t = heldPane();
-    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA\x07text\x1b]1338;c;k=AAAAAA;i=0;h=2:PG'));
+    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA\x07text\x1b]1338;c;k=AAAAAA;i=0;cb=1:PG'));
     const carried = t.p.heldOutput()!;
-    expect(dec(carried)).toBe('\x1b]1338;sc;k=AAAAAA\x07text\x1b]1338;c;k=AAAAAA;i=0;h=2:PG');
+    expect(dec(carried)).toBe('\x1b]1338;sc;k=AAAAAA\x07text\x1b]1338;c;k=AAAAAA;i=0;cb=1:PG');
     const u = heldPane();
     u.p.feed(carried);
     u.p.feed(enc('I+\x07after'));
@@ -849,8 +849,8 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     const t = pane('y');
     t.p.feed(out('sc;k=AAAAAA;h'));
     t.p.setContentMode('ask');
-    t.p.feed(enc('\x1b]1338;c;k=1;i=0;h=2:PGI+\x07after'));
-    expect(dec(t.p.heldOutput()!)).toBe('\x1b]1338;c;k=1;i=0;h=2:PGI+\x07after');
+    t.p.feed(enc('\x1b]1338;c;k=1;i=0;cb=1:PGI+\x07after'));
+    expect(dec(t.p.heldOutput()!)).toBe('\x1b]1338;c;k=1;i=0;cb=1:PGI+\x07after');
   });
 
   it('gives back nothing once the stream runs', async () => {

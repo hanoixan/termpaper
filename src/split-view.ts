@@ -513,10 +513,16 @@ export class SplitViewTree {
     parentContainer.appendChild(container);
     const paneId = opts.paneId ?? crypto.randomUUID();
     // Its background, the window's or its own; its text drawn over it or not as that changes.
+    // The pane's default background is transparent while its own background shows, or line feed content lies
+    // under its text (RFC 8.4); the mini split has text only.
+    let backdropShows = false;
+    let underText = false;
     const backdrop = new PaneBackdrop(container, paneId, opts.background, getSettings(), () => withLeaf((leaf) => leaf.terminal.focus(), undefined), (on) => withLeaf((leaf) => {
-      leaf.renderer.setTransparentBackground(on);
+      backdropShows = on;
+      leaf.renderer.setTransparentBackground(backdropShows || underText);
       leaf.miniSplit.setTransparentBackground(on);
     }, undefined));
+    backdropShows = backdrop.transparent;
     backdrop.apply(getSettings());
 
     /** What the pane listens with outside its own elements, until it is disposed. */
@@ -584,6 +590,12 @@ export class SplitViewTree {
     });
     const { protocol, resizer } = services;
     renderer.setTextureProvider(services.canvas.provider);
+    // Line feed content under and over the text: the cells its masks make holes and its nf hides (RFC 8.4).
+    renderer.setContentLayers(segmentManager.contentLayers());
+    segmentManager.onUnderChange = (on) => {
+      underText = on;
+      renderer.setTransparentBackground(backdropShows || underText);
+    };
 
     // The keyboard modes its program asks for, read from its output before anything is written to the terminal:
     // win32-input-mode from ConPTY on Windows, the kitty protocol and modifyOtherKeys everywhere (ConPTY passes

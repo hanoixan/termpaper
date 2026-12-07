@@ -26,7 +26,8 @@ import { COMBINED_CHAR_BIT_MASK, RENDER_MODEL_BG_OFFSET, RENDER_MODEL_EXT_OFFSET
 import { IWebGL2RenderingContext } from './Types';
 import { LinkRenderLayer } from './renderLayer/LinkRenderLayer';
 import { IRenderLayer } from './renderLayer/Types';
-import { ITextureInfo, ITextureProvider } from './canvas/Types';
+import { IContentCover, IContentLayers, ITextureInfo, ITextureProvider } from './canvas/Types';
+import { maskMatches } from 'common/canvas/DrawPen';
 import { TextureRenderer } from './canvas/TextureRenderer';
 
 export class WebglRenderer extends Disposable implements IRenderer {
@@ -60,6 +61,15 @@ export class WebglRenderer extends Disposable implements IRenderer {
   /** Per viewport cell: the overlay colour (RGBA, 0 for none) drawn over a bound cell's texture. */
   private _overlay = new Uint32Array(0);
   private _overlayChanged = true;
+
+  // Termpaper line feed content (RFC 8.4, patch 34)
+  private _contentLayers: IContentLayers | undefined;
+  private _contentEvents: MutableDisposable<IDisposable> = this.register(new MutableDisposable());
+  /** The cover this render reads, and the version the model was last built from (-1 for none). */
+  private _contentCover: IContentCover | null = null;
+  private _contentVersion = -1;
+  /** Per viewport cell: 0 none, 1 a hole (the content shows), 2 its background drawn over the content. */
+  private _content = new Uint8Array(0);
 
   public readonly dimensions: IRenderDimensions;
 
@@ -371,6 +381,20 @@ export class WebglRenderer extends Disposable implements IRenderer {
     this._requestRedrawViewport();
   }
 
+  /**
+   * Termpaper line feed content (RFC 8.4, patch 34): the content under and over the text. Under it, a cell whose
+   * stored background matches the topmost item's mask draws no background, so the content shows (its selection,
+   * block cursor and highlights as overlays, as over a texture); any other cell draws its background over it, the
+   * default one included. A covering item's `nf` hides the glyph, but under the block cursor.
+   */
+  public setContentLayers(layers: IContentLayers | undefined): void {
+    this._contentLayers = layers;
+    const changes = layers?.onChange(() => this._requestRedrawViewport());
+    this._contentEvents.value = toDisposable(() => changes?.dispose());
+    this._contentVersion = -2;
+    this._requestRedrawViewport();
+  }
+
   public registerCharacterJoiner(handler: (text: string) => [number, number][]): number {
     return -1;
   }
@@ -402,8 +426,15 @@ export class WebglRenderer extends Disposable implements IRenderer {
     // Tell renderer the frame is beginning
     // upon a model clear also refresh the full viewport model
     // (also triggered by an atlas page merge, part of #4480)
+    // Termpaper (patch 34): a changed content cover is read for every row.
+    this._contentCover = this._contentLayers?.cover() ?? null;
+    const coverVersion = this._contentCover ? this._contentCover.version : -1;
+    const coverChanged = coverVersion !== this._contentVersion;
+    this._contentVersion = coverVersion;
     if (this._glyphRenderer.value.beginFrame()) {
       this._clearModel(true);
+      this._updateModel(0, this._terminal.rows - 1);
+    } else if (coverChanged) {
       this._updateModel(0, this._terminal.rows - 1);
     } else {
       // just update changed lines to draw
@@ -421,13 +452,17 @@ export class WebglRenderer extends Disposable implements IRenderer {
     }
   }
 
-  /** Termpaper canvas mode: note a viewport cell's binding (handle, row, column). */
-  private _captureBinding(cell: ICellData, x: number, y: number): void {
+  /**
+   * Termpaper canvas mode: note a viewport cell's binding (handle, row, column). A cell no texture binds takes the
+   * virtual binding of a tinted line feed item over it (`tn`, patch 35), if any.
+   */
+  private _captureBinding(cell: ICellData, x: number, y: number, virtual?: Int32Array): void {
     const i = (y * this._terminal.cols + x) * 3;
     const bound = (cell.bg & BgFlags.HAS_EXTENDED) !== 0 && cell.extended.texHandle !== 0;
-    const handle = bound ? cell.extended.texHandle : 0;
-    const row = bound ? cell.extended.texRow : 0;
-    const col = bound ? cell.extended.texCol : 0;
+    const tinted = !bound && !!virtual && virtual[i] !== 0;
+    const handle = bound ? cell.extended.texHandle : tinted ? virtual![i] : 0;
+    const row = bound ? cell.extended.texRow : tinted ? virtual![i + 1] : 0;
+    const col = bound ? cell.extended.texCol : tinted ? virtual![i + 2] : 0;
     if (this._bindings[i] !== handle || this._bindings[i + 1] !== row || this._bindings[i + 2] !== col) {
       this._bindings[i] = handle;
       this._bindings[i + 1] = row;
@@ -436,10 +471,27 @@ export class WebglRenderer extends Disposable implements IRenderer {
     }
   }
 
-  /** Termpaper canvas mode: the texture a cell is bound to, once its canvas has a frame. */
-  private _boundTexture(cell: ICellData): ITextureInfo | undefined {
-    if (!(cell.bg & BgFlags.HAS_EXTENDED) || !cell.extended.texHandle) return undefined;
+  /** Termpaper canvas mode: the texture a cell is bound to, once its canvas has a frame (a tinted item's, patch 35). */
+  private _boundTexture(cell: ICellData, x: number, y: number): ITextureInfo | undefined {
+    if (!(cell.bg & BgFlags.HAS_EXTENDED) || !cell.extended.texHandle) {
+      const cover = this._contentCover;
+      if (!cover || cover.cols !== this._terminal.cols || cover.rows !== this._terminal.rows) return undefined;
+      const virtual = cover.tint[(y * this._terminal.cols + x) * 3];
+      return virtual ? cover.textures.get(virtual) : undefined;
+    }
     return this._textureProvider?.texture(cell.extended.texHandle);
+  }
+
+  /** The texture pass's provider: the canvases' textures, and tinted line feed items' (negative handles, patch 35). */
+  private _texturesNow(): ITextureProvider | undefined {
+    const cover = this._contentCover;
+    const own = this._textureProvider;
+    if (!cover || !cover.textures.size) return own;
+    return {
+      texture: (handle: number) => (handle < 0 ? cover.textures.get(handle) : own?.texture(handle)),
+      onFrame: () => ({ dispose: () => {} }),
+      onChange: () => ({ dispose: () => {} }),
+    };
   }
 
   /** Termpaper canvas mode (RFC 9.7.4): the colour xterm would draw this cell's own glyph in. */
@@ -501,7 +553,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
       textures.updateForeground(this._fgColors, this._terminal.cols, this._terminal.rows);
       this._fgChanged = false;
     }
-    textures.render(this._textureProvider);
+    textures.render(this._texturesNow());
   }
 
   private _updateCursorBlink(): void {
@@ -545,6 +597,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
       this._bindings = new Int32Array(terminal.cols * terminal.rows * 3);
       this._fgColors = new Uint8Array(terminal.cols * terminal.rows * 4);
       this._overlay = new Uint32Array(terminal.cols * terminal.rows);
+      this._content = new Uint8Array(terminal.cols * terminal.rows);
       this._bindingsChanged = true;
       this._fgChanged = true;
       this._overlayChanged = true;
@@ -561,6 +614,9 @@ export class WebglRenderer extends Disposable implements IRenderer {
       (!this._cursorBlinkStateManager.value || this._cursorBlinkStateManager.value.isCursorVisible);
     this._model.cursor = undefined;
     let modelUpdated = false;
+    // Termpaper (patch 34): the content over the viewport's cells, when it is for this grid.
+    const cover = this._contentCover && this._contentCover.cols === terminal.cols && this._contentCover.rows === terminal.rows ? this._contentCover : null;
+    let content = 0;
 
     for (y = start; y <= end; y++) {
       row = y + terminal.buffer.ydisp;
@@ -637,9 +693,25 @@ export class WebglRenderer extends Disposable implements IRenderer {
         // hidden (a space keeps underline and the other decorations), and tn records its colour.
         // The selection, block cursor and highlights draw over the texture (9.7.4 step 4); under
         // the block cursor the glyph stays, so the cursor shows what it is on.
-        this._captureBinding(cell, x, y);
-        const texture = this._boundTexture(cell);
-        this._setOverlay(x, y, texture ? this._overlayColor(x, row, blockCursor) : 0);
+        this._captureBinding(cell, x, y, cover ? cover.tint : undefined);
+        const texture = this._boundTexture(cell, x, y);
+        // Termpaper (patch 34): a cell under the text's content is a hole where its stored background matches the
+        // topmost item's mask (9.7.1: inverse ignored), else opaque; its overlays draw as over a texture.
+        content = 0;
+        if (cover) {
+          const k = y * terminal.cols + x;
+          const m = cover.mask[k];
+          if (m >= 0) content = maskMatches(cover.masks[m], cell.bg) ? 1 : 2;
+          if (cover.noFg[k] && !blockCursor) {
+            code = 32;
+            chars = ' ';
+          }
+        }
+        if (this._content[y * terminal.cols + x] !== content) {
+          this._content[y * terminal.cols + x] = content;
+          modelUpdated = true;
+        }
+        this._setOverlay(x, y, texture || content === 1 ? this._overlayColor(x, row, blockCursor) : 0);
         if (texture && (texture.noFg || texture.tint)) {
           if (texture.tint) this._setTintColor(x, y, code, this._cellColorResolver.result);
           if (!blockCursor) {
@@ -693,7 +765,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
       }
     }
     if (modelUpdated) {
-      this._rectangleRenderer.value!.updateBackgrounds(this._model);
+      this._rectangleRenderer.value!.updateBackgrounds(this._model, cover ? this._content : undefined);
     }
     // Termpaper canvas mode (RFC 9.7.4): a model update can follow a resize, which moves the rectangles.
     if (modelUpdated || this._overlayChanged) {

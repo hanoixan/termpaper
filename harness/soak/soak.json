@@ -45,7 +45,15 @@
     {"id": "disappear", "script": "examples/canvas/disappear.py", "runMs": 6000, "expect": "^done", "page": true},
     {"id": "sound", "script": "examples/canvas/sound.py", "runMs": 3000, "expect": "^EXPECT:", "page": true},
     {"id": "video", "script": "examples/canvas/video.py", "args": ["{{clip}}"], "runMs": 5000, "expect": "^EXPECT: clip\\.webm playing", "page": true},
-    {"id": "die-mid-run", "script": "examples/canvas/die_mid_run.py", "runMs": 3000, "expect": "^EXPECT: lines below", "page": true, "exit": 130}
+    {"id": "die-mid-run", "script": "examples/canvas/die_mid_run.py", "runMs": 3000, "expect": "^EXPECT: lines below", "page": true, "exit": 130},
+    {"id": "footer", "script": "examples/footer.py", "runMs": 4000, "expect": "^line 60: ", "page": true},
+    {"id": "backdrop", "script": "examples/backdrop.py", "runMs": 3000, "expect": "^sample 39: ", "page": true},
+    {"id": "badge", "script": "examples/badge.py", "runMs": 3000, "expect": "^compiling 12 files", "page": true},
+    {"id": "fitted", "script": "examples/fitted.py", "runMs": 3000, "page": true},
+    {"id": "masked", "script": "examples/masked.py", "runMs": 3000, "expect": "^more plain text", "page": true},
+    {"id": "nofg", "script": "examples/nofg.py", "runMs": 3000, "page": true},
+    {"id": "tinted", "script": "examples/tinted.py", "runMs": 3000, "page": true},
+    {"id": "longlog", "script": "examples/longlog.py", "runMs": 4000, "expect": "^ 399 log line", "page": true}
   ],
   "excluded": [
     { "script": "examples/glamify.py", "why": "It hosts a shell of its own (WSL's bash on Windows) for as long as the user types into it, rewriting that shell's output: it never ends by itself, so a soak cycle cannot run and check it as it does the programs. harness/checks/glamify.json drives it instead." }

@@ -108,7 +108,7 @@ def show_text(tp, meta, name, data, mime, rows_wanted) -> str | None:
     rows = fit(size[0], size[1], meta, rows_wanted, MOST_ROWS)[0] if size else rows_wanted or TEXT_ROWS
     image = base64.b64encode(data).decode("ascii")
     write("\r")
-    tp.content(0, TEXT_STYLE + f'<img src="data:{mime};base64,{image}">', rows=rows)
+    tp.content(0, TEXT_STYLE + f'<img src="data:{mime};base64,{image}">', cb=rows - 1)
     write(info(name, size, "text"))
     return None
 

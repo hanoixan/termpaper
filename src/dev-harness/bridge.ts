@@ -1366,6 +1366,37 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
         notice: notice?.textContent ?? null,
       };
     }
+    case 'pane.placement': {
+      // Line feed content's places (RFC 8.2 to 8.4): each item's box against the pane's screen, in CSS px and
+      // in cells, under the text or over it; the pane's default background transparent or not (content under
+      // its text makes it so); and the cells the renderer is told content covers (masked under the text, nf).
+      const leaf = leafOf(tabs, params);
+      const screen = leaf.container.querySelector<HTMLElement>('.xterm-screen');
+      const at = screen?.getBoundingClientRect();
+      const cell = { width: leaf.terminal.cols ? (at?.width ?? 0) / leaf.terminal.cols : 0, height: leaf.terminal.rows ? (at?.height ?? 0) / leaf.terminal.rows : 0 };
+      const round = (n: number) => Math.round(n * 10) / 10;
+      const items = [...leaf.container.querySelectorAll<HTMLElement>('.termpaper-content-item')].map((el) => {
+        const r = el.getBoundingClientRect();
+        const shown = el.style.display !== 'none';
+        return {
+          shown,
+          under: el.classList.contains('termpaper-content-under'),
+          still: !el.querySelector('iframe'),
+          row: shown && cell.height ? round((r.top - (at?.top ?? 0)) / cell.height) : null,
+          col: shown && cell.width ? round((r.left - (at?.left ?? 0)) / cell.width) : null,
+          rows: shown && cell.height ? round(r.height / cell.height) : null,
+          cols: shown && cell.width ? round(r.width / cell.width) : null,
+        };
+      });
+      const cover = leaf.segmentManager.contentLayers().cover();
+      let masked = 0;
+      let hidden = 0;
+      for (let k = 0; cover && k < cover.mask.length; k++) {
+        if (cover.mask[k]! >= 0) masked++;
+        if (cover.noFg[k]) hidden++;
+      }
+      return { items, transparent: leaf.renderer.transparentBackground, masked, hidden, rows: leaf.terminal.rows, cols: leaf.terminal.cols, placements: leaf.segmentManager.placements() };
+    }
     case 'pane.textBox':
       return paneTextBox(leafOf(tabs, params), params);
     case 'pane.pageBox':

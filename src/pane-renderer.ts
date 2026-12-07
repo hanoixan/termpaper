@@ -35,6 +35,8 @@ export interface RendererAddon<P = unknown> {
   onContextLoss(listener: () => void): { dispose(): void };
   setTransparentBackground(on: boolean): void;
   setTextureProvider(provider: P | undefined): void;
+  /** Line feed content under and over the text (RFC 8.4, vendor patch 34). */
+  setContentLayers?(layers: unknown): void;
   dispose(): void;
 }
 
@@ -222,6 +224,8 @@ export class PaneRenderer<P = unknown> implements BudgetMember {
   private addon: RendererAddon<P> | null = null;
   private lossSub: { dispose(): void } | null = null;
   private provider: P | undefined;
+  /** The line feed content layers (RFC 8.4), for each addon. */
+  private layers: unknown = undefined;
   private transparent: boolean;
   /** After a loss, until an addon lasts STABLE_MS. */
   private recovering = false;
@@ -269,6 +273,12 @@ export class PaneRenderer<P = unknown> implements BudgetMember {
   setTextureProvider(provider: P | undefined): void {
     this.provider = provider;
     this.addon?.setTextureProvider(provider);
+  }
+
+  /** The line feed content the addon draws around (RFC 8.4), kept for the next addon too. */
+  setContentLayers(layers: unknown): void {
+    this.layers = layers;
+    this.addon?.setContentLayers?.(layers);
   }
 
   /** The pane was focused: it is used, so it keeps (or takes back) a context first. */
@@ -370,6 +380,7 @@ export class PaneRenderer<P = unknown> implements BudgetMember {
     this.addon = addon;
     addon.setTransparentBackground(this.transparent);
     addon.setTextureProvider(this.provider);
+    if (this.layers !== undefined) addon.setContentLayers?.(this.layers);
     this.lossSub = addon.onContextLoss(() => this.lost());
     this.stableTimer = setTimeout(() => {
       this.stableTimer = null;

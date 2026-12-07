@@ -12,6 +12,7 @@ import { parseBody } from '../../src/protocol/wire';
 import { forgetSendWarnings } from '../../src/protocol/channel';
 import { AUDIO_RUNTIME, RENDER_RUNTIME } from '../../src/protocol/page-runtime';
 import { SegmentManager } from '../../src/segment-manager';
+import { DEFAULT_BLEND, placementOfRows } from '../../src/protocol/placement';
 import { allowWarnings, LOADED_NOT_SENT } from '../fixtures/console';
 import { createMockTerminal, createRoot } from './mock-terminal';
 import { BlobCache } from '../../src/canvas/blob-cache';
@@ -59,7 +60,7 @@ const load = (frame: HTMLIFrameElement) => frame.dispatchEvent(new Event('load')
 describe('LineFeedHandler', () => {
   it('keeps content silent until the user unlocks it, and lets it play data: and blob: media (spec 4.4)', () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=3', '<video></video>'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=2', '<video></video>'), live);
     const [frame] = t.frames();
     expect(frame.getAttribute('allow')).toBe(FRAME_ALLOW);
     expect(LINE_FEED_POLICY).toBe("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'");
@@ -69,7 +70,7 @@ describe('LineFeedHandler', () => {
 
   it('never relays reserved names from a program to its content (RFC 7.2)', () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', '<p>'), live);
     const [frame] = t.frames();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     t.handler.handle(message('x;k=1;i=0', JSON.stringify({ name: '_audio_arm', data: { fill: true } })), live);
@@ -79,7 +80,7 @@ describe('LineFeedHandler', () => {
 
   it('shows content in a sandboxed frame with the content policy', () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=3', '<b>hi</b>'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=2', '<b>hi</b>'), live);
     const [frame] = t.frames();
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     expect(frame.srcdoc).toContain(`content="${LINE_FEED_POLICY}"`);
@@ -91,18 +92,198 @@ describe('LineFeedHandler', () => {
     expect(frame.srcdoc).toContain(RENDER_RUNTIME); // it can render its own still (spec 2.3)
   });
 
-  it('ignores content without a valid h or i', () => {
+  it('ignores content without a valid cb or i, and an old h (RFC 8, 3.1)', () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=0', 'x'), live);
-    t.handler.handle(message('c;k=1;h=2', 'x'), live);
-    t.handler.handle(message('c;k=1;i=70000;h=2', 'x'), live);
+    t.handler.handle(message('c;k=1;i=0;h=3', 'x'), live); // h is an unknown key now: no cb, malformed
+    t.handler.handle(message('c;k=1;cb=1', 'x'), live);
+    t.handler.handle(message('c;k=1;i=70000;cb=1', 'x'), live);
+    for (const keys of ['cb=+1', 'cb=1.5', 'cb=-', 'cb=--1', 'cb=100000', 'cb=5;ct=6', 'cb=-3;ct=-0', 'cb=5;ct=-2', 'cb=2;cl=5;cr=3',
+      'cb=2;cl=-0;cr=-3', 'cb=2;cl=-1;cr=4', 'cb=2;m=x', 'cb=2;a=big', 'cb=2;j=zz', 'cb=2;ed=q', 'cb=2;nr=1', 'cb=2;ov=y']) {
+      t.handler.handle(message(`c;k=1;i=0;${keys}`, 'x'), live);
+    }
     expect(t.frames()).toHaveLength(0);
+    // An empty value is allowed on the four edges only (RFC 3.1).
+    expect(parseBody('c;k=1;i=0;cb=2;l=')).toBeNull();
+    expect(parseBody('c;k=1;i=0;cb=;ct=;cl=;cr=')).not.toBeNull();
+  });
+
+  it('takes an old h with a cb as unknown, and shows the content by cb (RFC 8, R2)', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=7;cb=2', 'x'), live);
+    expect(t.frames()).toHaveLength(1);
+    expect(t.root.querySelector<HTMLElement>('.termpaper-content-item')!.style.height).toBe(`${3 * 17}px`);
+  });
+
+  it('places content by its rectangle: cb=9 is the old h=10, ct=-2;cb=-0;nr;ov a footer following the output (RFC 8.2)', () => {
+    const t = setup();
+    t.term.buffer.active.cursorY = 2;
+    t.handler.handle(message('c;k=1;i=0;cb=9', 'a'), live);
+    const item = () => [...t.root.querySelectorAll<HTMLElement>('.termpaper-content-item')];
+    expect([item()[0].style.top, item()[0].style.height, item()[0].style.width]).toEqual([`${2 * 17}px`, `${10 * 17}px`, `${80 * 8}px`]);
+    t.term.buffer.active.cursorY = 12;
+    t.handler.handle(message('c;k=1;i=1;ct=-2;cb=-0;nr;ov', 'b'), live);
+    const footer = item()[1];
+    // Just placed: its span is one row, the anchor row, and a row from the end is clamped to it.
+    expect([footer.style.top, footer.style.height, footer.style.zIndex]).toEqual([`${12 * 17}px`, '17px', '10']);
+    // The program prints 5 lines: the end row follows the cursor, and the footer is its last 3 rows.
+    for (let i = 0; i < 5; i++) {
+      t.term.buffer.active.cursorY++;
+      t.term.lineFeedCallbacks.forEach((cb: () => void) => cb());
+    }
+    t.term.scrollCallbacks.forEach((cb: (y: number) => void) => cb(0));
+    expect([footer.style.top, footer.style.height]).toEqual([`${15 * 17}px`, `${3 * 17}px`]);
+    // Cursor up does not shrink it.
+    t.term.buffer.active.cursorY = 13;
+    t.term.lineFeedCallbacks.forEach((cb: () => void) => cb());
+    t.term.scrollCallbacks.forEach((cb: (y: number) => void) => cb(0));
+    expect([footer.style.top, footer.style.height]).toEqual([`${15 * 17}px`, `${3 * 17}px`]);
+  });
+
+  it('stops the end row at a prompt mark until the scope is heard from again (RFC 8.2, R7)', () => {
+    const t = setup();
+    const scope = live;
+    const deadline = live.deadline;
+    t.handler.handle(message('c;k=1;i=0;cb=-0;nr', 'a'), scope);
+    const item = t.root.querySelector<HTMLElement>('.termpaper-content-item')!;
+    const print = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        t.term.buffer.active.cursorY++;
+        t.term.lineFeedCallbacks.forEach((cb: () => void) => cb());
+      }
+      t.term.scrollCallbacks.forEach((cb: (y: number) => void) => cb(0));
+    };
+    print(2);
+    expect(item.style.height).toBe(`${3 * 17}px`);
+    t.handler.promptMark();
+    print(2); // the shell's prompt and what the user types
+    expect(item.style.height).toBe(`${3 * 17}px`);
+    scope.deadline += 1000; // a heartbeat
+    try {
+      print(1);
+      expect(item.style.height).toBe(`${6 * 17}px`);
+    } finally {
+      live.deadline = deadline;
+    }
+  });
+
+  it('sends placed to a live handshake scope: the last change in a frame only, and on a resize (RFC B.3, R6)', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      t.handler.handle(message('c;k=1;i=0;cb=-0;nr', 'a'), live);
+      for (let i = 0; i < 100; i++) {
+        t.term.buffer.active.cursorY = Math.min(23, i + 1);
+        t.term.lineFeedCallbacks.forEach((cb: () => void) => cb());
+        t.term.scrollCallbacks.forEach((cb: (y: number) => void) => cb(0));
+      }
+      await vi.advanceTimersByTimeAsync(20);
+      const placed = () => t.sent.filter((m) => m.cmd === 'x').map((m) => JSON.parse(atob(m.payload!))).filter((m) => m.name === 'placed');
+      expect(placed()).toHaveLength(1);
+      expect(placed()[0].data).toEqual({
+        rect: { row: 0, col: 0, rows: 24, cols: 80, width: 640, height: 24 * 17 },
+        screen: { rows: 24, cols: 80, width: 640, height: 24 * 17 },
+      });
+      t.term.cols = 40;
+      t.term.scrollCallbacks.forEach((cb: (y: number) => void) => cb(0));
+      await vi.advanceTimersByTimeAsync(20);
+      expect(placed()).toHaveLength(2);
+      expect(placed()[1].data.screen).toEqual({ rows: 24, cols: 40, width: 320, height: 24 * 17 });
+      // An output-only scope hears nothing (its frame's load is not sent either).
+      allowWarnings(LOADED_NOT_SENT);
+      t.handler.handle(message('c;k=2;i=0;cb=3', 'b'), outputOnly);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(placed()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tells a page its rect and which sides are free, so its runtime measures them (RFC 8.2)', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      t.handler.handle(message('c;k=1;i=0;cb=;cl=;cr=-0;nr;ov', 'badge'), live);
+      const [frame] = t.frames();
+      const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+      await vi.advanceTimersByTimeAsync(20);
+      const rects = () => post.mock.calls.filter((c) => (c[0] as { name?: string }).name === '_rect');
+      expect(rects().length).toBeGreaterThanOrEqual(1);
+      expect((rects()[0]![0] as { data: { free: unknown } }).data.free).toEqual({ width: true, height: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows a tn item by snapshots of its page, taken as it changes, drawn as a tinted texture (RFC 8.4)', async () => {
+    const bitmap = () => ({ close: vi.fn() } as unknown as ImageBitmap);
+    const shots: ImageBitmap[] = [];
+    const renderTint = vi.fn(async () => {
+      const b = bitmap();
+      shots.push(b);
+      return { bitmap: b, width: 40, height: 20 };
+    });
+    const t = setup({ renderTint });
+    t.handler.handle(message('c;k=1;i=0;cb=1;cl=2;cr=5;tn', 'icon'), live);
+    t.handler.handle(message('c;k=1;i=1;cb=1', 'plain'), live);
+    const [frame, other] = t.frames();
+    const post = vi.spyOn(frame!.contentWindow!, 'postMessage');
+    load(frame!);
+    expect(post).toHaveBeenCalledWith({ name: '_tint_watch' }, '*');
+    const dirty = (f: HTMLIFrameElement) => window.dispatchEvent(new MessageEvent('message', { source: f.contentWindow, data: { type: 'termpaper', name: '_dirty' } }));
+    dirty(other!); // not tinted: nothing
+    dirty(frame!);
+    await vi.waitFor(() => expect(renderTint).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(frame!.style.opacity).toBe('0')); // shown only as its tint, still laid out
+    const cover = t.segments.contentLayers().cover()!;
+    const k = 3 * 3; // anchor row 0 (the mock's cursor), column 3: offsets 0, 1
+    const handle = cover.tint[k]!;
+    expect(handle).toBeLessThan(0);
+    expect([cover.tint[k + 1], cover.tint[k + 2]]).toEqual([0, 1]);
+    expect(cover.textures.get(handle)).toMatchObject({ rows: 2, cols: 4, w: 40, h: 20, tint: true, noFg: true, scale: 'stretch' });
+    expect(cover.noFg[3]).toBe(1); // tn implies nf
+    // A new snapshot replaces the old, whose bitmap is closed.
+    dirty(frame!);
+    await vi.waitFor(() => expect(renderTint).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(shots[0]!.close).toHaveBeenCalled());
+  });
+
+  it('freezes a tall end-tied item to the part on the screen (RFC 8.5)', async () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;cb=-0;nr', 'tall'), live);
+    for (let i = 0; i < 40; i++) {
+      if (t.term.buffer.active.cursorY < 23) t.term.buffer.active.cursorY++;
+      else t.term.buffer.active.baseY++;
+      t.term.lineFeedCallbacks.forEach((cb: () => void) => cb());
+    }
+    // The span: lines 0 to 40; the screen: lines 17 to 40.
+    load(t.frames()[0]!);
+    t.handler.handle(message('e;k=1;i=0'), live);
+    await vi.waitFor(() => expect(t.freeze).toHaveBeenCalled());
+    expect(t.freeze.mock.calls[0]![1]).toEqual({ width: 640, height: 24 * 17, top: 17 * 17 });
+    await vi.waitFor(() => expect(t.root.querySelector('img')).not.toBeNull());
+    expect(t.segments.linesOf('0')).toEqual([17, 40]);
+  });
+
+  it('takes a page\'s natural size from its own frame only, for a free side (RFC 8.2)', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;cb=;cl=;cr=-0;nr;ov', 'badge'), live);
+    t.handler.handle(message('c;k=1;i=1;cb=2', 'other'), live);
+    const [badge, other] = t.frames();
+    const post = (frame: HTMLIFrameElement, data: unknown) => window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'termpaper', name: '_size', data } }));
+    const item = (i: number) => t.root.querySelectorAll<HTMLElement>('.termpaper-content-item')[i];
+    post(badge, { width: 100, height: 34, statedWidth: false, statedHeight: false });
+    expect([item(0).style.left, item(0).style.width, item(0).style.height]).toEqual([`${640 - 100}px`, '100px', '34px']);
+    // A page as tall as its viewport stops at the cap (8192 CSS px, or the pane's extent if more).
+    post(badge, { width: 100, height: 50000 });
+    expect(item(0).style.height).toBe('8192px');
+    post(other, { width: 10, height: 10 }); // ignored for constrained sides
+    expect([item(1).style.width, item(1).style.height]).toEqual(['640px', `${3 * 17}px`]);
   });
 
   it('ends the old content when content with the same i replaces it, and talks only to the new one (spec 1.2)', () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=3', 'one'), live);
-    t.handler.handle(message('c;k=1;i=0;h=3', 'two'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=2', 'one'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=2', 'two'), live);
     const [one, two] = t.frames();
     expect([one.srcdoc.includes('one'), two.srcdoc.includes('two')]).toEqual([true, true]);
     const posts = [vi.spyOn(one.contentWindow!, 'postMessage'), vi.spyOn(two.contentWindow!, 'postMessage')];
@@ -116,7 +297,7 @@ describe('LineFeedHandler', () => {
     t.term.buffer.active.baseY = 100;
     t.term.buffer.active.viewportY = 40;
     t.term.buffer.active.cursorY = 20;
-    t.handler.handle(message('c;k=1;i=0;h=3', 'x'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=2', 'x'), live);
     expect(t.term.markers.map((m: { line: number }) => m.line)).toEqual([120]);
     const wrapper = t.frames()[0].parentElement!;
     expect(wrapper.style.display).toBe('none'); // line 120 is below a view at 40..63
@@ -126,8 +307,8 @@ describe('LineFeedHandler', () => {
     forgetSendWarnings();
     const warn = allowWarnings(LOADED_NOT_SENT);
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
-    t.handler.handle(message('c;k=BBBBBB;i=1;h=2', 'b'), outputOnly);
+    t.handler.handle(message('c;k=1;i=0;cb=1', 'a'), live);
+    t.handler.handle(message('c;k=BBBBBB;i=1;cb=1', 'b'), outputOnly);
     const [a, b] = t.frames();
     for (const frame of [a, b]) {
       window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: 'click', data: 1 }, source: frame.contentWindow }));
@@ -140,7 +321,7 @@ describe('LineFeedHandler', () => {
   it('tells the page, and logs, when its message cannot be sent (too large, RFC 3.5, 7.2)', () => {
     forgetSendWarnings(); // each reason is logged once per module
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', 'a'), live);
     const [frame] = t.frames();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
@@ -158,7 +339,7 @@ describe('LineFeedHandler', () => {
     const outside = document.createElement('input');
     document.body.appendChild(outside);
     outside.focus();
-    t.handler.handle(message('c;k=1;i=0;h=2', '<input>'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', '<input>'), live);
     const [frame] = t.frames();
     const windowFocus = vi.spyOn(frame.contentWindow!, 'focus');
     const frameFocus = vi.spyOn(frame, 'focus');
@@ -182,7 +363,7 @@ describe('LineFeedHandler', () => {
 
   it('posts program x to the page', () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', 'a'), live);
     const post = vi.spyOn(t.frames()[0].contentWindow!, 'postMessage');
     t.handler.handle(message('x;k=1;i=0', '{"name":"update","data":[1]}'), live);
     t.handler.handle(message('x;k=1;i=0', 'not json'), live);
@@ -192,7 +373,7 @@ describe('LineFeedHandler', () => {
 
   it('sends e when the user closes the content, instead of Ctrl+C', () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', 'a'), live);
     (t.root.querySelector('.termpaper-kill-toggle') as HTMLButtonElement).click();
     expect(t.frames()).toHaveLength(0);
     expect(t.sent).toEqual([{ cmd: 'e', keys: [['k', '1'], ['i', '0']], payload: null }]);
@@ -201,11 +382,11 @@ describe('LineFeedHandler', () => {
   it('sends e when the content is erased, trimmed from the scrollback, or its buffer is left', () => {
     const t = setup();
     t.term.switchBuffer('alternate');
-    t.handler.handle(message('c;k=1;i=2;h=2', 'alt'), live);
+    t.handler.handle(message('c;k=1;i=2;cb=1', 'alt'), live);
     t.term.switchBuffer('normal');
-    t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);   // buffer line 0
+    t.handler.handle(message('c;k=1;i=0;cb=1', 'a'), live);   // buffer line 0
     t.term.buffer.active.cursorY = 5;
-    t.handler.handle(message('c;k=1;i=1;h=2', 'b'), live);   // buffer line 5
+    t.handler.handle(message('c;k=1;i=1;cb=1', 'b'), live);   // buffer line 5
     t.term.buffer.active.cursorY = 0;
     t.term.csi.get('J')!([1]);                                // erases lines 0..0: content 0
     t.term.markers[2].dispose();                              // line 5 leaves the scrollback: content 1
@@ -215,7 +396,7 @@ describe('LineFeedHandler', () => {
 
   it('freezes ended l=f content to a still at its rows, relaying nothing meanwhile (spec 2.2, review focus 2)', async () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=2;lt=con', '<p>'), live); // lt is ignored: l=f
+    t.handler.handle(message('c;k=1;i=0;cb=1;lt=con', '<p>'), live); // lt is ignored: l=f
     const [frame] = t.frames();
     t.handler.scopeEnded(live, 'ended');
     expect(t.frames()).toEqual([frame]); // stays until its still is ready
@@ -231,7 +412,7 @@ describe('LineFeedHandler', () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     for (const freeze of [vi.fn(async () => null), vi.fn(async () => { throw new Error('x'); })]) {
       const t = setup({ freeze });
-      t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+      t.handler.handle(message('c;k=1;i=0;cb=1', '<p>'), live);
       t.handler.handle(message('e;k=1;i=0'), live);
       load(t.frames()[0]);
       await vi.waitFor(() => expect(t.root.querySelector('img[data-still="empty"]')).not.toBeNull());
@@ -244,7 +425,7 @@ describe('LineFeedHandler', () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     const t = setup({ freeze: vi.fn(async () => { throw new Error('x'); }) });
     for (let i = 0; i < 5; i++) {
-      t.handler.handle(message(`c;k=1;i=${i};h=2`, '<p>'), live);
+      t.handler.handle(message(`c;k=1;i=${i};cb=1`, '<p>'), live);
       t.handler.handle(message(`e;k=1;i=${i}`), live);
     }
     for (const frame of t.frames()) load(frame);
@@ -261,7 +442,7 @@ describe('LineFeedHandler', () => {
     });
     try {
       const t = setup();
-      t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+      t.handler.handle(message('c;k=1;i=0;cb=1', '<p>'), live);
       t.handler.scopeEnded(live, 'ended');
       await vi.advanceTimersByTimeAsync(1999);
       expect(t.freeze).not.toHaveBeenCalled();
@@ -276,7 +457,7 @@ describe('LineFeedHandler', () => {
   it('removes ended l=r content at once, erasing its rows and marking them for collapse (spec 2.2, 3.1)', () => {
     const t = setup();
     t.term.buffer.active.cursorY = 3;
-    t.handler.handle(message('c;k=1;i=0;h=2;l=r', '<p>'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1;l=r', '<p>'), live);
     t.handler.scopeEnded(live, 'lapsed');
     expect(t.frames()).toEqual([]);
     expect(t.term.eraseLines).toHaveBeenCalledWith(3, 2);
@@ -287,7 +468,7 @@ describe('LineFeedHandler', () => {
   it('drops a still made for content the user closed meanwhile, closing its bitmap (review focus 2)', async () => {
     let finish!: (s: ReturnType<typeof still>) => void;
     const t = setup({ freeze: vi.fn(() => new Promise<ReturnType<typeof still>>((r) => { finish = r; })) });
-    t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', '<p>'), live);
     t.handler.scopeEnded(live, 'ended');
     load(t.frames()[0]);
     await vi.waitFor(() => expect(finish).toBeDefined());
@@ -302,16 +483,16 @@ describe('LineFeedHandler', () => {
 
   it('carries live content as its page and stills as data: URLs to another window, where they arrive ended', async () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=2', 'frozen'), live);
-    t.handler.handle(message('c;k=1;i=1;h=3', 'live'), live);
-    t.handler.handle(message('c;k=1;i=2;h=1;l=r', 'gone'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', 'frozen'), live);
+    t.handler.handle(message('c;k=1;i=1;cb=2', 'live'), live);
+    t.handler.handle(message('c;k=1;i=2;cb=0;l=r', 'gone'), live);
     t.handler.handle(message('e;k=1;i=0'), live);
     load(t.frames()[0]);
     await vi.waitFor(() => expect(t.root.querySelector('img')).not.toBeNull());
     const state = t.handler.exportState();
     expect(state).toEqual([
-      { rows: 2, still: 'data:image/png;base64,QQ==' },
-      { rows: 3, srcdoc: expect.stringContaining('live'), lifetime: 'f' },
+      { rows: 2, still: 'data:image/png;base64,QQ==', over: false, mask: { kind: 'any' }, noFg: false },
+      { rows: 3, srcdoc: expect.stringContaining('live'), lifetime: 'f', placement: placementOfRows(3), blend: DEFAULT_BLEND },
     ]);
     const u = setup();
     u.handler.restoreState(state);
@@ -321,17 +502,29 @@ describe('LineFeedHandler', () => {
     await vi.waitFor(() => expect(u.freeze).toHaveBeenCalledWith(frame, expect.anything()));
   });
 
+  it('restores an older build\'s carried content, with rows, as cb = rows - 1 (RFC 8.9: tear-off)', async () => {
+    const u = setup();
+    u.handler.restoreState([
+      { rows: 3, srcdoc: '<!DOCTYPE html><p>old</p>', lifetime: 'f' },
+      { rows: 2, still: 'data:image/png;base64,QQ==' },
+    ] as SavedContent[]);
+    const items = [...u.root.querySelectorAll<HTMLElement>('.termpaper-content-item')];
+    expect(items.map((i) => i.style.height)).toEqual([`${3 * 17}px`, `${2 * 17}px`]);
+    load(u.frames()[0]);
+    await vi.waitFor(() => expect(u.freeze).toHaveBeenCalled());
+  });
+
   it('freezes replaced l=f content and vacates replaced l=r content (spec 1.2)', async () => {
     const t = setup();
     t.term.buffer.active.cursorY = 3;
-    t.handler.handle(message('c;k=1;i=0;h=2', 'one'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', 'one'), live);
     const [one] = t.frames();
-    t.handler.handle(message('c;k=1;i=0;h=2', 'two'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', 'two'), live);
     load(one);
     await vi.waitFor(() => expect(t.freeze).toHaveBeenCalledWith(one, expect.anything()));
-    t.handler.handle(message('c;k=1;i=1;h=2;l=r', 'gone'), live);
+    t.handler.handle(message('c;k=1;i=1;cb=1;l=r', 'gone'), live);
     const [gone] = t.frames().filter((f) => f.srcdoc.includes('gone'));
-    t.handler.handle(message('c;k=1;i=1;h=2;l=r', 'new'), live);
+    t.handler.handle(message('c;k=1;i=1;cb=1;l=r', 'new'), live);
     expect(t.frames()).not.toContain(gone);
     expect(t.term.eraseLines).toHaveBeenCalledWith(3, 2);
     expect(t.collapse.mark).toHaveBeenCalledWith([3, 4]);
@@ -344,7 +537,7 @@ describe('LineFeedHandler', () => {
       for (const l of ['f', 'r']) {
         const t = setup();
         t.term.queueWrites = true;
-        t.handler.handle(message(`c;k=1;i=0;h=2;l=${l}`, '<p>'), live);
+        t.handler.handle(message(`c;k=1;i=0;cb=1;l=${l}`, '<p>'), live);
         t.handler.scopeEnded(live, 'ended');
         await vi.advanceTimersByTimeAsync(2000);
         t.term.flush();
@@ -361,7 +554,7 @@ describe('LineFeedHandler', () => {
     vi.useFakeTimers();
     try {
       const t = setup();
-      t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+      t.handler.handle(message('c;k=1;i=0;cb=1', '<p>'), live);
       await vi.advanceTimersByTimeAsync(0);
       t.handler.scopeEnded(live, 'ended');
       load(t.frames()[0]);
@@ -378,7 +571,7 @@ describe('LineFeedHandler', () => {
     const audio = { addResolver: vi.fn((r: (source: MessageEventSource) => any) => { resolver = r; return { dispose: vi.fn() }; }) };
     const t = setup();
     const handler = new LineFeedHandler(t.segments, { send: () => true, isLive: () => true, blobs: new BlobCache() }, audio, { freeze: () => new Promise(() => {}) });
-    handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    handler.handle(message('c;k=1;i=0;cb=1', '<p>'), live);
     const frame = t.frames().slice(-1)[0];
     expect(resolver!(frame.contentWindow!)).toBeDefined();
     handler.scopeEnded(live, 'ended');
@@ -392,7 +585,7 @@ describe('LineFeedHandler', () => {
     const audio = { addResolver: vi.fn((r: (source: MessageEventSource) => any) => { resolver = r; return { dispose: vi.fn() }; }) };
     const t = setup();
     const handler = new LineFeedHandler(t.segments, { send: () => true, isLive: () => true, blobs: new BlobCache() }, audio);
-    handler.handle(message('c;k=1;i=1;h=2', '<p>'), live);
+    handler.handle(message('c;k=1;i=1;cb=1', '<p>'), live);
     const frame = t.frames().slice(-1)[0];
     const page = resolver!(frame.contentWindow!);
     expect(page).toBeDefined();
@@ -420,7 +613,7 @@ describe('LineFeedHandler: content stills in the frozen-image budgets (RFC 3.8)'
       freeze: async () => still(), picture: t.picture, frozenWindow: null,
     });
     for (let i = 0; i < 3; i++) {
-      handler.handle(message(`c;k=1;i=${i};h=2`, '<p>'), live);
+      handler.handle(message(`c;k=1;i=${i};cb=1`, '<p>'), live);
       const frame = t.frames()[t.frames().length - 1];
       load(frame);
       handler.handle(message(`e;k=1;i=${i}`), live);
@@ -438,7 +631,7 @@ describe('LineFeedHandler: content stills in the frozen-image budgets (RFC 3.8)'
     const handler = new LineFeedHandler(t.segments, { ...t.ctx, frozen: budget }, undefined, {
       freeze: async () => null, picture: t.picture, frozenWindow: null,
     });
-    handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    handler.handle(message('c;k=1;i=0;cb=1', '<p>'), live);
     load(t.frames()[0]);
     handler.handle(message('e;k=1;i=0'), live);
     await vi.waitFor(() => expect(t.root.querySelector('img[data-still="empty"]')).not.toBeNull());
@@ -477,7 +670,7 @@ describe('LineFeedHandler: input to content (RFC 7.4)', () => {
     const typed: string[] = [];
     const input = new PageInput({ send: () => true, writePty: (d) => typed.push(d) }, clock);
     const t = setup({ input });
-    t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', '<p>'), live);
     const [frame] = t.frames();
     const offers = vi.spyOn(frame!.contentWindow!, 'postMessage');
     const key = { key: 'a', code: 'KeyA', alt: false, ctrl: false, shift: false, meta: false, repeat: false };
@@ -498,7 +691,7 @@ describe('LineFeedHandler: input to content (RFC 7.4)', () => {
     const typed: string[] = [];
     const input = new PageInput({ send: () => true, writePty: (d) => typed.push(d) }, clock);
     const t = setup({ input });
-    t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    t.handler.handle(message('c;k=1;i=0;cb=1', '<p>'), live);
     const [frame] = t.frames();
     post(frame!, '_handlers', { key: true });
     input.typed('a', { key: 'a', code: 'KeyA', alt: false, ctrl: false, shift: false, meta: false, repeat: false });
@@ -511,7 +704,7 @@ describe('LineFeedHandler: input to content (RFC 7.4)', () => {
     const { PageInput } = await import('../../src/protocol/page-input');
     const input = new PageInput({ send: () => true, writePty: () => {} }, clock);
     const t = setup({ input });
-    t.handler.handle(message('c;k=BBBBBB;i=0;h=2', '<p>'), outputOnly);
+    t.handler.handle(message('c;k=BBBBBB;i=0;cb=1', '<p>'), outputOnly);
     const [frame] = t.frames();
     expect(frame!.srcdoc).toContain('"focusMode":"modal"');
     post(frame!, '_handlers', { key: true });

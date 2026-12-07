@@ -78,7 +78,7 @@ def idle() -> None:
 
 
 tp.on_input(typed)
-tp.content(0, PAGE, rows=3, focus="modal")
+tp.content(0, PAGE, cb=2, focus="modal")
 threading.Thread(target=idle, daemon=True).start()
 say("page-field-probe ready")
 try:

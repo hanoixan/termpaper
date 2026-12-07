@@ -51,5 +51,5 @@ tp.texture(1, 1, rows=10, cols=36)
 # redrawn after a rebuild, over the gap line and the content's 8 rows
 draw_in_place(tp, lambda: tp.draw_rect(1), rows=10, lines_under=9)
 write("\n")
-tp.content(0, CONTENT, rows=8)
+tp.content(0, CONTENT, cb=7)
 wait(tp)

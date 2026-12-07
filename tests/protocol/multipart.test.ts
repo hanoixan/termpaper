@@ -39,14 +39,14 @@ describe('MultipartAssembler', () => {
 
   it('drops a part larger than the per-message limit', () => {
     const m = new MultipartAssembler();
-    const body = 'c;k=1;i=0;h=1:' + 'A'.repeat(LIMITS.part);
+    const body = 'c;k=1;i=0;cb=0:' + 'A'.repeat(LIMITS.part);
     expect(m.add(parseBody(body)!, 0).kind).toBe('dropped');
   });
 
   it('drops an assembly past 10 MiB', () => {
     const m = new MultipartAssembler();
     const chunk = 'A'.repeat(60000);
-    let last = m.add(parseBody(`c;k=1;i=0;h=1;p:${chunk}`)!, 0);
+    let last = m.add(parseBody(`c;k=1;i=0;cb=0;p:${chunk}`)!, 0);
     for (let n = 0; n < 240 && last.kind === 'pending'; n++) last = m.add(parseBody(`c;k=1;i=0;q;p:${chunk}`)!, 0);
     expect(last.kind).toBe('dropped');
   });
@@ -63,7 +63,7 @@ describe('MultipartAssembler', () => {
 
   it('reports the nearest deadline', () => {
     const m = new MultipartAssembler();
-    m.add(parseBody('c;k=1;i=0;h=1;p:AAAA')!, 100);
+    m.add(parseBody('c;k=1;i=0;cb=0;p:AAAA')!, 100);
     expect(m.nextDeadline()).toBe(100 + LIMITS.timeoutMs);
   });
 });

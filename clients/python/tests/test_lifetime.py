@@ -16,12 +16,12 @@ SIGCONT = getattr(signal, "SIGCONT", 18)
 
 def test_content_and_canvases_say_l_r_only_when_removed():
     term, tp = connect()
-    tp.content(0, "<b>hi</b>", rows=2)
-    tp.content(1, "<b>hi</b>", rows=2, lifetime="r")
+    tp.content(0, "<b>hi</b>", cb=1)
+    tp.content(1, "<b>hi</b>", cb=1, lifetime="r")
     tp.canvas(1, "<p>", 8, 8, lifetime="r")
     tp.canvas(2, "<p>", 8, 8, lifetime="f")
     assert term.bodies[-4:] == [
-        "c;k=1;i=0;h=2:PGI+aGk8L2I+", "c;k=1;i=1;h=2;l=r:PGI+aGk8L2I+",
+        "c;k=1;i=0;cb=1:PGI+aGk8L2I+", "c;k=1;i=1;cb=1;l=r:PGI+aGk8L2I+",
         "cv;k=1;v=1;w=8;h=8;l=r:PHA+", "cv;k=1;v=2;w=8;h=8:PHA+",
     ]
 
@@ -31,7 +31,7 @@ def test_any_other_lifetime_is_refused_before_anything_is_sent(lifetime):
     term, tp = connect()
     before = len(term.bodies)
     with pytest.raises(ValueError):
-        tp.content(0, "x", rows=1, lifetime=lifetime)
+        tp.content(0, "x", cb=0, lifetime=lifetime)
     with pytest.raises(ValueError):
         tp.canvas(1, "x", 8, 8, lifetime=lifetime)
     assert len(term.bodies) == before
@@ -40,11 +40,11 @@ def test_any_other_lifetime_is_refused_before_anything_is_sent(lifetime):
 
 def test_a_rebuild_replays_the_lifetime():
     term, tp = connect()
-    tp.content(0, "<b>hi</b>", rows=2, lifetime="r")
+    tp.content(0, "<b>hi</b>", cb=1, lifetime="r")
     term.lapsed = True
     tp._beat()
     tp._service()
-    assert term.bodies[-1] == "c;k=2;i=0;h=2;l=r:PGI+aGk8L2I+"
+    assert term.bodies[-1] == "c;k=2;i=0;cb=1;l=r:PGI+aGk8L2I+"
 
 
 def job_control(monkeypatch, tp, at_stop=None):
@@ -76,7 +76,7 @@ def job_control(monkeypatch, tp, at_stop=None):
 
 def test_ctrl_z_ends_the_scope_before_the_job_stops(monkeypatch):
     term, tp = connect()
-    tp.content(0, "<b>hi</b>", rows=2)
+    tp.content(0, "<b>hi</b>", cb=1)
     tstp, _, stops = job_control(monkeypatch, tp)
     tstp(SIGTSTP, None)
     assert term.bodies[-1] == "sc;k=1;x"
@@ -88,7 +88,7 @@ def test_fg_reopens_the_scope_and_rebuilds_once_at_the_cursor(monkeypatch):
     term, tp = connect()
     seen = []
     tp.on_rebuild(lambda: seen.append((tp._k, tp.resuming)))
-    tp.content(0, "<b>hi</b>", rows=2)
+    tp.content(0, "<b>hi</b>", cb=1)
     tstp, cont, _ = job_control(monkeypatch, tp)
     tstp(SIGTSTP, None)
     term._reply("hr;k=1")  # a heartbeat sent under the old id before the stop gets its reply now (review focus 4)
@@ -96,7 +96,7 @@ def test_fg_reopens_the_scope_and_rebuilds_once_at_the_cursor(monkeypatch):
     cont(SIGCONT, None)
     tp._service()
     after = term.bodies[term.bodies.index("sc;k=1;x") + 1:]
-    assert after == [f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;h=2:PGI+aGk8L2I+"]
+    assert after == [f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;cb=1:PGI+aGk8L2I+"]
     assert seen == [("1", False), ("2", True)]
     assert tp.resuming is False
     term._reply("hr;k=1")
@@ -106,14 +106,14 @@ def test_fg_reopens_the_scope_and_rebuilds_once_at_the_cursor(monkeypatch):
 def test_an_output_only_program_ends_and_reopens_its_scope_too(monkeypatch):
     out = FakeTerminal()
     tp = Termpaper(interactive=False, out=out, heartbeat=None)
-    tp.content(0, "<b>hi</b>", rows=1)
+    tp.content(0, "<b>hi</b>", cb=0)
     key = tp._key
     tstp, cont, _ = job_control(monkeypatch, tp)
     tstp(SIGTSTP, None)
     cont(SIGCONT, None)
     tp._service()
     assert tp._key != key
-    assert out.bodies[-3:] == [f"sc;k={key};x", f"sc;k={tp._key}", f"c;k={tp._key};i=0;h=1:PGI+aGk8L2I+"]
+    assert out.bodies[-3:] == [f"sc;k={key};x", f"sc;k={tp._key}", f"c;k={tp._key};i=0;cb=0:PGI+aGk8L2I+"]
 
 
 def test_on_windows_there_is_no_job_control(monkeypatch):
@@ -130,7 +130,7 @@ def test_a_ctrl_z_while_a_rebuild_waits_for_its_handshake_ends_that_scope(monkey
     term, tp = connect()
     seen = []
     tp.on_rebuild(lambda: seen.append((tp._k, tp.resuming)))
-    tp.content(0, "<b>hi</b>", rows=2)
+    tp.content(0, "<b>hi</b>", cb=1)
     at_stop = []
     tstp, cont, stops = job_control(monkeypatch, tp, lambda: at_stop.append(list(term.bodies)))
     opening = []
@@ -165,14 +165,14 @@ def test_a_ctrl_z_while_a_rebuild_waits_for_its_handshake_ends_that_scope(monkey
     assert tp.available and tp._k == "3" and tp._reader is not None
     ended = ["sc;k=2;x"] if reply == "during the stop" else []  # once its short id is known
     after = term.bodies[len(at_stop[0]):]
-    assert after == [*ended, f"sc;k={tp._key};h;bc={blob_token()}", "c;k=3;i=0;h=2:PGI+aGk8L2I+"]
+    assert after == [*ended, f"sc;k={tp._key};h;bc={blob_token()}", "c;k=3;i=0;cb=1:PGI+aGk8L2I+"]
     assert seen == [("1", False), ("3", True)]
 
 
 def test_a_ctrl_z_while_an_output_only_scope_opens_ends_it_once_it_is_open(monkeypatch):
     out = FakeTerminal()
     tp = Termpaper(interactive=False, out=out, heartbeat=None)
-    tp.content(0, "<b>hi</b>", rows=1)
+    tp.content(0, "<b>hi</b>", cb=0)
     at_stop = []
     tstp, cont, _ = job_control(monkeypatch, tp, lambda: at_stop.append(list(out.bodies)))
     write = out.write
@@ -191,7 +191,7 @@ def test_a_ctrl_z_while_an_output_only_scope_opens_ends_it_once_it_is_open(monke
     cont(SIGCONT, None)
     tp._service()
     assert tp._key != reopened
-    assert out.bodies[len(at_stop[0]):] == [f"sc;k={tp._key}", f"c;k={tp._key};i=0;h=1:PGI+aGk8L2I+"]
+    assert out.bodies[len(at_stop[0]):] == [f"sc;k={tp._key}", f"c;k={tp._key};i=0;cb=0:PGI+aGk8L2I+"]
 
 
 def test_a_message_built_before_the_stop_is_not_sent_under_the_ended_scope(monkeypatch):
@@ -205,13 +205,13 @@ def test_a_message_built_before_the_stop_is_not_sent_under_the_ended_scope(monke
             tstp(SIGTSTP, None)  # after the bodies were built under k=1, before they are written
         return bodies
     monkeypatch.setattr(client_module, "message_bodies", ctrl_z_once_built)
-    tp.content(0, "<b>hi</b>", rows=2)
+    tp.content(0, "<b>hi</b>", cb=1)
     monkeypatch.setattr(client_module, "message_bodies", build)
     assert term.bodies[-1] == "sc;k=1;x"
     assert "\n" not in term.text  # its rows go with the replay, at the cursor
     cont(SIGCONT, None)
     tp._service()
-    assert term.bodies[-2:] == [f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;h=2:PGI+aGk8L2I+"]
+    assert term.bodies[-2:] == [f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;cb=1:PGI+aGk8L2I+"]
     tp._beat()
     assert not tp._rebuild_wanted.is_set()  # the new scope's hash chain has nothing of k=1
 
@@ -265,8 +265,8 @@ def test_a_replay_cut_by_a_ctrl_z_stops_there_and_writes_no_more_rows(monkeypatc
     term, tp = connect()
     seen = []
     tp.on_rebuild(lambda: seen.append((tp._k, tp.resuming)))
-    tp.content(0, "<b>a</b>", rows=2)
-    tp.content(1, "<b>b</b>", rows=3)
+    tp.content(0, "<b>a</b>", cb=1)
+    tp.content(1, "<b>b</b>", cb=2)
     text_at_stop = []
     tstp, cont, stops = job_control(monkeypatch, tp, lambda: text_at_stop.append(len(term.text)))
     write = term.write
@@ -290,16 +290,16 @@ def test_a_replay_cut_by_a_ctrl_z_stops_there_and_writes_no_more_rows(monkeypatc
 
 def test_content_drawn_after_fg_before_the_rebuild_writes_its_rows_only_with_the_replay(monkeypatch):
     term, tp = connect()
-    tp.content(0, "<b>hi</b>", rows=2)
+    tp.content(0, "<b>hi</b>", cb=1)
     tstp, cont, _ = job_control(monkeypatch, tp)
     tstp(SIGTSTP, None)
     sent, text = len(term.bodies), len(term.text)
-    tp.content(1, "<b>new</b>", rows=4)  # the program draws as soon as it runs again
+    tp.content(1, "<b>new</b>", cb=3)  # the program draws as soon as it runs again
     assert len(term.bodies) == sent and "\n" not in term.text[text:]
     cont(SIGCONT, None)
     tp._service()
     assert term.bodies[sent:] == [f"sc;k={tp._key};h;bc={blob_token()}",
-                                  "c;k=2;i=0;h=2:PGI+aGk8L2I+", "c;k=2;i=1;h=4:PGI+bmV3PC9iPg=="]
+                                  "c;k=2;i=0;cb=1:PGI+aGk8L2I+", "c;k=2;i=1;cb=3:PGI+bmV3PC9iPg=="]
     assert term.text[text:].count("\n") == 6
 
 
@@ -307,7 +307,7 @@ def test_a_ctrl_z_between_ending_the_old_scope_and_opening_the_new_one_is_a_resu
     term, tp = connect()
     seen = []
     tp.on_rebuild(lambda: seen.append((tp._k, tp.resuming)))
-    tp.content(0, "<b>hi</b>", rows=2)
+    tp.content(0, "<b>hi</b>", cb=1)
     tstp, cont, stops = job_control(monkeypatch, tp)
     make_key = client_module.make_key
 
@@ -324,37 +324,37 @@ def test_a_ctrl_z_between_ending_the_old_scope_and_opening_the_new_one_is_a_resu
     text = len(term.text)
     cont(SIGCONT, None)
     tp._service()
-    assert term.bodies[-2:] == [f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;h=2:PGI+aGk8L2I+"]
+    assert term.bodies[-2:] == [f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;cb=1:PGI+aGk8L2I+"]
     assert term.text[text:].count("\n") == 2
     assert seen == [("1", False), ("2", True)]
 
 
 def test_content_drawn_as_the_resume_rebuild_starts_writes_its_rows_only_with_the_replay(monkeypatch):
     term, tp = connect()
-    tp.content(0, "<b>hi</b>", rows=2)
+    tp.content(0, "<b>hi</b>", cb=1)
     tstp, cont, _ = job_control(monkeypatch, tp)
     tstp(SIGTSTP, None)
     text = len(term.text)
     rebuild = tp._rebuild
 
     def the_program_draws_first(resuming=False):
-        tp.content(1, "<b>new</b>", rows=4)  # between _service taking the resume and the rebuild's first frame
+        tp.content(1, "<b>new</b>", cb=3)  # between _service taking the resume and the rebuild's first frame
         assert "\n" not in term.text[text:]
         rebuild(resuming)
     monkeypatch.setattr(tp, "_rebuild", the_program_draws_first)
     cont(SIGCONT, None)
     tp._service()
-    assert term.bodies[-2:] == ["c;k=2;i=0;h=2:PGI+aGk8L2I+", "c;k=2;i=1;h=4:PGI+bmV3PC9iPg=="]
+    assert term.bodies[-2:] == ["c;k=2;i=0;cb=1:PGI+aGk8L2I+", "c;k=2;i=1;cb=3:PGI+bmV3PC9iPg=="]
     assert term.text[text:].count("\n") == 6
 
 
 def test_content_held_back_while_stopped_gets_its_rows_when_no_scope_opens_after_fg(monkeypatch):
     term, tp = connect()
-    tp.content(0, "<b>hi</b>", rows=2)
+    tp.content(0, "<b>hi</b>", cb=1)
     tstp, cont, _ = job_control(monkeypatch, tp)
     tstp(SIGTSTP, None)
     text = len(term.text)
-    tp.content(1, "<b>new</b>", rows=4)
+    tp.content(1, "<b>new</b>", cb=3)
     assert "\n" not in term.text[text:]
     term.consent = "n"  # the reopened scope is refused: nothing replays
     cont(SIGCONT, None)

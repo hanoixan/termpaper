@@ -20,7 +20,7 @@ Drop a file here...
 </script>
 """
 
-tp.content(0, html, rows=8)
+tp.content(0, html, cb=7)
 
 @tp.on("drop")
 def on_drop(data):

@@ -140,6 +140,7 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
   const promptMarks = onPromptMark(terminal.parser, () => {
     protocol.promptMark();
     pageInput.promptMark();
+    lineFeed.promptMark();
     terminal.write('', () => collapse.promptMark());
   });
 

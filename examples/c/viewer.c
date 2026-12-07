@@ -162,7 +162,7 @@ static char *show_text(termpaper_t *tp, const ex_meta *m, const char *name, cons
     free(image);
     if (!html) return ex_out_of_memory();
     ex_write("\r");
-    termpaper_content_with(tp, 0, html, rows, &EX_SIGNAL_KEYS);
+    termpaper_content_with(tp, 0, html, 0, rows - 1, &EX_SIGNAL_KEYS);
     info(name, known, w, h, "text");
     free(html);
     return NULL;

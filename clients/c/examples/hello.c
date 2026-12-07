@@ -37,7 +37,7 @@ int main(void) {
            it at once. Unnamed options keep their defaults. */
         termpaper_page_options_t o = { .lifetime = "r", .accepts = TERMPAPER_INPUT_KEY | TERMPAPER_INPUT_MOVE | TERMPAPER_INPUT_BUTTON,
                                        .signal_keys = 1 };
-        termpaper_content_with(tp, 0, HTML, 4, &o);
+        termpaper_content_with(tp, 0, HTML, 0, 3, &o);
     }
     termpaper_run(tp);   /* Ctrl+C to quit */
     termpaper_close(tp);

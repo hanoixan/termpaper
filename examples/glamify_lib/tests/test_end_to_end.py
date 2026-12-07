@@ -92,7 +92,7 @@ def test_plain_text_is_drawn_once_as_it_is():
 
 def test_a_program_using_termpaper_itself_hears_the_terminal():
     child = ("import sys; from termpaper import Termpaper; tp = Termpaper(); "
-             "tp.content(0, '<b>hi</b>', rows=2); print('available', tp.available); tp.close()")
+             "tp.content(0, '<b>hi</b>', cb=1); print('available', tp.available); tp.close()")
     result = pipe_terminal.run(GLAMIFY + [sys.executable, "-c", child], meta=META, timeout=20)
     assert result.code == 0, result.err
     # Two scopes opened, glamify's and the child's, and the child got its handshake reply through glamify.

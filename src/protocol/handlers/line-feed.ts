@@ -5,8 +5,11 @@ import type { RowCollapse } from '../../collapse';
 import { FrozenBudget, type FrozenHolder, frozenSeq, windowFrozen } from '../../canvas/frozen-budget';
 import { freezeContent } from '../../freeze';
 import { LOAD_WAIT_MS } from '../../freeze/policy';
+import { pageRender } from '../../freeze/page-render';
 import { savedPicture, type Size, type Still, stillPicture } from '../../freeze/still';
-import { SegmentManager, type ContentInput } from '../../segment-manager';
+import { SegmentManager, type ContentInput, type PlacedInfo } from '../../segment-manager';
+import { type Blend, DEFAULT_BLEND, type Natural, type Placement, parseBlend, parsePlacement, placementOfRows, reserved } from '../placement';
+import type { DrawMask } from '../../canvas/types';
 import { type Handlers, type InputConfig, type InputPage, inputConfigScript, MODAL, NO_HANDLERS, type PageInput, parseHandlers, parseInputConfig } from '../page-input';
 import { LINE_FEED_RUNTIME } from '../page-runtime';
 import { fromPage, fromProgram, sendError } from '../channel';
@@ -23,12 +26,18 @@ import { errorKind, LogThrottle } from '../../log';
 export const LINE_FEED_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'";
 const CSP = `<meta http-equiv="Content-Security-Policy" content="${LINE_FEED_POLICY}">`;
 
-/** Content carried to another window (a tab torn off): live content's page, or a still's data: URL ('' for an empty box). */
+/**
+ * Content carried to another window (a tab torn off): live content's page with its placement and blending, or a
+ * still's data: URL ('' for an empty box) with its place. `rows` is what an older build reads (its `h`): the rows
+ * reserved, or the still's; a save without `placement` (an older build's) restores as `cb = rows - 1`.
+ */
 export type SavedContent =
-  | { rows: number; srcdoc: string; lifetime?: Lifetime }
-  | { rows: number; still: string };
+  | { rows: number; srcdoc: string; lifetime?: Lifetime; placement?: Placement; blend?: Blend }
+  | { rows: number; still: string; col?: number; cols?: number | null; over?: boolean; mask?: DrawMask; noFg?: boolean };
 
 export interface LineFeedOptions {
+  /** Takes a tinted page's snapshot (RFC 8.4). Default: page render, the page kept running. */
+  renderTint?: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   /** Makes the still of ended l=f content (spec 2.3). Default: page render, then screen capture. */
   freeze?: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   /** The still as an element: an <img>, or an empty box without one (default stillPicture). */
@@ -49,7 +58,18 @@ interface ContentItem {
   lifetime: Lifetime;
   /** The live frame; null for a still carried from another window. */
   element: HTMLIFrameElement | null;
-  rows: number;
+  placement: Placement;
+  blend: Blend;
+  /** At a prompt mark, its scope's deadline then: its end row stops until the scope is heard from (RFC 8.2). */
+  quietUntil: number | null;
+  /** Where it lies, waiting for the frame's end to be told (RFC appendix B.3, `placed`: the last change a frame). */
+  placed?: PlacedInfo;
+  /** Cancels that wait. */
+  unplace?: () => void;
+  /** A `tn` item's snapshots (RFC 8.4): one taking now, another wanted after it. */
+  tinting?: { busy: boolean; again: boolean; last: number };
+  /** What its page was last told of its place (_rect, _view): told again once it has loaded, which may be later. */
+  told?: { rect: unknown; view: unknown };
   /** live; freezing once ended, until its still is shown; frozen: a still. */
   state: 'live' | 'freezing' | 'frozen';
   /** Resolves at the frame's load. */
@@ -77,6 +97,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   private readonly audioResolver: { dispose(): void } | undefined;
   private readonly freeze: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   private readonly picture: (still: Still | null) => Promise<HTMLElement>;
+  private readonly renderTint: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   private readonly places: { dispose(): void } | undefined;
   /** The pane's frozen budget and the window's, which content stills count against (RFC 3.8). */
   private readonly budgets: FrozenBudget[];
@@ -91,11 +112,13 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     private readonly options: LineFeedOptions = {},
   ) {
     segments.onRemoved = (id) => this.removedByTerminal(id);
+    segments.onPlaced = (id, info) => this.placedChanged(id, info);
     window.addEventListener('message', this.onMessage);
     // Sound (spec 4.4): this pane's content frames, their areas, and where to arm them.
     this.audioResolver = audio?.addResolver((source) => this.audioPage(source));
     this.freeze = options.freeze ?? ((frame, size) => freezeContent(frame, size, 'page'));
     this.picture = options.picture ?? stillPicture;
+    this.renderTint = options.renderTint ?? ((frame, size) => pageRender(frame, size, undefined, true));
     const frozenWindow = options.frozenWindow === undefined ? windowFrozen : options.frozenWindow;
     this.budgets = [ctx.frozen, frozenWindow].filter((b): b is FrozenBudget => !!b);
     // Where live content is, to rank its page against the pane's others (RFC 3.8).
@@ -134,8 +157,13 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     const out: SavedContent[] = [];
     for (const item of this.items.values()) {
       const still = this.segments.stillOf(item.id);
-      if (still !== null) out.push({ rows: item.rows, still });
-      else if (item.element && item.lifetime === 'f') out.push({ rows: item.rows, srcdoc: item.element.srcdoc, lifetime: 'f' });
+      const place = this.segments.stillPlace(item.id);
+      if (still !== null) {
+        const { over } = item.placement;
+        out.push({ rows: place?.rows ?? (reserved(item.placement) || 1), still, ...(place && place.cols !== null ? { col: place.col, cols: place.cols } : {}), over, mask: item.blend.mask, noFg: item.blend.noFg });
+      } else if (item.element && item.lifetime === 'f') {
+        out.push({ rows: reserved(item.placement) || 1, srcdoc: item.element.srcdoc, lifetime: 'f', placement: item.placement, blend: item.blend });
+      }
     }
     return out;
   }
@@ -143,8 +171,8 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   /** In the new window no program owns it: live content ends at once, and freezes. */
   restoreState(states: SavedContent[]): void {
     for (const state of states) {
-      if ('still' in state) this.placeStill(state.rows, savedPicture(state.still));
-      else if ((state.lifetime ?? 'f') === 'f') this.ended(this.place(state.srcdoc, state.rows, null, -1, 'f'));
+      if ('still' in state) this.placeStill(state, savedPicture(state.still));
+      else if ((state.lifetime ?? 'f') === 'f') this.ended(this.place(state.srcdoc, state.placement ?? placementOfRows(state.rows), state.blend ?? DEFAULT_BLEND, null, -1, 'f'));
     }
   }
 
@@ -203,8 +231,10 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   }
 
   private content(msg: DecodedMessage, scope: Scope, index: number): void {
-    const rows = decimal(msg.keys.get('h'), 1, 65535);
-    if (rows === undefined || msg.data === null) return;
+    // Its rectangle, rows, order (RFC 8.2 to 8.4) and blending; `h` is no longer a key of `c`, and is ignored (3.1).
+    const placement = parsePlacement(msg.keys);
+    const blend = parseBlend(msg.keys);
+    if (!placement || !blend || msg.data === null) return;
     // Replacing content ends the old item, which follows its own l (spec 1.2).
     const old = this.find(scope, index);
     if (old) this.ended(old);
@@ -213,10 +243,10 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     const body = new TextDecoder().decode(msg.data);
     // The runtime first, then what the program declared for its input, then the page's own body (RFC 7.4).
     const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${LINE_FEED_RUNTIME}</script></head><body>${inputConfigScript(input)}${body}</body></html>`;
-    this.place(srcdoc, rows, scope, index, lifetime, input);
+    this.place(srcdoc, placement, blend, scope, index, lifetime, input);
   }
 
-  private place(srcdoc: string, rows: number, scope: Scope | null, index: number, lifetime: Lifetime, input: InputConfig = MODAL): ContentItem {
+  private place(srcdoc: string, placement: Placement, blend: Blend, scope: Scope | null, index: number, lifetime: Lifetime, input: InputConfig = MODAL): ContentItem {
     const id = String(this.nextId++);
     const element = document.createElement('iframe');
     notePageMade();
@@ -229,17 +259,23 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     element.srcdoc = srcdoc;
     let loaded!: () => void;
     const item: ContentItem = {
-      id, scope, index, lifetime, element, rows, state: 'live', seq: frozenSeq(),
+      id, scope, index, lifetime, element, placement, blend, quietUntil: null, state: 'live', seq: frozenSeq(),
       loaded: new Promise<void>((resolve) => { loaded = resolve; }), input, handlers: NO_HANDLERS,
     };
     this.items.set(id, item);
-    this.segments.insertIframe(id, element, rows, this.joinInput(item));
+    // The end row follows the cursor, but not past a prompt mark until the scope is heard from again (RFC 8.2).
+    const follows = () => item.quietUntil === null || (item.scope !== null && item.scope.deadline > item.quietUntil);
+    this.segments.insertIframe(id, element, { placement, blend, follows }, this.joinInput(item));
     if (scope && this.ctx.pages) {
       item.page = { scope, end: () => this.endForLimit(item), get ending() { return item.state !== 'live'; } };
       this.ctx.pages.add(item.page);
     }
     element.addEventListener('load', () => {
       loaded();
+      // Placed before its runtime listened: told again, so a free side is measured (RFC 8.2).
+      if (item.state === 'live') this.tellPlace(item);
+      // Tinted (RFC 8.4): shown by snapshots of the page, taken as it changes.
+      if (item.blend.tint && item.state === 'live') element.contentWindow?.postMessage({ name: '_tint_watch' }, '*');
       if (!item.scope) return;
       // Termpaper's own event (RFC appendix B.3): the page has loaded.
       this.sendX(item, { name: 'loaded', data: {} });
@@ -249,14 +285,21 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     return item;
   }
 
-  private placeStill(rows: number, picture: HTMLElement): void {
+  private placeStill(state: Extract<SavedContent, { still: string }>, picture: HTMLElement): void {
     const id = String(this.nextId++);
+    const rows = Math.max(1, Math.round(state.rows));
+    const placement: Placement = { ...placementOfRows(rows), over: !!state.over };
+    if (typeof state.col === 'number' && typeof state.cols === 'number' && state.cols > 0) {
+      placement.cl = { from: 'start', n: Math.max(0, Math.round(state.col)) };
+      placement.cr = { from: 'start', n: Math.max(0, Math.round(state.col + state.cols) - 1) };
+    }
+    const blend: Blend = { ...DEFAULT_BLEND, mask: state.mask ?? DEFAULT_BLEND.mask, noFg: !!state.noFg };
     const item: ContentItem = {
-      id, scope: null, index: -1, lifetime: 'f', element: null, rows, state: 'frozen', loaded: Promise.resolve(), seq: frozenSeq(),
+      id, scope: null, index: -1, lifetime: 'f', element: null, placement, blend, quietUntil: null, state: 'frozen', loaded: Promise.resolve(), seq: frozenSeq(),
       input: MODAL, handlers: NO_HANDLERS,
     };
     this.items.set(id, item);
-    this.segments.insertIframe(id, picture, rows);
+    this.segments.insertIframe(id, picture, { placement, blend });
     // A carried still counts at its picture's own size, once that is known.
     if (picture instanceof HTMLImageElement) {
       const counted = () => this.stillMade(item, picture.naturalWidth ? { width: picture.naturalWidth, height: picture.naturalHeight } : null);
@@ -310,7 +353,10 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     let wait: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([item.loaded, new Promise<void>((resolve) => { wait = setTimeout(resolve, LOAD_WAIT_MS); })]);
     clearTimeout(wait);
-    const size = this.segments.sizeOf(item.id);
+    const whole = this.segments.sizeOf(item.id);
+    // Only what was on the screen (RFC 8.5): a slice of a tall page, taken as it ended.
+    const slice = this.segments.stillSlice(item.id);
+    const size = whole && slice ? { width: slice.width, height: slice.height, top: slice.top } : whole;
     let still: Still | null = null;
     if (size && item.element && this.items.get(item.id) === item) {
       try {
@@ -326,7 +372,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     }
     const picture = await this.picture(still);
     if (this.items.get(item.id) !== item) return;
-    if (this.segments.freezeTo(item.id, picture)) {
+    if (this.segments.freezeTo(item.id, picture, slice)) {
       item.state = 'frozen';
       this.stillMade(item, still ? { width: still.width, height: still.height } : null);
       return;
@@ -339,6 +385,19 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   private pageMessage(event: MessageEvent): void {
     // The page's handlers and its answers to offered events (RFC 7.4): the terminal's own, never relayed.
     const posted = event.data as { type?: unknown; name?: unknown; data?: unknown } | null;
+    // A tinted page changed (RFC 8.4): another snapshot, from its own frame only.
+    if (posted?.type === 'termpaper' && posted.name === '_dirty') {
+      const item = [...this.items.values()].find((i) => i.state === 'live' && i.blend.tint && i.element && i.element.contentWindow === event.source);
+      if (item) this.snapshot(item);
+      return;
+    }
+    // A page's natural size (RFC 8.2), from its own frame only.
+    if (posted?.type === 'termpaper' && posted.name === '_size') {
+      const item = [...this.items.values()].find((i) => i.state === 'live' && i.element && i.element.contentWindow === event.source);
+      const natural = item && naturalOf(posted.data);
+      if (item && natural) this.segments.setNatural(item.id, natural);
+      return;
+    }
     if (posted?.type === 'termpaper' && (posted.name === '_handlers' || posted.name === '_answer')) {
       const item = [...this.items.values()].find((i) => i.element && i.element.contentWindow === event.source);
       if (!item?.inputPage) return;
@@ -367,6 +426,74 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     if (!this.ctx.send('x', [['k', scopeK(item.scope)], ['i', String(item.index)]], payload, item.scope)) {
       item.element?.contentWindow?.postMessage(sendError(message.name, payload), '*');
     }
+  }
+
+  /**
+   * The shell marked a prompt: live content the stream had placed stops its end row until its scope is heard from
+   * again (RFC 8.2), so a program that died does not grow its page over the prompt and what the user types.
+   */
+  promptMark(): void {
+    for (const item of this.items.values()) {
+      if (item.state === 'live' && item.scope && !this.segments.isPending(item.id)) item.quietUntil = item.scope.deadline;
+    }
+  }
+
+  /** Content's rectangle or the screen changed: its page hears now, its program at the frame's end (the last change). */
+  private placedChanged(id: string, info: PlacedInfo): void {
+    const item = this.items.get(id);
+    if (!item || item.state !== 'live' || !item.element) return;
+    const pending = item.placed !== undefined;
+    item.placed = info;
+    if (pending) return;
+    item.unplace = nextFrame(() => {
+      const placed = item.placed;
+      item.placed = undefined;
+      item.unplace = undefined;
+      if (!placed || item.state !== 'live' || this.items.get(id) !== item) return;
+      const p = item.placement;
+      const free = { width: p.cl === null || p.cr === null, height: p.ct === null || p.cb === null };
+      item.told = { rect: { rect: placed.rect, free }, view: placed.view };
+      this.tellPlace(item);
+      // Termpaper's own event (RFC appendix B.3), to a live handshake scope only.
+      if (item.scope?.handshake) this.sendX(item, { name: 'placed', data: { rect: placed.rect, screen: placed.screen } });
+    });
+  }
+
+  /**
+   * A `tn` item's next snapshot of its page (RFC 8.4, appendix B.1): page render, at most 10 a second and one at a
+   * time, at the page's own laid-out size; the renderer draws its alpha in each cell's foreground colour.
+   */
+  private snapshot(item: ContentItem): void {
+    const state = item.tinting ??= { busy: false, again: false, last: 0 };
+    if (state.busy) {
+      state.again = true;
+      return;
+    }
+    const element = item.element;
+    const size = this.segments.sizeOf(item.id);
+    if (!element || !size || item.state !== 'live') return;
+    state.busy = true;
+    const wait = Math.max(0, state.last + TINT_INTERVAL_MS - Date.now());
+    setTimeout(() => {
+      state.last = Date.now();
+      this.renderTint(element, size).then((still) => {
+        if (still && this.items.get(item.id) === item && item.element === element) this.segments.setTint(item.id, still);
+        else still?.bitmap.close();
+      }, () => {}).finally(() => {
+        state.busy = false;
+        if (state.again && item.state === 'live') {
+          state.again = false;
+          this.snapshot(item);
+        }
+      });
+    }, wait);
+  }
+
+  /** Its page hears where it lies (_rect, with which sides are free, and _view). */
+  private tellPlace(item: ContentItem): void {
+    if (!item.told) return;
+    item.element?.contentWindow?.postMessage({ name: '_rect', data: item.told.rect }, '*');
+    item.element?.contentWindow?.postMessage({ name: '_view', data: item.told.view }, '*');
   }
 
   private transmit(item: ContentItem, data: Uint8Array | null): void {
@@ -426,8 +553,11 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     item.inputPage = undefined;
   }
 
-  /** Out of the live-page ledger. */
+  /** Out of the live-page ledger, and nothing more told of its place. */
   private leave(item: ContentItem): void {
+    item.unplace?.();
+    item.unplace = undefined;
+    item.placed = undefined;
     if (item.page) this.ctx.pages?.remove(item.page);
     item.page = undefined;
   }
@@ -474,4 +604,28 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       },
     };
   }
+}
+
+/** Snapshots of a tinted page are at least this far apart (RFC 8.4: at most 10 a second). */
+const TINT_INTERVAL_MS = 100;
+
+/** At the next frame's start, or soon where there are no frames (a test, a hidden window); returns its cancel. */
+function nextFrame(fn: () => void): () => void {
+  if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined' && !document.hidden) {
+    const frame = requestAnimationFrame(() => fn());
+    return () => cancelAnimationFrame(frame);
+  }
+  const timer = setTimeout(fn, 16);
+  return () => clearTimeout(timer);
+}
+
+/** A page's `_size` (RFC 8.2): CSS px, finite and positive; null when it is not one. */
+function naturalOf(data: unknown): Natural | null {
+  const d = data as { width?: unknown; height?: unknown; statedWidth?: unknown; statedHeight?: unknown } | null;
+  const px = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(v, 1e6) : null);
+  if (!d || typeof d !== 'object') return null;
+  const width = px(d.width);
+  const height = px(d.height);
+  if (width === null && height === null) return null;
+  return { width, height, statedWidth: d.statedWidth === true && width !== null, statedHeight: d.statedHeight === true && height !== null };
 }

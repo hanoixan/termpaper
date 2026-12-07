@@ -41,7 +41,7 @@ describe('live pages of a pane (RFC 3.8)', () => {
 
   it('line feed content and canvases share one limit: the content ends and its program hears e', () => {
     const t = setup(2);
-    t.lineFeed.handle(message('c;k=1;i=0;h=2', '<p>'), liveScope);
+    t.lineFeed.handle(message('c;k=1;i=0;cb=1', '<p>'), liveScope);
     void t.canvas.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
     expect(t.ledger.size).toBe(2);
     void t.canvas.handle(message('cv;k=1;v=2;w=8;h=8', '<p>'), liveScope);
@@ -65,7 +65,7 @@ describe('live pages of a pane (RFC 3.8)', () => {
   it('one program past its own limit never ends another program\'s content', () => {
     allowWarnings(LOADED_NOT_SENT);
     const t = setup(2);
-    t.lineFeed.handle(message('c;k=BBBBBB;i=0;h=2', '<p>'), outputScope);
+    t.lineFeed.handle(message('c;k=BBBBBB;i=0;cb=1', '<p>'), outputScope);
     const first = t.drawn(1, 0);
     t.drawn(2, 0);
     t.drawn(3, 0);
@@ -76,8 +76,8 @@ describe('live pages of a pane (RFC 3.8)', () => {
 
   it('keeps ended content while its still is made, as ending, then forgets it; forgets removed content and frozen canvases', async () => {
     const t = setup(8);
-    t.lineFeed.handle(message('c;k=1;i=0;h=2', '<p>'), liveScope);
-    t.lineFeed.handle(message('c;k=1;i=1;h=2;l=r', '<p>'), liveScope);
+    t.lineFeed.handle(message('c;k=1;i=0;cb=1', '<p>'), liveScope);
+    t.lineFeed.handle(message('c;k=1;i=1;cb=1;l=r', '<p>'), liveScope);
     t.drawn(1, 0);
     fromPage(t.pages[0], '_frame'); // else it would wait for its first frame, still running
     expect(t.ledger.size).toBe(3);
@@ -92,7 +92,7 @@ describe('live pages of a pane (RFC 3.8)', () => {
 
   it('a limit ends content that is waiting for its still first, and it goes without one', () => {
     const t = setup(2);
-    t.lineFeed.handle(message('c;k=1;i=0;h=2', '<p>'), liveScope);
+    t.lineFeed.handle(message('c;k=1;i=0;cb=1', '<p>'), liveScope);
     t.lineFeed.handle(message('e;k=1;i=0'), liveScope); // not loaded: it waits up to LOAD_WAIT_MS
     expect(t.root.querySelectorAll('iframe')).toHaveLength(1);
     t.drawn(1, 0);

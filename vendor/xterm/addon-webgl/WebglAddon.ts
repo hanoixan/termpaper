@@ -13,7 +13,7 @@ import { getSafariVersion, isSafari } from 'common/Platform';
 import { ICoreService, IDecorationService, ILogService, IOptionsService } from 'common/services/Services';
 import { IWebGL2RenderingContext } from './Types';
 import { WebglRenderer } from './WebglRenderer';
-import { ITextureProvider } from './canvas/Types';
+import { IContentLayers, ITextureProvider } from './canvas/Types';
 import { setTraceLogger } from 'common/services/LogService';
 
 export class WebglAddon extends Disposable implements ITerminalAddon , IWebglApi {
@@ -87,6 +87,8 @@ export class WebglAddon extends Disposable implements ITerminalAddon , IWebglApi
     // Termpaper canvas mode (RFC 9)
     this._renderer.setTextureProvider(this._textureProvider);
     this._renderer.setTransparentBackground(this._transparentBackground);
+    // Termpaper line feed content (RFC 8.4, patch 34)
+    this._renderer.setContentLayers(this._contentLayers);
     this.register(forwardEvent(this._renderer.onContextLoss, this._onContextLoss));
     this.register(forwardEvent(this._renderer.onChangeTextureAtlas, this._onChangeTextureAtlas));
     this.register(forwardEvent(this._renderer.onAddTextureAtlasCanvas, this._onAddTextureAtlasCanvas));
@@ -112,6 +114,14 @@ export class WebglAddon extends Disposable implements ITerminalAddon , IWebglApi
   public setTextureProvider(provider: ITextureProvider | undefined): void {
     this._textureProvider = provider;
     this._renderer?.setTextureProvider(provider);
+  }
+
+  // Termpaper line feed content under and over the text (RFC 8.4, patch 34)
+  private _contentLayers: IContentLayers | undefined;
+
+  public setContentLayers(layers: IContentLayers | undefined): void {
+    this._contentLayers = layers;
+    this._renderer?.setContentLayers(layers);
   }
 
   public get textureAtlas(): HTMLCanvasElement | undefined {

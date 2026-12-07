@@ -38,10 +38,10 @@ Three new keys on `c` (line feed content) and `cv` (canvas page):
 Examples:
 
 ```
-E]1338;c;k=3;i=0;h=10:<html>\a                       first focus, all kinds (a page made by an old program too)
-E]1338;c;k=3;i=1;h=6;fo=m:<html>\a                   modal, as today: an editor with real text inputs
+E]1338;c;k=3;i=0;cb=9:<html>\a                       first focus, all kinds (a page made by an old program too)
+E]1338;c;k=3;i=1;cb=5;fo=m:<html>\a                   modal, as today: an editor with real text inputs
 E]1338;cv;k=3;v=2;w=800;h=200;ac=mb:<html>\a         first focus, pointer moves and buttons only: no keys, no wheel
-E]1338;c;k=3;i=4;h=8;ac=k;rf:<html>\a                first focus, keys only, routed through the program's filter
+E]1338;c;k=3;i=4;cb=7;ac=k;rf:<html>\a                first focus, keys only, routed through the program's filter
 ```
 
 - Each `c` or `cv` states them, as it does `l`: a `cv` that replaces a page may change them.
@@ -54,7 +54,7 @@ E]1338;c;k=3;i=4;h=8;ac=k;rf:<html>\a                first focus, keys only, rou
 ### 2.1 Pointer and wheel
 
 "Over the page" means what it means today:
-- **Line feed content:** the pointer is over the content's rows (the frame's rectangle, maximized or not).
+- **Line feed content:** the pointer is over the content's rectangle (RFC 8.2), maximized or not, under the text or over it, where its page is: not a gap that `a=fit` leaves.
 - **Canvas page:** the pointer is over an interactive cell (a texture with `in`), mapped to a canvas pixel by RFC 9.11's geometry. A gap left by `fit` is not over the page.
 - **A press the page claims captures the pointer**, as 9.11 says today: moves and the release go to the same page until the release, even off its cells. A press the page leaves captures nothing.
 
@@ -68,7 +68,7 @@ Never offered, always the terminal's:
 The keyboard stays in the terminal under first focus, so a key is not "over" anything. Each key is offered to the pane's **key page**:
 1. a page with modal focus, if there is one (it gets the key natively, as today: not offered);
 2. otherwise the first-focus page **under the pointer**, if it takes keys;
-3. otherwise the **newest** first-focus page **on screen** (at least one row or cell visible) that takes keys.
+3. otherwise the **newest** first-focus page **on screen** (part of its rectangle, or a cell, visible) that takes keys.
 
 "Takes keys" means: a handshake scope, `ac` has `k`, and the page has a key handler.
 
@@ -266,7 +266,7 @@ New internal messages (all `_`, never relayed, from the terminal only):
 ```python
 from termpaper import Termpaper, Route, Input
 
-tp.content(i, html, rows=10, lifetime="f", *, focus="first", accepts=Input.ALL, input_filter=None)
+tp.content(i, html, *, ct=0, cb=9, cl=0, cr=end(0), lifetime="f", focus="first", accepts=Input.ALL, input_filter=None)
 tp.canvas(v, html, w=None, h=None, lifetime="f", *, focus="first", accepts=Input.ALL, input_filter=None)
 tp.input_filter(fn)          # the filter for pages made from now on that do not name their own; None removes it
 ```
@@ -349,7 +349,7 @@ def route(ev):
         ev.on_claimed(counted)
     return Route.PAGE
 
-tp.content(1, PAGE, rows=4, accepts=Input.KEY | Input.BUTTON, input_filter=route)
+tp.content(1, PAGE, cb=3, accepts=Input.KEY | Input.BUTTON, input_filter=route)
 
 line = []
 def typed(ch):
@@ -429,7 +429,7 @@ typedef struct {
     void *filter_ctx;
 } termpaper_page_options_t;
 
-int  termpaper_content_with(termpaper_t *tp, unsigned i, const char *html, int rows, const termpaper_page_options_t *o);
+int  termpaper_content_with(termpaper_t *tp, unsigned i, const char *html, int ct, int cb, const termpaper_page_options_t *o);
 int  termpaper_canvas_with(termpaper_t *tp, int v, const char *html, int w, int h, const termpaper_page_options_t *o);
 void termpaper_set_input_filter(termpaper_t *tp, termpaper_input_filter_cb cb, void *ctx);
 
@@ -505,7 +505,7 @@ int main(void) {
     app_t app = {0};
     app.tp = termpaper_open(1);
     termpaper_page_options_t o = { .accepts = TERMPAPER_INPUT_KEY | TERMPAPER_INPUT_BUTTON, .filter = route, .filter_ctx = &app };
-    termpaper_content_with(app.tp, 1, PAGE, 4, &o);
+    termpaper_content_with(app.tp, 1, PAGE, 0, 3, &o);
     termpaper_on_input(app.tp, typed, &app);
     termpaper_on(app.tp, 1, "picked", picked, NULL);
     termpaper_run(app.tp);
@@ -539,7 +539,7 @@ while (n_waiting) {
 ## 7. Modal focus, as today
 
 A page made with `fo=m` (and every page of an output-only scope) works exactly as today:
-- **Click to focus.** The page sees no pointer (line feed content: the shield) until the user presses on it. The press gives it the keyboard and reaches the page as `_click`. A canvas page sees pointer events over its interactive cells before any press, as today (open choice 10), and a press gives it the keyboard.
+- **Click to focus.** The page sees no pointer (line feed content: the shield) until the user presses on it. Content under the text (RFC 8.4) works the same: its shield lies over the text's canvas, and while it has the keyboard the canvas lets the pointer through to it. The press gives it the keyboard and reaches the page as `_click`. A canvas page sees pointer events over its interactive cells before any press, as today (open choice 10), and a press gives it the keyboard.
 - **Keys** then go to the page natively: real `keydown` events, real text inputs. `onKey` handlers are called too, but their answer changes nothing: in modal focus every key is the page's.
 - **Escape** gives the keyboard back to the terminal, unless the page called `termpaper.releaseOnEscape(false)`. Then the user leaves with Alt+Down, a press elsewhere, or another pane.
 - **Alt+arrows** and Alt+F11 work from the focused page as today (`_nav_key`, acted on only from the frame that has the keyboard). Alt+Up from the terminal still moves the keyboard into the bottom-most page of the pane, of either mode: for a first-focus page that is how the user gives it modal focus without the mouse.
@@ -670,7 +670,7 @@ Where the note left a rule open, the choice a user would expect, now in the RFC 
 | 4 Command summary | Add `ie` (in), `ir` (out), `ia` (in) |
 | 6.5 Hash | No change: `ir` is hashed like every output message under the short id |
 | **7.4 (new) Input to pages** | Sections 1–3 and 7 of this note: the keys, which page is offered what, the two paths, the messages, order, coalescing, timeouts, modal focus, Escape as the terminal's own means |
-| 8 `c` | Add `fo`, `ac`, `rf` to the key table |
+| 8 `c` | Add `fo`, `ac`, `rf` to the key table. Later (line feed placement): `c`'s rectangle (`ct`, `cb`, `cl`, `cr`) replaces `h`; "over the page" is over the rectangle, where the page is; on screen means part of the rectangle (RFC 7.4, 8.2) |
 | 9.2 `cv` | Add `fo`, `ac`, `rf` to the key table |
 | 9.3 `td` | `in`: input on these cells goes to the canvas page "as 7.4 and 9.11 say" |
 | 9.11 Input to canvas pages | Keep the geometry (pointer mapping, capture, selection, several pages, frozen, output-only); replace the **Keyboard** bullet with a pointer to 7.4 |

@@ -31,6 +31,11 @@ export const SCOPES_PER_PANE = 64;
 /** `ms` subscriptions per scope: a new handle past it is refused (RFC 5.4). */
 export const SUBSCRIPTIONS_PER_SCOPE = 64;
 
+// ---- line feed content (RFC 8.2) --------------------------------------------
+
+/** A free side of line feed content: its page's natural extent, at most this or the pane's extent if more (CSS px). */
+export const FREE_SIDE_MAX_PX = 8192;
+
 // ---- live pages (RFC 3.8, 9.8) --------------------------------------------
 
 /**

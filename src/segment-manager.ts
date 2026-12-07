@@ -5,6 +5,8 @@ import type { Size } from './freeze/still';
 import { expectFrameFocus, guardFrame, releaseFrameHold } from './frame-focus';
 import { wheelGesture } from './wheel-gesture';
 import type { InputKind, Mode, Settle } from './protocol/page-input';
+import { type Blend, DEFAULT_BLEND, endOnly, endTied, type Natural, type Placement, placementOfRows, reserved, resolve, type Resolved } from './protocol/placement';
+import type { DrawMask } from './canvas/types';
 
 type RemovalReason = 'closed' | 'erased' | 'trimmed' | 'buffer';
 
@@ -18,6 +20,91 @@ export interface ContentInput {
 }
 type BufferType = 'normal' | 'alternate';
 
+/** How content is placed (RFC 8.2 to 8.4); a number of rows is `cb=rows-1` with the defaults (today's `h`). */
+interface PlaceOptions {
+  placement: Placement;
+  blend?: Blend;
+  /** Whether its end row follows the cursor now: false after a prompt mark, until its scope is heard from (RFC 8.2). */
+  follows?: () => boolean;
+}
+
+/** Where content lies for its program (RFC appendix B.3, `placed`): cells from its anchor row, and CSS px. */
+export interface PlacedInfo {
+  rect: { row: number; col: number; rows: number; cols: number; width: number; height: number };
+  screen: { rows: number; cols: number; width: number; height: number };
+  /** The visible slice of its page, in the page's own CSS px (termpaper.view); null when none is on screen. */
+  view: { x: number; y: number; width: number; height: number } | null;
+}
+
+/**
+ * A still's place once content has ended (RFC 8.5): fixed rows from its own top line, in cells, so a change of
+ * font size scales it; `cols` null for the pane's whole width.
+ */
+interface Fixed {
+  rows: number;
+  /** Its top within its top line, in rows (a free side's edge need not lie on a cell boundary). */
+  offset: number;
+  col: number;
+  cols: number | null;
+}
+
+/** What the renderer reads of the content (vendor patch 34, IContentLayers): the cover now, and when it changed. */
+export interface ContentLayers {
+  cover(): ContentCover | null;
+  onChange(listener: () => void): { dispose(): void };
+}
+
+/** The part of ended content its still holds (RFC 8.5), CSS px within its rectangle. */
+interface StillSlice {
+  top: number;
+  height: number;
+  width: number;
+}
+
+/**
+ * The content over the viewport's cells, for the renderer's content layers (RFC 8.4): per cell, the topmost under-text
+ * item's mask (an index into `masks`, -1 for none) and whether any covering item hides its glyph (`nf`).
+ */
+export interface ContentCover {
+  version: number;
+  cols: number;
+  rows: number;
+  masks: DrawMask[];
+  mask: Int16Array;
+  noFg: Uint8Array;
+  /**
+   * Per cell, a `tn` item's virtual binding (RFC 8.4): handle (negative, 0 for none), row and column offset in its
+   * rectangle's cells; the renderer draws it as a tinted texture, as it draws a bound cell.
+   */
+  tint: Int32Array;
+  /** Each virtual handle's texture: the page's last snapshot, stretched over its rectangle's cells. */
+  textures: Map<number, TintTexture>;
+}
+
+/** A `tn` item's texture, as the renderer's texture pass reads a canvas texture (vendor ITextureInfo). */
+export interface TintTexture {
+  canvas: { id: number; width: number; height: number; frame: number; source: TexImageSource | null };
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rows: number;
+  cols: number;
+  scale: 'stretch';
+  justify: string;
+  edges: string;
+  noFg: true;
+  tint: true;
+}
+
+/** A `tn` item's picture of its page (a snapshot), and how many it has had. */
+interface TintSource {
+  bitmap: ImageBitmap;
+  width: number;
+  height: number;
+  frame: number;
+}
+
 interface TrackedIframe {
   /** The live frame; null once the content is a still, or was placed as one. */
   element: HTMLIFrameElement | null;
@@ -29,7 +116,24 @@ interface TrackedIframe {
   marker: IMarker;
   buffer: BufferType;
   disposables: IDisposable[];
-  rows: number;
+  placement: Placement;
+  blend: Blend;
+  follows: () => boolean;
+  /** The end row (RFC 8.2): the lowest line the cursor has reached; only for end-tied content. */
+  end: IMarker | null;
+  /** The anchor line left the scrollback, for content whose rows both count from the end (RFC 8.7): line 0. */
+  anchorGone: boolean;
+  /** The page's natural size, as its runtime reports it (RFC 8.2). */
+  natural: Natural | null;
+  /** Set once it is a still (RFC 8.5). */
+  fixed: Fixed | null;
+  /** Where it lay at its last placing, null while not placed or hidden by its buffer. */
+  resolved: Resolved | null;
+  /** What `placed` last said, to send only changes. */
+  placedKey: string;
+  /** A `tn` item's snapshot of its page (RFC 8.4), and its virtual texture handle. */
+  tint: TintSource | null;
+  tintHandle: number;
   maximized: boolean;
   reposition: () => void;
   toggleButton: HTMLButtonElement;
@@ -61,6 +165,16 @@ export class SegmentManager {
   private shieldWheels = new WeakMap<EventTarget, (e: WheelEvent) => void>();
   /** Content removed by the user or the terminal, not by removeIframe. */
   onRemoved?: (id: string, reason: RemovalReason) => void;
+  /** Content's rectangle or the screen changed (RFC appendix B.3, `placed`); called at most once a placing. */
+  onPlaced?: (id: string, info: PlacedInfo) => void;
+  /** Content under the text appeared in the buffer shown, or the last left it: the pane's default background then goes transparent. */
+  onUnderChange?: (on: boolean) => void;
+  /** Told when the content over the viewport's cells changed: the renderer draws again. */
+  private readonly coverListeners = new Set<() => void>();
+  private underShown = false;
+  private coverVersion = 0;
+  private cover: ContentCover | null = null;
+  private coverKey = '';
   onIframeFocused?: (id: string) => void;
 
   constructor(root: HTMLElement) {
@@ -98,6 +212,11 @@ export class SegmentManager {
 
     this.disposables.push(this.terminal.buffer.onBufferChange((buffer) => this.bufferChanged(buffer.type)));
 
+    // The end row of end-tied content follows the cursor down, after each parsed write and line feed (RFC 8.2).
+    this.disposables.push(this.terminal.onLineFeed(() => this.advanceEnds()));
+    // (A headless stand-in may lack it: its line feeds still move the end row.)
+    if (typeof this.terminal.onWriteParsed === 'function') this.disposables.push(this.terminal.onWriteParsed(() => this.advanceEnds()));
+
     // A wheel gesture begun on a page goes on to it when the pointer leaves it (RFC 7.4): its turns that land
     // elsewhere in the pane are given to its shield. Before xterm's own, which would scroll by them.
     const forward = (e: Event) => {
@@ -124,7 +243,8 @@ export class SegmentManager {
     return this.activeContainer;
   }
 
-  insertIframe(id: string, iframe: HTMLElement, rows: number, input?: ContentInput): void {
+  insertIframe(id: string, iframe: HTMLElement, place: number | PlaceOptions, input?: ContentInput): void {
+    const options: PlaceOptions = typeof place === 'number' ? { placement: placementOfRows(place) } : place;
     // xterm parses writes later, in order. This callback runs at the message's
     // place in the stream: after the text before it, before the program's line
     // feeds. The cursor's line then is the anchor (RFC 8: c is sent at column 1),
@@ -138,20 +258,24 @@ export class SegmentManager {
       // then starts on the next line. On the last row that line does not
       // exist yet, so wait for the line feed that makes it. The bundled
       // ConPTY keeps them in order, so c arrives in column 1.
+      // Content that reserves no rows (RFC 8.3) is placed at the cursor's line at once: no line feed follows it,
+      // and its cursor may be in any column.
       const active = this.terminal.buffer.active;
-      if (active.cursorX === 0 || active.cursorY < this.terminal.rows - 1) {
+      if (!reserved(options.placement) || active.cursorX === 0 || active.cursorY < this.terminal.rows - 1) {
         this.pending.delete(id);
-        this.placeIframe(id, iframe, rows, active.cursorX === 0 ? 0 : 1, input);
+        this.placeIframe(id, iframe, options, active.cursorX === 0 || !reserved(options.placement) ? 0 : 1, input);
         return;
       }
       const lineFeed = this.terminal.onLineFeed(() => {
         lineFeed.dispose();
-        if (this.pending.delete(id)) this.placeIframe(id, iframe, rows, 0, input);
+        if (this.pending.delete(id)) this.placeIframe(id, iframe, options, 0, input);
       });
     });
   }
 
-  private placeIframe(id: string, iframe: HTMLElement, rows: number, lineOffset: number, input?: ContentInput): void {
+  private placeIframe(id: string, iframe: HTMLElement, options: PlaceOptions, lineOffset: number, input?: ContentInput): void {
+    const { placement } = options;
+    const blend = options.blend ?? DEFAULT_BLEND;
     const buffer = this.terminal.buffer.active.type as BufferType;
     const marker = this.terminal.registerMarker(lineOffset);
     if (!marker) return;
@@ -160,12 +284,11 @@ export class SegmentManager {
       marker.dispose();
       return;
     }
-    const rowHeight = this.getRowHeight();
-
     const wrapper = document.createElement('div');
     wrapper.className = 'termpaper-content-item';
-    wrapper.style.height = `${rows * rowHeight}px`;
-    wrapper.style.zIndex = '10';
+    // Under the text (RFC 8.4): its frame lies under the pane's canvas, its shield and buttons over it.
+    wrapper.classList.toggle('termpaper-content-under', !placement.over);
+    wrapper.style.zIndex = placement.over ? '10' : '';
 
     iframe.classList.add('termpaper-content-frame');
     // A still carried from another window is placed as it is (restoreState).
@@ -199,33 +322,7 @@ export class SegmentManager {
 
     screen.appendChild(wrapper);
 
-    const reposition = () => {
-      const entry = this.iframes.get(id);
-      if (!entry) return;
-      if (this.terminal.buffer.active.type !== entry.buffer) {
-        wrapper.style.display = 'none';
-        return;
-      }
-      // Read per call: the row height changes with the pane's font size.
-      const rowHeight = this.getRowHeight();
-      if (entry.maximized) {
-        wrapper.style.display = 'block';
-        wrapper.style.top = '0';
-        wrapper.style.height = `${this.terminal.rows * rowHeight}px`;
-        wrapper.style.zIndex = '20';
-        return;
-      }
-      wrapper.style.zIndex = '10';
-      wrapper.style.height = `${rows * rowHeight}px`;
-      const top = (marker.line - this.terminal.buffer.active.viewportY) * rowHeight;
-      if (top + rows * rowHeight <= 0 || top >= this.terminal.rows * rowHeight) {
-        wrapper.style.display = 'none';
-      } else {
-        wrapper.style.display = 'block';
-        wrapper.style.top = `${top}px`;
-        if (wrapper.offsetWidth > 0) entry.width = wrapper.offsetWidth;
-      }
-    };
+    const reposition = () => this.reposition(id);
 
     this.iframes.set(id, {
       element: frame,
@@ -237,10 +334,27 @@ export class SegmentManager {
       disposables: [
         this.terminal.onScroll(() => reposition()),
         this.terminal.onRender(() => reposition()),
-        // The marker is disposed when its line leaves the scrollback.
-        marker.onDispose(() => this.dropped(id, 'trimmed')),
+        this.terminal.onResize(() => reposition()),
+        // The marker is disposed when its line leaves the scrollback: the content goes, unless both its row edges
+        // count from the end; its span's top is then the buffer's first line (RFC 8.7).
+        marker.onDispose(() => {
+          const entry = this.iframes.get(id);
+          if (entry && entry.marker !== marker) return; // a still re-anchored to its own top line
+          if (entry && !entry.fixed && endOnly(entry.placement)) entry.anchorGone = true;
+          else this.dropped(id, 'trimmed');
+        }),
       ],
-      rows,
+      placement,
+      blend,
+      follows: options.follows ?? (() => true),
+      end: endTied(placement) ? this.terminal.registerMarker(lineOffset) ?? null : null,
+      anchorGone: false,
+      natural: null,
+      fixed: null,
+      resolved: null,
+      placedKey: '',
+      tint: null,
+      tintHandle: -(++this.tintHandles),
       maximized: false,
       reposition,
       toggleButton,
@@ -249,6 +363,260 @@ export class SegmentManager {
     });
     reposition();
     this.terminal.scrollToBottom();
+  }
+
+  /** The anchor line, the end row and the rest of what places content now. */
+  private resolveEntry(entry: TrackedIframe): Resolved | null {
+    const cell = cellMetrics(this.terminal) ?? { width: 8, height: this.getRowHeight() };
+    const screen = { width: this.terminal.cols * cell.width, height: this.terminal.rows * cell.height };
+    const anchor = entry.anchorGone ? 0 : entry.marker.line;
+    if (!entry.anchorGone && (entry.marker.isDisposed || anchor < 0)) return null;
+    if (entry.fixed) {
+      const f = entry.fixed;
+      const top = (anchor + f.offset) * cell.height;
+      const width = f.cols === null ? screen.width : f.cols * cell.width;
+      const height = f.rows * cell.height;
+      const left = f.cols === null ? 0 : f.col * cell.width;
+      return {
+        top, left, width, height, ok: height > 0 && width > 0,
+        lines: [Math.floor(anchor + f.offset + 1e-9), Math.ceil(anchor + f.offset + f.rows - 1e-9) - 1],
+        columns: [Math.floor(left / cell.width + 1e-9), Math.ceil((left + width) / cell.width - 1e-9) - 1],
+        page: { width, height, x: 0, y: 0, sx: 1, sy: 1 },
+      };
+    }
+    const end = entry.end && !entry.end.isDisposed ? Math.max(entry.end.line, anchor) : anchor;
+    return resolve(entry.placement, { anchor, end, cols: this.terminal.cols, cell, screen, natural: entry.natural, blend: entry.blend });
+  }
+
+  /** Place content's wrapper at its rectangle and its page in it (RFC 8.2), or hide it. */
+  private reposition(id: string): void {
+    const entry = this.iframes.get(id);
+    if (!entry) return;
+    const { wrapper } = entry;
+    if (this.terminal.buffer.active.type !== entry.buffer) {
+      wrapper.style.display = 'none';
+      entry.resolved = null;
+      this.coverChanged();
+      return;
+    }
+    // Read per call: the row height changes with the pane's font size.
+    const rowHeight = this.getRowHeight();
+    const page = entry.element ?? entry.picture;
+    if (entry.maximized) {
+      // Over everything, at the pane's size, with no transform, mask, nf or tint (RFC 8.9: maximize).
+      wrapper.style.display = 'block';
+      wrapper.style.top = '0';
+      wrapper.style.left = '0';
+      wrapper.style.width = '';
+      wrapper.style.height = `${this.terminal.rows * rowHeight}px`;
+      wrapper.style.zIndex = '20';
+      if (page) Object.assign(page.style, { width: '', height: '', transform: '', opacity: '' });
+      entry.resolved = null;
+      this.coverChanged();
+      return;
+    }
+    wrapper.style.zIndex = entry.placement.over ? '10' : '';
+    const r = this.resolveEntry(entry);
+    entry.resolved = r;
+    const top = r ? r.top - this.terminal.buffer.active.viewportY * rowHeight : 0;
+    const screenHeight = this.terminal.rows * rowHeight;
+    if (!r || !r.ok || top + r.height <= 0 || top >= screenHeight) {
+      wrapper.style.display = 'none';
+    } else {
+      wrapper.style.display = 'block';
+      wrapper.style.top = `${top}px`;
+      wrapper.style.left = `${r.left}px`;
+      wrapper.style.width = `${r.width}px`;
+      wrapper.style.height = `${r.height}px`;
+      // A `tn` item's page shows only as its tint, once it has a snapshot; its frame stays laid out for input.
+      if (page) page.style.opacity = entry.blend.tint && entry.tint ? '0' : '';
+      if (page && !entry.fixed) {
+        const p = r.page;
+        const identity = p.x === 0 && p.y === 0 && p.sx === 1 && p.sy === 1;
+        // Unscaled, the page fills the rectangle (the stylesheet's 100%); scaled, it is laid out at its own size.
+        page.style.width = identity ? '' : `${p.width}px`;
+        page.style.height = identity ? '' : `${p.height}px`;
+        page.style.transform = identity ? '' : `translate(${p.x}px, ${p.y}px) scale(${p.sx}, ${p.sy})`;
+        page.style.transformOrigin = identity ? '' : '0 0';
+      }
+      if (wrapper.offsetWidth > 0) entry.width = wrapper.offsetWidth;
+    }
+    this.coverChanged();
+    this.notePlaced(id, entry, r, top);
+  }
+
+  /** Tell the content's program where it lies, when that or the screen changed (RFC appendix B.3, `placed`). */
+  private notePlaced(id: string, entry: TrackedIframe, r: Resolved | null, top: number): void {
+    if (!this.onPlaced || !entry.element || !r) return;
+    const cell = cellMetrics(this.terminal) ?? { width: 8, height: this.getRowHeight() };
+    const anchor = entry.anchorGone ? 0 : entry.marker.line;
+    const screen = { rows: this.terminal.rows, cols: this.terminal.cols, width: this.terminal.cols * cell.width, height: this.terminal.rows * cell.height };
+    const rect = {
+      row: r.lines[0] - anchor, col: r.columns[0], rows: r.lines[1] - r.lines[0] + 1, cols: r.columns[1] - r.columns[0] + 1,
+      width: r.width, height: r.height,
+    };
+    // The visible slice, in the page's own pixels (termpaper.view).
+    const y0 = Math.max(top, 0);
+    const y1 = Math.min(top + r.height, screen.height);
+    const x0 = Math.max(r.left, 0);
+    const x1 = Math.min(r.left + r.width, screen.width);
+    const p = r.page;
+    const view = r.ok && y1 > y0 && x1 > x0
+      ? { x: (x0 - r.left - p.x) / p.sx, y: (y0 - top - p.y) / p.sy, width: (x1 - x0) / p.sx, height: (y1 - y0) / p.sy }
+      : null;
+    const key = JSON.stringify([rect, screen, view]);
+    if (key === entry.placedKey) return;
+    entry.placedKey = key;
+    this.onPlaced(id, { rect, screen, view });
+  }
+
+  /** Each end-tied item's end row moves down to the cursor's line, while it follows (RFC 8.2). */
+  private advanceEnds(): void {
+    const active = this.terminal.buffer.active;
+    const cursor = active.baseY + active.cursorY;
+    for (const entry of this.iframes.values()) {
+      if (!entry.end || entry.fixed || entry.buffer !== active.type || !entry.follows()) continue;
+      if (!entry.end.isDisposed && entry.end.line >= cursor) continue;
+      // Below it, or deleted with its line (a scroll region): placed again at the cursor.
+      const next = this.terminal.registerMarker(0);
+      if (!next) continue;
+      entry.end.dispose();
+      entry.end = next;
+    }
+  }
+
+  /** The page's natural size changed (RFC 8.2): place it again. */
+  setNatural(id: string, natural: Natural): void {
+    const entry = this.iframes.get(id);
+    if (!entry) return;
+    entry.natural = natural;
+    this.reposition(id);
+  }
+
+  /** Each item's anchor line, end row and resolved rectangle now, in order of making (the dev harness's pane.placement). */
+  placements(): { anchor: number | null; end: number | null; lines: [number, number] | null; ok: boolean; viewportY: number; buffer: string }[] {
+    return [...this.iframes.values()].map((entry) => {
+      const r = this.resolveEntry(entry);
+      return {
+        anchor: entry.marker.isDisposed ? null : entry.marker.line,
+        end: entry.end && !entry.end.isDisposed ? entry.end.line : null,
+        lines: r ? r.lines : null,
+        ok: !!r?.ok,
+        viewportY: this.terminal.buffer.active.viewportY,
+        buffer: entry.buffer,
+      };
+    });
+  }
+
+  /** The content placed, and how (for its handler). */
+  placementOf(id: string): Placement | null {
+    return this.iframes.get(id)?.placement ?? null;
+  }
+
+  /** Whether under-text content shows in the buffer shown, and the cells content covers changed: both told. */
+  private coverChanged(): void {
+    const under = [...this.iframes.values()].some((e) => !e.placement.over && e.buffer === this.terminal.buffer.active.type && (e.element || e.picture));
+    if (under !== this.underShown) {
+      this.underShown = under;
+      this.onUnderChange?.(under);
+    }
+    const key = [...this.iframes.entries()].map(([id, e]) => (e.resolved ? `${id}:${e.resolved.lines}:${e.resolved.columns}:${e.resolved.ok}:${e.maximized}:${e.fixed ? 1 : 0}` : '')).join('|');
+    if (key === this.coverKey) return;
+    this.coverKey = key;
+    for (const listener of [...this.coverListeners]) listener();
+  }
+
+  /**
+   * The content over the viewport's cells (RFC 8.4), for the renderer: the topmost under-text item's mask decides a
+   * cell, and any covering item's `nf` hides its glyph. Content that has ended keeps its order and blending (8.5).
+   * Maximized content has neither (8.9). null when no content covers a cell.
+   */
+  contentCover(): ContentCover | null {
+    if (!this.terminal || !this.iframes.size) return null;
+    const { cols, rows } = this.terminal;
+    const viewportY = this.terminal.buffer.active.viewportY;
+    // Resolved now, at the render, so the cells follow the content in the same frame (not at onRender, after it).
+    const now = [...this.iframes.values()].map((entry) => (
+      entry.maximized || entry.buffer !== this.terminal.buffer.active.type || !(entry.element || entry.picture) ? null : this.resolveEntry(entry)));
+    const entries = [...this.iframes.values()];
+    const key = `${cols}x${rows}@${viewportY}:${now.map((r, i) => (r && r.ok ? `${i}:${r.lines}:${r.columns}:${entries[i]!.tint?.frame ?? 0}` : '')).join('|')}`;
+    if (key === this.coverViewKey) return this.cover;
+    this.coverViewKey = key;
+    const masks: DrawMask[] = [];
+    const mask = new Int16Array(cols * rows).fill(-1);
+    const noFg = new Uint8Array(cols * rows);
+    const tint = new Int32Array(cols * rows * 3);
+    const textures = new Map<number, TintTexture>();
+    let any = false;
+    // In order of making: a newer item lies over an older one.
+    let index = 0;
+    for (const entry of this.iframes.values()) {
+      const r = now[index++];
+      if (!r || !r.ok) continue;
+      const first = Math.max(r.lines[0], viewportY);
+      const last = Math.min(r.lines[1], viewportY + rows - 1);
+      const c0 = Math.max(r.columns[0], 0);
+      const c1 = Math.min(r.columns[1], cols - 1);
+      if (first > last || c0 > c1) continue;
+      const m = entry.placement.over ? -1 : masks.push(entry.blend.mask) - 1;
+      const t = entry.blend.tint && entry.tint ? entry.tint : null;
+      if (t) {
+        textures.set(entry.tintHandle, {
+          canvas: { id: entry.tintHandle, width: t.width, height: t.height, frame: t.frame, source: t.bitmap },
+          x: 0, y: 0, w: t.width, h: t.height,
+          rows: r.lines[1] - r.lines[0] + 1, cols: r.columns[1] - r.columns[0] + 1,
+          scale: 'stretch', justify: 'cc', edges: 'cc', noFg: true, tint: true,
+        });
+      }
+      for (let line = first; line <= last; line++) {
+        const base = (line - viewportY) * cols;
+        for (let c = c0; c <= c1; c++) {
+          if (m >= 0) mask[base + c] = m;
+          if (entry.blend.noFg && (entry.element || entry.fixed)) noFg[base + c] = 1;
+          if (t) {
+            const k = (base + c) * 3;
+            tint[k] = entry.tintHandle;
+            tint[k + 1] = line - r.lines[0];
+            tint[k + 2] = c - r.columns[0];
+          }
+        }
+      }
+      any = true;
+    }
+    this.cover = any ? { version: ++this.coverVersion, cols, rows, masks, mask, noFg, tint, textures } : null;
+    return this.cover;
+  }
+
+  /** The content layers the pane's renderer reads (vendor patch 34). */
+  contentLayers(): ContentLayers {
+    return {
+      cover: () => this.contentCover(),
+      onChange: (listener) => {
+        const own = () => listener();
+        this.coverListeners.add(own);
+        return { dispose: () => { this.coverListeners.delete(own); } };
+      },
+    };
+  }
+
+  private coverViewKey = '';
+  private tintHandles = 0;
+
+  /**
+   * A `tn` item's new snapshot of its page (RFC 8.4): its alpha is drawn in each cell's foreground colour. The page's
+   * own frame is hidden meanwhile, still laid out for its input. The old snapshot's bitmap is closed.
+   */
+  setTint(id: string, still: { bitmap: ImageBitmap; width: number; height: number }): void {
+    const entry = this.iframes.get(id);
+    if (!entry || !entry.blend.tint) {
+      still.bitmap.close();
+      return;
+    }
+    const old = entry.tint;
+    entry.tint = { ...still, frame: (old?.frame ?? 0) + 1 };
+    old?.bitmap.close();
+    this.reposition(id);
+    for (const listener of [...this.coverListeners]) listener();
   }
 
   private toggleMaximize(id: string): void {
@@ -279,11 +647,13 @@ export class SegmentManager {
     }
   }
 
-  /** Content whose first line is in the range, or with `overlap`, any line of which is. */
+  /** Content whose rectangle's top row is in the range, or with `overlap`, any row of which is (RFC 8.7). */
   private removeIframesInRange(startLine: number, endLine: number, overlap = false): void {
     for (const [id, entry] of [...this.iframes]) {
-      const first = entry.marker.line;
-      const from = overlap ? first + Math.max(entry.rows, 1) - 1 : first;
+      const lines = this.rectLines(entry);
+      if (!lines) continue;
+      const [first, last] = lines;
+      const from = overlap ? last : first;
       if (entry.buffer === this.terminal.buffer.active.type && from >= startLine && first <= endLine) {
         this.dropped(id, 'erased');
       }
@@ -304,7 +674,11 @@ export class SegmentManager {
     }
     for (const d of entry.disposables) d.dispose();
     entry.marker.dispose();
+    entry.end?.dispose();
+    entry.tint?.bitmap.close();
+    entry.tint = null;
     entry.wrapper.remove();
+    this.coverChanged();
   }
 
   getWindowSize(): { widthPx: number; heightPx: number } {
@@ -330,21 +704,31 @@ export class SegmentManager {
     for (const [id, entry] of this.iframes) {
       if (entry.buffer !== this.terminal.buffer.active.type) continue;
       if (!entry.element) continue;
-      const top = (entry.marker.line - viewportY) * rowHeight;
-      if (top + entry.rows * rowHeight > 0 && top < viewportHeight) {
-        result.push({ id, element: entry.element, line: entry.marker.line });
+      const lines = this.rectLines(entry);
+      if (!lines) continue;
+      const top = (lines[0] - viewportY) * rowHeight;
+      if ((lines[1] + 1 - viewportY) * rowHeight > 0 && top < viewportHeight) {
+        result.push({ id, element: entry.element, line: lines[0] });
       }
     }
     result.sort((a, b) => a.line - b.line);
     return result;
   }
 
-  /** Whether content, live or a still, covers this absolute normal-buffer line; collapsing keeps it (spec 3.2). */
+  /** Whether content's rectangle, live or a still, covers this absolute normal-buffer line; collapsing keeps it (RFC 8.1). */
   covers(line: number): boolean {
     for (const entry of this.iframes.values()) {
-      if (entry.buffer === 'normal' && line >= entry.marker.line && line < entry.marker.line + entry.rows) return true;
+      if (entry.buffer !== 'normal') continue;
+      const lines = this.rectLines(entry);
+      if (lines && line >= lines[0] && line <= lines[1]) return true;
     }
     return false;
+  }
+
+  /** The buffer lines content's rectangle covers now, first and last; null before it is placed or once its anchor is gone. */
+  private rectLines(entry: TrackedIframe): [number, number] | null {
+    const r = this.resolveEntry(entry);
+    return r ? r.lines : null;
   }
 
   /**
@@ -353,12 +737,12 @@ export class SegmentManager {
    */
   linesOf(id: string): [number, number] | null {
     const entry = this.iframes.get(id);
-    if (!entry || entry.marker.isDisposed || entry.buffer !== this.terminal.buffer.active.type) return null;
+    if (!entry || (entry.marker.isDisposed && !entry.anchorGone) || entry.buffer !== this.terminal.buffer.active.type) return null;
     if (entry.maximized) {
       const top = this.terminal.buffer.active.viewportY;
       return [top, top + this.terminal.rows - 1];
     }
-    return [entry.marker.line, entry.marker.line + entry.rows - 1];
+    return this.rectLines(entry);
   }
 
   /**
@@ -367,9 +751,10 @@ export class SegmentManager {
    */
   rowsBack(id: string): number | null {
     const entry = this.iframes.get(id);
-    if (!entry || entry.marker.isDisposed) return null;
+    if (!entry || (entry.marker.isDisposed && !entry.anchorGone)) return null;
     const buffer = entry.buffer === 'normal' ? this.terminal.buffer.normal : this.terminal.buffer.alternate;
-    return Math.max(0, buffer.length - (entry.marker.line + entry.rows));
+    const lines = this.rectLines(entry);
+    return lines ? Math.max(0, buffer.length - (lines[1] + 1)) : null;
   }
 
   /** Inserted, still waiting for its place in the stream. */
@@ -385,8 +770,11 @@ export class SegmentManager {
   sizeOf(id: string): Size | null {
     const entry = this.iframes.get(id);
     if (!entry) return null;
-    const width = entry.width || this.terminal.cols * (cellMetrics(this.terminal)?.width ?? 0);
-    return { width, height: entry.rows * this.getRowHeight() };
+    const r = this.resolveEntry(entry);
+    const full = this.terminal.cols * (cellMetrics(this.terminal)?.width ?? 0);
+    // Content as wide as the pane keeps the width it was last shown at (a hidden tab's pane may be resized since).
+    const width = r && (r.width !== full || !entry.width) ? r.width : entry.width || full;
+    return { width, height: r ? r.height : 0 };
   }
 
   /**
@@ -394,7 +782,7 @@ export class SegmentManager {
    * removed from the document, which destroys it. False when the content is
    * gone, not placed yet, or already a still.
    */
-  freezeTo(id: string, picture: HTMLElement): boolean {
+  freezeTo(id: string, picture: HTMLElement, slice?: StillSlice | null): boolean {
     const entry = this.iframes.get(id);
     if (!entry || !entry.element) return false;
     picture.classList.add('termpaper-content-frame');
@@ -404,7 +792,86 @@ export class SegmentManager {
     entry.shield = null;
     entry.element = null;
     entry.picture = picture;
+    // The still no longer follows the output, the end row or the page's size (RFC 8.5): fixed where it lay, or at its slice.
+    this.fixEntry(entry, slice ?? null);
+    entry.end?.dispose();
+    entry.end = null;
+    entry.reposition();
     return true;
+  }
+
+  /**
+   * What ended content's still holds (RFC 8.5): the part of its rectangle within the screen's rows (the buffer's last
+   * rows); with none there, its rectangle's last screen of rows. `top` and `height` are CSS px within the rectangle,
+   * which is the page's own layout when it is not scaled. null when the whole rectangle is kept: all of it is on the
+   * screen, or the page is scaled, whose still keeps its whole picture. Undefined when the content is gone.
+   */
+  stillSlice(id: string): StillSlice | null | undefined {
+    const entry = this.iframes.get(id);
+    if (!entry) return undefined;
+    const r = this.resolveEntry(entry);
+    if (!r || !r.ok) return null;
+    const p = r.page;
+    if (p.x !== 0 || p.y !== 0 || p.sx !== 1 || p.sy !== 1) return null;
+    const rowHeight = this.getRowHeight();
+    const buffer = entry.buffer === 'normal' ? this.terminal.buffer.normal : this.terminal.buffer.alternate;
+    const screenTop = Math.max(0, buffer.length - this.terminal.rows) * rowHeight;
+    const screenBottom = screenTop + this.terminal.rows * rowHeight;
+    let top = Math.max(r.top, screenTop);
+    let bottom = Math.min(r.top + r.height, screenBottom);
+    if (bottom <= top) {
+      // Scrolled back: its last screen of rows (RFC 8.5, R4).
+      bottom = r.top + r.height;
+      top = Math.max(r.top, bottom - this.terminal.rows * rowHeight);
+    }
+    if (top <= r.top + 0.5 && bottom >= r.top + r.height - 0.5) return null;
+    return { top: top - r.top, height: bottom - top, width: r.width };
+  }
+
+  /** Fix content where it lies now (or at a slice of it), anchored to the buffer line of its own top row (RFC 8.5). */
+  private fixEntry(entry: TrackedIframe, slice: StillSlice | null): void {
+    const r = this.resolveEntry(entry);
+    const rowHeight = this.getRowHeight();
+    const cellWidth = cellMetrics(this.terminal)?.width ?? 8;
+    if (!r) {
+      entry.fixed = { rows: reserved(entry.placement) || 1, offset: 0, col: 0, cols: null };
+      return;
+    }
+    const top = r.top + (slice?.top ?? 0);
+    const height = slice?.height ?? r.height;
+    const line = Math.floor(top / rowHeight + 1e-9);
+    const anchor = entry.anchorGone ? 0 : entry.marker.line;
+    const fullWidth = r.left === 0 && Math.abs(r.width - this.terminal.cols * cellWidth) < 0.5;
+    const fixed: Fixed = { rows: height / rowHeight, offset: top / rowHeight - anchor, col: r.left / cellWidth, cols: fullWidth ? null : r.width / cellWidth };
+    // Anchored to its own top line where the buffer it is on is shown (a marker is made at the cursor's buffer).
+    const active = this.terminal.buffer.active;
+    if (entry.buffer === active.type && line !== anchor) {
+      const marker = this.terminal.registerMarker(line - (active.baseY + active.cursorY));
+      if (marker) {
+        const old = entry.marker;
+        entry.marker = marker;
+        entry.anchorGone = false;
+        fixed.offset = top / rowHeight - line;
+        // Its own top line leaving the scrollback takes the still (RFC 8.7).
+        entry.disposables.push(marker.onDispose(() => {
+          if (entry.marker === marker) this.dropped(this.idOf(entry), 'trimmed');
+        }));
+        old.dispose();
+      }
+    }
+    entry.fixed = fixed;
+  }
+
+  private idOf(entry: TrackedIframe): string {
+    for (const [id, e] of this.iframes) if (e === entry) return id;
+    return '';
+  }
+
+
+  /** A still's place (RFC 8.5), in rows and columns, to carry it to another window; null while live or gone. */
+  stillPlace(id: string): { rows: number; col: number; cols: number | null } | null {
+    const fixed = this.iframes.get(id)?.fixed;
+    return fixed ? { rows: fixed.rows, col: fixed.col, cols: fixed.cols } : null;
   }
 
   /** A still's data: URL ('' for an empty box), or null while the content is live: to carry it to another window. */
@@ -433,14 +900,20 @@ export class SegmentManager {
     this.iframes.delete(id);
     this.releaseFocus(entry);
     for (const d of entry.disposables) d.dispose();
+    entry.tint?.bitmap.close();
+    entry.tint = null;
     entry.wrapper.remove();
-    const { marker, rows, buffer } = entry;
+    const { marker, buffer } = entry;
+    // Only the rows it reserved are erased and marked (RFC 8.1, 8.3): content that reserved none lay over the
+    // program's own text, which stays.
+    const rows = entry.fixed ? Math.round(entry.fixed.rows) : reserved(entry.placement);
+    if (entry.end) entry.end.dispose();
     this.terminal.write('', () => {
       const lines = buffer === 'normal' && !marker.isDisposed && marker.line >= 0
         ? Array.from({ length: rows }, (_, i) => marker.line + i)
         : [];
       marker.dispose();
-      if (lines[0] !== undefined) this.terminal.eraseLines(lines[0], rows);
+      if (lines[0] !== undefined && rows > 0) this.terminal.eraseLines(lines[0], rows);
       done(lines);
     });
   }
@@ -450,7 +923,15 @@ export class SegmentManager {
    * back to the terminal, as a canvas does when its page ends (RFC 9):
    * otherwise focus falls to the body and the shell hears nothing.
    */
+  /** No page under the text has the keyboard now: the canvas takes the pointer again. */
+  private underFocusGone(): void {
+    const active = document.activeElement;
+    const held = [...this.iframes.values()].some((e) => !e.placement.over && e.element && e.element === active);
+    if (!held) this.root.querySelector('.xterm-screen')?.classList.remove('termpaper-under-focused');
+  }
+
   private releaseFocus(entry: TrackedIframe): void {
+    if (!entry.placement.over) queueMicrotask(() => this.underFocusGone());
     const active = document.activeElement;
     if (entry.element) releaseFrameHold();
     if (active && entry.wrapper.contains(active)) this.terminal.focus();
@@ -467,7 +948,24 @@ export class SegmentManager {
     const entry = this.iframes.get(id);
     if (!entry?.element || entry.wrapper.style.display === 'none') return false;
     const r = entry.wrapper.getBoundingClientRect();
-    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    if (!(x >= r.left && x < r.right && y >= r.top && y < r.bottom)) return false;
+    // Over its page's image, not a gap `fit` leaves (RFC 7.4, 8.2).
+    const p = entry.resolved?.page;
+    if (!p) return true;
+    const px = x - r.left - p.x;
+    const py = y - r.top - p.y;
+    return px >= 0 && py >= 0 && px < p.width * p.sx && py < p.height * p.sy;
+  }
+
+  /** A client point as the page's own CSS px, through its scale and placement (`a`, `j`). */
+  private pagePoint(entry: TrackedIframe | undefined, frame: HTMLElement, x: number, y: number): { x: number; y: number } {
+    const p = entry?.resolved?.page;
+    if (!entry || !p || entry.maximized) {
+      const rect = frame.getBoundingClientRect();
+      return { x: x - rect.left, y: y - rect.top };
+    }
+    const r = entry.wrapper.getBoundingClientRect();
+    return { x: (x - r.left - p.x) / p.sx, y: (y - r.top - p.y) / p.sy };
   }
 
   /** Mark the content as the pane's key page under first focus (RFC 7.4), or not. */
@@ -504,6 +1002,8 @@ export class SegmentManager {
     if (!entry || !element) return false;
     expectFrameFocus(element, press ? () => { this.giveKeyboard(id); } : undefined);
     if (entry.shield) entry.shield.style.display = 'none';
+    // Under the text, the canvas passes the pointer to the page while it has the keyboard (RFC 8.9: modal focus).
+    if (!entry.placement.over) entry.wrapper.parentElement?.classList.add('termpaper-under-focused');
     element.focus();
     element.contentWindow?.focus();
     return true;
@@ -519,10 +1019,7 @@ export class SegmentManager {
   private makeShield(id: string, frame: HTMLIFrameElement, input?: ContentInput): HTMLElement {
     const shield = document.createElement('div');
     shield.dataset.termpaperShield = '';
-    const at = (e: MouseEvent) => {
-      const rect = frame.getBoundingClientRect();
-      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    };
+    const at = (e: MouseEvent) => this.pagePoint(this.iframes.get(id), frame, e.clientX, e.clientY);
     // What a kind of event does here: Shift is always the terminal's own (a selection, the pane's menu).
     const mode = (kind: InputKind, e: MouseEvent): Mode => (e.shiftKey || !input ? 'today' : input.mode(kind));
     const pointer = (e: MouseEvent, type: string) => ({
@@ -634,7 +1131,10 @@ export class SegmentManager {
     // only lost the focus (the frame is still the active element).
     frame.addEventListener('blur', () => {
       setTimeout(() => {
-        if (document.activeElement !== frame && this.iframes.get(id)?.element === frame) shield.style.display = '';
+        if (document.activeElement !== frame && this.iframes.get(id)?.element === frame) {
+          shield.style.display = '';
+          this.underFocusGone();
+        }
       }, 0);
     });
     return shield;

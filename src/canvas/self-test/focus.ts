@@ -34,7 +34,7 @@ export async function pageCannotTakeFocus(): Promise<SceneResult> {
     pane.terminal.focus();
     const keyboard = document.activeElement;
     const blockedBefore = blockedFrameFocus();
-    await pane.send(`c;k=${pane.k};i=0;h=3`, GRABBER);
+    await pane.send(`c;k=${pane.k};i=0;cb=2`, GRABBER);
     await pane.feed('\n\n\n');
     await pane.send(`cv;k=${pane.k};v=1;w=8;h=8`, CANVAS_GRABBER);
     await pane.settle(1200);

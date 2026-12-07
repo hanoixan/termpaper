@@ -14,10 +14,10 @@ from termpaper import Termpaper  # noqa: E402
 PAGE = '<div style="font:14px system-ui;color:#cde;background:#203040;height:100%">page content probe {}</div>'
 
 tp = Termpaper()
-tp.content(0, PAGE.format("first"), rows=2)
+tp.content(0, PAGE.format("first"), cb=1)
 print("probe-sent first", flush=True)
 time.sleep(1.5)
-tp.content(1, PAGE.format("second"), rows=2)
+tp.content(1, PAGE.format("second"), cb=1)
 tp.canvas(0, PAGE.format("canvas"), w=200, h=40)
 print("probe-sent second", flush=True)
 time.sleep(1.0)

@@ -16,6 +16,8 @@ export interface Still {
 export interface Size {
   readonly width: number;
   readonly height: number;
+  /** A slice of the page (RFC 8.5): its top, CSS px down the page; the whole page from 0 when absent. */
+  readonly top?: number;
 }
 
 /**

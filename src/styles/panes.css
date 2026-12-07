@@ -209,6 +209,13 @@
 /* A still, or the empty box of content that could not be frozen (freeze/still.ts), wherever it is shown. */
 .termpaper-still, .termpaper-still-empty { width: 100%; height: 100%; display: block; }
 [data-termpaper-shield] { position: absolute; inset: 0; background: transparent; z-index: 0; }
+/* Content under the text (RFC 8.4, segment-manager.ts): the screen is a stacking context of its own, so a frame at
+   z-index -1 lies over the pane's background and under the text's canvas, which draws its default background
+   transparent meanwhile; the shield and buttons stay over the canvas, whenever the canvas was made. While such a page
+   has the keyboard (modal focus) the canvas lets the pointer through to it. */
+.segment-root .xterm-screen { isolation: isolate; }
+.termpaper-content-under > .termpaper-content-frame { position: relative; z-index: -1; }
+.xterm-screen.termpaper-under-focused > canvas { pointer-events: none; }
 .termpaper-content-button {
   position: absolute;
   top: 2px;
@@ -228,6 +235,11 @@
 }
 .termpaper-content-item:hover > .termpaper-content-button { opacity: 1; }
 .termpaper-content-button svg { stroke: var(--tp-text); }
+/* Over every layer the WebGL addon puts in the screen: its link layer's canvas is at z-index 2 and covers the screen,
+   so a real press under it reached xterm, not the shield (a press dispatched to the shield itself got through). */
+.termpaper-content-under > [data-termpaper-shield] { z-index: 3; }
+.termpaper-content-under > .termpaper-content-button { z-index: 4; }
+.termpaper-content-item.termpaper-content-under.termpaper-key-page:not(.termpaper-iframe-focused)::after { z-index: 5; }
 .termpaper-maximize-toggle { right: 24px; }
 .termpaper-kill-toggle { right: 2px; }
 

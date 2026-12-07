@@ -71,7 +71,7 @@ export async function consentHeldDeny(ctx: Ctx): Promise<SceneResult> {
  */
 const FLOOD = `import sys, time
 out = sys.stdout.buffer
-out.write(b"\\x1b]1338;sc;k=FLoOd1\\x07\\x1b]1338;c;k=FLoOd1;i=0;h=2:PGI+Zmxvb2Q8L2I+\\x07\\n")
+out.write(b"\\x1b]1338;sc;k=FLoOd1\\x07\\x1b]1338;c;k=FLoOd1;i=0;cb=1:PGI+Zmxvb2Q8L2I+\\x07\\n")
 out.flush()
 time.sleep(1)
 total, i = int(sys.argv[1]), 0

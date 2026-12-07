@@ -23,7 +23,7 @@ window.termpaper = (() => {
   // Messages from the terminal (the program's x, and internal ones), by name.
   const listeners = {};
   // The runtime's own events (blob, send-error): kept apart, so a program's x of the same name never reaches them.
-  const RUNTIME_EVENTS = ['blob', 'send-error'];
+  const RUNTIME_EVENTS = ['blob', 'send-error', 'rect', 'view'];
   const runtime = {};
   const mapFor = (name) => (RUNTIME_EVENTS.includes(name) ? runtime : listeners);
   // Modal focus: Escape gives the keyboard back to the terminal, unless the page turns it off (RFC 7.4).
@@ -709,10 +709,12 @@ export const RENDER_RUNTIME = `
     (root.querySelector('head') || root).appendChild(still);
     return root;
   }
-  function render(width, height, scale) {
+  // top: a slice of the page from this many CSS px down (RFC 8.5: the still holds only what was on the screen).
+  function render(width, height, scale, top) {
+    top = Number(top) > 0 ? Number(top) : 0;
     const html = new XMLSerializer().serializeToString(snapshot(scale));
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '">' +
-      '<foreignObject x="0" y="0" width="100%" height="100%">' + html + '</foreignObject></svg>';
+      '<foreignObject x="0" y="' + (-top) + '" width="100%" height="' + (top + height) + '">' + html + '</foreignObject></svg>';
     const image = new Image();
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     // Let go of the image once drawn, or failed: held, WebKit keeps the SVG's document and its layout
@@ -757,7 +759,7 @@ export const RENDER_RUNTIME = `
     };
     let pending;
     try {
-      pending = render(m.data.width, m.data.height, m.data.scale || 1);
+      pending = render(m.data.width, m.data.height, m.data.scale || 1, m.data.top);
     } catch (e) {
       answer(null);
       return;
@@ -822,8 +824,100 @@ export const LINE_FEED_CLICK = `
 })();
 `;
 
-/** The runtime of line feed content: every page's, plus page render and the forwarded first click. */
-export const LINE_FEED_RUNTIME = TERMPAPER_RUNTIME + RENDER_RUNTIME + LINE_FEED_CLICK;
+/**
+ * Line feed content's size and place (RFC 8.2, appendix B.3). The page's natural size: what it states
+ * (termpaper.setSize({width, height}), either null to be measured) or what its document measures, laid out at
+ * CSS fit-content on a free width; posted as _size, at most once an animation frame and only when it changed,
+ * and only while a side is free or stated. termpaper.rect (its rectangle: row, col, rows, cols from its anchor
+ * row; width, height in CSS px) and termpaper.view (the visible slice of the page, in its own CSS px; null off
+ * screen), each with its event ('rect', 'view'), come from the terminal as _rect and _view.
+ * @internal Exported for its tests.
+ */
+export const LINE_FEED_SIZE = `
+(function() {
+  var api = window.termpaper;
+  var stated = { width: null, height: null };
+  var free = { width: false, height: false };
+  var rect = null, view = null, queued = false, last = '';
+  var later = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : function(fn) { return setTimeout(fn, 16); };
+  function measure() {
+    queued = false;
+    if (!free.width && !free.height && stated.width === null && stated.height === null) return;
+    var root = document.documentElement;
+    root.style.width = free.width && stated.width === null ? 'fit-content' : '';
+    var box = root.getBoundingClientRect();
+    var size = {
+      width: stated.width !== null ? stated.width : Math.ceil(box.width),
+      height: stated.height !== null ? stated.height : Math.ceil(box.height),
+      statedWidth: stated.width !== null,
+      statedHeight: stated.height !== null,
+    };
+    var key = JSON.stringify(size);
+    if (key === last) return;
+    last = key;
+    window.parent.postMessage({ type: 'termpaper', name: '_size', data: size }, '*');
+  }
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    later(measure);
+  }
+  var side = function(v) { return typeof v === 'number' && isFinite(v) && v > 0 ? v : null; };
+  api.setSize = function(size) {
+    stated.width = side(size && size.width);
+    stated.height = side(size && size.height);
+    schedule();
+  };
+  Object.defineProperty(api, 'rect', { get: function() { return rect && Object.assign({}, rect); } });
+  Object.defineProperty(api, 'view', { get: function() { return view && Object.assign({}, view); } });
+  if (window.ResizeObserver) {
+    var watch = new ResizeObserver(schedule);
+    watch.observe(document.documentElement);
+    document.addEventListener('DOMContentLoaded', function() { if (document.body) watch.observe(document.body); });
+  }
+  window.addEventListener('load', schedule);
+  // A tinted page (tn, RFC 8.4) is shown only by snapshots: once asked (_tint_watch), it says when its document
+  // changed (_dirty), at most every 100 ms, so the terminal takes another.
+  var watching = false, dirtyQueued = false;
+  function dirty() {
+    if (dirtyQueued) return;
+    dirtyQueued = true;
+    setTimeout(function() {
+      dirtyQueued = false;
+      window.parent.postMessage({ type: 'termpaper', name: '_dirty' }, '*');
+    }, 100);
+  }
+  window.addEventListener('message', function(event) {
+    if (event.source !== window.parent) return;
+    var m = event.data || {};
+    if (m.name === '_tint_watch' && !watching) {
+      watching = true;
+      if (window.MutationObserver) {
+        new MutationObserver(dirty).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+      }
+      window.addEventListener('resize', dirty);
+      dirty();
+      return;
+    }
+    if (m.name === '_rect' && m.data) {
+      var f = m.data.free || {};
+      if (!!f.width !== free.width || !!f.height !== free.height) {
+        free = { width: !!f.width, height: !!f.height };
+        last = '';
+        schedule();
+      }
+      rect = m.data.rect || null;
+      api._emit('rect', api.rect);
+    } else if (m.name === '_view') {
+      view = m.data || null;
+      api._emit('view', api.view);
+    }
+  });
+})();
+`;
+
+/** The runtime of line feed content: every page's, plus page render, the forwarded first click, and its size and place. */
+export const LINE_FEED_RUNTIME = TERMPAPER_RUNTIME + RENDER_RUNTIME + LINE_FEED_CLICK + LINE_FEED_SIZE;
 
 /**
  * Canvas pages only (RFC 9.10, appendix B.3). termpaper.canvas is a Promise of

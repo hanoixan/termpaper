@@ -7,7 +7,7 @@
       "options": {
         "signalKeys": true
       },
-      "body": "c;k=1;i=1;h=1:PHA+",
+      "body": "c;k=1;i=1;cb=0:PHA+",
       "config": {
         "focus": "f",
         "accepts": "kmbw",
@@ -22,7 +22,7 @@
         "focus": "modal",
         "signalKeys": true
       },
-      "body": "c;k=1;i=2;h=1;fo=m:PHA+",
+      "body": "c;k=1;i=2;cb=0;fo=m:PHA+",
       "config": {
         "focus": "m",
         "accepts": "kmbw",
@@ -38,7 +38,7 @@
         "filter": true,
         "signalKeys": true
       },
-      "body": "c;k=1;i=3;h=1;ac=kb;rf:PHA+",
+      "body": "c;k=1;i=3;cb=0;ac=kb;rf:PHA+",
       "config": {
         "focus": "f",
         "accepts": "kb",
@@ -54,7 +54,7 @@
         "lifetime": "r",
         "signalKeys": true
       },
-      "body": "c;k=1;i=4;h=1;l=r:PHA+",
+      "body": "c;k=1;i=4;cb=0;l=r:PHA+",
       "config": {
         "focus": "f",
         "accepts": "kmbw",
@@ -101,7 +101,7 @@
       "options": {
         "signalKeys": false
       },
-      "body": "c;k=1;i=7;h=1;sk=0:PHA+",
+      "body": "c;k=1;i=7;cb=0;sk=0:PHA+",
       "config": {
         "focus": "f",
         "accepts": "kmbw",
@@ -132,7 +132,7 @@
         "signalKeys": false,
         "focus": "modal"
       },
-      "body": "c;k=1;i=9;h=1;fo=m:PHA+",
+      "body": "c;k=1;i=9;cb=0;fo=m:PHA+",
       "config": {
         "focus": "m",
         "accepts": "kmbw",
