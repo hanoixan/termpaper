@@ -1125,7 +1125,7 @@
     {
       "id": "warning",
       "title": "A multi-line paste without bracketed paste asks first",
-      "text": "The probe without bracketed paste. Two lines pasted: Termpaper's question shows (Paste Multiple Lines, 2 lines), and nothing is pasted while it does. Cancel: nothing reaches the program (the next thing it reads is z). Paste: both lines reach it, as typed. With Settings' Warn before a multi-line paste off, the lines go without a question.",
+      "text": "The probe without bracketed paste. Two lines pasted: Termpaper's question shows (Paste Multiple Lines, 2 lines), and nothing is pasted while it does. Cancel: nothing reaches the program (the next thing it reads is z). Paste: both lines reach it, as typed. Paste as one line (off each time it shows) ticked: lines with CRLF, a blank line and a trailing LF reach it as one line, the breaks one space and the trailing one dropped; shown again, the box is off. With Settings' Warn before a multi-line paste off, the lines go without a question.",
       "kind": "auto",
       "run": [
         {
@@ -1331,6 +1331,120 @@
           "params": {
             "pattern": "^C3 read w-one-{{run}}\\\\x0[ad]w-two$",
             "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "app.checkClipboard",
+          "params": {
+            "text": "y-one-{{run}}\r\n\r\ny-two\n"
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "V",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".paste-warning-one-line input:not(:checked)"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".paste-warning-one-line input"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".paste-warning-one-line input:checked"
+          }
+        },
+        {
+          "method": "harness.shot",
+          "params": {}
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".paste-warning-paste"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "^C3 read y-one-{{run}} y-two$",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "V",
+            "code": "KeyV",
+            "keyCode": 86,
+            "ctrl": true,
+            "shift": true
+          },
+          "platforms": [
+            "windows",
+            "linux",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.key",
+          "params": {
+            "key": "v",
+            "code": "KeyV",
+            "keyCode": 86,
+            "meta": true
+          },
+          "platforms": [
+            "macos"
+          ]
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".paste-warning-one-line input:not(:checked)"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".paste-warning-cancel"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".paste-warning",
+            "gone": true
           }
         },
         {
