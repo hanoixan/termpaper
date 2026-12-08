@@ -91,7 +91,8 @@ interface TabDragCallbacks {
   onReorder(fromIndex: number, toIndex: number): void;
   onTearOff(tabId: string, screenX: number, screenY: number, anchor: TearOffAnchor): void;
   canTearOff(): boolean;
-  onDragMove?(tabId: string, screenX: number, screenY: number): void;
+  /** The dragged tab is off the strip at (`screenX`, `screenY`), the mouse event's, (`clientX`, `clientY`) in the page. */
+  onDragMove?(tabId: string, screenX: number, screenY: number, clientX: number, clientY: number): void;
   onDragEnd?(): void;
   /**
    * The dragged tab is off the strip at (`clientX`, `clientY`), in the page or not: show where it would land
@@ -237,7 +238,7 @@ export class TabDragController {
         if (now - this.lastDragMoveTime >= 50) {
           this.lastDragMoveTime = now;
           const tabId = this.dragTab!.dataset.tabId!;
-          this.callbacks.onDragMove(tabId, e.screenX, e.screenY);
+          this.callbacks.onDragMove(tabId, e.screenX, e.screenY, e.clientX, e.clientY);
         }
       }
     }

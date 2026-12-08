@@ -136,6 +136,7 @@ export const APP_COMMANDS = [
   'window_sets_claim',
   'window_place',
   'window_kwin_geometry',
+  'window_kwin_client',
   'kwin_cursor',
   'session_history_token',
   'log',

@@ -24,6 +24,7 @@ import type { PaneSession } from './failed-pane';
 import { TabFocusMode, type NewButtonMode } from './tab-focus-mode';
 import { PaneDragController, type DragPoint } from './pane-drag';
 import { dropAt, landing, stripIndex, type Rect } from './pane-drop';
+import { toScreen, type DragPlace } from './drag-screen';
 import type { Edge } from './edge-split';
 import { centreCaps } from './text-centre';
 import { EMPTY_GLYPH, TabGlyph, type Glyph, type GlyphNode } from './activity-glyph';
@@ -256,6 +257,11 @@ export class TabManager {
   private spring: { tabId: string; timer: ReturnType<typeof setTimeout> } | null = null;
   /** When a dragged pane's place was last told to the other windows. */
   private paneHoverSent = 0;
+  /**
+   * This page's place on the screen for a drag, where no window knows its place but it can be read (KDE on
+   * Wayland, drag-screen.ts; main.ts sets it): the other windows are told the pointer by it. Null elsewhere.
+   */
+  dragPlace: DragPlace | null = null;
   private externalPlaceholder: HTMLElement | null = null;
   private externalDropIndex: number | null = null;
   private focusMode: TabFocusMode;
@@ -306,21 +312,17 @@ export class TabManager {
     this.dragController = new TabDragController(tabBar, {
       onReorder: (from, to) => this.reorderTab(from, to),
       onTearOff: (tabId, screenX, screenY, anchor) => {
+        this.dragPlace?.end();
         this.tearOffTab(tabId, screenX, screenY, anchor).catch(warnWith('tab', 'Could not tear off the tab:'));
       },
       canTearOff: () => true,
-      onDragMove: (tabId, screenX, screenY) => {
+      onDragMove: (tabId, screenX, screenY, clientX, clientY) => {
         const tab = this.tabs.get(tabId);
         if (!tab) return;
-        emit('tab-drag-hover', {
-          tabId,
-          shellName: tab.shellName,
-          screenX,
-          screenY,
-          sourceLabel,
-        }).catch(warnWith('tab', 'Could not tell the windows about a drag:'));
+        this.tellHover({ clientX, clientY, screenX, screenY }, { tabId, shellName: tab.shellName, sourceLabel });
       },
       onDragEnd: () => {
+        this.dragPlace?.end();
         this.clearDropMark();
         emit('tab-drag-end', { sourceLabel }).catch(warnWith('tab', 'Could not tell the windows a drag ended:'));
       },
@@ -966,11 +968,31 @@ export class TabManager {
     const now = Date.now();
     if (now - this.paneHoverSent >= 50) {
       this.paneHoverSent = now;
-      emit('tab-drag-hover', {
-        tabId: source.tabId, shellName: this.tabs.get(source.tabId)?.shellName ?? '', screenX: at.screenX, screenY: at.screenY,
+      this.tellHover(at, {
+        tabId: source.tabId, shellName: this.tabs.get(source.tabId)?.shellName ?? '',
         sourceLabel: getCurrentWindow().label, kind: 'pane', inSource: here.kind !== 'outside',
-      }).catch(warnWith('tab', 'Could not tell the windows about a drag:'));
+      });
     }
+  }
+
+  /**
+   * The other windows told where a dragged tab or pane is (`tab-drag-hover`, with `about` it): at the mouse
+   * event's screen point; where no window knows its place (`dragPlace`), at this page's place plus the point
+   * in it (the event's screen point is this window's own surface's there), once that place is read.
+   */
+  private tellHover(at: DragPoint, about: Record<string, unknown>): void {
+    const tell = (screenX: number, screenY: number) => {
+      emit('tab-drag-hover', { ...about, screenX, screenY }).catch(warnWith('tab', 'Could not tell the windows about a drag:'));
+    };
+    if (!this.dragPlace) {
+      tell(at.screenX, at.screenY);
+      return;
+    }
+    this.dragPlace.current().then((place) => {
+      if (!place) return;
+      const screen = toScreen(place, at.clientX, at.clientY);
+      tell(screen.x, screen.y);
+    }).catch(warnWith('tab', 'Could not tell the windows about a drag:'));
   }
 
   /** A dragged pane let go: into a pane, onto a strip, into another window or a new one, or nowhere. */
@@ -985,6 +1007,7 @@ export class TabManager {
    * where the window under it clears its own as it takes the drop.
    */
   private paneDragEnded(tell = true): void {
+    this.dragPlace?.end();
     this.clearDropMark();
     this.hideExternalDropPlaceholder();
     this.springTo(null);
