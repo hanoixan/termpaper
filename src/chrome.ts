@@ -12,11 +12,17 @@
  * take a colour that reads on each (WCAG's contrast ratio, `MIN_TEXT_CONTRAST`), as the `--tp-chrome-*`
  * tokens (src/styles/tokens.css).
  *
+ * Under Settings' Theme Light or Dark the platform's colour is its colour for that mode where it has one
+ * (Windows' and macOS's, the window being given the mode: src-tauri/src/theme.rs), else the palette's bar
+ * colour (`PALETTE_BAR`); the mode comes with the colours (`setPlatformChrome`, src/theme.ts). Settings'
+ * Window chrome color is used whatever the mode.
+ *
  * The corners: Windows 11 and macOS round the window themselves. On Linux the page rounds itself by the
  * desktop's radius (`windowRadius` from window_platform), and is square while the window is maximized.
  */
 import type { Settings } from './settings';
 import { systemFrame } from './frame';
+import { setThemeMode, themeModeOf, type ThemeMode } from './theme';
 
 type Rgb = [number, number, number];
 
@@ -35,6 +41,12 @@ const INACTIVE_DIM = 0.5;
 
 /** The platform's chrome colour until window_platform says (and where it cannot): Windows 11's dark title bar. */
 const FALLBACK = '#202020';
+/**
+ * Each palette's bar colour (tokens.css's mantle, Mocha's and Latte's): the chrome's where the platform has
+ * none for the mode Settings' Theme forces (a Linux desktop in the other mode).
+ * @internal Exported for its tests.
+ */
+export const PALETTE_BAR: Readonly<Record<ThemeMode, string>> = { dark: '#181825', light: '#e6e9ef' };
 
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
@@ -193,13 +205,18 @@ function hexOrNull(colour: unknown): string | null {
 }
 
 /**
- * Take the platform's chrome colours, `{ active, inactive }` (an inactive one missing, the active one's);
- * what is not `#rrggbb` is not taken. While the colour is pinned they wait for the pin to come off.
+ * Take the platform's chrome colours and the theme's mode, `{ active, inactive, theme }` (an inactive one
+ * missing, the active one's). The mode, "light" or "dark", is the window's from now (theme.ts
+ * `setThemeMode`). A colour that is not `#rrggbb` is not taken, but with a mode, a null one is the
+ * platform having none for the mode: the palette's bar then (`PALETTE_BAR`). While the colour is pinned
+ * it waits for the pin to come off.
  */
 export function setPlatformChrome(colours: unknown): void {
   if (!colours || typeof colours !== 'object') return;
-  const { active, inactive } = colours as Record<string, unknown>;
-  const a = hexOrNull(active);
+  const { active, inactive, theme } = colours as Record<string, unknown>;
+  const mode = themeModeOf(theme);
+  if (mode !== null) setThemeMode(mode);
+  const a = hexOrNull(active) ?? (mode !== null && active == null ? PALETTE_BAR[mode] : null);
   if (a === null) return;
   const taken = { active: a, inactive: hexOrNull(inactive) ?? a };
   if (held !== null) held = taken;

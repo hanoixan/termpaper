@@ -3,6 +3,7 @@ import { notePageMade } from '../renderer-health';
 import { CANVAS_RUNTIME, TERMPAPER_RUNTIME } from '../protocol/page-runtime';
 import type { PageHandle } from './host';
 import { expectFrameFocus } from '../frame-focus';
+import { FRAME_COLOR_SCHEME_META, frameColorScheme } from '../theme';
 
 /**
  * The content policy of line feed content, plus media and workers from data: and blob: (RFC 9.10, 11).
@@ -13,7 +14,7 @@ export const CANVAS_POLICY =
 
 /** @internal Exported for its tests. */
 export function canvasDocument(html: string): string {
-  return `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${CANVAS_POLICY}">` +
+  return `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${CANVAS_POLICY}">${FRAME_COLOR_SCHEME_META}` +
     `<script>${TERMPAPER_RUNTIME}${CANVAS_RUNTIME}</script></head><body>${html}</body></html>`;
 }
 
@@ -55,6 +56,8 @@ export function createIframePage(html: string, width: number, height: number, la
   iframe.setAttribute('allow', FRAME_ALLOW);
   // Pointer input reaches the page through the terminal's screen (input.ts), never the frame itself.
   Object.assign(iframe.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', border: '0', pointerEvents: 'none' });
+  // In the window's mode (theme.ts): a page that follows prefers-color-scheme matches it.
+  frameColorScheme(iframe);
   iframe.srcdoc = canvasDocument(html);
   layer.appendChild(iframe);
 

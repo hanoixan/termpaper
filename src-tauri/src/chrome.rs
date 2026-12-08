@@ -15,8 +15,14 @@
 //! filled one keeps its round corners (`mac_zoom::square` in lib.rs, at each resize). On Linux no window
 //! manager rounds an undecorated window: the page rounds itself (src/chrome.ts) by the desktop's radius
 //! (`linux_radius`).
+//!
+//! The colours are those of the theme's mode (theme.rs): under System the platform's own, as it is; under
+//! Light or Dark the platform's for that mode where it gives one (Windows' and macOS's, the window being
+//! given that theme), else none, and the page takes its palette's bar colour (src/chrome.ts). The mode
+//! goes with them (`state`), so a switch of the platform's mode reaches the page as its colours do.
 
-/// The event that tells the windows the platform's chrome colours changed: its payload is `Chrome::payload`.
+/// The event that tells the windows the platform's chrome colours or the theme's mode changed: its payload
+/// is `state`'s.
 pub const EVENT: &str = "platform-chrome";
 
 /// The platform's chrome colours: an active window's title bar, and an inactive window's.
@@ -36,10 +42,23 @@ impl Chrome {
         }
     }
 
-    /// As the frontend takes it (src/chrome.ts): `{ active, inactive }`, each `#rrggbb`.
-    pub fn payload(self) -> serde_json::Value {
-        serde_json::json!({ "active": self.active.hex(), "inactive": self.inactive.hex() })
-    }
+}
+
+/// As the frontend takes it (src/chrome.ts): `{ active, inactive, theme }`, the colours each `#rrggbb`, or
+/// null where the platform gives none for the mode, and the mode, "light" or "dark".
+pub fn payload(colours: Option<Chrome>, mode: crate::theme::Mode) -> serde_json::Value {
+    serde_json::json!({
+        "active": colours.map(|c| c.active.hex()),
+        "inactive": colours.map(|c| c.inactive.hex()),
+        "theme": mode.name(),
+    })
+}
+
+/// What `window` is told at its start (`window_platform`) and at each change (`EVENT`): the theme's mode,
+/// and the platform's chrome colours for it (`colours_in`). On the main thread.
+pub fn state(window: &tauri::WebviewWindow) -> serde_json::Value {
+    let mode = crate::theme::mode();
+    payload(colours_in(window, mode), mode)
 }
 
 /// A colour, 8 bits a channel.
@@ -113,6 +132,18 @@ fn windows_title_row(v: &WindowsValues) -> Chrome {
         active: c.active,
         inactive: c.active,
     }
+}
+
+/// `AppsUseLightTheme` as `mode` has it: 1 light, 0 dark.
+#[cfg(any(windows, test))]
+fn apps_light_for(mode: crate::theme::Mode) -> Option<u32> {
+    Some(u32::from(mode == crate::theme::Mode::Light))
+}
+
+/// Windows' own `AppsUseLightTheme` (theme.rs `os_dark`).
+#[cfg(windows)]
+pub fn windows_apps_light() -> Option<u32> {
+    windows::apps_light()
 }
 
 /// The title row's colour now (`windows_title_row`), for DWM's caption (frame.rs).
@@ -287,27 +318,33 @@ mod windows {
         })
     }
 
-    /// The title row's one colour, as `colours` gives it in the System frame.
+    /// `AppsUseLightTheme`: Windows' app mode (theme.rs).
+    pub fn apps_light() -> Option<u32> {
+        dword(PERSONALIZE, "AppsUseLightTheme")
+    }
+
+    /// The title row's one colour, as `colours` gives it in the System frame, in the theme's mode.
     pub fn title_row() -> super::Rgb {
         super::windows_title_row(&super::WindowsValues {
             prevalence: None,
             accent: None,
             accent_inactive: None,
-            apps_light: dword(PERSONALIZE, "AppsUseLightTheme"),
+            apps_light: super::apps_light_for(crate::theme::mode()),
             windows_11: windows_11(),
             high_contrast: high_contrast(),
         })
         .active
     }
 
-    /// The title bar colours: in the System frame the title row's one colour (`windows_title_row`),
-    /// in Termpaper's frame Windows' own for a window active and not (`windows_colours`).
-    pub fn colours() -> Chrome {
+    /// The title bar colours in `mode`: in the System frame the title row's one colour
+    /// (`windows_title_row`), in Termpaper's frame Windows' own for a window active and not
+    /// (`windows_colours`). Windows has both modes' colours, whatever its own.
+    pub fn colours(mode: crate::theme::Mode) -> Chrome {
         let values = super::WindowsValues {
             prevalence: dword(DWM, "ColorPrevalence"),
             accent: dword(DWM, "AccentColor"),
             accent_inactive: dword(DWM, "AccentColorInactive"),
-            apps_light: dword(PERSONALIZE, "AppsUseLightTheme"),
+            apps_light: super::apps_light_for(mode),
             windows_11: windows_11(),
             high_contrast: high_contrast(),
         };
@@ -318,10 +355,16 @@ mod windows {
         }
     }
 
-    /// Calls `changed` with the colours each time a write to the theme's, the accent's or high contrast's
-    /// key changes them, on a thread of its own that waits on the keys (`RegNotifyChangeKeyValue`);
+    /// The mode and its colours now (`state`, which needs no window here).
+    pub fn state() -> serde_json::Value {
+        let mode = crate::theme::mode();
+        super::payload(Some(colours(mode)), mode)
+    }
+
+    /// Calls `changed` with the state (`state`) each time a write to the theme's, the accent's or high
+    /// contrast's key changes it, on a thread of its own that waits on the keys (`RegNotifyChangeKeyValue`);
     /// nothing runs between. A key that cannot be opened is not watched (high contrast's may be missing).
-    pub fn watch(changed: impl Fn(Chrome) + Send + 'static) {
+    pub fn watch(changed: impl Fn(serde_json::Value) + Send + 'static) {
         std::thread::spawn(move || {
             let mut keys = Vec::new();
             for name in [DWM, PERSONALIZE, HIGH_CONTRAST] {
@@ -351,7 +394,7 @@ mod windows {
                 return;
             }
             let count = keys.len() as u32;
-            let mut last = colours();
+            let mut last = state();
             loop {
                 let i = unsafe { WaitForMultipleObjects(count, events.as_ptr(), 0, INFINITE) };
                 if i >= WAIT_OBJECT_0 + count {
@@ -362,9 +405,9 @@ mod windows {
                 if !arm(i as usize) {
                     return;
                 }
-                let now = colours();
+                let now = state();
                 if now != last {
-                    last = now;
+                    last = now.clone();
                     changed(now);
                 }
             }
@@ -433,21 +476,25 @@ fn mac_colour(window: &tauri::WebviewWindow) -> Rgb {
     out.get().unwrap_or(fallback)
 }
 
-/// The platform's chrome colours for `window`. On the main thread: AppKit's and GTK's are read there.
-pub fn colours(window: &tauri::WebviewWindow) -> Chrome {
+/// The platform's chrome colours for `window` in `mode`, or None where the platform gives none for it.
+/// Windows has both modes'; macOS's are the window's appearance's, which a forced mode is (theme.rs
+/// `apply`); Linux's are the desktop's own theme's, so only where its mode is `mode`. On the main thread:
+/// AppKit's and GTK's are read there.
+fn colours_in(window: &tauri::WebviewWindow, mode: crate::theme::Mode) -> Option<Chrome> {
     #[cfg(windows)]
     {
         let _ = window;
-        windows::colours()
+        Some(windows::colours(mode))
     }
     #[cfg(target_os = "macos")]
     {
-        Chrome::same(mac_colour(window))
+        let _ = mode;
+        Some(Chrome::same(mac_colour(window)))
     }
     #[cfg(target_os = "linux")]
     {
         let _ = window;
-        linux::colours()
+        linux::colours_in(mode)
     }
 }
 
@@ -458,8 +505,8 @@ pub fn watch(app: &tauri::AppHandle) {
     {
         use tauri::Emitter;
         let app = app.clone();
-        windows::watch(move |chrome| {
-            let _ = app.emit(EVENT, chrome.payload());
+        windows::watch(move |state| {
+            let _ = app.emit(EVENT, state);
             crate::frame::title_row_changed(&app);
         });
     }
@@ -469,14 +516,14 @@ pub fn watch(app: &tauri::AppHandle) {
     let _ = app;
 }
 
-/// macOS: `window`'s appearance changed (dark or light mode, tao's `ThemeChanged`): it gets the colour in
-/// its own appearance (each window hears its own change). On the main thread.
+/// macOS: `window`'s appearance changed (dark or light mode, tao's `ThemeChanged`, which a forced mode's
+/// `set_theme` makes too): it gets the mode and the colour in its own appearance (each window hears its
+/// own change). On the main thread.
 #[cfg(target_os = "macos")]
 pub fn appearance_changed(window: &tauri::Window) {
     use tauri::{Emitter, Manager};
     if let Some(webview) = window.get_webview_window(window.label()) {
-        let payload = Chrome::same(mac_colour(&webview)).payload();
-        let _ = window.emit_to(window.label(), EVENT, payload);
+        let _ = window.emit_to(window.label(), EVENT, state(&webview));
     }
 }
 
@@ -701,6 +748,17 @@ pub mod linux {
     /// For a theme that gives none: GTK 3 Adwaita's light title bar.
     const GTK_FALLBACK: Rgb = Rgb(0xeb, 0xeb, 0xeb);
 
+    /// The desktop's colours where its own mode is `mode` (they are its theme's, of its mode), else none.
+    pub fn colours_in(mode: crate::theme::Mode) -> Option<Chrome> {
+        (crate::theme::os_mode() == mode).then(colours)
+    }
+
+    /// The mode and its colours now (`state`, which needs no window here).
+    fn state() -> serde_json::Value {
+        let mode = crate::theme::mode();
+        super::payload(colours_in(mode), mode)
+    }
+
     pub fn colours() -> Chrome {
         if kde() {
             return kdeglobals()
@@ -723,21 +781,26 @@ pub mod linux {
         super::linux_radius(kde(), env("XDG_CURRENT_DESKTOP").as_deref(), platform)
     }
 
-    /// Tells every window the colours whenever GTK's theme, GNOME's colour scheme or KDE's kdeglobals
-    /// changes it. On GTK's thread; the watches live as long as the app.
+    /// Tells every window the mode and colours whenever GTK's theme, GNOME's colour scheme, KDE's
+    /// kdeglobals or the portal's colour scheme changes them. On GTK's thread; the watches live as long as
+    /// the app.
     pub fn watch(app: &tauri::AppHandle) {
         use std::cell::RefCell;
         use std::rc::Rc;
         use tauri::Emitter;
-        let last = Rc::new(RefCell::new(colours()));
+        let last = Rc::new(RefCell::new(state()));
         let app = app.clone();
         let changed: Rc<dyn Fn()> = Rc::new(move || {
-            let now = colours();
+            let now = state();
             if *last.borrow() != now {
-                *last.borrow_mut() = now;
-                let _ = app.emit(super::EVENT, now.payload());
+                *last.borrow_mut() = now.clone();
+                let _ = app.emit(super::EVENT, now);
             }
         });
+        {
+            let changed = changed.clone();
+            crate::theme::watch_portal(move || changed());
+        }
         if let Some(settings) = gtk::Settings::default() {
             for property in ["gtk-theme-name", "gtk-application-prefer-dark-theme"] {
                 let changed = changed.clone();
@@ -973,6 +1036,33 @@ mod tests {
         assert_eq!(Rgb(0x20, 0x20, 0x20).hex(), "#202020");
         assert_eq!(Rgb(0, 120, 215).hex(), "#0078d7");
         assert_eq!(Rgb::from_unit(50.0 / 255.0, 1.2, -0.1), Rgb(50, 255, 0));
+    }
+
+    #[test]
+    fn the_state_has_the_mode_and_its_colours_or_none() {
+        use crate::theme::Mode;
+        let state = payload(Some(Chrome::same(Rgb(0xf3, 0xf3, 0xf3))), Mode::Light);
+        assert_eq!(
+            state,
+            serde_json::json!({ "active": "#f3f3f3", "inactive": "#f3f3f3", "theme": "light" })
+        );
+        // No colour of the platform's for the mode: the page takes its palette's.
+        assert_eq!(
+            payload(None, Mode::Dark),
+            serde_json::json!({ "active": null, "inactive": null, "theme": "dark" })
+        );
+    }
+
+    #[test]
+    fn windows_title_bars_are_the_modes_whatever_windows_own() {
+        use crate::theme::Mode;
+        let values = |mode| WindowsValues {
+            apps_light: apps_light_for(mode),
+            windows_11: true,
+            ..WindowsValues::default()
+        };
+        assert_eq!(windows_colours(&values(Mode::Light)).active, WINDOWS_11_LIGHT);
+        assert_eq!(windows_colours(&values(Mode::Dark)).active, WINDOWS_DARK);
     }
 
     #[test]

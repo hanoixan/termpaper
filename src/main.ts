@@ -15,7 +15,8 @@ import { bindings, tellPagesKeys } from './key-bindings';
 import { APP_ACTION_EVENT, runAppAction } from './app-actions';
 import type { ActionId } from './keys/bindings';
 import { freezeExperimental } from './experimental';
-import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes, setRedrawTerminals } from './settings';
+import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, terminalColorTransform, applyInitial, setWindowOpacitySupported, transparentPanes, setRedrawTerminals, themeModeChanged } from './settings';
+import { onThemeMode, showInitialMode } from './theme';
 import { BackgroundPage, hearSound, setBackgroundWindowLabel, type SoundFrame } from './background-page';
 import { remakePanePages, setPanePagesMinimized } from './pane-backdrop';
 import { BAR_ACCESSORY_APP_EVENT, BAR_ACCESSORY_EVENT, FullScreen, MENU_BAR_APP_EVENT, MENU_BAR_EVENT, menuBarInPage } from './full-screen';
@@ -148,6 +149,9 @@ async function main() {
   // Its background pages' seed is the window's (background-options.ts `seedOf`).
   setBackgroundWindowLabel(win.label);
   let chromeChanged = () => applyChrome(getSettings());
+  // Settings' Theme (theme.ts): the mode the app says comes with the platform's colours (`setPlatformChrome`).
+  // Dark until it says.
+  showInitialMode();
   await win.onFocusChanged(({ payload: focused }) => {
     setWindowActive(focused);
     chromeChanged();
@@ -346,6 +350,8 @@ async function main() {
 
   // Apply initial settings (opacity, theme)
   applyInitial();
+  // A new mode (theme.ts) from here on recolours the panes (their scheme), the background and the chrome.
+  onThemeMode(() => themeModeChanged());
 
   // The resize band follows the window's scale (on Linux it grows with GTK's): a move to a screen of
   // another scale places every pane's scroll bar out of it again.

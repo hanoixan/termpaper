@@ -141,7 +141,7 @@
 }
 .titlebar-tab:hover .tab-close,
 .titlebar-tab.active .tab-close { opacity: 1; visibility: visible; }
-.tab-close:hover { background: var(--tp-close-red); color: var(--tp-text); }
+.tab-close:hover { background: var(--tp-close-red); color: var(--tp-on-close-red); }
 
 #titlebar-new-tab-wrapper {
   position: relative;
@@ -295,7 +295,7 @@ html.tp-frame-macos #titlebar-settings-gap, html.tp-frame-linux #titlebar-settin
 #titlebar-edge { flex: none; width: 9px; height: 100%; }
 html.tp-frame-system #titlebar-edge { display: none; }
 .titlebar-btn:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
-.titlebar-btn.close:hover { background: var(--tp-close-red); color: var(--tp-text); }
+.titlebar-btn.close:hover { background: var(--tp-close-red); color: var(--tp-on-close-red); }
 .titlebar-btn svg { width: 16px; height: 16px; }
 
 #termpaper-root { height: calc(100vh - var(--tp-strip-height, 36px)); position: relative; }

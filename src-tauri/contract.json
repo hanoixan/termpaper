@@ -76,6 +76,7 @@
     "app": [
       "set_window_opacity",
       "window_platform",
+      "set_theme_setting",
       "primary_selection_read",
       "primary_selection_write",
       "clipboard_read_text",

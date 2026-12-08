@@ -17,6 +17,7 @@ import { SettingsToc } from './settings-toc';
 import { KeyNav } from './settings-keynav';
 import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 import { FOCUSED_CURSORS, UNFOCUSED_CURSORS } from './cursor-style';
+import { THEME_SETTINGS } from './theme';
 import {
   TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_RADIUS_MAX_PX, TAB_RADIUS_MIN_PX, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_MAX_PT,
   TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX,
@@ -296,9 +297,11 @@ export class SettingsPanel {
       { value: 'newTab', label: 'New Tab' },
     ]);
 
-    // The window: its opacity, where it can be made see-through, its frame (Termpaper's or the system's,
-    // read at start), and its chrome's colour (the platform's until set here; always, in the system's frame).
+    // The window: its theme (System, Light or Dark, live: theme.ts), its opacity, where it can be made
+    // see-through, its frame (Termpaper's or the system's, read at start), and its chrome's colour (the
+    // platform's until set here; always, in the system's frame).
     const win = this.addGroup('window', 'Window');
+    this.addSelect(win, 'theme', 'Theme', [...THEME_SETTINGS]);
     if (platform.windowOpacity) this.addSlider(win, 'windowOpacity', 'Window opacity', 10, 100, 1, percent);
     this.addSelect(win, 'windowFrame', 'Window frame', [
       { value: 'termpaper', label: 'Termpaper' },
@@ -1212,7 +1215,7 @@ export class SettingsPanel {
     this.updateBgOpacityEnabled(page ? !!settings.backgroundPageUrl.trim() : !!settings.backgroundImagePath);
 
     // Select controls
-    for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType', 'focusedCursor', 'unfocusedCursor', 'allowPageContent'] as const) {
+    for (const key of ['theme', 'spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType', 'focusedCursor', 'unfocusedCursor', 'allowPageContent'] as const) {
       const select = this.selects[key];
       if (select) select.value = settings[key];
     }

@@ -113,6 +113,7 @@ mod system_sound;
 mod system_sound_mac;
 mod tear_off;
 mod teardown;
+mod theme;
 mod updates;
 mod window_files;
 #[cfg(target_os = "linux")]
@@ -429,8 +430,8 @@ struct WindowPlatform {
     /// `TERMPAPER_REPRO_SPLIT_WHEEL=1` in a run with a profile of its own: the split pane wheel-up, run by
     /// the app (src/repro-split-wheel.ts; `repro_split_wheel`).
     repro_split_wheel: bool,
-    /// The platform's chrome colours, an active window's and an inactive one's, `{ active, inactive }`
-    /// (src/chrome.ts; `chrome::colours`).
+    /// The theme's mode and the platform's chrome colours for it, an active window's and an inactive one's,
+    /// `{ active, inactive, theme }` (src/chrome.ts, src/theme.ts; `chrome::state`).
     chrome: serde_json::Value,
     /// The corner radius the page rounds the window by, in CSS px: the Linux desktop's where its
     /// transparent corners show, else 0 (the system rounds them, or they are square; `chrome::page_radius`).
@@ -607,6 +608,8 @@ fn repro_split_wheel() -> bool {
 /// Runs on the main thread (a command that is not async), where GTK is.
 #[tauri::command]
 fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
+    // A new window takes a forced theme (Settings' Theme Light or Dark) before its mode is read.
+    theme::apply(&window, false);
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::Cast;
@@ -621,7 +624,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
             repro_split_wheel: repro_split_wheel(),
-            chrome: chrome::colours(&window).payload(),
+            chrome: chrome::state(&window),
             window_radius: chrome::page_radius(window_opacity && !frame::system()),
             frame: frame::metrics(&window),
             mica: false,
@@ -640,7 +643,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
             repro_split_wheel: repro_split_wheel(),
-            chrome: chrome::colours(&window).payload(),
+            chrome: chrome::state(&window),
             window_radius: chrome::page_radius(false),
             frame: frame::metrics(&window),
             #[cfg(windows)]
@@ -1648,6 +1651,7 @@ fn app_commands() -> (
     handler_and_names![
         set_window_opacity,
         window_platform,
+        theme::set_theme_setting,
         primary_selection_read,
         primary_selection_write,
         clipboard::clipboard_read_text,
@@ -2259,6 +2263,7 @@ pub fn run() {
             // without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
             // The window frame (Settings > Window frame) for every window of this run.
             frame::init(app.handle());
+            theme::init(app.handle());
             // The experimental flags (Settings > Experimental), likewise for the whole run.
             experimental::init(app.handle());
             // Settings' detailed log, from Tauri's own settings folder (open_log_early read it already

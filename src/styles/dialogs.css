@@ -226,7 +226,7 @@
 .wsm-empty { color: var(--tp-overlay0); padding: 10px 4px; }
 .wsm-text { color: var(--tp-subtext0); line-height: 1.35; padding: 4px 0 6px; }
 .wsm-buttons { display: flex; justify-content: flex-end; gap: 6px; padding-top: 10px; }
-.wsm-danger:hover, .wsm-danger:focus-visible { color: var(--tp-text); background: var(--tp-close-red); }
+.wsm-danger:hover, .wsm-danger:focus-visible { color: var(--tp-on-close-red); background: var(--tp-close-red); }
 /* New: the box above the windows' is in their boxes' column. */
 .wsm-check { display: flex; align-items: flex-start; gap: 8px; padding: 5px 4px; cursor: pointer; }
 .wsm-check input { margin-top: 2px; }
@@ -302,7 +302,7 @@
 .shell-icon { width: 14px; height: 14px; flex: none; vertical-align: -2px; margin-right: 7px; pointer-events: none; }
 .launch-button .shell-icon { width: 16px; height: 16px; vertical-align: -3px; margin-right: 6px; }
 /* Under the shells while the shells files have problems (new-dropdown-menu.ts renderShellItems). */
-.dropdown-section.shells-notice { color: var(--tp-red, #f38ba8); }
+.dropdown-section.shells-notice { color: var(--tp-red); }
 #titlebar-new-dropdown:not([data-mode="window"]) .preset-only { display: none; }
 .preset-item { display: flex; align-items: center; gap: 8px; }
 .preset-item > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

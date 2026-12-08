@@ -53,6 +53,7 @@ export const REFUSED_LINK_SCHEMES = "javascript vbscript data ssh telnet rdp ms-
 export const APP_COMMANDS = [
   'set_window_opacity',
   'window_platform',
+  'set_theme_setting',
   'primary_selection_read',
   'primary_selection_write',
   'clipboard_read_text',

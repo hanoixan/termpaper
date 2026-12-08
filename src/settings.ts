@@ -15,6 +15,8 @@ import {
 } from './tab-look';
 import { experimentalDefaults, parseExperimental } from './experimental';
 import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, type UnfocusedCursor } from './cursor-style';
+import { themeMode, themeSettingOf, type ThemeSetting } from './theme';
+import { parseColorScheme, schemeFor, type AnsiColor, type ColorScheme, type ColorSchemeSetting } from './color-scheme';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -34,6 +36,18 @@ export interface Settings {
    */
   shellsFile: string;
   windowOpacity: number;
+  /**
+   * Settings' Theme (theme.ts): System (the default), Light or Dark. The app resolves it to the mode the
+   * window is drawn in (src-tauri/src/theme.rs), and reads it from settings.json at start; a change in
+   * Settings is told to it at once (`applyAll`).
+   */
+  theme: ThemeSetting;
+  /**
+   * The panes' colour scheme (color-scheme.ts): one for both modes, or a pair `{ light, dark }`. Absent
+   * (the default), Background color and Default text color where either is set, else the default pair
+   * (Catppuccin Latte in the light mode, those two colours' defaults in the dark).
+   */
+  colorScheme?: ColorSchemeSetting;
   backgroundColor: string;
   /** What is behind the panes: the image (`backgroundImagePath`), or a webpage (`backgroundPageUrl`). */
   backgroundType: BackgroundType;
@@ -189,6 +203,7 @@ const DEFAULTS: Readonly<Settings> = {
   defaultShell: '',
   shellsFile: '',
   windowOpacity: 100,
+  theme: 'system',
   backgroundColor: '#1e1e2e',
   backgroundType: 'image',
   backgroundImagePath: '',
@@ -289,10 +304,13 @@ export function parseSettings(raw: string): Settings {
   merged.experimental = parseExperimental((parsed as Record<string, unknown>).experimental);
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
   merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
+  merged.theme = themeSettingOf(merged.theme);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
   if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
-  const { hideScrollbar, scrollbarWidth, windowChromeColor } = parsed as Record<string, unknown>;
+  const { hideScrollbar, scrollbarWidth, windowChromeColor, colorScheme } = parsed as Record<string, unknown>;
+  const scheme = parseColorScheme(colorScheme);
+  if (scheme) merged.colorScheme = scheme;
   if (typeof hideScrollbar === 'boolean') merged.hideScrollbar = hideScrollbar;
   if (typeof scrollbarWidth === 'number' && Number.isFinite(scrollbarWidth)) merged.scrollbarWidth = scrollbarWidth;
   if (typeof windowChromeColor === 'string' && parseHex(windowChromeColor)) merged.windowChromeColor = windowChromeColor.toLowerCase();
@@ -480,7 +498,23 @@ export function setOnSettingsChanged(cb: (settings: Settings) => void): void {
   onSettingsChanged = cb;
 }
 
+/** The theme last told to the app (`applyAll`): told again only as it changes. */
+let themeTold: ThemeSetting | null = null;
+
+/** The app takes the theme (theme.rs `set_theme_setting`): it resolves the mode and tells every window. */
+function tellTheme(): void {
+  if (current.theme === themeTold) return;
+  themeTold = current.theme;
+  invoke('set_theme_setting', { theme: current.theme }).catch(warnWith('settings', 'set_theme_setting failed:'));
+}
+
+/** The mode changed (theme.ts): the panes and the background take its scheme, the chrome its palette. */
+export function themeModeChanged(): void {
+  applyAll();
+}
+
 function applyAll(): void {
+  tellTheme();
   applyWindowOpacity();
   applyChrome(current);
   applyBackgroundColor();
@@ -542,29 +576,10 @@ export function applyInitial(): void {
 // Theme computation
 // ---------------------------------------------------------------------------
 
-/** The theme's sixteen ANSI colours. */
-type AnsiColor =
-  | 'black' | 'red' | 'green' | 'yellow' | 'blue' | 'magenta' | 'cyan' | 'white'
-  | 'brightBlack' | 'brightRed' | 'brightGreen' | 'brightYellow' | 'brightBlue' | 'brightMagenta' | 'brightCyan' | 'brightWhite';
-
-const ANSI_BASE: Record<AnsiColor, string> = {
-  black: '#000000',
-  red: '#cd0000',
-  green: '#00cd00',
-  yellow: '#cdcd00',
-  blue: '#0000ee',
-  magenta: '#cd00cd',
-  cyan: '#00cdcd',
-  white: '#e5e5e5',
-  brightBlack: '#808080',
-  brightRed: '#ff0000',
-  brightGreen: '#00ff00',
-  brightYellow: '#ffff00',
-  brightBlue: '#5c5cff',
-  brightMagenta: '#ff00ff',
-  brightCyan: '#00ffff',
-  brightWhite: '#ffffff',
-};
+/** The panes' colour scheme in the window's mode (color-scheme.ts `schemeFor`). */
+function terminalScheme(): ColorScheme {
+  return schemeFor(current, themeMode(), DEFAULTS);
+}
 
 /**
  * The terminals' theme: the colours as chosen, before the colour overrides, which every terminal applies
@@ -573,12 +588,13 @@ const ANSI_BASE: Record<AnsiColor, string> = {
  * and with it the colours a program set (a new theme puts the terminal's palette back to the theme's).
  */
 export function computeTerminalTheme(): ITheme {
+  const scheme = terminalScheme();
   const theme: ITheme = {
-    background: current.backgroundColor,
-    foreground: current.defaultTextColor,
-    cursor: current.defaultTextColor,
+    background: scheme.background,
+    foreground: scheme.foreground,
+    cursor: scheme.foreground,
   };
-  for (const key of Object.keys(ANSI_BASE) as AnsiColor[]) theme[key] = ANSI_BASE[key];
+  for (const key of Object.keys(scheme.ansi) as AnsiColor[]) theme[key] = scheme.ansi[key];
   return theme;
 }
 
@@ -611,7 +627,8 @@ export function terminalColorTransform(): ((rgb: number) => number) | undefined 
 /** The background colour as the terminals draw it: through the colour overrides. */
 export function shownBackgroundColor(): string {
   const overrides = overridesOf(current);
-  return overridesChangeNothing(overrides) ? current.backgroundColor : applyColorOverrides(current.backgroundColor, overrides);
+  const { background } = terminalScheme();
+  return overridesChangeNothing(overrides) ? background : applyColorOverrides(background, overrides);
 }
 
 // ---------------------------------------------------------------------------
