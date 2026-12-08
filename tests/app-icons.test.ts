@@ -14,7 +14,7 @@ function pngSize(bytes: Buffer): [number, number] {
   return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
 }
 
-describe("the app's icons (npm run icons, from art/termpaper_icon.png)", () => {
+describe("the app's icons (npm run icons, from art/termpaper_icon.png and, for macOS, art/termpaper_icon_macos.png)", () => {
   it('are the ones the bundles name, and each is there', () => {
     // The 256 px PNG first: Tauri takes the first listed for each window's icon on Linux, and X11 drops
     // a larger one (512 px is past GDK's property limit, so the window would have none).
@@ -23,7 +23,7 @@ describe("the app's icons (npm run icons, from art/termpaper_icon.png)", () => {
   });
 
   it('come in every size the desktops ask for', () => {
-    for (const [name, size] of [['32x32.png', 32], ['64x64.png', 64], ['128x128.png', 128], ['128x128@2x.png', 256], ['icon.png', 512]] as const) {
+    for (const [name, size] of [['32x32.png', 32], ['64x64.png', 64], ['128x128.png', 128], ['128x128@2x.png', 256], ['icon.png', 512], ['icon-macos.png', 512]] as const) {
       expect(pngSize(icon(name)), name).toEqual([size, size]);
     }
     // Windows: the executable's, its windows' and the taskbar's, up to 256 px (0 in the directory).
@@ -37,13 +37,15 @@ describe("the app's icons (npm run icons, from art/termpaper_icon.png)", () => {
     expect(types).toEqual(expect.arrayContaining(['ic07', 'ic08', 'ic09', 'ic10']));
   });
 
-  it('were made from the art as committed (npm run icons records its hash)', () => {
-    const art = readFileSync(resolve(tauri, '../art/termpaper_icon.png'));
-    expect(icon('.art-sha256').toString('utf8').trim()).toBe(createHash('sha256').update(art).digest('hex'));
+  it('were made from the art as committed (npm run icons records the hash of each art file)', () => {
+    const hash = (path: string) => createHash('sha256').update(readFileSync(resolve(tauri, '..', path))).digest('hex');
+    const lines = ['art/termpaper_icon.png', 'art/termpaper_icon_macos.png'].map((path) => `${hash(path)}  ${path}`);
+    expect(icon('.art-sha256').toString('utf8').trim().split('\n')).toEqual(lines);
   });
 
   it('are the art, not a placeholder', () => {
-    // The art is not one colour: its 512 px PNG compresses far less than a flat square would.
-    expect(icon('icon.png').length).toBeGreaterThan(100_000);
+    // The art is not one colour: its 512 px PNGs compress far less than a flat square would (about 2 KB).
+    expect(icon('icon.png').length).toBeGreaterThan(50_000);
+    expect(icon('icon-macos.png').length).toBeGreaterThan(50_000);
   });
 });

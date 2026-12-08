@@ -1751,7 +1751,7 @@ fn typed<F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool>(f: F) -> F {
     f
 }
 
-/// macOS: the Dock shows the app's icon (icons/icon.png, from art/termpaper_icon.png) when it runs
+/// macOS: the Dock shows the app's icon (icons/icon-macos.png, from art/termpaper_icon_macos.png) when it runs
 /// from outside an app bundle too, as a release binary does; a bundle's is its .icns already. It is
 /// for those release binaries: in a dev build Tauri has already set the Dock icon from the config's
 /// first PNG, which this replaces with the same art at 512 px.
@@ -1770,7 +1770,7 @@ fn dock_icon() {
     if in_bundle {
         return;
     }
-    let data = NSData::with_bytes(include_bytes!("../icons/icon.png"));
+    let data = NSData::with_bytes(include_bytes!("../icons/icon-macos.png"));
     match NSImage::initWithData(NSImage::alloc(), &data) {
         // SAFETY: on the main thread (mtm), with an image.
         Some(image) => unsafe {
