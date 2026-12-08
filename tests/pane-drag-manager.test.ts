@@ -48,6 +48,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 }));
 
 import { SPRING_MS, TabManager } from '../src/tab-manager';
+import { DragPlace } from '../src/drag-screen';
 import type { SplitNode, ViewLeaf } from '../src/split-view';
 import { installFakeTree, setUpPage } from './fixtures/tab-harness';
 import type { FakeLeaf } from './fixtures/tab-harness';
@@ -331,6 +332,42 @@ describe('tabs and panes dragged into panes and strips', () => {
       expect((tree.root as SplitNode).children).toEqual(before);
       expect(document.querySelector('.pane-drop-half')).toBeNull();
       expect(emitted.some((e) => e.event === 'tab-drag-end')).toBe(true);
+    });
+
+    it('where no window knows its place (Wayland): the other windows told the pointer by this page\'s place', async () => {
+      const { left, tabId } = await laidOut();
+      const read = vi.fn(async () => ({ x: 40, y: 60, scale: 1 }));
+      tabs.dragPlace = new DragPlace(read);
+      tabs.treeOf(tabId)!.onHeaderPress!(left, new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 45 }));
+      // Off the page to the right: its screen point is the dragging surface's own, of no use elsewhere.
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: 1100, clientY: 200, screenX: 1100, screenY: 200 }));
+      await vi.waitFor(() => expect(emitted.find((e) => e.event === 'tab-drag-hover')).toBeTruthy());
+      expect(emitted.find((e) => e.event === 'tab-drag-hover')!.payload).toMatchObject({ screenX: 1140, screenY: 260, kind: 'pane', inSource: false });
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      // The next drag reads the place again (the window may have moved between).
+      tabs.treeOf(tabId)!.onHeaderPress!(left, new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 45 }));
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: 1100, clientY: 200 }));
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    it('a tab dragged off the strip where no window knows its place: told by this page\'s place too', async () => {
+      await laidOut();
+      tabs.dragPlace = new DragPlace(async () => ({ x: 10, y: 20, scale: 2 }));
+      const tabEl = bar.querySelectorAll<HTMLElement>('.titlebar-tab')[0]!;
+      tabEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 50, clientY: 16 }));
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: 1100, clientY: 300, screenX: 1100, screenY: 300 }));
+      await vi.waitFor(() => expect(emitted.find((e) => e.event === 'tab-drag-hover')).toBeTruthy());
+      expect(emitted.find((e) => e.event === 'tab-drag-hover')!.payload).toMatchObject({ screenX: 2210, screenY: 620 });
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    it('elsewhere the mouse event\'s own screen point is told, as it is', async () => {
+      const { left, tabId } = await laidOut();
+      tabs.treeOf(tabId)!.onHeaderPress!(left, new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 45 }));
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: 1100, clientY: 200, screenX: 1500, screenY: 400 }));
+      expect(emitted.find((e) => e.event === 'tab-drag-hover')?.payload).toMatchObject({ screenX: 1500, screenY: 400 });
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
 
     it('a dragged pane resting on another tab of the strip shows that tab', async () => {

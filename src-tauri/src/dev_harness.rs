@@ -912,8 +912,10 @@ mod live {
     /// windows' places are known the drag's screen point is that spot's; where they are not (Wayland) the
     /// pointer is stood in for over it (`drop_pointer`), as `tab.dropOnWindow` does. Then waited for (up to
     /// `waitMs`, 15 s) until `target` has a pane more; a drop it refuses (a pane's middle) waits `waitMs`
-    /// (3 s by default for it). What the page dragged from showed before the release (`shown`), the target's
-    /// panes and tabs before and after, the windows opened, and whether the pointer was stood in for.
+    /// (3 s by default for it). What the page dragged from showed before the release (`shown`), what the
+    /// target showed of the drag as it passed over it (`targetShown`: the edge of the pane's half it showed
+    /// last, and whether its strip's marker showed), the target's panes and tabs before and after, the
+    /// windows opened, and whether the pointer was stood in for.
     fn pane_drop_on_window(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
         let source = label_of(params).to_string();
         let target = params["target"]
@@ -929,10 +931,11 @@ mod live {
             .get_webview_window(&target)
             .ok_or_else(|| RpcError::failed(format!("no window {target}")))?;
         let windows_before: Vec<String> = app.webview_windows().into_keys().collect();
+        // What the target shows of the drag is watched from here (`seen`, read back with its counts).
         let point = ask_page(
             app,
             "pane.dropPoint",
-            json!({ "window": target, "to": params["to"] }),
+            json!({ "window": target, "to": params["to"], "watch": true }),
         )?;
         let (x, y, inner_width) = (
             point["x"].as_f64().ok_or("pane.dropPoint gave no x")?,
@@ -959,18 +962,28 @@ mod live {
                 .to_logical::<f64>(scale);
             (place.x + x, place.y + y)
         };
-        let dragged = ask_page(
-            app,
-            "pane.dragTo",
-            json!({ "window": source, "drag": params["drag"], "screenX": screen_x, "screenY": screen_y }),
-        );
+        let mut drag = json!({ "window": source, "drag": params["drag"], "screenX": screen_x, "screenY": screen_y });
+        // Where no window knows its place but KWin can read it (KDE on Wayland), the moves off the page are
+        // where a real pointer over that spot of the target is in the page dragged from (both pages unzoomed:
+        // a CSS px a logical px), and the target finds it by the pages' places (src/drag-screen.ts); a rest
+        // long enough for both places to be read first.
+        if let Some((cx, cy)) = stood_in
+            .then(|| source_point_by_kwin(app, &source, &target_window, x, y))
+            .flatten()
+        {
+            drag["clientX"] = json!(cx);
+            drag["clientY"] = json!(cy);
+            drag["restMs"] = json!(1500);
+        }
+        let dragged = ask_page(app, "pane.dragTo", drag);
         let refused = params["to"]["edge"] == json!("centre");
         let wait = Duration::from_millis(params["waitMs"].as_u64().unwrap_or(if refused {
             3000
         } else {
             15000
         }));
-        let counts = || -> Result<(u64, u64), RpcError> {
+        let mut seen = Value::Null;
+        let mut counts = || -> Result<(u64, u64), RpcError> {
             let p = ask_page(
                 app,
                 "pane.dropPoint",
@@ -983,6 +996,7 @@ mod live {
                     json!({ "window": target, "to": { "before": 0 } }),
                 )
             })?;
+            seen = p["seen"].clone();
             Ok((
                 p["panes"].as_u64().unwrap_or(0),
                 p["tabs"].as_u64().unwrap_or(0),
@@ -1003,12 +1017,38 @@ mod live {
         Ok(json!({
             "standIn": stood_in,
             "shown": dragged["shown"],
+            "targetShown": seen,
             "panesBefore": panes_before,
             "panes": after.0,
             "tabsBefore": tabs_before,
             "tabs": after.1,
             "newWindows": windows_after.iter().filter(|w| !windows_before.contains(w)).collect::<Vec<_>>(),
         }))
+    }
+
+    /// Where a pointer over (`x`, `y`) of `target`'s page is in window `source`'s page, by KWin's reading of
+    /// both pages' places (`kwin::client_place`), logical px taken for CSS px; None where KWin is not asked
+    /// or did not answer.
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    fn source_point_by_kwin(
+        app: &tauri::AppHandle,
+        source: &str,
+        target: &tauri::WebviewWindow,
+        x: f64,
+        y: f64,
+    ) -> Option<(f64, f64)> {
+        #[cfg(target_os = "linux")]
+        {
+            if !crate::kwin::here() {
+                return None;
+            }
+            let source = app.get_webview_window(source)?;
+            let from = tauri::async_runtime::block_on(crate::kwin::client_place(&source))?;
+            let to = tauri::async_runtime::block_on(crate::kwin::client_place(target))?;
+            Some((to.x + x - from.x, to.y + y - from.y))
+        }
+        #[cfg(not(target_os = "linux"))]
+        None
     }
 
     /// Where `window` is on the screen and how big, logical px: under KWin, KWin's reading (Wayland reads

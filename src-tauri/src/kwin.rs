@@ -488,9 +488,9 @@ pub fn clean_stale_watches() {
 }
 
 /// Where KWin has `window`'s client area (the page's top left, logical px), read by a script of its own,
-/// apart from any watch: the dev harness's outside reading of the window's place. None where KWin is
-/// not asked, or did not answer.
-#[cfg(all(target_os = "linux", feature = "dev-harness"))]
+/// apart from any watch: a dragged tab's or pane's place on the screen (`window_kwin_client`), and the dev
+/// harness's outside reading of the window's place. None where KWin is not asked, or did not answer.
+#[cfg(target_os = "linux")]
 pub async fn client_place(window: &tauri::WebviewWindow) -> Option<Place> {
     if !here() {
         return None;
@@ -511,7 +511,7 @@ pub async fn client_place(window: &tauri::WebviewWindow) -> Option<Place> {
 
 /// The KWin script that reports where the window of process `pid` whose title has `token` has its
 /// client area: its place and size, under run `run`'s tag (`client_place`).
-#[cfg(any(all(target_os = "linux", feature = "dev-harness"), test))]
+#[cfg(any(target_os = "linux", test))]
 pub fn client_script(token: &str, run: u64, pid: u32, service: &str) -> String {
     let tag = report_tag(token, run);
     let token = clean_token(token);
@@ -1270,6 +1270,29 @@ fn arrived(at: &Place, place: &Place) -> bool {
         && (at.y - place.y).abs() <= 1.0
         && (at.width - place.width).abs() <= 1.0
         && (at.height - place.height).abs() <= 1.0
+}
+
+/// Where KWin has this window's client area, the page's top left and its size (logical px,
+/// `client_place`); null where it cannot be read. A drag across windows on KDE's Wayland, where no window
+/// knows its place and a mouse event's screen point is its own surface's: the window dragged from puts the
+/// pointer on the screen by it, and each window under the drag finds the pointer in its page by it
+/// (src/drag-screen.ts).
+#[tauri::command]
+pub async fn window_kwin_client(window: tauri::WebviewWindow) -> Option<serde_json::Value> {
+    #[cfg(target_os = "linux")]
+    {
+        let label = window.label().to_string();
+        let place = client_place(&window).await;
+        if place.is_none() && here() {
+            crate::applog::warn(&format!("kwin: window {label}'s client area not read"));
+        }
+        place.map(|p| serde_json::json!(p))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        None
+    }
 }
 
 /// Where the pointer is on the screen, as KWin has it (logical px), where KWin can be asked (`here`);

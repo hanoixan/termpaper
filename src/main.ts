@@ -7,6 +7,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { dropLanding, type DropPointer } from './tab-drag';
+import { DragPlace, pagePlaceOf, toPage } from './drag-screen';
 import { defaultShellOf, listShells, onShellsChanged, shellsChanged, shellsFileStatus, type ShellInfo } from './shell-picker';
 import { AppMenu } from './app-menu';
 import { keyPlatform } from './keys/clipboard-keys';
@@ -767,10 +768,19 @@ async function main() {
     log.warn('tab', 'drop_pointer failed:', e);
     return null;
   });
-  // Asked once: whether the windows' places are known. Where they are not, a drag's screen point is the
-  // dragging window's own and says nothing of this one, so nothing follows it here (Wayland gives the pointer
-  // to the dragging window alone until the drop).
-  let placesKnown: Promise<boolean> | null = null;
+  // Whether the windows' places are known, asked once. Where they are not (Wayland), a drag's screen point is
+  // the dragging window's own surface's and says nothing of this one, and the compositor gives the pointer to
+  // the dragging window alone until the drop: under KWin each window's page place is read once a drag
+  // (drag-screen.ts), the dragging window telling the pointer on the screen by its own, this one finding it
+  // in its page by its own; without KWin nothing follows the drag here.
+  const placesKnown = dropPointer().then((p) => p === null);
+  const kwinPlace = new DragPlace(async () => {
+    const client = await invoke<{ x: number; y: number; width: number } | null>('window_kwin_client');
+    return client ? pagePlaceOf(client, window.innerWidth) : null;
+  });
+  placesKnown.then((known) => {
+    if (!known) tabManager.dragPlace = kwinPlace;
+  }).catch(warnWith('tab', 'Could not tell whether the windows know their places:'));
   /** Where this window's page is on the screen (logical px): its inner position. */
   const pagePlace = async () => {
     const scaleFactor = await win.scaleFactor();
@@ -781,8 +791,13 @@ async function main() {
   const showDropPlaceholder = async ({ screenX, screenY, sourceLabel, inSource }: { screenX: number; screenY: number; sourceLabel: string; inSource?: boolean }) => {
     // Don't show placeholder in source window
     if (sourceLabel === win.label) return;
-    placesKnown ??= dropPointer().then((p) => p === null);
-    if (!(await placesKnown)) return;
+    if (!(await placesKnown)) {
+      const place = await kwinPlace.current();
+      if (!place) return;
+      const at = toPage(place, screenX, screenY);
+      tabManager.showForeignHover(at.x, at.y, inSource !== true);
+      return;
+    }
 
     // Cache window geometry on first event of a drag
     dragCache ??= await pagePlace();
@@ -803,6 +818,7 @@ async function main() {
   await listen<{ sourceLabel: string }>('tab-drag-end', (event) => {
     if (event.payload.sourceLabel === win.label) return;
     dragCache = null;
+    kwinPlace.end();
     tabManager.showForeignHover(0, 0, false);
   });
 
@@ -812,6 +828,7 @@ async function main() {
     // Don't adopt our own drop
     if (sourceLabel === win.label) return;
     dragCache = null;
+    kwinPlace.end();
 
     let at: { x: number; y: number } | null;
     const pointer = await dropPointer();

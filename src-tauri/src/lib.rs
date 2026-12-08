@@ -1731,6 +1731,7 @@ fn app_commands() -> (
         window_sets::window_sets_claim,
         kwin::window_place,
         kwin::window_kwin_geometry,
+        kwin::window_kwin_client,
         kwin::kwin_cursor,
         session_history_token,
         frontend_log::log,
