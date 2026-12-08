@@ -287,8 +287,8 @@ export class SettingsPanel {
     this.addSlider(tabs, 'tabShellSizePt', 'Tab shell size', TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
     this.addSlider(tabs, 'tabWidth', 'Tab width', TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, 1, px);
     // The room above the tabs and left of the first (the strip's height follows), and the tabs' upper corners.
-    this.addSlider(tabs, 'tabMargin', 'Tab margin', TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, 1, (v) => `${v} px`);
-    this.addSlider(tabs, 'tabCornerRadius', 'Tab corner round', TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, 1, (v) => `${v} px`);
+    this.addSlider(tabs, 'tabMargin', 'Tab margin', TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, 1, px);
+    this.addSlider(tabs, 'tabCornerRadius', 'Tab corner round', TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, 1, px);
     this.addCheckbox(tabs, 'viewTabOnHover', 'View tab on hover', false);
     this.addCheckbox(tabs, 'showTabActivity', 'Show tab activity', false);
     this.addSelect(tabs, 'spawnBehavior', 'Spawn behavior', [

@@ -126,11 +126,11 @@ describe("Settings' order (settings-order.md)", () => {
     const valueOf = (key: string) => slider(key).closest('.settings-block')!.querySelector('.settings-value')!.textContent;
     expect([slider('tabMargin').min, slider('tabMargin').max, slider('tabMargin').value]).toEqual(['1', '8', '4']);
     expect([slider('tabCornerRadius').min, slider('tabCornerRadius').max, slider('tabCornerRadius').value]).toEqual(['0', '16', '6']);
-    expect([valueOf('tabMargin'), valueOf('tabCornerRadius')]).toEqual(['4 px', '6 px']);
+    expect([valueOf('tabMargin'), valueOf('tabCornerRadius')]).toEqual(['4px', '6px']);
     slider('tabMargin').value = '7';
     slider('tabMargin').dispatchEvent(new Event('input'));
     expect(changed).toHaveBeenLastCalledWith('tabMargin', 7);
-    expect(valueOf('tabMargin')).toBe('7 px');
+    expect(valueOf('tabMargin')).toBe('7px');
     slider('tabCornerRadius').value = '0';
     slider('tabCornerRadius').dispatchEvent(new Event('input'));
     expect(changed).toHaveBeenLastCalledWith('tabCornerRadius', 0);
