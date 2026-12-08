@@ -84,7 +84,7 @@ export class RectangleRenderer extends Disposable {
   // Termpaper canvas mode (RFC 9)
   private _transparentDefault = false;
   private _cursorFloat!: Float32Array;
-  /** Termpaper: the faint bar cursor's colour, the cursor's at FAINT_CURSOR_OPACITY (patch 29). */
+  /** Termpaper: the faint bar and underline cursors' colour, the cursor's at FAINT_CURSOR_OPACITY (patch 29). */
   private _cursorFaintFloat!: Float32Array;
 
   private _vertices: Vertices = new Vertices();
@@ -156,7 +156,7 @@ export class RectangleRenderer extends Disposable {
   }
 
   /**
-   * Termpaper (patch 29): blended as the overlay is, so the faint bar cursor's alpha is its own, also over
+   * Termpaper (patch 29): blended as the overlay is, so a faint cursor's alpha is its own, also over
    * a transparent background; an opaque cursor draws as it did. The context's standing blend state,
    * blending on with `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` (set once by GlyphRenderer's constructor, which every
    * other pass puts back), is put back as that, with no state read each frame.
@@ -340,9 +340,10 @@ export class RectangleRenderer extends Disposable {
     let offset: number;
     let rectangleCount = 0;
 
-    // Termpaper: the faint bar is the bar in the faint colour (patch 29).
-    const faint = cursor.style === 'faintBar';
-    if (cursor.style === 'bar' || faint || cursor.style === 'outline') {
+    // Termpaper: the faint bar and the faint underline are the bar and the underline in the faint colour (patch 29).
+    const faintBar = cursor.style === 'faintBar';
+    const faintUnderline = cursor.style === 'faintUnderline';
+    if (cursor.style === 'bar' || faintBar || cursor.style === 'outline') {
       // Left edge
       offset = rectangleCount++ * INDICES_PER_RECTANGLE;
       this._addRectangleFloat(
@@ -350,12 +351,12 @@ export class RectangleRenderer extends Disposable {
         offset,
         cursor.x * this._dimensions.device.cell.width,
         cursor.y * this._dimensions.device.cell.height,
-        cursor.style === 'bar' || faint ? cursor.dpr * cursor.cursorWidth : cursor.dpr,
+        cursor.style === 'bar' || faintBar ? cursor.dpr * cursor.cursorWidth : cursor.dpr,
         this._dimensions.device.cell.height,
-        faint ? this._cursorFaintFloat : this._cursorFloat
+        faintBar ? this._cursorFaintFloat : this._cursorFloat
       );
     }
-    if (cursor.style === 'underline' || cursor.style === 'outline') {
+    if (cursor.style === 'underline' || faintUnderline || cursor.style === 'outline') {
       // Bottom edge
       offset = rectangleCount++ * INDICES_PER_RECTANGLE;
       this._addRectangleFloat(
@@ -365,7 +366,7 @@ export class RectangleRenderer extends Disposable {
         (cursor.y + 1) * this._dimensions.device.cell.height - cursor.dpr,
         cursor.width * this._dimensions.device.cell.width,
         cursor.dpr,
-        this._cursorFloat
+        faintUnderline ? this._cursorFaintFloat : this._cursorFloat
       );
     }
     if (cursor.style === 'outline') {

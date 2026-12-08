@@ -8,11 +8,11 @@ import { parseSettings } from '../src/settings';
 import { SettingsPanel } from '../src/settings-panel';
 
 describe('Settings\' cursor', () => {
-  it('is a blinking vertical line in the focused pane and a faint one elsewhere by default', () => {
+  it('is a horizontal line in the focused pane and a faint one elsewhere by default', () => {
     const s = parseSettings('{}');
-    expect(s.focusedCursor).toBe('blinkingBar');
-    expect(s.unfocusedCursor).toBe('faintBar');
-    expect(cursorOptions(s.focusedCursor, s.unfocusedCursor)).toEqual({ cursorStyle: 'bar', cursorBlink: true, cursorBlinkInterval: 500, cursorInactiveStyle: 'faintBar' });
+    expect(s.focusedCursor).toBe('underline');
+    expect(s.unfocusedCursor).toBe('faintUnderline');
+    expect(cursorOptions(s.focusedCursor, s.unfocusedCursor)).toEqual({ cursorStyle: 'underline', cursorBlink: false, cursorBlinkInterval: 500, cursorInactiveStyle: 'faintUnderline' });
     expect(BLINK_MS).toBe(500);
   });
 
@@ -20,19 +20,28 @@ describe('Settings\' cursor', () => {
     expect(cursorOptions('block', 'outline')).toMatchObject({ cursorStyle: 'block', cursorBlink: false, cursorInactiveStyle: 'outline' });
     expect(cursorOptions('bar', 'none')).toMatchObject({ cursorStyle: 'bar', cursorBlink: false, cursorInactiveStyle: 'none' });
     expect(cursorOptions('blinkingBar', 'faintBar')).toMatchObject({ cursorStyle: 'bar', cursorBlink: true, cursorInactiveStyle: 'faintBar' });
+    expect(cursorOptions('underline', 'underline')).toMatchObject({ cursorStyle: 'underline', cursorBlink: false, cursorInactiveStyle: 'underline' });
+    expect(cursorOptions('blinkingUnderline', 'faintUnderline')).toEqual({ cursorStyle: 'underline', cursorBlink: true, cursorBlinkInterval: BLINK_MS, cursorInactiveStyle: 'faintUnderline' });
   });
 
   it('takes the default for a style it does not know', () => {
-    const s = parseSettings('{"focusedCursor": "underline", "unfocusedCursor": 3}');
-    expect(s.focusedCursor).toBe('blinkingBar');
-    expect(s.unfocusedCursor).toBe('faintBar');
+    const s = parseSettings('{"focusedCursor": "faintUnderline", "unfocusedCursor": 3}');
+    expect(s.focusedCursor).toBe('underline');
+    expect(s.unfocusedCursor).toBe('faintUnderline');
+    expect(parseSettings('{"focusedCursor": "blinkingUnderline", "unfocusedCursor": "blinkingBar"}')).toMatchObject({ focusedCursor: 'blinkingUnderline', unfocusedCursor: 'faintUnderline' });
+  });
+
+  it('keeps a saved choice of the vertical line styles', () => {
     expect(parseSettings('{"focusedCursor": "block", "unfocusedCursor": "faintBar"}')).toMatchObject({ focusedCursor: 'block', unfocusedCursor: 'faintBar' });
+    expect(parseSettings('{"focusedCursor": "blinkingBar", "unfocusedCursor": "bar"}')).toMatchObject({ focusedCursor: 'blinkingBar', unfocusedCursor: 'bar' });
   });
 
   it('is set on a terminal, and set again as it changes', () => {
     const term = new Terminal();
     applyCursor(term, parseSettings('{}'));
-    expect(term.options).toMatchObject({ cursorStyle: 'bar', cursorBlink: true, cursorBlinkInterval: 500, cursorInactiveStyle: 'faintBar' });
+    expect(term.options).toMatchObject({ cursorStyle: 'underline', cursorBlink: false, cursorBlinkInterval: 500, cursorInactiveStyle: 'faintUnderline' });
+    applyCursor(term, parseSettings('{"focusedCursor": "blinkingUnderline"}'));
+    expect(term.options).toMatchObject({ cursorStyle: 'underline', cursorBlink: true, cursorInactiveStyle: 'faintUnderline' });
     applyCursor(term, parseSettings('{"focusedCursor": "block", "unfocusedCursor": "none"}'));
     expect(term.options).toMatchObject({ cursorStyle: 'block', cursorBlink: false, cursorInactiveStyle: 'none' });
     term.dispose();
@@ -52,10 +61,10 @@ describe('Settings\' cursor', () => {
       const select = row.querySelector('select')!;
       return { labels: [...select.options].map((o) => o.textContent), value: select.value };
     };
-    expect(options('Focused Cursor')).toEqual({ labels: ['Block', 'Vertical Line', 'Blinking Vertical Line'], value: 'blinkingBar' });
-    expect(options('Unfocused Cursor')).toEqual({ labels: ['Invisible', 'Block outline', 'Faint Vertical Line', 'Vertical Line'], value: 'faintBar' });
-    expect(FOCUSED_CURSORS).toHaveLength(3);
-    expect(UNFOCUSED_CURSORS).toHaveLength(4);
+    expect(options('Focused Cursor')).toEqual({ labels: ['Block', 'Vertical Line', 'Blinking Vertical Line', 'Horizontal Line', 'Blinking Horizontal Line'], value: 'underline' });
+    expect(options('Unfocused Cursor')).toEqual({ labels: ['Invisible', 'Block outline', 'Faint Vertical Line', 'Vertical Line', 'Faint Horizontal Line', 'Horizontal Line'], value: 'faintUnderline' });
+    expect(FOCUSED_CURSORS.map((c) => c.value)).toEqual(['block', 'bar', 'blinkingBar', 'underline', 'blinkingUnderline']);
+    expect(UNFOCUSED_CURSORS.map((c) => c.value)).toEqual(['none', 'outline', 'faintBar', 'bar', 'faintUnderline', 'underline']);
     panel.close();
   });
 });
