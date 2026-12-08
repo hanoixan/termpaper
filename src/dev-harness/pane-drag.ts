@@ -164,6 +164,23 @@ const ev = (type: string, x: number, y: number, sx: number, sy: number, buttons:
  * strip's marker showed), whether a ghost followed the pointer, the tabs and panes after.
  */
 export async function dragTo(tabs: Tabs, params: Params) {
+  // The drag is the page's own events only: a real pointer over the window (a run that lets windows take the
+  // focus, someone's mouse resting there) would otherwise move or end it, or cancel the rest on a tab.
+  const real = (e: Event) => {
+    if (e.isTrusted) e.stopImmediatePropagation();
+  };
+  for (const type of REAL_POINTER) window.addEventListener(type, real, true);
+  try {
+    return await drive(tabs, params);
+  } finally {
+    for (const type of REAL_POINTER) window.removeEventListener(type, real, true);
+  }
+}
+
+/** The real pointer's events a harness drag keeps from the page while it lasts. */
+const REAL_POINTER = ['mousedown', 'mousemove', 'mouseup', 'mouseover', 'mouseout', 'mouseenter', 'mouseleave', 'pointerdown', 'pointermove', 'pointerup', 'pointerover', 'pointerout', 'pointerenter', 'pointerleave', 'pointercancel'] as const;
+
+async function drive(tabs: Tabs, params: Params) {
   const drag = (params.drag ?? {}) as Params;
   const tabIndex = index(drag.tab, 'tab');
   const paneIndex = index(drag.pane, 'pane');
