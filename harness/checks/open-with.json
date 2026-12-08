@@ -57,7 +57,7 @@
     {
       "id": "man-page",
       "title": "x-man-page://1/ls shows ls's manual page",
-      "text": "x-man-page://1/ls opened: a new window runs man 1 ls, which shows the page in its pager; q quits it.",
+      "text": "x-man-page://1/ls opened: a new window runs man 1 ls, which shows the page in its pager; q quits it, and the window, its command done, closes.",
       "kind": "auto",
       "platforms": ["macos"],
       "run": [
@@ -66,10 +66,9 @@
         { "method": "harness.waitReady", "params": { "window": "{{newestWindow}}" } },
         { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "LS\\(1\\)", "timeoutMs": 20000 } },
         { "method": "harness.shot", "params": { "window": "{{newestWindow}}", "name": "man-page" } },
-        { "method": "pane.send", "params": { "window": "{{newestWindow}}", "text": "q" }, "optional": true },
-        { "method": "harness.wait", "params": { "ms": 1000 } },
-        { "method": "window.close", "params": { "window": "{{newestWindow}}" }, "optional": true },
-        { "method": "harness.wait", "params": { "ms": 1500 } }
+        { "method": "pane.send", "params": { "window": "{{newestWindow}}", "text": "q" } },
+        { "method": "harness.wait", "params": { "ms": 2500 } },
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$", "note": "man ended (q), but its window stayed" }
       ],
       "verify": "ls's manual page."
     },
