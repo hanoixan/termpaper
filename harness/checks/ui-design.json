@@ -1541,7 +1541,7 @@
       "watches": ["src/tab-manager.ts", "src/tab-look.ts", "src/tab-fit.ts", "src/titles.ts", "src/set-text.ts", "src/text-centre.ts", "src/styles/titlebar.css", "src/styles/tab-status.css", "src/styles/tokens.css"],
       "title": "The tabs' look",
       "kind": "manual",
-      "text": "Open three tabs, one with a long title (printf '\\e]0;a very long title for the ellipsis check\\a', or $host.ui.RawUI.WindowTitle in PowerShell), then enough to overflow the strip, and change Tab title size and Tab width in Settings. Do the tabs look right: rounded upper corners, the shell's icon left of the title (the selected tab's too), as big as the close button, the activity glyph and close button in the same place, the selected tab's dotted outline running into its pane bar, the ellipsis in the middle, the strip fading at an edge with tabs out of view (look at 150% and 200% scale where you can)?",
+      "text": "Open three tabs, one with a long title (printf '\\e]0;a very long title for the ellipsis check\\a', or $host.ui.RawUI.WindowTitle in PowerShell), then enough to overflow the strip, and change Tab title size, Tab width, Tab margin and Tab corner round in Settings. Do the tabs look right: rounded upper corners, the shell's icon left of the title (the selected tab's too), as big as the close button, the activity glyph and close button in the same place, the selected tab's dotted outline running into its pane bar, the ellipsis in the middle, the strip fading at an edge with tabs out of view (look at 150% and 200% scale where you can)?",
       "answer": {
         "type": "choice",
         "options": ["As described", "Something else (say what in the note)"]
@@ -1609,6 +1609,17 @@
       "title": "The cursors by hand",
       "kind": "manual",
       "text": "Click into Termpaper's pane, split it, and in Settings > Cursor try each Focused and Unfocused Cursor (closing Settings to look). Does each style look as its name says, the blink even, and the styles follow the keyboard from pane to pane?",
+      "answer": {
+        "type": "choice",
+        "options": ["As described", "Something else (say what in the note)"]
+      }
+    },
+    {
+      "id": "theme-look",
+      "watches": ["src/styles/tokens.css", "src/chrome.ts", "src/color-scheme.ts", "src/settings-panel.ts", "src-tauri/src/theme.rs"],
+      "title": "Light, Dark and System by hand",
+      "kind": "manual",
+      "text": "In Settings > Window set Theme to Light, then Dark. In each: are Settings' hints, headings and rows readable, and the panes, tabs and frame in that mode's colours? Hover a tab's close button and a window set's delete button: is the red right in both? Then set Theme to System and switch the OS between light and dark: does everything follow without a restart? Last, with the OS dark, set Light: do the native frame and its menus turn light?",
       "answer": {
         "type": "choice",
         "options": ["As described", "Something else (say what in the note)"]
