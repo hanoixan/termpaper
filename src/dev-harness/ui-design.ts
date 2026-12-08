@@ -58,7 +58,7 @@ function quiet(terminal: Terminal): Promise<number> {
   });
 }
 
-/** The faint bar's opacity (vendor/xterm's FAINT_CURSOR_OPACITY, patch 29). */
+/** The faint bar's and underline's opacity (vendor/xterm's FAINT_CURSOR_OPACITY, patch 29). */
 const FAINT_OPACITY = 0.35;
 
 /**

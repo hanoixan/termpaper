@@ -8,7 +8,7 @@
     {
       "id": "start",
       "title": "A window at its shell's prompt, its cursor the default's from the start",
-      "text": "In a fresh profile, Settings untouched (settings.json has no cursor setting yet): the default shell starts from the launch window (its New Shell clicked while no window has the focus), and its pane's cursor is the default's at once, a vertical line blinking 500 ms on and 500 ms off with the focus, a faint one without it. First as a person sees it: the pane given the focus as a click on it gives it (the harness's stand-in for the window's focus, and the window's focus event), nothing of xterm's set or started again, it is drawn focused and blinks from the renderer's own timer. Its shell then sets a long title (on Linux its prompt first made plain, so the prompt does not set the title back), and the window is made 900 by 600 px, so a dozen tabs overflow its strip.",
+      "text": "In a fresh profile, Settings untouched (settings.json has no cursor setting yet): the default shell starts from the launch window (its New Shell clicked while no window has the focus), and its pane's cursor is the default's at once, a horizontal line that does not blink with the focus, a faint one without it. First as a person sees it: the pane given the focus as a click on it gives it (the harness's stand-in for the window's focus, and the window's focus event), nothing of xterm's set or started again, it is drawn focused as the line, with no blink timer. Its shell then sets a long title (on Linux its prompt first made plain, so the prompt does not set the title back), and the window is made 900 by 600 px, so a dozen tabs overflow its strip.",
       "kind": "auto",
       "run": [
         {
@@ -55,7 +55,7 @@
             "live": true,
             "ms": 3000
           },
-          "expect": "\"blinkOk\":true,.*\"kind\":\"webgl\",\"live\":\\{\"focused\":true,\"paused\":false,.*\"options\":\\{\"blink\":true,\"inactive\":\"faintBar\",\"interval\":500,\"style\":\"bar\"\\}"
+          "expect": "\"blinkOk\":true,.*\"kind\":\"webgl\",\"live\":\\{\"focused\":true,\"paused\":null,\"style\":\"underline\"\\},.*\"options\":\\{\"blink\":false,\"inactive\":\"faintUnderline\",\"interval\":500,\"style\":\"underline\"\\}"
         },
         {
           "method": "ui.focusStandIn",
@@ -68,7 +68,7 @@
           "params": {
             "blink": true
           },
-          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"faintBar\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":1,\"style\":\"faintBar\"\\}"
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"underline\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":false,\"inactive\":\"faintUnderline\",\"interval\":500,\"style\":\"underline\"\\},\"unfocused\":\\{\"rects\":1,\"style\":\"faintUnderline\"\\}"
         },
         {
           "method": "pane.run",
@@ -122,9 +122,22 @@
     {
       "id": "first-shell",
       "title": "A new window's first shell: its cursor blinks as a person sees it",
-      "text": "As the start step's launch-window pane (read before anything else touched its cursor): a new window's first pane, made while no window had the focus, its cursor read as it is, nothing of xterm's set or started again, given the focus as a click on it gives it (the harness's stand-in for the window's focus, and the window's focus event). It is drawn focused and blinks 500 ms on and 500 ms off from the renderer's own timer.",
+      "text": "Focused Cursor set to Blinking Horizontal Line, then a new window's first pane, made while no window had the focus, its cursor read as it is, nothing of xterm's set or started again, given the focus as a click on it gives it (the harness's stand-in for the window's focus, and the window's focus event). It is drawn focused and blinks 500 ms on and 500 ms off from the renderer's own timer. Then the default again.",
       "kind": "auto",
       "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "blinkingUnderline"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
         {
           "method": "window.new"
         },
@@ -164,7 +177,7 @@
             "live": true,
             "ms": 3000
           },
-          "expect": "\"blinkOk\":true,.*\"kind\":\"webgl\",\"live\":\\{\"focused\":true,\"paused\":false,.*\"options\":\\{\"blink\":true,\"inactive\":\"faintBar\",\"interval\":500,\"style\":\"bar\"\\}"
+          "expect": "\"blinkOk\":true,.*\"kind\":\"webgl\",\"live\":\\{\"focused\":true,\"paused\":false,\"style\":\"underline\"\\},.*\"options\":\\{\"blink\":true,\"inactive\":\"faintUnderline\",\"interval\":500,\"style\":\"underline\"\\}"
         },
         {
           "method": "ui.focusStandIn",
@@ -183,6 +196,13 @@
           "method": "harness.wait",
           "params": {
             "ms": 1000
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "underline"
           }
         }
       ],
@@ -1172,9 +1192,37 @@
     {
       "id": "cursors",
       "title": "The cursors: each style as the renderer draws it, and the blink's timing",
-      "text": "The pane's cursor read from its WebGL renderer, as drawn without the focus (no window has it) and with it (its renderer told it has). By default: a bar blinking 500 ms on and 500 ms off (the timer read every 4 ms for 2.3 s), and a faint bar without the focus. Then Block and Block outline (four rectangles, not blinking), Vertical Line and Invisible (none drawn), and Faint Vertical Line (one rectangle, the cursor's colour at 35 %). Then the defaults again.",
+      "text": "The pane's cursor read from its WebGL renderer, as drawn without the focus (no window has it) and with it (its renderer told it has). By default: a horizontal line, not blinking, and a faint horizontal line without the focus (one rectangle each). Then Blinking Vertical Line and Faint Vertical Line: a bar blinking 500 ms on and 500 ms off (the timer read every 4 ms for 2.3 s), also with the window's blur and focus traded meanwhile, and a faint bar without the focus. Then Block and Block outline (four rectangles, not blinking), Vertical Line and Invisible (none drawn), and Faint Vertical Line (one rectangle, the cursor's colour at 35 %). Then Blinking Horizontal Line (blinking 500 ms each way) and Faint Horizontal Line (one rectangle at 35 %), and Horizontal Line both ways (not blinking). Then the defaults again.",
       "kind": "auto",
       "run": [
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 1300
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"underline\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":false,\"inactive\":\"faintUnderline\",\"interval\":500,\"style\":\"underline\"\\},\"unfocused\":\\{\"rects\":1,\"style\":\"faintUnderline\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "blinkingBar"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "faintBar"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
         {
           "method": "pane.cursor",
           "params": {
@@ -1308,14 +1356,66 @@
           "method": "settings.set",
           "params": {
             "key": "focusedCursor",
-            "value": "blinkingBar"
+            "value": "blinkingUnderline"
           }
         },
         {
           "method": "settings.set",
           "params": {
             "key": "unfocusedCursor",
-            "value": "faintBar"
+            "value": "faintUnderline"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"underline\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"faintUnderline\",\"interval\":500,\"style\":\"underline\"\\},\"unfocused\":\\{\"rects\":1,\"style\":\"faintUnderline\"\\}"
+        },
+        {
+          "method": "pane.cursor",
+          "expect": "\"faintAlpha\":0.35,\"faintOk\":true,.*\"unfocused\":\\{\"rects\":1,\"style\":\"faintUnderline\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "underline"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "underline"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "pane.cursor",
+          "params": {
+            "blink": true,
+            "ms": 1300
+          },
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"underline\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":false,\"inactive\":\"underline\",\"interval\":500,\"style\":\"underline\"\\},\"unfocused\":\\{\"rects\":1,\"style\":\"underline\"\\}"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "unfocusedCursor",
+            "value": "faintUnderline"
           }
         }
       ],
@@ -1324,9 +1424,16 @@
     {
       "id": "cursor-at-start",
       "title": "A saved cursor applies from the start: a restored pane, and a new one",
-      "text": "Unfocused Cursor set to Block outline and saved; Termpaper quits and starts again with the same profile. The window restored from the launch window (Enter, its last state): its pane draws the outline from the start, Settings untouched. Then a new tab: the same. Then the default again.",
+      "text": "Focused Cursor set to Blinking Horizontal Line and Unfocused Cursor to Block outline, and saved; Termpaper quits and starts again with the same profile. The window restored from the launch window (Enter, its last state): its pane blinks the horizontal line with the focus and draws the outline without it from the start, Settings untouched. Then a new tab: the same. Then the default again.",
       "kind": "auto",
       "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "focusedCursor",
+            "value": "blinkingUnderline"
+          }
+        },
         {
           "method": "settings.set",
           "params": {
@@ -1382,7 +1489,7 @@
             "blink": true,
             "ms": 3000
           },
-          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"outline\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":4,\"style\":\"outline\"\\}"
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"underline\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"outline\",\"interval\":500,\"style\":\"underline\"\\},\"unfocused\":\\{\"rects\":4,\"style\":\"outline\"\\}"
         },
         {
           "method": "tab.new",
@@ -1407,7 +1514,7 @@
             "blink": true,
             "ms": 3000
           },
-          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"bar\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"outline\",\"interval\":500,\"style\":\"bar\"\\},\"unfocused\":\\{\"rects\":4,\"style\":\"outline\"\\}"
+          "expect": "\"blinkOk\":true,.*\"faintOk\":true,\"focused\":\\{\"rects\":1,\"style\":\"underline\"\\},\"kind\":\"webgl\",\"options\":\\{\"blink\":true,\"inactive\":\"outline\",\"interval\":500,\"style\":\"underline\"\\},\"unfocused\":\\{\"rects\":4,\"style\":\"outline\"\\}"
         },
         {
           "method": "tab.close"
@@ -1415,12 +1522,19 @@
         {
           "method": "settings.set",
           "params": {
+            "key": "focusedCursor",
+            "value": "underline"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
             "key": "unfocusedCursor",
-            "value": "faintBar"
+            "value": "faintUnderline"
           }
         }
       ],
-      "verify": "The restored pane and the new tab's both drew the Block outline without the focus from the start."
+      "verify": "The restored pane and the new tab's both blinked the horizontal line with the focus and drew the Block outline without it from the start."
     },
     {
       "id": "tabs-look",
