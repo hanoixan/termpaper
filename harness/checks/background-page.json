@@ -1303,6 +1303,251 @@
       ]
     },
     {
+      "id": "sound-row",
+      "title": "Settings' Backgrounds may react to sound: off by default, shown for a webpage alone, and sound captured only while it is on and a page that listens shows",
+      "text": "A made-up sound in place of the system's (no permission is asked, nothing need play). The murmuration (a page that listens) behind the panes: with the row off, as it is by default, nothing is captured. Ticked in Settings: the window wants sound, the capture runs and the page hears it. Background type Image: the row is hidden and, though still ticked, nothing is captured; Webpage again: captured again. Unticked: the capture stops. Then the made-up sound off and the check's page back.",
+      "kind": "auto",
+      "watches": [
+        "src/settings-panel.ts",
+        "src/background-page.ts",
+        "src-tauri/src/system_sound.rs",
+        "src-tauri/src/system_sound_mac.rs"
+      ],
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageNetwork",
+            "value": false
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundType",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": true
+          },
+          "expect": "\"synthetic\":\"music\""
+        },
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "murmuration.html"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "want": {
+              "info.sound": "listening",
+              "heard": 0
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.sound",
+          "expect": "\"capturing\":false,.*\"running\":false,.*\"wanting\":\\[\\]",
+          "note": "sound was captured with Backgrounds may react to sound off"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "ui.scrollTo",
+          "params": {
+            "selector": "[data-key=\"backgroundSound\"]"
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel [data-key=\"backgroundSound\"]"
+          },
+          "expect": "\"shown\":true"
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": "[data-key=\"backgroundSound\"] input"
+          },
+          "expect": "\"checked\":false",
+          "note": "Backgrounds may react to sound is not off by default"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "[data-key=\"backgroundSound\"] input",
+            "value": true
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "settings.get",
+          "expect": "\"backgroundSound\":true"
+        },
+        {
+          "method": "background.sound",
+          "expect": "\"capturing\":true,.*\"source\":\"synthetic\",.*\"wanting\":\\[\"main\"\\]",
+          "note": "ticked, with a page that listens showing, the window should want sound and the capture run"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "murmuration",
+            "want": {
+              "heardSome": true,
+              "info.sound": "listening"
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "harness.shot",
+          "params": {
+            "window": "main",
+            "name": "sound-row"
+          }
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "[data-key=\"backgroundType\"] select",
+            "value": "image"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".settings-panel [data-key=\"backgroundSound\"]"
+          },
+          "expect": "\"shown\":false",
+          "note": "the sound row shows for an image background"
+        },
+        {
+          "method": "background.sound",
+          "expect": "\"capturing\":false,.*\"wanting\":\\[\\]",
+          "note": "sound was captured with an image behind the panes"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "[data-key=\"backgroundType\"] select",
+            "value": "webpage"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        },
+        {
+          "method": "background.sound",
+          "expect": "\"capturing\":true,.*\"wanting\":\\[\"main\"\\]"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "[data-key=\"backgroundSound\"] input",
+            "value": false
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "settings.get",
+          "expect": "\"backgroundSound\":false"
+        },
+        {
+          "method": "background.sound",
+          "expect": "\"capturing\":false,.*\"running\":false,.*\"wanting\":\\[\\]",
+          "note": "unticked, the capture should stop"
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        },
+        {
+          "method": "background.sound",
+          "params": {
+            "synthetic": false
+          },
+          "expect": "\"synthetic\":false"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file:///{{checks}}/assets/background_page.html"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "backgroundPageUrl",
+            "value": "file://{{checks}}/assets/background_page.html"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        }
+      ],
+      "verify": "The flock with shock waves through it on the made-up beat in the shot."
+    },
+    {
       "id": "by-hand-settings",
       "title": "By hand: Settings' background rows look like the others",
       "kind": "manual",

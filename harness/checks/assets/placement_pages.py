@@ -6,7 +6,8 @@ It places four content items, then prints, then waits for the check to read them
   2  a badge, cb and cl free (its page's size), no reserved rows, over the text;
   3  a page stating 200 x 50 CSS px, fitted into cb=3 with a=fit j=lc, under the text, nf.
 The first placed event the terminal sends for item 1 is printed as "placed#<n> rows=<r> cols=<c> screen=<cols>".
-It prints "probe-ready" once placed and printed, and ends at "probe-done" after `wait` seconds (argv[1], 8).
+It prints "probe-ready" once placed and printed, and ends at "probe-done" after `wait` seconds (argv[1], 8); with a
+tag (argv[2]) "probe-done-<tag>", so a later run in the same pane is told from an earlier one.
 A placed event with other screen columns than the first prints "placed-resized from <a> to <b>".
 """
 import os
@@ -24,6 +25,7 @@ FITTED = ('<style>body { margin: 0; overflow: hidden; }</style><div style="width
           '<script>termpaper.setSize({ width: 200, height: 50 });</script>')
 
 wait = float(sys.argv[1]) if len(sys.argv) > 1 else 8.0
+tag = f"-{sys.argv[2]}" if len(sys.argv) > 2 else ""
 tp = Termpaper()
 count = [0]
 first_cols = []
@@ -55,4 +57,4 @@ time.sleep(1.0)
 print("probe-ready", flush=True)
 time.sleep(wait)
 tp.close()
-print("probe-done", flush=True)
+print(f"probe-done{tag}", flush=True)

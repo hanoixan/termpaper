@@ -65,6 +65,7 @@ import { pageClipboardForChecks } from '../page-clipboard';
 import { appMenuCheck } from './app-menu-check';
 import { BAR_ACCESSORY_EVENT, MENU_BAR_EVENT, SYSTEM_FULL_SCREEN_EVENT } from '../full-screen';
 import { popupOpen, setPopupStandIn, type MenuItem } from '../native-menu';
+import { freezesMade } from '../freeze';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -218,7 +219,7 @@ const QUERY_LIMIT = 50;
 const TEXT_LIMIT = 200;
 
 /** The page's elements `selector` matches: their tag, id, class, text and whether they show. */
-function query(root: ParentNode, selector: string, rects = false) {
+function query(root: ParentNode, selector: string, rects = false, styles: readonly string[] = []) {
   const doc = root instanceof Document ? root : (root as Node).ownerDocument ?? document;
   // The page's rows above the screen's top (frame.ts `hang`: Windows' system frame, maximized).
   const hang = parseFloat(doc.documentElement.style.getPropertyValue('--tp-frame-hang')) || 0;
@@ -239,7 +240,32 @@ function query(root: ParentNode, selector: string, rects = false) {
     title: e.title || undefined,
     // An image's address, its start only (a shell's icon is a data: URL: its type is what tells).
     src: e instanceof HTMLImageElement ? e.getAttribute('src')?.slice(0, 40) : undefined,
+    // With `styles`, those computed style properties (CSS names), as the engine resolves them.
+    ...(styles.length ? { style: Object.fromEntries(styles.map((p) => [p, getComputedStyle(e).getPropertyValue(p)])) } : {}),
   }));
+}
+
+/**
+ * A still (spec 2.2): `empty` where neither capture method froze it, else its picture's share of pixels that are not
+ * transparent (`ink`, 0 to 1, sampled at 32 x 32).
+ */
+async function stillInk(el: HTMLElement): Promise<{ empty: boolean; ink: number | null }> {
+  if (!(el instanceof HTMLImageElement)) return { empty: true, ink: null };
+  try {
+    await el.decode();
+    const side = 32;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = side;
+    const g = canvas.getContext('2d');
+    if (!g) return { empty: false, ink: null };
+    g.drawImage(el, 0, 0, side, side);
+    const data = g.getImageData(0, 0, side, side).data;
+    let inked = 0;
+    for (let k = 3; k < data.length; k += 4) if (data[k]! > 16) inked++;
+    return { empty: false, ink: Math.round((inked / (side * side)) * 100) / 100 };
+  } catch {
+    return { empty: false, ink: null };
+  }
 }
 
 /** The first element `selector` matches whose text has `text` (any, without it). */
@@ -1274,7 +1300,7 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'ui.state':
       return state(tabs, label);
     case 'ui.query':
-      return query(root, textOf(params, 'selector'), params.rects === true);
+      return query(root, textOf(params, 'selector'), params.rects === true, Array.isArray(params.styles) ? params.styles.filter((p): p is string => typeof p === 'string') : []);
     case 'ui.scrollTo': {
       // An element scrolled into the middle of the view (a Settings row below the fold, for a shot).
       const el = root.querySelector<HTMLElement>(textOf(params, 'selector'));
@@ -1395,7 +1421,16 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
         if (cover.mask[k]! >= 0) masked++;
         if (cover.noFg[k]) hidden++;
       }
-      return { items, transparent: leaf.renderer.transparentBackground, masked, hidden, rows: leaf.terminal.rows, cols: leaf.terminal.cols, placements: leaf.segmentManager.placements() };
+      // Tinted items (RFC 8.4, `tn`): each one's cells drawn as its tint, and the snapshots of its page so far.
+      const tints = cover ? [...cover.textures.entries()].map(([handle, texture]) => {
+        let cells = 0;
+        for (let k = 0; k < cover.tint.length; k += 3) if (cover.tint[k] === handle) cells++;
+        return { cells, snapshots: texture.canvas.frame };
+      }) : [];
+      // The stills (spec 2.2): each one empty (neither method froze it) or a picture, with how much of it is not
+      // transparent; and the window's freezes by the method that made them (Frozen Content Capture).
+      const stills = await Promise.all([...leaf.container.querySelectorAll<HTMLElement>('.termpaper-still, .termpaper-still-empty')].map(stillInk));
+      return { items, transparent: leaf.renderer.transparentBackground, masked, hidden, rows: leaf.terminal.rows, cols: leaf.terminal.cols, placements: leaf.segmentManager.placements(), tints, stills, freezes: { ...freezesMade } };
     }
     case 'pane.textBox':
       return paneTextBox(leafOf(tabs, params), params);

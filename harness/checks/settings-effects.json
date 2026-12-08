@@ -1,0 +1,122 @@
+{
+  "name": "settings-effects",
+  "title": "Settings rows no other check covers do what they say",
+  "description": "Settings rows that no other check list reached (reference/designs/harness-coverage.md), each changed through its own control in Settings and its effect read from the page: Terminal padding (the terminal's padding), Show pane bar only on hover (the bar laid over the pane and hidden; shown under the real mouse is a step by hand), Equal pane sizes on split/close (each split's shares, pane.layout's `shares`) and Show tab activity (the tabs' activity glyphs). Run with -AutoOnly: no window takes the focus.",
+  "watches": ["src/settings-panel.ts", "src/terminal.ts", "src/pane-header.ts", "src/styles/pane-header.css", "src/split-view.ts", "src/tab-manager.ts", "src/main.ts"],
+  "dependsOn": ["settings", "pane-core", "app-shell"],
+  "steps": [
+    {
+      "id": "start",
+      "title": "A window at its shell's prompt; Settings open",
+      "text": "The default shell starts from the launch window; Settings opens from the title bar's gear.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "settings.get", "expect": "\"equalizePanes\":false" },
+        { "method": "ui.click", "params": { "selector": "#titlebar-settings" } },
+        { "method": "harness.wait", "params": { "ms": 800 } }
+      ]
+    },
+    {
+      "id": "padding",
+      "title": "Terminal padding: the terminal's padding follows the slider",
+      "text": "The terminal's padding is 8 px by default; the Terminal padding slider set to 20: 20 px on every side; back to 8.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.query", "params": { "selector": ".split-view-leaf .xterm", "styles": ["padding-left", "padding-top"] }, "expect": "\"style\":\\{\"padding-left\":\"8px\",\"padding-top\":\"8px\"\\}" },
+        { "method": "ui.scrollTo", "params": { "selector": "[data-key=\"terminalPadding\"]" } },
+        { "method": "ui.set", "params": { "selector": "[data-key=\"terminalPadding\"] input", "value": 20 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "settings.get", "expect": "\"terminalPadding\":20" },
+        { "method": "ui.query", "params": { "selector": ".split-view-leaf .xterm", "styles": ["padding-left", "padding-top"] }, "expect": "\"style\":\\{\"padding-left\":\"20px\",\"padding-top\":\"20px\"\\}", "note": "the terminal's padding did not follow the setting" },
+        { "method": "ui.set", "params": { "selector": "[data-key=\"terminalPadding\"] input", "value": 8 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": ".split-view-leaf .xterm", "styles": ["padding-left"] }, "expect": "\"padding-left\":\"8px\"" }
+      ]
+    },
+    {
+      "id": "bar-on-hover",
+      "title": "Show pane bar only on hover: the bar lies over the pane, hidden while the mouse is off it",
+      "text": "Ticked: the pane's bar is laid over the top of the pane (it takes no rows) and is transparent with the mouse on the title bar. Unticked: the bar is back in the pane's flow, shown. (A move through the system's input path does not make the page's :hover on Windows, where the real pointer is elsewhere: the bar shown under the mouse is the step by hand, bar-on-hover-look.)",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.query", "params": { "selector": ".pane-header", "styles": ["opacity", "position"] }, "expect": "\"style\":\\{\"opacity\":\"1\",\"position\":\"(relative|static)\"\\}" },
+        { "method": "ui.scrollTo", "params": { "selector": "[data-key=\"paneHeaderHoverOnly\"]" } },
+        { "method": "ui.set", "params": { "selector": "[data-key=\"paneHeaderHoverOnly\"] input", "value": true } },
+        { "method": "ui.click", "params": { "selector": ".settings-close" } },
+        { "method": "harness.wait", "params": { "ms": 800 } },
+        { "method": "settings.get", "expect": "\"paneHeaderHoverOnly\":true" },
+        { "method": "os.mouse", "params": { "selector": "#titlebar", "at": [0.5, 0.5], "action": "move" } },
+        { "method": "harness.wait", "params": { "ms": 600 } },
+        { "method": "ui.query", "params": { "selector": ".pane-header", "styles": ["opacity", "position"] }, "expect": "\"style\":\\{\"opacity\":\"0\",\"position\":\"absolute\"\\}", "note": "the bar is not laid over the pane, hidden" },
+        { "method": "ui.click", "params": { "selector": "#titlebar-settings" } },
+        { "method": "harness.wait", "params": { "ms": 800 } },
+        { "method": "ui.set", "params": { "selector": "[data-key=\"paneHeaderHoverOnly\"] input", "value": false } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": ".pane-header", "styles": ["opacity", "position"] }, "expect": "\"style\":\\{\"opacity\":\"1\",\"position\":\"(relative|static)\"\\}" }
+      ]
+    },
+    {
+      "id": "bar-on-hover-look",
+      "title": "Show pane bar only on hover, with the real mouse",
+      "text": "In Settings tick Show pane bar only on hover and close Settings. Move the mouse onto the pane, then onto the title bar.",
+      "kind": "manual",
+      "verify": "With the mouse over the pane its bar fades in over the pane's top rows (the text does not move down); with the mouse on the title bar it fades out. Untick the setting afterwards.",
+      "answer": { "type": "choice", "options": ["As said", "Not shown under the mouse", "Shown but the text moves", "Other (say in a note)"] }
+    },
+    {
+      "id": "equal-panes",
+      "title": "Equal pane sizes on split/close: three panes in a row share it equally",
+      "text": "Off (the default): the first pane split, then the new one split, in the same direction: the second split takes half of the pane it split. The two new panes closed. Ticked in Settings: the same two splits give every pane a third; one closed, the two left share halves.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.split", "params": { "pane": 0, "direction": "vertical" } },
+        { "method": "pane.waitFor", "params": { "pane": 1, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.split", "params": { "pane": 1, "direction": "vertical" } },
+        { "method": "pane.waitFor", "params": { "pane": 2, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.layout", "params": { "shares": true }, "expect": "\"shares\":\"\\((50\\|25\\|25|50\\|50\\)\\(50\\|50)\\)\"", "note": "without the setting, a split pane should be cut in two" },
+        { "method": "pane.close", "params": { "pane": 2 } },
+        { "method": "pane.close", "params": { "pane": 1 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "ui.state", "expect": "\"panes\":\\[\\{[^\\]]*\\}\\]" },
+        { "method": "ui.scrollTo", "params": { "selector": "[data-key=\"equalizePanes\"]" } },
+        { "method": "ui.set", "params": { "selector": "[data-key=\"equalizePanes\"] input", "value": true } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "settings.get", "expect": "\"equalizePanes\":true" },
+        { "method": "pane.split", "params": { "pane": 0, "direction": "vertical" } },
+        { "method": "pane.waitFor", "params": { "pane": 1, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.split", "params": { "pane": 1, "direction": "vertical" } },
+        { "method": "pane.waitFor", "params": { "pane": 2, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.layout", "params": { "shares": true }, "expect": "\"shares\":\"\\(33\\|33\\|33\\)\"", "note": "with Equal pane sizes, three panes in a row should each have a third" },
+        { "method": "pane.close", "params": { "pane": 2 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.layout", "params": { "shares": true }, "expect": "\"shares\":\"\\(50\\|50\\)\"", "note": "with Equal pane sizes, the panes left after a close should share equally" },
+        { "method": "pane.close", "params": { "pane": 1 } },
+        { "method": "ui.set", "params": { "selector": "[data-key=\"equalizePanes\"] input", "value": false } },
+        { "method": "harness.wait", "params": { "ms": 500 } }
+      ]
+    },
+    {
+      "id": "tab-activity",
+      "title": "Show tab activity: the tabs' activity glyphs hide and come back",
+      "text": "Unticked: every tab's activity glyph and bell are hidden; ticked again, they are back.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab .tab-status-activity", "styles": ["display"] }, "expect": "\"display\":\"(inline|block|flex|inline-block|inline-flex|grid)\"" },
+        { "method": "ui.scrollTo", "params": { "selector": "[data-key=\"showTabActivity\"]" } },
+        { "method": "ui.set", "params": { "selector": "[data-key=\"showTabActivity\"] input", "value": false } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "settings.get", "expect": "\"showTabActivity\":false" },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab .tab-status", "styles": ["display"] }, "expect": "^\\[(\\{[^{}]*\"style\":\\{\"display\":\"none\"\\}[^{}]*\\},?)+\\]$", "note": "a tab's activity glyph still shows" },
+        { "method": "ui.set", "params": { "selector": "[data-key=\"showTabActivity\"] input", "value": true } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab .tab-status-activity", "styles": ["display"] }, "expect": "\"display\":\"(inline|block|flex|inline-block|inline-flex|grid)\"" },
+        { "method": "ui.click", "params": { "selector": ".settings-close" } }
+      ]
+    }
+  ]
+}

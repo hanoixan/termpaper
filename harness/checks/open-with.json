@@ -1,0 +1,114 @@
+{
+  "name": "open-with",
+  "title": "macOS: scripts and terminal URLs opened with Termpaper run in a window of their own",
+  "description": "What macOS opens with Termpaper (src-tauri/macos/Info.plist: Finder's Open With, `open -a`, a terminal URL) reaches the app as RunEvent::Opened, whose handler (src-tauri/src/open_with.rs `open`) opens a window running each, as Terminal.app does: a shell script by its path when it is executable, else by /bin/sh, in the home folder; x-man-page://[section/]page as man; ssh://[user@]host[:port] as ssh, never taking the host for an option. The harness's build is no .app, so the system cannot open anything with it: app.opened hands the URLs to the same handler RunEvent::Opened calls (src-tauri/src/dev_harness.rs). The system's side (the declarations in an installed app, Finder's menu) is the release step by hand. macOS only; elsewhere every step is not on this platform. Run with -AutoOnly: no window takes the focus.",
+  "watches": ["src-tauri/src/open_with.rs", "src-tauri/macos/Info.plist", "src-tauri/src/spawn/app.rs", "harness/checks/assets/open_with*"],
+  "dependsOn": ["app-shell", "rust-core"],
+  "steps": [
+    {
+      "id": "start",
+      "title": "A window at its shell's prompt",
+      "text": "The default shell starts from the launch window.",
+      "kind": "auto",
+      "platforms": ["macos"],
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$", "note": "more than one window before anything was opened" }
+      ]
+    },
+    {
+      "id": "script",
+      "title": "An executable script runs by its path, in the home folder, in a window of its own",
+      "text": "assets/open_with.command (executable) opened: a new window runs it by its path, and it prints that it runs in the home folder. The window is closed.",
+      "kind": "auto",
+      "platforms": ["macos"],
+      "run": [
+        { "method": "app.opened", "params": { "urls": ["file://{{checks}}/assets/open_with.command"] }, "expect": "\"opened\":true,\"runs\":\\[\\{\"command\":\\[\"[^\"]*/open_with\\.command\"\\]\\}\\]" },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        { "method": "harness.waitReady", "params": { "window": "{{newestWindow}}" } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "^open-with-script in \\S+ as \\S+", "timeoutMs": 20000 } },
+        { "method": "pane.text", "params": { "window": "{{newestWindow}}" }, "expect": "(?m)^open-with-script in home as open_with\\.command", "note": "the script did not run in the home folder, or not by its own path" },
+        { "method": "window.list", "expect": "\"focused\":false[^{}]*\\},\\{[^{}]*\"focused\":false", "note": "a window took the focus" },
+        { "method": "harness.shot", "params": { "window": "{{newestWindow}}", "name": "script" } },
+        { "method": "window.close", "params": { "window": "{{newestWindow}}" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } }
+      ],
+      "verify": "The script's line in a window of its own."
+    },
+    {
+      "id": "plain-script",
+      "title": "A script that is not executable runs by /bin/sh",
+      "text": "assets/open_with_plain.sh (not executable) opened: a new window runs /bin/sh with its path, in the home folder.",
+      "kind": "auto",
+      "platforms": ["macos"],
+      "run": [
+        { "method": "app.opened", "params": { "urls": ["file://{{checks}}/assets/open_with_plain.sh"] }, "expect": "\"runs\":\\[\\{\"command\":\\[\"/bin/sh\",\"[^\"]*/open_with_plain\\.sh\"\\]\\}\\]" },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        { "method": "harness.waitReady", "params": { "window": "{{newestWindow}}" } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "^open-with-plain in \\S+", "timeoutMs": 20000 } },
+        { "method": "pane.text", "params": { "window": "{{newestWindow}}" }, "expect": "(?m)^open-with-plain in home$" },
+        { "method": "window.close", "params": { "window": "{{newestWindow}}" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } }
+      ]
+    },
+    {
+      "id": "man-page",
+      "title": "x-man-page://1/ls shows ls's manual page",
+      "text": "x-man-page://1/ls opened: a new window runs man 1 ls, which shows the page in its pager; q quits it, and the window, its command done, closes.",
+      "kind": "auto",
+      "platforms": ["macos"],
+      "run": [
+        { "method": "app.opened", "params": { "urls": ["x-man-page://1/ls"] }, "expect": "\"runs\":\\[\\{\"command\":\\[\"man\",\"1\",\"ls\"\\]\\}\\]" },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        { "method": "harness.waitReady", "params": { "window": "{{newestWindow}}" } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "LS\\(1\\)", "timeoutMs": 20000 } },
+        { "method": "harness.shot", "params": { "window": "{{newestWindow}}", "name": "man-page" } },
+        { "method": "pane.send", "params": { "window": "{{newestWindow}}", "text": "q" } },
+        { "method": "harness.wait", "params": { "ms": 2500 } },
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$", "note": "man ended (q), but its window stayed" }
+      ],
+      "verify": "ls's manual page."
+    },
+    {
+      "id": "ssh",
+      "title": "ssh://host:port runs ssh with the port, the host after --",
+      "text": "ssh://127.0.0.1:1 opened: a new window runs ssh -p 1 -- 127.0.0.1, which nothing answers (port 1): ssh says the connection was refused.",
+      "kind": "auto",
+      "platforms": ["macos"],
+      "run": [
+        { "method": "app.opened", "params": { "urls": ["ssh://127.0.0.1:1"] }, "expect": "\"runs\":\\[\\{\"command\":\\[\"ssh\",\"-p\",\"1\",\"--\",\"127\\.0\\.0\\.1\"\\]\\}\\]" },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        { "method": "harness.waitReady", "params": { "window": "{{newestWindow}}" } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "port 1: Connection refused", "timeoutMs": 20000 } },
+        { "method": "window.close", "params": { "window": "{{newestWindow}}" }, "optional": true },
+        { "method": "harness.wait", "params": { "ms": 1500 } }
+      ]
+    },
+    {
+      "id": "refused",
+      "title": "A host taken for an option, a manual page with a command in it, and a web URL open nothing",
+      "text": "ssh://-oProxyCommand=x, x-man-page://ls%3Brm and http://example.com opened: each is refused, saying why in the log, and no window opens.",
+      "kind": "auto",
+      "platforms": ["macos"],
+      "run": [
+        { "method": "app.opened", "params": { "urls": ["ssh://-oProxyCommand=x", "x-man-page://ls%3Brm", "http://example.com"] }, "expect": "\"runs\":\\[\\{\"refused\":\"[^\"]+\"\\},\\{\"refused\":\"[^\"]+\"\\},\\{\"refused\":\"[^\"]+\"\\}\\]" },
+        { "method": "harness.wait", "params": { "ms": 2500 } },
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$", "note": "a refused URL opened a window" },
+        { "method": "log.read", "expect": "open: Termpaper does not open http: URLs" }
+      ]
+    },
+    {
+      "id": "by-hand-finder",
+      "title": "By hand (an installed Termpaper.app): Finder's Open With and a terminal URL",
+      "text": "With Termpaper.app installed in /Applications: in Finder, right-click harness/checks/assets/open_with.command, Open With > Termpaper. Then in Terminal run: open -a Termpaper 'x-man-page://ls'.",
+      "kind": "manual",
+      "platforms": ["macos"],
+      "release": true,
+      "verify": "Termpaper is listed under Open With; the script runs in a window of its own showing open-with-script in home; the second command opens a window with ls's manual page.",
+      "answer": { "type": "choice", "options": ["Both work", "Not listed", "Listed, but nothing runs", "Other (say in a note)"] }
+    }
+  ]
+}
