@@ -131,7 +131,7 @@ export function designMetrics() {
   const slider = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneBarTextSizePt"]');
   const labels = [...document.querySelectorAll<HTMLElement>('.settings-panel [data-search-label]')].map((e) => e.dataset.searchLabel);
   const time = document.querySelector<HTMLInputElement>('.settings-panel input[data-setting="paneShowsTimeModified"]');
-  // Both upper corners round (6 px), the lower ones square.
+  // Both upper corners round (Tab corner round, 6 px by default), the lower ones square.
   const corners = [cs.borderBottomLeftRadius, cs.borderBottomRightRadius];
   // The selected tab's outline (its ::before): top and sides, none at the bottom, its corner, in the focused
   // pane's line (its ::after): the same width, style and colour.
@@ -149,6 +149,9 @@ export function designMetrics() {
   const paneLine = paneRing ? { width: parseFloat(paneRing.borderTopWidth), style: paneRing.borderTopStyle, colour: paneRing.borderTopColor } : null;
   const settings = getSettings();
   const wantTab = tabHeight(settings.tabTitleSizePt, settings.tabShellSizePt);
+  // Tab margin: the room above the tabs and left of the first; Tab corner round: their upper corners.
+  const margin = settings.tabMargin;
+  const radius = `${settings.tabCornerRadius}px`;
   const shellLine = settings.tabShellSizePt * PT_PX * 1.2;
   const range = (key: string) => {
     const input = document.querySelector<HTMLInputElement>(`.settings-panel input[data-setting="${key}"]`);
@@ -176,14 +179,15 @@ export function designMetrics() {
     // Where the first tab lies in the strip's content (the strip may be scrolled: tabs keep their width).
     tabLeft: r1(firstBox.left + strip.scrollLeft - stripBox.left - parseFloat(stripStyle.borderLeftWidth || '0')),
     tabBottom: r1(bar.bottom - firstBox.bottom),
-    tabGapOk: tabs.every((t) => near(t.getBoundingClientRect().top - bar.top, 2)) && near(firstBox.left + strip.scrollLeft - stripBox.left, 2) && near(bar.bottom - firstBox.bottom, 0),
+    tabGapOk: tabs.every((t) => near(t.getBoundingClientRect().top - bar.top, margin)) && near(firstBox.left + strip.scrollLeft - stripBox.left, margin)
+      && near(bar.bottom - firstBox.bottom, 0),
     outline,
     outlineOk,
     paneLine,
     othersOutlineOk,
     radius: cs.borderTopRightRadius,
     radiusLeft: cs.borderTopLeftRadius,
-    radiusOk: cs.borderTopRightRadius === '6px' && cs.borderTopLeftRadius === '6px' && corners.every((c) => c === '0px'),
+    radiusOk: cs.borderTopRightRadius === radius && cs.borderTopLeftRadius === radius && corners.every((c) => c === '0px'),
     fontBase: base,
     fonts: { title: r1(lines[0]!.title), shell: r1(lines[0]!.shell) },
     fontsOk: lines.every((l) => (settings.tabTitleSizePt === 0 || near(l.title, settings.tabTitleSizePt * PT_PX, 0.1)) && (settings.tabShellSizePt === 0 || near(l.shell, settings.tabShellSizePt * PT_PX, 0.1))),
@@ -195,12 +199,15 @@ export function designMetrics() {
     tabHeightWanted: wantTab,
     stripHeight: r1(bar.height),
     // The strip as tall as the tabs want, the frame allowing (frame.ts: the system's buttons keep it taller),
-    // and the tabs 2 px below its top, flush with its bottom.
-    heightOk: near(bar.height, stripHeightNow()) && bar.height >= wantTab + 2 - 0.6
-      && (frameNow().mode !== 'termpaper' || near(bar.height, wantTab + 2))
-      && lines.every((l) => near(l.height, bar.height - 2)),
+    // and the tabs Tab margin below its top, flush with its bottom.
+    heightOk: near(bar.height, stripHeightNow()) && bar.height >= wantTab + margin - 0.6
+      && (frameNow().mode !== 'termpaper' || near(bar.height, wantTab + margin))
+      && lines.every((l) => near(l.height, bar.height - margin)),
     closeOk: lines.every((l) => !l.close || (l.close.height <= closeRoom + 0.5 && near(l.close.height, closeButtonSize(settings.tabShellSizePt, settings.tabTitleSizePt)))),
-    ranges: { title: range('tabTitleSizePt'), shell: range('tabShellSizePt'), width: range('tabWidth') },
+    ranges: {
+      title: range('tabTitleSizePt'), shell: range('tabShellSizePt'), width: range('tabWidth'),
+      margin: range('tabMargin'), radius: range('tabCornerRadius'),
+    },
     shellAbove: lines.every((l) => l.above),
     activeTitleHidden: !!active && !shown(active.querySelector('.tab-title')) && others.every((t) => shown(t.querySelector('.tab-title'))),
     glyphCorner: lines.every((l) => l.glyphCorner),

@@ -37,6 +37,7 @@ const GLOBAL: [string, [string, string][]][] = [
   ]],
   ['Tabs', [
     ['tabTitleSizePt', 'Tab title size'], ['tabShellSizePt', 'Tab shell size'], ['tabWidth', 'Tab width'],
+    ['tabMargin', 'Tab margin'], ['tabCornerRadius', 'Tab corner round'],
     ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['spawnBehavior', 'Spawn behavior'],
   ]],
   ['Window', [
@@ -113,6 +114,26 @@ describe("Settings' order (settings-order.md)", () => {
     expect(override.textContent).toBe('Color override');
     expect([...override.nextElementSibling!.querySelectorAll<HTMLElement>('[data-key]')].map((r) => r.dataset.key))
       .toEqual(['overrideTemperature', 'overrideSaturation', 'overrideBrightnessLevel', 'overrideContrast']);
+  });
+
+  it('has Tab margin (1 to 8 px) and Tab corner round (0 to 16 px) in Tabs, after Tab width, changed live', () => {
+    const changed = vi.fn();
+    const panel = new SettingsPanel(changed, { windowOpacity: true, mica: true, updates: updates() });
+    made.push(panel);
+    panel.loadValues(parseSettings('{}'));
+    const tabs = panel.element.querySelector<HTMLElement>('.settings-group[data-section="tabs"]')!;
+    const slider = (key: string) => tabs.querySelector<HTMLInputElement>(`input[type="range"][data-setting="${key}"]`)!;
+    const valueOf = (key: string) => slider(key).closest('.settings-block')!.querySelector('.settings-value')!.textContent;
+    expect([slider('tabMargin').min, slider('tabMargin').max, slider('tabMargin').value]).toEqual(['1', '8', '4']);
+    expect([slider('tabCornerRadius').min, slider('tabCornerRadius').max, slider('tabCornerRadius').value]).toEqual(['0', '16', '6']);
+    expect([valueOf('tabMargin'), valueOf('tabCornerRadius')]).toEqual(['4 px', '6 px']);
+    slider('tabMargin').value = '7';
+    slider('tabMargin').dispatchEvent(new Event('input'));
+    expect(changed).toHaveBeenLastCalledWith('tabMargin', 7);
+    expect(valueOf('tabMargin')).toBe('7 px');
+    slider('tabCornerRadius').value = '0';
+    slider('tabCornerRadius').dispatchEvent(new Event('input'));
+    expect(changed).toHaveBeenLastCalledWith('tabCornerRadius', 0);
   });
 
   it('leaves out what a system has not, and the Webpage or Image rows by Background type', () => {

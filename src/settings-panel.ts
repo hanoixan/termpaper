@@ -17,7 +17,10 @@ import { SettingsToc } from './settings-toc';
 import { KeyNav } from './settings-keynav';
 import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 import { FOCUSED_CURSORS, UNFOCUSED_CURSORS } from './cursor-style';
-import { TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX } from './tab-look';
+import {
+  TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_RADIUS_MAX_PX, TAB_RADIUS_MIN_PX, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_MAX_PT,
+  TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX,
+} from './tab-look';
 import { PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_MIN_PT } from './layout';
 import { experimentalFlags } from './experimental';
 
@@ -283,6 +286,9 @@ export class SettingsPanel {
     this.addSlider(tabs, 'tabTitleSizePt', 'Tab title size', 0, TAB_TITLE_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
     this.addSlider(tabs, 'tabShellSizePt', 'Tab shell size', TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
     this.addSlider(tabs, 'tabWidth', 'Tab width', TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, 1, px);
+    // The room above the tabs and left of the first (the strip's height follows), and the tabs' upper corners.
+    this.addSlider(tabs, 'tabMargin', 'Tab margin', TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, 1, (v) => `${v} px`);
+    this.addSlider(tabs, 'tabCornerRadius', 'Tab corner round', TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, 1, (v) => `${v} px`);
     this.addCheckbox(tabs, 'viewTabOnHover', 'View tab on hover', false);
     this.addCheckbox(tabs, 'showTabActivity', 'Show tab activity', false);
     this.addSelect(tabs, 'spawnBehavior', 'Spawn behavior', [
