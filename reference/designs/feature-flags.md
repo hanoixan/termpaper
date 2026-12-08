@@ -63,7 +63,8 @@ their own (`setExperimentalFlagsForTests`). `experimental.rs` has the Rust tests
 ## Decision (2026-12-08)
 
 The owner's decision, after the harness coverage runs (`reference/designs/harness-coverage.md`): **no feature of the
-MVP is gated.** Experimental flags are for post-MVP changes, and Termpaper ships with every experimental flag off. The
+MVP is gated.** Experimental flags are for post-MVP changes: as far as is known now, Termpaper ships with no flags at
+all. The
 table below is kept as the stability record of 2026-12-08; its verdicts are not acted on.
 
 ## Recommendations
