@@ -251,6 +251,12 @@ export class DomRenderer extends Disposable implements IRenderer {
       ` border-bottom: 1px ${colors.cursor.css};` +
       ` border-bottom-style: solid;` +
       ` height: calc(100% - 1px);` +
+      `}` +
+      // Termpaper: the faint underline, in the cursor's colour at FAINT_CURSOR_OPACITY (patch 29).
+      `${this._terminalSelector} .${ROW_CONTAINER_CLASS} .${RowCss.CURSOR_CLASS}.${RowCss.CURSOR_STYLE_FAINT_UNDERLINE_CLASS} {` +
+      ` border-bottom: 1px ${color.opacity(colors.cursor, FAINT_CURSOR_OPACITY).css};` +
+      ` border-bottom-style: solid;` +
+      ` height: calc(100% - 1px);` +
       `}`;
     // Selection
     styles +=

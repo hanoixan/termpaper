@@ -38,8 +38,9 @@ export interface ITerminalOptions extends IPublicTerminalOptions {
 
 export type CursorStyle = 'block' | 'underline' | 'bar';
 
-// Termpaper: 'faintBar', the bar in the cursor's colour at a low opacity (patch 29).
-export type CursorInactiveStyle = 'outline' | 'block' | 'bar' | 'faintBar' | 'underline' | 'none';
+// Termpaper: 'faintBar' and 'faintUnderline', the bar and the underline in the cursor's colour at a low
+// opacity (patch 29).
+export type CursorInactiveStyle = 'outline' | 'block' | 'bar' | 'faintBar' | 'underline' | 'faintUnderline' | 'none';
 
 export type XtermListener = (...args: any[]) => void;
 

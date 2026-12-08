@@ -1,14 +1,17 @@
 /**
  * The vendored xterm's cursor patches (vendor/xterm/PATCHES.md): the blink interval (28) and the faint bar
- * cursor (29).
+ * and faint underline cursors (29).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Terminal, type ITerminalOptions } from '@xterm/xterm';
 import { CursorBlinkStateManager } from 'browser/renderer/shared/CursorBlinkStateManager';
 import { FAINT_CURSOR_OPACITY } from 'browser/renderer/shared/Constants';
+import { RectangleRenderer } from 'xterm-webgl/RectangleRenderer';
 
 /** The faint bar: the vendored xterm's (patch 29), not in the npm typings the type check reads. */
 const FAINT_BAR = 'faintBar' as ITerminalOptions['cursorInactiveStyle'];
+/** The faint underline, the same. */
+const FAINT_UNDERLINE = 'faintUnderline' as ITerminalOptions['cursorInactiveStyle'];
 
 /** The browser service the blink needs: focused, its window this one. */
 const browser = (focused = true) => ({ isFocused: focused, window }) as unknown as ConstructorParameters<typeof CursorBlinkStateManager>[1];
@@ -65,13 +68,44 @@ describe('patch 28, the blink interval', () => {
     const { term } = opened({ cursorBlink: true, cursorBlinkInterval: 500 });
     const css = [...document.querySelectorAll('style')].map((s) => s.textContent).join('\n');
     expect(css).toMatch(/animation: blink_bar_\S+ 1000ms step-end infinite;/);
+    expect(css).toMatch(/animation: blink_underline_\S+ 1000ms step-end infinite;/);
     term.dispose();
   });
 });
 
+/** The row the DOM renderer makes for row 0 with `inactive` (jsdom lays out nothing, so it draws none itself), not focused, and its stylesheet. */
+async function domRow(inactive: string): Promise<{ cursor: HTMLElement | undefined; css: string; term: Terminal }> {
+  const { term } = opened({ cursorInactiveStyle: inactive as ITerminalOptions['cursorInactiveStyle'], theme: { cursor: '#ffffff' } });
+  await new Promise<void>((done) => term.write('ab', done));
+  type Renderer = { _rowFactory: { createRow(...args: unknown[]): HTMLElement[] }; _widthCache: unknown };
+  const core = (term as unknown as { _core: { _renderService: { _renderer: { value: Renderer } }; buffer: { lines: { get(i: number): unknown } } } })._core;
+  const renderer = core._renderService._renderer.value;
+  // As after a first focus or key (xterm draws no cursor before).
+  (term as unknown as { _core: { coreService: { isCursorInitialized: boolean } } })._core.coreService.isCursorInitialized = true;
+  const spans = renderer._rowFactory.createRow(core.buffer.lines.get(0), 0, true, 'block', inactive, 2, false, 9, renderer._widthCache, -1, -1);
+  const css = [...document.querySelectorAll('style')].map((st) => st.textContent).join('\n');
+  return { cursor: spans.find((span) => span.classList.contains('xterm-cursor')), css, term };
+}
+
+/** The WebGL renderer's cursor rectangles for `style` (x, y, width, height in device pixels; alpha), its cells 10 by 20, the cursor's colour opaque white. */
+function webglCursor(style: string, cursorWidth = 2): { x: number; y: number; w: number; h: number; alpha: number }[] {
+  const r = Object.create(RectangleRenderer.prototype) as Record<string, unknown> & { updateCursor(model: unknown): void };
+  r._dimensions = { device: { cell: { width: 10, height: 20 }, canvas: { width: 100, height: 100 } } };
+  r._verticesCursor = { attributes: new Float32Array(64), count: 0 };
+  r._cursorFloat = new Float32Array([1, 1, 1, 1]);
+  r._cursorFaintFloat = new Float32Array([1, 1, 1, FAINT_CURSOR_OPACITY]);
+  r.updateCursor({ cursor: { x: 2, y: 1, width: 1, style, cursorWidth, dpr: 1 } });
+  const v = r._verticesCursor as { attributes: Float32Array; count: number };
+  return [...Array(v.count).keys()].map((i) => {
+    const a = v.attributes.subarray(i * 8, i * 8 + 8);
+    return { x: Math.round(a[0]! * 100), y: Math.round(a[1]! * 100), w: Math.round(a[2]! * 100), h: Math.round(a[3]! * 100), alpha: Math.round(a[7]! * 100) / 100 };
+  });
+}
+
 describe('patch 29, the faint bar cursor', () => {
   it('is an inactive style', () => {
     expect(new Terminal({ cursorInactiveStyle: FAINT_BAR }).options.cursorInactiveStyle).toBe('faintBar');
+    expect(new Terminal({ cursorInactiveStyle: FAINT_UNDERLINE }).options.cursorInactiveStyle).toBe('faintUnderline');
     expect(FAINT_CURSOR_OPACITY).toBeGreaterThan(0);
     expect(FAINT_CURSOR_OPACITY).toBeLessThan(0.5);
   });
@@ -92,6 +126,25 @@ describe('patch 29, the faint bar cursor', () => {
     const alpha = Math.round(FAINT_CURSOR_OPACITY * 255).toString(16).padStart(2, '0');
     expect(css).toContain(`xterm-cursor-faint-bar { box-shadow: 1px 0 0 #ffffff${alpha} inset;`);
     term.dispose();
+  });
+
+  it('is drawn by the DOM renderer as the underline too, in the cursor\'s colour at a low opacity', async () => {
+    const { cursor, css, term } = await domRow('faintUnderline');
+    expect(cursor?.classList.contains('xterm-cursor-faint-underline')).toBe(true);
+    expect(cursor?.classList.contains('xterm-cursor-underline')).toBe(false);
+    const alpha = Math.round(FAINT_CURSOR_OPACITY * 255).toString(16).padStart(2, '0');
+    expect(css).toContain(`xterm-cursor-faint-underline { border-bottom: 1px #ffffff${alpha}; border-bottom-style: solid; height: calc(100% - 1px);`);
+    term.dispose();
+  });
+
+  it('is drawn by the WebGL renderer as the bar or the underline, at the faint opacity', () => {
+    expect(webglCursor('bar')).toEqual([{ x: 20, y: 20, w: 2, h: 20, alpha: 1 }]);
+    expect(webglCursor('faintBar')).toEqual([{ x: 20, y: 20, w: 2, h: 20, alpha: FAINT_CURSOR_OPACITY }]);
+    // The underline as upstream draws it: one device pixel at the cell's foot, the cell's width.
+    expect(webglCursor('underline')).toEqual([{ x: 20, y: 39, w: 10, h: 1, alpha: 1 }]);
+    expect(webglCursor('faintUnderline')).toEqual([{ x: 20, y: 39, w: 10, h: 1, alpha: FAINT_CURSOR_OPACITY }]);
+    expect(webglCursor('outline')).toHaveLength(4);
+    expect(webglCursor('none')).toEqual([]);
   });
 });
 

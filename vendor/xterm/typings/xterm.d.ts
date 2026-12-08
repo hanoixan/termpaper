@@ -77,10 +77,10 @@ declare module '@xterm/xterm' {
     cursorWidth?: number;
 
     /**
-     * The style of the cursor when the terminal is not focused. Termpaper: 'faintBar' is the bar in the
-     * cursor's colour at a low opacity.
+     * The style of the cursor when the terminal is not focused. Termpaper: 'faintBar' and
+     * 'faintUnderline' are the bar and the underline in the cursor's colour at a low opacity.
      */
-    cursorInactiveStyle?: 'outline' | 'block' | 'bar' | 'faintBar' | 'underline' | 'none';
+    cursorInactiveStyle?: 'outline' | 'block' | 'bar' | 'faintBar' | 'underline' | 'faintUnderline' | 'none';
 
     /**
      * Whether to draw custom glyphs for block element and box drawing
