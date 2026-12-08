@@ -247,6 +247,33 @@ describe('LineFeedHandler', () => {
     await vi.waitFor(() => expect(shots[0]!.close).toHaveBeenCalled());
   });
 
+  it('gives a tn item that ends before its first snapshot one as it freezes, so its still shows as its tint (RFC 8.4)', async () => {
+    const renderTint = vi.fn(async () => ({ bitmap: { close: vi.fn() } as unknown as ImageBitmap, width: 40, height: 20 }));
+    const t = setup({ renderTint });
+    t.handler.handle(message('c;k=1;i=0;cb=1;cl=2;cr=5;tn', 'icon'), live);
+    load(t.frames()[0]!);
+    // The program ends at once: the page never said it changed, so no snapshot was taken while it was live.
+    t.handler.handle(message('e;k=1;i=0'), live);
+    await vi.waitFor(() => expect(t.root.querySelector('img')).not.toBeNull());
+    expect(renderTint).toHaveBeenCalledTimes(1);
+    const cover = t.segments.contentLayers().cover()!;
+    expect(cover.tint[3 * 3]).toBeLessThan(0); // its cells are drawn as its tint
+    expect(t.root.querySelector<HTMLElement>('img')!.style.opacity).toBe('0'); // the still shows only as its tint
+  });
+
+  it('takes no extra snapshot as a tn item freezes when it has one already (RFC 8.4)', async () => {
+    const renderTint = vi.fn(async () => ({ bitmap: { close: vi.fn() } as unknown as ImageBitmap, width: 40, height: 20 }));
+    const t = setup({ renderTint });
+    t.handler.handle(message('c;k=1;i=0;cb=1;cl=2;cr=5;tn', 'icon'), live);
+    const [frame] = t.frames();
+    load(frame!);
+    window.dispatchEvent(new MessageEvent('message', { source: frame!.contentWindow, data: { type: 'termpaper', name: '_dirty' } }));
+    await vi.waitFor(() => expect(frame!.style.opacity).toBe('0'));
+    t.handler.handle(message('e;k=1;i=0'), live);
+    await vi.waitFor(() => expect(t.root.querySelector('img')).not.toBeNull());
+    expect(renderTint).toHaveBeenCalledTimes(1);
+  });
+
   it('freezes a tall end-tied item to the part on the screen (RFC 8.5)', async () => {
     const t = setup();
     t.handler.handle(message('c;k=1;i=0;cb=-0;nr', 'tall'), live);

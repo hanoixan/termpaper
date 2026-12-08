@@ -691,7 +691,7 @@
       "title": "A tinted icon takes each row's colour",
       "text": "Run python examples/tinted.py in a pane (python3 on Linux and macOS).",
       "kind": "manual",
-      "verify": "A circle and a rounded rectangle over four rows of #: each row's part of them in that row's colour (red, green, yellow, cyan), no # glyphs inside the shapes, and the shapes' edges smooth."
+      "verify": "A row of red #, then a circle and a rounded rectangle over the next three rows: each row's part of them in that row's colour (green, yellow, cyan), never black; no # in those three rows (tn hides the glyphs under the item), and the shapes' edges smooth."
     }
   ]
 }

@@ -357,6 +357,13 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     await Promise.race([item.loaded, new Promise<void>((resolve) => { wait = setTimeout(resolve, LOAD_WAIT_MS); })]);
     clearTimeout(wait);
     const whole = this.segments.sizeOf(item.id);
+    // A tinted page that ended before it was first drawn (a program that places it and exits): its one snapshot now,
+    // or its still would show as the plain page (RFC 8.4).
+    if (item.blend.tint && whole && item.element && !this.segments.hasTint(item.id)) {
+      const tint = await this.renderTint(item.element, whole).catch(() => null);
+      if (tint && this.items.get(item.id) === item) this.segments.setTint(item.id, tint);
+      else tint?.bitmap.close();
+    }
     // Only what was on the screen (RFC 8.5): a slice of a tall page, taken as it ended.
     const slice = this.segments.stillSlice(item.id);
     const size = whole && slice ? { width: slice.width, height: slice.height, top: slice.top } : whole;

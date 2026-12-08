@@ -606,6 +606,11 @@ export class SegmentManager {
    * A `tn` item's new snapshot of its page (RFC 8.4): its alpha is drawn in each cell's foreground colour. The page's
    * own frame is hidden meanwhile, still laid out for its input. The old snapshot's bitmap is closed.
    */
+  /** Whether a `tn` item has a snapshot yet. */
+  hasTint(id: string): boolean {
+    return !!this.iframes.get(id)?.tint;
+  }
+
   setTint(id: string, still: { bitmap: ImageBitmap; width: number; height: number }): void {
     const entry = this.iframes.get(id);
     if (!entry || !entry.blend.tint) {
