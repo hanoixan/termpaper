@@ -75,10 +75,14 @@ describe('a tab', () => {
 
 describe('the tabs\' look (titlebar.css)', () => {
   const titlebar = css('titlebar.css');
-  it('rounds each tab\'s two upper corners, the lower ones square, 2 px from the title bar\'s edge', () => {
-    expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*border-radius: var\(--tp-tab-radius\) var\(--tp-tab-radius\) 0 0;/);
-    expect(titlebar).toMatch(/--tp-tab-radius: 6px/);
-    expect(titlebar).toMatch(/#titlebar-tabs \{[^}]*--tp-tab-gap: 2px[^}]*padding: var\(--tp-tab-gap\) 0 0 var\(--tp-tab-gap\)/);
+  it('rounds each tab\'s two upper corners (Settings\' Tab corner round, 6 px), the lower ones square, Tab margin (4 px) from the title bar\'s edge', () => {
+    expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*border-radius: var\(--tp-tab-radius, 6px\) var\(--tp-tab-radius, 6px\) 0 0;/);
+    expect(titlebar).toMatch(/#titlebar-tabs \{[^}]*padding: var\(--tp-tab-gap, 4px\) 0 0 var\(--tp-tab-gap, 4px\)/);
+    // Settings' (tab-look.ts, on the root) win: nothing in the stylesheet sets either token itself.
+    expect(titlebar).not.toMatch(/--tp-tab-gap:/);
+    expect(titlebar).not.toMatch(/--tp-tab-radius:/);
+    // The line between neighbouring tabs stays 1 px.
+    expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*border-right: 1px solid var\(--tp-chrome-bar\);/);
   });
   it('takes the title\'s and the shell line\'s sizes, the width and the close button\'s from Settings', () => {
     expect(titlebar).toMatch(/\.tab-title \{[^}]*font-size: var\(--tp-tab-title-size, 9pt\)/);
@@ -231,7 +235,7 @@ describe('the tabs\' outlines (titlebar.css)', () => {
     const rule = /\.titlebar-tab::before \{([^}]*)\}/.exec(titlebar)?.[1] ?? '';
     expect(rule).toMatch(/border: 1px solid var\(--tp-chrome-tab-active\);/);
     expect(rule).toMatch(/border-bottom: none;/);
-    expect(rule).toMatch(/border-radius: var\(--tp-tab-radius\) var\(--tp-tab-radius\) 0 0;/);
+    expect(rule).toMatch(/border-radius: var\(--tp-tab-radius, 6px\) var\(--tp-tab-radius, 6px\) 0 0;/);
     expect(rule).toMatch(/inset: 0;/);
     expect(rule).toMatch(/pointer-events: none;/);
     // The selected tab's: the focused pane's line, from the same tokens (tokens.css), still open at the bottom.

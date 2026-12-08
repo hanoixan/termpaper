@@ -15,16 +15,15 @@
   -webkit-user-select: none;
 }
 
-/* The tabs: 2 px of the bar above them and left of the first, flush with the bar's bottom,
-   where the selected tab meets its pane bar in the same colour. */
+/* The tabs: Settings' Tab margin (--tp-tab-gap, 4 px by default) of the bar above them and left of the
+   first, flush with the bar's bottom, where the selected tab meets its pane bar in the same colour. The
+   tokens are set on the root by tab-look.ts; the fallbacks here are its defaults. */
 #titlebar-tabs {
-  --tp-tab-gap: 2px;
-  --tp-tab-radius: 6px;
   display: flex;
   align-items: stretch;
   height: 100%;
   box-sizing: border-box;
-  padding: var(--tp-tab-gap) 0 0 var(--tp-tab-gap);
+  padding: var(--tp-tab-gap, 4px) 0 0 var(--tp-tab-gap, 4px);
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -53,8 +52,8 @@
      sides 12 px, less in a narrow tab. */
   padding: var(--tp-tab-pad-y, 1.5px) clamp(1px, calc(var(--tp-tab-width, 128px) * 0.09375), 12px);
   box-sizing: border-box;
-  /* Both upper corners rounded, the lower ones square, running on into the pane bar. */
-  border-radius: var(--tp-tab-radius) var(--tp-tab-radius) 0 0;
+  /* Both upper corners rounded (Settings' Tab corner round), the lower ones square, running on into the pane bar. */
+  border-radius: var(--tp-tab-radius, 6px) var(--tp-tab-radius, 6px) 0 0;
   background: var(--tp-chrome-tab);
   color: var(--tp-chrome-text-dim);
   font-family: var(--tp-font-ui);
@@ -85,7 +84,7 @@
   inset: 0;
   border: 1px solid var(--tp-chrome-tab-active);
   border-bottom: none;
-  border-radius: var(--tp-tab-radius) var(--tp-tab-radius) 0 0;
+  border-radius: var(--tp-tab-radius, 6px) var(--tp-tab-radius, 6px) 0 0;
   pointer-events: none;
 }
 .titlebar-tab.active::before {

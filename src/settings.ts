@@ -10,7 +10,8 @@ import { applyChrome, parseHex } from './chrome';
 import { imagePad, onScreenGeometry, paddedPlacement, screenGeometry, setScreenSpaceWanted } from './screen-space';
 import {
   clampTabSize, TAB_SHELL_DEFAULT_PT, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_DEFAULT_PX,
-  TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX,
+  TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX, TAB_MARGIN_DEFAULT_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_RADIUS_DEFAULT_PX,
+  TAB_RADIUS_MAX_PX, TAB_RADIUS_MIN_PX,
 } from './tab-look';
 import { experimentalDefaults, parseExperimental } from './experimental';
 import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, type UnfocusedCursor } from './cursor-style';
@@ -89,6 +90,10 @@ export interface Settings {
   tabShellSizePt: number;
   /** A tab's width in px, TAB_WIDTH_MIN_PX to TAB_WIDTH_MAX_PX. */
   tabWidth: number;
+  /** The room above the tabs and left of the first in px, TAB_MARGIN_MIN_PX to TAB_MARGIN_MAX_PX (tab-look.ts). */
+  tabMargin: number;
+  /** The radius of a tab's upper corners in px, TAB_RADIUS_MIN_PX to TAB_RADIUS_MAX_PX. */
+  tabCornerRadius: number;
   spawnBehavior: string;
   terminalPadding: number;
   fontFamily: string;
@@ -204,6 +209,8 @@ const DEFAULTS: Readonly<Settings> = {
   tabTitleSizePt: TAB_TITLE_DEFAULT_PT,
   tabShellSizePt: TAB_SHELL_DEFAULT_PT,
   tabWidth: TAB_WIDTH_DEFAULT_PX,
+  tabMargin: TAB_MARGIN_DEFAULT_PX,
+  tabCornerRadius: TAB_RADIUS_DEFAULT_PX,
   spawnBehavior: 'newWindow',
   terminalPadding: 8,
   fontFamily: 'Cascadia Code',
@@ -273,6 +280,8 @@ export function parseSettings(raw: string): Settings {
   merged.tabTitleSizePt = clampTabSize(merged.tabTitleSizePt, 0, TAB_TITLE_MAX_PT, TAB_TITLE_DEFAULT_PT);
   merged.tabShellSizePt = clampTabSize(merged.tabShellSizePt, TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, TAB_SHELL_DEFAULT_PT);
   merged.tabWidth = clampTabSize(merged.tabWidth, TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, TAB_WIDTH_DEFAULT_PX);
+  merged.tabMargin = clampTabSize(merged.tabMargin, TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_DEFAULT_PX);
+  merged.tabCornerRadius = clampTabSize(merged.tabCornerRadius, TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, TAB_RADIUS_DEFAULT_PX);
   // The pane bar's text size, within Settings' range (the old `paneHeaderHeight` is not a key: dropped).
   merged.paneBarTextSizePt = clampTabSize(merged.paneBarTextSizePt, PANE_BAR_TEXT_MIN_PT, PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_DEFAULT_PT);
   merged.allowPageContent = contentModeOf(merged.allowPageContent);

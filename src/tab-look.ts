@@ -1,11 +1,13 @@
 /**
- * The tabs' look from Settings: the title's size (0: no title), the shell line's, a tab's width, and the
- * height the tabs and the strip take from the two sizes (titlebar.css reads them as `--tp-tab-*`).
+ * The tabs' look from Settings: the title's size (0: no title), the shell line's, a tab's width, the tabs'
+ * margin and corners, and the height the tabs and the strip take from the two sizes and the margin
+ * (titlebar.css reads them as `--tp-tab-*`).
  *
  * A tab is as tall as its lines (each 1.2 times its font's size, the title's none at 0) rounded up to a
- * whole pixel, and TAB_PAD_Y above and below; the strip is TAB_GAP_PX more, the gap above the tabs, and
- * the tabs run flush into the pane bar below. At the defaults (title 9 pt, shell 6 pt) that is a 27 px tab
- * in a 29 px strip (11 pt and 8 pt, the sizes before, were a 34 px tab in a 36 px strip). The frame may keep the strip taller (frame.ts: the system's
+ * whole pixel, and TAB_PAD_Y above and below; the strip is Tab margin more, the room above the tabs (and
+ * left of the first), and the tabs run flush into the pane bar below. At the defaults (title 9 pt, shell
+ * 6 pt, margin 4 px) that is a 27 px tab in a 31 px strip (11 pt and 8 pt with a 2 px margin, the sizes
+ * before, were a 34 px tab in a 36 px strip). The frame may keep the strip taller (frame.ts: the system's
  * caption buttons, the Mac's title bar), never shorter.
  */
 
@@ -15,8 +17,6 @@ const PT_PX = 4 / 3;
 const LINE = 1.2;
 /** Above and below a tab's lines. */
 const TAB_PAD_Y = 1.5;
-/** The gap above the tabs (titlebar.css `--tp-tab-gap`). */
-const TAB_GAP_PX = 2;
 
 /** The title's size: 9 pt by default (the owner's; 11 pt before, 2 pt over the tab's 12 px). */
 export const TAB_TITLE_DEFAULT_PT = 9;
@@ -32,6 +32,17 @@ export const TAB_SHELL_DEFAULT_PT = 6;
 export const TAB_WIDTH_MIN_PX = 16;
 export const TAB_WIDTH_MAX_PX = 256;
 export const TAB_WIDTH_DEFAULT_PX = 128;
+/**
+ * Tab margin: the room above the tabs and left of the first (titlebar.css `--tp-tab-gap`), 4 px by default
+ * (2 px, fixed, before). The 1 px line between neighbouring tabs is not it.
+ */
+export const TAB_MARGIN_MIN_PX = 1;
+export const TAB_MARGIN_MAX_PX = 8;
+export const TAB_MARGIN_DEFAULT_PX = 4;
+/** Tab corner round: the radius of a tab's two upper corners (titlebar.css `--tp-tab-radius`), 6 px by default. */
+export const TAB_RADIUS_MIN_PX = 0;
+export const TAB_RADIUS_MAX_PX = 16;
+export const TAB_RADIUS_DEFAULT_PX = 6;
 /** The least a tab is tall: with neither line shown, 8 px. */
 const TAB_MIN_HEIGHT_PX = 8;
 
@@ -50,11 +61,11 @@ export function tabHeight(titlePt: number, shellPt: number): number {
 }
 
 /**
- * The strip's height the tabs want: a tab's and the gap above it.
+ * The strip's height the tabs want: a tab's and the margin above it.
  * @internal Exported for its tests.
  */
-export function tabStripHeight(titlePt: number, shellPt: number): number {
-  return tabHeight(titlePt, shellPt) + TAB_GAP_PX;
+export function tabStripHeight(titlePt: number, shellPt: number, marginPx = TAB_MARGIN_DEFAULT_PX): number {
+  return tabHeight(titlePt, shellPt) + marginPx;
 }
 
 /**
@@ -73,6 +84,8 @@ interface TabLookSettings {
   tabTitleSizePt: number;
   tabShellSizePt: number;
   tabWidth: number;
+  tabMargin: number;
+  tabCornerRadius: number;
 }
 
 /** The look on the page: the `--tp-tab-*` tokens and `tp-tab-no-title` on the root; the strip's height wanted. */
@@ -82,7 +95,9 @@ export function applyTabLook(settings: TabLookSettings, root: HTMLElement = docu
   root.style.setProperty('--tp-tab-width', `${settings.tabWidth}px`);
   root.style.setProperty('--tp-tab-close-size', `${closeButtonSize(settings.tabShellSizePt, settings.tabTitleSizePt)}px`);
   root.style.setProperty('--tp-tab-pad-y', `${TAB_PAD_Y}px`);
+  root.style.setProperty('--tp-tab-gap', `${settings.tabMargin}px`);
+  root.style.setProperty('--tp-tab-radius', `${settings.tabCornerRadius}px`);
   root.classList.toggle('tp-tab-no-title', settings.tabTitleSizePt <= 0);
   root.classList.toggle('tp-tab-no-shell', settings.tabShellSizePt <= 0);
-  return tabStripHeight(settings.tabTitleSizePt, settings.tabShellSizePt);
+  return tabStripHeight(settings.tabTitleSizePt, settings.tabShellSizePt, settings.tabMargin);
 }
