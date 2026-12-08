@@ -1448,7 +1448,7 @@ export class TabManager {
 
   /**
    * Tab `tabId`'s icon: its shell's (`tabShellOf`), followed as its focused pane changes and as the shells
-   * files change; the generic one while none is found.
+   * files change; the stand-in (shell-picker.ts) while none is found.
    */
   private showShellIcon(tabId: string): void {
     listShells().then((listed) => {

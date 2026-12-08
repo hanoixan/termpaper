@@ -30,7 +30,7 @@ describe("the launch window's shell icons", () => {
     document.body.innerHTML = '';
   });
 
-  it('come before each shell, the generic one for a shell with none', () => {
+  it('come before each shell, the stand-in for a shell the app gave none', () => {
     const icon = 'data:image/png;base64,iVBORw0KGgo=';
     void chooseLaunch(options({ shells: [{ ...SHELLS[0]!, iconUrl: icon }, SHELLS[1]!] }));
     const shells = Array.from(document.querySelectorAll<HTMLButtonElement>('.launch-shells .launch-button'));

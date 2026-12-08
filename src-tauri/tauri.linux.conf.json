@@ -1,8 +1,7 @@
 {
   "bundle": {
     "resources": {
-      "shells/linux.json": "shells/shells.json",
-      "shells/icons/*.svg": "shells/icons/"
+      "shells/linux.json": "shells/shells.json"
     },
     "targets": [
       "deb",

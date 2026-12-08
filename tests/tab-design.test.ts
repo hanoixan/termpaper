@@ -20,7 +20,7 @@ import { TabManager } from '../src/tab-manager';
 import { SCROLL_SETTLE_MS, TabHover } from '../src/tab-hover';
 import { fitLine, fullText } from '../src/tab-fit';
 import { getSettings, parseSettings } from '../src/settings';
-import { GENERIC_SHELL_ICON, shellsChanged } from '../src/shell-picker';
+import { FALLBACK_SHELL_ICON, shellsChanged } from '../src/shell-picker';
 import { installFakeTree, made, setUpPage } from './fixtures/tab-harness';
 
 const css = (file: string) => readFileSync(resolve(__dirname, '../src/styles', file), 'utf8');
@@ -79,7 +79,7 @@ describe('a tab', () => {
     shellsChanged();
     await vi.waitFor(() => {
       const icons = [...document.querySelectorAll<HTMLImageElement>('.tab-shell-icon')];
-      expect(icons.map((i) => i.getAttribute('src'))).toEqual([ICON('bmV3'), GENERIC_SHELL_ICON]);
+      expect(icons.map((i) => i.getAttribute('src'))).toEqual([ICON('bmV3'), FALLBACK_SHELL_ICON]);
     });
   });
 

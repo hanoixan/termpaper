@@ -1,8 +1,8 @@
 {
   "name": "shells-file",
-  "title": "A user's shells file adds a shell, with its icon, to + and [+]; a bad one leaves Termpaper's",
-  "description": "Settings' Shells file names a shells file (reference/designs/shell-config.md) in the check's assets: its shell, with arguments and a variable, is listed under + and [+] beside Termpaper's own, and starts with them. A file that is not JSON adds nothing: Termpaper's shells stay, and the list says the shells file has problems. All automatic, through the page's own events, with no window focused (run with -AutoOnly).",
-  "watches": ["src/shell-picker.ts", "src/new-dropdown-menu.ts", "src/settings-panel.ts", "src-tauri/src/shell.rs", "src-tauri/src/shell_config.rs", "src-tauri/shells/*.json", "src-tauri/shells/icons/*.svg", "harness/checks/assets/icons/shells-check.png", "harness/checks/assets/shells-extra.json", "harness/checks/assets/shells-bad.json"],
+  "title": "A user's shells file adds a shell, with its icon, to + and [+]; one with none gets one made from its name; a bad one leaves Termpaper's",
+  "description": "Settings' Shells file names a shells file (reference/designs/shell-config.md) in the check's assets: its shell, with arguments and a variable, is listed under + and [+] beside Termpaper's own, and starts with them; its shell that names no icon gets one made from its name, a file in the config folder's shell-icons, shown in its tab, and made again when deleted. A file that is not JSON adds nothing: Termpaper's shells stay, and the list says the shells file has problems. All automatic, through the page's own events, with no window focused (run with -AutoOnly).",
+  "watches": ["src/shell-picker.ts", "src/new-dropdown-menu.ts", "src/settings-panel.ts", "src-tauri/src/shell.rs", "src-tauri/src/shell_config.rs", "src-tauri/shells/*.json", "src-tauri/src/shell_icon.rs", "src/tab-manager.ts", "src/dev-harness/bridge.ts", "harness/checks/assets/icons/shells-check.png", "harness/checks/assets/shells-extra.json", "harness/checks/assets/shells-bad.json"],
   "dependsOn": ["settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
@@ -22,7 +22,7 @@
     {
       "id": "added",
       "title": "The shells file's shell is listed and starts with its arguments",
-      "text": "Shells file is set to the check's shells-extra.json. Within a few seconds + lists Shells File Check after Termpaper's shells, with no problems notice; each of Termpaper's shells shows its shipped SVG icon, and Shells File Check the PNG beside its shells file; chosen, it opens a tab whose shell echoes shells-file-check-ok, made of its arguments and its variable.",
+      "text": "Shells file is set to the check's shells-extra.json. Within a few seconds + lists Shells Icon Check and Shells File Check after Termpaper's shells, with no problems notice; each of Termpaper's shells, and Shells Icon Check, which names no icon, shows an SVG icon made from its name, and Shells File Check the PNG beside its shells file; chosen, it opens a tab whose shell echoes shells-file-check-ok, made of its arguments and its variable.",
       "kind": "auto",
       "run": [
         { "method": "settings.set", "params": { "key": "shellsFile", "value": "{{checks}}/assets/shells-extra.json" } },
@@ -36,6 +36,26 @@
         { "method": "ui.state", "expect": "\"index\":1" }
       ],
       "verify": "A second tab, its pane showing shells-file-check-ok above a prompt.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "made-icon",
+      "title": "A shell that names no icon gets one made from its name, in a file, shown in its tab",
+      "text": "Shells Icon Check, in the same shells file, names no icon. Chosen from +, it opens a tab whose shell echoes shells-icon-check. The harness reads the config folder's shell-icons/shells-icon-check.svg: there, an SVG, the very icon the app lists for the shell, and the one its tab shows left of its title (the tab's icon's text the shell's name). Termpaper's own shell (Command Prompt on Windows, Bash elsewhere) has its made icon there too. The file deleted, the shells listed again: it is made again, the same icon, and the tab still shows it. The tab is closed.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.click", "params": { "selector": "#titlebar-new-dropdown .shell-item", "text": "Shells Icon Check" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^shells-icon-check\\s*$", "timeoutMs": 20000 } },
+        { "method": "ui.state", "expect": "\"index\":2" },
+        { "method": "app.shellIcon", "params": { "name": "Shells Icon Check", "file": "shells-icon-check.svg" }, "expect": "\"exists\":true,\"listedIsFile\":true,\"listedShell\":true,\"removed\":false,\"svg\":true,\"tabShows\":true,\"tabs\":1" },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab.active .tab-shell-icon" }, "expect": "\"src\":\"data:image/svg\\+xml;base64," },
+        { "method": "app.shellIcon", "params": { "name": "Command Prompt", "file": "command-prompt.svg" }, "expect": "\"exists\":true,\"listedIsFile\":true,\"listedShell\":true,\"removed\":false,\"svg\":true", "platforms": ["windows"] },
+        { "method": "app.shellIcon", "params": { "name": "Bash", "file": "bash.svg" }, "expect": "\"exists\":true,\"listedIsFile\":true,\"listedShell\":true,\"removed\":false,\"svg\":true", "platforms": ["linux", "macos"] },
+        { "method": "app.shellIcon", "params": { "name": "Shells Icon Check", "file": "shells-icon-check.svg", "remove": true }, "expect": "\"exists\":true,\"listedIsFile\":true,\"listedShell\":true,\"removed\":true,\"svg\":true,\"tabShows\":true,\"tabs\":1" },
+        { "method": "harness.shot" },
+        { "method": "tab.close" }
+      ],
+      "verify": "The third tab, Shells Icon Check's, with its made icon left of its title: Command Prompt's drive glyph on Windows, where its program is cmd.exe; a letter S on a coloured box on Linux and macOS, where it is /bin/sh.",
       "shots": { "windows": "main" }
     },
     {

@@ -63,7 +63,8 @@ pub struct Shell {
     pub env: Vec<(String, String)>,
     /// The icon as its file wrote it.
     pub icon: Option<String>,
-    /// The icon's file (`icon_path`); None for the generic icon (none named, or not usable: `load`).
+    /// The icon's file (`icon_path`); None when none is named, or the one named is not usable (`load`):
+    /// the shell then takes one made from its name (shell.rs `made_icons`).
     pub icon_file: Option<PathBuf>,
     /// What a pane, a window set or Settings' Default shell keeps for it (`reference_of`).
     pub reference: String,
@@ -410,8 +411,9 @@ fn with_icon_base(mut entries: Vec<Entry>, dir: Option<&Path>) -> Vec<Entry> {
 
 /// The shells offered from the shipped file's text (the installed copy, else `BUILT_IN`) and the user's
 /// file, and every problem found. A user file that cannot be read or parsed adds nothing: the shipped
-/// shells are offered as they are. An icon that `check_icon` refuses is the generic one, with a problem;
-/// so is an icon a file names that cannot be found, but for the built-in copy's (it has no folder).
+/// shells are offered as they are. An icon that `check_icon` refuses is a problem, and the shell takes one
+/// made from its name (shell.rs `made_icons`); so is an icon a file names that cannot be found, but for the
+/// built-in copy's (it has no folder).
 pub fn load(
     files: Files,
     platform: &str,
@@ -462,7 +464,7 @@ pub fn load(
         if let Some(file) = &shell.icon_file {
             if let Err(why) = check_icon(file) {
                 problems.push(format!(
-                    "shell \"{}\": its icon {}: {why}: the generic icon instead",
+                    "shell \"{}\": its icon {}: {why}: one made from its name instead",
                     shell.id,
                     file.display()
                 ));
@@ -770,11 +772,11 @@ mod tests {
         };
         let (built_in, problems) = load(built_in, PLATFORM, everywhere, no_icons);
         assert_eq!(shells, built_in);
-        // The built-in copy has no folder: its icons are the generic one, and that is no problem.
+        // The shipped shells name no icon: theirs are made from their names (shell.rs `made_icons`).
         assert!(problems.is_empty(), "{problems:?}");
         assert!(built_in
             .iter()
-            .all(|s| s.icon.is_some() && s.icon_file.is_none()));
+            .all(|s| s.icon.is_none() && s.icon_file.is_none()));
     }
 
     #[test]
@@ -835,7 +837,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_or_unusable_icon_is_the_generic_one_and_a_problem() {
+    fn a_missing_or_unusable_icon_is_a_problem_and_none_taken() {
         let dir =
             std::env::temp_dir().join(format!("termpaper-icons-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("icons")).unwrap();
@@ -874,26 +876,24 @@ mod tests {
         assert_eq!(problems.len(), 3, "{problems:#?}");
         assert!(problems
             .iter()
-            .all(|p| p.ends_with("the generic icon instead")));
+            .all(|p| p.ends_with("one made from its name instead")));
         assert!(problems[1].contains("larger than 256 KB"));
         assert!(problems[2].contains("not an .svg or .png file"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn the_shipped_files_name_icons_that_are_there() {
+    fn the_shipped_files_name_no_icons_theirs_are_made() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("shells");
         for file in ["windows", "linux", "macos"] {
             let text = std::fs::read_to_string(dir.join(format!("{file}.json"))).unwrap();
             let (entries, _) = parse(&text, file).unwrap();
+            assert!(!entries.is_empty(), "{file}");
             for e in entries {
-                let icon = e
-                    .icon
-                    .unwrap_or_else(|| panic!("{file}: {} has no icon", e.id));
-                let path = icon_path(&icon, Some(&dir)).unwrap();
-                check_icon(&path).unwrap_or_else(|why| panic!("{file}: {}: {why}", path.display()));
+                assert_eq!(e.icon, None, "{file}: {}", e.id);
             }
         }
+        assert!(!dir.join("icons").exists(), "no icons are shipped");
     }
 
     #[test]

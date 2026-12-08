@@ -24,7 +24,31 @@ pub struct Listing {
 pub fn list(app: &tauri::AppHandle) -> Listing {
     let data = crate::config::data_dir(app).ok();
     let user_file = data.as_deref().map(user_file_in);
-    load(shipped_file(app), user_file)
+    let mut listing = load(shipped_file(app), user_file);
+    if let Some(data) = &data {
+        made_icons(&mut listing.shells, &data.join(crate::shell_icon::DIR));
+    }
+    listing
+}
+
+/// Each shell with no icon of its own (none named, or the one named cannot be used: `load`) takes the one
+/// made from its name, in `dir` (the config folder's `shell-icons`): written the first time, or should the
+/// file be gone, else used as it is (shell_icon.rs). One that cannot be written shows the page's stand-in.
+pub fn made_icons(shells: &mut [Shell], dir: &Path) {
+    for shell in shells.iter_mut().filter(|s| s.icon_file.is_none()) {
+        match crate::shell_icon::ensure(dir, &shell.name, &shell.id, &shell.command) {
+            Ok(path) => shell.icon_file = Some(path),
+            Err(e) => {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| {
+                    crate::applog::warn(&format!(
+                        "shells: could not write an icon in {}: {e}",
+                        dir.display()
+                    ))
+                });
+            }
+        }
+    }
 }
 
 /// `list` from these files.
@@ -186,8 +210,8 @@ fn locate(command: &str) -> Option<String> {
 }
 
 /// A shell's icon file as a `data:` URL the page shows as an image: only a file a shells file names
-/// (`Shell::icon_file`, checked by `shell_config::check_icon`), never a path the page asks for. None when
-/// it cannot be read now: the page shows the generic icon.
+/// (`Shell::icon_file`, checked by `shell_config::check_icon`) or one made for the shell (`made_icons`),
+/// never a path the page asks for. None when it cannot be read now: the page shows its stand-in.
 pub fn icon_data_url(path: &Path) -> Option<String> {
     use base64::Engine as _;
     let kind = shell_config::icon_type(path)?;
@@ -300,23 +324,77 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_files_icons_come_as_data_urls() {
+    fn the_shipped_shells_icons_are_made_on_first_use_and_come_as_data_urls() {
         let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("shells");
         let file = shipped.join(if cfg!(windows) {
             "windows.json"
         } else {
             "linux.json"
         });
-        let listing = load(Some(file), None);
+        let mut listing = load(Some(file), None);
         assert!(listing.problems.is_empty(), "{:?}", listing.problems);
+        assert!(listing.shells.iter().all(|s| s.icon_file.is_none()));
+        let dir = temp_dir().join(crate::shell_icon::DIR);
+        super::made_icons(&mut listing.shells, &dir);
         for shell in &listing.shells {
-            let icon = shell.icon_file.as_deref().expect("a shipped icon");
-            assert!(icon.starts_with(shipped.join("icons")));
+            let icon = shell.icon_file.as_deref().expect("a made icon");
+            assert_eq!(
+                icon,
+                dir.join(crate::shell_icon::file_name(&shell.name)),
+                "{}",
+                shell.name
+            );
             let url = super::icon_data_url(icon).expect("read");
             assert!(url.starts_with("data:image/svg+xml;base64,"), "{url}");
+            let svg = std::fs::read_to_string(icon).unwrap();
+            assert_eq!(
+                svg.trim_end(),
+                crate::shell_icon::icon_for(&shell.name, &shell.id, &shell.command).svg
+            );
         }
-        assert_eq!(super::icon_data_url(&shipped.join("icons/none.svg")), None);
+        assert_eq!(super::icon_data_url(&dir.join("none.svg")), None);
         assert_eq!(super::icon_data_url(&shipped.join("windows.json")), None);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_users_icon_wins_and_a_missing_one_takes_a_made_one() {
+        let dir = temp_dir();
+        std::fs::write(
+            dir.join("mine.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        )
+        .unwrap();
+        let user = dir.join("shells.json");
+        std::fs::write(
+            &user,
+            r#"{ "shells": [
+                { "id": "mine", "name": "Mine", "command": "mine-shell", "icon": "mine.svg", "onlyIfFound": false },
+                { "id": "gone", "name": "Gone Icon", "command": "gone-shell", "icon": "gone.svg", "onlyIfFound": false },
+                { "id": "plain", "name": "Plain Shell", "command": "plain-shell", "onlyIfFound": false }
+            ] }"#,
+        )
+        .unwrap();
+        let mut listing = load(None, Some(user));
+        // The missing icon is a problem, as before; the shell still gets one.
+        assert_eq!(listing.problems.len(), 1, "{:?}", listing.problems);
+        let made = dir.join(crate::shell_icon::DIR);
+        super::made_icons(&mut listing.shells, &made);
+        let file = |id: &str| {
+            listing
+                .shells
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .icon_file
+                .clone()
+                .unwrap()
+        };
+        assert_eq!(file("mine"), dir.join("mine.svg"));
+        assert_eq!(file("gone"), made.join("gone-icon.svg"));
+        assert_eq!(file("plain"), made.join("plain-shell.svg"));
+        assert!(!made.join("mine.svg").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -102,6 +102,7 @@ mod session;
 mod sessionbus;
 mod shell;
 mod shell_config;
+mod shell_icon;
 mod silent;
 // build.rs stages the installers' backgrounds with it; compiled here for its tests.
 #[cfg(test)]
@@ -1124,7 +1125,8 @@ fn list_shells(app: tauri::AppHandle) -> Vec<serde_json::Value> {
         .map(|s| {
             serde_json::json!({
                 "id": s.id, "name": s.name, "path": s.reference, "command": s.command,
-                // Its icon as a data: URL (shell.rs `icon_data_url`); null for the generic one.
+                // Its icon as a data: URL (shell.rs `icon_data_url`): its own, else the one made for it
+                // (`made_icons`); null when neither can be read.
                 "iconUrl": s.icon_file.as_deref().and_then(shell::icon_data_url),
             })
         })

@@ -65,18 +65,31 @@ The owner's follow-up: "Also define local relative paths to icons for each shell
 - An `icon` is relative to the folder of the shells file that names it (`shell_config::icon_path`): a shipped
   shell's to the installed `shells/` folder, a user's override or new shell's to the user's file. A full path
   is taken as it is. When a user entry changes only other fields, the shipped icon (and its folder) stays.
-- The shipped icons are original, plain glyphs in `src-tauri/shells/icons/` (a prompt in blue for PowerShell,
-  a lighter blue for Windows PowerShell, `C:\` for cmd, `$` for bash, `%` for zsh, a fish for fish, and
-  `generic.svg`), installed as `shells/icons/` through each platform's `bundle.resources`. SVG only: every
-  platform's webview draws it, so no PNG copies are needed.
-- The app checks each icon when it lists the shells (`check_icon`: an `.svg` or `.png` file of at most
-  256 KB). A missing or unusable icon is a problem, said as the others are, and the shell shows the generic
-  icon. The built-in copy of the shipped file has no folder: its shells show the generic icon, with no problem.
-- The page never loads a path. `list_shells` reads each checked icon and sends it as a `data:` URL
-  (`iconUrl`); the page takes only `data:image/svg+xml` or `data:image/png` (`shellIconUrl`), else the generic
-  icon, which is built into the page (`generic.svg?raw`). The images are `<img>`s, so an SVG's scripts never
-  run, and CSP's `img-src` already allows `data:`. The only files read are the ones a shells file names: the
-  shipped file's own, or what the user's own file names.
+- No icons are shipped (the owner's: "If a shell is added, and icons for it are not provided, do not show the
+  generic icon. Generate an icon file for the shell with an algorithm that is based on the shell name ... For
+  the currently provided shell icons, remove them, and generate them on first use (if missing)"). A shell whose
+  shells file names no icon, or names one that cannot be used, takes one made from its name (`shell_icon.rs`):
+  a 16x16 SVG in the style the shipped ones had (a box in a fill, its border a lighter tint, one glyph). Known
+  shells by name, id or program: the shipped icons' own looks, exactly (a prompt in blue for PowerShell, a
+  lighter blue for Windows PowerShell, `C:\` for cmd, `$` for bash, `%` for zsh, a fish for fish), and glyphs
+  of their own for Git Bash, Ubuntu, Debian, WSL, Nushell, Elvish, xonsh, SSH, Python, Node and Visual Studio's
+  developer shells. Any other: its first word's first letter (a `<text>` in the generic sans-serif), a fill
+  from a palette of twelve by an FNV-1a hash of its name, and a border (solid, none, double or dashed; round or
+  nearly square corners) by the hash too. The glyph is white or near black, whichever reads better: WCAG AA
+  (4.5:1) or more on every fill (tested).
+- A made icon is a file in the config folder's `shell-icons/`, named for the shell (`windows-powershell.svg`;
+  a name with no ASCII letter or digit, its hash): written whole the first time the shells are listed with it
+  missing (and again should it be deleted), else used as it is, so a user may change it (shell.rs
+  `made_icons`). An `icon` a shells file names always wins.
+- The app checks each icon a file names when it lists the shells (`check_icon`: an `.svg` or `.png` file of
+  at most 256 KB). A missing or unusable icon is a problem, said as the others are, and the shell takes the
+  one made from its name.
+- The page never loads a path. `list_shells` reads each checked or made icon and sends it as a `data:` URL
+  (`iconUrl`); the page takes only `data:image/svg+xml` or `data:image/png` (`shellIconUrl`). Its stand-in
+  (`FALLBACK_SHELL_ICON`, inline in shell-picker.ts) is only for what the app gave no icon: an image that does
+  not load, a shell it did not list (a path from `--shell`), an icon that could not be written. The images are
+  `<img>`s, so an SVG's scripts never run, and CSP's `img-src` already allows `data:`. The only files read are
+  the ones a shells file names and the made ones.
 - Shown before the name in the **+**/**[+]** list, the launch window, the shell picker (a split's, Pane
   Settings'), and beside Settings' **Default shell** (a `<select>` cannot hold images: the chosen shell's icon
   is shown before it). Not in native menus (macOS's menu bar and its **+** menus): their items take no images
