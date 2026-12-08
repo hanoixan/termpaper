@@ -654,6 +654,8 @@ mod live {
                 "windowSet.place" => window_set_place(app, &params),
                 // The links the app was asked to open, taken instead of opened (links.rs).
                 "app.links" => Ok(links(&params)),
+                // macOS: URLs the system opened with Termpaper, given to the handler RunEvent::Opened calls.
+                "app.opened" => opened(app, &params),
                 "log.read" => log_read(&params),
                 // With `update`, as for an update: every window saved to come back, then closed (updates.rs).
                 "app.quit" if params["update"] == json!(true) => quit_for_update(app),
@@ -675,6 +677,49 @@ mod live {
                 let _ = quit(app);
             }
         }
+    }
+
+    /// `app.opened`: `urls` handed to open_with.rs's handler, as macOS's RunEvent::Opened hands them (Finder's
+    /// Open With, `open -a`, a terminal URL): each one's command, or why it runs nothing (`runs`), and on macOS,
+    /// unless `dry`, a window opened for each that runs something (`opened`). The handler is macOS's alone.
+    fn opened(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let texts = params["urls"]
+            .as_array()
+            .ok_or("app.opened needs urls")?
+            .iter()
+            .map(|u| u.as_str().map(str::to_string).ok_or("app.opened's urls are strings"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let urls = texts
+            .iter()
+            .map(|t| tauri::Url::parse(t).map_err(|e| RpcError::failed(format!("not a URL: {t}: {e}"))))
+            .collect::<Result<Vec<_>, _>>()?;
+        let executable = |p: &std::path::Path| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = p;
+                false
+            }
+        };
+        let runs: Vec<Value> = urls
+            .iter()
+            .map(|u| match crate::open_with::run_for(u, executable) {
+                Ok(run) => json!({ "command": run.command }),
+                Err(why) => json!({ "refused": why }),
+            })
+            .collect();
+        let dry = params["dry"] == json!(true);
+        #[cfg(target_os = "macos")]
+        if !dry {
+            crate::open_with::open(app, &urls);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = app;
+        Ok(json!({ "opened": cfg!(target_os = "macos") && !dry, "runs": runs }))
     }
 
     /// Whether Termpaper and each pane's shell have Windows' Redirection Guard on (null where it cannot

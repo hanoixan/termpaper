@@ -1,7 +1,7 @@
 {
   "name": "line-feed-placement",
   "title": "Line feed content: its rectangle, reserved rows, order and blending",
-  "description": "Line feed content placed by ct, cb, cl and cr (RFC 8.2), reserving rows only where both row edges count from the anchor (8.3), under the text by default or over it with ov, with a texture's blend keys (8.4), and freezing only what was on the screen (8.5). A probe (assets/placement_pages.py) places four items: three reserved rows under the text, an end-tied footer over the latest output, a badge of its page's own size, and a page stating its size fitted into reserved rows with nf. The automatic steps read their boxes in cells, under or over, the pane's transparent default background and the cells the renderer is told are masked or hidden (pane.placement), hear placed for the footer and again on a resize (a split), see the items end (stills, the footer removed) and a screen clear take the stills. The GPU self-test's content scenes (contentMasks, contentNoFg, contentSelection, contentOverlap, contentLookUnchanged: scripts/self-test.ps1 -Suite canvas) check the renderer's pixels. Run with --auto-only: no window takes the focus. Without it, hand steps follow for what only eyes can judge.",
+  "description": "Line feed content placed by ct, cb, cl and cr (RFC 8.2), reserving rows only where both row edges count from the anchor (8.3), under the text by default or over it with ov, with a texture's blend keys (8.4), and freezing only what was on the screen (8.5). A probe (assets/placement_pages.py) places four items: three reserved rows under the text, an end-tied footer over the latest output, a badge of its page's own size, and a page stating its size fitted into reserved rows with nf. The automatic steps read their boxes in cells, under or over, the pane's transparent default background and the cells the renderer is told are masked or hidden (pane.placement), hear placed for the footer and again on a resize (a split), see the items end (stills, the footer removed) and a screen clear take the stills. The GPU self-test's content scenes (contentMasks, contentNoFg, contentSelection, contentOverlap, contentLookUnchanged: scripts/self-test.ps1 -Suite canvas) check the renderer's pixels. Run with --auto-only: no window takes the focus. Without it, hand steps follow for what only eyes can judge. Then (tint, collapse, screen-capture) a tinted item (tn) drawn from snapshots of its page, the rows an l=r item leaves collapsed at the next prompt where the shell allows it (src/collapse.ts), and Frozen Content Capture's Screen capture freezing ended items (assets/tint_collapse.py, placement_pages.py again).",
   "watches": [
     "src/segment-manager.ts",
     "src/protocol/placement.ts",
@@ -9,7 +9,11 @@
     "src/styles/panes.css",
     "vendor/xterm/addon-webgl/WebglRenderer.ts",
     "vendor/xterm/addon-webgl/RectangleRenderer.ts",
-    "harness/checks/assets/placement_pages.py"
+    "harness/checks/assets/placement_pages.py",
+    "src/collapse.ts",
+    "src/freeze/**",
+    "src-tauri/src/capture.rs",
+    "harness/checks/assets/tint_collapse.py"
   ],
   "dependsOn": [
     "pages",
@@ -240,11 +244,454 @@
       "verify": "Three stills, then none."
     },
     {
+      "id": "tint",
+      "title": "A tinted item (tn) is drawn from snapshots of its page, taken again as its page changes",
+      "text": "The probe (assets/tint_collapse.py tint) places a page with tn in three reserved rows, whose text changes every 250 ms by its document alone. Its cells are drawn as its tint (the renderer is told a texture per tinted item, and the cells it covers), the glyphs over it hidden (tn implies nf), its own frame transparent (laid out for input only), and a new snapshot is taken as the page changes (more than four in 3 s; at most ten a second, RFC B.1). When the probe ends the item freezes to a still, shown by its last tint. Then the screen is cleared.",
+      "kind": "auto",
+      "watches": [
+        "src/protocol/handlers/line-feed.ts",
+        "src/protocol/placement.ts",
+        "src/segment-manager.ts",
+        "src/freeze/page-render.ts",
+        "vendor/xterm/addon-webgl/**",
+        "harness/checks/assets/tint_collapse.py"
+      ],
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "py \"{{checks}}\\assets\\tint_collapse.py\" tint 6"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "python3 \"{{checks}}/assets/tint_collapse.py\" tint 6"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^probe-ready-tint",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "pane.placement",
+          "params": {
+            "pane": 0
+          },
+          "expect": "\"tints\":\\[\\{\"cells\":[1-9]\\d*,\"snapshots\":[1-9]\\d*\\}\\]",
+          "note": "the tinted item has no snapshot, or no cells drawn as its tint"
+        },
+        {
+          "method": "pane.placement",
+          "params": {
+            "pane": 0
+          },
+          "expect": "\"hidden\":[1-9]\\d*",
+          "note": "tn did not hide the glyphs over it (nf)"
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": ".termpaper-content-item iframe",
+            "styles": [
+              "opacity"
+            ]
+          },
+          "expect": "\"opacity\":\"0\"",
+          "note": "the tinted page's own frame shows (it should be seen only as its tint)"
+        },
+        {
+          "method": "harness.shot",
+          "params": {
+            "window": "main",
+            "name": "tint"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "pane.placement",
+          "params": {
+            "pane": 0
+          },
+          "expect": "\"tints\":\\[\\{\"cells\":[1-9]\\d*,\"snapshots\":([5-9]|\\d{2,})\\}\\]",
+          "note": "the page changed, but no new snapshots of it were taken"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^probe-done-tint",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "pane.placement",
+          "params": {
+            "pane": 0
+          },
+          "expect": "\"items\":\\[\\{[^}]*\"still\":true,\"under\":true\\}\\].*\"tints\":\\[\\{\"cells\":[1-9]\\d*,",
+          "note": "the ended tinted item did not freeze to a still showing its last tint"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "cls"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "clear"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "Text 'tinted n' in the shot, in the cells' foreground colour, with no glyphs over it."
+    },
+    {
+      "id": "collapse",
+      "title": "Rows an l=r item leaves collapse at the shell's next prompt where the shell allows it, and the shell stays in step",
+      "text": "The probe (assets/tint_collapse.py collapse) prints collapse-before, places an l=r page in three reserved rows, prints collapse-after and ends: the page goes and its rows are left blank (spec 3.1). At the shell's next prompt mark (Termpaper's own prompt hook) the blank rows are deleted where src/collapse.ts collapseAllowed says the shell keeps in step: on Linux and macOS (no ConPTY); not under PowerShell on Windows (ConPTY keeps its own copy of the screen), where the three blank rows stay. Then a command typed at the prompt runs and prints on the line under it: the line editor is in step with the screen.",
+      "kind": "auto",
+      "watches": [
+        "src/collapse.ts",
+        "src/pane-services.ts",
+        "src/protocol/handlers/line-feed.ts",
+        "src/segment-manager.ts",
+        "harness/checks/assets/tint_collapse.py"
+      ],
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "py \"{{checks}}\\assets\\tint_collapse.py\" collapse 1"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "python3 \"{{checks}}/assets/tint_collapse.py\" collapse 1"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^probe-done-collapse",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "pane": 0
+          },
+          "expect": "(?m)^collapse-before *\\ncollapse-after *$",
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ],
+          "note": "the blank rows the l=r item left were not collapsed at the prompt"
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "pane": 0
+          },
+          "expect": "(?m)^collapse-before *\\n( *\\n){3}collapse-after *$",
+          "platforms": [
+            "windows"
+          ],
+          "note": "under PowerShell (ConPTY) the l=r item's three blank rows should stay"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "echo collapse-step-{{run}}"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^collapse-step-{{run}} *$",
+            "timeoutMs": 10000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "pane": 0
+          },
+          "expect": "(?m)echo collapse-step-{{run}} *\\ncollapse-step-{{run}} *$",
+          "note": "the command's output is not on the line under the command: the shell is out of step with the screen"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "cls"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "clear"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "collapse-before and collapse-after next to each other (Linux, macOS) or three blank rows apart (Windows), and the echo under its command."
+    },
+    {
+      "id": "screen-capture",
+      "title": "Frozen Content Capture: Screen capture freezes ended content to a still of what was on the screen",
+      "text": "Settings' Frozen Content Capture is Page render by default; Screen capture is chosen in Settings. The placement probe runs again (assets/placement_pages.py 3): when it ends, its three l=f items freeze, each by a screen capture (src-tauri/src/capture.rs: WebView2's capture through DevTools on Windows, the web view's snapshot on macOS and Linux), none falling back to page render, and each still has a picture (not an empty box, not all transparent). Then Page render again, and the screen cleared.",
+      "kind": "auto",
+      "watches": [
+        "src/freeze/**",
+        "src-tauri/src/capture.rs",
+        "src/protocol/handlers/line-feed.ts",
+        "src/settings-panel.ts"
+      ],
+      "run": [
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 800
+          }
+        },
+        {
+          "method": "ui.scrollTo",
+          "params": {
+            "selector": "[data-key=\"frozenContentCapture\"]"
+          }
+        },
+        {
+          "method": "ui.query",
+          "params": {
+            "selector": "[data-key=\"frozenContentCapture\"] select"
+          },
+          "expect": "\"value\":\"page\"",
+          "note": "Frozen Content Capture is not Page render by default"
+        },
+        {
+          "method": "ui.set",
+          "params": {
+            "selector": "[data-key=\"frozenContentCapture\"] select",
+            "value": "screen"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        },
+        {
+          "method": "settings.get",
+          "expect": "\"frozenContentCapture\":\"screen\""
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "py \"{{checks}}\\assets\\placement_pages.py\" 3 screen"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "python3 \"{{checks}}/assets/placement_pages.py\" 3 screen"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^probe-done-screen",
+            "timeoutMs": 40000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 4000
+          }
+        },
+        {
+          "method": "pane.placement",
+          "params": {
+            "pane": 0
+          },
+          "expect": "\"freezes\":\\{\"none\":0,\"page\":\\d+,\"screen\":3\\}",
+          "note": "not every item was frozen by screen capture (some fell back to page render, or neither froze it)"
+        },
+        {
+          "method": "pane.placement",
+          "params": {
+            "pane": 0
+          },
+          "expect": "\"stills\":\\[\\{\"empty\":false,\"ink\":(1|0\\.(0[5-9]|[1-9]\\d?))\\},\\{\"empty\":false,\"ink\":(1|0\\.(0[5-9]|[1-9]\\d?))\\},\\{\"empty\":false,\"ink\":(1|0\\.(0[5-9]|[1-9]\\d?))\\}\\]",
+          "note": "a still is an empty box, or all transparent"
+        },
+        {
+          "method": "harness.shot",
+          "params": {
+            "window": "main",
+            "name": "screen-capture"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "frozenContentCapture",
+            "value": "page"
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "cls"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "clear"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        }
+      ],
+      "verify": "The three stills where the items were, looking as the items did."
+    },
+    {
       "id": "look",
       "title": "Text over a page under the text looks crisp, and the masked colours are right",
       "text": "Run python examples/masked.py and python examples/footer.py in a pane.",
       "kind": "manual",
       "verify": "In masked.py, with m=d the blue bar hides the striped page; with m=* the bar's blue is gone where the page is and its white text stays, crisp. The footer moves down with the output, its edges without flicker while it scrolls."
+    },
+    {
+      "id": "tint-look",
+      "title": "A tinted icon takes each row's colour",
+      "text": "Run python examples/tinted.py in a pane (python3 on Linux and macOS).",
+      "kind": "manual",
+      "verify": "A circle and a rounded rectangle over four rows of #: each row's part of them in that row's colour (red, green, yellow, cyan), no # glyphs inside the shapes, and the shapes' edges smooth."
     }
   ]
 }

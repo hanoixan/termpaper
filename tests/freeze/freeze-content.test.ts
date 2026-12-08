@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { defaultCapturers, freezeContent } from '../../src/freeze';
+import { defaultCapturers, freezeContent, freezesMade } from '../../src/freeze';
 import { CAPTURE_TIMEOUT_MS } from '../../src/freeze/policy';
 import { CaptureArea, ScreenCapture } from '../../src/freeze/screen-capture';
 import type { Still } from '../../src/freeze/still';
@@ -35,5 +35,15 @@ describe('freezeContent (spec 4)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('counts each still by the method that made it, and each freeze neither could make', async () => {
+    const before = { ...freezesMade };
+    const still = { bitmap: { close: vi.fn() } as unknown as ImageBitmap, width: 1, height: 1 } as Still;
+    const frame = document.createElement('iframe');
+    await freezeContent(frame, { width: 1, height: 1 }, 'screen', { page: async () => null, screen: async () => still });
+    await freezeContent(frame, { width: 1, height: 1 }, 'screen', { page: async () => still, screen: async () => null });
+    await freezeContent(frame, { width: 1, height: 1 }, 'page', { page: async () => null, screen: async () => null });
+    expect(freezesMade).toEqual({ page: before.page + 1, screen: before.screen + 1, none: before.none + 1 });
   });
 });

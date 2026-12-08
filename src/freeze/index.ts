@@ -12,7 +12,21 @@ export const defaultCapturers: Capturers = {
   screen: (frame, size) => screen.capture(frame, size),
 };
 
+/**
+ * The window's freezes so far: the stills each method made, and the freezes neither could (an empty box). The
+ * dev harness reads them (pane.placement) to tell which method froze a check's content.
+ */
+export const freezesMade = { page: 0, screen: 0, none: 0 };
+
 /** The still of ended content, by the method the setting picks, then the other; null for an empty box. */
-export function freezeContent(frame: HTMLIFrameElement, size: Size, method: CaptureMethod, capturers: Capturers = defaultCapturers): Promise<Still | null> {
-  return timedAsync('capture', () => freezeWith(frame, size, method, capturers));
+export async function freezeContent(frame: HTMLIFrameElement, size: Size, method: CaptureMethod, capturers: Capturers = defaultCapturers): Promise<Still | null> {
+  let made: CaptureMethod | null = null;
+  const counted = (which: CaptureMethod) => async (f: HTMLIFrameElement, s: Size) => {
+    const still = await capturers[which](f, s);
+    if (still) made = which;
+    return still;
+  };
+  const still = await timedAsync('capture', () => freezeWith(frame, size, method, { page: counted('page'), screen: counted('screen') }));
+  freezesMade[still && made ? made : 'none']++;
+  return still;
 }

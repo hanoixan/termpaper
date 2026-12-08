@@ -121,7 +121,19 @@ function layoutLine(node: ViewLeaf | SplitNode | null, marker: RegExp): string {
   return `(${node.children.map((c) => layoutLine(c, marker)).join(node.direction === 'vertical' ? '|' : '/')})`;
 }
 
-/** `pane.layout`: every tab's layout (`layoutLine`, panes named by `marker`), which is shown, and which pane has the keyboard. */
+/** Each split's shares of its room, in whole percents of the user's sizes, nested as `layoutLine` nests: `(50|25|25)`. */
+function sharesLine(node: ViewLeaf | SplitNode | null): string {
+  if (!node || node.kind === 'leaf') return '';
+  const total = node.sizes.reduce((a, b) => a + b, 0) || 1;
+  const own = node.sizes.map((s) => String(Math.round((s / total) * 100)));
+  const inner = node.children.map((c) => sharesLine(c)).filter((t) => t);
+  return `(${own.join(node.direction === 'vertical' ? '|' : '/')})${inner.join('')}`;
+}
+
+/**
+ * `pane.layout`: every tab's layout (`layoutLine`, panes named by `marker`), with `shares` each split's shares of
+ * its room (`sharesLine`), which is shown, and which pane has the keyboard.
+ */
 export function paneLayout(tabs: Tabs, params: Params) {
   const marker = new RegExp(typeof params.marker === 'string' ? params.marker : 'PD-[A-Z]', 'm');
   return {
@@ -130,6 +142,7 @@ export function paneLayout(tabs: Tabs, params: Params) {
       return {
         active: id === tabs.activeTab,
         layout: layoutLine(tree?.root ?? null, marker),
+        ...(params.shares === true ? { shares: sharesLine(tree?.root ?? null) } : {}),
         focused: tree?.focusedLeaf ? layoutLine(tree.focusedLeaf, marker) : null,
       };
     }),
