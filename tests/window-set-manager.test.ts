@@ -167,4 +167,40 @@ describe('the window set manager', () => {
     expect(q('.wsm-empty')!.textContent).toContain('New saves the windows open now');
     expect(button('Update').disabled).toBe(true);
   });
+
+  it('a refresh still listing when New is pressed leaves New shown (a set deleted, then New at once)', async () => {
+    const a = actions();
+    const manager = new WindowSetManager(a);
+    await manager.open();
+    // The folder watcher's refresh starts while the list shows; its list answers only after New is pressed.
+    let answer!: (sets: SetSummary[]) => void;
+    a.list.mockImplementationOnce(() => new Promise<SetSummary[]>((r) => { answer = r; }));
+    const refreshed = manager.refresh();
+    button('New').click();
+    await vi.waitFor(() => expect(q('.wsm-name-input')).not.toBeNull());
+    answer([]);
+    await refreshed;
+    expect(q('.wsm-name-input')).not.toBeNull();
+    expect(q('.wsm-list')).toBeNull();
+  });
+
+  it('a list answering after the manager moved on is not shown over the newer view', async () => {
+    const a = actions();
+    const manager = new WindowSetManager(a);
+    await manager.open();
+    // Yes deletes, then goes back to the list; before that list answers, the manager is closed, opened
+    // again and New pressed.
+    let answer!: (sets: SetSummary[]) => void;
+    all<HTMLButtonElement>('.wsm-delete')[0]!.click();
+    a.list.mockImplementationOnce(() => new Promise<SetSummary[]>((r) => { answer = r; }));
+    button('Yes').click();
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    manager.close();
+    await manager.open();
+    button('New').click();
+    await vi.waitFor(() => expect(q('.wsm-name-input')).not.toBeNull());
+    answer([]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(q('.wsm-name-input')).not.toBeNull();
+  });
 });

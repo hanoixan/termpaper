@@ -46,6 +46,12 @@ export class WindowSetManager {
   private selected: string | null = null;
   /** What Escape does now: back to the list from New or a question, else close. */
   private back: (() => void) | null = null;
+  /**
+   * Which view the manager last moved to: each move (the list, New, a question, closing) takes the next
+   * number, and a view whose answer comes after a later move is not shown. Without it, the folder
+   * watcher's refresh (a set just deleted) could draw the list over New pressed while it was listing.
+   */
+  private view = 0;
   /** What had the keyboard when the manager opened: it gets it back when it closes. */
   private returnFocus: Element | null = null;
 
@@ -96,6 +102,7 @@ export class WindowSetManager {
   }
 
   close(): void {
+    this.view++;
     this.overlay?.remove();
     this.overlay = null;
     this.dialog = null;
@@ -108,7 +115,11 @@ export class WindowSetManager {
   /** The list again (a set changed on disk, from another window or by hand), as it was shown. */
   async refresh(): Promise<void> {
     if (!this.dialog?.querySelector('.wsm-list')) return;
-    await this.showList();
+    // Not a move of its own: it redraws the list only if nothing else was shown meanwhile.
+    const at = this.view;
+    const sets = await this.actions.list();
+    if (at !== this.view || !this.dialog?.querySelector('.wsm-list')) return;
+    this.showListOf(sets);
   }
 
   private heading(text: string, closeButton: boolean): HTMLElement {
@@ -139,7 +150,13 @@ export class WindowSetManager {
 
   /** The sets, New, Update and Auto-update. */
   private async showList(): Promise<void> {
-    this.sets = await this.actions.list();
+    const at = ++this.view;
+    const sets = await this.actions.list();
+    if (at === this.view) this.showListOf(sets);
+  }
+
+  private showListOf(sets: SetSummary[]): void {
+    this.sets = sets;
     const dialog = this.dialog;
     if (!dialog) return;
     this.back = null;
@@ -249,6 +266,7 @@ export class WindowSetManager {
   private askDelete(name: string): void {
     const dialog = this.dialog;
     if (!dialog) return;
+    this.view++;
     const toList = () => { this.showList().catch((e) => log.warn('window-set', 'Could not list the window sets:', e)); };
     this.back = toList;
     const text = document.createElement('div');
@@ -267,9 +285,10 @@ export class WindowSetManager {
 
   /** New: the windows open now, checked; a name; Create and Cancel. */
   private async showNew(): Promise<void> {
+    const at = ++this.view;
     const [windows, taken] = await Promise.all([this.actions.windows(), this.actions.taken()]);
     const dialog = this.dialog;
-    if (!dialog) return;
+    if (!dialog || at !== this.view) return;
     const toList = () => { this.showList().catch((e) => log.warn('window-set', 'Could not list the window sets:', e)); };
     this.back = toList;
 
