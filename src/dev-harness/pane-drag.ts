@@ -75,12 +75,36 @@ function targetPoint(tabs: Tabs, to: Params): { x: number; y: number } {
 }
 
 /**
+ * What this page has shown of a drag from another window since `watchMarks` began: the edge of a pane's half
+ * it showed last (null for none), and whether the strip's marker showed. A drag's marks come and go between
+ * the harness's calls, so they are watched as they change.
+ */
+let marks: { edge: string | null; placeholder: boolean } | null = null;
+let markWatch: MutationObserver | null = null;
+
+/** Watching what this page shows of a drag (`marks`), from now. */
+function watchMarks(): void {
+  markWatch?.disconnect();
+  const seen = { edge: null as string | null, placeholder: false };
+  marks = seen;
+  const look = () => {
+    const edge = document.querySelector<HTMLElement>('.pane-drop-half')?.dataset.edge;
+    if (edge) seen.edge = edge;
+    if (strip().querySelector('.tab-drag-placeholder')) seen.placeholder = true;
+  };
+  markWatch = new MutationObserver(look);
+  markWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-edge'] });
+}
+
+/**
  * `pane.dropPoint`: where to drop on this window (`to`, as `pane.dragTo` takes it), in the page's CSS px, with
- * the page's width to scale a logical point by, and how many tabs and panes it has.
+ * the page's width to scale a logical point by, and how many tabs and panes it has. With `watch`, what it
+ * shows of a drag is watched from now; `seen`, what it has shown since (`marks`), null with no watch.
  */
 export function dropPoint(tabs: Tabs, params: Params) {
   const { x, y } = targetPoint(tabs, (params.to ?? {}) as Params);
-  return { x, y, innerWidth: window.innerWidth, ...counts(tabs) };
+  if (params.watch === true) watchMarks();
+  return { x, y, innerWidth: window.innerWidth, seen: marks ? { ...marks } : null, ...counts(tabs) };
 }
 
 function counts(tabs: Tabs) {
@@ -129,8 +153,11 @@ const ev = (type: string, x: number, y: number, sx: number, sy: number, buttons:
  * `pane.dragTo`: what `drag` names, dragged by the page's own mouse events and let go:
  * - `drag`: `{ tab }`, tab `tab` of the strip by its title; `{ pane }`, pane `pane` of the shown tab by its bar.
  * - Where: `to` in this window (`targetPoint`), or with `screenX`, `screenY`, off this page (the release's
- *   point outside it, the screen point that one), for the window under that point.
+ *   point outside it, the screen point that one), for the window under that point; with `clientX`, `clientY`
+ *   too, the point off this page is that (where no window knows its place, the window under it is found by
+ *   it: drag-screen.ts).
  * - `springTab`: first rest on tab `springTab` of the strip until it is shown (a pane only); `to` is then in it.
+ * - `restMs`: how long the pointer rests there before the release (300 ms off the page, 50 in it).
  * - `esc`: Esc pressed before the release.
  * - `click`: a press and release without moving (a click on the bar is no drag).
  * What the page showed just before the release (`shown`: the half's edge, its box, the splitter's; whether the
@@ -177,8 +204,8 @@ export async function dragTo(tabs: Tabs, params: Params) {
   const offPage = typeof params.screenX === 'number' && typeof params.screenY === 'number';
   if (offPage) {
     // Off the page, as a real pointer over another window (or none) is.
-    x = window.innerWidth + 200;
-    y = Math.min(window.innerHeight - 4, f.bottom + 120);
+    x = typeof params.clientX === 'number' ? params.clientX : window.innerWidth + 200;
+    y = typeof params.clientY === 'number' ? params.clientY : Math.min(window.innerHeight - 4, f.bottom + 120);
     sx = params.screenX as number;
     sy = params.screenY as number;
   } else {
@@ -191,7 +218,7 @@ export async function dragTo(tabs: Tabs, params: Params) {
     document.dispatchEvent(ev('mousemove', x, y, sx, sy, 1));
     await pause(60);
   }
-  await pause(offPage ? 300 : 50);
+  await pause(typeof params.restMs === 'number' ? params.restMs : offPage ? 300 : 50);
   const shown = shownMark();
   if (params.esc === true) {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
