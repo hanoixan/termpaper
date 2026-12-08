@@ -59,7 +59,7 @@ Settings rows no check reached, and what was added (new check `settings-effects`
 | Row | Steps added |
 |---|---|
 | Terminal padding | `padding`: the slider moved, the terminal's padding follows |
-| Show pane bar only on hover | `bar-on-hover`: the bar laid over the pane and hidden, shown with the mouse over the pane through the system's input path, hidden again off it |
+| Show pane bar only on hover | `bar-on-hover`: the bar laid over the pane (taking no rows) and hidden with the mouse off it; back in the flow when unticked. `bar-on-hover-look` (m): shown under the real mouse |
 | Equal pane sizes on split/close | `equal-panes`: off, a split pane is halved; on, three panes in a row a third each, two halves after a close (pane.layout's new `shares`) |
 | Show tab activity | `tab-activity`: the glyphs hidden and back |
 
@@ -80,8 +80,52 @@ minimum width and height.
 
 ## Results
 
-(Filled in from the runs: see the next section.)
+Automatic steps only (`-AutoOnly` / `--auto-only`), at 087b9180 (b199f9aa for the first runs; the checks' own
+fixes between are named). Stamps are UTC; a run's folder is `harness-results/<platform>/<check>/<stamp>`, in this
+worktree for Windows and WSL, in `~/termpaper-harness` on perfbox and the Mac.
+
+| Check | Windows | WSL | perfbox (KDE Wayland) | macOS (copland) |
+|---|---|---|---|---|
+| line-feed-placement (7 auto) | 7/7 155829Z, 161913Z, 162231Z | 7/7 160828Z, 162113Z; 6/7 162432Z (`placed`, an existing step: the probe's placed line not yet printed) | 7/7 161000Z, 161624Z, 161743Z | 7/7 161003Z, 161627Z, 161745Z |
+| settings-effects (5 auto) | 5/5 160605Z | 5/5 161016Z | 5/5 161226Z, 162303Z | 5/5 161423Z, 162306Z |
+| background-page (20 or 21 auto) | 20/21 160300Z (`settings-page`, an existing step) | 20/20 161051Z | 20/20 161339Z | 20/20 161457Z |
+| open-with (6 auto, macOS) | not on this platform | not on this platform | not on this platform | 6/6 161341Z, 162219Z |
+
+Fixed in the checks on the way (harness side): the probes now end with markers of their own
+(`probe-done-<mode>`), as a second run in the same pane matched the first one's `probe-done`; a frozen `tn`
+item keeps showing its last tint (by design: its still is hidden under it), so `tint` expects that;
+`background.sound`'s synthetic is `"music"`; man's window closes itself when `q` ends it. A move of the mouse
+through the system's input path does not make the page's `:hover` on Windows (WebView2 hears the pointer
+leave at once, the real pointer being elsewhere), so the bar shown under the mouse is the step by hand
+`bar-on-hover-look`.
+
+### Manual steps added
+
+| Check | Step | What to look at |
+|---|---|---|
+| line-feed-placement | `tint-look` | examples/tinted.py: the shapes in each row's colour, no # inside them |
+| settings-effects | `bar-on-hover-look` | Show pane bar only on hover: the bar fades in over the pane under the real mouse, the text not moving |
+| open-with | `by-hand-finder` (macOS, release only) | Finder's Open With lists Termpaper and runs the script; `open -a Termpaper x-man-page://ls` |
+
+### Stability evidence for the candidates
+
+| Candidate | What these runs saw |
+|---|---|
+| `tn` tint | `tint` passed in every run on all four platforms (10 runs): 8 to 28 snapshots taken in the first 4 s, the glyphs hidden, the frame transparent |
+| Row collapse | `collapse` passed everywhere (10 runs): collapsed on WSL, perfbox and the Mac, kept under PowerShell on Windows, the shell in step after |
+| Screen capture freeze | `screen-capture` passed everywhere (10 runs): all three stills made by screen capture, none falling back, on every platform |
+| Background sound | `sound-row` passed on all four (5 runs); gpu-backgrounds' history (regression index): Mac 6 of 8 runs pass `quality`, `page-settings` and the rate steps, the sound steps steady |
+| Open With | 6/6 twice on the Mac through the handler; the system's side (Info.plist, Finder) is unrun until the release step |
+| Pane drag, screen space, content under the text, webpage backgrounds | No steps added. From the regression index: pane-drag fails now and then on WSL (`across-windows` 7/8, `nothing` 8/9, `pane-to-new-window` 7/8, `pane-to-other-tab` 7/8, `window-left-empty` 5/8) and perfbox (`across-windows` 5/6, `window-left-empty` 5/6), steady on Windows (4) and the Mac (3); line-feed-placement's own steps failed once each on the Mac (2 runs) and once here on WSL (`placed`); background-page's `settings-page` failed both runs on Windows here |
 
 ## Bugs
 
-(Filled in from the runs.)
+No product bug was found by the new steps. Open, for a later look:
+
+- background-page `settings-page` (an existing step) failed both runs on Windows from this worktree: the address
+  typed through the system (os.type took 18 s for 107 characters) and Enter did not clear the error under the
+  field. It passes on WSL, perfbox and the Mac.
+- line-feed-placement `placed` (an existing step) once on WSL: the probe's `placed#1` line was not in the pane
+  when read, 0.5 s after probe-ready.
+- Not reached by any check (above): Administrator mode (needs UAC's prompt), what Mute Window Audio does to a
+  page's sound, and the CLI (`-e`, `--`, `--silent`) outside the Windows self-test's `-W` scene.
