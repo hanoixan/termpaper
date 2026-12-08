@@ -1,9 +1,9 @@
 {
   "//": "The shells Termpaper offers on Windows (reference/designs/shell-config.md). Your own shells.json adds to these or changes them by id.",
   "shells": [
-    { "id": "pwsh", "name": "PowerShell", "command": "pwsh.exe", "icon": "icons/powershell.svg" },
-    { "id": "windows-powershell", "name": "Windows PowerShell", "command": "powershell.exe", "icon": "icons/windows-powershell.svg" },
-    { "id": "cmd", "name": "Command Prompt", "command": "cmd.exe", "icon": "icons/cmd.svg" },
-    { "id": "bash", "name": "Bash", "command": "bash.exe", "fullPath": true, "icon": "icons/bash.svg" }
+    { "id": "pwsh", "name": "PowerShell", "command": "pwsh.exe" },
+    { "id": "windows-powershell", "name": "Windows PowerShell", "command": "powershell.exe" },
+    { "id": "cmd", "name": "Command Prompt", "command": "cmd.exe" },
+    { "id": "bash", "name": "Bash", "command": "bash.exe", "fullPath": true }
   ]
 }

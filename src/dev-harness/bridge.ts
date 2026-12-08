@@ -9,7 +9,8 @@
  * edge handles (pane.edgeHandles), its background image to its bottom (pane.backgroundFill), its mini
  * split's drag (pane.miniSplitDrag), the title bar's buttons (titlebar.metrics), and a tab's activity
  * glyph and a pane's change time (pane.glyph), a pane split or closed as the user does (pane.split,
- * pane.close), the shells a tab or window may start (app.shells, as the shell picker lists them), the
+ * pane.close), the shells a tab or window may start (app.shells, as the shell picker lists them), a shell's
+ * icon made from its name, its file and the tabs showing it (app.shellIcon), the
  * window's renderer counted (renderer.health: renderer-health.ts, for the soak test), and input to a pane's
  * pages (RFC 7.4): a key in its terminal (pane.key), the pointer over a page (pane.pointer: a click is
  * the user's own press, src/trusted.ts actAsUser), and what came of it (pane.input); a right click in a
@@ -34,7 +35,7 @@ import type { TabManager } from '../tab-manager';
 import type { ViewLeaf } from '../split-view';
 import { bufferText, until } from '../harness/wait';
 import { sendInput } from '../input-progress';
-import { listShells } from '../shell-picker';
+import { listShells, shellsChanged } from '../shell-picker';
 import { getSettings, updateSettingSaved, type Settings } from '../settings';
 import { log } from '../log';
 import { DWELL_MS, edgeBox } from '../edge-split';
@@ -1616,6 +1617,9 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return colourState(tabs.tabIds().flatMap((id, tab) => (tabs.treeOf(id)?.getAllLeaves() ?? []).map((leaf, pane) => ({ tab, pane, leaf }))), out.settings());
     case 'app.shells':
       return out.shells();
+    case 'app.shellIcon':
+      // A shell's icon made from its name (shell_icon.rs): its file, the icon listed and the tab's.
+      return shellIconFacts(params);
     case 'renderer.health':
       return rendererHealth(healthPanes(tabs), out.renderer());
     case 'tab.close':
@@ -1677,4 +1681,40 @@ export async function startDevHarness(tabs: TabManager): Promise<void> {
       .catch((e) => log.warn('dev-harness', 'Could not answer the harness:', e));
   });
   await emit(READY_EVENT, { label: win.label });
+}
+
+/**
+ * app.shellIcon: the icon the app made for the shell named `name` (shell_icon.rs) in the config folder's
+ * `shell-icons/<file>`: whether the file is there and an SVG, whether the shell's listed icon is that file,
+ * and whether every tab of that shell shows it. With `remove`, the file is deleted first and the shells
+ * listed again, so it is made again.
+ */
+async function shellIconFacts(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const name = typeof params.name === 'string' ? params.name : '';
+  const file = typeof params.file === 'string' ? params.file : '';
+  if (!name || !/^[a-z0-9-]+\.svg$/.test(file)) throw new Error('app.shellIcon needs a name and a file (name.svg)');
+  const path = `shell-icons/${file}`;
+  let removed = false;
+  if (params.remove === true) {
+    await invoke('delete_config', { path });
+    removed = (await invoke<string | null>('read_config', { path })) === null;
+    shellsChanged();
+  }
+  const shell = (await listShells()).find((s) => s.name === name);
+  // The tabs' icons follow the list a moment later (tab-manager.ts showShellIcon).
+  await new Promise((r) => setTimeout(r, 300));
+  const svg = await invoke<string | null>('read_config', { path });
+  const prefix = 'data:image/svg+xml;base64,';
+  const url = typeof shell?.iconUrl === 'string' ? shell.iconUrl : null;
+  const listed = url?.startsWith(prefix) ? new TextDecoder().decode(Uint8Array.from(atob(url.slice(prefix.length)), (c) => c.charCodeAt(0))) : null;
+  const tabs = [...document.querySelectorAll<HTMLImageElement>('.titlebar-tab .tab-shell-icon')].filter((i) => i.alt === name);
+  return {
+    listedShell: !!shell,
+    removed,
+    exists: svg !== null,
+    svg: !!svg && svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"') && svg.trimEnd().endsWith('</svg>'),
+    listedIsFile: svg !== null && listed === svg,
+    tabs: tabs.length,
+    tabShows: tabs.length > 0 && !!url && tabs.every((i) => i.getAttribute('src') === url),
+  };
 }

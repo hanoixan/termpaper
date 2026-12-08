@@ -203,7 +203,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 88] = [
+    const PAGE_METHODS: [&str; 89] = [
         "pane.textBox",
         "pane.pageBox",
         "background.state",
@@ -241,6 +241,7 @@ mod live {
         "pane.split",
         "pane.close",
         "app.shells",
+        "app.shellIcon",
         "renderer.health",
         "pane.key",
         "pane.pointer",

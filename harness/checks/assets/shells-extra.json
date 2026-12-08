@@ -1,6 +1,20 @@
 {
-  "//": "harness/checks/shells-file.json: the shell a user's shells file adds, with arguments, a variable and an icon beside this file, one for each kind of platform.",
+  "//": "harness/checks/shells-file.json: the shells a user's shells file adds, one for each kind of platform: one with no icon (Termpaper makes one from its name), then one with arguments, a variable and an icon beside this file.",
   "shells": [
+    {
+      "id": "harness-icon-windows",
+      "name": "Shells Icon Check",
+      "command": "cmd.exe",
+      "args": ["/K", "echo shells-icon-check"],
+      "platforms": ["windows"]
+    },
+    {
+      "id": "harness-icon-unix",
+      "name": "Shells Icon Check",
+      "command": "/bin/sh",
+      "args": ["-c", "echo shells-icon-check; exec /bin/sh"],
+      "platforms": ["linux", "macos"]
+    },
     {
       "id": "harness-check-windows",
       "name": "Shells File Check",

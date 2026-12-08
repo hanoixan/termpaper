@@ -3,8 +3,12 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
 let nextSession = 0;
+const ICON = (c: string) => `data:image/svg+xml;base64,${c}`;
+/** The shells list_shells gives. */
+let listed: unknown = null;
 const invoke = vi.fn(async (cmd: string): Promise<unknown> => {
   if (cmd === 'create_session') return { session_id: `s${++nextSession}` };
+  if (cmd === 'list_shells') return listed;
   return null;
 });
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string) => invoke(cmd) }));
@@ -16,6 +20,7 @@ import { TabManager } from '../src/tab-manager';
 import { SCROLL_SETTLE_MS, TabHover } from '../src/tab-hover';
 import { fitLine, fullText } from '../src/tab-fit';
 import { getSettings, parseSettings } from '../src/settings';
+import { FALLBACK_SHELL_ICON, shellsChanged } from '../src/shell-picker';
 import { installFakeTree, made, setUpPage } from './fixtures/tab-harness';
 
 const css = (file: string) => readFileSync(resolve(__dirname, '../src/styles', file), 'utf8');
@@ -34,19 +39,55 @@ describe('a tab', () => {
     tabs = new TabManager(root, bar);
   });
 
-  it('shows a line of its shell and bell over its title, its activity glyph in its corner with its close button', async () => {
+  afterEach(() => {
+    listed = null;
+    shellsChanged();
+  });
+
+  it("shows its shell's icon left of its title and bell, no shell line, its activity glyph in its corner with its close button", async () => {
     await tabs.createTab(null, 'PowerShell');
     const tab = document.querySelector<HTMLElement>('.titlebar-tab')!;
+    expect([...tab.children].map((c) => c.className)).toEqual(['tab-shell-icon', 'tab-text', 'tab-corner']);
+    const icon = tab.firstElementChild as HTMLImageElement;
+    expect(icon.tagName).toBe('IMG');
+    // The shell's name is the icon's text, and no line of its own.
+    expect(icon.alt).toBe('PowerShell');
+    expect(tab.querySelector('.tab-shell, .tab-shell-row')).toBeNull();
     const text = tab.querySelector('.tab-text')!;
-    expect([...text.children].map((c) => c.className)).toEqual(['tab-shell-row', 'tab-title']);
-    const row = text.querySelector('.tab-shell-row')!;
-    expect([...row.children].map((c) => c.className)).toEqual(['tab-shell', 'tab-status tab-status-bell']);
-    expect(row.querySelector('.tab-shell')!.textContent).toBe('PowerShell');
-    expect(row.querySelector('.tab-activity')).toBeNull();
+    expect([...text.children].map((c) => c.className)).toEqual(['tab-title', 'tab-status tab-status-bell']);
+    expect(text.querySelector('.tab-activity')).toBeNull();
     const corner = tab.lastElementChild!;
     expect(corner.className).toBe('tab-corner');
     expect([...corner.children].map((c) => c.className)).toEqual(['tab-status tab-status-activity', 'tab-close']);
     expect(corner.querySelector('.tab-status-activity > .tab-activity')).not.toBeNull();
+  });
+
+  it("shows its shell's own icon, by its focused pane's shell, else by its name, and follows the shells files", async () => {
+    listed = [
+      { name: 'PowerShell', path: 'pwsh.exe', iconUrl: ICON('cHdzaA==') },
+      { name: 'Command Prompt', path: 'cmd.exe', iconUrl: ICON('Y21k') },
+    ];
+    shellsChanged();
+    await tabs.createTab(null, 'PowerShell');
+    await tabs.createTab('cmd.exe', 'Command Prompt');
+    await vi.waitFor(() => {
+      const icons = [...document.querySelectorAll<HTMLImageElement>('.tab-shell-icon')];
+      expect(icons.map((i) => [i.getAttribute('src'), i.alt])).toEqual([[ICON('cHdzaA=='), 'PowerShell'], [ICON('Y21k'), 'Command Prompt']]);
+    });
+    // A shells file changed: the icons found again.
+    listed = [{ name: 'PowerShell', path: 'pwsh.exe', iconUrl: ICON('bmV3') }, { name: 'Command Prompt', path: 'cmd.exe', iconUrl: null }];
+    shellsChanged();
+    await vi.waitFor(() => {
+      const icons = [...document.querySelectorAll<HTMLImageElement>('.tab-shell-icon')];
+      expect(icons.map((i) => i.getAttribute('src'))).toEqual([ICON('bmV3'), FALLBACK_SHELL_ICON]);
+    });
+  });
+
+  it('keeps the selected tab\'s icon and title shown', async () => {
+    await tabs.createTab(null, 'a');
+    const tab = document.querySelector<HTMLElement>('.titlebar-tab.active')!;
+    expect(tab.querySelector('.tab-shell-icon')).not.toBeNull();
+    expect(css('titlebar.css')).not.toMatch(/\.titlebar-tab\.active \.tab-(title|shell-icon)[^{]*\{[^}]*display: none/);
   });
 
   it('hides its glyph and its bell with Show tab activity off', async () => {
@@ -84,9 +125,10 @@ describe('the tabs\' look (titlebar.css)', () => {
     // The line between neighbouring tabs stays 1 px.
     expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*border-right: 1px solid var\(--tp-chrome-bar\);/);
   });
-  it('takes the title\'s and the shell line\'s sizes, the width and the close button\'s from Settings', () => {
+  it('takes the title\'s size, the width and the close button\'s from Settings, the shell icon the close button\'s size', () => {
     expect(titlebar).toMatch(/\.tab-title \{[^}]*font-size: var\(--tp-tab-title-size, 9pt\)/);
-    expect(titlebar).toMatch(/\.tab-shell-row \{[^}]*font-size: var\(--tp-tab-shell-size, 6pt\)/);
+    expect(titlebar).toMatch(/\.tab-shell-icon \{[^}]*width: var\(--tp-tab-close-size, 16px\);[^}]*height: var\(--tp-tab-close-size, 16px\);/);
+    expect(titlebar).not.toMatch(/tab-shell-row|--tp-tab-shell-size/);
     expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*width: var\(--tp-tab-width, 128px\)/);
     expect(titlebar).toMatch(/\.tab-close \{[^}]*width: var\(--tp-tab-close-size, 16px\);[^}]*height: var\(--tp-tab-close-size, 16px\)/);
   });
@@ -95,8 +137,9 @@ describe('the tabs\' look (titlebar.css)', () => {
     expect(titlebar).toMatch(/#titlebar-tabs\.tp-more-right \{[^}]*mask-image: linear-gradient\(to left, transparent 0/);
     expect(titlebar).toMatch(/#titlebar-tabs \{ scrollbar-width: none; \}/);
   });
-  it('hides the selected tab\'s title, and every title at size 0', () => {
-    expect(titlebar).toMatch(/\.titlebar-tab\.active \.tab-title, html\.tp-tab-no-title \.tab-title \{ display: none; \}/);
+  it('hides every title at size 0, the selected tab\'s shown as the others', () => {
+    expect(titlebar).toMatch(/html\.tp-tab-no-title \.tab-title \{ display: none; \}/);
+    expect(titlebar).not.toMatch(/\.titlebar-tab\.active \.tab-title/);
   });
   it('has no fade on a line: a line too long is cut in the middle (tab-fit.ts)', () => {
     expect(titlebar).not.toMatch(/\.tab-(title|shell)[^{]*\{[^}]*mask-image/);
@@ -136,7 +179,7 @@ describe('View tab on hover', () => {
 
   it('shows the hovered tab\'s view at once, over the selected one\'s, and the selected tab\'s once the mouse leaves', () => {
     const [selected, other] = tabs.tabIds();
-    move(tabEl(1).querySelector('.tab-shell')!);
+    move(tabEl(1).querySelector('.tab-title')!);
     expect(tabs.viewedTab).toBe(other);
     expect(tabs.activeTab).toBe(selected);
     expect(container(1).style.display).toBe('flex');
@@ -251,8 +294,8 @@ describe('the tabs\' outlines (titlebar.css)', () => {
     expect(tokens).toMatch(/--tp-focus-line-color: var\(--tp-faint\);/);
     expect(titlebar).toMatch(/\.titlebar-tab \{ position: relative; \}/);
   });
-  it('hide the shell line at size 0', () => {
-    expect(css('titlebar.css')).toMatch(/html\.tp-tab-no-shell \.tab-shell-row \{ display: none; \}/);
+  it('have no shell line to hide', () => {
+    expect(css('titlebar.css')).not.toMatch(/tp-tab-no-shell/);
   });
 });
 

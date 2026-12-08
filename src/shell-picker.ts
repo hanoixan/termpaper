@@ -1,6 +1,5 @@
 import { invoke } from './invoke';
 import { log } from './log';
-import genericIconSvg from '../src-tauri/shells/icons/generic.svg?raw';
 
 /**
  * A shell offered (list_shells: the shipped shells file and the user's, reference/designs/shell-config.md).
@@ -15,24 +14,30 @@ export interface ShellInfo {
   /** The program it starts (its `path` without `#id`). */
   command?: string;
   /**
-   * Its icon as a `data:` URL, read by the app from the file its shells file names (shell.rs
-   * `icon_data_url`); null or absent for the generic icon.
+   * Its icon as a `data:` URL, read by the app from the file its shells file names, else from the one the
+   * app made for it from its name (shell.rs `icon_data_url`, shell_icon.rs); null or absent when neither
+   * could be read.
    */
   iconUrl?: string | null;
 }
 
-/** The icon of a shell with none of its own, or whose icon cannot be read (src-tauri/shells/icons/generic.svg). */
-export const GENERIC_SHELL_ICON = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(genericIconSvg.trim())}`;
+/**
+ * A stand-in, only for what has no icon from the app: an image that does not load, a shell the app did not
+ * list (a path from `--shell`), or one whose icon could not be read or written. Every listed shell has one
+ * of its own, or one the app made from its name (shell_icon.rs).
+ */
+const FALLBACK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="0.5" y="1.5" width="15" height="13" rx="2.5" fill="#3b3f4c" stroke="#8a90a2"/><path d="M4 5.5 6.5 8 4 10.5" fill="none" stroke="#e6e9ef" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11h4" stroke="#e6e9ef" stroke-width="1.5" stroke-linecap="round"/></svg>';
+export const FALLBACK_SHELL_ICON = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(FALLBACK_SVG)}`;
 
-/** What a shell's icon shows: its own, when the app gave one as a `data:` URL, else the generic one. */
+/** What a shell's icon shows: the one the app gave as a `data:` URL, else the stand-in. */
 export function shellIconUrl(shell: ShellInfo | null | undefined): string {
   const own = shell?.iconUrl;
-  return typeof own === 'string' && /^data:image\/(svg\+xml|png)[;,]/.test(own) ? own : GENERIC_SHELL_ICON;
+  return typeof own === 'string' && /^data:image\/(svg\+xml|png)[;,]/.test(own) ? own : FALLBACK_SHELL_ICON;
 }
 
 /**
- * A shell's icon as an image, decorative (the shell's name is beside it): `shellIconUrl`, and the generic
- * icon should the image not load.
+ * A shell's icon as an image, decorative (the shell's name is beside it): `shellIconUrl`, and the stand-in
+ * should the image not load.
  */
 export function shellIcon(shell: ShellInfo | null | undefined, className = 'shell-icon'): HTMLImageElement {
   const img = document.createElement('img');
@@ -40,7 +45,7 @@ export function shellIcon(shell: ShellInfo | null | undefined, className = 'shel
   img.alt = '';
   img.draggable = false;
   img.src = shellIconUrl(shell);
-  img.addEventListener('error', () => { if (img.src !== GENERIC_SHELL_ICON) img.src = GENERIC_SHELL_ICON; }, { once: true });
+  img.addEventListener('error', () => { if (img.src !== FALLBACK_SHELL_ICON) img.src = FALLBACK_SHELL_ICON; }, { once: true });
   return img;
 }
 

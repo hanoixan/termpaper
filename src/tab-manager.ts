@@ -15,7 +15,7 @@ import { paneLayouts, spawnCwd } from './layout';
 import type { TabLayout } from './layout';
 import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-drag';
 import { getSettings } from './settings';
-import { listShells } from './shell-picker';
+import { defaultShellOf, findShell, listShells, onShellsChanged, shellIcon, shellIconUrl, type ShellInfo } from './shell-picker';
 import { tabLabel, tabTooltipRows } from './titles';
 import { exitCode, markExited, paneExited } from './process-exit';
 import { carriedOptions, carryTab, liveSessions, parseTearOff } from './tear-off';
@@ -107,15 +107,25 @@ interface TabElementActions {
 }
 
 /**
- * A tab's element in the tab bar: a line of its shell and its bell over its title, then its corner: the
- * activity glyph, or in its place the close button (titlebar.css). The selected tab shows its close button and
- * no glyph, and no title (its pane bar shows it); another tab shows its glyph, and its close button while the
- * mouse is over it.
+ * The listed shell a tab shows the icon of: its focused pane's (`shellPath`, as its tooltip names it), else,
+ * for a pane of the default shell (no path), the one named as the tab's shell, else Settings' Default shell.
+ */
+function tabShellOf(shells: ShellInfo[], shellPath: string | null, shellName: string, defaultShell: string): ShellInfo | null {
+  if (shellPath) return findShell(shells, shellPath) ?? null;
+  return shells.find((s) => s.name === shellName) ?? defaultShellOf(shells, defaultShell);
+}
+
+/**
+ * A tab's element in the tab bar: its shell's icon (the close button's size), its title and its bell, then
+ * its corner: the activity glyph, or in its place the close button (titlebar.css). The selected tab shows its
+ * close button and no glyph; another tab shows its glyph, and its close button while the mouse is over it.
+ * Every tab, the selected one too, shows its icon and title. The shell's name is the icon's text (what a
+ * screen reader says) and the tab's tooltip's.
  */
 function createTabElement(tabId: string, shellName: string, actions: TabElementActions): {
   tabEl: HTMLElement;
   tabLabel: HTMLSpanElement;
-  tabShellLabel: HTMLSpanElement;
+  shellIconEl: HTMLImageElement;
   activityEl: HTMLSpanElement;
   bellEl: HTMLSpanElement;
 } {
@@ -126,9 +136,9 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
   const tabTextWrap = document.createElement('div');
   tabTextWrap.className = 'tab-text';
 
-  const tabShellLabel = document.createElement('span');
-  tabShellLabel.textContent = shellName;
-  tabShellLabel.className = 'tab-shell';
+  // Its shell's icon, found once the shells are listed (TabManager.showShellIcon).
+  const shellIconEl = shellIcon(null, 'tab-shell-icon');
+  shellIconEl.alt = shellName;
 
   const activityEl = document.createElement('span');
   activityEl.className = 'tab-activity';
@@ -148,7 +158,7 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
   });
 
   // The status, shown with Settings' Show tab activity: the glyph in the tab's corner, where the close
-  // button is (`tab-status-activity`); the bell at the shell line's end.
+  // button is (`tab-status-activity`); the bell at the title's end.
   const glyphStatus = document.createElement('span');
   glyphStatus.className = 'tab-status tab-status-activity';
   glyphStatus.appendChild(activityEl);
@@ -160,18 +170,13 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
     bellStatus.style.display = 'none';
   }
 
-  const shellRow = document.createElement('div');
-  shellRow.className = 'tab-shell-row';
-  shellRow.append(tabShellLabel, bellStatus);
-
   const tabLabel = document.createElement('span');
   tabLabel.textContent = shellName;
   tabLabel.className = 'tab-title';
 
-  // The shell line first, the title under it (the owner's order).
-  tabTextWrap.appendChild(shellRow);
-  tabTextWrap.appendChild(tabLabel);
-  tabEl.appendChild(tabTextWrap);
+  // The shell's icon left of the title, the bell at the title's end.
+  tabTextWrap.append(tabLabel, bellStatus);
+  tabEl.append(shellIconEl, tabTextWrap);
 
   const closeBtn = document.createElement('button');
   closeBtn.className = 'tab-close';
@@ -196,7 +201,7 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
   tabEl.addEventListener('mouseleave', () => actions.unhover());
   tabEl.addEventListener('mousedown', () => actions.unhover());
 
-  return { tabEl, tabLabel, tabShellLabel, activityEl, bellEl };
+  return { tabEl, tabLabel, shellIconEl, activityEl, bellEl };
 }
 
 interface TabSession {
@@ -205,7 +210,8 @@ interface TabSession {
   container: HTMLElement;
   tabElement: HTMLElement;
   tabLabel: HTMLSpanElement;
-  tabShellLabel: HTMLSpanElement;
+  /** Its shell's icon, left of its title. */
+  shellIconEl: HTMLImageElement;
   viewTree: SplitViewTree;
   /** The tab's activity glyph, over all its panes (activity-glyph.ts, decision 21). */
   tabGlyph: TabGlyph;
@@ -306,6 +312,9 @@ export class TabManager {
         return tree ? { clearFocusHighlight: () => tree.clearFocusHighlight(), terminal: tree.focusedLeaf?.terminal ?? null } : null;
       },
     });
+
+    // A shells file changed: each tab's icon found again (its shell's own, or a new one).
+    onShellsChanged(() => { for (const tabId of this.tabs.keys()) this.showShellIcon(tabId); });
 
     const sourceLabel = getCurrentWindow().label;
 
@@ -681,7 +690,7 @@ export class TabManager {
 
     init(viewTree, container);
 
-    const { tabEl, tabLabel, tabShellLabel, activityEl, bellEl } = createTabElement(tabId, shellName, {
+    const { tabEl, tabLabel, shellIconEl, activityEl, bellEl } = createTabElement(tabId, shellName, {
       close: () => { this.closeTab(tabId).catch(warnWith('tab', 'Could not close the tab:')); },
       select: () => this.switchTab(tabId),
       hover: (tabEl) => this.scheduleTabTooltip(tabId, tabEl),
@@ -701,14 +710,13 @@ export class TabManager {
     }
     // Its text's capitals centred in their lines, whatever the font's ascent and descent (text-centre.ts).
     centreCaps(tabLabel);
-    centreCaps(tabShellLabel);
-    this.fits.watch(tabEl, [tabLabel, tabShellLabel]);
+    this.fits.watch(tabEl, [tabLabel]);
     this.dragController.attachTab(tabEl);
 
     const tab: TabSession = {
       id: tabId,
       shellName,
-      tabShellLabel,
+      shellIconEl,
       container,
       tabElement: tabEl,
       tabLabel,
@@ -730,6 +738,7 @@ export class TabManager {
     };
 
     this.tabs.set(tabId, tab);
+    this.showShellIcon(tabId);
     this.switchTab(tabId);
     return tabId;
   }
@@ -1434,6 +1443,25 @@ export class TabManager {
     // A title too long for its line is cut in the middle, to the line's width (tab-fit.ts); the shell's
     // line, which a title does not change, is fitted as the tab's size or font changes.
     fitLine(tab.tabLabel, raw.trim());
+    this.showShellIcon(tabId);
+  }
+
+  /**
+   * Tab `tabId`'s icon: its shell's (`tabShellOf`), followed as its focused pane changes and as the shells
+   * files change; the stand-in (shell-picker.ts) while none is found.
+   */
+  private showShellIcon(tabId: string): void {
+    listShells().then((listed) => {
+      const tab = this.tabs.get(tabId);
+      if (!tab) return;
+      const shells = Array.isArray(listed) ? listed : [];
+      const leaf = tab.viewTree.root ? tab.viewTree.focusedLeaf ?? tab.viewTree.findFirstLeaf(tab.viewTree.root) : null;
+      const shell = tabShellOf(shells, leaf?.shellPath ?? null, tab.shellName, getSettings().defaultShell);
+      const url = shellIconUrl(shell);
+      if (tab.shellIconEl.getAttribute('src') !== url) tab.shellIconEl.src = url;
+      const name = shell?.name ?? tab.shellName;
+      if (tab.shellIconEl.alt !== name) tab.shellIconEl.alt = name;
+    }).catch(warnWith('tab', "Could not show the tab's shell icon:"));
   }
 
   /**
@@ -1689,7 +1717,6 @@ export class TabManager {
   applyTabLook(): void {
     for (const [, tab] of this.tabs) {
       centreCaps(tab.tabLabel);
-      centreCaps(tab.tabShellLabel);
     }
     this.fits.refreshAll();
     // A new width: the selected tab in view again, and the strip's edges as they are.

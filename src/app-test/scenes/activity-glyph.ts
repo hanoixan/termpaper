@@ -168,7 +168,7 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
       c.ok(Math.abs(g.left - x.left) < 0.6 && Math.abs(g.width - x.width) < 0.6, `the glyph ${JSON.stringify(g)} is not in the close button's place ${JSON.stringify(x)}`);
       c.ok(!seen(corner(second).querySelector('.tab-status-activity')), 'the selected tab shows its glyph');
       c.ok(seen(corner(second).querySelector('.tab-close')), 'the selected tab shows no close button');
-      c.ok(!ctx.tm.tabElementOf(first)!.querySelector('.tab-shell-row .tab-activity'), 'the glyph is still on the shell line');
+      c.ok(!ctx.tm.tabElementOf(first)!.querySelector('.tab-text .tab-activity'), 'the glyph is still beside the title');
     } finally {
       await ctx.tm.closeTab(second);
       ctx.tm.switchTab(first);
