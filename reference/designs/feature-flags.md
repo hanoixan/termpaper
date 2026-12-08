@@ -60,6 +60,12 @@ gated feature stays in the file and is not acted on.
 start-up freeze, unknown ids being kept, and the panel section with its search. These tests use a flag of
 their own (`setExperimentalFlagsForTests`). `experimental.rs` has the Rust tests.
 
+## Decision (2026-12-08)
+
+The owner's decision, after the harness coverage runs (`reference/designs/harness-coverage.md`): **no feature of the
+MVP is gated.** Experimental flags are for post-MVP changes, and Termpaper ships with every experimental flag off. The
+table below is kept as the stability record of 2026-12-08; its verdicts are not acted on.
+
 ## Recommendations
 
 The evidence comes from the RFC's B.1 table (`reference/designs/termpaper-rfc.md`), the designs in
