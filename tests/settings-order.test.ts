@@ -36,7 +36,7 @@ const GLOBAL: [string, [string, string][]][] = [
     ['focusMinHeight', 'Focused pane min height'], ['paneShowsTimeModified', 'Show Time Last Modified'],
   ]],
   ['Tabs', [
-    ['tabTitleSizePt', 'Tab title size'], ['tabShellSizePt', 'Tab shell size'], ['tabWidth', 'Tab width'],
+    ['tabTitleSizePt', 'Tab title size'], ['tabWidth', 'Tab width'],
     ['tabMargin', 'Tab margin'], ['tabCornerRadius', 'Tab corner round'],
     ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['spawnBehavior', 'Spawn behavior'],
   ]],

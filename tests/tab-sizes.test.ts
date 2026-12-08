@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { middleEllipsis } from '../src/tab-fit';
 import {
   applyTabLook, closeButtonSize, TAB_MARGIN_DEFAULT_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_RADIUS_DEFAULT_PX, TAB_RADIUS_MAX_PX,
-  TAB_RADIUS_MIN_PX, TAB_SHELL_DEFAULT_PT, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, tabHeight, tabStripHeight,
+  TAB_RADIUS_MIN_PX, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, tabHeight, tabStripHeight,
 } from '../src/tab-look';
 import { defaultSetting, parseSettings } from '../src/settings';
 import { setFrame, setTabStripHeight, stripHeightNow } from '../src/frame';
@@ -25,32 +25,27 @@ describe('a middle ellipsis', () => {
 });
 
 describe('the tabs\' sizes', () => {
-  it("are 9 pt for the title and 6 pt for the shell line by default, within Settings' ranges", () => {
+  it("are 9 pt for the title by default, within Settings' range, and have no shell line's size", () => {
     const s = parseSettings('{}');
-    expect([s.tabTitleSizePt, s.tabShellSizePt, s.tabWidth]).toEqual([9, 6, 128]);
-    expect([defaultSetting('tabTitleSizePt'), defaultSetting('tabShellSizePt')]).toEqual([9, 6]);
+    expect([s.tabTitleSizePt, s.tabWidth]).toEqual([9, 128]);
+    expect(defaultSetting('tabTitleSizePt')).toBe(9);
     expect(TAB_TITLE_DEFAULT_PT).toBeLessThanOrEqual(TAB_TITLE_MAX_PT);
-    expect(TAB_SHELL_DEFAULT_PT).toBeGreaterThanOrEqual(TAB_SHELL_MIN_PT);
-    expect(TAB_SHELL_DEFAULT_PT).toBeLessThanOrEqual(TAB_SHELL_MAX_PT);
+    // The shell line went, its size with it: a saved value is not taken.
+    expect('tabShellSizePt' in s).toBe(false);
+    expect('tabShellSizePt' in parseSettings('{"tabShellSizePt": 8}')).toBe(false);
   });
-  it('make a 27 px tab in a 31 px strip at the defaults, taller and shorter with the fonts', () => {
-    expect(tabHeight(9, 6)).toBe(27);
-    expect(tabStripHeight(9, 6)).toBe(31);
-    expect(closeButtonSize(6, 9)).toBeCloseTo(9.6);
-    // The sizes before, with the 2 px margin before: a 34 px tab in a 36 px strip.
-    expect(tabHeight(11, 8)).toBe(34);
-    expect(tabStripHeight(11, 8, 2)).toBe(36);
-    expect(tabHeight(16, 8)).toBeGreaterThan(34);
-    // No title: the shell line alone.
-    expect(tabHeight(0, 8)).toBe(Math.ceil(8 * 4 / 3 * 1.2) + 3);
-    expect(tabHeight(11, 12)).toBeGreaterThan(tabHeight(11, 8));
+  it('make an 18 px tab in a 22 px strip at the defaults, taller and shorter with the title', () => {
+    expect(tabHeight(9)).toBe(18);
+    expect(tabStripHeight(9)).toBe(22);
+    expect(closeButtonSize(9)).toBe(15);
+    expect(tabHeight(11)).toBe(Math.ceil(11 * 4 / 3 * 1.2) + 3);
+    expect(tabHeight(16)).toBeGreaterThan(tabHeight(11));
   });
   it('are clamped into Settings\' ranges', () => {
-    const s = parseSettings('{"tabTitleSizePt": -3, "tabShellSizePt": -2, "tabWidth": 500}');
-    expect([s.tabTitleSizePt, s.tabShellSizePt, s.tabWidth]).toEqual([0, 0, 256]);
-    expect(parseSettings('{"tabShellSizePt": 2}').tabShellSizePt).toBe(2);
-    const t = parseSettings('{"tabTitleSizePt": 99, "tabShellSizePt": 99, "tabWidth": 3}');
-    expect([t.tabTitleSizePt, t.tabShellSizePt, t.tabWidth]).toEqual([24, 24, 16]);
+    const s = parseSettings('{"tabTitleSizePt": -3, "tabWidth": 500}');
+    expect([s.tabTitleSizePt, s.tabWidth]).toEqual([0, 256]);
+    const t = parseSettings('{"tabTitleSizePt": 99, "tabWidth": 3}');
+    expect([t.tabTitleSizePt, t.tabWidth]).toEqual([24, 16]);
     expect(parseSettings('{"tabWidth": "wide"}').tabWidth).toBe(128);
   });
   it("have a 4 px margin and 6 px corners by default, within Settings' ranges", () => {
@@ -71,45 +66,42 @@ describe('the tabs\' sizes', () => {
     expect([odd.tabMargin, odd.tabCornerRadius]).toEqual([4, 6]);
   });
   it('make the strip the tab and the margin above it', () => {
-    expect(tabStripHeight(9, 6, 1)).toBe(28);
-    expect(tabStripHeight(9, 6, 8)).toBe(35);
-    expect(tabStripHeight(9, 6, TAB_MARGIN_DEFAULT_PX)).toBe(tabStripHeight(9, 6));
+    expect(tabStripHeight(9, 1)).toBe(19);
+    expect(tabStripHeight(9, 8)).toBe(26);
+    expect(tabStripHeight(9, TAB_MARGIN_DEFAULT_PX)).toBe(tabStripHeight(9));
   });
-  it('fit the close button in the shell line, or with none in the tab', () => {
+  it('fit the close button, the glyph and the shell icon in the tab within its padding, 16 px at most', () => {
     expect(closeButtonSize(24)).toBe(16);
-    expect(closeButtonSize(8)).toBeCloseTo(8 * 4 / 3 * 1.2);
-    expect(closeButtonSize(8)).toBeLessThan(16);
-    // No shell line: the tab within its padding, 16 px at most (the default title's), 5 px with no lines.
-    expect(closeButtonSize(0, 11)).toBe(16);
-    expect(closeButtonSize(0, 4)).toBe(tabHeight(4, 0) - 3);
-    expect(closeButtonSize(0, 0)).toBe(5);
+    expect(closeButtonSize(11)).toBe(16);
+    expect(closeButtonSize(4)).toBe(tabHeight(4) - 3);
+    expect(closeButtonSize(0)).toBe(5);
+    expect(closeButtonSize()).toBe(closeButtonSize(TAB_TITLE_DEFAULT_PT));
   });
-  it('are 8 px tall at the least, as with neither line', () => {
-    expect(tabHeight(0, 0)).toBe(8);
-    expect(tabHeight(0, 1)).toBe(8);
-    expect(tabStripHeight(0, 0)).toBe(12);
+  it('are 8 px tall at the least, as with no title', () => {
+    expect(tabHeight(0)).toBe(8);
+    expect(tabHeight(1)).toBe(8);
+    expect(tabStripHeight(0)).toBe(12);
   });
-  it('are tokens the CSS takes, and size 0 hides the title or the shell line', () => {
+  it('are tokens the CSS takes, and size 0 hides the title', () => {
     const root = document.createElement('div');
     const look = { tabMargin: 4, tabCornerRadius: 6 };
-    expect(applyTabLook({ tabTitleSizePt: 0, tabShellSizePt: 10, tabWidth: 64, ...look }, root)).toBe(tabStripHeight(0, 10));
+    expect(applyTabLook({ tabTitleSizePt: 0, tabWidth: 64, ...look }, root)).toBe(tabStripHeight(0));
     expect(root.classList.contains('tp-tab-no-title')).toBe(true);
-    expect(root.classList.contains('tp-tab-no-shell')).toBe(false);
     expect(root.style.getPropertyValue('--tp-tab-width')).toBe('64px');
-    expect(root.style.getPropertyValue('--tp-tab-shell-size')).toBe('10pt');
-    // Shell size 0: no shell line, the close button the title line's 16 px.
-    applyTabLook({ tabTitleSizePt: 11, tabShellSizePt: 0, tabWidth: 256, ...look }, root);
-    expect(root.classList.contains('tp-tab-no-shell')).toBe(true);
-    expect(root.style.getPropertyValue('--tp-tab-close-size')).toBe('16px');
-    applyTabLook({ tabTitleSizePt: 11, tabShellSizePt: 8, tabWidth: 128, ...look }, root);
+    expect(root.style.getPropertyValue('--tp-tab-close-size')).toBe('5px');
+    // No shell line's token or class any more.
+    expect(root.style.getPropertyValue('--tp-tab-shell-size')).toBe('');
+    expect(root.classList.contains('tp-tab-no-shell')).toBe(false);
+    applyTabLook({ tabTitleSizePt: 11, tabWidth: 256, ...look }, root);
     expect(root.classList.contains('tp-tab-no-title')).toBe(false);
+    expect(root.style.getPropertyValue('--tp-tab-close-size')).toBe('16px');
   });
   it('set the margin and the corners as tokens, the strip following the margin', () => {
     const root = document.createElement('div');
-    expect(applyTabLook({ tabTitleSizePt: 9, tabShellSizePt: 6, tabWidth: 128, tabMargin: 4, tabCornerRadius: 6 }, root)).toBe(31);
+    expect(applyTabLook({ tabTitleSizePt: 9, tabWidth: 128, tabMargin: 4, tabCornerRadius: 6 }, root)).toBe(22);
     expect(root.style.getPropertyValue('--tp-tab-gap')).toBe('4px');
     expect(root.style.getPropertyValue('--tp-tab-radius')).toBe('6px');
-    expect(applyTabLook({ tabTitleSizePt: 9, tabShellSizePt: 6, tabWidth: 128, tabMargin: 8, tabCornerRadius: 0 }, root)).toBe(35);
+    expect(applyTabLook({ tabTitleSizePt: 9, tabWidth: 128, tabMargin: 8, tabCornerRadius: 0 }, root)).toBe(26);
     expect(root.style.getPropertyValue('--tp-tab-gap')).toBe('8px');
     expect(root.style.getPropertyValue('--tp-tab-radius')).toBe('0px');
   });
@@ -119,19 +111,19 @@ describe('the strip\'s height', () => {
   it('is the tabs\' in Termpaper\'s frame and Linux\'s, never less than the system\'s caption buttons on Windows or the Mac\'s title bar', () => {
     const root = document.createElement('div');
     setFrame({ mode: 'termpaper' }, root);
-    setTabStripHeight(tabStripHeight(16, 12), root);
-    expect(stripHeightNow()).toBe(tabStripHeight(16, 12));
-    expect(root.style.getPropertyValue('--tp-strip-height')).toBe(`${tabStripHeight(16, 12)}px`);
-    setTabStripHeight(tabStripHeight(0, 8), root);
-    expect(stripHeightNow()).toBe(tabStripHeight(0, 8));
+    setTabStripHeight(tabStripHeight(16), root);
+    expect(stripHeightNow()).toBe(tabStripHeight(16));
+    expect(root.style.getPropertyValue('--tp-strip-height')).toBe(`${tabStripHeight(16)}px`);
+    setTabStripHeight(tabStripHeight(0), root);
+    expect(stripHeightNow()).toBe(tabStripHeight(0));
     setFrame({ mode: 'system', platform: 'linux', stripHeight: 36 }, root);
-    expect(stripHeightNow()).toBe(tabStripHeight(0, 8));
+    expect(stripHeightNow()).toBe(tabStripHeight(0));
     for (const platform of ['windows', 'macos']) {
       setFrame({ mode: 'system', platform, stripHeight: 36 }, root);
       expect(stripHeightNow()).toBe(36);
       setTabStripHeight(50, root);
       expect(stripHeightNow()).toBe(50);
-      setTabStripHeight(tabStripHeight(0, 8), root);
+      setTabStripHeight(tabStripHeight(0), root);
     }
     setFrame({ mode: 'termpaper' }, root);
     setTabStripHeight(36, root);

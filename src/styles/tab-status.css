@@ -1,7 +1,7 @@
 /* A tab's bell (its icon, icons.ts) and activity glyph. */
 
 /* Tab status indicators: the activity glyph in the tab's corner, where the close button is (titlebar.css),
-   and the bell at the shell line's end, in its size. */
+   and the bell at the title's end (titlebar.css). */
 .tab-status {
   flex-shrink: 0;
   line-height: 1;

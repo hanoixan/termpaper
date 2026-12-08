@@ -44,7 +44,7 @@ describe('the shift from a line laid out in the page', () => {
     };
   }
 
-  it("moves the Mac's 8 px tab shell line by the layout's 1.4 px, where the canvas's whole-pixel metrics gave 0.85 (no move)", () => {
+  it("moves the Mac's 8 px line by the layout's 1.4 px, where the canvas's whole-pixel metrics gave 0.85 (no move)", () => {
     // As measured on the Mac: 8 px text, its line 9 px high (line-height 9.6 px), the baseline 6 px down,
     // capitals 5.7 high; the canvas's font ascent 9 and descent 5.
     page({ ascent: 9, descent: 5, cap: 5.7 }, { height: 9, baseline: 6 });

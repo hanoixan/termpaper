@@ -80,8 +80,11 @@ The owner's follow-up: "Also define local relative paths to icons for each shell
 - Shown before the name in the **+**/**[+]** list, the launch window, the shell picker (a split's, Pane
   Settings'), and beside Settings' **Default shell** (a `<select>` cannot hold images: the chosen shell's icon
   is shown before it). Not in native menus (macOS's menu bar and its **+** menus): their items take no images
-  without decoding them in Rust for muda, left for later. The tab's shell line keeps the program's name: it is
-  6 pt by default, too small for an icon to read, and harness checks and users know tabs by it.
+  without decoding them in Rust for muda, left for later.
+- In each tab, left of its title, the close button's size (the owner's: "Instead, show the shell's icon to
+  the left of the title"): the tab's shell line, and Settings' Tab shell size, are gone. The icon is the
+  tab's focused pane's shell's (else the shell the tab was opened with), found again as the focus or the
+  shells files change; the shell's name is the icon's alt text and the tab's tooltip's Shell row.
 
 ## Merge rules
 
@@ -117,7 +120,7 @@ text reference (`ShellInfo.path`, create_session's `shell`). That stays:
   as its reference, exactly as before: `pwsh.exe`, `C:\Windows\System32\bash.exe`, `/bin/zsh`. Every stored
   reference keeps working with no user file.
 - Any other shell's reference is `command#id` (`wsl.exe#wsl-ubuntu`). The page takes the command from it
-  (collapsing, the tab's shell line); create_session starts the shell with that id. Should the id be gone, it
+  (collapsing, the tab's icon); create_session starts the shell with that id. Should the id be gone, it
   starts the command alone (a path that really has a `#` of its own starts whole).
 - A plain stored reference finds the shell whose reference it is, else the first shell whose command it is:
   a pane saved with `pwsh.exe` starts PowerShell with the arguments a user file has since given it.

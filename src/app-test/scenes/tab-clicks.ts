@@ -64,7 +64,7 @@ async function hoverTabs(c: Checks, w: Win): Promise<void> {
   type View = { active: number; viewed: number; shown: number; over: boolean };
   const before = await evalIn<View>(w.label, VIEW);
   const other = before.active === 0 ? 1 : 0;
-  await w.input.moveTo(await w.input.point(`.titlebar-tab:nth-child(${other + 1}) .tab-shell`), false);
+  await w.input.moveTo(await w.input.point(`.titlebar-tab:nth-child(${other + 1}) .tab-title`), false);
   // At once: the next frame has it.
   await sleep(50);
   const hovered = await evalIn<View>(w.label, VIEW);

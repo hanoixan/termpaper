@@ -2,7 +2,7 @@
  * The dev harness's reads of the UI design (harness/checks/ui-design.json), through the page's own events,
  * with no window focused:
  * - `ui.design`: the title bar's buttons, the tabs' shape, gap, corner, width, fonts and lines, their
- *   ellipses, height and close button, the selected tab's hidden title, outline and pane bar's colour, the
+ *   ellipses, height and close button, each tab's shell icon left of its title (the selected tab's too), its outline and pane bar's colour, the
  *   strip's height, and Settings' pane bar and tab rows.
  * - `tab.hover`: View tab on hover: a move onto a tab, off the strip, and the strip scrolled under a still
  *   mouse, with the timings.
@@ -102,8 +102,10 @@ export function designMetrics() {
   const others = tabs.filter((t) => t !== active);
   const lines = tabs.map((tab) => {
     const title = tab.querySelector<HTMLElement>('.tab-title')!;
-    const row = tab.querySelector<HTMLElement>('.tab-shell-row')!;
-    const shell = row.querySelector<HTMLElement>('.tab-shell')!;
+    const row = tab.querySelector<HTMLElement>('.tab-text')!;
+    const icon = tab.querySelector<HTMLImageElement>('.tab-shell-icon');
+    // Loaded: a PNG has its size; an SVG of a viewBox alone may have none (WebKit) once loaded.
+    const loaded = !!icon && icon.complete && (icon.naturalWidth > 0 || icon.src.startsWith('data:image/svg+xml'));
     const corner = tab.querySelector<HTMLElement>('.tab-corner');
     const glyph = corner?.querySelector<HTMLElement>('.tab-status-activity') ?? null;
     const close = corner?.querySelector<HTMLElement>('.tab-close') ?? null;
@@ -113,21 +115,23 @@ export function designMetrics() {
     const activityOn = getSettings().showTabActivity;
     return {
       title: parseFloat(getComputedStyle(title).fontSize),
-      shell: parseFloat(getComputedStyle(row).fontSize),
       titleShown: shown(title),
-      // The shell line over the title: their lines, their padding aside (each has room for its ink above and
-      // below, taken back by its margin), and the title's centring move (text-centre.ts).
-      above: !shown(title) || !shown(row) || row.getBoundingClientRect().bottom - parseFloat(getComputedStyle(row).paddingBottom)
-        <= title.getBoundingClientRect().top + parseFloat(getComputedStyle(title).paddingTop) - (parseFloat(title.style.top) || 0) + 1,
-      // The glyph in the corner, the close button's place and size, the shell line without it: the selected
+      // The shell's icon: shown, loaded, the tab's first child, left of the title (when there is one), the close
+      // button's size, and centred in the tab as the close button is; its alt the shell's name.
+      icon: icon ? { width: r1(icon.getBoundingClientRect().width), loaded, alt: icon.alt } : null,
+      iconOk: !!icon && !!close && shown(icon) && loaded && tab.firstElementChild === icon && icon.alt.length > 0
+        && (!shown(title) || icon.getBoundingClientRect().right <= title.getBoundingClientRect().left + 0.5)
+        && near(icon.getBoundingClientRect().width, close.getBoundingClientRect().width) && near(icon.getBoundingClientRect().height, close.getBoundingClientRect().height)
+        && near(icon.getBoundingClientRect().top + icon.getBoundingClientRect().height / 2, close.getBoundingClientRect().top + close.getBoundingClientRect().height / 2),
+      // The glyph in the corner, the close button's place and size, the title's line without it: the selected
       // tab shows its close button and no glyph; another its glyph (with Show tab activity) and no close button
       // until hovered.
       glyphCorner: !!corner && !!glyph && !!close && !row.querySelector('.tab-activity')
-        && [...row.children].every((c) => c === shell || c.classList.contains('tab-status-bell'))
+        && [...row.children].every((c) => c === title || c.classList.contains('tab-status-bell'))
         && near(corner.getBoundingClientRect().width, close.getBoundingClientRect().width) && near(glyph.getBoundingClientRect().left, close.getBoundingClientRect().left)
         && (selected ? seen(close) && !seen(glyph) : hovered ? seen(close) && !seen(glyph) : !seen(close) && seen(glyph) === activityOn),
-      cuts: [title, shell].filter((l) => lineFit(l).cut).length,
-      fitOk: lineFit(title).ok && lineFit(shell).ok,
+      cuts: [title].filter((l) => lineFit(l).cut).length,
+      fitOk: lineFit(title).ok,
       width: tab.getBoundingClientRect().width,
       height: tab.getBoundingClientRect().height,
       close: tab.querySelector('.tab-close')?.getBoundingClientRect(),
@@ -158,11 +162,10 @@ export function designMetrics() {
   const paneRing = focusedPane ? getComputedStyle(focusedPane, '::after') : null;
   const paneLine = paneRing ? { width: parseFloat(paneRing.borderTopWidth), style: paneRing.borderTopStyle, colour: paneRing.borderTopColor } : null;
   const settings = getSettings();
-  const wantTab = tabHeight(settings.tabTitleSizePt, settings.tabShellSizePt);
+  const wantTab = tabHeight(settings.tabTitleSizePt);
   // Tab margin: the room above the tabs and left of the first; Tab corner round: their upper corners.
   const margin = settings.tabMargin;
   const radius = `${settings.tabCornerRadius}px`;
-  const shellLine = settings.tabShellSizePt * PT_PX * 1.2;
   const range = (key: string) => {
     const input = document.querySelector<HTMLInputElement>(`.settings-panel input[data-setting="${key}"]`);
     return input ? [Number(input.min), Number(input.max)] : null;
@@ -181,8 +184,8 @@ export function designMetrics() {
     && outline.radiusLeft === cs.borderTopLeftRadius;
   const activeBackground = active ? getComputedStyle(active).backgroundColor : '';
   const othersOutlineOk = !!active && others.every((t) => ringOf(t).ok && ringOf(t).colour === activeBackground);
-  // The close button's room: the shell line, or with none the tab within its padding.
-  const closeRoom = settings.tabShellSizePt > 0 ? shellLine : wantTab - 3;
+  // The close button's room: the tab within its padding.
+  const closeRoom = wantTab - 3;
   return {
     tabs: tabs.length,
     tabTop: r1(firstBox.top - bar.top),
@@ -199,10 +202,13 @@ export function designMetrics() {
     radiusLeft: cs.borderTopLeftRadius,
     radiusOk: cs.borderTopRightRadius === radius && cs.borderTopLeftRadius === radius && corners.every((c) => c === '0px'),
     fontBase: base,
-    fonts: { title: r1(lines[0]!.title), shell: r1(lines[0]!.shell) },
-    fontsOk: lines.every((l) => (settings.tabTitleSizePt === 0 || near(l.title, settings.tabTitleSizePt * PT_PX, 0.1)) && (settings.tabShellSizePt === 0 || near(l.shell, settings.tabShellSizePt * PT_PX, 0.1))),
+    fonts: { title: r1(lines[0]!.title) },
+    fontsOk: lines.every((l) => settings.tabTitleSizePt === 0 || near(l.title, settings.tabTitleSizePt * PT_PX, 0.1)),
     titleHidden: settings.tabTitleSizePt === 0 ? tabs.every((t) => !shown(t.querySelector('.tab-title'))) : null,
-    shellHidden: settings.tabShellSizePt === 0 ? tabs.every((t) => !shown(t.querySelector('.tab-shell-row'))) : null,
+    // No shell line any more: its name is the icon's.
+    noShellLine: tabs.every((t) => !t.querySelector('.tab-shell, .tab-shell-row')),
+    icon: lines[0]!.icon,
+    iconOk: lines.every((l) => l.iconOk),
     tabWidth: r1(lines[0]!.width),
     widthOk: lines.every((l) => near(l.width, settings.tabWidth)),
     tabHeight: r1(lines[0]!.height),
@@ -213,19 +219,19 @@ export function designMetrics() {
     heightOk: near(bar.height, stripHeightNow()) && bar.height >= wantTab + margin - 0.6
       && (frameNow().mode !== 'termpaper' || near(bar.height, wantTab + margin))
       && lines.every((l) => near(l.height, bar.height - margin)),
-    closeOk: lines.every((l) => !l.close || (l.close.height <= closeRoom + 0.5 && near(l.close.height, closeButtonSize(settings.tabShellSizePt, settings.tabTitleSizePt)))),
+    closeOk: lines.every((l) => !l.close || (l.close.height <= closeRoom + 0.5 && near(l.close.height, closeButtonSize(settings.tabTitleSizePt)))),
     ranges: {
       title: range('tabTitleSizePt'), shell: range('tabShellSizePt'), width: range('tabWidth'),
       margin: range('tabMargin'), radius: range('tabCornerRadius'),
     },
-    shellAbove: lines.every((l) => l.above),
-    activeTitleHidden: !!active && !shown(active.querySelector('.tab-title')) && others.every((t) => shown(t.querySelector('.tab-title'))),
+    // Every tab's title shown, the selected one's too (it was hidden while the shell line was there).
+    titlesShown: settings.tabTitleSizePt === 0 || tabs.every((t) => shown(t.querySelector('.tab-title'))),
     glyphCorner: lines.every((l) => l.glyphCorner),
     strip: stripView(),
     cuts: lines.reduce((n, l) => n + l.cuts, 0),
     fitOk: lines.every((l) => l.fitOk),
     // The lines that do not fit, as laid out: what shows, its whole text, its width against its room.
-    unfit: tabs.flatMap((tab, i) => [tab.querySelector<HTMLElement>('.tab-title')!, tab.querySelector<HTMLElement>('.tab-shell')!]
+    unfit: tabs.flatMap((tab, i) => [tab.querySelector<HTMLElement>('.tab-title')!]
       .filter((l) => !lineFit(l).ok)
       .map((l) => ({ tab: i, line: l.className, text: l.textContent, full: fullText(l), scroll: l.scrollWidth, client: l.clientWidth }))).slice(0, 4),
     paneBar: header ? getComputedStyle(header).backgroundColor : null,

@@ -9,7 +9,7 @@ import { describeError, log, warnWith } from './log';
 import { applyChrome, parseHex } from './chrome';
 import { imagePad, onScreenGeometry, paddedPlacement, screenGeometry, setScreenSpaceWanted } from './screen-space';
 import {
-  clampTabSize, TAB_SHELL_DEFAULT_PT, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_DEFAULT_PX,
+  clampTabSize, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_DEFAULT_PX,
   TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX, TAB_MARGIN_DEFAULT_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_RADIUS_DEFAULT_PX,
   TAB_RADIUS_MAX_PX, TAB_RADIUS_MIN_PX,
 } from './tab-look';
@@ -98,10 +98,11 @@ export interface Settings {
   showTabActivity: boolean;
   /** Hovering a tab shows its view until the mouse leaves it (tab-hover.ts). */
   viewTabOnHover: boolean;
-  /** The tabs' title size in pt; 0 shows no title (tab-look.ts). */
+  /**
+   * The tabs' title size in pt; 0 shows no title (tab-look.ts). The shell line's size (`tabShellSizePt`) went
+   * with the shell line, a tab showing its shell's icon instead: a saved value is not a key, so not taken.
+   */
   tabTitleSizePt: number;
-  /** The tabs' shell line's size in pt; 0 shows no shell line. */
-  tabShellSizePt: number;
   /** A tab's width in px, TAB_WIDTH_MIN_PX to TAB_WIDTH_MAX_PX. */
   tabWidth: number;
   /** The room above the tabs and left of the first in px, TAB_MARGIN_MIN_PX to TAB_MARGIN_MAX_PX (tab-look.ts). */
@@ -222,7 +223,6 @@ const DEFAULTS: Readonly<Settings> = {
   showTabActivity: true,
   viewTabOnHover: true,
   tabTitleSizePt: TAB_TITLE_DEFAULT_PT,
-  tabShellSizePt: TAB_SHELL_DEFAULT_PT,
   tabWidth: TAB_WIDTH_DEFAULT_PX,
   tabMargin: TAB_MARGIN_DEFAULT_PX,
   tabCornerRadius: TAB_RADIUS_DEFAULT_PX,
@@ -293,7 +293,6 @@ export function parseSettings(raw: string): Settings {
   if (merged.backgroundType !== 'webpage') merged.backgroundType = 'image';
   // The tabs' sizes, within Settings' ranges (tab-look.ts).
   merged.tabTitleSizePt = clampTabSize(merged.tabTitleSizePt, 0, TAB_TITLE_MAX_PT, TAB_TITLE_DEFAULT_PT);
-  merged.tabShellSizePt = clampTabSize(merged.tabShellSizePt, TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, TAB_SHELL_DEFAULT_PT);
   merged.tabWidth = clampTabSize(merged.tabWidth, TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, TAB_WIDTH_DEFAULT_PX);
   merged.tabMargin = clampTabSize(merged.tabMargin, TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_DEFAULT_PX);
   merged.tabCornerRadius = clampTabSize(merged.tabCornerRadius, TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, TAB_RADIUS_DEFAULT_PX);

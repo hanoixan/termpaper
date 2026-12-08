@@ -19,7 +19,7 @@ import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 import { FOCUSED_CURSORS, UNFOCUSED_CURSORS } from './cursor-style';
 import { THEME_SETTINGS } from './theme';
 import {
-  TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_RADIUS_MAX_PX, TAB_RADIUS_MIN_PX, TAB_SHELL_MAX_PT, TAB_SHELL_MIN_PT, TAB_TITLE_MAX_PT,
+  TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_RADIUS_MAX_PX, TAB_RADIUS_MIN_PX, TAB_TITLE_MAX_PT,
   TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX,
 } from './tab-look';
 import { PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_MIN_PT } from './layout';
@@ -285,7 +285,6 @@ export class SettingsPanel {
     // The tabs' sizes (tab-look.ts: the strip takes its height from the two fonts), and what they do.
     const tabs = this.addGroup('tabs', 'Tabs');
     this.addSlider(tabs, 'tabTitleSizePt', 'Tab title size', 0, TAB_TITLE_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
-    this.addSlider(tabs, 'tabShellSizePt', 'Tab shell size', TAB_SHELL_MIN_PT, TAB_SHELL_MAX_PT, 1, (v) => (v === 0 ? 'Off' : `${v} pt`));
     this.addSlider(tabs, 'tabWidth', 'Tab width', TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, 1, px);
     // The room above the tabs and left of the first (the strip's height follows), and the tabs' upper corners.
     this.addSlider(tabs, 'tabMargin', 'Tab margin', TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, 1, px);
