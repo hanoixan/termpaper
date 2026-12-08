@@ -2,7 +2,7 @@
   "name": "ui-design",
   "title": "The UI design changes: buttons, tabs, panes, Settings' search and table of contents, cursors",
   "description": "NEXT.md's UI Design Changes, measured where they can be (gaps, fonts, sizes and the strip's height, the corner radius, colours, the ellipses, the view on hover with its timings, Pane Settings' slides, the search's finds and dividers, the settings' order and table of contents, the field menus, the cursors' styles, blink and defaults from the start) through the page's own events, with no window focused (run with -AutoOnly), and looked at by hand for the rest.",
-  "watches": ["src/tab-look.ts", "src/tab-fit.ts", "src/tab-hover.ts", "src/tab-drag.ts", "src/strip-wheel.ts", "src/tab-focus-mode.ts", "src/cursor-style.ts", "src/pane-config.ts", "src/settings-toc.ts", "src/settings-panel.ts", "src/context-menu.ts", "src/clipboard.ts", "src/mini-split.ts", "src-tauri/src/frame.rs", "src/styles/*.css", "harness/checks/assets/background_page.html"],
+  "watches": ["src/tab-look.ts", "src/tab-fit.ts", "src/tab-hover.ts", "src/tab-drag.ts", "src/strip-wheel.ts", "src/tab-focus-mode.ts", "src/cursor-style.ts", "src/pane-config.ts", "src/settings-toc.ts", "src/settings-panel.ts", "src/context-menu.ts", "src/clipboard.ts", "src/mini-split.ts", "src-tauri/src/frame.rs", "src/styles/*.css", "harness/checks/assets/background_page.html", "src/theme.ts", "src/color-scheme.ts"],
   "dependsOn": ["settings", "keys", "xterm", "background-core", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
@@ -923,6 +923,119 @@
           }
         }
       ]
+    },
+    {
+      "id": "theme",
+      "watches": ["src/theme.ts", "src/color-scheme.ts", "src/chrome.ts", "src/styles/tokens.css", "src-tauri/src/theme.rs", "src-tauri/src/chrome.rs"],
+      "title": "Settings' Theme: Light and Dark live, every text readable in each, System the platform's",
+      "text": "Settings opened from its button, its search finding Theme (the Window section's first row). Theme set to Light, then Dark, then System, live, no restart: in each the harness reads the window's mode on its root (data-theme) and the app's (window_platform), the same and the setting's where it forces one; every text and background pair of the palette in use (Catppuccin Latte or Mocha) at WCAG's 4.5:1, read from the live tokens; the chrome's text on its bar at 4.5:1; the Settings panel in the palette's mantle and text; the pane's background the mode's colour scheme's (Latte's in Light, the dark default in Dark); every content frame's color-scheme the mode. Under System the platform's mode is then switched as the app would tell it (platform-chrome, the other mode) and back: the window follows both ways. A shot in Light and one in Dark, Settings open.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": "#titlebar-settings"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel-open"
+          }
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "theme"
+          },
+          "expect": "\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Theme\""
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "theme",
+            "value": "light"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "ui.theme",
+          "expect": "\"app\":\"light\",.*\"chromeOk\":true,\"contrastOk\":true,\"failing\":\\[\\],.*\"framesOk\":true,\"modeOk\":true,.*\"panelOk\":true,\"schemeOk\":true,\"setting\":\"light\",\"theme\":\"light\""
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "theme",
+            "value": "dark"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "ui.theme",
+          "expect": "\"app\":\"dark\",.*\"chromeOk\":true,\"contrastOk\":true,\"failing\":\\[\\],.*\"framesOk\":true,\"modeOk\":true,.*\"panelOk\":true,\"schemeOk\":true,\"setting\":\"dark\",\"theme\":\"dark\""
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "theme",
+            "value": "system"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "ui.theme",
+          "expect": "\"app\":\"(light|dark)\",.*\"chromeOk\":true,\"contrastOk\":true,\"failing\":\\[\\],.*\"framesOk\":true,\"modeOk\":true,.*\"panelOk\":true,\"schemeOk\":true,\"setting\":\"system\",\"theme\":\"(light|dark)\""
+        },
+        {
+          "method": "ui.themeOsSwitch",
+          "expect": "\"followsOk\":true"
+        },
+        {
+          "method": "settings.search",
+          "params": {
+            "phrase": "",
+            "clear": true
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-close"
+          }
+        },
+        {
+          "method": "ui.waitFor",
+          "params": {
+            "selector": ".settings-panel-open",
+            "gone": true
+          }
+        }
+      ],
+      "verify": "Settings open, in Light then in Dark: its text, hints and controls readable, the tabs and the pane in the same mode.",
+      "shots": {
+        "windows": "main"
+      }
     },
     {
       "id": "field-menu",

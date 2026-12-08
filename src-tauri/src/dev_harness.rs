@@ -262,6 +262,8 @@ mod live {
         "ui.askPermission",
         "pane.link",
         "ui.design",
+        "ui.theme",
+        "ui.themeOsSwitch",
         "tab.hover",
         "settings.search",
         "settings.toc",

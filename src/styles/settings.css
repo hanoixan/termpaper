@@ -182,7 +182,7 @@
 .settings-select {
   -webkit-appearance: none;
   appearance: none;
-  color-scheme: dark;
+  color-scheme: var(--tp-color-scheme);
   background-color: var(--tp-surface0);
   background-image:
     linear-gradient(45deg, transparent 50%, var(--tp-subtext0) 50%),
@@ -269,7 +269,7 @@
 .settings-page-error { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .settings-page-error[hidden] { display: none; }
 /* A long reason (a path, an address) wraps anywhere rather than widen the panel. */
-.settings-error { color: var(--tp-red, #f38ba8); overflow-wrap: anywhere; }
+.settings-error { color: var(--tp-red); overflow-wrap: anywhere; }
 /* Default shell: the chosen shell's icon before its list (settings-panel.ts showShellIcon). */
 .settings-shell-icon { width: 16px; height: 16px; margin: 0 6px 0 0; }
 /* Settings > Shells file: one problem a line (settings-panel.ts addShellsFile). */

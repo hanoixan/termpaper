@@ -41,7 +41,7 @@ const GLOBAL: [string, [string, string][]][] = [
     ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['spawnBehavior', 'Spawn behavior'],
   ]],
   ['Window', [
-    ['windowOpacity', 'Window opacity'], ['windowFrame', 'Window frame'], ['windowMica', 'Mica backdrop'],
+    ['theme', 'Theme'], ['windowOpacity', 'Window opacity'], ['windowFrame', 'Window frame'], ['windowMica', 'Mica backdrop'],
     ['windowChromeColor', 'Window chrome color'], ['hideBarWhenMaximized', 'Hide menu bar when maximized'],
   ]],
   ['Startup', [['defaultShell', 'Default shell'], ['shellsFile', 'Shells file'], ['showLaunchWindow', 'Show launch window at start'], ['windowAudioStartsMuted', 'Mute at window start']]],

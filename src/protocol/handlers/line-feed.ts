@@ -18,6 +18,7 @@ import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
 import { errorKind, LogThrottle } from '../../log';
+import { FRAME_COLOR_SCHEME_META, frameColorScheme } from '../../theme';
 
 /**
  * The content policy of line feed content (RFC 11, appendix B.3). Media from data: and blob: URLs plays (spec 4.4).
@@ -242,7 +243,8 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     const input = parseInputConfig(msg.keys, scope.handshake);
     const body = new TextDecoder().decode(msg.data);
     // The runtime first, then what the program declared for its input, then the page's own body (RFC 7.4).
-    const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${LINE_FEED_RUNTIME}</script></head><body>${inputConfigScript(input)}${body}</body></html>`;
+    // In the window's mode (theme.ts): a page that follows prefers-color-scheme matches it.
+    const srcdoc = `<!DOCTYPE html><html><head>${CSP}${FRAME_COLOR_SCHEME_META}<script>${LINE_FEED_RUNTIME}</script></head><body>${inputConfigScript(input)}${body}</body></html>`;
     this.place(srcdoc, placement, blend, scope, index, lifetime, input);
   }
 
@@ -256,6 +258,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     element.setAttribute('csp', LINE_FEED_POLICY);
     // Silent until a trusted click lands in the content itself (spec 4.4).
     element.setAttribute('allow', FRAME_ALLOW);
+    frameColorScheme(element);
     element.srcdoc = srcdoc;
     let loaded!: () => void;
     const item: ContentItem = {

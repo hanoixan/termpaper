@@ -58,7 +58,7 @@ import { traceBlinks } from './blink-trace';
 import { keysCapture, keyWalk, keysPress, settingsNav } from './keyboard';
 import { dropPoint, tearTo } from './tab-rejoin';
 import { dragTo as paneDragTo, dropPoint as paneDropPoint, paneLayout } from './pane-drag';
-import { designMetrics, fieldMenu, focusStandIn, paneCursor, paneSettingsClose, settingsSearch, settingsToc, stripView, tabDrag, tabHover } from './ui-design';
+import { designMetrics, fieldMenu, focusStandIn, paneCursor, paneSettingsClose, settingsSearch, settingsToc, stripView, tabDrag, tabHover, themeLook, themeOsSwitch } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
 import { pageClipboardForChecks } from '../page-clipboard';
@@ -1527,6 +1527,11 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'ui.design':
       // The UI design's measurable facts (ui-design.ts): buttons, tabs, pane bar, Settings' pane bar rows.
       return designMetrics();
+    case 'ui.theme':
+      // Settings' Theme as the window shows it (ui-design.ts).
+      return themeLook();
+    case 'ui.themeOsSwitch':
+      return themeOsSwitch();
     case 'tab.hover':
       return tabHover(params, (i) => (tabs.treeOf(tabs.tabIds()[i] ?? '')?.getAllLeaves() ?? []).map((l) => l.terminal));
     case 'ui.fieldMenu':

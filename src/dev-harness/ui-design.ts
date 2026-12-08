@@ -10,6 +10,10 @@
  * - `pane.cursor`: a pane's cursor as its renderer draws it, focused and not, and its blink's timing; with `live`,
  *   as a person sees it, nothing of xterm's set or started again.
  * - `ui.focusStandIn`: a stand-in for the window's focus, and the focus event a click on the window gives.
+ * - `ui.theme`: Settings' Theme as the window shows it: its mode against the app's, every text and
+ *   background pair of the palette in use at WCAG AA, the chrome's text on its bar, the panes' scheme and
+ *   the content frames' color-scheme; `ui.themeOsSwitch`, the platform's mode switched as the app would
+ *   tell it (`platform-chrome`) and back.
  */
 import type { Terminal } from '@xterm/xterm';
 import { fullText } from '../tab-fit';
@@ -19,6 +23,12 @@ import { paneHeaderMetrics } from '../layout';
 import { frameNow, stripHeightNow } from '../frame';
 import { SCROLL_SETTLE_MS } from '../tab-hover';
 import { blinkEvents } from './blink-trace';
+import { emitTo } from '@tauri-apps/api/event';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { invoke } from '../invoke';
+import { contrast, MIN_TEXT_CONTRAST, parseHex } from '../chrome';
+import { TEXT_PAIRS, themeMode } from '../theme';
+import { shownBackgroundColor } from '../settings';
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -860,5 +870,99 @@ export async function tabDrag(params: Record<string, unknown>) {
     scrolled,
     selectedKept: strip.querySelector<HTMLElement>('.titlebar-tab.active')?.dataset.tabId === selected,
     to: moved ? order.indexOf(moved) : -1,
+  };
+}
+
+/** `rgb(r, g, b)` or `#rrggbb` (a computed colour or a token's value) as `#rrggbb`, or null. */
+function hexOf(value: string): string | null {
+  const v = value.trim();
+  if (parseHex(v)) return v.toLowerCase();
+  const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(v);
+  if (!m || (m[4] !== undefined && Number(m[4]) < 1)) return null;
+  return `#${[m[1], m[2], m[3]].map((c) => Number(c).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** The focused pane's background, as drawn (the leaf's), `#rrggbb`. */
+function paneBackground(): string | null {
+  const leaf = document.querySelector<HTMLElement>('.tab-content:not([style*="display: none"]) .split-view-leaf');
+  return leaf ? hexOf(getComputedStyle(leaf).backgroundColor) : null;
+}
+
+/** The mode the app says now (window_platform's `chrome.theme`). */
+async function appMode(): Promise<string | null> {
+  const platform = await invoke<{ chrome?: { theme?: string } }>('window_platform');
+  return platform.chrome?.theme ?? null;
+}
+
+/**
+ * `ui.theme`: the window in Settings' Theme. Its mode on the root (`data-theme`) is the app's (window_platform)
+ * and the setting's where it forces one; every text and background pair of the palette in use (theme.ts
+ * TEXT_PAIRS, read from the live tokens) reads at MIN_TEXT_CONTRAST, and the chrome's text on its bar; the
+ * Settings panel is drawn in the palette's mantle and text; the panes' background is the mode's scheme's;
+ * each content frame's color-scheme is the mode.
+ */
+export async function themeLook() {
+  const root = document.documentElement;
+  const style = getComputedStyle(root);
+  const token = (name: string) => hexOf(style.getPropertyValue(`--tp-${name}`));
+  const failing: string[] = [];
+  for (const [text, background] of TEXT_PAIRS) {
+    const [t, b] = [token(text), token(background)];
+    const ratio = t && b ? contrast(parseHex(t)!, parseHex(b)!) : 0;
+    if (ratio < MIN_TEXT_CONTRAST) failing.push(`${text} on ${background}: ${ratio.toFixed(2)}`);
+  }
+  const chromeText = hexOf(root.style.getPropertyValue('--tp-chrome-text'));
+  const chromeBar = hexOf(root.style.getPropertyValue('--tp-chrome-bar'));
+  const chromeOk = !!chromeText && !!chromeBar && contrast(parseHex(chromeText)!, parseHex(chromeBar)!) >= MIN_TEXT_CONTRAST;
+  const panel = document.querySelector<HTMLElement>('.settings-panel');
+  const panelOk = !panel || (hexOf(getComputedStyle(panel).backgroundColor) === token('mantle') && hexOf(getComputedStyle(panel).color) === token('text'));
+  const theme = root.dataset.theme ?? null;
+  const setting = getSettings().theme;
+  const app = await appMode();
+  const frames = [...document.querySelectorAll<HTMLIFrameElement>('iframe[data-tp-color-scheme]')];
+  const pane = paneBackground();
+  return {
+    theme,
+    setting,
+    app,
+    modeOk: theme === themeMode() && theme === app && (setting === 'system' || setting === theme),
+    contrastOk: failing.length === 0,
+    failing,
+    chromeOk,
+    panelOk,
+    pane,
+    schemeOk: pane === null || pane === shownBackgroundColor(),
+    frames: frames.length,
+    framesOk: frames.every((f) => f.style.colorScheme === theme),
+    base: token('base'),
+  };
+}
+
+/**
+ * `ui.themeOsSwitch`: under System, the platform's mode switched as the app tells it (`platform-chrome` to
+ * this window, the other mode, the platform's colours none), read, then the app's own state sent back and
+ * read again. The window follows each: its root's mode, its palette's base, its panes' background.
+ */
+export async function themeOsSwitch() {
+  if (getSettings().theme !== 'system') throw new Error('ui.themeOsSwitch is for Settings\' Theme System');
+  const label = getCurrentWebviewWindow().label;
+  const real = (await invoke<{ chrome: { active: string | null; inactive: string | null; theme: string } }>('window_platform')).chrome;
+  const other = real.theme === 'dark' ? 'light' : 'dark';
+  const read = async () => {
+    await pause(150);
+    await frame();
+    return { theme: document.documentElement.dataset.theme ?? null, base: hexOf(getComputedStyle(document.documentElement).getPropertyValue('--tp-base')), pane: paneBackground() };
+  };
+  const before = await read();
+  await emitTo(label, 'platform-chrome', { active: null, inactive: null, theme: other });
+  const switched = await read();
+  await emitTo(label, 'platform-chrome', real);
+  const back = await read();
+  return {
+    from: real.theme,
+    switched: switched.theme,
+    back: back.theme,
+    followsOk: before.theme === real.theme && switched.theme === other && back.theme === real.theme
+      && switched.base !== before.base && back.base === before.base && (before.pane === null || switched.pane !== before.pane) && back.pane === before.pane,
   };
 }

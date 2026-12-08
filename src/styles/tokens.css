@@ -2,6 +2,14 @@
  * Termpaper's palette and shared values, as custom properties. One token per
  * colour in use, each with its exact value: two colours that are close stay
  * two tokens.
+ *
+ * Two palettes, by Settings' Theme (src/theme.ts puts the mode on the root as
+ * data-theme): Catppuccin Mocha, dark (here, the default), and Catppuccin Latte,
+ * light (below). Each text colour reads on each surface it is drawn on at WCAG's
+ * 4.5:1 (src/theme.ts TEXT_PAIRS, tests/theme.test.ts): where Catppuccin's own
+ * does not, it is moved toward the text colour until it does (Mocha's overlay0
+ * and red; Latte's subtext0, overlay0, blue and red), and Latte's controls and
+ * hovers are a step lighter than its surface0 and surface1.
  */
 :root {
   /* Backgrounds, darkest last */
@@ -13,14 +21,18 @@
   --tp-surface1: #45475a;
   --tp-row-hover: #262637;
   /* Text, dimmest first */
-  --tp-overlay0: #6c7086;
+  --tp-overlay0: #949bb4;
   --tp-subtext0: #a6adc8;
   --tp-subtext1: #bac2de;
   --tp-text: #cdd6f4;
   /* Accents */
   --tp-blue: #89b4fa;
-  --tp-red: #f38ba8;
-  --tp-close-red: #e64553;
+  --tp-red: #f59eb6;
+  /* A close button under the mouse, a dangerous button: white on red, the platforms' way */
+  --tp-close-red: #d20f39;
+  --tp-on-close-red: #ffffff;
+  /* What the browser's own controls are drawn in (a select's list): the palette's mode */
+  --tp-color-scheme: dark;
   /* Translucent: focus rings and scrollbar thumbs, shadows, the dialog overlay */
   --tp-faint: rgba(255, 255, 255, 0.15);
   /* The line round what is chosen: the focused pane (panes.css) and the selected tab's top and sides
@@ -67,4 +79,38 @@
   --tp-edge-pull-width: 6px;
   /* The window's corner radius, where the page rounds them (src/chrome.ts; Linux) */
   --tp-window-radius: 0px;
+}
+
+/* Catppuccin Latte: Settings' Theme Light, or System in the platform's light mode. Only the colours
+   change; the sizes and fonts are the dark palette's. */
+:root[data-theme="light"] {
+  --tp-base: #eff1f5;
+  --tp-mantle: #e6e9ef;
+  --tp-crust: #dce0e8;
+  --tp-surface0: #dce0e8;
+  --tp-surface1: #ccd0da;
+  --tp-row-hover: #e6e9ef;
+  --tp-overlay0: #5f6279;
+  --tp-subtext0: #5f6279;
+  --tp-subtext1: #5c5f77;
+  --tp-text: #4c4f69;
+  --tp-blue: #1b5ad9;
+  --tp-red: #b20d30;
+  --tp-close-red: #d20f39;
+  --tp-on-close-red: #ffffff;
+  --tp-color-scheme: light;
+  --tp-faint: rgba(76, 79, 105, 0.25);
+  --tp-shadow-light: rgba(76, 79, 105, 0.18);
+  --tp-shadow: rgba(76, 79, 105, 0.25);
+  --tp-shadow-deep: rgba(76, 79, 105, 0.32);
+  --tp-dim: rgba(76, 79, 105, 0.35);
+  --tp-content-button: rgba(239, 241, 245, 0.8);
+  --tp-content-button-border: rgba(76, 79, 105, 0.25);
+  --tp-page-focus: rgba(30, 102, 245, 0.9);
+  --tp-speaker: rgba(239, 241, 245, 0.9);
+  --tp-selection-cursor: #df8e1d;
+  --tp-selection-rect: rgba(223, 142, 29, 0.25);
+  --tp-edge-pull: rgba(30, 102, 245, 0.3);
+  --tp-edge-pull-preview: rgba(30, 102, 245, 0.12);
+  --tp-activity-idle: rgb(140, 143, 161);
 }

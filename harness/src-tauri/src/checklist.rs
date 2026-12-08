@@ -97,6 +97,8 @@ pub const TERMPAPER_METHODS: [&str; 126] = [
     "app.links",
     "pane.link",
     "ui.design",
+    "ui.theme",
+    "ui.themeOsSwitch",
     "tab.hover",
     "settings.search",
     "settings.toc",
