@@ -8,7 +8,9 @@
  *   mouse, with the timings.
  * - `settings.search`: what Settings' search shows for a phrase, and its dividers.
  * - `pane.cursor`: a pane's cursor as its renderer draws it, focused and not, and its blink's timing; with `live`,
- *   as a person sees it, nothing of xterm's set or started again.
+ *   as a person sees it, nothing of xterm's set or started again; with `focusDrawn`, the focus as the renderer
+ *   draws it (its own redraw), kept through a drawing of another row, and followed by one more drawing where frames
+ *   show late (WSLg).
  * - `ui.focusStandIn`: a stand-in for the window's focus, and the focus event a click on the window gives.
  * - `ui.theme`: Settings' Theme as the window shows it: its mode against the app's, every text and
  *   background pair of the palette in use at WCAG AA, the chrome's text on its bar, the panes' scheme and
@@ -23,6 +25,7 @@ import { paneHeaderMetrics } from '../layout';
 import { frameNow, stripHeightNow } from '../frame';
 import { SCROLL_SETTLE_MS } from '../tab-hover';
 import { blinkEvents } from './blink-trace';
+import { lateFramesOn } from '../late-frames';
 import { emitTo } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { invoke } from '../invoke';
@@ -686,7 +689,8 @@ export async function paneCursor(terminal: Terminal, params: Record<string, unkn
     options: { style: o.cursorStyle, blink: o.cursorBlink, interval: o.cursorBlinkInterval, inactive: o.cursorInactiveStyle },
   };
   if (kind !== 'webgl') return result;
-  const rect = (renderer._rectangleRenderer as { value?: { _cursorFloat: Float32Array; _cursorFaintFloat?: Float32Array } }).value;
+  if (params.focusDrawn === true) return { ...result, focusDrawn: await focusDrawn(terminal, renderer, redraw) };
+  const rect =(renderer._rectangleRenderer as { value?: { _cursorFloat: Float32Array; _cursorFaintFloat?: Float32Array } }).value;
   if (rect?._cursorFaintFloat) result.faintAlpha = r1((rect._cursorFaintFloat[3]! / rect._cursorFloat[3]!) * 100) / 100;
   result.faintOk = result.faintAlpha === FAINT_OPACITY;
   // The pane drawn as without the focus, then as with it, whatever the window has (its renderer told so; a
@@ -710,6 +714,44 @@ export async function paneCursor(terminal: Terminal, params: Record<string, unkn
     await redraw();
   }
   return result;
+}
+
+/**
+ * `pane.cursor` with `focusDrawn`: the pane given the focus as a click gives it, its renderer told (its own
+ * redraw, "redraw only", which xterm's public onRender does not tell), the window's focus stood in for. Then:
+ * - `focused`, the cursor drawn;
+ * - `otherRow`, the cursor drawn after a drawing of one row that is not the cursor's (WSLg's follow-up draws row 0):
+ *   upstream's WebGL renderer drew none then (vendor/xterm PATCHES.md 37);
+ * - `followed`, where frames show late (late-frames.ts), whether the focus's drawing was followed by one more,
+ *   which brings it to the screen; null elsewhere. Unfollowed, a click showed the drawing before it: the owner
+ *   clicked twice to see the focused cursor under WSLg.
+ */
+async function focusDrawn(terminal: Terminal, renderer: Record<string, unknown>, redraw: () => Promise<void>) {
+  const browser = renderer._coreBrowserService!;
+  const refreshed: [number, number][] = [];
+  const own = terminal as unknown as { refresh(start: number, end: number): void };
+  const refresh = own.refresh;
+  own.refresh = (start, end) => {
+    refreshed.push([start, end]);
+    refresh.call(terminal, start, end);
+  };
+  try {
+    Object.defineProperty(browser, 'isFocused', { configurable: true, get: () => true });
+    (renderer.handleFocus as () => void).call(renderer);
+    for (let i = 0; i < 4; i++) await frame();
+    const focused = drawnCursor(renderer);
+    const followed = lateFramesOn() ? refreshed.some(([s, e]) => s === 0 && e === 0) : null;
+    const other = terminal.buffer.active.cursorY === 0 ? terminal.rows - 1 : 0;
+    refresh.call(terminal, other, other);
+    await frame();
+    await frame();
+    return { focused, followed, otherRow: drawnCursor(renderer) };
+  } finally {
+    delete (own as { refresh?: unknown }).refresh;
+    delete (browser as { isFocused?: boolean }).isFocused;
+    (renderer._updateCursorBlink as () => void).call(renderer);
+    await redraw();
+  }
 }
 
 /**

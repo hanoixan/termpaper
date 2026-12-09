@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { followDrawing, noteWritten, setLateFrames } from '../src/late-frames';
+import { Terminal } from '@xterm/xterm';
+import { followDrawing, noteWritten, onEveryDrawing, setLateFrames } from '../src/late-frames';
 
 describe('late frames (WSLg without DMA-BUF: a drawing shows once the canvas draws again)', () => {
   let frames: (() => void)[] = [];
@@ -62,5 +63,56 @@ describe('late frames (WSLg without DMA-BUF: a drawing shows once the canvas dra
     followDrawing(t); // shown again: xterm draws it all
     nextFrame();
     expect(t.refresh).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('every drawing followed: the focus\'s too (one click shows the focused cursor under WSLg)', () => {
+  let frames: FrameRequestCallback[] = [];
+  const nextFrame = () => { const run = frames; frames = []; for (const f of run) f(performance.now()); };
+  beforeEach(() => {
+    frames = [];
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => { frames.push(f); return frames.length; });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    if (!window.matchMedia) {
+      Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false, addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {} }) });
+    }
+    setLateFrames(true);
+  });
+  afterEach(() => {
+    setLateFrames(false);
+    vi.unstubAllGlobals();
+    document.body.replaceChildren();
+  });
+
+  it('listens to the render service, which tells the drawings its renderer asks for itself', () => {
+    const service = vi.fn(() => ({ dispose() {} }));
+    const pub = vi.fn(() => ({ dispose() {} }));
+    onEveryDrawing({ onRender: pub, _core: { _renderService: { onRender: service } } } as never, () => {});
+    expect(service).toHaveBeenCalledTimes(1);
+    expect(pub).not.toHaveBeenCalled();
+    // A terminal not yet opened, or not xterm's: the public event.
+    onEveryDrawing({ onRender: pub }, () => {});
+    expect(pub).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows a drawing of the focus (redraw only), which xterm\'s public onRender does not tell', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const term = new Terminal({ rows: 5, cols: 20 });
+    term.open(host);
+    nextFrame();
+    nextFrame();
+    const refresh = vi.spyOn(term, 'refresh');
+    const pub = vi.fn();
+    term.onRender(pub);
+    onEveryDrawing(term, () => followDrawing(term));
+    // As the WebGL renderer's handleFocus asks: the viewport drawn again, redraw only.
+    const service = (term as unknown as { _core: { _renderService: { refreshRows(start: number, end: number, redrawOnly: boolean): void } } })._core._renderService;
+    service.refreshRows(0, term.rows - 1, true);
+    nextFrame(); // the focus drawn
+    expect(pub).not.toHaveBeenCalled(); // upstream's onRender: no follow-up was asked for
+    nextFrame(); // the follow-up asked for
+    expect(refresh).toHaveBeenCalledWith(0, 0);
+    term.dispose();
   });
 });

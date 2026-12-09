@@ -1422,6 +1422,23 @@
       "verify": "Each style as described; the blink 500 ms each way."
     },
     {
+      "id": "focus-cursor",
+      "watches": ["src/late-frames.ts", "src/terminal.ts", "src/cursor-style.ts"],
+      "title": "One click shows the focused cursor: the focus's drawing kept, and shown where frames show late",
+      "text": "The pane given the focus as a click gives it (its WebGL renderer told, which draws it again itself; the window's focus stood in for). With the defaults the cursor is drawn as a horizontal line (one rectangle), and still after a drawing of another row alone (WSLg's follow-up drawing is of row 0; xterm drew no cursor then, vendor/xterm PATCHES.md 37). Under WSLg, where a drawing shows only once the next is drawn (src/late-frames.ts), the focus's drawing is followed by one more; elsewhere nothing follows (null). The owner's report of 2026-12-08: a pane clicked went from the faint line to no cursor, and to the focused line only at a second click.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.cursor",
+          "params": {
+            "focusDrawn": true
+          },
+          "expect": "\"focusDrawn\":\\{\"focused\":\\{\"rects\":1,\"style\":\"underline\"\\},\"followed\":(true|null),\"otherRow\":\\{\"rects\":1,\"style\":\"underline\"\\}\\}"
+        }
+      ],
+      "verify": "The focused horizontal line drawn, kept, and followed under WSLg."
+    },
+    {
       "id": "cursor-at-start",
       "title": "A saved cursor applies from the start: a restored pane, and a new one",
       "text": "Focused Cursor set to Blinking Horizontal Line and Unfocused Cursor to Block outline, and saved; Termpaper quits and starts again with the same profile. The window restored from the launch window (Enter, its last state): its pane blinks the horizontal line with the focus and draws the outline without it from the start, Settings untouched. Then a new tab: the same. Then the default again.",

@@ -7,6 +7,24 @@
  * nothing: one more drawing for each, never a loop, and nothing drawn while nothing changes.
  */
 
+/** A listener's handle, as xterm's events give it. */
+interface Listening {
+  dispose(): void;
+}
+type OnDrawn = (listener: () => void) => Listening;
+
+/**
+ * Listen to every drawing of `terminal`. xterm's public `onRender` fires only for drawings of new content: the ones
+ * its renderer asks for itself (the focus and its blur, a selection, the cursor's blink) are "redraw only" and do not
+ * fire it. Under WSLg such a drawing, unfollowed, waited for the next one: a click into a pane brought to the screen
+ * the drawing before the focus (the faint cursor's, or none), and the focused cursor came only with a second click.
+ * Its render service's `onRender` fires for each; where it cannot be reached, the public event.
+ */
+export function onEveryDrawing(terminal: { onRender: OnDrawn }, listener: () => void): Listening {
+  const service = (terminal as unknown as { _core?: { _renderService?: { onRender?: OnDrawn } } })._core?._renderService;
+  return typeof service?.onRender === 'function' ? service.onRender(listener) : terminal.onRender(listener);
+}
+
 /** What a follow-up needs of a terminal: xterm's own. */
 interface Drawn {
   refresh(start: number, end: number): void;
@@ -18,6 +36,11 @@ let on = false;
 /** Turn the follow-up drawing on (the platform says frames show late) or off. */
 export function setLateFrames(value: boolean): void {
   on = value;
+}
+
+/** Whether drawings are followed (the harness's reading). */
+export function lateFramesOn(): boolean {
+  return on;
 }
 
 const following = new WeakMap<Drawn, 'asked' | 'drawing'>();
