@@ -11,7 +11,12 @@
 interface Listening {
   dispose(): void;
 }
-type OnDrawn = (listener: () => void) => Listening;
+/** The rows a drawing covered, as xterm's render events tell them. */
+export interface DrawnRows {
+  start: number;
+  end: number;
+}
+type OnDrawn = (listener: (rows?: DrawnRows) => void) => Listening;
 
 /**
  * Listen to every drawing of `terminal`. xterm's public `onRender` fires only for drawings of new content: the ones
@@ -20,7 +25,7 @@ type OnDrawn = (listener: () => void) => Listening;
  * the drawing before the focus (the faint cursor's, or none), and the focused cursor came only with a second click.
  * Its render service's `onRender` fires for each; where it cannot be reached, the public event.
  */
-export function onEveryDrawing(terminal: { onRender: OnDrawn }, listener: () => void): Listening {
+export function onEveryDrawing(terminal: { onRender: OnDrawn }, listener: (rows?: DrawnRows) => void): Listening {
   const service = (terminal as unknown as { _core?: { _renderService?: { onRender?: OnDrawn } } })._core?._renderService;
   return typeof service?.onRender === 'function' ? service.onRender(listener) : terminal.onRender(listener);
 }
@@ -52,14 +57,19 @@ export function noteWritten(terminal: Drawn): void {
   if (on) written.add(terminal);
 }
 
-/** `terminal` drew (its onRender): unless that was a follow-up alone, one more drawing follows in the next frame. */
-export function followDrawing(terminal: Drawn): void {
+/**
+ * `terminal` drew `rows` (its render service's onRender): unless that was a follow-up alone, one more drawing follows
+ * in the next frame.
+ */
+export function followDrawing(terminal: Drawn, rows?: DrawnRows): void {
   if (!on) return;
   const state = following.get(terminal);
   if (state === 'drawing') {
     following.delete(terminal);
-    // The follow-up itself is followed by nothing; one that drew new output with it is a change like any.
-    if (!written.delete(terminal)) return;
+    // The follow-up itself (row 0 alone) is followed by nothing. One that drew new output with it, or that xterm
+    // merged with another redraw (a click's focus asks for the whole viewport), drew more: a change like any.
+    const more = rows !== undefined && (rows.start !== 0 || rows.end !== 0);
+    if (!written.delete(terminal) && !more) return;
   }
   if (state === 'asked') return;
   written.delete(terminal);

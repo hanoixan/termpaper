@@ -41,6 +41,21 @@ describe('late frames (WSLg without DMA-BUF: a drawing shows once the canvas dra
     expect(t.refresh).toHaveBeenCalledTimes(2);
   });
 
+  it('follows a follow-up merged with another redraw (the focus\'s): its drawing covered more than row 0', () => {
+    const t = { rows: 24, refresh: vi.fn() };
+    followDrawing(t, { start: 3, end: 3 });
+    nextFrame(); // the follow-up is asked for (row 0)
+    // The click's focus asks for the whole viewport before the follow-up draws: xterm draws both at once.
+    followDrawing(t, { start: 0, end: 23 });
+    nextFrame();
+    expect(t.refresh).toHaveBeenCalledTimes(2);
+    // The follow-up of row 0 alone is still followed by nothing.
+    followDrawing(t, { start: 0, end: 0 });
+    nextFrame();
+    nextFrame();
+    expect(t.refresh).toHaveBeenCalledTimes(2);
+  });
+
   it('asks for one follow-up however many drawings come in a frame, and none when off', () => {
     const t = term();
     followDrawing(t);

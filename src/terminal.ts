@@ -170,7 +170,7 @@ export function attachRenderer(
   terminal.textarea?.addEventListener('focus', () => renderer.touch());
   // Under WSLg a drawing shows only once the next frame is drawn: one more follows it (late-frames.ts). Every
   // drawing, the focus's and its blur's among them, not only the new content's that `onRender` tells.
-  const drawn = onEveryDrawing(terminal, () => followDrawing(terminal));
+  const drawn = onEveryDrawing(terminal, (rows) => followDrawing(terminal, rows));
   const parsed = terminal.onWriteParsed(() => noteWritten(terminal));
   terminal.loadAddon({ activate: () => {}, dispose: () => { drawn.dispose(); parsed.dispose(); renderer.dispose(); } });
   return renderer;
