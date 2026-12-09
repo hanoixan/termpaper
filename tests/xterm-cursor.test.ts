@@ -1,6 +1,7 @@
 /**
- * The vendored xterm's cursor patches (vendor/xterm/PATCHES.md): the blink interval (28) and the faint bar
- * and faint underline cursors (29).
+ * The vendored xterm's cursor patches (vendor/xterm/PATCHES.md): the blink interval (28), the faint bar
+ * and faint underline cursors (29), the window's focus (31), the underline's place (36) and the cursor kept by
+ * a drawing of other rows (37).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Terminal, type ITerminalOptions } from '@xterm/xterm';
@@ -8,6 +9,10 @@ import { CursorBlinkStateManager } from 'browser/renderer/shared/CursorBlinkStat
 import { FAINT_CURSOR_OPACITY } from 'browser/renderer/shared/Constants';
 import { RectangleRenderer } from 'xterm-webgl/RectangleRenderer';
 import { underbarTop, underbarInk } from 'xterm-webgl/UnderbarCursor';
+import { WebglRenderer } from 'xterm-webgl/WebglRenderer';
+import { RenderModel } from 'xterm-webgl/RenderModel';
+import { CellColorResolver } from 'browser/renderer/shared/CellColorResolver';
+import { CellData } from 'common/buffer/CellData';
 
 /** The faint bar: the vendored xterm's (patch 29), not in the npm typings the type check reads. */
 const FAINT_BAR = 'faintBar' as ITerminalOptions['cursorInactiveStyle'];
@@ -222,5 +227,89 @@ describe('patch 36, the underline cursors under the font\'s underbar', () => {
   it('measures nothing without a canvas, and the cell\'s foot is kept then', () => {
     // jsdom has no 2D context: null, so the renderer draws the line at the foot as upstream.
     expect(underbarInk('monospace', 15)).toBeNull();
+  });
+});
+
+describe('patch 37, the cursor kept by a drawing of other rows', () => {
+  type Cursor = { x: number; y: number; style: string } | undefined;
+  type Model = { cursor: Cursor; resize(cols: number, rows: number): void; selection: unknown };
+  type Core = { coreService: { isCursorInitialized: boolean }; _coreBrowserService: { isFocused: boolean } } & Record<string, unknown>;
+  const coreOf = (term: Terminal) => (term as unknown as { _core: Core })._core;
+
+  /**
+   * The WebGL renderer's model update over `term`: the renderer made without its WebGL context (jsdom has none),
+   * its GL passes stubbed. Its model's cursor is what the cursor pass draws.
+   */
+  function webglModel(term: Terminal): { update(start: number, end: number): void; cursor(): Cursor } {
+    const core = coreOf(term);
+    const model = new RenderModel() as unknown as Model;
+    model.resize(term.cols, term.rows);
+    const r = Object.create(WebglRenderer.prototype) as Record<string, unknown> & { _updateModel(start: number, end: number): void };
+    Object.assign(r, {
+      _terminal: term,
+      _core: core,
+      _model: model,
+      _workCell: new CellData(),
+      _bindings: new Int32Array(0),
+      _fgColors: new Uint8Array(0),
+      _overlay: new Uint32Array(0),
+      _content: new Uint8Array(0),
+      _contentCover: null,
+      _characterJoinerService: { getJoinedCharacters: () => [] },
+      _coreService: core.coreService,
+      _coreBrowserService: core._coreBrowserService,
+      _themeService: core._themeService,
+      _decorationService: core._decorationService,
+      _cursorBlinkStateManager: { value: undefined },
+      _textureRenderer: { value: undefined },
+      _glyphRenderer: { value: { updateCell: () => {} } },
+      _rectangleRenderer: { value: { updateBackgrounds: () => {}, updateOverlay: () => {}, updateCursor: () => {} } },
+      dimensions: { device: { cell: { width: 10, height: 20 } } },
+      _devicePixelRatio: 1,
+    });
+    r._cellColorResolver = new CellColorResolver(term, core.optionsService as never, model.selection as never, core._decorationService as never, core._coreBrowserService as never, core._themeService as never);
+    return { update: (start, end) => r._updateModel(start, end), cursor: () => model.cursor };
+  }
+
+  async function written(text: string, options: ConstructorParameters<typeof Terminal>[0] = {}): Promise<Terminal> {
+    const { term } = opened({ cursorStyle: 'underline', cursorInactiveStyle: FAINT_UNDERLINE, ...options });
+    await new Promise<void>((done) => term.write(text, done));
+    coreOf(term).coreService.isCursorInitialized = true; // as after a first focus or key
+    return term;
+  }
+
+  it('keeps the cursor when a drawing holds rows above or below it (WSLg\'s follow-up drawing of row 0)', async () => {
+    const term = await written('one\r\ntwo\r\nthree');
+    const gl = webglModel(term);
+    gl.update(0, term.rows - 1);
+    expect(gl.cursor()).toMatchObject({ x: 5, y: 2, style: 'faintUnderline' });
+    // Upstream cleared the model's cursor and set it again only where its row was drawn: no cursor was drawn.
+    gl.update(0, 0);
+    expect(gl.cursor()).toMatchObject({ x: 5, y: 2, style: 'faintUnderline' });
+    gl.update(3, 5);
+    expect(gl.cursor()).toMatchObject({ x: 5, y: 2, style: 'faintUnderline' });
+    term.dispose();
+  });
+
+  it('draws it in the style of the moment: focused, at a drawing of other rows after the focus', async () => {
+    const term = await written('one\r\ntwo');
+    const gl = webglModel(term);
+    gl.update(0, term.rows - 1);
+    expect(gl.cursor()?.style).toBe('faintUnderline');
+    Object.defineProperty(coreOf(term)._coreBrowserService, 'isFocused', { configurable: true, get: () => true });
+    gl.update(0, 0);
+    expect(gl.cursor()).toMatchObject({ x: 3, y: 1, style: 'underline' });
+    term.dispose();
+  });
+
+  it('draws none where the cursor is off the viewport (scrolled back)', async () => {
+    const term = await written('1\r\n2\r\n3\r\n4\r\n5\r\n6', { rows: 3, scrollback: 10 });
+    term.scrollToTop();
+    const gl = webglModel(term);
+    gl.update(0, 0);
+    expect(gl.cursor()).toBeUndefined();
+    gl.update(0, term.rows - 1);
+    expect(gl.cursor()).toBeUndefined();
+    term.dispose();
   });
 });

@@ -570,7 +570,23 @@ export class WebglRenderer extends Disposable implements IRenderer {
     this._requestRedrawCursor();
   }
 
+  /**
+   * Termpaper (patch 37): the model's rows from `start` to `end`, and the cursor's row too. The model's cursor is
+   * cleared at each update and set again only from its row, so upstream's drawing of other rows alone (a link's
+   * underline, Termpaper's follow-up drawing of row 0 under WSLg) drew no cursor until its row was drawn again.
+   */
   private _updateModel(start: number, end: number): void {
+    const cursorRow = this._terminal.buffer.active.baseY + this._terminal.buffer.active.cursorY - this._core.buffer.ydisp;
+    const rows = this._core.rows;
+    if (cursorRow >= 0 && cursorRow < rows && (cursorRow < clamp(start, rows - 1, 0) || cursorRow > clamp(end, rows - 1, 0))) {
+      this._updateModelRows(start, end);
+      this._updateModelRows(cursorRow, cursorRow);
+      return;
+    }
+    this._updateModelRows(start, end);
+  }
+
+  private _updateModelRows(start: number, end: number): void {
     const terminal = this._core;
     let cell: ICellData = this._workCell;
 
