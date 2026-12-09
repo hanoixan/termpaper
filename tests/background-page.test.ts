@@ -9,6 +9,7 @@ import { BACKGROUND_BOX_ID, BACKGROUND_FRAME_ID, BACKGROUND_SANDBOX, BackgroundP
 import { applyPaneBackgrounds, getSettings, parseSettings, setBackgroundPageShown, transparentPanes, type Settings } from '../src/settings';
 import { SettingsPanel } from '../src/settings-panel';
 import { log } from '../src/log';
+import { setThemeMode } from '../src/theme';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const page = (over: Partial<Settings>): Settings => ({ ...parseSettings('{}'), ...over });
@@ -71,6 +72,16 @@ describe('the background page\'s frame', () => {
   afterEach(() => {
     bg.apply(page({ backgroundType: 'image' }));
     setBackgroundPageShown(false);
+  });
+
+  it('is drawn in the window mode, and follows Theme live, so a page that follows prefers-color-scheme does', async () => {
+    setThemeMode('light');
+    bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' }));
+    await flush();
+    const f = frame()!;
+    expect(f.style.colorScheme).toBe('light');
+    setThemeMode('dark');
+    expect(f.style.colorScheme).toBe('dark');
   });
 
   it('is sandboxed, takes no input, sits behind the panes on the background colour, and lets them through once it has run', async () => {

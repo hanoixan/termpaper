@@ -14,6 +14,8 @@
  * - No browser surface: sandboxed with scripts alone (no popups, no navigating the window, no dialogs, no
  *   downloads), and the page's own menus, drags and selection are off (the scheme's runtime). Its frame's
  *   process ending (Windows) makes it again (`remake`), rather than leave the engine's crashed-frame face.
+ * - In the window's mode: the frame's color-scheme is Theme's (theme.ts `frameColorScheme`), which the page's
+ *   prefers-color-scheme follows, live; a network page's wrapper hands it on.
  * - Paused while the window is hidden or minimised: the frame is not rendered (`display: none`), and a page
  *   Termpaper serves pauses its animations and media itself (told so, as WebView2 keeps a minimised window's
  *   page visible: `setMinimized`). A network page in the wrapper has only the first.
@@ -41,6 +43,7 @@
 import { invoke } from './invoke';
 import { log } from './log';
 import { guardFrame } from './frame-focus';
+import { frameColorScheme } from './theme';
 import { overlayColour, setBackgroundPageShown, shownBackgroundColor, type Settings } from './settings';
 import { onScreenGeometry, pagePlacement, screenGeometry, screenSpaceOff } from './screen-space';
 import { DEFAULT_QUALITY, knownManifest, optionsOf, seedOf, type ParamValue } from './background-options';
@@ -455,6 +458,9 @@ export class BackgroundPage {
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
     frame.inert = true;
+    // In the window's mode (theme.ts): a page that follows prefers-color-scheme follows Settings' Theme. Its
+    // backstop is opaque, so a page whose own scheme is another is drawn on that, not the engine's backdrop.
+    frameColorScheme(frame);
     Object.assign(frame.style, {
       position: 'absolute', border: '0', margin: '0', padding: '0', pointerEvents: 'none',
       // Under the page's transparent parts: the background colour, never the desktop.

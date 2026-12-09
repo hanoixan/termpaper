@@ -5,7 +5,7 @@
 <title>Background page check</title>
 <!-- The background-page check's page (harness/checks/background-page.json, the app suite's backgroundPage
      scene): one colour over all of it, a fetch to the check's server on 127.0.0.1, and every input event it
-     ever gets, all told to the window that shows it (its top: Termpaper's page). With nav=1 it then tries
+     ever gets, whether prefers-color-scheme is dark, all told to the window that shows it (its top: Termpaper's page). With nav=1 it then tries
      to leave for the network itself, which the window must refuse (with network access off). -->
 <style>
   html, body { margin: 0; width: 100%; height: 100%; background: #cc0033; overflow: hidden; }
@@ -19,9 +19,12 @@
   const q = new URLSearchParams(location.search);
   const tag = q.get('tag') || 'none';
   const port = q.get('port') || '48123';
-  const state = { tag, loaded: true, fetch: 'pending', pointer: 0, keys: 0, focus: 0, navTried: false, visibility: document.visibilityState };
+  const state = { tag, loaded: true, fetch: 'pending', pointer: 0, keys: 0, focus: 0, navTried: false, visibility: document.visibilityState, dark: null };
+  // The scheme the page is drawn for: prefers-color-scheme, which follows Settings' Theme (theme.ts).
+  const scheme = matchMedia('(prefers-color-scheme: dark)');
   const tell = () => {
     state.visibility = document.visibilityState;
+    state.dark = scheme.matches;
     try { window.top.postMessage({ termpaperBackgroundTest: state }, '*'); } catch (e) {}
   };
   for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'wheel', 'contextmenu', 'mousemove']) {
@@ -29,6 +32,7 @@
   }
   for (const t of ['keydown', 'keyup', 'keypress']) addEventListener(t, () => { state.keys++; tell(); }, true);
   addEventListener('focus', () => { state.focus++; tell(); });
+  scheme.addEventListener('change', tell);
   window.__backgroundTest = state;
   fetch(`http://127.0.0.1:${port}/ping-${tag}`, { mode: 'no-cors', cache: 'no-store' })
     .then(() => { state.fetch = 'ok'; }, () => { state.fetch = 'blocked'; })

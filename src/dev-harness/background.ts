@@ -22,6 +22,8 @@ interface PageReport {
   focus: number;
   navTried: boolean;
   visibility: string;
+  /** prefers-color-scheme: dark, as the page sees it (Settings' Theme). */
+  dark: boolean | null;
 }
 
 /** The colour the check's page paints all over. */

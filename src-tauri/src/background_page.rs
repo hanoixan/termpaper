@@ -386,11 +386,12 @@ fn escape_attribute(text: &str) -> String {
 }
 
 /// Termpaper's document around an `http(s)` page loaded from its site: the page fills it, sandboxed as the
-/// wrapper is (see the module's notes).
+/// wrapper is (see the module's notes). Its `color-scheme: light dark` hands the page the scheme its own
+/// frame is given (theme.ts `frameColorScheme`), so a page that follows `prefers-color-scheme` follows Theme.
 fn wrapper(url: &tauri::Url) -> Vec<u8> {
     format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>html,body{{margin:0;width:100%;height:100%;\
-         overflow:hidden;background:transparent}}iframe{{display:block;border:0;width:100%;height:100%}}</style>\
+         overflow:hidden;background:transparent;color-scheme:light dark}}iframe{{display:block;border:0;width:100%;height:100%}}</style>\
          </head><body><iframe src=\"{}\" sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" \
          tabindex=\"-1\"></iframe></body></html>",
         escape_attribute(url.as_str())
@@ -2647,6 +2648,8 @@ mod tests {
         let url = tauri::Url::parse("https://example.com/?a=1&b='2'").unwrap();
         let body = String::from_utf8(wrapper(&url)).unwrap();
         assert!(body.contains("?a=1&amp;b="), "{body}");
+        // It hands the page the scheme its frame is given (Settings' Theme).
+        assert!(body.contains("color-scheme:light dark"), "{body}");
     }
 
     #[test]

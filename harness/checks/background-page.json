@@ -237,6 +237,72 @@
       }
     },
     {
+      "id": "theme",
+      "title": "Settings' Theme reaches a local page: Light and Dark, live",
+      "text": "Theme set to Light, then Dark, then back to System: each time the page's own prefers-color-scheme (it reports matchMedia's answer) is the mode Theme gives, without reloading. A page that follows prefers-color-scheme follows Theme, not the platform's mode.",
+      "kind": "auto",
+      "watches": [
+        "src/background-page.ts",
+        "src/theme.ts",
+        "src-tauri/src/background_page.rs"
+      ],
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "theme",
+            "value": "light"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "local-off",
+            "want": {
+              "page.dark": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "theme",
+            "value": "dark"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "local-off",
+            "want": {
+              "page.dark": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "theme",
+            "value": "system"
+          }
+        }
+      ]
+    },
+    {
       "id": "input",
       "title": "Clicks and keys go to the panes, never the page",
       "text": "A command typed into the first pane runs there; a click on the panes, a key in the first, and a script's focus() on the frame all leave the page with no event and the frame without the keyboard; nothing at the panes' points is the frame.",
@@ -863,6 +929,72 @@
         }
       ],
       "verify": "The page's red behind the panes again."
+    },
+    {
+      "id": "remote-theme",
+      "title": "Settings' Theme reaches a network page (through Termpaper's wrapper): Light and Dark, live",
+      "text": "Theme set to Light, then Dark, then back to System: each time the page's own prefers-color-scheme (it reports matchMedia's answer) is the mode Theme gives, without reloading. A page that follows prefers-color-scheme follows Theme, not the platform's mode.",
+      "kind": "auto",
+      "watches": [
+        "src/background-page.ts",
+        "src/theme.ts",
+        "src-tauri/src/background_page.rs"
+      ],
+      "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "theme",
+            "value": "light"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "remote-on",
+            "want": {
+              "page.dark": false
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "theme",
+            "value": "dark"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        },
+        {
+          "method": "background.state",
+          "params": {
+            "tag": "remote-on",
+            "want": {
+              "page.dark": true
+            }
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "theme",
+            "value": "system"
+          }
+        }
+      ]
     },
     {
       "id": "remote-off",
