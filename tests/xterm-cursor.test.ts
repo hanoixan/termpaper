@@ -7,6 +7,7 @@ import { Terminal, type ITerminalOptions } from '@xterm/xterm';
 import { CursorBlinkStateManager } from 'browser/renderer/shared/CursorBlinkStateManager';
 import { FAINT_CURSOR_OPACITY } from 'browser/renderer/shared/Constants';
 import { RectangleRenderer } from 'xterm-webgl/RectangleRenderer';
+import { underbarTop, underbarInk } from 'xterm-webgl/UnderbarCursor';
 
 /** The faint bar: the vendored xterm's (patch 29), not in the npm typings the type check reads. */
 const FAINT_BAR = 'faintBar' as ITerminalOptions['cursorInactiveStyle'];
@@ -90,7 +91,8 @@ async function domRow(inactive: string): Promise<{ cursor: HTMLElement | undefin
 /** The WebGL renderer's cursor rectangles for `style` (x, y, width, height in device pixels; alpha), its cells 10 by 20, the cursor's colour opaque white. */
 function webglCursor(style: string, cursorWidth = 2): { x: number; y: number; w: number; h: number; alpha: number }[] {
   const r = Object.create(RectangleRenderer.prototype) as Record<string, unknown> & { updateCursor(model: unknown): void };
-  r._dimensions = { device: { cell: { width: 10, height: 20 }, canvas: { width: 100, height: 100 } } };
+  r._dimensions = { device: { cell: { width: 10, height: 20 }, char: { width: 10, height: 20, top: 0, left: 0 }, canvas: { width: 100, height: 100 } } };
+  r._terminal = { options: { fontFamily: 'monospace', fontSize: 15 } };
   r._verticesCursor = { attributes: new Float32Array(64), count: 0 };
   r._cursorFloat = new Float32Array([1, 1, 1, 1]);
   r._cursorFaintFloat = new Float32Array([1, 1, 1, FAINT_CURSOR_OPACITY]);
@@ -140,7 +142,8 @@ describe('patch 29, the faint bar cursor', () => {
   it('is drawn by the WebGL renderer as the bar or the underline, at the faint opacity', () => {
     expect(webglCursor('bar')).toEqual([{ x: 20, y: 20, w: 2, h: 20, alpha: 1 }]);
     expect(webglCursor('faintBar')).toEqual([{ x: 20, y: 20, w: 2, h: 20, alpha: FAINT_CURSOR_OPACITY }]);
-    // The underline as upstream draws it: one device pixel at the cell's foot, the cell's width.
+    // The underline one device pixel high, the cell's width; at the cell's foot here, where jsdom measures no font
+    // (with one, just under its `_`: patch 36).
     expect(webglCursor('underline')).toEqual([{ x: 20, y: 39, w: 10, h: 1, alpha: 1 }]);
     expect(webglCursor('faintUnderline')).toEqual([{ x: 20, y: 39, w: 10, h: 1, alpha: FAINT_CURSOR_OPACITY }]);
     expect(webglCursor('outline')).toHaveLength(4);
@@ -198,5 +201,26 @@ describe('patch 31, the window\'s focus', () => {
     term.dispose();
     window.dispatchEvent(new FocusEvent('blur'));
     expect(blur).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('patch 36, the underline cursors under the font\'s underbar', () => {
+  it('draws the line just under where `_` ends, not at the foot of a cell its font leaves room below', () => {
+    // A 20 px cell, the glyph box the whole cell; `_` ends 4 px above the box's foot: the line's top at 16.
+    expect(underbarTop(20, 0, 20, -4, 1)).toBe(16);
+    // With line height, the glyph box is centred: 2 px down, so 18.
+    expect(underbarTop(24, 2, 20, -4, 1)).toBe(18);
+    // A whole pixel.
+    expect(underbarTop(20, 0, 20, -3.4, 1)).toBe(17);
+  });
+
+  it('keeps the line in its cell, with room for its height', () => {
+    expect(underbarTop(20, 0, 20, 3, 2)).toBe(18); // ink below the cell: at its foot
+    expect(underbarTop(20, 0, 20, -40, 1)).toBe(0);
+  });
+
+  it('measures nothing without a canvas, and the cell\'s foot is kept then', () => {
+    // jsdom has no 2D context: null, so the renderer draws the line at the foot as upstream.
+    expect(underbarInk('monospace', 15)).toBeNull();
   });
 });

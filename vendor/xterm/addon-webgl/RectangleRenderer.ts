@@ -15,6 +15,7 @@ import { Terminal } from '@xterm/xterm';
 import { RENDER_MODEL_BG_OFFSET, RENDER_MODEL_FG_OFFSET, RENDER_MODEL_INDICIES_PER_CELL } from './RenderModel';
 import { IRenderModel, IWebGL2RenderingContext, IWebGLVertexArrayObject } from './Types';
 import { createProgram, expandFloat32Array, PROJECTION_MATRIX } from './WebglUtils';
+import { underbarInk, underbarTop } from './UnderbarCursor';
 
 const enum VertexAttribLocations {
   POSITION = 0,
@@ -357,13 +358,17 @@ export class RectangleRenderer extends Disposable {
       );
     }
     if (cursor.style === 'underline' || faintUnderline || cursor.style === 'outline') {
-      // Bottom edge
+      // Bottom edge: the outline's at the cell's foot; the underlines' just under the font's `_` (patch 36).
+      const cell = this._dimensions.device.cell;
+      const char = this._dimensions.device.char;
+      const ink = cursor.style === 'outline' ? null : underbarInk(this._terminal.options.fontFamily ?? 'monospace', (this._terminal.options.fontSize ?? 15) * cursor.dpr);
+      const lineTop = ink === null ? cell.height - cursor.dpr : underbarTop(cell.height, char.top, char.height, ink, cursor.dpr);
       offset = rectangleCount++ * INDICES_PER_RECTANGLE;
       this._addRectangleFloat(
         vertices.attributes,
         offset,
         cursor.x * this._dimensions.device.cell.width,
-        (cursor.y + 1) * this._dimensions.device.cell.height - cursor.dpr,
+        cursor.y * this._dimensions.device.cell.height + lineTop,
         cursor.width * this._dimensions.device.cell.width,
         cursor.dpr,
         faintUnderline ? this._cursorFaintFloat : this._cursorFloat
