@@ -29,6 +29,8 @@ import { invoke } from '../invoke';
 import { contrast, MIN_TEXT_CONTRAST, parseHex } from '../chrome';
 import { TEXT_PAIRS, themeMode } from '../theme';
 import { shownBackgroundColor } from '../settings';
+import { systemFrame } from '../frame';
+import { themeNotFollowing, type ThemeReading } from './theme-follows';
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -894,10 +896,32 @@ function paneBackground(): string | null {
   return leaf ? hexOf(getComputedStyle(leaf).backgroundColor) : null;
 }
 
-/** The mode the app says now (window_platform's `chrome.theme`). */
-async function appMode(): Promise<string | null> {
-  const platform = await invoke<{ chrome?: { theme?: string } }>('window_platform');
-  return platform.chrome?.theme ?? null;
+/** The mode the app says now and the platform's chrome colour for it (window_platform's `chrome`). */
+async function appChrome(): Promise<{ theme: string | null; active: string | null }> {
+  const platform = await invoke<{ chrome?: { theme?: string; active?: string | null } }>('window_platform');
+  return { theme: platform.chrome?.theme ?? null, active: platform.chrome?.active ?? null };
+}
+
+/** The chrome and background as last read in each mode (`ui.theme`), to set each against the other. */
+const readIn: Partial<Record<string, ThemeReading>> = {};
+
+/** The strip's bar, a window button's icon and the window's background as drawn now (`ThemeReading`). */
+function themeReading(root: HTMLElement, platform: string | null): ThemeReading {
+  const strip = document.getElementById('titlebar');
+  const drawn = strip ? hexOf(getComputedStyle(strip).backgroundColor) : null;
+  const button = document.querySelector<HTMLElement>('.titlebar-btn') ?? document.getElementById('titlebar-settings');
+  const back = document.getElementById('termpaper-root');
+  const set = getSettings().windowChromeColor;
+  return {
+    // A strip that draws no background of its own (Windows' Mica) shows the chrome's colour by its token.
+    bar: drawn ?? hexOf(root.style.getPropertyValue('--tp-chrome-bar')),
+    button: button ? getComputedStyle(button).color : null,
+    background: back ? getComputedStyle(back).backgroundColor : null,
+    scheme: shownBackgroundColor(),
+    chromeSet: set !== undefined && !!parseHex(set) && !systemFrame(),
+    platform,
+    windows: frameNow().platform === 'windows',
+  };
 }
 
 /**
@@ -905,7 +929,9 @@ async function appMode(): Promise<string | null> {
  * and the setting's where it forces one; every text and background pair of the palette in use (theme.ts
  * TEXT_PAIRS, read from the live tokens) reads at MIN_TEXT_CONTRAST, and the chrome's text on its bar; the
  * Settings panel is drawn in the palette's mantle and text; the panes' background is the mode's scheme's;
- * each content frame's color-scheme is the mode.
+ * each content frame's color-scheme is the mode. The tab strip's bar, a window button's icon and the
+ * window's background are read too, and once read in the other mode as well, each must differ from that
+ * reading (`followsOk`, theme-follows.ts): a platform's chrome colour that stays in one mode fails it.
  */
 export async function themeLook() {
   const root = document.documentElement;
@@ -924,9 +950,13 @@ export async function themeLook() {
   const panelOk = !panel || (hexOf(getComputedStyle(panel).backgroundColor) === token('mantle') && hexOf(getComputedStyle(panel).color) === token('text'));
   const theme = root.dataset.theme ?? null;
   const setting = getSettings().theme;
-  const app = await appMode();
+  const { theme: app, active: platformColour } = await appChrome();
   const frames = [...document.querySelectorAll<HTMLIFrameElement>('iframe[data-tp-color-scheme]')];
   const pane = paneBackground();
+  const reading = themeReading(root, platformColour);
+  const other = theme === 'light' ? readIn.dark : theme === 'dark' ? readIn.light : undefined;
+  const stuck = other ? themeNotFollowing(reading, other) : [];
+  if (theme) readIn[theme] = reading;
   return {
     theme,
     setting,
@@ -941,6 +971,10 @@ export async function themeLook() {
     frames: frames.length,
     framesOk: frames.every((f) => f.style.colorScheme === theme),
     base: token('base'),
+    chrome: { bar: reading.bar, button: reading.button, background: reading.background },
+    // Against the other mode's reading, where there is one yet: the parts that stayed as they were.
+    follows: { against: other ? (theme === 'light' ? 'dark' : 'light') : null, stuck },
+    followsOk: stuck.length === 0,
   };
 }
 
