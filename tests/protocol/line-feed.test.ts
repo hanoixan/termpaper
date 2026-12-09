@@ -227,6 +227,9 @@ describe('LineFeedHandler', () => {
     t.handler.handle(message('c;k=1;i=1;cb=1', 'plain'), live);
     const [frame, other] = t.frames();
     const post = vi.spyOn(frame!.contentWindow!, 'postMessage');
+    // Hidden before its first snapshot too: its own colours never show, even for a frame.
+    expect(frame!.style.opacity).toBe('0');
+    expect(other!.style.opacity).toBe('');
     load(frame!);
     expect(post).toHaveBeenCalledWith({ name: '_tint_watch' }, '*');
     const dirty = (f: HTMLIFrameElement) => window.dispatchEvent(new MessageEvent('message', { source: f.contentWindow, data: { type: 'termpaper', name: '_dirty' } }));
@@ -268,7 +271,7 @@ describe('LineFeedHandler', () => {
     const [frame] = t.frames();
     load(frame!);
     window.dispatchEvent(new MessageEvent('message', { source: frame!.contentWindow, data: { type: 'termpaper', name: '_dirty' } }));
-    await vi.waitFor(() => expect(frame!.style.opacity).toBe('0'));
+    await vi.waitFor(() => expect(t.segments.hasTint('0')).toBe(true));
     t.handler.handle(message('e;k=1;i=0'), live);
     await vi.waitFor(() => expect(t.root.querySelector('img')).not.toBeNull());
     expect(renderTint).toHaveBeenCalledTimes(1);

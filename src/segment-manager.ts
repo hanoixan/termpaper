@@ -428,8 +428,9 @@ export class SegmentManager {
       wrapper.style.left = `${r.left}px`;
       wrapper.style.width = `${r.width}px`;
       wrapper.style.height = `${r.height}px`;
-      // A `tn` item's page shows only as its tint, once it has a snapshot; its frame stays laid out for input.
-      if (page) page.style.opacity = entry.blend.tint && entry.tint ? '0' : '';
+      // A `tn` item's page shows only as its tint: nothing until its first snapshot (its own colours, black shapes,
+      // showed for a frame), its frame still laid out for input.
+      if (page) page.style.opacity = entry.blend.tint ? '0' : '';
       if (page && !entry.fixed) {
         const p = r.page;
         const identity = p.x === 0 && p.y === 0 && p.sx === 1 && p.sy === 1;
