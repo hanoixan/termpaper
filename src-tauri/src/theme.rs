@@ -5,7 +5,10 @@
 //! Light and Dark are as set. System is the platform's own mode (`os_dark`): Windows' "app mode"
 //! (`AppsUseLightTheme`), macOS's effective appearance, the freedesktop colour scheme on Linux (the
 //! desktop portal's `org.freedesktop.appearance` `color-scheme`), GTK's dark preference where no portal
-//! says. Never the webview's `prefers-color-scheme`. A mode the platform does not say is dark.
+//! says, as the desktop set it: read once at start (`init`), before any window is given a theme, because
+//! tao's `set_theme` writes that same GTK setting (`gtk-application-prefer-dark-theme`), so read later it
+//! would be the app's own forced mode, not the desktop's. Never the webview's `prefers-color-scheme`. A
+//! mode the platform does not say is dark.
 //!
 //! Under Light or Dark the windows are given that theme (`apply`: tao's `set_theme`), so the native frame
 //! and menus match it; under System they follow the platform as before. The setting is read from
@@ -118,6 +121,26 @@ pub fn linux_dark(portal: Option<u32>, gtk_prefers_dark: Option<bool>) -> Option
     }
 }
 
+/// GTK's dark preference as the desktop set it: the one read at start (`init`), before any window was
+/// given a theme; else, not read yet, the live one.
+#[cfg(any(target_os = "linux", test))]
+pub fn desktop_gtk_dark(at_start: Option<Option<bool>>, live: Option<bool>) -> Option<bool> {
+    at_start.unwrap_or(live)
+}
+
+/// GTK's dark preference at start (`init`), before tao's `set_theme` (theme.rs `apply`) could write it.
+#[cfg(target_os = "linux")]
+static GTK_DARK_AT_START: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+
+/// GTK's dark preference now, which tao's `set_theme` writes (the app's forced mode once one was set).
+#[cfg(target_os = "linux")]
+fn gtk_prefers_dark_now() -> Option<bool> {
+    gtk::Settings::default().map(|s| {
+        use gtk::prelude::GtkSettingsExt;
+        s.is_gtk_application_prefer_dark_theme()
+    })
+}
+
 /// The setting in use: settings.json's at start (`init`), then the frontend's (`set_theme_setting`).
 static SETTING: std::sync::Mutex<Setting> = std::sync::Mutex::new(Setting::System);
 
@@ -139,6 +162,9 @@ pub fn init(app: &tauri::AppHandle) {
         .map(|text| from_settings(&text))
         .unwrap_or_default();
     store(setting);
+    // The desktop's own GTK dark preference, before the first window is given a theme (`apply`).
+    #[cfg(target_os = "linux")]
+    let _ = GTK_DARK_AT_START.set(gtk_prefers_dark_now());
     crate::applog::info(&format!("theme: {} at start", setting.name()));
 }
 
@@ -170,12 +196,10 @@ pub fn os_dark() -> Option<bool> {
     }
     #[cfg(target_os = "linux")]
     {
+        // Not GTK's live preference: once a mode is forced, tao's `set_theme` has written it (`apply`).
         linux_dark(
             portal_color_scheme(),
-            gtk::Settings::default().map(|s| {
-                use gtk::prelude::GtkSettingsExt;
-                s.is_gtk_application_prefer_dark_theme()
-            }),
+            desktop_gtk_dark(GTK_DARK_AT_START.get().copied(), gtk_prefers_dark_now()),
         )
     }
 }
@@ -286,6 +310,16 @@ pub fn apply(window: &tauri::WebviewWindow, changed: bool) {
     if let Err(e) = window.set_theme(theme) {
         crate::applog::warn(&format!("theme: {} not set: {e}", window.label()));
     }
+    // tao writes GTK's dark preference later, from its event loop: written now as well, so the chrome
+    // colours read right after (`set_theme_setting`, chrome.rs) are drawn in the new mode's GTK theme.
+    #[cfg(target_os = "linux")]
+    if let (Some(theme), Some(settings)) = (theme, gtk::Settings::default()) {
+        use gtk::prelude::GtkSettingsExt;
+        let dark = theme == tauri::Theme::Dark;
+        if settings.is_gtk_application_prefer_dark_theme() != dark {
+            settings.set_gtk_application_prefer_dark_theme(dark);
+        }
+    }
 }
 
 /// Settings' Theme changed (src/settings.ts): taken, each window given its theme (`apply`), then told
@@ -372,5 +406,23 @@ mod tests {
         assert_eq!(linux_dark(Some(0), Some(true)), Some(true));
         assert_eq!(linux_dark(None, Some(false)), Some(false));
         assert_eq!(linux_dark(None, None), None);
+    }
+
+    #[test]
+    fn linux_takes_the_desktops_gtk_preference_not_the_one_a_forced_mode_wrote() {
+        // A light desktop (GTK not preferring dark at start, no portal), then Dark forced: tao's set_theme
+        // makes GTK's live preference dark. The desktop is still light: System is Light again, and a
+        // forced Dark is not the desktop's mode (chrome.rs gives the desktop's colours only in its mode).
+        let desktop = desktop_gtk_dark(Some(Some(false)), Some(true));
+        assert_eq!(desktop, Some(false));
+        assert_eq!(resolve(Setting::System, linux_dark(None, desktop)), Mode::Light);
+        // Likewise a dark desktop with Light forced.
+        let desktop = desktop_gtk_dark(Some(Some(true)), Some(false));
+        assert_eq!(resolve(Setting::System, linux_dark(None, desktop)), Mode::Dark);
+        // The portal, which the app never writes, still comes first.
+        assert_eq!(linux_dark(Some(1), desktop_gtk_dark(Some(Some(false)), Some(false))), Some(true));
+        // Not read at start (no GTK then): the live preference.
+        assert_eq!(desktop_gtk_dark(None, Some(true)), Some(true));
+        assert_eq!(desktop_gtk_dark(Some(None), Some(true)), None);
     }
 }

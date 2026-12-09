@@ -870,9 +870,9 @@
     },
     {
       "id": "theme",
-      "watches": ["src/theme.ts", "src/color-scheme.ts", "src/chrome.ts", "src/styles/tokens.css", "src-tauri/src/theme.rs", "src-tauri/src/chrome.rs"],
+      "watches": ["src/theme.ts", "src/color-scheme.ts", "src/chrome.ts", "src/styles/tokens.css", "src-tauri/src/theme.rs", "src-tauri/src/chrome.rs", "src/dev-harness/theme-follows.ts"],
       "title": "Settings' Theme: Light and Dark live, every text readable in each, System the platform's",
-      "text": "Settings opened from its button, its search finding Theme (the Window section's first row). Theme set to Light, then Dark, then System, live, no restart: in each the harness reads the window's mode on its root (data-theme) and the app's (window_platform), the same and the setting's where it forces one; every text and background pair of the palette in use (Catppuccin Latte or Mocha) at WCAG's 4.5:1, read from the live tokens; the chrome's text on its bar at 4.5:1; the Settings panel in the palette's mantle and text; the pane's background the mode's colour scheme's (Latte's in Light, the dark default in Dark); every content frame's color-scheme the mode. Under System the platform's mode is then switched as the app would tell it (platform-chrome, the other mode) and back: the window follows both ways. A shot in Light and one in Dark, Settings open.",
+      "text": "Settings opened from its button, its search finding Theme (the Window section's first row). Theme set to Light, then Dark, then System, live, no restart: in each the harness reads the window's mode on its root (data-theme) and the app's (window_platform), the same and the setting's where it forces one; every text and background pair of the palette in use (Catppuccin Latte or Mocha) at WCAG's 4.5:1, read from the live tokens; the chrome's text on its bar at 4.5:1; in Dark, the tab strip's bar, a window button's icon and the window's background each a different colour from Light's (followsOk: not the bar and button where Window chrome color is set, nor the background where one scheme serves both modes), which a platform chrome colour stuck in one mode fails (Linux: the GTK dark preference a forced mode wrote, taken for the desktop's); the Settings panel in the palette's mantle and text; the pane's background the mode's colour scheme's (Latte's in Light, the dark default in Dark); every content frame's color-scheme the mode. Under System the platform's mode is then switched as the app would tell it (platform-chrome, the other mode) and back: the window follows both ways. A shot in Light and one in Dark, Settings open.",
       "kind": "auto",
       "run": [
         {
@@ -909,7 +909,7 @@
         },
         {
           "method": "ui.theme",
-          "expect": "\"app\":\"light\",.*\"chromeOk\":true,\"contrastOk\":true,\"failing\":\\[\\],.*\"framesOk\":true,\"modeOk\":true,.*\"panelOk\":true,\"schemeOk\":true,\"setting\":\"light\",\"theme\":\"light\""
+          "expect": "\"app\":\"light\",.*\"chromeOk\":true,\"contrastOk\":true,\"failing\":\\[\\],.*\"followsOk\":true,.*\"framesOk\":true,\"modeOk\":true,.*\"panelOk\":true,\"schemeOk\":true,\"setting\":\"light\",\"theme\":\"light\""
         },
         {
           "method": "harness.shot"
@@ -929,7 +929,7 @@
         },
         {
           "method": "ui.theme",
-          "expect": "\"app\":\"dark\",.*\"chromeOk\":true,\"contrastOk\":true,\"failing\":\\[\\],.*\"framesOk\":true,\"modeOk\":true,.*\"panelOk\":true,\"schemeOk\":true,\"setting\":\"dark\",\"theme\":\"dark\""
+          "expect": "\"app\":\"dark\",.*\"chromeOk\":true,\"contrastOk\":true,\"failing\":\\[\\],.*\"followsOk\":true,.*\"framesOk\":true,\"modeOk\":true,.*\"panelOk\":true,\"schemeOk\":true,\"setting\":\"dark\",\"theme\":\"dark\""
         },
         {
           "method": "harness.shot"

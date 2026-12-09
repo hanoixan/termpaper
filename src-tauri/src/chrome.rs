@@ -749,6 +749,9 @@ pub mod linux {
     const GTK_FALLBACK: Rgb = Rgb(0xeb, 0xeb, 0xeb);
 
     /// The desktop's colours where its own mode is `mode` (they are its theme's, of its mode), else none.
+    /// Its own mode is theme.rs `os_mode`, from the portal and GTK's dark preference as the desktop set it,
+    /// never the preference a forced mode wrote (tao's `set_theme`): taken from there, every forced mode
+    /// would be the desktop's, and the strip would keep the desktop theme's colour in the other mode.
     pub fn colours_in(mode: crate::theme::Mode) -> Option<Chrome> {
         (crate::theme::os_mode() == mode).then(colours)
     }
