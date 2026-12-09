@@ -102,6 +102,50 @@ describe('Settings from the keyboard', () => {
     expect(search.dataset.keynav).toBe('typing');
   });
 
+  it('a pointer press gives typing even where the field gets no focus event (a window without the system focus)', () => {
+    const { search } = settings();
+    search.value = 'old';
+    search.blur();
+    // The window has not the system's focus: the field takes the keyboard, and no focusin reaches the panel.
+    const hush = (e: Event) => e.stopPropagation();
+    document.addEventListener('focusin', hush, true);
+    search.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    search.focus();
+    search.select();
+    document.removeEventListener('focusin', hush, true);
+    // The first key: the field's own (the engine puts it over the selection), not appended at the end.
+    expect(press('n')).toBe(false);
+    expect(search.dataset.keynav).toBe('typing');
+    expect(search.value).toBe('old');
+  });
+
+  it('a field being typed in is still typed in once the window has the focus again', () => {
+    const { search } = settings();
+    search.blur();
+    search.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    search.focus();
+    expect(search.dataset.keynav).toBe('typing');
+    // The window loses the system's focus (the field loses the keyboard to no element), and has it again.
+    search.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    search.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(search.dataset.keynav).toBe('typing');
+    expect(search.readOnly).toBe(false);
+    expect(press('n')).toBe(false);
+  });
+
+  it('a field left for another element, or pressed off, is selected again when it is arrived at', () => {
+    const { panel, search } = settings();
+    press('x');
+    expect(search.dataset.keynav).toBe('typing');
+    // Lost to no element (the window), then a press elsewhere: forgotten.
+    search.blur();
+    const other = panel.element.querySelector<HTMLElement>('.settings-toc-item')!;
+    other.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    expect(search.dataset.keynav).toBeUndefined();
+    search.focus();
+    expect(search.dataset.keynav).toBe('selected');
+  });
+
   it('Down from the search goes to the first setting, then down and up the settings, and Up from the first back', () => {
     const { search } = settings();
     expect(press('ArrowDown')).toBe(true);

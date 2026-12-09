@@ -72,10 +72,22 @@ export interface KeyNavParts {
 export class KeyNav {
   /** A field a pointer press is giving the keyboard to: it starts typing. */
   private pressed: Element | null = null;
+  /**
+   * A field that lost the keyboard to no element (the window losing the system's focus): its state kept, so
+   * it is as it was when the window has the focus again. A press or a focus anywhere else forgets it.
+   */
+  private kept: (HTMLInputElement | HTMLTextAreaElement) | null = null;
 
   constructor(private readonly parts: KeyNavParts, signal?: AbortSignal) {
     const { root } = parts;
+    const doc = root.ownerDocument;
     root.addEventListener('keydown', (e) => this.onKey(e), { signal });
+    // Anywhere in the window: a press or a focus off the kept field forgets it.
+    const elsewhere = (e: Event) => {
+      if (this.kept && e.target !== this.kept) this.forget();
+    };
+    doc.addEventListener('mousedown', elsewhere, { capture: true, signal });
+    doc.addEventListener('focusin', elsewhere, { capture: true, signal });
     root.addEventListener('mousedown', (e) => {
       if (!this.ours(e.target as Element) || (e.button !== 0 && e.button !== 2)) return;
       const field = e.target as HTMLInputElement;
@@ -85,6 +97,7 @@ export class KeyNav {
     root.addEventListener('focusin', (e) => {
       const field = e.target as Element;
       if (!this.ours(field)) return;
+      this.kept = null;
       if (this.pressed === field || field.dataset[STATE] === 'typing') this.type(field);
       else this.select(field);
       this.pressed = null;
@@ -92,9 +105,23 @@ export class KeyNav {
     root.addEventListener('focusout', (e) => {
       const field = e.target as Element;
       if (!this.ours(field)) return;
+      // To no element: the window lost the system's focus (or the page's own blur). Kept, as it was.
+      if (!(e as FocusEvent).relatedTarget && field.dataset[STATE]) {
+        this.kept = field;
+        return;
+      }
       delete field.dataset[STATE];
       field.readOnly = false;
     }, { signal });
+  }
+
+  /** The kept field's state forgotten: it lost the keyboard for good. */
+  private forget(): void {
+    const field = this.kept;
+    this.kept = null;
+    if (!field || document.activeElement === field) return;
+    delete field.dataset[STATE];
+    field.readOnly = false;
   }
 
   /** A text field of the panel's columns or its header's (not one of a list or a question drawn over it). */
@@ -158,8 +185,12 @@ export class KeyNav {
     const { toc, view, head } = this.parts;
     const mods = e.ctrlKey || e.altKey || e.metaKey;
     if (this.ours(at)) {
-      // Focused with no focus event (a window without the system's focus may give none): selected.
-      if (!at.dataset[STATE]) this.select(at);
+      // Focused with no focus event (a window without the system's focus may give none): typing if a pointer
+      // press gave it the keyboard, as its focus would have; else, with no state, selected.
+      if (this.pressed === at) {
+        this.type(at);
+        this.pressed = null;
+      } else if (!at.dataset[STATE]) this.select(at);
       if (KeyNav.typing(at)) {
         // Typing: Enter commits (a text area's is a new line); the rest is the field's.
         if (e.key === 'Enter' && !mods && at instanceof HTMLInputElement) {
