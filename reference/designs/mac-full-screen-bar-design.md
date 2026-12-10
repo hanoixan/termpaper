@@ -1,6 +1,6 @@
 # The bar in macOS's full screen: in the title bar's window, with native menus
 
-Status: design, awaiting approval (2026-12-05). Spike source: `mac-full-screen-bar-spike.swift` beside this
+Status: approved and built (`src-tauri/src/full_screen_bar.rs`, native menus in `popup_menu.rs`). Spike source: `mac-full-screen-bar-spike.swift` beside this
 file (variants A to I; E, G and I are the ones this design builds on).
 
 ## Intent

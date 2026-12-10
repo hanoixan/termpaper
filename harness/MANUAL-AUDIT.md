@@ -1,5 +1,7 @@
 # Manual steps: audit
 
+Status: a record of the audit at be054a8. The check lists have moved on since: they now hold 52 manual steps, and command-history's `own-shell` is gone. Every other step named below still exists, except those the table says were removed or replaced.
+
 Every step with `"kind": "manual"` in `harness/checks/*.json` as of be054a8 (60), sorted into three classes:
 
 - **a**: automatable with the methods the harness already had.

@@ -121,11 +121,11 @@ become an option.
 **Not yet:**
 - An app started by an open also opens its main window (with the session restore offer), as any start does.
   Terminal.app opens only the script's window.
-- Not run on a Mac in this change. The plist and the URL handling are unit tested on Windows and Linux.
+- The URL handling is unit tested everywhere and runs on the Mac in the harness's `open-with` check (through `app.opened`, the same handler); Finder's Open With is a hand step there (`by-hand-finder`).
 
 ## Linux
 
-The desktop entries are the packages' (`linux/termpaper.desktop` for deb and rpm), the Flatpak's, and the one
+The desktop entries are the packages' (`src-tauri/linux/termpaper.desktop` for deb and rpm), the Flatpak's, and the one
 a build run in place writes (`desktop_entry.rs`). All say `Categories=...;TerminalEmulator;` and
 `X-TerminalArgExec=-e`, plus `X-ExecArg=-e`, the key's earlier name. So xdg-terminal-exec, and launchers
 that start a desktop entry with `Terminal=true` through it, run `termpaper -e COMMAND [ARGS...]`. Tests check
@@ -139,7 +139,7 @@ ends (no hold).
 - xdg-terminal-exec: put `termpaper.desktop` first in `~/.config/xdg-terminals.list` (or
   `~/.config/<desktop>-xdg-terminals.list`, for example `gnome-xdg-terminals.list`).
 - Debian and Ubuntu: the .deb registers `/usr/bin/termpaper` as an `x-terminal-emulator` alternative, at
-  priority 30 (`linux/deb/postinst`; `prerm` removes it on remove). Desktop terminals register at 40, so
+  priority 30 (`src-tauri/linux/deb/postinst`; `prerm` removes it on remove). Desktop terminals register at 40, so
   automatic mode keeps them; choose Termpaper with `sudo update-alternatives --config x-terminal-emulator`.
   Without the .deb, register it by hand:
   `sudo update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /path/to/termpaper 30`.

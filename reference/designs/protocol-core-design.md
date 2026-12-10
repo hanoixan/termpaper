@@ -33,7 +33,7 @@ This is the first of four sub-projects:
 ### Out of scope
 
 - **Canvas address mode** (`cv`, `td`, `d`, `dr`, `cx`, `tx`, `bl`, `x;v`): sub-project B. A parses and validates these commands only as far as multipart routing needs; their handlers are B's.
-- **New client languages** (C++, Rust, NodeJS), which are queued in NEXT.md.
+- **New client languages** (C++, Rust, NodeJS), which are queued in the project's task list.
 - **Restoring content across a restart.** RFC section 10 allows terminals to skip it.
 
 ---
@@ -43,8 +43,8 @@ This is the first of four sub-projects:
 ```
 PTY ──bytes──▶ Rust reader (src-tauri/src/pty.rs)
                  · strips ConPTY echo of SOH frames            (echo_strip.rs, kept)
-                 · [unix] samples tcgetpgrp on each read → emits "foreground-changed {pgid}"
-                 └──▶ frontend "pty-output" event
+                 · [unix] samples tcgetpgrp on each read → sends {"foreground": pgid}
+                 └──▶ the pane's output channel (raw bytes; small JSON messages)
                                      │
                                      ▼
   src/protocol/stream.ts        OscParser (kept, 1338 only): splits text from messages in stream order
@@ -55,7 +55,7 @@ PTY ──bytes──▶ Rust reader (src-tauri/src/pty.rs)
   src/protocol/multipart.ts     assembly by command + k + routing keys; fixed limits; 10 s timeout
   src/protocol/fnv.ts           FNV-1a 64 on two 32-bit halves; chaining; 16-hex formatting
   src/protocol/scopes.ts        keys, short ids, output-only vs handshake, chained hash, lapse
-                                deadlines, consent state, foreground-changed → lapse
+                                deadlines, consent state, a foreground change → lapse
   src/protocol/metadata.ts      mq/mr, ms subscriptions (coalesced per frame), cell metrics
   src/protocol/pane-protocol.ts one per pane: owns the above, dispatches commands to handlers,
                                 and is the only writer of input-direction messages (the stdin gate)
@@ -137,7 +137,7 @@ Both are replies to the message just received, so the stdin gate allows them (2.
 
 A handshake scope lapses when either:
 - **its deadline passes,** 6 s after it opened or after its last `hb`;
-- **or, on Unix,** a `foreground-changed {pgid}` event arrives and the scope's recorded `foreground` is a different group.
+- **or, on Unix,** a `{"foreground": pgid}` channel message arrives and the scope's recorded `foreground` is a different group.
 
 For the Unix check, Rust samples `tcgetpgrp` on the PTY master each time it reads output and emits the event on change. The frontend keeps the pane's current group, and a scope records that group when it opens. All of this is compiled only on Unix: Windows has no equivalent through ConPTY.
 
@@ -161,6 +161,8 @@ Nothing is written to stdin.
 A scoped message is written only if its scope is a live handshake scope. That is RFC 2.5, enforced in one place.
 
 ### 2.8 Consent
+
+> Since changed: the boolean below became "Allow Page Content" (`allowPageContent`, `src/protocol/content-mode.ts`) with three modes: Always (the default, `y`), Ask First (`p`, the bar asks once per program run) and Ignore (`n`, a one-time notice instead of the bar). The saved `alwaysAllowContent` value is dropped.
 
 - **The setting.** "Always allow Termpaper content" (`alwaysAllowContent`), on by default, in Settings. While it is on, every pane is `y`.
 - **When it is off,** each pane starts at `p`. The first `sc` in the pane shows a bar across its top: "A program wants to show content here — Allow · Deny".
@@ -256,8 +258,7 @@ tp.run()                               # blocking event loop
   - `key.py`: the scope key (RFC 6.1). Linux reads `/proc/sys/kernel/pid_max`, macOS uses 17 bits, and Windows uses PID ÷ 4 in 22 bits. The random bits come from `secrets`.
   - `fnv.py`: the chained hash.
   - `wire.py`: encoding, decoding and multipart. It replaces `protocol.py` and `transport.py`.
-  - `scope.py`: the handshake, heartbeat thread, hash list, replay cache and rebuild.
-  - `client.py`: the public API above.
+  - `client.py`: the public API above. The scope, heartbeat and transport parts later moved into the mixins `_scope.py` (handshake, hash list, consent, metadata), `_heartbeat.py` (`hb`/`hr`, rebuild, the service thread) and `_transport.py` (framed writes, the reader thread, exit signals).
   - `stdin_reader.py`: kept, with its SOH scanning.
 - **The heartbeat thread** sends `hb` every 2.5 s. After each message the program sends, it appends the new hash to the list. On each `hr`:
   - **lapsed** (no `y`): rebuild;
@@ -307,6 +308,8 @@ vitest, pytest and `clients/c/tests/test_protocol.c` all run every file. `fixtur
 
 ### 4.4 Examples
 
+> Since replaced: the examples are now twelve curated programs, each in Python and C (viewer, rogue, player, banner, echo, drop, resume, sysmon, cube, calc, lantern, edit); see [examples/README.md](../../examples/README.md). `pacman.py`, `echo_test.py`, `drop_demo.py`, `imgdrop.py` and `imgview.py` are gone.
+
 | Example | Scope | Change |
 |---|---|---|
 | `calc.py`, `cube.py`, `drop_demo.py`, `echo_test.py`, `edit.py`, `imgdrop.py`, `pacman.py` | Handshake | Move to the new client API; drawing moves into `on_rebuild` where it is not already state-driven |
@@ -330,7 +333,7 @@ vitest, pytest and `clients/c/tests/test_protocol.c` all run every file. `fixtur
 | vitest, pure | `wire`, `multipart`, `fnv`, `scopes` (fake clock: lapse, reopen, short ids never reused, consent states), `metadata` (coalescing, the PTY pixel size), the stdin gate, and the conformance vectors |
 | vitest, jsdom | `line-feed` against a stub terminal and segment manager: anchor while scrolled back, replace by `i`, removal by ED, scrollback trim, ×, `e` and scope end, buffer switches; and the consent bar |
 | pytest | Key generation, the hash list and pruning, replay order and replacement, rebuild serialization, heartbeat and lapse with a fake clock, the vectors |
-| C | `test_protocol.c` against the vectors; `examples/hello.c` built with `build.bat` |
+| C | `test_protocol.c` against the vectors; `clients/c/examples/hello.c` built with `build.bat` |
 | Live, release build | Every example in cmd and in WSL; Ctrl+Z / `fg` with `resume.py`; consent with the setting off (Allow, Deny, a rebuild after Allow); content removal by `clear`, by scrolling out of the scrollback, by `vim` (alternate screen) and by ×; `ms` updates while resizing and zooming |
 
 The 4 tests that fail on `main` today (`iframe-manager` ×3, `segment-manager` ×1) belong to replaced files. They are rewritten against the new modules, and the suite must end with zero failures.

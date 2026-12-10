@@ -1,5 +1,7 @@
 # Termpaper Client SDK — Language-Agnostic Implementation Template
 
+> Status: superseded by [termpaper-rfc.md](termpaper-rfc.md) and the Python client (`clients/python/src/termpaper/`: `client.py` with the mixins `_transport.py`, `_scope.py` and `_heartbeat.py`, plus `wire.py`, `fnv.py`, `key.py`, `blobs.py`, `input.py`, `stdin_reader.py`); the conformance vectors are in `fixtures/1338/`. This template describes the earlier single-content API (`set_content`) and the 7770/TCP paths, which are gone. Kept for its rationale.
+
 This document is a complete blueprint for implementing a Termpaper client SDK in any programming language. It covers every protocol detail, wire format, state machine, platform concern, and public API surface needed to produce a fully conformant client.
 
 The reference implementation is in `clients/python/src/termpaper/`.

@@ -8,7 +8,7 @@ A Termpaper background page is one self-contained HTML file that Termpaper shows
 
 ## How Termpaper serves a page
 
-- Termpaper serves the page itself, at an address of its own (`http://tpbg.localhost/<token>/<file>`), in a frame under the panes: sandboxed (`allow-scripts` only), never focused, never hit by the mouse, never given the keyboard.
+- Termpaper serves the page itself, at an address of its own (`http://tpbg.localhost/<token>/<file>` on Windows, `tpbg://localhost/<token>/<file>` elsewhere), in a frame under the panes: sandboxed (`allow-scripts` only), never focused, never hit by the mouse, never given the keyboard.
 - With **Background has network access** off (the default) it reaches nothing outside: no fetches beyond its own folder, no frames, no connecting links, no WebRTC. Keep a page to one file with everything in it: no textures, fonts or scripts from elsewhere (an installed page has none at all: its images and noise are worked out in it).
 - Termpaper puts its runtime first in the page, before anything of the page's own. The runtime gives the page `termpaperParams`, `termpaperClock` and `termpaperSound` (below), keeps it from selecting, dragging or showing menus, and tells the window when the page has run (until it says so, the panes are not let through to it).
 
@@ -31,7 +31,7 @@ A page declares its settings in a script block Termpaper reads without running t
 Settings' **Page settings** (and Pane Settings') shows each under the page's address, saved per address; the page's quality is there too.
 
 - `id`: a letter, then letters, digits, `_` or `-` (40 at most); `label`: what Page settings shows. At most 32 settings.
-- `type`: `range` (`min`, `max`, `step`), `choice` (`options`: values, or `{value, label}`), `color` (or `color`: `#rrggbb`), `switch` (true or false).
+- `type`: `range` (`min`, `max`, `step`), `choice` (`options`: values, or `{value, label}`), `color` (`#rrggbb`), `switch` (true or false).
 - `default`: the value until one is set. Without one the page decides (Page settings shows the range's middle); the sky's place, for one, is guessed from the time zone.
 - `live`: the page follows a change as it runs. Without it the page reads the value as it starts, and Termpaper loads it again when it changes.
 - `scale: "log"` (a range): the slider is even in the logarithm of the value, through `stops` (values at even steps along it; `min` and `max` when none). A stop within half a step snaps to it; anything else is shown to three significant figures.

@@ -2,6 +2,8 @@
 
 Design note, 2026-11-17. Branch `focus-nov17`, cut from and merging into `rfc-consolidation`. Signed off by the owner on 2026-11-17, with every open choice as recommended (section 10).
 
+Status: implemented; the RFC now carries it as "Input to pages" (7.4). The tables below are the plan as written. bashtp (section 9) lives outside this repository.
+
 Sources: the prompt in `NEXT.md` ("New focus model"), the owner's sketch (`tmp/new-focus-design.md`), the owner's answers of 2026-11-17, and today's code (`src/protocol/page-runtime.ts`, `src/segment-manager.ts`, `src/canvas/input.ts`, `src/canvas/host.ts`).
 
 ## Summary
@@ -688,7 +690,7 @@ Where the note left a rule open, the choice a user would expect, now in the RFC 
 |---|---|---|
 | `examples/calc.py` | Buttons need a click first; `keydown` after | `onKey` claims calculator keys; `onPointer` claims over buttons (their `onclick` fires, 4.3). No click needed |
 | `examples/edit.py` | `trapEscape(false)`, real text inputs | `focus="modal"`, `releaseOnEscape(false)` |
-| `examples/echo_test.py` | `keydown` after a click | `onKey`, returning `true` |
+| `examples/echo.py` (then `echo_test.py`) | `keydown` after a click | `onKey`, returning `true` |
 | `examples/lantern.py` | Keys without a click | `onKey` claims the game's keys and passes them on; other keys reach the program |
 | `examples/canvas/paint.py` | `pointerdown`, `keydown` after a press | `onPointer` claims on the canvas; `onKey` for its keys |
 | `examples/pages/player.html` | Click controls | `onPointer` claims over controls |

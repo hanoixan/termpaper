@@ -1,5 +1,7 @@
 # Termpaper — High-Level Design
 
+> Status: superseded by [termpaper-rfc.md](termpaper-rfc.md); this is the original APC design, before OSC 1338 and the current protocol. Kept for its rationale. For the current code, see [docs/protocol-implementation.md](../../docs/protocol-implementation.md) and [docs/architecture-proposals.md](../../docs/architecture-proposals.md).
+
 Termpaper is a cross-platform terminal emulator built on **Tauri + Xterm.js** whose distinguishing feature is allowing console applications to create **inline browser-based (iframe) interfaces** via a custom APC escape-sequence protocol. Think of it as the Kitty Graphics Protocol, but for interactive HTML/JS content.
 
 ---

@@ -4,6 +4,8 @@ The owner's request (NEXT.md): harness passes for every feature no check covers 
 feature-flag candidates (feature-flags.md "Recommendations"), run on all four platforms, so their results can
 stand as stability evidence when the owner picks which features to gate as experimental.
 
+Status: the owner has since decided that no MVP feature is gated (feature-flags.md, "Decision (2026-12-08)"); the flag ids below name the candidates only, and no flag ships.
+
 "Covered" below means a harness check (harness/checks/*.json) drives the feature in the real app and checks what
 it does. The app's self-test scenes (src/app-test/scenes, scripts/self-test.ps1) and the unit tests (tests/,
 cargo test) are named where they are the only coverage, but they are not harness passes: the self-test runs on

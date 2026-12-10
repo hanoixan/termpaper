@@ -2,6 +2,8 @@
 
 Design, 2026-10-19. Branch `canvas-examples`, cut from and merging into `rfc-consolidation`.
 
+> Status: built. The set later grew to twelve curated programs, each in Python and C (viewer, rogue, player, banner, echo, drop, resume, sysmon, cube, calc, lantern, edit), with their pages in `examples/pages/`; [examples/README.md](../../examples/README.md) is current. `examples/c/parity.py` checks the two languages against each other.
+
 ## Goal
 
 Four example programs that show what Termpaper's protocol can do and serve as readable reference code for client authors: an image viewer that shows three ways to put a picture in the terminal, a small roguelike drawn with a tile atlas, a video player with controls, and a banner in a tinted custom font. Each exists in Python and in C.
@@ -123,7 +125,7 @@ A dry-run test per program against the client's fake terminal: the exact message
 
 ### 7.2 C
 
-`examples/c/build.bat` and `build.sh` build all four. A harness runs each against a fake terminal and compares its byte stream with the Python version's for the same scripted inputs, so the two languages stay in step. Run on Windows (MinGW) and in WSL (gcc).
+`examples/c/build.bat` and `build.sh` build all four (now all twelve). A harness runs each against a fake terminal and compares its byte stream with the Python version's for the same scripted inputs, so the two languages stay in step. Run on Windows (MinGW) and in WSL (gcc).
 
 ### 7.3 GPU self-test
 

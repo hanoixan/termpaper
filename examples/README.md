@@ -13,7 +13,7 @@ Twelve programs that show what Termpaper's protocol can do, each in Python and i
 | [resume](#resume) | A page rebuilt from the program's state after its scope lapses | 6.5, 6.6, 7.2, 8.5 |
 | [calc](#calc) | A calculator page that sends each answer to the program | 7.2, 7.4, 8 |
 | [cube](#cube) | A WebGL cube that turns by itself and freezes as a still | 8, 8.5 |
-| [sysmon](#sysmon) | CPU and memory charts whose history the program owns | 5.1, 7.2, 8, 8.5 |
+| [sysmon](#sysmon) | CPU and memory charts whose history the program owns | 5.4, 7.2, 8, 8.5 |
 | [lantern](#lantern) | A maze game drawn from a tile atlas whose page claims its keys without a click | 7.2, 7.4, 9.3.2, 9.4, 9.8 |
 | [edit](#edit) | A text editor: the page edits, the program owns and saves the file | 7.2, 7.3, 7.4, 8 |
 
@@ -23,9 +23,9 @@ Twelve programs that show what Termpaper's protocol can do, each in Python and i
 
 Every program takes `--help`, exits 0 when it is done, and exits 1 with one line on stderr (`name: message`) when its arguments or its file are wrong. Outside Termpaper, or when content is denied, each prints plain text instead.
 
-**Consent.** Termpaper asks before a pane shows content (Settings, *Always allow content from programs*, is off by default). The first example run in a new pane shows the consent bar. Rogue, lantern, the player, echo, drop, resume, calc, cube, sysmon, edit and the viewer in `canvas` and `mask` modes wait for you to click **Allow** (Deny prints the plain text). The banner and the viewer in `--mode text` open an output-only scope, which cannot hear the answer, so that first run prints their plain text (block letters, or the file's name and size) and leaves the bar up. After **Allow**, every later run in that pane shows its content.
+**Consent.** Settings' *Allow Page Content* decides whether a pane shows content. Under Always, the default, every example shows its content at once. Under Ask First, the consent bar asks once each time a program runs: rogue, lantern, the player, echo, drop, resume, calc, cube, sysmon, edit and the viewer in `canvas` and `mask` modes wait for you to click **Allow** (Deny prints the plain text); the banner and the viewer in `--mode text` open an output-only scope, which cannot hear the answer, so that first run prints their plain text (block letters, or the file's name and size) and leaves the bar up. Under Ignore, every example prints its plain text.
 
-The other examples in this folder (`footer.py`, `backdrop.py`, ...) are listed in the main `README.md`; `examples/canvas/` holds the per-feature visual checks.
+The other programs in this folder place line feed content one feature at a time ([below](#placing-line-feed-content)); `glamify.py` runs other programs in a terminal of its own and hands their Termpaper messages on (`on_foreign`); `hello-world.tans` is a raw capture you can `cat` (or `type`) into a pane. [`canvas/`](canvas/README.md) holds the per-feature visual checks for canvas address mode.
 
 ## viewer
 
@@ -143,7 +143,7 @@ examples/c/out/cube --speed 300
 
 ## sysmon
 
-Usage: `sysmon [--interval MS] [--count N] [--samples FILE]`. The CPU's load and the memory in use as two charts, a page of line feed content (RFC 8) five rows tall. The program reads them once a second (`--interval`, 10 to 60000 ms: Windows, Linux and macOS), or takes them from a file (`--samples`: a line each, the CPU and memory percent, 0 to 100 with one decimal at most; it stops at the file's end), and sends each reading as an `x` message (7.2), `sample {sample, keep}`. The program owns the history: one reading per column of the pane, which it hears through a metadata subscription (`ms`, 5.1), and it sends all of it (`history {samples, keep}`) once the page has loaded, so a page made again after a rebuild shows it all. The page is `l=r` (8.5). `q`, Ctrl+C, `--count N` or the terminal ending the item stops it; it prints `Stopped after N readings.` Without the protocol (or with consent denied) each reading prints as a line (`cpu  12.5%  memory  40.0%`).
+Usage: `sysmon [--interval MS] [--count N] [--samples FILE]`. The CPU's load and the memory in use as two charts, a page of line feed content (RFC 8) five rows tall. The program reads them once a second (`--interval`, 10 to 60000 ms: Windows, Linux and macOS), or takes them from a file (`--samples`: a line each, the CPU and memory percent, 0 to 100 with one decimal at most; it stops at the file's end), and sends each reading as an `x` message (7.2), `sample {sample, keep}`. The program owns the history: one reading per column of the pane, which it hears through a metadata subscription (`ms`, 5.4), and it sends all of it (`history {samples, keep}`) once the page has loaded, so a page made again after a rebuild shows it all. The page is `l=r` (8.5). `q`, Ctrl+C, `--count N` or the terminal ending the item stops it; it prints `Stopped after N readings.` Without the protocol (or with consent denied) each reading prints as a line (`cpu  12.5%  memory  40.0%`).
 
 ```
 python examples/sysmon.py
@@ -216,6 +216,6 @@ Use a release build of Termpaper. Run each example in Python and in C, in a WSL 
 | Ctrl+Z and `fg` (WSL bash only) | Player and rogue only (the viewer and banner finish in under a second); no Escape needed: their pages have first focus and never take the keyboard | On Ctrl+Z the player stays as a still of its last frame and the map vanishes; after `fg` each is drawn again below the prompt (the player plays on from where it was) |
 | Ending | Quit the player and rogue (`q`, the end of the video, Ctrl+C); let the viewer and banner finish | The player freezes on its last frame; the map disappears, and in WSL or SSH its rows collapse at the next prompt (in PowerShell they stay); the viewer and banner leave stills when they finish |
 | No protocol | Run each in Windows Terminal | Plain text: the viewer and player print the file's name and size, the map plays in colored ASCII, the banner prints in block characters |
-| Consent asked | With Settings, Always allow content from programs, off (the default), open a new pane and run each; click Allow on the consent bar | Rogue, the player and the viewer (`canvas`, `mask`) wait at the bar and then run as usual; the banner and `viewer --mode text` print their plain text this once; run again in the same pane, each shows its content without the bar |
+| Consent asked | With Settings' Allow Page Content set to Ask First, open a new pane and run each; click Allow on the consent bar | Rogue, the player and the viewer (`canvas`, `mask`) wait at the bar and then run as usual; the banner and `viewer --mode text` print their plain text |
 | Consent denied | In a new pane, run each and click Deny on the consent bar | The same plain text as without the protocol |
 | One normal launch | Start the release exe (`src-tauri/target/release/termpaper.exe`, or the one in your `CARGO_TARGET_DIR`) yourself once, normally (not under `--self-test`) | The window opens as before, with a shell, taking the focus as usual |

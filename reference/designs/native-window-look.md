@@ -5,7 +5,7 @@ host's real window manager for its title bar (its own minimize, maximize and clo
 thickness and its chrome, with Termpaper's tab strip placed where it belongs in the title bar area. Not
 emulated: an emulated look drifts with OS updates and settings.
 
-This is research only. Nothing here is built. The decisions at the end come first.
+Status: built since (the System window frame, `src-tauri/src/frame.rs`; decisions 12 and later record what changed after). The research below is as of 2026-10-31: its line numbers, and the "Today" section, describe the code of then. The decisions at the end come first.
 
 Pinned versions (src-tauri/Cargo.lock): tauri 2.10.2, tauri-runtime-wry 2.10.0, tauri-utils 2.8.2, tao 0.34.5,
 wry 0.54.2, webview2-com(-sys) 0.38.2 (WebView2 SDK 1.0.3650.58, per its CHANGELOG.md:14), windows 0.61.3,
@@ -677,7 +677,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       none, and the glyph stays so until the next output. Decision 20's "last changed frame's dots alone"
       step is gone. The current sums are kept per cell, so a quiet frame knows which cells have text. A
       screen of little text no longer shows all 8 dots unless all 8 cells hold text.
-    - **The pane bar:** "Pane shows change time" (`paneShowsChangeTime`, on by default) shows, where the
+    - **The pane bar:** "Pane shows change time" (now Show Time Last Modified, `paneShowsTimeModified`, off by default) shows, where the
       glyph was, the local time the pane last received bytes, or its start before any.
       - The format is `3:07pm` when less than 24 hours old, else `2026-11-10 3:07pm`.
       - It is in the bar's text color and font, and centered like the title.

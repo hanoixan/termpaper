@@ -27,7 +27,7 @@ Made with the user while brainstorming:
 - Disappear removes the page at once; its blank rows are deleted when the shell next reports a prompt.
 - Ctrl+Z follows the lifetime. On `fg` the program draws again at the cursor (no reattaching, no returning to the old position). A disappear page therefore vanishes on Ctrl+Z and comes back under the new prompt on `fg`.
 - Frozen line feed content keeps its own transparency.
-- Two capture methods, chosen by a global setting placed last: **page render** (the default on every platform) and **screen capture**. Each falls back to the other.
+- Two capture methods, chosen by a global setting: **page render** (the default on every platform) and **screen capture**. Each falls back to the other.
 
 Rulings made while writing this spec (open to the user's review):
 - **No new suspend message.** On SIGTSTP the client sends `sc;…;x` (ending its scope formally) before it stops, and opens a new scope on SIGCONT. That needs no protocol change; the RFC 6.6 lapse still covers Windows, where there is no SIGTSTP.
@@ -141,7 +141,7 @@ Termpaper sets `--enable-features=IsolateSandboxedIframes` explicitly, so frames
 
 ### 2.6 The setting
 
-"Frozen Content Capture", last in the settings list and panel: **Page render** (default) or **Screen capture**. It applies to line feed content only.
+"Frozen Content Capture" (`frozenContentCapture`), in the panel's content group: **Page render** (default) or **Screen capture**. It applies to line feed content only.
 
 ## 3. Collapsing rows
 
@@ -176,7 +176,7 @@ A new vendored xterm patch adds `Terminal.deleteLines(start, count)` for the mai
 - `src/protocol/scopes.ts`, `src/protocol/pane-protocol.ts`: parse `l`; drop `lt`; end output-only scopes at a prompt mark.
 - `src/protocol/handlers/line-feed.ts`: on an item's end, freeze (2.2) or remove and mark (3.1).
 - `src/protocol/handlers/canvas.ts`, `src/canvas/host.ts`: `l=r` removes the canvas, erases its cells and marks rows.
-- `src/freeze/`: `freezeContent(item): Promise<Still | null>`, with `page-render.ts`, `screen-capture.ts` and `policy.ts` (setting, fallback order, timeouts, empty box).
+- `src/freeze/`: `freezeContent(frame, size, method, capturers?): Promise<Still | null>` in `index.ts`, with `still.ts`, `page-render.ts`, `screen-capture.ts` and `policy.ts` (setting, fallback order, timeouts, empty box).
 - `src/protocol/page-runtime.ts`: the self-render routine; `preserveDrawingBuffer` for WebGL.
 - `src/collapse.ts`: marks, the prompt-mark hook (`src/cwd.ts` and `src/titles.ts` see the marks today), the deletion rules.
 - `src/settings.ts`, `src/settings-panel.ts`: the setting.

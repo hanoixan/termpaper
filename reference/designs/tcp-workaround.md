@@ -1,5 +1,7 @@
 # TCP Side-Channel Workaround (Rejected)
 
+> Status: historical. The files it names (`src/iframe-host.ts`, `src/iframe-manager.ts`, their tests, `echo_test.py`) and the 7770 protocol are gone; input now travels as SOH-framed messages (see [termpaper-rfc.md](termpaper-rfc.md)).
+
 ## Problem
 
 Windows ConPTY silently consumes VT escape sequences written to its input pipe.

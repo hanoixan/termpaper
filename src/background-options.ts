@@ -200,7 +200,7 @@ export function parseManifest(raw: unknown): PageParam[] {
   for (const item of raw.slice(0, 32)) {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
-    const type = r.type === 'color' ? 'color' : r.type;
+    const type = r.type;
     if (typeof r.id !== 'string' || !ID.test(r.id) || seen.has(r.id) || typeof r.label !== 'string') continue;
     if (type !== 'range' && type !== 'choice' && type !== 'color' && type !== 'switch') continue;
     const p: PageParam = { id: r.id, label: r.label.slice(0, 80), type };

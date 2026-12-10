@@ -203,7 +203,7 @@ Today Termpaper's webview applies no autoplay rule: any page, canvas or line fee
 - A frame then cannot make sound (media `play()` rejects with `NotAllowedError`, `AudioContext` stays `suspended`, speech is refused) until a **trusted** input event lands inside that frame. Muted video still plays. Frames a page nests cannot lift the rule, and activation in one frame (or in Termpaper itself) unlocks no other frame. Script-dispatched events never count.
 
 **Window mute.**
-- Settings gains, as its first item, **"Mute at window start"** (boolean, default on).
+- Settings gains **"Mute at window start"** (`windowAudioStartsMuted`, boolean, default on), now in the Startup group.
 - The pane right-click menu gains a section of its own, above "Pane Settings…", with one item: **"Mute Window Audio"**, a checkbox. A new window starts with it set from the setting; toggling it mutes or unmutes that window's webview (`ICoreWebView2_8::SetIsMuted`). WebView2 fires no event when mute changes, so Termpaper keeps the mute state itself and reads it back with `IsMuted` when a window starts. Mute is per window: all tabs and panes of a window share one webview, and each window has its own.
 
 **Detecting a page that wants sound.** The page runtime (both runtimes) watches its own page, cooperatively:

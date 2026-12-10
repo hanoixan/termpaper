@@ -64,29 +64,29 @@ Sub-project B was split in two. Both halves merge into `rfc-consolidation`, whic
 | Vendored xterm | `vendor/xterm/` | xterm.js 5.5 `src/browser`, `src/common`, `css`, and addon-webgl 0.18 `src`, with their licenses, plus `vendor/xterm/PATCHES.md` listing every patch |
 | Binding patch | `vendor/xterm/src/common/` | Bindings in `ExtendedAttrs`; the draw pen in `InputHandler` (section 2) |
 | Compositor patch | `vendor/xterm/addon-webgl/` | A texture pass, and a transparent default background for background images (section 3) |
-| Geometry | `src/canvas/geometry.ts` | The reference arithmetic for edges, regions, edge modes, scaling and sampling bounds. The shader mirrors it |
+| Geometry | `vendor/xterm/addon-webgl/canvas/Geometry.ts` | The reference arithmetic for edges, regions, edge modes, scaling and sampling bounds. The shader mirrors it |
 | Registry | `src/canvas/registry.ts` | Per pane: scopes' canvas and texture ids, pane-wide handles, definitions, grids, orphans |
 | Canvas handler | `src/protocol/handlers/canvas.ts` | `cv`, `td`, `d`, `dr`, `cx`, `tx`, `x;v`, `e;v`. Implements `Handler` from sub-project A |
 | Canvas host | `src/canvas/host.ts` | One hidden iframe per canvas, frame transport, freezing, limits |
 | Page runtime | `src/protocol/page-runtime.ts` | `termpaper.canvas`, `termpaper.invalidate()`, frame signals |
-| Self-test | `src/canvas/self-test.ts`, `--self-test canvas --report <path>` | GPU and throttling checks with pixel readback |
+| Self-test | `src/canvas/self-test/`, `--self-test canvas --report <path>` | GPU and throttling checks with pixel readback |
 | Clients | `clients/python/src/termpaper/`, `clients/c/termpaper.h` | Helpers (section 5) |
 
 **Flow.** PTY bytes go to `PaneProtocol`, which hands canvas commands to the canvas handler. The handler updates the registry and sets the pen in xterm through write callbacks. Pages push frames to the canvas host. Each frame, the compositor reads the bindings of visible cells from the buffer, looks their handles up in the registry, and samples the canvases' current frames.
 
 ### 1.1 Vendoring
 
-- **Layout.** `vendor/xterm/src/{browser,common}`, `vendor/xterm/css/xterm.css`, `vendor/xterm/addon-webgl/src`, both `LICENSE` files, and `PATCHES.md`, which records the upstream versions and, for each patch, its files, purpose and commit.
+- **Layout.** `vendor/xterm/src/{browser,common}`, `vendor/xterm/css/xterm.css`, `vendor/xterm/addon-webgl/`, both `LICENSE` files, and `PATCHES.md`, which records the upstream versions and, for each patch, its files, purpose and commit.
 - **The first commit is the upstream sources unchanged.** Patches follow as separate commits, so `git diff <vendor commit>..` is exactly the patch set.
-- **Bundling.** Vite and vitest alias:
-  - `@xterm/xterm` to `vendor/xterm/src/browser/public/Terminal.ts`;
-  - `@xterm/addon-webgl` to `vendor/xterm/addon-webgl/src/WebglAddon.ts`;
-  - the bare prefixes `common/` and `browser/`, which the sources import by, to `vendor/xterm/src/common/` and `vendor/xterm/src/browser/`.
+- **Bundling.** `npm run build:xterm` compiles the vendored tree to `vendor/xterm/out/`. Vite and vitest alias (`vite/xterm-alias.ts`) into that build:
+  - `@xterm/xterm` to `out/src/browser/public/Terminal.js`;
+  - `@xterm/addon-webgl` to `out/addon-webgl/WebglAddon.js`;
+  - the bare prefixes `common/`, `browser/` and `xterm-webgl/`, which the sources import by, to `out/src/common/`, `out/src/browser/` and `out/addon-webgl/`.
   The other addons (fit, serialize, web-links) stay on npm; they use only the public API.
 - **Type checking.**
-  - Termpaper's own `tsc` keeps resolving `@xterm/xterm` and `@xterm/addon-webgl` to the npm typings, and adds the patched API (the pen and the binding accessors) through `src/canvas/xterm-patch.d.ts`. It never compiles vendored code.
-  - The vendored tree is type-checked separately under xterm's own compiler settings: `vendor/xterm/tsconfig.json`, run as `npm run check:vendor`.
-- **The npm packages** `@xterm/xterm` and `@xterm/addon-webgl` stay installed for their typings. `@xterm/headless` is no longer needed by the tests and may be removed.
+  - Termpaper's own `tsc` keeps resolving `@xterm/xterm` and `@xterm/addon-webgl` to the npm typings, and adds the patched API (the pen and the binding accessors) through `src/canvas/xterm-patch.d.ts`. Its `paths` reach into the vendored tree only for a few modules (`Geometry`, `CellAt`, `AddonManager`).
+  - The vendored tree is type-checked separately under xterm's own compiler settings, `vendor/xterm/tsconfig.json`, by `npm run build:xterm` (which `npm run typecheck`, `build`, `dev` and `test` all run first).
+- **The npm packages** `@xterm/xterm` and `@xterm/addon-webgl` stay installed for their typings. `@xterm/headless` is still a dev dependency.
 
 ---
 
@@ -180,7 +180,7 @@ A cell cannot report being overwritten, so handles are not reference-counted.
 
 ### 3.1 Where it draws
 
-The patched WebGL renderer (`vendor/xterm/addon-webgl/src/WebglRenderer.ts`) gains a **texture pass**, `TextureRenderer.ts`, drawn after the background rectangles (`RectangleRenderer`) and before the glyphs (`GlyphRenderer`). The glyph pass skips the glyphs of cells whose texture has `nf` or `tn` (9.7.4). Decorations, selection and the cursor draw as usual, over the texture.
+The patched WebGL renderer (`vendor/xterm/addon-webgl/WebglRenderer.ts`) gains a **texture pass**, `canvas/TextureRenderer.ts`, drawn after the background rectangles (`RectangleRenderer`) and before the glyphs (`GlyphRenderer`). The glyph pass skips the glyphs of cells whose texture has `nf` or `tn` (9.7.4). Decorations, selection and the cursor draw as usual, over the texture.
 
 ### 3.2 Edges and regions
 
@@ -203,7 +203,7 @@ Per fragment, with the per-handle uniforms below:
 
 Per-handle uniforms (a uniform buffer indexed by handle): source rectangle, canvas size, rows and columns, scaling, justification, edge modes, `tn`. A `td` update therefore costs no mesh rebuild.
 
-`src/canvas/geometry.ts` implements the same steps in TypeScript, as the reference the shader is checked against (section 6).
+`vendor/xterm/addon-webgl/canvas/Geometry.ts` implements the same steps in TypeScript, as the reference the shader is checked against (section 6).
 
 ### 3.4 Tint (`tn`)
 
@@ -318,7 +318,7 @@ void termpaper_on_canvas(termpaper_t *tp, int v, const char *name, termpaper_eve
 | Binding patch (vitest, vendored `CoreTerminal`, no renderer) | Pen and anchor; offsets through soft wraps and hard moves; reflow (narrow then widen gives identical offsets); ICH/DCH and insert mode; scroll regions, IL/DL; erase, insert and scroll-in leave cells unbound; overwrite inside and outside a run; DECSC/DECRC and SCOSC/SCORC; RIS, DECSTR, buffer switch; wide characters; glyph runs (`u`, `n`, grid membership, released ids); combining marks; the mask against the stored background, ignoring SGR 7 |
 | Registry and handler (vitest) | Every command's keys and defaults; grids and re-cuts; handles per scope; updates in place (`m` only for later prints); `tx`/`cx` ranges; orphans and the sweep; limits; pen set at its stream position, using the queued mock terminal from sub-project A; scope end and lapse clearing the pen and freezing |
 | Canvas host (vitest, jsdom) | Freezing triggers, the live-canvas limit, the memory budget, page replacement keeping the old frame until the first `_frame`, channel relay through the stdin gate |
-| Vendored type check | `npm run check:vendor` |
+| Vendored type check | `npm run build:xterm` (`npm run typecheck` runs it too) |
 | Clients | Python and C helpers against `canvas.json`; replay order on rebuild |
 
 ### 6.2 The GPU self-test
@@ -333,7 +333,7 @@ The probe runs first in the build order. It first measured a transferred canvas 
 
 ### 6.3 Live checklist (release build, by hand)
 
-- RFC A.3 (a masked image in a draw run) and A.4 (a custom font with several ranges), in an example script under `tests/live/`.
+- RFC A.3 (a masked image in a draw run) and A.4 (a custom font with several ranges), in example scripts under `examples/canvas/` (`image_mask.py`, `custom_font.py`).
 - A live, animating canvas; its freeze on `cx`, on scope end, and on Ctrl+C of the program.
 - The 8-canvas limit.
 - Zoom with Ctrl+wheel, and font size changes: textures rescale with no seams.
@@ -345,7 +345,7 @@ The probe runs first in the build order. It first measured a transferred canvas 
 ## 7. Build order
 
 Each step leaves the app working and the suites green:
-1. **Vendor** xterm and the WebGL addon unchanged; aliases; `check:vendor`. Every suite still passes.
+1. **Vendor** xterm and the WebGL addon unchanged; aliases; `build:xterm`. Every suite still passes.
 2. **Self-test harness**, with the frame and throttling probe first.
 3. **Registry, canvas handler and `canvas.json`**, with no drawing.
 4. **Binding patch and pen.**

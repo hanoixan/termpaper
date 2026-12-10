@@ -69,7 +69,7 @@ table below is kept as the stability record of 2026-12-08; its verdicts are not 
 
 ## Recommendations
 
-The evidence comes from the RFC's B.1 table (`reference/designs/termpaper-rfc.md`), the designs in
+The evidence comes from the RFC's implementation status table (`reference/designs/termpaper-rfc.md`; then Appendix B.1, so "B.1 row" below means a row of that table as it stood), the designs in
 `reference/designs/`, NEXT.md's VNext items, the harness regression report of 2026-11-28 (998 runs,
 "steps with failures" means steps with at least one failure in their history on that platform), and git
 history. Nothing is gated yet: the owner picks the set.
