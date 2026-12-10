@@ -20,7 +20,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** `runMs`: how long the bursts go on (the app suite's splitWheel scene runs it shorter). */
 export async function reproSplitWheel(tm: TabManager, runMs = RUN_MS): Promise<void> {
-  const tree = tm.treeOf(tm.activeTab!)!;
+  const tab = tm.activeTab;
+  const tree = tab ? tm.treeOf(tab) : undefined;
+  if (!tree) {
+    log.warn('repro', 'the split pane wheel-up did not run: the window has no active tab');
+    return;
+  }
   const leaf = await tree.split(nth(tree.getAllLeaves(), 0), 'horizontal');
   await sleep(3000);
   // Scrollback whatever the folder's listing: 200 lines written to the pane's terminal, then the listing.

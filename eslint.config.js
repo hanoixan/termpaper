@@ -4,7 +4,7 @@
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['vendor/**', 'node_modules/**', 'dist/**', 'dist-dev-harness/**', 'harness/dist/**', 'harness/target/**', 'harness/src-tauri/**', 'src-tauri/**', 'tmp/**', '.worktrees/**', 'target-rel/**', '**/out/**'] },
+  { ignores: ['vendor/**', 'node_modules/**', 'dist/**', 'dist-dev-harness/**', 'harness/dist/**', 'harness/target/**', 'harness/src-tauri/**', 'src-tauri/**', 'tmp/**', '.worktrees/**', '.claude/**', 'target-rel/**', '**/out/**'] },
   {
     files: ['**/*.ts'],
     extends: [tseslint.configs.base],

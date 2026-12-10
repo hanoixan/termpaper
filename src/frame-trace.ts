@@ -127,6 +127,8 @@ function wrap(owner: Record<string, unknown> | undefined, name: string, bucket: 
  * @internal Exported for its tests.
  */
 export function startFrameTrace(traced: Traced, write: (line: string) => void = (line) => log.warn('frames', line)): () => void {
+  // Started once: a second start would count every frame, wheel and stall twice.
+  if (on) return () => {};
   on = true;
   trail.length = 0;
   let frames = 0;

@@ -15,6 +15,7 @@
     "tauri": "tauri",
     "icons": "node scripts/icons.mjs",
     "test": "vitest run --config vite/vitest.config.ts",
+    "typecheck": "npm run build:xterm && tsc --noEmit -p . && tsc --noEmit -p tsconfig.build.json && tsc --noEmit -p src/protocol/runtime",
     "lint": "eslint . && knip && knip --config knip.production.json --production --include exports,types"
   },
   "dependencies": {

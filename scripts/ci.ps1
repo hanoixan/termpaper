@@ -56,6 +56,8 @@ function Step([string]$name, [scriptblock]$run) {
 Push-Location $repo
 try {
   if ($NpmCi) { Step 'npm ci' { npm ci } }
+  # The type checks read vendor/xterm/out (vitest's aliases); only npm test's pretest builds it otherwise.
+  Step 'npm run build:xterm' { npm run build:xterm }
   Step 'TypeScript: type check (src and tests)' { npx tsc --noEmit -p . }
   Step 'TypeScript: type check (src, as built)' { npx tsc --noEmit -p tsconfig.build.json }
   Step 'TypeScript: type check (the page runtime)' { npx tsc --noEmit -p src/protocol/runtime }

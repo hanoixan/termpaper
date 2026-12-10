@@ -186,10 +186,13 @@ def test_a_name_beyond_ascii_prints_as_it_is(tmp_path):
     assert r.text.endswith("café.png  320x160  text\r\n\x1b[0m")
 
 
-def short_waits(monkeypatch):
+def short_waits(monkeypatch, kind):
+    """Shortens to 1 s only the wait for `kind`, the one under test: the waits before it keep their time, so
+    a slow step before it cannot time out first and fail the test on another error."""
     import _shared
     wait = _shared.Inbox.wait
-    monkeypatch.setattr(_shared.Inbox, "wait", lambda self, kinds, timeout=None: wait(self, kinds, timeout and 1.0))
+    monkeypatch.setattr(_shared.Inbox, "wait",
+                        lambda self, kinds, timeout=None: wait(self, kinds, timeout and 1.0 if kind in kinds else timeout))
 
 
 class Stderr:
@@ -207,8 +210,8 @@ class Stderr:
         pass
 
 
-def timed_out(monkeypatch, photo, *steps):
-    short_waits(monkeypatch)
+def timed_out(monkeypatch, photo, kind, *steps):
+    short_waits(monkeypatch, kind)
     run_ = InProcess(monkeypatch, "viewer.py", str(photo))
     err = Stderr(run_)
     monkeypatch.setattr(sys, "stderr", err)
@@ -219,12 +222,12 @@ def timed_out(monkeypatch, photo, *steps):
 
 
 def test_no_size_from_the_page_in_time_exits_1_after_the_scope_ends(monkeypatch, photo):
-    _, lines = timed_out(monkeypatch, photo)
+    _, lines = timed_out(monkeypatch, photo, "size")
     assert lines == [("viewer: the terminal did not decode photo.png", True)]
 
 
 def test_no_drawn_from_the_page_in_time_exits_1_after_the_scope_ends(monkeypatch, photo):
-    run_, lines = timed_out(monkeypatch, photo, lambda run_: run_.wait_for("bl;k=1;v=2"),
+    run_, lines = timed_out(monkeypatch, photo, "drawn", lambda run_: run_.wait_for("bl;k=1;v=2"),
                             lambda run_: run_.event(2, "size", {"width": 320, "height": 160}))
     assert lines == [("viewer: the terminal did not draw photo.png", True)]
     assert "dr;k=1;t=1" in run_.screen.raw

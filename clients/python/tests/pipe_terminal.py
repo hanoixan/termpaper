@@ -225,7 +225,8 @@ def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = 
                threading.Thread(target=lambda: errors.append(proc.stderr.read()), daemon=True)]
     for thread in threads:
         thread.start()
-    deadline = time.monotonic() + timeout
+    # TERMPAPER_TEST_TIMEOUT_SCALE (a number, 1 by default) gives a loaded machine longer.
+    deadline = time.monotonic() + timeout * float(os.environ.get("TERMPAPER_TEST_TIMEOUT_SCALE") or 1)
     marks: list[int] = []
     mark = 0
     try:

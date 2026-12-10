@@ -42,7 +42,7 @@ function setup(options: LineFeedOptions = {}) {
     isLive: (s) => s === live,
     blobs: new BlobCache(),
   };
-  const freeze = vi.fn(async () => still());
+  const freeze = vi.fn(async (..._args: Parameters<NonNullable<LineFeedOptions['freeze']>>) => still());
   const picture = vi.fn(async (s: unknown) => {
     const img = document.createElement('img');
     img.dataset.still = s ? 'yes' : 'empty';

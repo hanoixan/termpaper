@@ -502,17 +502,24 @@ export class SettingsPanel {
     parent.appendChild(row);
 
     // Listed again when the shells files change: the options but Default made afresh.
-    const fill = () => listShells().then((shells) => {
-      const current = select.value;
-      for (const option of Array.from(select.options)) if (option.value !== '') option.remove();
-      for (const shell of shellsByName(shells)) this.ensureShellOption(shell.path, shell.name);
-      if (current) this.ensureShellOption(current);
-      select.value = current;
-      this.listedShells = shells;
-      this.showShellIcon();
-    }).catch(warnWith('settings', 'Could not list the shells:'));
-    onShellsChanged(() => { void fill(); });
-    void fill();
+    // A listing an older change started, settling after a newer one's, is dropped.
+    let latest = 0;
+    const fill = (): void => {
+      const gen = ++latest;
+      listShells().then((shells) => {
+        if (gen !== latest) return;
+        const current = select.value;
+        for (const option of Array.from(select.options)) if (option.value !== '') option.remove();
+        for (const shell of shellsByName(shells)) this.ensureShellOption(shell.path, shell.name);
+        if (current) this.ensureShellOption(current);
+        select.value = current;
+        this.listedShells = shells;
+        this.showShellIcon();
+      }).catch(warnWith('settings', 'Could not list the shells:'));
+    };
+    // The panel lives as long as its window's page, so its listeners are never removed.
+    onShellsChanged(fill);
+    fill();
   }
 
   /** The Default shell's icon: the chosen shell's, Default's the first listed (`defaultShellOf`). */

@@ -9,11 +9,9 @@ dist/
 src-tauri/target/
 # The backgrounds the installers ship, staged by src-tauri/build.rs from backgrounds/ship.json
 /target/
-src-tauri/target-b2/
-src-tauri/target-b3/
-src-tauri/target-c/
-# The install tests' builds, made while a test app holds target/release (INSTALL.md, Install tests)
-src-tauri/target-itest/
+# Side builds (the install tests' target-itest, made while a test app holds target/release; INSTALL.md)
+src-tauri/target-*/
+/target-rel/
 src-tauri/gen/
 # Release builds' installers and updater files (scripts/release/build-windows.ps1)
 /release/
@@ -32,6 +30,7 @@ target-harness/
 
 # Python
 __pycache__/
+.ruff_cache/
 *.py[cod]
 *.egg-info/
 *.egg
@@ -85,4 +84,9 @@ vendor/xterm/out/
 .question-refiner/round.md
 # Probes' plans beside the soak's (tmp/probe/*)
 harness/soak-probe/
+# Built from scripts/repro/iframe-churn-tp.ts
 scripts/repro/iframe-churn-tp.js
+
+# Agent worktrees
+.worktrees/
+.claude/worktrees/

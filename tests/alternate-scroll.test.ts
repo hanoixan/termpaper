@@ -123,9 +123,9 @@ describe('alternate scroll: the wheel as arrow keys (vendored xterm, patch 33)',
   it('DECRQM reports 1007: set by default, reset once turned off', async () => {
     const t = terminal();
     await t.write('\x1b[?1007$p');
-    expect(t.sent.at(-1)).toBe('\x1b[?1007;1$y');
+    expect(t.sent[t.sent.length - 1]).toBe('\x1b[?1007;1$y');
     await t.write('\x1b[?1007l\x1b[?1007$p');
-    expect(t.sent.at(-1)).toBe('\x1b[?1007;2$y');
+    expect(t.sent[t.sent.length - 1]).toBe('\x1b[?1007;2$y');
   });
 
   it('a terminal without scrollback (a mini split strip) on the normal screen: arrow keys, as before', async () => {

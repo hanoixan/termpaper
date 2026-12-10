@@ -122,7 +122,7 @@ function guardOf(doc: Document): Guard {
     turnBack(target);
   }, true);
   const view = doc.defaultView;
-  view?.setInterval(() => {
+  const poll = view?.setInterval(() => {
     // The document's own window's element classes, not the global ones: the check outlives a test's
     // environment (jsdom's globals go before its timers do).
     const { HTMLIFrameElement: FrameClass, HTMLElement: ElementClass } = view;
@@ -140,6 +140,11 @@ function guardOf(doc: Document): Guard {
       g.granted = null;
     }
   }, POLL_MS);
+  // The page going away ends the check, and the guard with it.
+  view?.addEventListener('pagehide', () => {
+    view.clearInterval(poll);
+    guards.delete(doc);
+  }, { once: true });
   return g;
 }
 

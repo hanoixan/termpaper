@@ -647,8 +647,12 @@ async function main() {
 
   // The shells (shell-picker.ts: the shipped shells file and the user's), listed again whenever those change.
   let shellsProblems: string[] = [];
+  // A listing an older change started, settling after a newer one's, is dropped: the newest wins.
+  let shellsGen = 0;
   const refreshShells = async () => {
+    const gen = ++shellsGen;
     const [shells, status] = await Promise.all([listShells(), shellsFileStatus()]);
+    if (gen !== shellsGen) return;
     menuShells = shells;
     shellsProblems = status?.problems ?? [];
     appMenu?.changed();
@@ -1027,7 +1031,8 @@ async function main() {
   // A package upgraded under this run (or an app replaced in Applications): every window's gear says so
   // as soon as the app sees it (updates.rs `watch_replaced`).
   const lookAgain = (): void => { updates.loadStatus(true).catch(warnWith('update', 'update_status failed:')); };
-  await listen(UPDATE_REPLACED_EVENT, lookAgain);
+  // Not awaited: a failure to listen leaves the rest of startup to run.
+  listen(UPDATE_REPLACED_EVENT, lookAgain).catch(warnWith('update', 'Could not listen for a replaced app:'));
   // A replacement seen before this window listened (it opened meanwhile) was told to the others only.
   lookAgain();
   // TERMPAPER_REPRO_SPLIT_WHEEL=1: the split pane wheel-up, run by the app (repro-split-wheel.ts).
