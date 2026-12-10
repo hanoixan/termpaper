@@ -1,6 +1,6 @@
 # Background pages: the API, and keeping them efficient
 
-A Termpaper background page is one self-contained HTML file that Termpaper shows behind a window's or a pane's terminals (Settings, **Background type** Webpage). The twenty installed with Termpaper are in the `backgrounds` folder beside it ([what each shows](termpaper-usage.md#webpage-backgrounds)); this is what a page must follow, the kit they share, and how they stay cheap. A page of your own can follow it too: copy one to a folder of your own and change it.
+A Termpaper background page is one self-contained HTML file that Termpaper shows behind a window's or a pane's terminals (Settings, **Background type** Webpage). The seventeen installed with Termpaper are in the `backgrounds` folder beside it ([what each shows](termpaper-usage.md#webpage-backgrounds)); this is what a page must follow, the kit they share, and how they stay cheap. A page of your own can follow it too: copy one to a folder of your own and change it.
 
 ## Which backgrounds ship
 
@@ -70,9 +70,9 @@ A background's frame is a function of its inputs alone: its seed, the exact loca
 
 The installed pages share a kit (`scripts/backgrounds/kit.js`), copied into each page between its first line (`// ---- Termpaper background kit`) and its end line (`// ---- end of the kit ----`) by `node scripts/backgrounds/sync-kit.mjs`, so each page stays one file. It runs one WebGL2 context at a capped frame rate, follows the quality, the size, screen space and pausing, shows a still picture where WebGL2 is missing or lost, or drawn in software (its renderer named as SwiftShader, llvmpipe, softpipe, lavapipe or WARP's Microsoft Basic Render Driver; on Linux, where WebKitGTK names every renderer "Apple GPU", Termpaper says so as `softwareGl` in the page's params when Mesa is told to draw in software or there is no GPU device) unless Termpaper's **Animate without a GPU** is on (`software` in its params, or the `software=1` query parameter), hears the sound and turns it into onsets and gates, and answers the harness's readings.
 
-`Kit.start({ name, fps, pixels, lines, pixelated, slicePixels, depth, still, setup })`:
+`Kit.start({ name, fps, lines, pixelated, slicePixels, depth, still, setup })`:
 
-- `name`: the page's name; `fps`: its frame rate cap; `pixels`: the render size its look was made for (640 x 360 by default); `lines` with `pixelated`: a fixed grid this many pixels tall; `depth`: a depth buffer; `still`: the CSS of its still picture.
+- `name`: the page's name; `fps`: its frame rate cap; `lines` with `pixelated`: a fixed grid this many pixels tall; `depth`: a depth buffer; `still`: the CSS of its still picture.
 - `slicePixels`: for a costly page, the pixels it draws within one display frame. A target larger than that is drawn progressively, a band of rows at a time (up to 16), into a kept picture shown whole each frame.
 - `setup(k)` returns `{ draw(t), resize?(w, h) }`; `k` is the kit's API:
 

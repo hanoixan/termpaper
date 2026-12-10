@@ -2076,7 +2076,8 @@ Kit.start({
           gl.uniform3fv(moon.u.uSunDir, sunDir);
           gl.uniform1f(moon.u.uSky, skyLit);
           gl.uniform1f(moon.u.uLow, Math.min(1, Math.max(0, moonH[2] * 5)));
-          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          // Its color is already weighted by its coverage (premultiplied), so the source is taken as is.
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
           k.fullscreen();
         }
         gl.bindVertexArray(null);

@@ -1239,14 +1239,6 @@ async fn harness_record(
 }
 
 #[tauri::command]
-async fn harness_restart(session: State<'_>) -> Result<Value, String> {
-    blocking(session.inner().clone(), |s| {
-        s.action(|s| runner::Target::restart(s, false))
-    })
-    .await
-}
-
-#[tauri::command]
 async fn harness_finish(
     session: State<'_>,
     window: tauri::WebviewWindow,
@@ -1671,7 +1663,6 @@ pub fn run() {
             harness_init,
             harness_run_step,
             harness_record,
-            harness_restart,
             harness_finish,
             harness_picture,
             harness_start_over,

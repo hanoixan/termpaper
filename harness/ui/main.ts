@@ -479,7 +479,6 @@ async function start(): Promise<void> {
   finish.addEventListener('click', () => {
     banner.hidden = false;
     const decision = decide({
-      restarting: false,
       busy: rows.filter((r) => r.li.classList.contains('running') || r.li.classList.contains('answering')).map((r) => r.step.id),
       open: rows.filter((r) => !r.recorded).map((r) => r.step.id),
       named,

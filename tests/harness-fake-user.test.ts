@@ -57,14 +57,13 @@ describe("the harness's scripted user", () => {
 });
 
 describe("the harness's Finish", () => {
-  const idle = { restarting: false, busy: [], open: [], named: '' };
+  const idle = { busy: [], open: [], named: '' };
 
   it('finishes at once when nothing is pending', () => {
     expect(decide(idle)).toEqual({ finish: true });
   });
 
-  it('waits for a restart, a step running or an answer being taken, and says so', () => {
-    expect(decide({ ...idle, restarting: true })).toMatchObject({ finish: false, say: expect.stringContaining('restarting') });
+  it('waits for a step running or an answer being taken, and says so', () => {
     expect(decide({ ...idle, busy: ['echo'], open: ['echo'] })).toMatchObject({ finish: false, say: expect.stringContaining('Still in progress: echo') });
   });
 
