@@ -54,6 +54,7 @@ mod cli;
 mod clipboard;
 mod config;
 #[cfg(any(windows, test))]
+mod conpty;
 mod conpty_hello;
 mod conpty_host;
 mod crash;

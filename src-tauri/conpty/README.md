@@ -7,10 +7,17 @@ xterm.js has reflowed, and it can deliver an OSC sequence ahead of the text
 printed before it. The newer ConPTY passes output through without either
 problem.
 
-portable-pty loads `conpty.dll` with `LoadLibraryW("conpty.dll")` and uses it
-in preference to the kernel32 functions, so the DLL must sit beside the exe.
+Termpaper's own ConPTY layer (`src-tauri/src/conpty.rs`) copies both files
+from beside the exe into the user's data folder
+(`%LOCALAPPDATA%\<identifier>\conpty\<hash of the files>`) and loads
+`conpty.dll` from there by its full path, in preference to the kernel32
+functions: a console host that outlives the app (a restart that keeps the
+shells) then holds the copy, never the install folder an update replaces.
 `conpty.dll` starts `OpenConsole.exe` from its own folder; if that file is
-missing it falls back to the inbox conhost without an error. The app logs
+missing it falls back to the inbox conhost without an error. The layer reads
+ConPTY's internal `PseudoConsole` handles and writes its resize message to the
+signal pipe itself, so a new version must pass
+`conpty::tests::the_shipped_conpty_resizes_through_its_signal_pipe`. The app logs
 which host each pane gets (`src-tauri/src/conpty_host.rs`) to `termpaper.log`
 in `%LOCALAPPDATA%\com.termpaper.app\logs`.
 

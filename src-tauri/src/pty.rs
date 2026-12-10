@@ -1,5 +1,7 @@
 use base64::Engine;
-use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
+#[cfg(not(windows))]
+use portable_pty::native_pty_system;
+use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
 use std::time::Duration;
 
@@ -14,6 +16,9 @@ pub struct PtySession {
     /// ClosePseudoConsole waits for its output to be read, and an unread
     /// pipe whose read end is still open would hang it.
     pub pending_reader: Option<Box<dyn Read + Send>>,
+    /// Its pseudo console's handles (conpty.rs), for a restart to hand over (Windows).
+    #[cfg(windows)]
+    pub console: Option<crate::conpty::Console>,
     /// Dropping it closes the pseudo console, which ends the reader.
     pub master: Box<dyn MasterPty + Send>,
     /// Ends the child; usable while the waiter thread holds the child itself.
@@ -515,16 +520,21 @@ pub fn spawn(
     rows: u16,
     cols: u16,
 ) -> Result<(PtySession, Box<dyn Read + Send>), Box<dyn std::error::Error>> {
-    let pty_system = native_pty_system();
+    let size = PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    // Windows: Termpaper's own ConPTY layer (conpty.rs), whose handles a restart can hand over.
     // The pseudo console starts its host: found here, for the log, even with other spawns under way.
-    let (pair, host) = crate::conpty_host::with_new_host(|| {
-        pty_system.openpty(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-    });
+    #[cfg(windows)]
+    let (console, host) = crate::conpty_host::with_new_host(|| crate::conpty::Console::open(size));
+    #[cfg(windows)]
+    let console = console?;
+    #[cfg(not(windows))]
+    let (pair, host) = crate::conpty_host::with_new_host(|| native_pty_system().openpty(size));
+    #[cfg(not(windows))]
     let pair = pair?;
 
     // Children inherit our "ignore Ctrl+C" flag. If whatever launched us set it,
@@ -563,16 +573,27 @@ pub fn spawn(
     };
     #[cfg(not(target_os = "linux"))]
     let host_pane: Option<crate::flatpak::HostPane> = None;
-    let child = pair.slave.spawn_command(cmd)?;
-    drop(pair.slave);
+    #[cfg(windows)]
+    let (child, master): (Box<dyn Child + Send + Sync>, Box<dyn MasterPty + Send>) = (
+        Box::new(console.spawn(&cmd)?),
+        Box::new(crate::conpty::Master(console.clone())),
+    );
+    #[cfg(not(windows))]
+    let (child, master) = {
+        let child = pair.slave.spawn_command(cmd)?;
+        drop(pair.slave);
+        (child, pair.master)
+    };
 
-    let reader = pair.master.try_clone_reader()?;
-    let writer = pair.master.take_writer()?;
+    let reader = master.try_clone_reader()?;
+    let writer = master.take_writer()?;
 
     Ok((
         PtySession {
             writer,
-            master: pair.master,
+            #[cfg(windows)]
+            console: Some(console),
+            master,
             killer: Killer::new(child.clone_killer(), child.process_id()),
             child: Some(child),
             pending_reader: None,
