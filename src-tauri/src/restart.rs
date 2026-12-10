@@ -282,6 +282,8 @@ pub mod exec {
         use std::os::unix::process::CommandExt;
         let mut command = std::process::Command::new(exe);
         command.args(args).env(RESUME_ENV, &path);
+        // A dev harness's run: the next image connects to the same harness.
+        command.envs(crate::dev_harness::environment());
         // As a launcher starts it: not with the AppImage's own environment (appimage.rs).
         for (name, value) in crate::appimage::changes() {
             match value {

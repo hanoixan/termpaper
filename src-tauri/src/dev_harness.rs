@@ -21,6 +21,16 @@ pub fn take_environment() {
     live::take_environment();
 }
 
+/// The harness's variables as they were at start (`take_environment` took them out), for a restart in
+/// place (restart.rs `exec`): the next image connects to the same harness. None in every other build.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn environment() -> Vec<(String, String)> {
+    #[cfg(feature = "dev-harness")]
+    return live::environment();
+    #[cfg(not(feature = "dev-harness"))]
+    Vec::new()
+}
+
 /// Whether the harness asked for windows that never take the focus (its own test, ENV_UNFOCUSED).
 pub fn unfocused() -> bool {
     #[cfg(feature = "dev-harness")]
@@ -409,6 +419,27 @@ mod live {
             std::env::remove_var(name);
         }
         let _ = CONFIG.set(config);
+    }
+
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn environment() -> Vec<(String, String)> {
+        let Some(Some(c)) = CONFIG.get() else {
+            return Vec::new();
+        };
+        let mut env = vec![
+            (wire::ENV_URL.to_string(), c.url.clone()),
+            (wire::ENV_TOKEN.to_string(), c.token.clone()),
+        ];
+        if c.unfocused {
+            env.push((wire::ENV_UNFOCUSED.to_string(), "1".into()));
+        }
+        if let Some(b) = c.bounds {
+            env.push((wire::ENV_BOUNDS.to_string(), b.to_env()));
+        }
+        if let Some(p) = c.devtools_port {
+            env.push((wire::ENV_DEVTOOLS_PORT.to_string(), p.to_string()));
+        }
+        env
     }
 
     #[cfg(target_os = "macos")]
