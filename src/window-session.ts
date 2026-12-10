@@ -361,7 +361,7 @@ export class WindowSession {
     try {
       this.keep();
       if (this.set && this.autoUpdate) await this.writeToSet(true);
-      saved = (await this.saveInFull()) && this.tabs.tabCount > 0;
+      saved = (await this.saveInFull(true)) && this.tabs.tabCount > 0;
       // Its shells go to the next run, which brings this window back (src-tauri/src/restart.rs).
       if (saved && park) await this.tabs.parkWindow(this.id);
     } catch (e) {
@@ -375,12 +375,16 @@ export class WindowSession {
   /** A session asked for a checkpoint (`CHECKPOINT_ASKED`): taken at the next layout check. */
   private checkpointAsked = false;
 
-  /** Everything written now, every pane's history included: the page is about to be recycled (recycle.ts). */
-  async saveInFull(): Promise<boolean> {
+  /**
+   * Everything written now, every pane's history included: the page is about to be recycled (recycle.ts),
+   * or the app restarted (`readPlace`: the window's place read where it must be asked, KWin's, as a
+   * closing window's is; a restart that keeps the shells closes no window first).
+   */
+  async saveInFull(readPlace = false): Promise<boolean> {
     // Not saved (a `termpaper -w` window), or closing: nothing would come back.
     if (this.closing || !this.persist) return false;
     this.lastScrollbackSave = 0;
-    await this.after(() => this.write(false));
+    await this.after(() => this.write(false, readPlace));
     return true;
   }
 
@@ -519,9 +523,10 @@ export class WindowSession {
     return scrollback;
   }
 
-  private async write(final: boolean): Promise<void> {
+  /** The window saved; `final` as it closes. `read`: its place read where it must be asked (KWin), as at a close. */
+  private async write(final: boolean, read = final): Promise<void> {
     if (!this.persist) return;
-    const layout = await this.layoutNow(this.id, final);
+    const layout = await this.layoutNow(this.id, read);
     if (!layout) return;
     const text = comparable(layout);
     // Which run saved it, and when it closed, decide whether it comes back (`keptAtStart`).
