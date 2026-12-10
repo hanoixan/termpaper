@@ -343,3 +343,68 @@ SCENARIOS.update({
     "resume-no-value": {"program": "resume", "args": ["--count"], "steps": []},
     "resume-unknown": {"program": "resume", "args": ["--fast"], "steps": []},
 })
+
+# calc's answers come from its page (result); without Termpaper the program works them out itself.
+CALC_TYPED = ("7+8\r2 * (3+4)^2\r-2^2\rsqrt(16)+ln(e)\rlog(1000)/3\r1/0\rsqrt(-1)\r9^999\r1.2.3\rpi*2\r"
+              "e2\r.5+5.\r0.1+0.2\r10^21\r2^-1074\r-0\rsin(pi/2\r((2)\r1/3\r\r12x\x7f\x7f3\x08\x08\x08\x7f9q\rq")
+SCENARIOS.update({
+    "calc-help": {"program": "calc", "args": ["--help"], "steps": []},
+    "calc-run": {"program": "calc", "args": ["--rows", "12"], "steps": [
+        PAGE_UP, ("item-event", 0, "result", {"expression": "7+8", "answer": "15"}),
+        ("item-event", 0, "result", {"expression": "√(2)×π", "answer": "4.44288293816"}),
+        ("item-event", 0, "result", {"expression": 5}), ("keys", "x\x1b[Aq")]},
+    "calc-strange": {"program": "calc", "args": [], "steps": [
+        PAGE_UP, ("item-event", 0, "result", {"expression": "1\x1b[2J+1\u009b", "answer": "2" * 300}),
+        ("keys", "q")]},
+    "calc-closed": {"program": "calc", "args": [], "steps": [
+        PAGE_UP, ("item-event", 0, "result", {"expression": "2×3", "answer": "6"}), ("end", 0)]},
+    "calc-denied": {"program": "calc", "args": [], "consent": "n",
+                    "steps": [("until", "> "), ("keys", CALC_TYPED)]},
+    "calc-denied-interrupt": {"program": "calc", "args": [], "consent": "n",
+                              "steps": [("until", "> "), ("keys", "2+2\r3\x03")]},
+    "calc-long-line": {"program": "calc", "args": [], "consent": "n",
+                       "steps": [("until", "> "), ("keys", "1+" * 60 + "1\r" + "(" * 50 + "1\rq")]},
+    "calc-bad-rows": {"program": "calc", "args": ["--rows", "0"], "steps": []},
+    "calc-no-value": {"program": "calc", "args": ["--rows"], "steps": []},
+    "calc-unknown": {"program": "calc", "args": ["--lines", "3"], "steps": []},
+    "calc-extra": {"program": "calc", "args": ["--rows", "3", "x"], "steps": []},
+})
+
+SCENARIOS.update({
+    "cube-help": {"program": "cube", "args": ["--help"], "steps": []},
+    "cube-run": {"program": "cube", "args": [], "steps": [PAGE_UP, ("keys", "x\x1b[Bq")]},
+    "cube-still": {"program": "cube", "args": ["--rows", "6", "--speed", "0"], "steps": [PAGE_UP, ("keys", "q")]},
+    "cube-fast": {"program": "cube", "args": ["--speed", "1000", "--rows", "1000"], "steps": [PAGE_UP, ("end", 0)]},
+    "cube-denied": {"program": "cube", "args": [], "consent": "n", "steps": []},
+    "cube-bad-speed": {"program": "cube", "args": ["--speed", "1001"], "steps": []},
+    "cube-bad-rows": {"program": "cube", "args": ["--rows", "x"], "steps": []},
+    "cube-no-value": {"program": "cube", "args": ["--speed"], "steps": []},
+    "cube-unknown": {"program": "cube", "args": ["-l", "10"], "steps": []},
+})
+
+# sysmon's readings come from a file (--samples), so both versions send the same.
+SCENARIOS.update({
+    "sysmon-help": {"program": "sysmon", "args": ["--help"], "steps": []},
+    "sysmon-samples": {"program": "sysmon", "args": ["--interval", "20", "--samples", "{samples}"], "steps": []},
+    "sysmon-count": {"program": "sysmon", "args": ["--interval", "20", "--count", "2", "--samples", "{samples}"],
+                     "steps": []},
+    "sysmon-narrow": {"program": "sysmon", "args": ["--interval", "10", "--samples", "{samples}"],
+                      "meta": "r=24;c=3;cw=8.4;ch=17;dpr=1.25", "steps": []},
+    # The page loaded (after a rebuild too): it is sent the whole history, here after the first reading and
+    # well before the second.
+    "sysmon-loaded": {"program": "sysmon", "args": ["--interval", "1500", "--samples", "{samples}"], "steps": [
+        PAGE_UP, ("until", "\x1b]1338;x;"), ("item-event", 0, "@loaded", {}), ("until", "\x1b]1338;x;"),
+        ("keys", "q")]},
+    "sysmon-closed": {"program": "sysmon", "args": ["--interval", "60000", "--samples", "{samples}"],
+                      "steps": [PAGE_UP, ("end", 0)]},
+    "sysmon-quit": {"program": "sysmon", "args": ["--interval", "60000", "--samples", "{samples}"],
+                    "steps": [PAGE_UP, ("keys", "xq")]},
+    "sysmon-denied": {"program": "sysmon", "args": ["--interval", "10", "--samples", "{samples}"], "consent": "n",
+                      "steps": []},
+    "sysmon-bad-file": {"program": "sysmon", "args": ["--samples", "{bad-samples}"], "steps": []},
+    "sysmon-missing": {"program": "sysmon", "args": ["--samples", "missing.txt"], "steps": []},
+    "sysmon-bad-interval": {"program": "sysmon", "args": ["--interval", "9"], "steps": []},
+    "sysmon-bad-count": {"program": "sysmon", "args": ["--count", "x"], "steps": []},
+    "sysmon-no-value": {"program": "sysmon", "args": ["--samples"], "steps": []},
+    "sysmon-unknown": {"program": "sysmon", "args": ["--fast"], "steps": []},
+})

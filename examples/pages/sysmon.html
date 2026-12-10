@@ -1,0 +1,42 @@
+<style>
+  body { margin: 0; background: #1e1e2e; color: #cdd6f4; font: 12px system-ui, sans-serif; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 2px 8px; }
+  .label { width: 8em; }
+  canvas { flex: 1; min-width: 0; height: 36px; }
+</style>
+<div class="row"><span class="label" id="cpu">CPU</span><canvas id="cpuc"></canvas></div>
+<div class="row"><span class="label" id="mem">Memory</span><canvas id="memc"></canvas></div>
+<script>
+// The sysmon example's page (examples/README.md; sysmon.py, sysmon.c). The program owns the history; the page
+// only draws it. Readings are [cpu, memory] in tenths of a percent. The program sends history {samples, keep}
+// once the page has loaded (after a rebuild too) and when the pane's width changes, and sample {sample, keep}
+// for each new reading; keep is how many readings the history holds (one per column of the pane).
+(() => {
+  let history = [];
+  function line(id, values, colour) {
+    const c = document.getElementById(id);
+    c.width = c.clientWidth * devicePixelRatio;
+    c.height = c.clientHeight * devicePixelRatio;
+    const g = c.getContext('2d');
+    g.strokeStyle = colour;
+    g.lineWidth = devicePixelRatio;
+    g.beginPath();
+    values.forEach((v, i) => {
+      const x = (i / Math.max(1, values.length - 1)) * c.width;
+      const y = c.height - (v / 1000) * c.height;
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    });
+    g.stroke();
+  }
+  function draw() {
+    const last = history[history.length - 1] || [0, 0];
+    document.getElementById('cpu').textContent = `CPU ${(last[0] / 10).toFixed(1)}%`;
+    document.getElementById('mem').textContent = `Memory ${(last[1] / 10).toFixed(1)}%`;
+    line('cpuc', history.map((s) => s[0]), '#89b4fa');
+    line('memc', history.map((s) => s[1]), '#a6e3a1');
+  }
+  termpaper.on('history', (d) => { history = d.samples.slice(-d.keep); draw(); });
+  termpaper.on('sample', (d) => { history.push(d.sample); history = history.slice(-d.keep); draw(); });
+  window.addEventListener('resize', draw);
+})();
+</script>

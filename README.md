@@ -138,8 +138,8 @@ cd clients/python && pip install -e .
 
 | Example | What it shows |
 |---|---|
-| `python examples/calc.py -l 12` | A scientific calculator with keyboard support and a recursive-descent parser (no `eval`); click it before typing |
-| `python examples/cube.py -l 15` | A WebGL cube spinning in real time; Ctrl+C freezes it as a snapshot |
+| `python examples/calc.py --rows 12` | A scientific calculator that takes its keys without a click; the program prints each answer |
+| `python examples/cube.py --rows 15` | A WebGL cube turning in real time; Ctrl+C freezes it as a still |
 | `python examples/drop.py` | Drop a file on the page; the program prints its name, size and type, and a picture or video shows on the page |
 | `python examples/echo.py` | Keys typed into the page echo back from the program |
 | `python examples/edit.py <file>` | A text editor whose state lives in the program; survives Ctrl+Z and `fg`; click it before typing |
@@ -148,11 +148,11 @@ cd clients/python && pip install -e .
 | `python examples/player.py clip.webm` | A video player with controls and a status line |
 | `python examples/banner.py "Hello"` | Big letters in a tinted font that stay real text |
 | `python examples/pacman.py` | A Pac-Man game; click it to play; the program prints the score at game over |
-| `python examples/sysmon.py` | CPU and memory sparklines; the history follows the pane width (`ms`) |
+| `python examples/sysmon.py` | CPU and memory charts; the program keeps the history, one reading per column of the pane (`ms`) |
 | `python examples/resume.py` | A counter page rebuilt from the program's state after a lapse (Ctrl+Z, wait, `fg`) |
 | `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed. In a pane that has not allowed content yet it shows the consent bar, and **Allow** shows the content |
 
-`viewer`, `rogue`, `player`, `banner`, `echo`, `drop` and `resume` also come in C, and `examples/README.md` explains them (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
+`viewer`, `rogue`, `player`, `banner`, `echo`, `drop`, `resume`, `calc`, `cube` and `sysmon` also come in C, and `examples/README.md` explains them (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
 
 ## Opening a Window from a Shell
 

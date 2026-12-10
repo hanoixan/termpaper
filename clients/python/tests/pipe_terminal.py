@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = ROOT / "examples"
 C_OUT = EXAMPLES / "c" / "out"
 OSC, BEL = "\x1b]1338;", "\x07"
+# sysmon's readings (make_media): CPU and memory percents, a blank line and CR LF among them.
+SAMPLES = b"12.5 40\n7 41.3\r\n\n  100\t0.0  \n0 99.9\n3.1 100\n"
 HEARTBEAT = re.compile(re.escape(OSC) + r"hb;[^\x07]*\x07")
 JOIN = 5.0  # seconds the output may stay open after the program exits
 CLIP = b"\x1aE\xdf\xa3 not a real video"  # the stand-in video (make_media): a WebM signature, then text
@@ -68,9 +70,18 @@ def make_png(width: int, height: int) -> bytes:
 
 
 def make_media(folder: Path) -> None:
-    """The scenarios' files: a picture, and a stand-in video (the scripted page events stand in for playback)."""
+    """The scenarios' files: a picture, a stand-in video (the scripted page events stand in for playback), and
+    sysmon's readings (--samples): good ones, and a file with a bad line."""
     (folder / "photo.png").write_bytes(make_png(320, 160))
     (folder / "clip.webm").write_bytes(CLIP)
+    (folder / "samples.txt").write_bytes(SAMPLES)
+    (folder / "bad-samples.txt").write_bytes(b"10 20\n\n30 100.5\n")
+
+
+def media_files(folder: Path) -> dict[str, str]:
+    """What {png}, {webm}, {samples} and {bad-samples} in a scenario's args stand for: make_media's files."""
+    return {"{png}": str(folder / "photo.png"), "{webm}": str(folder / "clip.webm"),
+            "{samples}": str(folder / "samples.txt"), "{bad-samples}": str(folder / "bad-samples.txt")}
 
 
 class PipeTerminal(FakeTerminal):
@@ -393,7 +404,7 @@ def differences(python: Result, c: Result) -> list[str]:
 
 
 def run_scenario(scenario: dict, language: str, media: Path) -> Result:
-    files = {"{png}": str(media / "photo.png"), "{webm}": str(media / "clip.webm")}
+    files = media_files(media)
     command = (python_command if language == "python" else c_command)(scenario["program"])
     args = [files.get(arg, arg) for arg in scenario["args"]]
     return run(command + args, scenario.get("steps", ()), consent=scenario.get("consent", "y"), meta=scenario.get("meta"),

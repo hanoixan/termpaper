@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from in_process import EXAMPLES
-from pipe_terminal import make_media, run
+from pipe_terminal import make_media, media_files, run
 
 COMPILER = shutil.which("gcc") or shutil.which("cc")
 SOURCES = EXAMPLES / "c"
@@ -22,6 +22,9 @@ CASES = {
     "echo": ([], []),
     "drop": ([], []),
     "resume": ([], []),
+    "calc": ([], []),
+    "cube": ([], []),
+    "sysmon": (["--samples", "{samples}"], []),
 }
 
 pytestmark = pytest.mark.skipif(COMPILER is None, reason="no C compiler")
@@ -36,7 +39,7 @@ def built(tmp_path_factory):
     for name in CASES:
         out = folder / (name + (".exe" if sys.platform == "win32" else ""))
         done = subprocess.run([COMPILER, "-Wall", "-Wextra", "-Werror", "-O2", "-DEX_TEST_NO_PAGE", "-o", str(out),
-                               str(SOURCES / f"{name}.c")], capture_output=True, text=True)
+                               str(SOURCES / f"{name}.c"), "-lm"], capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
         programs[name] = out
     return folder, programs
@@ -46,7 +49,7 @@ def built(tmp_path_factory):
 def test_out_of_memory_ends_the_program_with_status_1(name, built):
     folder, programs = built
     args, steps = CASES[name]
-    files = {"{png}": str(folder / "photo.png"), "{webm}": str(folder / "clip.webm")}
+    files = media_files(folder)
     r = run([str(programs[name])] + [files.get(a, a) for a in args], steps, timeout=10)
     assert (r.code, r.err.replace("\r\n", "\n")) == (1, f"{name}: out of memory\n")
     assert not any(h.startswith(("cv;", "c;", "td;", "dr;", "d;")) for h in r.heads), r.heads

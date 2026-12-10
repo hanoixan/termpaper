@@ -1,5 +1,5 @@
-"""What the curated examples (viewer, rogue, player, banner, echo, drop, resume) share: their pages, start-up, waiting for
-input, and sizes.
+"""What the curated examples (viewer, rogue, player, banner, echo, drop, resume, calc, cube, sysmon) share:
+their pages, start-up, waiting for input, and sizes.
 
 examples/c/common.h is its C twin: keep the two in step, or the Python and C versions of an example
 stop sending the same bytes (examples/c/parity.py). Run the examples with the client importable:

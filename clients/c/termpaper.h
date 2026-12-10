@@ -3133,7 +3133,7 @@ int termpaper_subscribe(termpaper_t *tp, const char *flags, termpaper_metadata_c
     tp__sub *s;
     if (!tp || !tp->interactive || !tp->k[0] || !cb || tp->n_subs == TP_MAX_SUBS) return -1;
     s = &tp->subs[tp->n_subs++];
-    snprintf(s->h, sizeof s->h, "s%u", ++tp->handles);
+    snprintf(s->h, sizeof s->h, "q%u", ++tp->handles);  /* handles as the Python client names them: one series for mq and ms */
     s->cb = cb;
     s->ctx = ctx;
     tp__flags(flags, f, sizeof f);

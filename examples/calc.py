@@ -1,366 +1,207 @@
 #!/usr/bin/env python3
-"""
-Scientific calculator example for Termpaper.
+"""calc: a scientific calculator on a page, which sends each answer to the program (examples/README.md). The
+Python twin of examples/c/calc.c (examples/c/parity.py).
 
-Usage:
-    python calc.py [-l <lines>]
+The page (calc.html) is line feed content (RFC 8) with first focus (7.4): its buttons work on the first click,
+and it claims the calculator's keys (digits, + - * / ^ ( ) . Enter Backspace Delete) without a click. It works
+out each expression itself, with a recursive descent parser (no eval), and sends result {expression, answer}
+as an x message (7.2); the program prints `expression = answer`. Keys it leaves go to the program: q quits, as
+do Ctrl+C and the terminal ending the item (closed, 7.3). Outside Termpaper, or with consent denied, the
+program is the calculator: type an expression and Enter, and it prints the answer."""
+from __future__ import annotations
 
-Displays a stylized scientific calculator inline in the terminal.
-Click buttons or type on the keyboard, with no click first: the page has
-first focus (RFC 7.4) and keeps the calculator's keys; Ctrl+C ends it.
-When = is pressed, the expression and answer are printed to stdout.
+import math
+import sys
 
-Options:
-    -l, --lines <count>   Number of terminal lines to occupy (default: 10)
-"""
+from _shared import Inbox, connect, fail, page, page_text, parse_rows, setup_output, wants_help, write
 
-import argparse
-from termpaper import Termpaper
+PROGRAM = "calc"
+USAGE = (
+    "usage: calc [--rows N]\n"
+    "\n"
+    "Shows a scientific calculator, N rows tall (10 by default, 1 to 1000), and\n"
+    "prints each answer worked out on it. q quits. Without Termpaper, type an\n"
+    "expression and Enter: + - * / ^ ( ), sin cos tan log ln sqrt, pi and e.\n"
+)
+QUIT = ("q", "\x03")
+LINE_MOST = 100  # characters in an expression typed without Termpaper
+FUNCTIONS = (("sin(", math.sin), ("cos(", math.cos), ("tan(", math.tan), ("log(", math.log10), ("ln(", math.log),
+             ("sqrt(", math.sqrt))
+NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789."
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Scientific calculator")
-    parser.add_argument(
-        "-l", "--lines", type=int, default=10,
-        help="Number of terminal lines to occupy (default: 10)",
-    )
-    args = parser.parse_args()
+class Bad(Exception):
+    """An expression that has no answer."""
 
-    tp = Termpaper()
 
-    html = """
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        html, body {
-            height: 100%;
-            background: #1e1e2e;
-            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-            color: #cdd6f4;
-            overflow: hidden;
-        }
-        .calc {
-            max-width: 480px;
-            height: 100vh;
-            margin: 0 auto;
-            background: #181825;
-            padding: min(1.5vh, 6px);
-            display: flex;
-            flex-direction: column;
-        }
-        .display {
-            background: #11111b;
-            border-radius: min(1vh, 6px);
-            padding: min(1vh, 8px) min(2vh, 14px);
-            margin-bottom: min(0.8vh, 4px);
-            text-align: right;
-            display: flex;
-            flex-direction: column;
-            justify-content: flex-end;
-        }
-        .expr {
-            font-size: clamp(8px, 1.8vh, 13px);
-            color: #6c7086;
-            line-height: 1.2;
-            word-break: break-all;
-        }
-        .result {
-            font-size: clamp(12px, 4vh, 28px);
-            font-weight: 600;
-            color: #cdd6f4;
-            line-height: 1.3;
-            word-break: break-all;
-        }
-        .grid {
-            display: grid;
-            grid-template-columns: repeat(6, 1fr);
-            grid-template-rows: repeat(5, minmax(0, 1fr));
-            gap: min(0.6vh, 4px);
-            flex: 1;
-            min-height: 0;
-        }
-        .grid button {
-            border: none;
-            border-radius: min(1vh, 6px);
-            font-size: clamp(9px, 2vh, 14px);
-            font-weight: 500;
-            cursor: pointer;
-            color: #cdd6f4;
-            background: #313244;
-            transition: background .1s;
-            min-height: 0;
-            overflow: hidden;
-        }
-        .grid button:hover { background: #45475a; }
-        .grid button:active { background: #585b70; }
-        .grid button.op {
-            background: #45475a;
-            color: #f9e2af;
-        }
-        .grid button.op:hover { background: #585b70; }
-        .grid button.fn {
-            background: #302d41;
-            color: #cba6f7;
-        }
-        .grid button.fn:hover { background: #3e3a52; }
-        .grid button.eq {
-            background: #a6e3a1;
-            color: #1e1e2e;
-            font-weight: 700;
-        }
-        .grid button.eq:hover { background: #94e2d5; }
-        .grid button.ac {
-            background: #f38ba8;
-            color: #1e1e2e;
-            font-weight: 700;
-        }
-        .grid button.ac:hover { background: #eba0ac; }
-        .grid button.const {
-            background: #302d41;
-            color: #89b4fa;
-        }
-        .grid button.const:hover { background: #3e3a52; }
-    </style>
+def finite(x: float) -> float:
+    if not math.isfinite(x):
+        raise Bad
+    return x
 
-    <div class="calc">
-        <div class="display">
-            <div class="expr" id="expr"></div>
-            <div class="result" id="result">0</div>
-        </div>
-        <div class="grid">
-            <button class="ac"  onclick="press('AC')">AC</button>
-            <button class="op"  onclick="press('(')">(</button>
-            <button class="op"  onclick="press(')')">)</button>
-            <button class="op"  onclick="press('^')">^</button>
-            <button class="fn"  onclick="press('√(')">√</button>
-            <button class="op"  onclick="press('÷')">÷</button>
 
-            <button class="fn"  onclick="press('sin(')">sin</button>
-            <button               onclick="press('7')">7</button>
-            <button               onclick="press('8')">8</button>
-            <button               onclick="press('9')">9</button>
-            <button class="op"  onclick="press('×')">×</button>
-            <button class="op"  onclick="press('⌫')">⌫</button>
+class Parser:
+    """The page's grammar, in ASCII (as calc.c's parser): expr = term (+|- term)*; term = power (*|/ power)*;
+    power = unary (^ power)?; unary = - unary | call; call = name( expr [)] | atom; atom = ( expr [) ] | pi |
+    e | number. Spaces are skipped. Every result must be finite."""
 
-            <button class="fn"  onclick="press('cos(')">cos</button>
-            <button               onclick="press('4')">4</button>
-            <button               onclick="press('5')">5</button>
-            <button               onclick="press('6')">6</button>
-            <button class="op"  onclick="press('-')">−</button>
-            <button class="const" onclick="press('π')">π</button>
+    def __init__(self, text: str) -> None:
+        self.s, self.p = text, 0
 
-            <button class="fn"  onclick="press('tan(')">tan</button>
-            <button               onclick="press('1')">1</button>
-            <button               onclick="press('2')">2</button>
-            <button               onclick="press('3')">3</button>
-            <button class="op"  onclick="press('+')">+</button>
-            <button class="const" onclick="press('e')">e</button>
+    def peek(self) -> str:
+        while self.s[self.p:self.p + 1] == " ":
+            self.p += 1
+        return self.s[self.p:self.p + 1]
 
-            <button class="fn"  onclick="press('log(')">log</button>
-            <button               onclick="press('0')">0</button>
-            <button               onclick="press('.')">.</button>
-            <button class="op"  onclick="press('±')">±</button>
-            <button class="eq"  onclick="press('=')">=</button>
-            <button class="fn"  onclick="press('ln(')">ln</button>
-        </div>
-    </div>
+    def whole(self) -> float:
+        x = self.expr()
+        if self.peek():
+            raise Bad
+        return x
 
-    <script>
-        var expr = '';
-        var justEvaluated = false;
+    def expr(self) -> float:
+        x = self.term()
+        while (op := self.peek()) in ("+", "-") and op:
+            self.p += 1
+            y = self.term()
+            x = finite(x + y if op == "+" else x - y)
+        return x
 
-        var exprEl = document.getElementById('expr');
-        var resultEl = document.getElementById('result');
+    def term(self) -> float:
+        x = self.power()
+        while (op := self.peek()) in ("*", "/") and op:
+            self.p += 1
+            y = self.power()
+            if op == "/" and y == 0:
+                raise Bad
+            x = finite(x * y if op == "*" else x / y)
+        return x
 
-        function updateDisplay() {
-            exprEl.textContent = expr || '';
-            if (!expr) resultEl.textContent = '0';
-        }
+    def power(self) -> float:
+        x = self.unary()
+        if self.peek() == "^":
+            self.p += 1
+            x = finite(math.pow(x, self.power()))
+        return x
 
-        /* ── Recursive descent expression parser ──
-           Avoids Function()/eval() which require 'unsafe-eval' in CSP.
-           Grammar:
-             expr   = term (('+' | '-') term)*
-             term   = power (('×' | '÷' | '*' | '/') power)*
-             power  = unary ('^' unary)*       (right-assoc)
-             unary  = '-' unary | call
-             call   = ('sin' | 'cos' | 'tan' | 'log' | 'ln' | '√') '(' expr ')' | atom
-             atom   = number | 'π' | 'e' | '(' expr ')'
-        */
-        function parseExpr(s, pos) {
-            var r = parseTerm(s, pos);
-            while (r.pos < s.length) {
-                var ch = s[r.pos];
-                if (ch === '+') { var rr = parseTerm(s, r.pos + 1); r = { val: r.val + rr.val, pos: rr.pos }; }
-                else if (ch === '-') { var rr = parseTerm(s, r.pos + 1); r = { val: r.val - rr.val, pos: rr.pos }; }
-                else break;
-            }
-            return r;
-        }
-        function parseTerm(s, pos) {
-            var r = parsePower(s, pos);
-            while (r.pos < s.length) {
-                var ch = s[r.pos];
-                if (ch === '×' || ch === '*') { var rr = parsePower(s, r.pos + 1); r = { val: r.val * rr.val, pos: rr.pos }; }
-                else if (ch === '÷' || ch === '/') { var rr = parsePower(s, r.pos + 1); r = { val: r.val / rr.val, pos: rr.pos }; }
-                else break;
-            }
-            return r;
-        }
-        function parsePower(s, pos) {
-            var r = parseUnary(s, pos);
-            if (r.pos < s.length && s[r.pos] === '^') {
-                var rr = parsePower(s, r.pos + 1); /* right-assoc via recursion */
-                r = { val: Math.pow(r.val, rr.val), pos: rr.pos };
-            }
-            return r;
-        }
-        function parseUnary(s, pos) {
-            if (pos < s.length && s[pos] === '-') {
-                var r = parseUnary(s, pos + 1);
-                return { val: -r.val, pos: r.pos };
-            }
-            return parseCall(s, pos);
-        }
-        function parseCall(s, pos) {
-            var fns = [
-                { name: 'sin(', fn: Math.sin },
-                { name: 'cos(', fn: Math.cos },
-                { name: 'tan(', fn: Math.tan },
-                { name: 'log(', fn: Math.log10 },
-                { name: 'ln(',  fn: Math.log },
-                { name: '√(',   fn: Math.sqrt }
-            ];
-            for (var i = 0; i < fns.length; i++) {
-                var f = fns[i];
-                if (s.substr(pos, f.name.length) === f.name) {
-                    var r = parseExpr(s, pos + f.name.length);
-                    if (r.pos < s.length && s[r.pos] === ')') r.pos++;
-                    return { val: f.fn(r.val), pos: r.pos };
-                }
-            }
-            return parseAtom(s, pos);
-        }
-        function parseAtom(s, pos) {
-            if (pos < s.length && s[pos] === '(') {
-                var r = parseExpr(s, pos + 1);
-                if (r.pos < s.length && s[r.pos] === ')') r.pos++;
-                return r;
-            }
-            if (s.substr(pos, 1) === 'π') return { val: Math.PI, pos: pos + 1 };
-            if (s[pos] === 'e' && (pos + 1 >= s.length || !/[a-zA-Z0-9.]/.test(s[pos + 1])))
-                return { val: Math.E, pos: pos + 1 };
-            /* number */
-            var start = pos;
-            while (pos < s.length && (s[pos] >= '0' && s[pos] <= '9' || s[pos] === '.')) pos++;
-            if (pos === start) throw new Error('unexpected char');
-            return { val: parseFloat(s.substring(start, pos)), pos: pos };
-        }
+    def unary(self) -> float:
+        if self.peek() == "-":
+            self.p += 1
+            return -self.unary()
+        return self.call()
 
-        function evaluate() {
-            if (!expr) return;
-            try {
-                var r = parseExpr(expr, 0);
-                var answer = r.val;
-                var display = Number.isInteger(answer) ? String(answer)
-                    : parseFloat(answer.toPrecision(12)).toString();
+    def close(self) -> None:
+        if self.peek() == ")":
+            self.p += 1
 
-                resultEl.textContent = display;
-                termpaper.send('result', {
-                    expression: expr,
-                    answer: display
-                });
-                justEvaluated = true;
-            } catch (e) {
-                resultEl.textContent = 'Error';
-                justEvaluated = true;
-            }
-        }
+    def call(self) -> float:
+        self.peek()
+        for name, function in FUNCTIONS:
+            if self.s.startswith(name, self.p):
+                self.p += len(name)
+                x = self.expr()
+                self.close()
+                return finite(function(x))
+        return self.atom()
 
-        function press(token) {
-            if (token === 'AC') {
-                expr = '';
-                resultEl.textContent = '0';
-                updateDisplay();
-                return;
-            }
-            if (token === '⌫') {
-                /* remove trailing multi-char tokens like sin( */
-                var m = expr.match(/(sin\\(|cos\\(|tan\\(|log\\(|ln\\(|√\\()$/);
-                if (m) expr = expr.slice(0, -m[1].length);
-                else   expr = expr.slice(0, -1);
-                updateDisplay();
-                return;
-            }
-            if (token === '±') {
-                if (!expr) return;
-                /* toggle sign of trailing number */
-                var m2 = expr.match(/(^|[^0-9.])(-?)(\\d+\\.?\\d*)$/);
-                if (m2) {
-                    var prefix = expr.slice(0, m2.index + m2[1].length);
-                    var num = m2[2] + m2[3];
-                    if (num.startsWith('-')) num = num.slice(1);
-                    else num = '-' + num;
-                    expr = prefix + num;
-                    updateDisplay();
-                }
-                return;
-            }
-            if (token === '=') {
-                evaluate();
-                return;
-            }
+    def atom(self) -> float:
+        c = self.peek()
+        if c == "(":
+            self.p += 1
+            x = self.expr()
+            self.close()
+            return x
+        if self.s.startswith("pi", self.p):
+            self.p += 2
+            return math.pi
+        after = self.s[self.p + 1:self.p + 2]
+        if c == "e" and (after == "" or after not in NAME_CHARS):
+            self.p += 1
+            return math.e
+        start = self.p
+        while self.s[self.p:self.p + 1] and self.s[self.p] in "0123456789.":
+            self.p += 1
+        span = self.s[start:self.p]
+        if not span or span.count(".") > 1 or span == ".":
+            raise Bad
+        return finite(float(span))
 
-            /* if we just evaluated, start fresh for digit/decimal input */
-            if (justEvaluated) {
-                if (/^[0-9.]$/.test(token) || token.length > 1) {
-                    expr = '';
-                    resultEl.textContent = '0';
-                }
-                justEvaluated = false;
-            }
 
-            expr += token;
-            updateDisplay();
-        }
+def answer(text: str) -> str:
+    """The answer to an expression, to 12 significant digits (as the page shows it), or Error."""
+    try:
+        x = Parser(text).whole()
+    except (Bad, ValueError, OverflowError, ZeroDivisionError):
+        return "Error"
+    return f"{x if x != 0 else 0.0:.12g}"  # -0 as 0
 
-        /* The calculator's own keys, or null: every other key is left to the terminal. */
-        function token(k) {
-            if (/^[0-9]$/.test(k)) return k;
-            var keys = { '.': '.', '+': '+', '-': '-', '*': '×', '/': '÷', '^': '^', '(': '(', ')': ')',
-                         'Enter': '=', '=': '=', 'Backspace': '⌫', 'Delete': 'AC' };
-            return keys.hasOwnProperty(k) ? keys[k] : null;
-        }
 
-        /* First focus (RFC 7.4): the keys are offered without a click. The calculator claims its own
-           keys; the rest (Ctrl+C among them) go to the program as typed. */
-        termpaper.onKey(function(k) {
-            var t = k.ctrl || k.alt || k.meta ? null : token(k.key);
-            if (t === null) return false;
-            press(t);
-            return true;
-        });
+def run(tp, inbox: Inbox, shown: bool) -> None:
+    """Print each answer until q (on an empty line, without Termpaper), Ctrl+C or the item's end."""
+    line = ""
+    if not shown:
+        write("Type an expression and Enter; q quits.\r\n> ")
+    while True:
+        try:
+            kind, value = inbox.wait(("key", "result", "closed"))
+        except KeyboardInterrupt:
+            break
+        if kind == "closed":
+            break
+        if kind == "result":
+            write(f"  {page_text(value, 'expression')} = {page_text(value, 'answer')}\r\n")
+        elif value == "\x03" or (value == "q" and (shown or not line)):
+            break
+        elif shown:
+            continue
+        elif value in ("\r", "\n"):
+            write("\r\n" + (f"  {line} = {answer(line)}\r\n" if line else "") + "> ")
+            line = ""
+        elif value in ("\x7f", "\x08"):
+            if line:
+                line = line[:-1]
+                write("\b \b")
+        elif len(value) == 1 and " " <= value <= "~" and len(line) < LINE_MOST:
+            line += value
+            write(value)
+    if not shown:
+        write("\r\n")
 
-        /* Presses over a button are claimed, so its onclick runs on the first click, and the terminal
-           keeps the keyboard; elsewhere they are left. */
-        termpaper.onPointer(function(p) {
-            var el = document.elementFromPoint(p.x, p.y);
-            return !!(el && el.closest('button'));
-        });
-    </script>
-    """
 
-    tp.content(0, html, cb=args.lines - 1)
-
-    @tp.on("result")
-    def on_result(data):
-        print(f"  {data['expression']} = {data['answer']}")
-
-    @tp.on("closed")
-    def on_close(data):
-        tp.stop()
-
-    tp.run()
+def main(argv: list[str]) -> int:
+    setup_output()
+    args = argv[1:]
+    if wants_help(args):
+        write(USAGE)
+        return 0
+    rows = 10
+    if args:
+        if args[0] != "--rows":
+            return fail(PROGRAM, f"unknown argument {args[0]}")
+        if len(args) == 1:
+            return fail(PROGRAM, "--rows needs a value")
+        rows = parse_rows(args[1])
+        if rows is None:
+            return fail(PROGRAM, "--rows must be 1 to 1000")
+        if len(args) > 2:
+            return fail(PROGRAM, f"unknown argument {args[2]}")
+    tp, meta = connect(True)
+    try:
+        inbox = Inbox()
+        shown = meta is not None
+        if shown:
+            tp.on("result", inbox.event("result"), item=0)
+            tp.on("closed", inbox.event("closed"), item=0)
+            tp.content(0, page("calc"), cb=rows - 1)
+        tp.on_input(inbox.key)
+        run(tp, inbox, shown)
+        return 0
+    finally:
+        tp.close()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(main(sys.argv))
+    except KeyboardInterrupt:  # Ctrl+C before the calculator (the consent wait): the client gives the terminal back
+        sys.exit(0)
