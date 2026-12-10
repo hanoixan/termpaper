@@ -75,7 +75,7 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 
 ## Release blockers carried
 - Build the C header under MSVC (only MinGW was compiled; `clients/c/tests/build.sh` runs on Linux in `scripts/ci-wsl.sh`).
-- Replace the vendored xterm.js with a real fork (vendor/xterm/PATCHES.md lists every patch).
+- Replace the vendored xterm.js with a real fork (vendor/xterm/PATCHES.md lists every patch). Not an alpha blocker: the alpha ships vendored; the beta needs the fork.
 - macOS capture uses private WebKit selectors (`macos-private-api`): the Mac App Store is excluded.
 
 ## From the app self-test (sub-project D harness)
@@ -235,7 +235,7 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - **Hand checks**: the GTK dialog on WSLg, and that perfbox keeps KDE's portal dialog; top, vim and less run from the strip on the Mac.
 - **The macOS scroll-up stall's cause** was most likely the split pane wheel-up runaway found in look-nov5 (below): a wheel on a mini split opened that moment. TERMPAPER_TRACE_FRAMES stays.
 - **`vimAfterPaste`** fails about half its runs, before this branch too (its Esc races the paste's drain).
-- **Vendored xterm patches 21, 22 and 23** go to the fork with the rest (vendor/xterm/PATCHES.md; release blocker above).
+- **Vendored xterm patches 21, 22 and 23** go to the fork with the rest (vendor/xterm/PATCHES.md; beta blocker above).
 
 - **A pane that moves to or from the window's right or bottom edge without changing size keeps its old band insets** (`src/scroll-bar.ts`, `place()`, run on a resize of the pane or the window, a settings change, a scale change and a maximize change). Until the next of those, its track is a few px short of the edge or a sliver of it lies in the band. On Linux a press there is held in Rust anyway (`scrollbar::hold_band_presses`), so nothing sticks. Fix: have the layout code that moves panes (split-view.ts) ask each moved pane's scroll bar to place itself again. Left: no layout change found that moves a pane without resizing it.
 - **A touch in the Linux resize band is not held** (`scrollbar::hold_band_presses` holds mouse presses only). tauri-runtime-wry starts the resize from a touch (`connect_touch_event`) and lets WebKit have the `touchstart`. The compositor's grab cancels the touch sequence, so a `touchcancel` reaches the page and nothing sticks, but the page does see the touch begin. Fix: hold `touch-begin` in the band as the presses are held. Left: no touch screen to check it on, and the terminal and edge splitting work from mouse events.
@@ -275,7 +275,7 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 
 - **The perfbox and Mac runs** of `scripts/repro/split-wheel-linux.sh` and `split-wheel-macos.sh`, before (2c0dacd) and after the fix: JavaScriptCore's string limit is 4x V8's, so the runaway there is extrapolated (about 23 GB at the 32 bytes a step measured in WSL), not seen.
 - **A first round of panes opened and closed keeps 114 DOM nodes and 26 listeners** (Windows, `memoryFootprint`); later rounds add none, and the heap creeps 0.3-0.4 MB a round. Find what holds the last round (a last-closed leaf, a focus record).
-- **Vendored xterm patch 24** goes to the fork with the rest (vendor/xterm/PATCHES.md; release blocker above).
+- **Vendored xterm patch 24** goes to the fork with the rest (vendor/xterm/PATCHES.md; beta blocker above).
 - **`TERMPAPER_REPRO_SPLIT_WHEEL=1`** (`src/repro-split-wheel.ts`) is a test hook in the shipped app, read at start like `TERMPAPER_TRACE_FRAMES`; it makes a split and sends wheel events. Keep it, or move it behind a debug build, before release.
 
 ## From restore-nov7 (the launch window and window sets; tmp-reports/restore-report.md)

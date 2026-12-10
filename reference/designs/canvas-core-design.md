@@ -35,7 +35,7 @@ Sub-project B was split in two. Both halves merge into `rfc-consolidation`, whic
 | D5 | Hidden pages stay **in the viewport, behind the screen**, so the webview does not throttle them | Native webview flags; both |
 | D6 | B is split into **B1 and B2** | One B; three parts |
 
-**Release blocker.** The vendored xterm must be replaced by a real fork of xterm.js before Termpaper is released. Every patch is therefore a small, isolated, commented change, one concern per commit, so it can be replayed onto the fork.
+**Beta blocker, not an alpha blocker.** The alpha release may ship the vendored xterm; it must be replaced by a real fork of xterm.js before the beta release. Every patch is therefore a small, isolated, commented change, one concern per commit, so it can be replayed onto the fork.
 
 ### Success criteria
 
@@ -356,7 +356,7 @@ Each step leaves the app working and the suites green:
 9. **Background images under WebGL**; remove the DOM-renderer switch.
 10. **`dr` and glyph runs.**
 11. **Python and C helpers.**
-12. **Docs**: README, `docs/termpaper-usage.md`, RFC appendix B (rows 15 and 17 partly resolved, B2 rows remain; B.3 page interface), and `vendor/xterm/PATCHES.md` with the fork as a release blocker.
+12. **Docs**: README, `docs/termpaper-usage.md`, RFC appendix B (rows 15 and 17 partly resolved, B2 rows remain; B.3 page interface), and `vendor/xterm/PATCHES.md` with the fork as a beta blocker (the alpha ships vendored).
 
 ---
 
@@ -368,5 +368,5 @@ Each step leaves the app working and the suites green:
 | `transferControlToOffscreen` fails for a cross-origin sandboxed frame | No zero-copy path | Happened (out-of-process sandboxed iframes, 4.2): `ImageBitmap` frames are the only path, measured by the probe |
 | xterm's reflow or attribute handling drops `ExtendedAttrs` somewhere | Bindings lost in some edit | The binding patch tests cover every listed operation against the real core |
 | Per-cell foreground colours differ from xterm's glyph colours | Tinted glyphs mismatch neighbours | Colours come from xterm's own `CellColorResolver`; the tint self-test compares pixels |
-| The vendored code drifts from upstream fixes | Missed bug fixes | `PATCHES.md` and one-concern commits; the fork before release |
+| The vendored code drifts from upstream fixes | Missed bug fixes | `PATCHES.md` and one-concern commits; the fork before the beta release |
 | Large regions with many live canvases cost GPU time | Dropped frames | Upload only changed, visible canvases; cache meshes; measure in the self-test |
