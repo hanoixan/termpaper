@@ -118,6 +118,8 @@ extern "system" {
     fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
     fn TerminateProcess(process: Handle, code: u32) -> i32;
     fn GetProcessId(process: Handle) -> u32;
+    fn GetHandleInformation(handle: Handle, flags: *mut u32) -> i32;
+    fn GetFileType(file: Handle) -> u32;
 }
 
 const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x8;
@@ -367,21 +369,53 @@ pub struct RawParts {
     pub rows: u16,
 }
 
+/// Whether `handle` is open in this process.
+fn is_open(handle: Handle) -> bool {
+    let mut flags = 0u32;
+    handle != 0 && handle != INVALID_HANDLE && unsafe { GetHandleInformation(handle, &mut flags) } != 0
+}
+
+/// Whether `fields`, read from an HPCON, look like winconpty.h's `{ hSignal, hPtyReference,
+/// hConPtyProcess }`: an open pipe, nothing or an open handle, and an open process.
+fn looks_like_hpcon([signal, reference, host]: [Handle; 3]) -> bool {
+    const FILE_TYPE_PIPE: u32 = 3;
+    is_open(signal)
+        && unsafe { GetFileType(signal) } == FILE_TYPE_PIPE
+        && (reference == 0 || is_open(reference))
+        && is_open(host)
+        && unsafe { GetProcessId(host) } != 0
+}
+
 /// The console's handles taken out of its HPCON, and the HPCON gone without closing them: its fields
 /// emptied first, so `ClosePseudoConsole` (which closes each that is set, then frees it) frees it only.
+/// The HPCON's layout is ConPTY's own, undocumented: when its fields do not look like the handles
+/// expected, nothing is written, the HPCON is kept (closed as usual on drop), and the console works
+/// without the hand-over and resizes that need the taken handles.
 fn take_handles(inner: &mut Inner, functions: &Functions) {
-    let Some(hpcon) = inner.hpcon.take() else {
+    let Some(hpcon) = inner.hpcon else {
         return;
     };
+    if hpcon == 0 || hpcon == INVALID_HANDLE {
+        crate::applog::warn("ConPTY: no pseudo console to take the handles from");
+        return;
+    }
     unsafe {
         let fields = hpcon as *mut [Handle; 3];
-        let [signal, reference, host] = *fields;
-        *fields = [0; 3];
-        inner.handles = Some(ConsoleHandles {
-            signal: owned(signal).expect("a pseudo console's signal pipe"),
-            reference: owned(reference),
-            host: owned(host).expect("a pseudo console's host"),
-        });
+        let read = std::ptr::read(fields);
+        if !looks_like_hpcon(read) {
+            crate::applog::warn(&format!(
+                "ConPTY ({}): the pseudo console's layout is not the one known; its handles are left in it",
+                functions.from
+            ));
+            return;
+        }
+        let [signal, reference, host] = read;
+        let (Some(signal), Some(host)) = (owned(signal), owned(host)) else {
+            return;
+        };
+        inner.hpcon = None;
+        std::ptr::write(fields, [0; 3]);
+        inner.handles = Some(ConsoleHandles { signal, reference: owned(reference), host });
         (functions.close)(hpcon);
     }
 }

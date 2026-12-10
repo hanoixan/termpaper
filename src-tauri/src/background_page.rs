@@ -1806,12 +1806,17 @@ fn dialog_can_open(dir: &Path) -> bool {
     #[cfg(windows)]
     {
         use windows::core::HSTRING;
-        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
         use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
         let path = HSTRING::from(dir.as_os_str());
         std::thread::spawn(move || unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            SHCreateItemFromParsingName::<_, _, IShellItem>(&path, None).is_ok()
+            let init = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            // The item is dropped here, before COM is let go.
+            let parsed = SHCreateItemFromParsingName::<_, _, IShellItem>(&path, None).is_ok();
+            if init {
+                CoUninitialize();
+            }
+            parsed
         })
         .join()
         .unwrap_or(false)

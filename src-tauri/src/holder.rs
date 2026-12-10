@@ -229,17 +229,23 @@ impl Reading {
     /// Stops reading (a read under way broken off: its bytes stay in the pipe), and what was read.
     fn finish(self) -> Vec<u8> {
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        for _ in 0..200 {
+        // Cancelled again and again: a read begun after a cancel (or before the thread's handle
+        // was stored) would otherwise block. Bounded: a reader that never stops is left behind.
+        for _ in 0..1000 {
             if self.join.is_finished() {
                 break;
             }
-            if let Some(t) = self.thread.lock().unwrap().as_ref() {
+            if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                 unsafe { CancelSynchronousIo(t.as_raw_handle() as Handle) };
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let _ = self.join.join();
-        std::mem::take(&mut *self.data.lock().unwrap())
+        if self.join.is_finished() {
+            let _ = self.join.join();
+        } else {
+            crate::applog::warn("restart: a session's reader did not stop; its read is left behind");
+        }
+        std::mem::take(&mut *self.data.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
@@ -280,7 +286,9 @@ pub fn run(args: &[std::ffi::OsString]) -> Option<i32> {
 
     let start_app = |hand: &HandOver| {
         if let Some(r) = &hand.relaunch {
-            let _ = std::process::Command::new(&r.exe).args(&r.args).spawn();
+            if let Err(e) = std::process::Command::new(&r.exe).args(&r.args).spawn() {
+                crate::applog::error(&format!("restart: the app could not be started again: {e}"));
+            }
         }
     };
     let ms = |d: Duration| d.as_millis() as u32;

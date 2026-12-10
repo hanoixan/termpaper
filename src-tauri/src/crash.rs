@@ -140,7 +140,7 @@ pub fn watch(webview: &tauri::Webview) {
         let label = webview.label().to_string();
         let first = WATCHED
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(Default::default)
             .insert(label.clone());
         if !first {
@@ -158,7 +158,7 @@ pub fn watch(webview: &tauri::Webview) {
                     }
                     let action = recovery
                         .lock()
-                        .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
                         .after(failure_of(kind), std::time::Instant::now());
                     // The background page's own frame's process gone (crashed, ended): the page is made
                     // again, rather than leave the engine's crashed-frame face behind the panes. Only its
@@ -234,7 +234,7 @@ pub fn watch(webview: &tauri::Webview) {
         let label = webview.label().to_string();
         let first = WATCHED
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(Default::default)
             .insert(label.clone());
         if !first {
@@ -252,7 +252,7 @@ pub fn watch(webview: &tauri::Webview) {
                     let failure = Failure::PageExited;
                     let action = recovery
                         .lock()
-                        .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
                         .after(failure, std::time::Instant::now());
                     // A recycle's end of the page is expected (recycle.rs): said at info, not as a crash.
                     if crate::recycle::recycling(&label) {
@@ -288,7 +288,7 @@ pub fn terminated(webview: &tauri::Webview) {
     }
     let action = RECOVERIES
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(Default::default)
         .entry(label.clone())
         .or_default()
@@ -330,7 +330,7 @@ fn act(app: &tauri::AppHandle, label: &str, action: Action, reload: impl FnOnce(
 /// Window `label` is gone.
 pub fn forget(label: &str) {
     #[cfg(any(windows, target_os = "linux"))]
-    if let Some(watched) = WATCHED.lock().unwrap().as_mut() {
+    if let Some(watched) = WATCHED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         watched.remove(label);
     }
     #[cfg(not(any(windows, target_os = "linux")))]

@@ -5,6 +5,7 @@
 use crate::spawn::channel::{Conn, Listener};
 use crate::spawn::protocol::{self, Request, ToApp, ToCaller};
 use std::io::{self, BufReader};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Tells the caller how its pane ended, once: its exit status, or that it could not start.
@@ -71,13 +72,36 @@ pub trait Spawner: Send + Sync + 'static {
     fn accepted(&self, _id: &str) {}
 }
 
-/// Takes connections on `listener` until it fails, each on a thread of its own.
+/// The most connections handled at once; past it a new one is closed at once, so a client that
+/// connects in a loop, or many that never send, cannot pile up threads without limit.
+const MAX_HANDLERS: usize = 64;
+
+/// Counts one live handler; dropped when its thread ends.
+struct HandlerSlot(Arc<AtomicUsize>);
+
+impl Drop for HandlerSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Takes connections on `listener` until it fails, each on a thread of its own (at most
+/// `MAX_HANDLERS` at once).
 pub fn serve(listener: Listener, spawner: Arc<dyn Spawner>) -> std::thread::JoinHandle<()> {
+    let live = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || loop {
         match listener.accept() {
             Ok(conn) => {
+                if live.fetch_add(1, Ordering::SeqCst) >= MAX_HANDLERS {
+                    live.fetch_sub(1, Ordering::SeqCst);
+                    crate::applog::warn("spawn: too many connections at once; one was closed");
+                    drop(conn);
+                    continue;
+                }
+                let slot = HandlerSlot(live.clone());
                 let spawner = spawner.clone();
                 std::thread::spawn(move || {
+                    let _slot = slot;
                     if let Err(e) = handle(conn, spawner.as_ref()) {
                         crate::applog::warn(&format!("spawn: a request failed: {e}"));
                     }
