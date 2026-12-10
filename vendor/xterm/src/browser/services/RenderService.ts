@@ -96,7 +96,10 @@ export class RenderService extends Disposable implements IRenderService {
       'fontWeight',
       'fontWeightBold',
       'minimumContrastRatio',
-      'rescaleOverlappingGlyphs'
+      'rescaleOverlappingGlyphs',
+      // Termpaper: the text weight (patch 38).
+      'textWeight',
+      'textWeightBlend'
     ], () => {
       this.clear();
       this.handleResize(bufferService.cols, bufferService.rows);

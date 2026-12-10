@@ -216,7 +216,7 @@ describe('Settings from the keyboard', () => {
     expect(press('ArrowLeft')).toBe(false);
     expect(active()).toBe(slider);
     press('ArrowDown');
-    expect(at()).toBe('terminalPadding');
+    expect(at()).toBe('textWeight');
   });
 
   it('Enter ticks a selected box, as Space does', () => {

@@ -217,6 +217,18 @@ declare module '@xterm/xterm' {
     minimumContrastRatio?: number;
 
     /**
+     * Termpaper: regular (not bold) text is thickened by a stroke in its colour of up to this many CSS
+     * px, scaled by how dark the text is (`textWeightBlend`). 0 by default.
+     */
+    textWeight?: number;
+
+    /**
+     * Termpaper: how `textWeight` follows the text colour's luma x, 0 to 100: s = blend / 50 - 1; for
+     * s < 0, 1 - x / (x + (s + 1)(1 - x)); else (1 - x) / ((1 - x) + (1 - s) x). 50 by default (1 - x).
+     */
+    textWeightBlend?: number;
+
+    /**
      * Whether to rescale glyphs horizontally that are a single cell wide but
      * have glyphs that would overlap following cell(s). This typically happens
      * for ambiguous width characters (eg. the roman numeral characters U+2160+)

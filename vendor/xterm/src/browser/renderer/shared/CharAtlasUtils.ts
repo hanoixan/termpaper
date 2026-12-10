@@ -43,6 +43,8 @@ export function generateConfig(deviceCellWidth: number, deviceCellHeight: number
     allowTransparency: options.allowTransparency,
     drawBoldTextInBrightColors: options.drawBoldTextInBrightColors,
     minimumContrastRatio: options.minimumContrastRatio,
+    textWeight: options.textWeight,
+    textWeightBlend: options.textWeightBlend,
     colors: clonedColors
   };
 }
@@ -66,6 +68,8 @@ export function configEquals(a: ICharAtlasConfig, b: ICharAtlasConfig): boolean 
       a.deviceCharHeight === b.deviceCharHeight &&
       a.drawBoldTextInBrightColors === b.drawBoldTextInBrightColors &&
       a.minimumContrastRatio === b.minimumContrastRatio &&
+      a.textWeight === b.textWeight &&
+      a.textWeightBlend === b.textWeightBlend &&
       a.colors.foreground.rgba === b.colors.foreground.rgba &&
       a.colors.background.rgba === b.colors.background.rgba;
 }

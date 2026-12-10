@@ -85,7 +85,7 @@ export function createTerminal(
   theme?: import('@xterm/xterm').ITheme,
   transparentBackground = false,
   padding = 0,
-  font: { family: string; size: number } = { family: DEFAULT_FONT_FAMILY, size: DEFAULT_FONT_SIZE },
+  font: { family: string; size: number; weight?: number; blend?: number } = { family: DEFAULT_FONT_FAMILY, size: DEFAULT_FONT_SIZE },
   /**
    * A keydown or keyup for the program, encoded by the caller and given to `via` (the terminal's own input, so
    * its onData hands it on): true when it was (xterm then leaves the key).
@@ -103,6 +103,8 @@ export function createTerminal(
   const terminal = new Terminal({
     fontFamily: fontStack(font.family),
     fontSize: font.size,
+    textWeight: font.weight ?? 0,
+    textWeightBlend: font.blend ?? 50,
     theme: theme ?? { background: '#1e1e2e' },
     allowTransparency: true,
     // A right click is the program's when it reads the mouse, else nothing: on macOS xterm's default

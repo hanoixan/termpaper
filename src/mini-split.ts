@@ -290,6 +290,8 @@ export class MiniSplit {
       const main = this.main.options;
       own.fontFamily = main.fontFamily;
       own.fontSize = main.fontSize;
+      own.textWeight = main.textWeight;
+      own.textWeightBlend = main.textWeightBlend;
       own.theme = main.theme;
       this.term.setColorTransform(terminalColorTransform());
       // The pane's colour as shown (Color override applied), or clear over the background webpage.
@@ -441,6 +443,8 @@ export class MiniSplit {
     const term = new Terminal({
       fontFamily: this.main.options.fontFamily,
       fontSize: this.main.options.fontSize,
+      textWeight: this.main.options.textWeight,
+      textWeightBlend: this.main.options.textWeightBlend,
       theme: this.main.options.theme,
       allowTransparency: true,
       // As the pane's (terminal.ts): a right click selects nothing, and Option+drag selects on the Mac.

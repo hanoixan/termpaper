@@ -6,7 +6,7 @@
 import { IColorContrastCache } from 'browser/Types';
 import { DIM_OPACITY, TEXT_BASELINE } from 'browser/renderer/shared/Constants';
 import { tryDrawCustomChar } from 'browser/renderer/shared/CustomGlyphs';
-import { correctGlyphAlpha } from 'browser/renderer/shared/GlyphContrast';
+import { strokeWidth } from 'browser/renderer/shared/TextWeight';
 import { computeNextVariantOffset, treatGlyphAsBackgroundColor, isPowerlineGlyph, isRestrictedPowerlineGlyph, throwIfFalsy } from 'browser/renderer/shared/RendererUtils';
 import { IBoundingBox, ICharAtlasConfig, IRasterizedGlyph, ITextureAtlas } from 'browser/renderer/shared/Types';
 import { NULL_COLOR, channels, color, rgba } from 'common/Color';
@@ -702,6 +702,16 @@ export class TextureAtlas implements ITextureAtlas {
 
     // Draw the character
     if (!customGlyph) {
+      // Termpaper (patch 38): a regular glyph thickened by its text weight, a stroke in its own colour.
+      const weight = bold ? 0 : strokeWidth(foregroundColor.rgba, this._config.textWeight, this._config.textWeightBlend, this._config.devicePixelRatio);
+      if (weight > 0) {
+        this._tmpCtx.save();
+        this._tmpCtx.lineWidth = weight;
+        this._tmpCtx.lineJoin = 'round';
+        this._tmpCtx.strokeStyle = foregroundColor.css;
+        this._tmpCtx.strokeText(chars, padding, padding + this._config.deviceCharHeight);
+        this._tmpCtx.restore();
+      }
       this._tmpCtx.fillText(chars, padding, padding + this._config.deviceCharHeight);
     }
 
@@ -750,10 +760,6 @@ export class TextureAtlas implements ITextureAtlas {
       isEmpty = clearColor(imageData, backgroundColor, foregroundColor, enableClearThresholdCheck);
     } else {
       isEmpty = checkCompletelyTransparent(imageData);
-      // Termpaper (patch 38): dark text on a light cell drawn as strong as an opaque canvas draws it.
-      if (!isEmpty) {
-        correctGlyphAlpha(imageData.data, foregroundColor.rgba, this._resolveBackgroundRgba(bgColorMode, bgColor, inverse));
-      }
     }
 
     // Handle empty glyphs

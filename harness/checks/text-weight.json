@@ -1,10 +1,11 @@
 {
   "name": "text-weight",
-  "title": "Dark text on a light background is as solid as light text on a dark one",
-  "description": "The vendored xterm's glyph contrast (vendor/xterm/PATCHES.md, patch 38): Termpaper's panes draw glyphs on a transparent atlas, whose greyscale coverage blended in sRGB made dark text on a light background thin, almost eroded. Its coverage is now raised where the text is darker than its background (GlyphContrast.ts), a fixed tuned value; light text on a dark background is drawn as before. The automatic step prints black on white, white on black and dark grey on light grey, and takes a shot; the hand step is the look.",
+  "title": "Text weight thickens regular text by its darkness",
+  "description": "The vendored xterm's text weight (vendor/xterm/PATCHES.md, patch 38): Settings' Text weight (0.3 px by default) thickens regular text by a stroke in its own colour, scaled by the text colour's luma alone through Blend (50: 1 - luma). The automatic step prints black on white, white on black and dark grey on light grey, and takes a shot; the hand step is the look.",
   "watches": [
-    "vendor/xterm/src/browser/renderer/shared/GlyphContrast.ts",
-    "vendor/xterm/src/browser/renderer/shared/TextureAtlas.ts"
+    "vendor/xterm/src/browser/renderer/shared/TextWeight.ts",
+    "vendor/xterm/src/browser/renderer/shared/TextureAtlas.ts",
+    "src/settings.ts"
   ],
   "dependsOn": [
     "xterm",
@@ -93,8 +94,8 @@
     },
     {
       "id": "look",
-      "title": "By hand: the black on white reads as solid, not eroded, and not bold",
-      "text": "Look at the sample lines the step before printed (they stay in the pane). The black text on white should read as solid as the white text on black: its strokes whole, not thin or broken, and not heavier than the font's regular weight either (compare il1|O0 and the brackets). The white on black should look as it always has, and the grey on light grey should be readable.",
+      "title": "By hand: Text weight and Blend look right",
+      "text": "Look at the sample lines the step before printed. At the default (0.3 px, Blend 50) the black on white should read solid, and not bold; white on black is as it was. Then in Settings > Font, move Text weight and Blend: the dark text should thicken and thin as you move them, the white text only at a high Blend, and the same on any background.",
       "kind": "manual",
       "platforms": [
         "windows",
@@ -103,14 +104,14 @@
         "macos"
       ],
       "run": [],
-      "verify": "Black on white is solid and regular weight; white on black is unchanged.",
+      "verify": "Dark text solid at the default; the sliders change it smoothly; white text thickens only at a high Blend.",
       "answer": {
         "type": "choice",
         "options": [
-          "Solid, not bold",
-          "Still too thin",
-          "Too heavy (bold)",
-          "Other (say in a note)"
+          "Looks right",
+          "Default too thin",
+          "Default too heavy",
+          "Sliders misbehave (say in a note)"
         ]
       }
     }
