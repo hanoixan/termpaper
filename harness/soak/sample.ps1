@@ -1,6 +1,6 @@
 # The soak test's sampler on Windows (harness/src-tauri/src/soak/, reference/designs/soak-test.md): one
-# sample of the system and of a Termpaper run's processes, as one line of JSON on standard output. Built on
-# scripts/repro/sample-procs.ps1: the run is the termpaper.exe of id -RootPid and every process it started
+# sample of the system and of a Termpaper run's processes, as one line of JSON on standard output. The run
+# is the termpaper.exe of id -RootPid and every process it started
 # (WebView2's, OpenConsole, its shells and what they run), found by parent id, each started after its parent
 # (an id reused by a later process is not the run's). It only reads: it stops nothing.
 #

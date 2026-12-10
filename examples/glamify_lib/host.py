@@ -276,4 +276,10 @@ class _ConPtyChild(Child):
         return code.value
 
     def close(self) -> None:
+        """After wait(): the console, then the handles kept for writing and waiting."""
         self._close_console()
+        for name in ("_in", "_proc"):
+            handle = getattr(self, name)
+            setattr(self, name, None)
+            if handle:
+                self._k32.CloseHandle(handle)

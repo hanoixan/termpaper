@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The soak test's sampler on Linux (WSL included) and macOS (harness/src-tauri/src/soak/,
 reference/designs/soak-test.md): one sample of the system and of a Termpaper run's processes, as one line
-of JSON on standard output. Built on scripts/repro/sample.py: the run is the process --pid and its
-descendants, and on macOS the WebKit services it is responsible for (WebContent, Networking, GPU:
-launchd's children, not the app's). It only reads: it stops nothing.
+of JSON on standard output. The run is the process --pid and its descendants, and on macOS the WebKit
+services it is responsible for (WebContent, Networking, GPU: launchd's children, not the app's). It only
+reads: it stops nothing.
 
   python3 -I harness/soak/sample.py --pid <termpaper pid> [--span 10]
 
@@ -94,7 +94,9 @@ def linux_system():
     with open('/proc/meminfo') as f:
         for line in f:
             key, _, rest = line.partition(':')
-            info[key] = int(rest.split()[0])
+            fields = rest.split()
+            if fields and fields[0].isdigit():
+                info[key] = int(fields[0])
     return info.get('MemTotal', 0) / 1024, info.get('MemAvailable', info.get('MemFree', 0)) / 1024
 
 
@@ -146,7 +148,7 @@ def mac_table():
     return table
 
 
-# libproc's flavours and sizes (sys/proc_info.h, sys/resource.h).
+# libproc's flavors and sizes (sys/proc_info.h, sys/resource.h).
 PROC_PIDLISTFDS = 1
 PROC_PIDTASKINFO = 4
 PROC_FDINFO_SIZE = 8
@@ -262,7 +264,7 @@ def snapshot(root):
     return procs, busy / ticks, total / ticks
 
 
-def r(v):
+def rounded(v):
     return None if v is None else round(v, 2)
 
 
@@ -299,7 +301,7 @@ def main():
         if second is not None and pid in first and elapsed > 0:
             pct = round((cpu - first[pid][2]) / elapsed * 100, 2)
         procs.append({'pid': pid, 'ppid': ppid, 'name': name, 'cpuS': round(cpu, 3), 'cpuPct': pct,
-                      'rssMb': r(rss), 'privateMb': r(private), 'handles': fds, 'threads': threads})
+                      'rssMb': rounded(rss), 'privateMb': rounded(private), 'handles': fds, 'threads': threads})
     system_cpu = None
     if second is not None and elapsed > 0:
         if total0 is not None:

@@ -165,8 +165,8 @@ def page_message(data) -> str:
 
 def connect(interactive: bool) -> tuple[Termpaper, dict | None]:
     """Open a scope (a handshake one when interactive) and ask the terminal for the pane's size and its
-    cell size (mq). The metadata is None when content cannot show (no Termpaper, consent denied, or not yet given to an output-only scope): the
-    program prints its plain text fallback then. The scope stays open either way, so on_input still reads
+    cell size (mq). The metadata is None when content cannot show (no Termpaper, consent denied, or not
+    yet given to an output-only scope): the program prints its plain text fallback then. The scope stays open either way, so on_input still reads
     keys; close it at the end."""
     tp = Termpaper(interactive)
     if not interactive:

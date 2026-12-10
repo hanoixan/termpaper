@@ -4,13 +4,13 @@ import sys
 
 import pytest
 
+from example_scenarios import PAGE_UP
 from in_process import EXAMPLES
 from pipe_terminal import make_texts, python_command, run
 
 sys.path.insert(0, str(EXAMPLES))
 import edit  # noqa: E402  (main() runs only as __main__)
 
-PAGE_UP = ("until", "\x1b]1338;c;")
 LOADED = ("item-event", 0, "@loaded", {})
 
 

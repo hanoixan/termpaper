@@ -7,9 +7,9 @@
 # updater installs too), the MSI (Termpaper_<v>_x64_en-US.msi), each one's updater signature (.sig), and
 # latest.json for the release (scripts/release/latest-json.mjs). The release's tag is v<version>.
 #
-# The updater's private key: -KeyFile (over the variables), else TAURI_SIGNING_PRIVATE_KEY (the key itself, as CI has it), else
-# Termpaper-keys\termpaper-updater.key beside the repository's folder. Its password: the
-# TAURI_SIGNING_PRIVATE_KEY_PASSWORD variable, else termpaper-updater.password beside the key file.
+# The updater's private key: -KeyFile (over the variables), else TAURI_SIGNING_PRIVATE_KEY (the key itself,
+# as CI has it), else Termpaper-keys\termpaper-updater.key beside the repository's folder. Its password:
+# the TAURI_SIGNING_PRIVATE_KEY_PASSWORD variable, else termpaper-updater.password beside the key file.
 #
 # Code signing (off unless set): WINDOWS_CERTIFICATE_THUMBPRINT names a code-signing certificate in the
 # user's or machine's certificate store (CI imports it from its secrets first); WINDOWS_TIMESTAMP_URL is

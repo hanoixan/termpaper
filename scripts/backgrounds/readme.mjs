@@ -14,11 +14,18 @@ const source = resolve(here, '../../docs/backgrounds.md');
 const target = resolve(here, '../../backgrounds/README.html');
 
 const escape = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-/** A line's inline markup: code, bold, and links (a link to another of the docs becomes its text). */
-const inline = (t) => escape(t)
-  .replace(/`([^`]+)`/g, '<code>$1</code>')
-  .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-  .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => (/^https?:/.test(href) ? `<a href="${href}">${text}</a>` : `${text} (in Termpaper's usage guide)`));
+/**
+ * A line's inline markup: code, bold, and links (a link to another of the docs becomes its text). Code
+ * spans are set aside first, so what they hold is shown as it is, never read as bold or a link.
+ */
+const inline = (t) => {
+  const spans = [];
+  return escape(t)
+    .replace(/`([^`]+)`/g, (_, code) => `\u0000${spans.push(`<code>${code}</code>`) - 1}\u0000`)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => (/^https?:/.test(href) ? `<a href="${href.replace(/"/g, '&quot;')}">${text}</a>` : `${text} (in Termpaper's usage guide)`))
+    .replace(/\u0000(\d+)\u0000/g, (_, i) => spans[Number(i)]);
+};
 
 /** The Markdown this repository's docs use (headings, paragraphs, lists, tables, code blocks) as HTML. */
 function toHtml(md) {
@@ -54,7 +61,7 @@ function toHtml(md) {
       i++;
     } else {
       const para = [];
-      for (; i < lines.length && lines[i].trim() !== '' && !/^(#|```|\||- )/.test(lines[i]); i++) para.push(lines[i]);
+      for (; i < lines.length && lines[i].trim() !== '' && !/^(#{1,6} |```|\||- )/.test(lines[i]); i++) para.push(lines[i]);
       out.push(`<p>${inline(para.join(' '))}</p>`);
     }
   }

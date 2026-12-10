@@ -7,11 +7,13 @@ FIXTURES = HERE.parents[2] / "fixtures" / "1338"
 
 
 def c(s):
+    """`s` as a C string literal: bytes outside printable ASCII as 3-digit octal escapes, and ? escaped so no
+    trigraph forms (gcc -std=c99 reads them)."""
     if s is None:
         return "NULL"
     out = '"'
     for b in s.encode("utf-8"):
-        if b in (0x22, 0x5C):
+        if b in (0x22, 0x3F, 0x5C):
             out += "\\" + chr(b)
         elif 0x20 <= b < 0x7F:
             out += chr(b)
@@ -227,5 +229,5 @@ for v in client["x"]:
     lines.append(f"    {{ {c(v['name'])}, {item}, {c(v['listen']['name'])}, {c(v['body'])}, {1 if v['delivered'] else 0}, {c(data)} }},")
 lines.append("};")
 
-(HERE / "vectors.inc").write_text("\n".join(lines) + "\n", encoding="ascii")
+(HERE / "vectors.inc").write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
 print("wrote", HERE / "vectors.inc")

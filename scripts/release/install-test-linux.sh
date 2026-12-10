@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# install-test-linux.sh - The Linux install tests, on a KDE or GNOME desktop (perfbox), with the test identity
-# ("Termpaper Install Test", com.termpaper.installtest, program termpaper-installtest), so a Termpaper you
-# use is never touched (INSTALL.md, "Install tests").
+# install-test-linux.sh - The Linux install tests, on a KDE or GNOME desktop (perfbox), with the test
+# identity ("Termpaper Install Test", com.termpaper.installtest, program termpaper-installtest), so a
+# Termpaper you use is never touched (INSTALL.md, "Install tests").
 #
 #   bash scripts/release/install-test-linux.sh <stage> --builds <folder>
 #
@@ -61,8 +61,6 @@ wait_for() {
   fail "$what (not within ${seconds}s)"
 }
 
-# The graphical session's environment, from its shell, for a start over ssh; the screen on (KWin draws
-# nothing with it off).
 # wait_click <seconds> <what> <alive> <command...>: wait_for, for a step that waits on your click, failing at
 # once when the app is gone (<alive>, a command run as `eval`, fails for 15 s on end: its window closed, or it
 # ended) rather than waiting for a click that cannot come.
@@ -79,6 +77,8 @@ wait_click() {
   fail "$what (not within ${seconds}s)"
 }
 
+# The graphical session's environment, from its shell, for a start over ssh; the screen on (KWin draws
+# nothing with it off).
 gui_env() {
   if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     local pid
@@ -135,23 +135,16 @@ flatpak_pane_seen() {
   return 1
 }
 
-# appimage_runs <file>: whether an app of that AppImage runs (its program is in the AppImage's mount).
-appimage_runs() {
-  local pid
-  for pid in $(pgrep -u "$(id -u)" -f "[t]ermpaper-installtest" || true); do
-    if tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | grep -qx "APPIMAGE=$1"; then return 0; fi
-  done
-  return 1
-}
-appimage_gone() { ! appimage_runs "$1"; }
-
-# appimage_pids <file>: the apps of that AppImage.
+# appimage_pids <file>: the apps of that AppImage (its program runs from the AppImage's mount, so they are
+# found by the AppImage's own name in their environment).
 appimage_pids() {
   local pid
   for pid in $(pgrep -u "$(id -u)" -f "[t]ermpaper-installtest" || true); do
     if tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | grep -qx "APPIMAGE=$1"; then echo "$pid"; fi
   done
 }
+appimage_runs() { [ -n "$(appimage_pids "$1")" ]; }
+appimage_gone() { ! appimage_runs "$1"; }
 
 # appimage_pane_clean <file>: whether a pane's shell of that AppImage's app runs with the user's
 # environment: none of the AppImage's variables, nothing from its mount (src-tauri/src/appimage.rs).
@@ -181,8 +174,8 @@ stop() {
   [ -z "$(pids_of "$exe")" ] || fail "$exe still runs"
 }
 
-# log_after <file> <lines>: the log's lines after the first <lines>.
-log_has() { # log_has <file> <from line> <pattern>
+# log_has <file> <from line> <pattern>: whether the log, after its first <from line> lines, matches.
+log_has() {
   [ -f "$1" ] && tail -n "+$(( $2 + 1 ))" "$1" | grep -qE "$3"
 }
 lines_of() { if [ -f "$1" ]; then wc -l < "$1"; else echo 0; fi; }
@@ -333,7 +326,7 @@ case "$stage" in
     ;;
 
   *)
-    sed -n '2,24p' "$0"
+    sed -n '2,22p' "$0"
     exit 2
     ;;
 esac

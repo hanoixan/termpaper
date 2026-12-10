@@ -38,8 +38,8 @@ back into the client.
 from __future__ import annotations
 
 import atexit
-import collections
 import base64
+import collections
 import json
 import os
 import signal
@@ -50,12 +50,35 @@ from contextlib import contextmanager
 from typing import Any, Callable
 
 from ._heartbeat import Heartbeat
-from ._scope import _NUMERIC, ScopeState, _values  # noqa: F401  (_NUMERIC: importable from here as before)
+from ._scope import ScopeState, _values
 from ._transport import Transport
 from .blobs import BlobSource, blob_token
 from .input import SIGNAL_KEYS, Input, InputEvent, Route, call_filter, input_keys
 from .key import make_key
 from .wire import BEL, OUT_START, PART_BUDGET, ROUTING, Keys, body, decimal, message_bodies, parse, stream_bodies
+
+HEARTBEAT_S = 2.5
+REPLY_TIMEOUT_S = 2.0
+_SIGTSTP = getattr(signal, "SIGTSTP", None)  # None on Windows
+_SIGCONT = getattr(signal, "SIGCONT", None)  # None on Windows
+# Signals that end a program without atexit (a kill, a hangup, Ctrl+\): handled while raw (POSIX).
+# SIGINT is not among them: Python raises KeyboardInterrupt, and atexit gives the terminal back.
+_EXIT_SIGNALS = tuple(s for s in (getattr(signal, n, None) for n in ("SIGTERM", "SIGHUP", "SIGQUIT"))
+                      if s is not None)
+_LIFETIMES = ("f", "r")
+_now = time.monotonic  # the heartbeat clock; tests replace it
+WAIT_SLICE_S = 0.05  # blocking waits wake this often, so Ctrl+C is handled on Windows
+
+# How long close() waits for the answer to a heartbeat still on its way.
+BEAT_ANSWER_WAIT_S = 2.0
+# A heartbeat unanswered this long: the scope is taken as lapsed, and rebuilt (RFC 6.5).
+HR_TIMEOUT_S = 10.0
+# The hashes kept for the heartbeat's check, at most (RFC 6.5): past it the oldest go, and an hr naming
+# one of them rebuilds.
+MAX_SENT = 4096
+# close() reads on until the terminal has been quiet this long after sc;x, and at most this long.
+CLOSE_QUIET_S = 0.15
+CLOSE_DRAIN_S = 0.6
 
 # td keys in the order the clients send them (fixtures/1338/canvas.json).
 TD_ORDER = ("t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed")
@@ -198,29 +221,6 @@ def _lifetime_keys(lifetime: str) -> Keys:
         raise ValueError(f"lifetime must be 'f' (freeze to a still) or 'r' (remove), not {lifetime!r}")
     return [("l", "r")] if lifetime == "r" else []
 
-HEARTBEAT_S = 2.5
-REPLY_TIMEOUT_S = 2.0
-_SIGTSTP = getattr(signal, "SIGTSTP", None)  # None on Windows
-_SIGCONT = getattr(signal, "SIGCONT", None)  # None on Windows
-# Signals that end a program without atexit (a kill, a hangup, Ctrl+\): handled while raw (POSIX).
-# SIGINT is not among them: Python raises KeyboardInterrupt, and atexit gives the terminal back.
-_EXIT_SIGNALS = tuple(s for s in (getattr(signal, n, None) for n in ("SIGTERM", "SIGHUP", "SIGQUIT"))
-                      if s is not None)
-_LIFETIMES = ("f", "r")
-_now = time.monotonic  # the heartbeat clock; tests replace it
-WAIT_SLICE_S = 0.05  # blocking waits wake this often, so Ctrl+C is handled on Windows
-
-# How long close() waits for the answer to a heartbeat still on its way.
-BEAT_ANSWER_WAIT_S = 2.0
-# A heartbeat unanswered this long: the scope is taken as lapsed, and rebuilt (RFC 6.5).
-HR_TIMEOUT_S = 10.0
-# The hashes kept for the heartbeat's check, at most (RFC 6.5): past it the oldest go, and an hr naming
-# one of them rebuilds.
-MAX_SENT = 4096
-# close() reads on until the terminal has been quiet this long after sc;x, and at most this long.
-CLOSE_QUIET_S = 0.15
-CLOSE_DRAIN_S = 0.6
-
 
 def _console_ctrl_c() -> bool:
     """Windows: a CTRL_C_EVENT to every process on this console, as a Ctrl+C typed there sends (a generated event
@@ -271,7 +271,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         # here (_update_signals), so a page may keep Ctrl+C; one it leaves the client raises itself (_raise_key).
         self._key_pages: set[tuple[str, int]] = set()
         self._signals_off = False
-        self._held_signals: list[str] | None = None  # close() holds the signal keys it settles (F3)
+        self._held_signals: list[str] | None = None  # the signal keys close() settles, raised once it is done
         self._foreign_cb: Callable[[str], None] | None = None  # on_foreign
         self._rebuild_lock = threading.Lock()
         self._listeners: dict[tuple[str, int | None, str], list[Callable[[Any], None]]] = {}
@@ -487,6 +487,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         self._message("td", update)
 
     def release_canvas(self, v: int, n: int = 1) -> None:
+        """Release canvases v to v + n - 1 (cx): their pages end, and they are no longer replayed."""
         for i in range(v, v + n):
             self._cache.pop(f"cv:{i}", None)
             self._forget_blobs(i)
@@ -516,6 +517,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         self._message("d", keys)
 
     def pen_end(self) -> None:
+        """End the draw run (d with no texture): characters printed now are plain text again."""
         self._message("d", [])
 
     @contextmanager
@@ -580,6 +582,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         return h
 
     def unsubscribe(self, handle: str) -> None:
+        """Stop a subscription made by subscribe()."""
         self._subscriptions.pop(handle, None)
         self._cache.pop(f"ms:{handle}", None)
         self._message("ms", [("h", handle)])
@@ -619,6 +622,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
             self.stop()
 
     def stop(self) -> None:
+        """End run(); safe from any thread or callback."""
         self._stopped.set()
 
     def close(self) -> None:
@@ -677,7 +681,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
             join()  # out of its read before the program exits
         # The reader is gone: the events still waiting are settled here (their keys typed), on this thread alone.
         # A signal key among them is held, not raised here: raised on this thread, its KeyboardInterrupt would
-        # cut close() short, losing the keys after it and the exit handlers' give-back (final review F3).
+        # cut close() short, losing the keys after it and the exit handlers' give-back.
         self._held_signals = []
         try:
             self._settle_inputs()
@@ -691,6 +695,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
 
     @staticmethod
     def decode_drop(data: dict) -> tuple[str, bytes]:
+        """A dropped file's name and bytes, from the data of a page's drop event."""
         return data["name"], base64.b64decode(data["data"])
 
     def status(self) -> dict:
@@ -698,7 +703,6 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         with self._lock:
             return {"key": self._key, "short": self._k, "confirmed": self._confirmed, "unconfirmed": self._unconfirmed(),
                     "blobs": dict(self._blob_stats)}
-
 
     # ---- scope --------------------------------------------------------------
 
@@ -852,7 +856,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
 
     def _end_scope_for_stop(self) -> None:
         """sc;…;x before the job stops (spec 1.4). The short id goes at once, so nothing is sent under it
-        after the stop and a late reply for it is ignored (review focus 4)."""
+        after the stop and a late reply for it is ignored."""
         k = self._k
         if k is None and self._opening is not None:
             # A handshake scope whose sc is out: ended by its short id, which only its reply gives.
@@ -872,7 +876,6 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         self._k = None
         self._suspended = True
         self._raw_write(OUT_START + f"sc;k={k};x" + BEL)
-
 
     def _message(self, cmd: str, keys: Keys, data: bytes | None = None, cache: str | None = None,
                  compress: bool | None = None, rows: int = 0) -> bool:
@@ -1139,15 +1142,15 @@ class Termpaper(Transport, ScopeState, Heartbeat):
             route = call_filter(fn, ev, report) if fn is not None else Route.PAGE
             if route is Route.PAGE:
                 self._offered[ev.seq] = ev
-            self._message("ir", [("n", n), ("r", route.value)])
+            self._message("ir", [("n", str(n)), ("r", route.value)])
             if route is not Route.PAGE:
                 self._settle_input(ev, False, typed=route is Route.CONSOLE)
 
     def _input_answer(self, keys: dict) -> None:
         """ia: the page claimed the event (y), left it (n), or did not answer in time or had gone (t)."""
-        n = keys.get("n")
+        n = decimal(keys.get("n"), 2**53)  # as ie's n
         with self._input_lock:
-            ev = self._offered.pop(int(n), None) if isinstance(n, str) and n.isdigit() else None
+            ev = self._offered.pop(n, None) if n is not None else None
             if ev is not None:
                 claimed = keys.get("c") == "y"
                 self._settle_input(ev, claimed, typed=not claimed)
@@ -1160,7 +1163,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
             # Keys are typed in the order they came: one waiting for its page holds back the keys after it.
             while self._keys_in_order and self._keys_in_order[0]._answered.is_set():
                 key = self._keys_in_order.popleft()
-                if not key._taken and getattr(key, "_typed", False):
+                if not key._taken and key._typed:
                     # A signal key left by the page, or routed to the console, does what the system would have
                     # done (RFC 7.4): raised here, not typed.
                     if key.typed in SIGNAL_KEYS:

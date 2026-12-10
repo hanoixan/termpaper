@@ -91,7 +91,7 @@ def test_fg_reopens_the_scope_and_rebuilds_once_at_the_cursor(monkeypatch):
     tp.content(0, "<b>hi</b>", cb=1)
     tstp, cont, _ = job_control(monkeypatch, tp)
     tstp(SIGTSTP, None)
-    term._reply("hr;k=1")  # a heartbeat sent under the old id before the stop gets its reply now (review focus 4)
+    term._reply("hr;k=1")  # a heartbeat sent under the old id before the stop gets its reply now: ignored
     assert not tp._rebuild_wanted.is_set()
     cont(SIGCONT, None)
     tp._service()

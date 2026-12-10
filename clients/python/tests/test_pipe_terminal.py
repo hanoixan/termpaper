@@ -241,3 +241,15 @@ def test_a_c_build_older_than_its_sources_is_stale(tmp_path):
     assert stale_build("demo", tmp_path) == [header]
     binary.unlink()
     assert stale_build("demo", tmp_path) == [binary]
+
+
+def test_a_terminal_that_never_answers_mq_still_answers_heartbeats():
+    term = PipeTerminal(None, silent=["mq"])
+    replies = []
+    term._reply = replies.append
+    term.write(msg("sc;k=AbCdEf;h"))
+    term.write(msg("mq;h=q1;r"))
+    term.write(msg("hb;k=1"))
+    term.stop(1)
+    assert [r.split(";")[0] for r in replies] == ["sr", "hr"]
+    assert ";y;" in replies[-1]

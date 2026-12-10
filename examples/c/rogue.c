@@ -21,7 +21,7 @@
 #define TILE 16      /* art pixels per tile side (tiles.html) */
 #define ATLAS_W 16   /* the atlas in tiles: its canvas is ATLAS * TILE * scale pixels, at most EX_MAX_CANVAS */
 #define ATLAS_H 12
-#define DEPTH 1      /* one level, but the status line shows the depth all the same (spec 3) */
+#define DEPTH 1      /* one level, but the status line shows the depth all the same */
 #define MAX_HP 12
 #define MAX_W 60
 #define MAX_H 20

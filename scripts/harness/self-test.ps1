@@ -111,18 +111,21 @@ Write-Watch "end alerts=$($script:alerts) leftover=$($left.Count) userTermpaperB
 # The results: the newest run of this check, every step answered, every auto step's checks passed,
 # a capture for each step that asks for one, Termpaper's log copied, and the summary written.
 $failures = New-Object System.Collections.Generic.List[string]
+$events = @()
 $runs = Join-Path $Results "windows\$Check"
 $run = Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -ge $launchedAt.AddSeconds(-5) } | Sort-Object Name | Select-Object -Last 1
 if (-not $run) {
   $failures.Add("no run folder under $runs")
+} elseif (-not (Test-Path (Join-Path $run.FullName 'log.jsonl'))) {
+  $failures.Add("no log.jsonl in $($run.FullName)")
 } else {
   $events = @(Get-Content (Join-Path $run.FullName 'log.jsonl') | ForEach-Object { $_ | ConvertFrom-Json })
   $list = Get-Content -Raw $checkFile | ConvertFrom-Json
   foreach ($type in @('run.start', 'termpaper.start', 'termpaper.hello', 'termpaper.window.ready', 'termpaper.log', 'run.end')) {
     if (-not ($events | Where-Object { $_.type -eq $type })) { $failures.Add("log.jsonl has no $type") }
   }
-  # A step kept to other platforms is not this run's.
-  # A step for the release tests only is skipped in a run without -Release (this is none).
+  # A step kept to other platforms is not this run's, and a step for the release tests only is skipped
+  # in a run without --release (this is one).
   foreach ($step in @($list.steps | Where-Object { (-not $_.platforms -or $_.platforms -contains 'windows') -and -not $_.release })) {
     if (-not ($events | Where-Object { $_.type -eq 'answer' -and $_.step -eq $step.id })) { $failures.Add("step $($step.id) has no answer") }
     if ($step.kind -eq 'auto') {
@@ -145,7 +148,7 @@ if (-not $run) {
 if ($stillUser.Count -ne $userApps.Count) { $failures.Add("a Termpaper of the user's is gone") }
 # Finish leaves nothing of the run behind: no process, and not the profile the harness made.
 if ($left.Count -gt 0) { $failures.Add("the run left $($left.Count) process(es) running") }
-if ($run) {
+if ($run -and $events) {
   $end = $events | Where-Object { $_.type -eq 'run.end' } | Select-Object -Last 1
   if ($end -and $end.profile -notlike 'removed:*') { $failures.Add("the profile was not removed: $($end.profile)") }
 }

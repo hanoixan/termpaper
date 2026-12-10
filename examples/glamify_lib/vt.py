@@ -127,6 +127,11 @@ class Screen:
         return self._wrapped[self.alt_active]
 
     @property
+    def counter(self) -> int:
+        """The latest generation given to a row: rows changed after a moment have a gen above its counter."""
+        return self._counter
+
+    @property
     def idle(self) -> bool:
         """Between sequences: nothing half read."""
         return self._state == _GROUND
@@ -198,7 +203,6 @@ class Screen:
         elif s == _ESC:
             if ch == "[":
                 self._state, self._params, self._priv, self._inter = _CSI, [], "", ""
-                self._have = False
             elif ch == "]":
                 self._state = _OSC
             elif ch in "P_^X":

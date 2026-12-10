@@ -51,7 +51,7 @@ def test_each_letter_is_a_run_over_its_block_from_a_tinted_texture_per_glyph():
 
 
 def test_the_rows_are_made_before_the_cursor_moves_down_through_them():
-    # Review focus 5: CUD does not scroll, so at the bottom of the pane a letter's lower rows would land on
+    # CUD does not scroll, so at the bottom of the pane a letter's lower rows would land on
     # its top row. Each line first prints its rows' line feeds and moves back up.
     r = banner_run("--height", "4", "Hi")
     assert after(r, "cv;k=KEY1;v=1;w=704;h=504") == ("text", "\r\n\r\n\r\n\x1b[3A")

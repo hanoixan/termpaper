@@ -179,14 +179,13 @@ case "$stage" in
       case "$dir" in *installtest*) ;; *) fail "not the test identity's: $dir" ;; esac
       if [ -d "$dir" ]; then rm -r -- "$dir"; echo "removed $dir"; fi
     done
-    for file in "$HOME/Library/Preferences/$id.plist"; do
-      if [ -f "$file" ]; then rm -- "$file"; echo "removed $file"; fi
-    done
+    prefs="$HOME/Library/Preferences/$id.plist"
+    if [ -f "$prefs" ]; then rm -- "$prefs"; echo "removed $prefs"; fi
     say 'Clean'
     ;;
 
   *)
-    sed -n '2,22p' "$0"
+    sed -n '2,20p' "$0"
     exit 2
     ;;
 esac

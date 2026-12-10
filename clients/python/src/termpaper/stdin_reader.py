@@ -111,6 +111,7 @@ class InputScanner:
         self._length = 0
 
     def held(self) -> int:
+        """Characters held for the message being read: its header and body so far."""
         return len(self._header) + self._length
 
     def holding(self) -> bool:
@@ -184,6 +185,8 @@ class InputScanner:
 
 
 class StdinReader:
+    """A thread reading stdin in raw mode: each message's body to on_frame, keys typed to on_text."""
+
     def __init__(self, on_frame: Callable[[str], None], stdin=None, on_text: Callable[[str], None] | None = None):
         self._on_frame = on_frame
         self._on_text = on_text
@@ -310,9 +313,12 @@ class StdinReader:
         if self._old_termios is not None:
             try:
                 import termios
+            except ImportError:
+                return
+            try:
                 termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self._old_termios)
-            except (ImportError, OSError, ValueError):
-                pass
+            except (termios.error, OSError, ValueError):
+                pass  # termios.error is not an OSError: a stdin that is no longer a terminal
 
     def restore_now(self) -> bool:
         """From a signal handler (POSIX): the terminal's mode from before raw mode back at once, if this
@@ -363,8 +369,8 @@ class StdinReader:
                     data = stream.read(1)
                 return data.decode("latin-1") if data else ""
             return self._read_posix()
-        except (IOError, OSError):
-            time.sleep(0.05)  # e.g. EIO while in the background
+        except OSError:
+            time.sleep(POLL_S)  # e.g. EIO while in the background
             return None
 
     def _read_posix(self) -> str | None:

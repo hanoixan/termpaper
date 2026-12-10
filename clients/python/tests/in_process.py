@@ -98,8 +98,7 @@ class InProcess:
         self.tp._frame(f"x;k={self.tp._k};v={v}:{payload}")
 
     def resume(self) -> None:
-        """Ctrl+Z, then fg: the scope ended at the stop, and the service thread rebuilds
-        (B3 spec 1.4)."""
+        """Ctrl+Z, then fg: the scope ended at the stop, and the service thread rebuilds (spec 1.4)."""
         tp = self.tp
         tp._k = None
         tp._suspended = True

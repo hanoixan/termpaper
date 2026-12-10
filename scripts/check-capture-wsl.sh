@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Linux screen capture check (spec 6.3), in WSL (WebKitGTK through WSLg):
+# The Linux screen capture check, in WSL (WebKitGTK through WSLg):
 # builds and runs examples/capture_check.rs with a target directory of its own,
 # and prints its JSON lines. Exits with its status.
 # Usage, from Windows: wsl bash scripts/check-capture-wsl.sh

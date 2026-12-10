@@ -1,9 +1,8 @@
 """drop.py against a fake terminal over its pipes (spec 5, 7.1)."""
 import json
 
+from example_scenarios import PAGE_UP
 from pipe_terminal import python_command, run
-
-PAGE_UP = ("until", "\x1b]1338;c;")
 
 
 def drop_run(*args, **kwargs):

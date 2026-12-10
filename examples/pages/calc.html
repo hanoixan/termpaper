@@ -154,7 +154,7 @@
        Grammar:
          expr   = term (('+' | '-') term)*
          term   = power (('\u00d7' | '\u00f7' | '*' | '/') power)*
-         power  = unary ('^' unary)*       (right-assoc)
+         power  = unary ('^' power)?       (right-assoc)
          unary  = '-' unary | call
          call   = ('sin' | 'cos' | 'tan' | 'log' | 'ln' | '\u221a') '(' expr ')' | atom
          atom   = number | '\u03c0' | 'e' | '(' expr ')'
@@ -233,6 +233,8 @@
         if (!expr) return;
         try {
             var r = parseExpr(expr, 0);
+            /* the whole expression, to a number: "2)3", 1/0 and sqrt(-1) are errors, not 2, Infinity or NaN */
+            if (r.pos !== expr.length || !isFinite(r.val)) throw new Error('no answer');
             var answer = r.val;
             var display = Number.isInteger(answer) ? String(answer)
                 : parseFloat(answer.toPrecision(12)).toString();

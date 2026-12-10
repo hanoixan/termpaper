@@ -259,7 +259,8 @@ int main(int argc, char **argv) {
             }
             if (!strcmp(arg, "--mode")) {
                 mode = argv[++i];
-                if (strcmp(mode, "text") && strcmp(mode, "canvas") && strcmp(mode, "mask")) return ex_fail(PROGRAM, "--mode must be text, canvas or mask");
+                if (strcmp(mode, "text") && strcmp(mode, "canvas") && strcmp(mode, "mask"))
+                    return ex_fail(PROGRAM, "--mode must be text, canvas or mask");
             } else if (!(rows_wanted = ex_parse_rows(argv[++i]))) {
                 return ex_fail(PROGRAM, "--rows must be a whole number from 1 to 1000");
             }

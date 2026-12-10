@@ -88,16 +88,20 @@ const Kit = (() => {
   const tier = () => { const q = quality(); return q < 0.3 ? 0 : q < 0.55 ? 1 : q < 0.8 ? 2 : 3; };
   /** The page's seed: its window's (Termpaper's), or the `seed` parameter, or 413. */
   const seed = () => (given && Number.isFinite(given.seed) ? given.seed >>> 0 : num('seed', 413) >>> 0);
+  /** Local milliseconds of a UTC time (milliseconds since the epoch plus the local offset then), as `now` counts. */
+  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
+  /** A time given as an ISO date or milliseconds since the epoch, as UTC ms (NaN when it is neither). */
+  const parseTime = (text) => (/^-?\d+$/.test(text) ? Number(text) : Date.parse(text));
   /** The forced time (`t`: an ISO date or milliseconds since the epoch), as the local clock reads it then. */
   const forced = (() => {
     const t = query.get('t');
     if (!t) return null;
-    const utc = /^-?\d+$/.test(t) ? Number(t) : Date.parse(t);
-    return Number.isFinite(utc) ? utc - new Date(utc).getTimezoneOffset() * 60000 : null;
+    const utc = parseTime(t);
+    return Number.isFinite(utc) ? localOf(utc) : null;
   })();
   /** The exact local time, in milliseconds since the epoch plus the local offset (or the forced time). */
   const now = () => (forced !== null ? forced
-    : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
+    : window.termpaperClock ? window.termpaperClock.now() : localOf(Date.now()));
   /**
    * When the page opened, as `now` reads (local): the `opened` parameter (an ISO date or milliseconds
    * since the epoch), or the forced time, or Termpaper's (in screen space the one every window's page
@@ -105,14 +109,14 @@ const Kit = (() => {
    */
   const openedHost = given && Number.isFinite(given.opened) ? given.opened : null;
   let openedOwn = null;
-  const localAt = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
   const opened = () => {
     const q = query.get('opened');
-    const asked = q ? (/^-?\d+$/.test(q) ? Number(q) : Date.parse(q)) : NaN;
-    if (Number.isFinite(asked)) return localAt(asked);
+    const asked = q ? parseTime(q) : NaN;
+    if (Number.isFinite(asked)) return localOf(asked);
     if (forced !== null) return forced;
-    if (given && Number.isFinite(given.opened)) return localAt(given.opened);
-    if (openedHost !== null) return localAt(openedHost);
+    // Termpaper's current word, else what it said as the page started (a later change may leave it out).
+    if (given && Number.isFinite(given.opened)) return localOf(given.opened);
+    if (openedHost !== null) return localOf(openedHost);
     if (openedOwn === null) openedOwn = now();
     return openedOwn;
   };
@@ -259,8 +263,6 @@ const Kit = (() => {
     return s / (b - a);
   });
   const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
-  /** Local milliseconds of a UTC time, as now() counts. */
-  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
   const keep = (frame) => {
     const at = localOf(frame.at || Date.now());
     if (record.length && at <= record[record.length - 1].at) return;
@@ -327,6 +329,13 @@ const Kit = (() => {
     return STRENGTH.least + (1 - STRENGTH.least) * Math.min(1, e.excess / peak);
   };
   let detected = { version: -1, events: [] };
+  /** Every onset known at `at` (local ms): the harness's probe, else the query's made-up ones, else those detected in the record. */
+  const onsetsAt = (at) => {
+    if (probe) return probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    if (forcedEvents) return forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+    return detected.events;
+  };
   /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
   const forcedEvents = (() => {
     const text = query.get('events');
@@ -361,14 +370,7 @@ const Kit = (() => {
   const eventsAt = (at) => {
     const s = amount();
     if (s <= 0) return [];
-    let list;
-    if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-    else if (forcedEvents) list = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-    else {
-      if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
-      list = detected.events;
-    }
-    return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+    return onsetsAt(at).filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
   /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
@@ -431,14 +433,7 @@ const Kit = (() => {
     const strengthNow = amount();
     const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
     if (heard) {
-      let all;
-      if (probe) all = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-      else if (forcedEvents) all = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-      else {
-        if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
-        all = detected.events;
-      }
-      all = all.filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
+      const all = onsetsAt(at).filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
       for (let i = 0; i < all.length; i++) {
         const e = all[i];
         const age = (at - e.t) / 1000;
@@ -595,14 +590,6 @@ vec3 curl(vec3 p) {
   const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 
   /**
-   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
-   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
-   * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
-   * draws within one display frame: a target larger than that is drawn a band of rows at a time, up to 16 bands),
-   * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
-   * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
-   */
-  /**
    * Renderers that draw in software, by the name the engine gives (ANGLE's names SwiftShader and WARP's
    * Microsoft Basic Render Driver; Mesa's llvmpipe, softpipe and lavapipe). The name alone: a probe with
    * failIfMajorPerformanceCaveat would take a second of the webview's few contexts.
@@ -618,15 +605,21 @@ vec3 curl(vec3 p) {
   /** Whether a page animates on software WebGL: Termpaper's setting, or the `software` parameter. */
   const softwareAllowed = () => (given && given.software === true) || flag('software');
 
+  /**
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
+   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's scale;
+   * the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it draws within
+   * one display frame: a larger target is drawn a band of rows at a time, up to 16 bands), `o.pixelated`
+   * to scale up without smoothing, `o.depth` for a depth buffer, the still picture `o.still` (CSS) for no
+   * WebGL2, and `o.setup(api)`, which returns { draw(t), resize?(w, h) } (`t` in local seconds; `w`, `h`
+   * the whole scene's size). The page listens to sound while its Sound strength is above 0.
+   */
   function start(o) {
     state.page = o.name;
     const cap = Math.max(1, o.fps || 30);
     const fps = Math.min(cap, num('fps', cap, 1, cap));
     state.fps = fps;
     const scale = num('scale', 1, 0.1, 1);
-    // The render size by quality: a page's own size (`pixels`, 640 x 360 by default) at 0.6, from a
-    // sixteenth of it at 0 (160 x 90) to 2.25 times it at 1 (960 x 540), its sides growing evenly. A page
-    // drawn on a fixed grid of its own (`lines` and `pixelated`) keeps it.
     let gl = null;
     let app = null;
     /** The time of the frame being drawn (local ms). */
@@ -727,11 +720,11 @@ vec3 curl(vec3 p) {
     // is stretched. A move of the part alone (a window moved in screen space) is drawn at once.
     const SETTLE = 300;
     let settle = 0;
-    const size = (now) => {
+    const size = (atOnce) => {
       const l = layout();
       const same = l.x1 - l.x0 === canvas.width && l.y1 - l.y0 === canvas.height && l.fw === full[0] && l.fh === full[1];
       clearTimeout(settle);
-      if (now || same || !state.width) apply(l);
+      if (atOnce || same || !state.width) apply(l);
       else settle = setTimeout(() => apply(layout()), SETTLE);
     };
     size(true);
@@ -931,7 +924,7 @@ vec3 curl(vec3 p) {
       /** The tier of work (0 to 3) the quality asks for, and the value of a list for it (`tiered(a, b, c, d)`). */
       get tier() { return tier(); },
       tiered: (...v) => v[Math.min(v.length - 1, tier())],
-      /** The four star groups' brightness at the frame's time (see starsAt), each 0.45 to about 1. */
+      /** The four star groups' brightness at the frame's time (see starsAt): each 0.42 to 0.72 at rest, lifted toward about 1.2 by onsets. */
       stars: () => {
         const v = starsAt(frameAt, seed());
         state.stars = v.map((x) => Math.round(x * 100) / 100);
@@ -1000,9 +993,9 @@ vec3 curl(vec3 p) {
     // A resize, heard or found at a frame (an engine may hold its event back): each restarts the wait.
     let seen = [innerWidth, innerHeight, window.devicePixelRatio || 1];
     const resized = () => {
-      const now = [innerWidth, innerHeight, window.devicePixelRatio || 1];
-      if (now.every((v, i) => v === seen[i])) return;
-      seen = now;
+      const current = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+      if (current.every((v, i) => v === seen[i])) return;
+      seen = current;
       if (state.gl === 'webgl2') size(false);
     };
     addEventListener('resize', resized);
@@ -1026,7 +1019,6 @@ vec3 curl(vec3 p) {
       for (let i = 0; i < px.length; i += 4) hash = Math.imul(hash ^ (px[i] | (px[i + 1] << 8) | (px[i + 2] << 16)), 0x01000193);
       return (hash >>> 0).toString(16);
     };
-    /** The canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
     /** 32 x 18 blocks' mean light, 0 to 255, of pixels `px` (`w` x `h`, RGBA). */
     const signature = (px, w, h) => {
       const sig = [];
@@ -1053,19 +1045,17 @@ vec3 curl(vec3 p) {
       for (let j = 0; j < 18; j++) { const y0 = Math.floor(j * h / 18), y1 = Math.floor((j + 1) * h / 18); block(0, y0, 8, y1); block(w - 8, y0, w, y1); }
       return out;
     };
+    /** What the canvas holds now, read back into `readBack` (reused from read to read). */
+    const readCanvas = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return readBack;
+    };
     /** The signature of what the canvas holds now. */
-    const canvasSig = () => {
-      const w = canvas.width, h = canvas.height;
-      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
-      return signature(readBack, w, h);
-    };
-    const pixelHash = () => {
-      const w = canvas.width, h = canvas.height;
-      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
-      return hashOf(readBack);
-    };
+    const canvasSig = () => signature(readCanvas(), canvas.width, canvas.height);
+    /** A hash of the canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
+    const pixelHash = () => hashOf(readCanvas());
     let capturedAt = -Infinity;
     relaid = () => { capturedAt = -Infinity; };
     const captureWhole = (at) => {
@@ -1143,7 +1133,7 @@ vec3 curl(vec3 p) {
     // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
     const probing = num('probe', 0) > 0;
     const measure = () => {
-      const at = Kit.now();
+      const at = now();
       const one = (events) => {
         probe = { events, gates: {} };
         drawAt(at);
@@ -1174,8 +1164,13 @@ vec3 curl(vec3 p) {
     // start); then each cycle the page asked for (`loop`, `phase`, `lap`) across its next wrap, a spike
     // there (`wraps`); and `smooth`: no spike of 3 or more.
     const continuing = num('continuity', 0) > 0;
+    /** A change `c` against the mean of the changes `round` it, where it changes the picture at all (over 0.08 of 255). */
+    const spikeOf = (c, round) => {
+      const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+      return c > 0.08 ? c / Math.max(near, 0.02) : 0;
+    };
     const measureContinuity = () => {
-      const at = Kit.now(), step = 1000 / fps, n = Math.round(4000 / step);
+      const at = now(), step = 1000 / fps, n = Math.round(4000 / step);
       const changes = [];
       let last = null;
       try {
@@ -1192,16 +1187,12 @@ vec3 curl(vec3 p) {
       // Each cycle the page asked for, across its next wrap (a phase scaled by a fraction, or counted
       // apart from its loop, steps there): the change over the wrap against the changes either side.
       const wraps = [];
-      const spikeOf = (c, round) => {
-        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
-        return c > 0.08 ? c / Math.max(near, 0.02) : 0;
-      };
       try {
         probe = { events: [], gates: {} };
         for (const period of [...periodsAsked].filter((v) => v * 1000 > step * 4).sort((a, b) => a - b).slice(0, 24)) {
           const ms = period * 1000;
           const from = ((((at % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
-          const wrapAt = at + Math.ceil((1 - from) * ms) ;
+          const wrapAt = at + Math.ceil((1 - from) * ms);
           const sigs = [-2, -1, 0, 1].map((i) => { drawAt(wrapAt + i * step); return canvasSig(); });
           const ch = [1, 2, 3].map((i) => sigs[i].reduce((sum, v, j) => sum + Math.abs(v - sigs[i - 1][j]), 0) / sigs[i].length);
           wraps.push({ period, spike: +spikeOf(ch[1], [ch[0], ch[2]]).toFixed(1) });
@@ -1216,8 +1207,7 @@ vec3 curl(vec3 p) {
       let spike = 0, spikeAt = -1;
       changes.forEach((c, i) => {
         const round = [changes[i - 2], changes[i - 1], changes[i + 1], changes[i + 2]].filter((v) => v !== undefined);
-        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
-        const r = c > 0.08 ? c / Math.max(near, 0.02) : 0;
+        const r = spikeOf(c, round);
         if (r > spike) { spike = r; spikeAt = i; }
       });
       state.continuity = {
@@ -1248,7 +1238,7 @@ vec3 curl(vec3 p) {
       }, Math.max(0, due - performance.now() - 4));
     };
     let heldFrom = null, lastWall = null, lastDraw = 0;
-    const frame = (now) => {
+    const frame = (stamp) => {
       raf = 0;
       if (!running) return;
       {
@@ -1259,8 +1249,8 @@ vec3 curl(vec3 p) {
       }
       resized();
       try {
-        const at = Kit.now();
-        // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
+        const at = now();
+        // How many bands: the canvas's pixels over what the page draws in a frame (at most 16).
         // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
         const per = num('slicepixels', o.slicePixels || 0, 0);
         slices = per > 0 ? Math.max(1, Math.min(16, Math.ceil(canvas.width * canvas.height / per))) : 1;
@@ -1300,11 +1290,11 @@ vec3 curl(vec3 p) {
       }
       state.drawn++;
       if (lastWall !== null) lastDraw = performance.now() - lastWall;
-      due = Math.max(due + interval, now + interval * 0.5);
+      due = Math.max(due + interval, stamp + interval * 0.5);
       plan();
     };
     // Paused while the page is hidden, or Termpaper says its window is (hide and show).
-    const follow = () => {
+    const followVisibility = () => {
       if (told || document.visibilityState === 'hidden') {
         stop();
         state.paused = true;
@@ -1316,15 +1306,15 @@ vec3 curl(vec3 p) {
         plan();
       }
     };
-    document.addEventListener('visibilitychange', follow);
+    document.addEventListener('visibilitychange', followVisibility);
     addEventListener('message', (e) => {
       if (e.source !== window.parent || !e.data) return;
       const what = e.data.termpaperBackground;
       if (what !== 'hide' && what !== 'show') return;
       told = what === 'hide';
-      follow();
+      followVisibility();
     });
-    follow();
+    followVisibility();
   }
 
   /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
@@ -1644,7 +1634,7 @@ function makeSite(seed, loop) {
     for (let v = -d * 0.42; v <= d * 0.43; v += d * 0.28) for (let u = -w * 0.42; u <= w * 0.43; u += w * 0.28) { const xx = x + cs * u - sn * v, zz = z + sn * u + cs * v; const c = gi(xx, zz); if (c < 0 || grid[c] || wet(xx, zz, 4)) return false; }
     return true;
   };
-  const findSpot = (near, rad, w, d, key) => {
+  const findSpot = (near, rad, w, d) => {
     for (let t = 0; t < 120; t++) {
       const a = R() * TAU, rr = rad * Math.sqrt(R());
       const x = near[0] + Math.cos(a) * rr, z = near[1] + Math.sin(a) * rr, rot = R() * Math.PI;
@@ -1653,7 +1643,7 @@ function makeSite(seed, loop) {
     return null;
   };
   const addLandmark = (spot, w, d, gens) => { if (spot) landmarks.push({ x: spot[0], z: spot[1], rot: spot[2], w, d, gens: gens.filter((g) => g.start < Y1) }); };
-  addLandmark(findSpot(C, 90, 46, 70, 'sacred'), 46, 70, [
+  addLandmark(findSpot(C, 90, 46, 70), 46, 70, [
     { kind: 'ziggurat', start: r(-2900, -2500), build: 30, end: r(-900, -700) },
     { kind: 'temple', start: r(-560, -420), build: 25, end: r(380, 520) },
     { kind: 'cathedral', start: r(1120, 1200), build: r(70, 160), end: Infinity },
@@ -1663,10 +1653,10 @@ function makeSite(seed, loop) {
     for (let t = 0; t < 60; t++) { const a = R() * TAU, rr = r(150, 420); const x = C[0] + Math.cos(a) * rr, z = C[1] + Math.sin(a) * rr; const h = H(x, z); if (h > bh && freeAt(x, z, 50, 50, 0)) { bh = h; best = [x, z]; } }
     if (best) { claim(best[0], best[1], 50, 50, 0.3); addLandmark([best[0], best[1], 0.3], 50, 50, [{ kind: 'castle', start: r(980, 1080), build: 25, end: r(1640, 1720) }, { kind: 'palace', start: r(1730, 1790), build: 12, end: Infinity }]); }
   }
-  addLandmark(findSpot(C, 320, 40, 40, 'dome'), 40, 40, [{ kind: 'dome', start: r(1560, 1690), build: r(20, 40), end: Infinity }]);
+  addLandmark(findSpot(C, 320, 40, 40), 40, 40, [{ kind: 'dome', start: r(1560, 1690), build: r(20, 40), end: Infinity }]);
   if (freeAt(station[0], station[1], 60, 140, stAng)) { claim(station[0], station[1], 60, 140, stAng); addLandmark([station[0], station[1], stAng], 60, 140, [{ kind: 'station', start: 1845 + r(0, 20), build: 4, end: Infinity }]); }
-  addLandmark(findSpot([C[0] + Math.cos(rad0 + 1) * CORE * 0.78, C[1] + Math.sin(rad0 + 1) * CORE * 0.78], 200, 200, 200, 'stadium'), 200, 200, [{ kind: 'stadium', start: r(1925, 1975), build: 3, end: Infinity }]);
-  addLandmark(findSpot(C, 360, 120, 120, 'arcology'), 120, 120, [{ kind: 'arcology', start: r(2170, 2230), build: 14, end: Infinity }]);
+  addLandmark(findSpot([C[0] + Math.cos(rad0 + 1) * CORE * 0.78, C[1] + Math.sin(rad0 + 1) * CORE * 0.78], 200, 200, 200), 200, 200, [{ kind: 'stadium', start: r(1925, 1975), build: 3, end: Infinity }]);
+  addLandmark(findSpot(C, 360, 120, 120), 120, 120, [{ kind: 'arcology', start: r(2170, 2230), build: 14, end: Infinity }]);
   // Rings, where the walls were, as the city passes them.
   const rings = [0.13, 0.27, 0.45, 0.7, 0.95].map((f) => f * CORE * gm);
   // A ring is first a wall (from the bronze age to the early modern city, as the town reaches it), its
@@ -1797,19 +1787,17 @@ function makeSite(seed, loop) {
   const disasters = [{ year: r(1150, 1720), x: C[0] + r(-300, 300), z: C[1] + r(-300, 300), rad: r(200, 420) }];
   if (R() < 0.45) disasters.push({ year: r(1939, 1945), x: C[0] + r(-500, 500), z: C[1] + r(-500, 500), rad: r(300, 650) });
   if (R() < 0.5) disasters.push({ year: r(-700, 300), x: C[0] + r(-200, 200), z: C[1] + r(-200, 200), rad: r(150, 300) });
-  // The settlement's radius by 20-year step (for the lots' growth and decline).
-  const steps = Math.ceil(SPAN / 20) + 1;
   const lots = [];
   const gens = { start: [], built: [], end: [], style: [], h: [], v: [] };
   /** A lot, its buildings in turn from `fromYear` (when the town reaches it), each of its date's style. */
   const makeLot = (cx, cz, lw, ld, lrot, fromYear) => {
-    const zone = Math.min(1, toC(cx, cz)[0] / (CORE * gm));
     const [d, a] = toC(cx, cz);
+    const zone = Math.min(1, d / (CORE * gm));
     const far = bankOf(cx, cz) === 0;
     const [rdist] = riverDist(cx, cz);
     const waterside = rdist < 160 || coastCoord(cx, cz) > -200;
     const railside = rails.some((pts) => pts.some((q) => Math.hypot(q[0] - cx, q[1] - cz) < 140));
-    const lot = { x: cx, z: cz, rot: lrot, w: lw, d: ld, y: H(cx, cz), dist: d, ang: a, far, zone: Math.min(1, zone), g0: gens.start.length, gn: 0, seed: R() };
+    const lot = { x: cx, z: cz, rot: lrot, w: lw, d: ld, y: H(cx, cz), dist: d, ang: a, far, zone, g0: gens.start.length, gn: 0, seed: R() };
     // Its buildings in turn, from when the town reaches it.
     let y = Math.max(fromYear, -3300 + r(0, 300));
     const cover = (yy) => radiusAt(yy, a, far) * 1.02 >= d;
@@ -1877,7 +1865,7 @@ function makeSite(seed, loop) {
   for (const lot of lots) {
     if (lot.dist < RO * 0.8 || R() > 0.45 || gardenTrees.length > 1600) continue;
     const back = lot.d / 2 + r(2, 6);
-    const x = lot.x - Math.sin(lot.rot) * back * 0 + Math.cos(lot.rot + Math.PI / 2) * back, z = lot.z + Math.sin(lot.rot + Math.PI / 2) * back;
+    const x = lot.x + Math.cos(lot.rot + Math.PI / 2) * back, z = lot.z + Math.sin(lot.rot + Math.PI / 2) * back;
     const c = grid[gi(x, z)];
     if (c === 1 || wet(x, z, 4)) continue;
     gardenTrees.push([x, H(x, z), z, r(2.2, 4.2), r(7, 13), R() < 0.15 ? 1 : 0, gens.start[lot.g0] + r(5, 40), Y1 + 1, R()]);
@@ -2030,7 +2018,7 @@ in vec3 vN;
 out vec4 o;
 uniform sampler2D uMap;
 uniform vec2 uC;
-uniform float uR, uRF, uYear, uIce, uSnow, uAutumn, uSea, uForest, uFarm, uEra;
+uniform float uR, uRF, uIce, uSnow, uAutumn, uForest, uFarm, uEra;
 uniform vec4 uPulse[4];
 uniform float uCut;
 ${COMMON}
@@ -2363,7 +2351,7 @@ in vec3 vL;
 flat in vec4 vP1, vP2, vP3;
 flat in float vRoof;
 out vec4 o;
-uniform float uLitShare, uWarmth, uHour;
+uniform float uLitShare, uWarmth;
 ${COMMON}
 ${SHADOW}
 ${NOISE}
@@ -2573,7 +2561,7 @@ void main() {
   vec3 lit = col * (uSunCol * sun + uSkyCol * (0.6 + 0.4 * n.y) * ao + vec3(0.06, 0.05, 0.04) * (1.0 - n.y) * (1.0 - uNight));
   lit += glow;
   // The future's glow by night.
-  if (mat > 13.5 && mat < 14.5 || mat > 20.5 && mat < 21.5) lit += vec3(0.3, 0.8, 1.0) * uNight * 0.2 * smoothstep(wallTop - 4.0, wallTop, v) * step(v, wallTop) * (1.0 - float(roof) - float(soffit) * 0.0) * float(vRoof < 0.5);
+  if (mat > 13.5 && mat < 14.5 || mat > 20.5 && mat < 21.5) lit += vec3(0.3, 0.8, 1.0) * uNight * 0.2 * smoothstep(wallTop - 4.0, wallTop, v) * step(v, wallTop) * float(vRoof < 0.5);
   o = vec4(fogged(lit, vW), length(vW - uEye));
 }`;
 // Trees: a crown (a dome, or a cone for a conifer) on a short trunk.
@@ -2583,7 +2571,7 @@ in vec4 aA; // x, y, z, crown radius
 in vec4 aB; // height, conifer, born, felled
 in float aS;
 uniform mat4 uVP;
-uniform float uYear, uLeaf;
+uniform float uYear;
 out vec3 vW;
 out vec3 vN;
 flat out float vKind;
@@ -2616,7 +2604,7 @@ in vec3 vN;
 flat in float vKind;
 flat in float vSeed;
 out vec4 o;
-uniform float uLeaf, uAutumn, uIce;
+uniform float uAutumn, uIce;
 ${COMMON}
 ${SHADOW}
 ${NOISE}
@@ -2950,13 +2938,12 @@ Kit.start({
       });
       const ch = [];
       const nrm = (i, j) => {
-        const p = sec[i][j], pa = sec[Math.max(0, i - 1)][j], pb = sec[Math.min(sec.length - 1, i + 1)][j];
+        const pa = sec[Math.max(0, i - 1)][j], pb = sec[Math.min(sec.length - 1, i + 1)][j];
         const qa = sec[i][Math.max(0, j - 1)], qb = sec[i][Math.min(XS.length - 1, j + 1)];
         const u = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]], v = [qb[0] - qa[0], qb[1] - qa[1], qb[2] - qa[2]];
         let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
         if (n[1] < 0) n = n.map((c) => -c);
         const l = Math.hypot(...n) || 1;
-        void p;
         return n.map((c) => c / l);
       };
       for (let i = 1; i < sec.length; i++) for (let j = 1; j < XS.length; j++) {
@@ -3092,7 +3079,6 @@ Kit.start({
         const festival = k.gate('all', 0.4);
 
         // ---- The buildings standing now: each lot's building of this date, how far it has risen.
-        let np = 0, nr = 0;
         const boxList = { data: boxData, n: 0 }, rndList = { data: rndData, n: 0 };
         const part = (list, x, y, z, rot, w, h, d, roofH, ridge, mat, prog, sd, lit, taper, variant, ov = 0) => {
           if (list.n >= MAX_PARTS) return;
@@ -3124,7 +3110,7 @@ Kit.start({
             const roofNow = (st.roof || 0) * smooth(0.85, 1, prog);
             if (st.round) {
               const dia = style === 'future' ? Math.sqrt(lot.w * lot.d) * 1.1 : Math.min(lot.w, lot.d) * 0.9;
-              part(rndList, lot.x, lot.y, lot.z, lot.rot, dia, hNow, dia, (st.roof || 0) * smooth(0.85, 1, prog) * (h / 100 + 0.5), st.cap, st.mat, prog, lot.seed, pl, st.taper ? st.taper[0] + (st.taper[1] - st.taper[0]) * v : 1, v);
+              part(rndList, lot.x, lot.y, lot.z, lot.rot, dia, hNow, dia, roofNow * (h / 100 + 0.5), st.cap, st.mat, prog, lot.seed, pl, st.taper ? st.taper[0] + (st.taper[1] - st.taper[0]) * v : 1, v);
             } else {
               const fw = lot.w * (style === 'suburban' ? 0.6 : style === 'office' ? 0.85 : 0.97), fd = lot.d * (style === 'suburban' ? 0.55 : style === 'office' ? 0.85 : 0.94);
               const ov = EAVES[style] || 0;
@@ -3192,24 +3178,24 @@ Kit.start({
             } else if (g.kind === 'temple') {
               part(boxList, lm.x, y0, lm.z, lm.rot, lm.w * 0.6, 3, lm.d * 0.8, 0, 0, 15, 1, 0.2, pl, 1, 0.3);
               part(boxList, lm.x, y0 + 3, lm.z, lm.rot, lm.w * 0.42, 11 * prog, lm.d * 0.62, 0, 0, 15, prog, 0.2, pl, 1, 0.3);
-            // The colonnade round the cella, and the roof over both, its pediments at the ends.
-            if (prog > 0.4) for (let c2 = 0; c2 < 18; c2++) {
-              const side2 = c2 < 9 ? -1 : 1, t2 = (c2 % 9) / 8 - 0.5;
-              const [x2, z2] = at(side2 * lm.w * 0.27, t2 * lm.d * 0.78);
-              part(rndList, x2, y0 + 3, z2, 0, 1.5, 11 * smooth(0.4, 0.8, prog), 1.5, 0, -1, 15, prog, 0.2, pl, 1, 0.3);
-            }
-            if (prog > 0.85) part(boxList, lm.x, y0 + 14, lm.z, lm.rot + Math.PI / 2, lm.d * 0.86, 0.9, lm.w * 0.62, 4.5, 1, 15, 1, 0.2, pl, 1, 0.3, 0.6);
+              // The colonnade round the cella, and the roof over both, its pediments at the ends.
+              if (prog > 0.4) for (let c2 = 0; c2 < 18; c2++) {
+                const side2 = c2 < 9 ? -1 : 1, t2 = (c2 % 9) / 8 - 0.5;
+                const [x2, z2] = at(side2 * lm.w * 0.27, t2 * lm.d * 0.78);
+                part(rndList, x2, y0 + 3, z2, 0, 1.5, 11 * smooth(0.4, 0.8, prog), 1.5, 0, -1, 15, prog, 0.2, pl, 1, 0.3);
+              }
+              if (prog > 0.85) part(boxList, lm.x, y0 + 14, lm.z, lm.rot + Math.PI / 2, lm.d * 0.86, 0.9, lm.w * 0.62, 4.5, 1, 15, 1, 0.2, pl, 1, 0.3, 0.6);
             } else if (g.kind === 'cathedral') {
               // The nave rises over the decades, the tower and its spire last.
               const nave = smooth(0, 0.7, prog), tower = smooth(0.4, 1, prog);
               part(boxList, lm.x, y0, lm.z, lm.rot + Math.PI / 2, lm.d * 0.95, Math.max(2, 30 * nave), lm.w * 0.42, 14 * smooth(0.6, 0.75, prog), 1, 16, nave, 0.4, pl, 1, 0.5);
-              for (let b2 = 0; b2 < 14; b2++) {
               // Buttresses down both sides of the nave.
-              const side2 = b2 < 7 ? -1 : 1, t2 = ((b2 % 7) / 6 - 0.5) * lm.d * 0.82;
-              const [x2, z2] = at(side2 * (lm.w * 0.21 + 1.2), t2);
-              part(boxList, x2, y0, z2, lm.rot, 2, Math.max(1, 22 * nave), 2.6, 3 * smooth(0.6, 0.75, prog), 0, 16, nave, 0.4, pl, 1, 0.5);
-            }
-            const [tx, tz] = at(0, lm.d * 0.42);
+              for (let b2 = 0; b2 < 14; b2++) {
+                const side2 = b2 < 7 ? -1 : 1, t2 = ((b2 % 7) / 6 - 0.5) * lm.d * 0.82;
+                const [x2, z2] = at(side2 * (lm.w * 0.21 + 1.2), t2);
+                part(boxList, x2, y0, z2, lm.rot, 2, Math.max(1, 22 * nave), 2.6, 3 * smooth(0.6, 0.75, prog), 0, 16, nave, 0.4, pl, 1, 0.5);
+              }
+              const [tx, tz] = at(0, lm.d * 0.42);
               part(boxList, tx, y0, tz, lm.rot, 12, Math.max(2, 58 * tower), 12, 46 * smooth(0.92, 1, prog), 0, 16, tower, 0.6, pl, 1, 0.5);
               const [px2, pz2] = at(0, -lm.d * 0.1);
               part(boxList, px2, y0, pz2, lm.rot, lm.w * 0.95, Math.max(2, 22 * nave), 12, 10 * smooth(0.6, 0.75, prog), 1, 16, nave, 0.45, pl, 1, 0.5);
@@ -3243,7 +3229,6 @@ Kit.start({
         }
         boxList.n = partsMemo.nb; rndList.n = partsMemo.nrd;
         const nb = boxList.n, nrd = rndList.n;
-        np = nb; nr = nrd;
         // ---- Movers now: each slot's kind by its era, along its way at its pace (onsets push those in a
         // district on: a surge), lit by night.
         // Movers and glows written straight into their buffers' data (no lists of lists each frame).
@@ -3272,9 +3257,10 @@ Kit.start({
         const paints = [[0.6, 0.08, 0.06], [0.08, 0.15, 0.35], [0.8, 0.8, 0.78], [0.1, 0.1, 0.11], [0.45, 0.47, 0.5], [0.2, 0.32, 0.18], [0.75, 0.6, 0.1]];
         const clothes = [[0.35, 0.22, 0.15], [0.2, 0.2, 0.3], [0.55, 0.5, 0.42], [0.45, 0.12, 0.1], [0.15, 0.25, 0.2], [0.7, 0.7, 0.68]];
         let carsNow = 0, peopleNow = 0, boatsNow = 0, trainsNow = 0, flyersNow = 0, herdsNow = 0;
+        // (each mover's own numbers by name: its kind's roll, color, type, paint, clothes, direction, size)
+        const RK = { k: 0, c: 1, t: 2, p: 3, cl: 4, d: 5, b: 6 };
         for (const m of S.movers) {
           if (movers.length >= MAX_MOVERS - 20) break;
-          const RK = { k: 0, c: 1, t: 2, p: 3, cl: 4, d: 5, b: 6 };
           const rs = (key) => m.rn[RK[key]];
           if (m.cls === 'road') {
             if (year < m.year) continue;
@@ -3312,7 +3298,7 @@ Kit.start({
             if (era > 2 || m.poly.len < 5) continue;
             if (rs('k') > (era === 0 ? 0.7 : 0.9)) continue;
             const s = m.phase * m.poly.len + 1.1 * (0.6 + 0.6 * m.speed) * T;
-            const [x, z, hd] = along({ ...m.poly }, s);
+            const [x, z, hd] = along(m.poly, s);
             pushMover(x, S.H(x, z), z, hd, 0.5, 0.5, 1.7, 0, clothes[Math.floor(rs('cl') * 3)], 0);
             peopleNow++;
           } else if (m.cls === 'river') {
@@ -3320,7 +3306,7 @@ Kit.start({
             const spd = era < 7 ? 1.6 : 4;
             const s = m.phase * m.poly.len + spd * (0.6 + 0.8 * m.speed) * T * (rs('d') < 0.5 ? 1 : -1);
             const [x, z, hd] = along(m.poly, s);
-            const [d2, w2] = [0, 90];
+            const w2 = 90;
             const ox = -Math.sin(hd) * m.lane * w2 * 0.5, oz = Math.cos(hd) * m.lane * w2 * 0.5;
             if (S.wet(x + ox, z + oz) === false) continue;
             const wy = Math.max(S.riverLevelAt(x, z), S.estuary ? sea : -1e4);
@@ -3329,7 +3315,6 @@ Kit.start({
             pushMover(x + ox, wy - 0.4, z + oz, hd, len, len * (era < 3 ? 0.16 : 0.24), era < 3 ? 0.7 : 2.4, 6, big ? [0.25, 0.25, 0.28] : [0.35, 0.24, 0.14], big ? 1 : 0);
             if (era >= 3 && era < 7) pushMover(x + ox, wy + 1.5, z + oz, hd, 0.4, len * 0.6, len * 0.7, 6, [0.85, 0.8, 0.7], 0);
             boatsNow++;
-            void d2;
           } else if (m.cls === 'sea') {
             if (era < 3 || rs('k') > 0.6) continue;
             const spd = era < 7 ? 3 : 7;
@@ -3419,7 +3404,6 @@ Kit.start({
         if (festival > 0.01) {
           // Lanterns along the main streets, in colors.
           let li = 0;
-          lanternsLit = 0;
           for (const p of S.pieces) {
             if (p.kind !== 2 && p.kind !== 0) continue;
             if (Math.hypot(p.ax - S.C[0], p.az - S.C[1]) > Math.min(rr, CORE) * 0.7 || year < p.year || li > 700) continue;
@@ -3553,11 +3537,9 @@ Kit.start({
           gl.uniform2f(p.u.uC, S.C[0], S.C[1]);
           gl.uniform1f(p.u.uR, rr);
           gl.uniform1f(p.u.uRF, rf);
-          gl.uniform1f(p.u.uYear, year);
           gl.uniform1f(p.u.uIce, ice);
           gl.uniform1f(p.u.uSnow, snow * (1 - ice));
           gl.uniform1f(p.u.uAutumn, autumn);
-          gl.uniform1f(p.u.uSea, sea);
           gl.uniform1f(p.u.uForest, forestLine);
           gl.uniform1f(p.u.uFarm, farm);
           gl.uniform1f(p.u.uEra, era);
@@ -3650,18 +3632,17 @@ Kit.start({
         gl.uniform2f(lens.u.uTexel, 1 / scene.w, 1 / scene.h);
         const blur = k.num('dof', 0.5, 0, 1);
         const focus = Math.hypot(eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]);
-        gl.uniform1f(lens.u.uFocus, focus);
-        gl.uniform1f(lens.u.uAperture, 4.5 * blur * scene.h / 540);
-        gl.uniform1f(lens.u.uMaxBlur, Math.max(1, 5 * blur * scene.h / 540));
-        gl.uniform1i(lens.u.uSamples, blur > 0 ? k.tiered(10, 20, 32, 48) : 1);
-        gl.bindTexture(gl.TEXTURE_2D, scene.tex);
-        gl.generateMipmap(gl.TEXTURE_2D);
-        gl.uniform1f(lens.u.uBloom, 1);
-        const fireAt = S.huts.find((hu) => hu.fire && year >= hu.from && year < hu.to);
         // The taps' spacing (px) in the blur's disc, and the mipmap that blurs to it; the bloom's levels
         // by the target's size against 540 rows (the same spread on the screen at any quality).
         const taps = blur > 0 ? k.tiered(10, 20, 32, 48) : 1;
         const maxBlur = Math.max(1, 5 * blur * scene.h / 540);
+        gl.uniform1f(lens.u.uFocus, focus);
+        gl.uniform1f(lens.u.uAperture, 4.5 * blur * scene.h / 540);
+        gl.uniform1f(lens.u.uMaxBlur, maxBlur);
+        gl.uniform1i(lens.u.uSamples, taps);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.uniform1f(lens.u.uBloom, 1);
+        const fireAt = S.huts.find((hu) => hu.fire && year >= hu.from && year < hu.to);
         const spacing = maxBlur * Math.sqrt(Math.PI / taps);
         const tapLod = clamp(Math.log2(Math.max(1, spacing * 0.75)), 0, 4);
         gl.uniform1f(lens.u.uTapLod, tapLod);

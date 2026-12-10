@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""A video from a file, as a blob (RFC 9.9, spec 4.1). Optional argument: the video file (.mp4 or .webm)."""
+"""A video from a file, as a blob (RFC 9.9, 9.10). Argument: the video file (.mp4 or .webm)."""
 import sys
 from pathlib import Path
 
 from _common import draw_in_place, start, wait
 
-# The same file from Windows, or from WSL (or Linux) through /mnt/c.
-DEFAULT = (r"C:\Users\Sean\Downloads\Big_Buck_Bunny_720_10s_5MB.mp4" if sys.platform == "win32"
-           else "/mnt/c/Users/Sean/Downloads/Big_Buck_Bunny_720_10s_5MB.mp4")
-clip = Path(sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
+if len(sys.argv) != 2:
+    print("usage: python video.py <file>: an .mp4 or .webm video to play")
+    sys.exit(1)
+clip = Path(sys.argv[1])
 if not clip.is_file():
     print(f"Video file not found: {clip}")
-    print("Give the path of an .mp4 or .webm file as the argument: python video.py <file>")
     sys.exit(1)
 mime = "video/webm" if clip.suffix.lower() == ".webm" else "video/mp4"
 

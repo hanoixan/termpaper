@@ -3,6 +3,7 @@ import json
 import os
 import random
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -99,8 +100,6 @@ def test_a_stray_header_never_holds_more_than_a_message():
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX descriptor reads")
 def test_an_undecodable_byte_does_not_end_the_reader(monkeypatch):
-    import threading
-
     read_fd, write_fd = os.pipe()
 
     class Stdin:

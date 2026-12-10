@@ -1,4 +1,4 @@
-"""Ctrl+C with a first-focus page that takes keys (RFC 7.4; the owner's answer to the review's M8): the client turns
+"""Ctrl+C with a first-focus page that takes keys (RFC 7.4): the client turns
 the system's own handling off (POSIX ISIG, Windows processed input) so the key arrives as a byte, raises the
 interrupt itself when no page keeps it, and gives the terminal its modes back after a normal exit or an exception.
 A real terminal each: a pseudo terminal on POSIX, a pseudo console (ConPTY) on Windows. Nothing takes the focus."""

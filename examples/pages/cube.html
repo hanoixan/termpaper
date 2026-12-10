@@ -16,7 +16,7 @@
         document.body.textContent = 'WebGL is not available here.';
         return;
     }
-    var speed = window.CONFIG.speed / 100;
+    var speed = ((window.CONFIG || {}).speed ?? 100) / 100;
 
     /* -- Shaders -- */
     var vsrc = [

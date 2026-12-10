@@ -98,16 +98,8 @@ static int read_text(const char *path, char **text, int *crlf, char **error) {
 }
 
 static int write_file(const char *path, const char *data, size_t len) {
-    FILE *f;
+    FILE *f = ex_fopen(path, "wb");
     int ok;
-#ifdef _WIN32
-    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-    wchar_t *wide = wn > 0 ? (wchar_t *)malloc((size_t)wn * sizeof *wide) : NULL;
-    f = wide && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, wn) == wn ? _wfopen(wide, L"wb") : NULL;
-    free(wide);
-#else
-    f = fopen(path, "wb");
-#endif
     if (!f) return 0;
     ok = fwrite(data, 1, len, f) == len;
     return fclose(f) == 0 && ok;
@@ -170,33 +162,6 @@ static int show(const char *name, const char *text) {
 
 /* ---- the program -------------------------------------------------------------------------------------- */
 
-/* The saves not yet taken, whole (an inbox item holds EX_VALUE bytes, a save up to 1 MiB): the inbox holds a
-   "save" item for each, in order. */
-typedef struct pending { struct pending *next; char json[]; } pending_t;
-static pending_t *first_save, *last_save;
-
-/* For termpaper_on: a copy of the event's data, and its item in the inbox. */
-static void on_save(unsigned item, const char *name, const char *data, void *ctx) {
-    size_t n = strlen(data);
-    pending_t *s;
-    (void)item;
-    (void)name;
-    (void)ctx;
-    if (ex_box()->count == EX_ITEMS || !(s = (pending_t *)malloc(sizeof *s + n + 1))) return;  /* as the inbox drops */
-    memcpy(s->json, data, n + 1);
-    s->next = NULL;
-    if (last_save) last_save->next = s;
-    else first_save = s;
-    last_save = s;
-    ex_push("save", "", 0);
-}
-
-static pending_t *take_save(void) {
-    pending_t *s = first_save;
-    if (s && !(first_save = s->next)) last_save = NULL;
-    return s;
-}
-
 /* The page's text in a save's data: a new string, or NULL if it has none (*oom set if out of memory). */
 static char *page_text_whole(const char *json, int *oom) {
     const char *at;
@@ -235,7 +200,7 @@ static int run(termpaper_t *tp, const char *path, const char *name, char *text, 
             dirty = 1;
             warned = 0;
         } else if (!strcmp(item.kind, "save")) {
-            pending_t *s = take_save();
+            ex_whole *s = ex_take_whole();
             char *page_text, *message, *saved, *qmessage;
             int oom = 0, ok;
             if (!s) continue;
@@ -264,7 +229,7 @@ static int run(termpaper_t *tp, const char *path, const char *name, char *text, 
     }
     free(qname);
     free(text);
-    while (first_save) free(take_save());
+    for (ex_whole *s; (s = ex_take_whole()) != NULL; ) free(s);
     if (failed) return -1;
     ex_printf("Closed %s%s", name, dirty ? "; its unsaved changes are lost.\r\n" : ".\r\n");
     return 0;
@@ -312,7 +277,7 @@ int main(int argc, char **argv) {
     } else {
         termpaper_on(tp, 0, "@loaded", ex_on_event, "loaded");
         termpaper_on(tp, 0, "dirty", ex_on_event, "dirty");
-        termpaper_on(tp, 0, "save", on_save, NULL);
+        termpaper_on(tp, 0, "save", ex_on_whole, "save");  /* a text up to 1 MiB: kept whole */
         termpaper_on(tp, 0, "quit", ex_on_event, "quit");
         termpaper_on(tp, 0, "closed", ex_on_event, "closed");
         termpaper_content_with(tp, 0, html, 0, rows - 1, &modal);

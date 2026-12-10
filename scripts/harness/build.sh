@@ -7,10 +7,8 @@
 #
 # The frontends are built with npm where there is Node; where there is none (WSL, perfbox) they must have
 # been built already, on Windows (npm run build:dev-harness and npm run build:harness-ui), and copied here
-# (scripts/harness/remote.ps1 -Action push does it). Cargo builds into the repository's target-harness, or
-# under WSL into ~/termpaper-harness-target, off the Windows drive, which is slow to build on
-# (TERMPAPER_HARNESS_TARGET names another). As tauri build
-# would, through TAURI_CONFIG and tauri's custom-protocol feature, so no Tauri CLI is needed.
+# (scripts/harness/remote.ps1 -Action push does it). Cargo builds as tauri build would, through TAURI_CONFIG
+# and tauri's custom-protocol feature, so no Tauri CLI is needed.
 #
 # The programs: <target>/termpaper/release/termpaper and <target>/harness/release/termpaper-harness, and on
 # macOS <target>/harness/release/bundle/macos/Termpaper Harness.app (started with open: scripts/harness/run.sh).
@@ -18,6 +16,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 # The builds go in the repository's target-harness (ignored by git, kept by a checkout), except under
 # WSL, where the repository is on the Windows drive and builds there are slow: ~/termpaper-harness-target.
+# TERMPAPER_HARNESS_TARGET names another.
 case "$repo" in
   /mnt/*) target="${TERMPAPER_HARNESS_TARGET:-$HOME/termpaper-harness-target}" ;;
   *) target="${TERMPAPER_HARNESS_TARGET:-$repo/target-harness}" ;;
@@ -55,6 +54,7 @@ pages_of() {
   if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
     echo "$1 was built from $commit, which this checkout does not have: build it again on Windows" >&2; exit 2
   fi
+  # The page sources: scripts/stamp-pages.mjs's PAGE_SOURCES.
   if ! git diff --quiet "$commit" HEAD -- src vendor/xterm index.html vite package.json package-lock.json \
       tsconfig.json tsconfig.build.json harness/ui harness/vite.config.ts; then
     echo "$1 was built from ${commit:0:7}, and its sources changed since (HEAD $(git rev-parse --short HEAD)): build it again on Windows" >&2; exit 2

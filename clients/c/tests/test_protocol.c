@@ -119,7 +119,7 @@ static termpaper_t *stop_while_waiting = NULL;
 #endif
 static double test_now(void) {
 #ifndef _WIN32
-    if (stop_while_waiting && !strcmp(stop_while_waiting->want, "sr")) {
+    if (stop_while_waiting && !strncmp(stop_while_waiting->want, "sr:", 3)) {
         stop_while_waiting = NULL;
         raise(SIGTSTP);
     }
@@ -860,7 +860,7 @@ static void test_job_control(void) {
     test_stops = 0;
     snprintf(old, sizeof old, "%s", tp->k);
     capture(tp, suspend_and_resume, old, got, sizeof got);
-    snprintf(want, sizeof want, "c;k=%s;i=0;cb=0;l=r:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;h=1;l=r:PGI+aGk8L2I+", old, old, tp->k, tp->k);
+    snprintf(want, sizeof want, "c;k=%s;i=0;cb=0;l=r:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;cb=0;l=r:PGI+aGk8L2I+", old, old, tp->k, tp->k);
     CHECK(strcmp(got, want) == 0, "suspend and resume: got \"%s\", want \"%s\"", got, want);
     CHECK(strcmp(old, tp->k) != 0, "the resumed scope kept its key");
     CHECK(plain_draws == 1 && resumed_draws == 1, "draws: %d plain, %d after the resume", plain_draws, resumed_draws);
@@ -886,7 +886,7 @@ static void test_job_control_handshake(void) {
     CHECK(!strcmp(tp->k, "Xk2Q9"), "the handshake gave short id \"%s\"", tp->k);
     capture(tp, suspend_and_resume_handshake, next_key, got, sizeof got);
     random_repeats = -1;
-    snprintf(want, sizeof want, "c;k=Xk2Q9;i=0;cb=0;l=r;sk=0:PGI+aGk8L2I+\nsc;k=Xk2Q9;x\nsc;k=%s;h;bc=%s\nc;k=b7RwM;i=0;h=1;l=r;sk=0:PGI+aGk8L2I+",
+    snprintf(want, sizeof want, "c;k=Xk2Q9;i=0;cb=0;l=r;sk=0:PGI+aGk8L2I+\nsc;k=Xk2Q9;x\nsc;k=%s;h;bc=%s\nc;k=b7RwM;i=0;cb=0;l=r;sk=0:PGI+aGk8L2I+",
              next_key, tp__blob_token());
     CHECK(strcmp(got, want) == 0, "suspend and resume, handshake: got \"%s\", want \"%s\"", got, want);
     CHECK(!strcmp(tp->k, "b7RwM"), "the resumed scope's short id is \"%s\"", tp->k);
@@ -918,7 +918,7 @@ static void test_held_back_content(void) {
     termpaper_set_output(tp, stdout);
     for (size_t i = 0; i < n; i++) rows += raw[i] == '\n';
     bodies(raw, got, sizeof got);
-    snprintf(want, sizeof want, "c;k=%s;i=0;cb=0:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;h=1:PGI+aGk8L2I+\nc;k=%s;i=1;h=2;l=r:PGI+aGk8L2I+",
+    snprintf(want, sizeof want, "c;k=%s;i=0;cb=0:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;cb=0:PGI+aGk8L2I+\nc;k=%s;i=1;cb=1;l=r:PGI+aGk8L2I+",
              old, old, tp->k, tp->k, tp->k);
     CHECK(strcmp(got, want) == 0, "held back: got \"%s\", want \"%s\"", got, want);
     CHECK(rows == 4, "held back: %lu rows, want 1 before the stop and 3 replayed", (unsigned long)rows);
@@ -1995,17 +1995,14 @@ static void test_heartbeat_keeps_the_match(void) {
 /* RFC 6.5: an hb unanswered for TP_HR_TIMEOUT_MS rebuilds; an hr in time does not. */
 static void test_heartbeat_timeout(void) {
     termpaper_t *tp = interactive_scope();
-    char body[32];
     tp__beat(tp);
     tp->beat_since -= TP_HR_TIMEOUT_MS - 1000;
     tp__beat(tp);
     CHECK(!tp->want_rebuild, "rebuilt before the timeout");
-    snprintf(body, sizeof body, "hr;k=1");
     tp->beat_since -= 2000;
     tp__beat(tp);
     CHECK(tp->want_rebuild, "no rebuild after %g ms without an hr", TP_HR_TIMEOUT_MS);
     termpaper_close(tp);
-    (void)body;
 }
 
 /* RFC 6.5: at most TP_MAX_SENT hashes are kept. */
@@ -2036,6 +2033,59 @@ static void test_error_replies(void) {
     termpaper_close(tp);
 }
 
+/* An event's name is JSON-escaped as Python's json.dumps escapes it: quotes, backslashes, control characters and
+   every character past ASCII (a byte that is not UTF-8 as U+FFFD), so the x payload stays a JSON object. */
+typedef struct { int canvas; const char *name; } event_arg;
+static void send_event(termpaper_t *tp, const void *arg) {
+    const event_arg *a = (const event_arg *)arg;
+    if (a->canvas) termpaper_send_canvas(tp, 2, a->name, "1");
+    else termpaper_send(tp, 3, a->name, NULL);
+}
+static void test_send_escapes_the_name(void) {
+    static const struct { int canvas; const char *name, *keys, *json; } CASES[] = {
+        { 0, "click", "x;k=1;i=3", "{\"name\":\"click\",\"data\":null}" },
+        { 1, "say \"hi\"\\\n", "x;k=1;v=2", "{\"name\":\"say \\\"hi\\\"\\\\\\n\",\"data\":1}" },
+        { 0, "caf\xc3\xa9 \xf0\x9f\x98\x80\x01", "x;k=1;i=3", "{\"name\":\"caf\\u00e9 \\ud83d\\ude00\\u0001\",\"data\":null}" },
+        { 0, "bad\xff", "x;k=1;i=3", "{\"name\":\"bad\\ufffd\",\"data\":null}" },
+    };
+    for (size_t i = 0; i < COUNT(CASES); i++) {
+        termpaper_t *tp = interactive_scope();
+        event_arg a = { CASES[i].canvas, CASES[i].name };
+        char got[512], json[512];
+        const char *colon;
+        size_t n = 0;
+        capture(tp, send_event, &a, got, sizeof got);
+        colon = strchr(got, ':');
+        if (colon) n = tp__b64_decode(colon + 1, (unsigned char *)json);
+        json[n] = '\0';
+        CHECK(colon && strlen(CASES[i].keys) == (size_t)(colon - got) && !strncmp(got, CASES[i].keys, (size_t)(colon - got))
+              && !strcmp(json, CASES[i].json), "event %lu: got \"%s\" (%s)", (unsigned long)i, got, json);
+        termpaper_close(tp);
+    }
+}
+
+/* An event's name from the terminal, unescaped: a surrogate pair is one character; a \u escape without four hex
+   digits is '?' and the characters after it. */
+static void test_event_names_unescaped(void) {
+    static const struct { const char *json, *name; } CASES[] = {
+        { "{\"name\":\"\\ud83d\\ude00\",\"data\":1}", "\xf0\x9f\x98\x80" },
+        { "{\"name\":\"a\\u00\",\"data\":1}", "a?00" },
+        { "{\"name\":\"\\ud83d\\ude0\",\"data\":1}", "\xed\xa0\xbd?de0" },
+    };
+    for (size_t i = 0; i < COUNT(CASES); i++) {
+        termpaper_t *tp = interactive_scope();
+        char *b64 = tp__b64_encode((const unsigned char *)CASES[i].json, strlen(CASES[i].json));
+        char body[256];
+        x_seen = 0;
+        termpaper_on(tp, 0, CASES[i].name, on_x, NULL);
+        snprintf(body, sizeof body, "x;k=1;i=0:%s", b64 ? b64 : "");
+        free(b64);
+        tp__handle(tp, body);
+        CHECK(x_seen == 1, "event name %lu: %d calls", (unsigned long)i, x_seen);
+        termpaper_close(tp);
+    }
+}
+
 /* RFC 5.2: the version and features of a metadata reply. */
 static void test_metadata_version(void) {
     termpaper_metadata_t m;
@@ -2061,6 +2111,8 @@ int main(void) {
     test_sent_list_is_bounded();
     test_error_replies();
     test_metadata_version();
+    test_send_escapes_the_name();
+    test_event_names_unescaped();
 
     for (size_t i = 0; i < COUNT(FNV_SINGLE); i++) {
         hex64(termpaper_fnv(TERMPAPER_FNV_BASIS, FNV_SINGLE[i].text, strlen(FNV_SINGLE[i].text)), text);
@@ -2118,7 +2170,7 @@ int main(void) {
         CHECK(n > 0 && strcmp(out, ENCODE[i].wire) == 0, "encode %s", ENCODE[i].cmd);
     }
 
-        {
+    {
         termpaper_t *tp = termpaper_open(0);
         char want[1024], got[1024], raw[4096];
         for (int i = 0; i < (int)COUNT(CLIENTS); i++) {

@@ -15,8 +15,7 @@
 # head, and its exit status is the run's: 0 passed, 1 failed, 3 the watch stopped it.
 #
 # -Stop ends the newest run early: it writes its report from what it has collected (the run's STOP file).
-# Ctrl+C in a -Wait run does the same.
-# Finish in the harness's window does the same. -Report reads a run's folder again and writes its report.
+# Ctrl+C in a -Wait run, and Finish in the harness's window, do the same. -Report reads a run's folder again and writes its report.
 #
 # The results: <Results>\<Platform>\soak\<stamp>\report.md (harness-results in the repository by default),
 # with samples.jsonl, log.jsonl, soak-run.json, analysis.json and termpaper.log.
@@ -42,6 +41,7 @@ if (-not $Results) { $Results = Join-Path $repo 'harness-results' }
 $harness = Join-Path $repo 'harness\target\release\termpaper-harness.exe'
 
 if ($Report) {
+  if (-not (Test-Path $harness)) { Write-Error "missing: $harness (build with scripts\harnessuild.ps1)" }
   & $harness --soak-report $Report | Out-Host
   exit $LASTEXITCODE
 }

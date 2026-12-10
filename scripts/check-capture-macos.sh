@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The macOS screen capture check (spec 6.3), run on the user's Mac over SSH:
+# The macOS screen capture check, run on the user's Mac over SSH:
 # copies src-tauri to ~/termpaper-b3-check there (git archive of the working
 # tree, so no target dir), builds and runs examples/capture_check.rs (Rust is in
 # ~/.cargo on the Mac), prints its JSON lines, then deletes that folder.

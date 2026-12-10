@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""termpaper.drawHTML (spec 4.2): styled HTML drawn into a canvas as a static snapshot."""
+"""termpaper.drawHTML (RFC 9.10): styled HTML drawn into a canvas as a static snapshot."""
 import json
 
 from _common import draw_in_place, start, wait

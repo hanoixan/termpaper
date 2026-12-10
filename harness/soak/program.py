@@ -61,14 +61,16 @@ def picture(width: int = 64, height: int = 48) -> bytes:
 def tty_modes():
     """The terminal's modes now (POSIX), to put back after the program: one that dies without restoring
     them (die_mid_run.py ends with os._exit, as a killed program) leaves the tty raw, echo off, and the
-    shell's next read gets no echo and no line end (WSL and perfbox, proof run 3). A shell such as zsh does
+    shell's next read gets no echo and no line end (seen on WSL and on a Linux desktop). A shell such as zsh does
     the same for the programs it runs; bash's read does not."""
     try:
         import termios
-
-        return termios, termios.tcgetattr(sys.stdin.fileno())
-    except (ImportError, OSError, ValueError):
+    except ImportError:
         return None
+    try:
+        return termios, termios.tcgetattr(sys.stdin.fileno())
+    except (termios.error, OSError, ValueError):
+        return None  # not a terminal
 
 
 def run(tag: str, script: str, args: list[str]) -> int:
@@ -87,7 +89,7 @@ def run(tag: str, script: str, args: list[str]) -> int:
         termios, saved = modes
         try:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
-        except (OSError, ValueError):
+        except (termios.error, OSError, ValueError):
             pass
     while True:
         try:

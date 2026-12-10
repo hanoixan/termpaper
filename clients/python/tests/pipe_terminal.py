@@ -109,7 +109,9 @@ class PipeTerminal(FakeTerminal):
     def __init__(self, proc: subprocess.Popen | None, consent: str = "y", silent=()):
         super().__init__(consent)
         self.proc = proc
-        self.silent = set(silent)  # commands it never answers (a terminal that stopped replying)
+        # Commands it never answers (a terminal that stopped replying). Not FakeTerminal.silent, which
+        # leaves every hb unanswered: a terminal that drops mq still answers heartbeats.
+        self.unanswered = set(silent)
         self.raw = ""
         self.changed = threading.Condition()
         self._writes: queue.Queue = queue.Queue()
@@ -126,7 +128,7 @@ class PipeTerminal(FakeTerminal):
 
     def _handle(self, body: str) -> None:
         parsed = parse(body)
-        if parsed is not None and parsed[0] in self.silent:
+        if parsed is not None and parsed[0] in self.unanswered:
             return
         super()._handle(body)
 
@@ -202,10 +204,17 @@ class Result:
 def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = None, silent=(),
         timeout: float = 20.0) -> Result:
     """Run `command` against a PipeTerminal, take `steps`, and wait for it to exit. The terminal never
-    answers the commands in `silent`. A step ("signal", "SIGINT") sends the program that signal (POSIX:
-    Ctrl+C); ("event", v, name, data) is an event from canvas v's page, ("item-event", i, name, data) one
-    from content item i's, and ("end", i) ends content item i; ("lapse",) lapses the scope, so the program rebuilds at its next heartbeat; ("refuse", v,
-    name) refuses canvas v's blob `name` twice, so the client gives it up (blob-error)."""
+    answers the commands in `silent`. Steps:
+
+    ("until", text)             wait until the program has written `text` (since the last input step)
+    ("keys", text)              type `text`
+    ("signal", name)            send the program that signal (POSIX: "SIGINT" is Ctrl+C)
+    ("pause", seconds)          wait
+    ("event", v, name, data)    an event from canvas v's page
+    ("item-event", i, ...)      an event from content item i's page
+    ("end", i)                  the terminal ends content item i
+    ("lapse",)                  the scope lapses, so the program rebuilds at its next heartbeat
+    ("refuse", v, name)         canvas v's blob `name` refused twice, so the client gives it up (blob-error)"""
     env = dict(os.environ, PYTHONPATH=str(ROOT / "clients" / "python" / "src"), PYTHONIOENCODING="utf-8",
                PYTHONUNBUFFERED="1")
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

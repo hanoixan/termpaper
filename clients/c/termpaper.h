@@ -669,12 +669,6 @@ static size_t tp__fread(void *buf, size_t n, FILE *f, int *error) {
 
 /* ---- message grammar ----------------------------------------------------- */
 
-static int tp__token(const char *s) {
-    if (!*s) return 0;
-    for (; *s; s++) if ((unsigned char)*s < 0x20 || (unsigned char)*s > 0x7e) return 0;
-    return 1;
-}
-
 /* RFC 3.1 key: one to three lowercase letters. */
 static int tp__key_ok(const char *s) {
     size_t i = 0;
@@ -832,6 +826,20 @@ int termpaper_json_bool(const char *json, const char *name) {
     return -1;
 }
 
+/* Code point u (below 0x110000) as UTF-8 into b: its length, 1 to 4. */
+static int tp__utf8_put(unsigned long u, unsigned char *b) {
+    if (u < 0x80) { b[0] = (unsigned char)u; return 1; }
+    if (u < 0x800) { b[0] = (unsigned char)(0xC0 | (u >> 6)); b[1] = (unsigned char)(0x80 | (u & 0x3F)); return 2; }
+    if (u < 0x10000) {
+        b[0] = (unsigned char)(0xE0 | (u >> 12)); b[1] = (unsigned char)(0x80 | ((u >> 6) & 0x3F));
+        b[2] = (unsigned char)(0x80 | (u & 0x3F));
+        return 3;
+    }
+    b[0] = (unsigned char)(0xF0 | (u >> 18)); b[1] = (unsigned char)(0x80 | ((u >> 12) & 0x3F));
+    b[2] = (unsigned char)(0x80 | ((u >> 6) & 0x3F)); b[3] = (unsigned char)(0x80 | (u & 0x3F));
+    return 4;
+}
+
 /* The \uXXXX at p (p at the u), before `end`: the code unit, or -1 if four hex digits do not follow. */
 static long tp__json_hex(const char *p, const char *end) {
     long v = 0;
@@ -873,15 +881,7 @@ int termpaper_json_string(const char *json, const char *name, char *out, size_t 
                     v += 6;
                 }
                 if (u == 0 || (u >= 0xD800 && u <= 0xDFFF)) b[0] = 0xFF;
-                else if (u < 0x80) b[0] = (unsigned char)u;
-                else if (u < 0x800) { b[0] = (unsigned char)(0xC0 | (u >> 6)); b[1] = (unsigned char)(0x80 | (u & 0x3F)); bl = 2; }
-                else if (u < 0x10000) {
-                    b[0] = (unsigned char)(0xE0 | (u >> 12)); b[1] = (unsigned char)(0x80 | ((u >> 6) & 0x3F));
-                    b[2] = (unsigned char)(0x80 | (u & 0x3F)); bl = 3;
-                } else {
-                    b[0] = (unsigned char)(0xF0 | (u >> 18)); b[1] = (unsigned char)(0x80 | ((u >> 12) & 0x3F));
-                    b[2] = (unsigned char)(0x80 | ((u >> 6) & 0x3F)); b[3] = (unsigned char)(0x80 | (u & 0x3F)); bl = 4;
-                }
+                else bl = tp__utf8_put((unsigned long)u, b);
                 break;
             }
             default: b[0] = (unsigned char)*v;
@@ -1561,17 +1561,53 @@ static void tp__blobs_new_scope(termpaper_t *tp, const char *bh) {
     for (size_t i = 0; i < tp->n_blobs; i++) tp->blobs[i].answered[0] = '\0';
 }
 
-/* JSON text of a string; names and errors are short and printable. */
-static void tp__json_text(char *out, size_t cap, const char *s) {
-    size_t o = 0;
-    if (cap < 3) return;
-    out[o++] = '"';
-    for (; *s && o + 3 < cap; s++) {
-        if (*s == '"' || *s == '\\') out[o++] = '\\';
-        out[o++] = *s;
+/* The UTF-8 character at p: its code point, and *len its bytes; U+FFFD for a byte that does not start one. */
+static unsigned long tp__utf8_get(const unsigned char *p, int *len) {
+    int n = p[0] < 0x80 ? 1 : p[0] >= 0xC2 && p[0] <= 0xDF ? 2 : p[0] >= 0xE0 && p[0] <= 0xEF ? 3 : p[0] >= 0xF0 && p[0] <= 0xF4 ? 4 : 0;
+    unsigned long u = n == 1 ? p[0] : n ? (unsigned long)(p[0] & (0x7F >> n)) : 0;
+    for (int k = 1; k < n; k++) {
+        if ((p[k] & 0xC0) != 0x80) { n = 0; break; }
+        u = u << 6 | (p[k] & 0x3F);
     }
-    out[o++] = '"';
-    out[o] = '\0';
+    if (n == 0 || (n == 3 && (u < 0x800 || (u >= 0xD800 && u <= 0xDFFF))) || (n == 4 && (u < 0x10000 || u > 0x10FFFF))) {
+        *len = 1;
+        return 0xFFFD;
+    }
+    *len = n;
+    return u;
+}
+
+/* `s` (UTF-8) as a JSON string, quotes included, escaped as Python's json.dumps escapes it (ensure_ascii: every
+   character past ASCII as \uXXXX), into `out` (cap bytes, NUL-ended; NULL to measure). Its length, as snprintf. */
+static size_t tp__json_quote(char *out, size_t cap, const char *s) {
+    const unsigned char *p = (const unsigned char *)s;
+    char esc[16];
+    size_t o = 0;
+#define TP__PUT(text) do { const char *t_ = (text); for (; *t_; t_++, o++) if (o + 1 < cap) out[o] = *t_; } while (0)
+    TP__PUT("\"");
+    while (*p) {
+        int n;
+        unsigned long u = tp__utf8_get(p, &n);
+        p += n;
+        if (u == '"') TP__PUT("\\\"");
+        else if (u == '\\') TP__PUT("\\\\");
+        else if (u == '\n') TP__PUT("\\n");
+        else if (u == '\r') TP__PUT("\\r");
+        else if (u == '\t') TP__PUT("\\t");
+        else if (u == '\b') TP__PUT("\\b");
+        else if (u == '\f') TP__PUT("\\f");
+        else if (u >= 0x20 && u < 0x80) { esc[0] = (char)u; esc[1] = '\0'; TP__PUT(esc); }
+        else if (u < 0x10000) { snprintf(esc, sizeof esc, "\\u%04lx", u); TP__PUT(esc); }
+        else {
+            u -= 0x10000;
+            snprintf(esc, sizeof esc, "\\u%04lx\\u%04lx", 0xD800 + (u >> 10), 0xDC00 + (u & 0x3FF));
+            TP__PUT(esc);
+        }
+    }
+    TP__PUT("\"");
+#undef TP__PUT
+    if (cap) out[o < cap ? o : cap - 1] = '\0';
+    return o;
 }
 
 static void tp__blob_remove(termpaper_t *tp, size_t i) {
@@ -1585,8 +1621,8 @@ static void tp__blob_remove(termpaper_t *tp, size_t i) {
 static void tp__blob_give_up(termpaper_t *tp, size_t i, const char *key, const char *value) {
     char name[140], text[140], json[320];
     unsigned v = (unsigned)tp->blobs[i].v;
-    tp__json_text(name, sizeof name, tp->blobs[i].name);
-    tp__json_text(text, sizeof text, value);
+    tp__json_quote(name, sizeof name, tp->blobs[i].name);
+    tp__json_quote(text, sizeof text, value);
     snprintf(json, sizeof json, "{\"name\":%s,\"%s\":%s}", name, key, text);
     tp__blob_remove(tp, i);
     tp__dispatch(tp, 'v', v, "blob-error", json);
@@ -1768,11 +1804,9 @@ static tp__blob *tp__blob_slot(termpaper_t *tp, int v, const char *name, const c
     return b;
 }
 
-/* A key value: printable, and none of the characters the message grammar gives a meaning. */
+/* A key value of at most `max` characters (RFC 3.1's value grammar). */
 static int tp__value_ok(const char *s, size_t max) {
-    size_t n = strlen(s);
-    if (n < 1 || n > max || !tp__token(s)) return 0;
-    return strpbrk(s, ";=:") == NULL;
+    return strlen(s) <= max && tp__value_grammar(s);
 }
 
 /* A blob name: 1-64 of 0-9 A-Z a-z . _ - (RFC 9.9). The terminal echoes it in be, into stdin. */
@@ -1860,31 +1894,17 @@ static size_t tp__json_unquote(const char *s, size_t len, char *out) {
         case 'r': out[o++] = '\r'; break;
         case 't': out[o++] = '\t'; break;
         case 'u': {
-            unsigned long cp = 0;
-            int ok = i + 4 < len;
-            for (int k = 1; ok && k <= 4; k++) {
-                char h = s[i + k];
-                cp = cp * 16 + (unsigned long)(h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : (ok = 0));
-            }
-            if (!ok) { out[o++] = '?'; break; }
+            const char *end = s + len - 1;  /* the closing quote */
+            long cp = tp__json_hex(s + i, end), lo;
+            if (cp < 0) { out[o++] = '?'; break; }
             i += 4;
-            /* a surrogate pair: 😀 */
-            if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 < len && s[i + 1] == '\\' && s[i + 2] == 'u') {
-                char hex[5];
-                unsigned long lo;
-                memcpy(hex, s + i + 3, 4);
-                hex[4] = '\0';
-                lo = strtoul(hex, NULL, 16);
-                if (lo >= 0xDC00 && lo <= 0xDFFF) { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); i += 6; }
+            /* a surrogate pair: \uD83D\uDE00 is U+1F600 */
+            if (cp >= 0xD800 && cp <= 0xDBFF && end - (s + i) > 2 && s[i + 1] == '\\' && s[i + 2] == 'u'
+                && (lo = tp__json_hex(s + i + 2, end)) >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                i += 6;
             }
-            if (cp < 0x80) out[o++] = (char)cp;
-            else if (cp < 0x800) { out[o++] = (char)(0xC0 | (cp >> 6)); out[o++] = (char)(0x80 | (cp & 0x3F)); }
-            else if (cp < 0x10000) {
-                out[o++] = (char)(0xE0 | (cp >> 12)); out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[o++] = (char)(0x80 | (cp & 0x3F));
-            } else {
-                out[o++] = (char)(0xF0 | (cp >> 18)); out[o++] = (char)(0x80 | ((cp >> 12) & 0x3F));
-                out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[o++] = (char)(0x80 | (cp & 0x3F));
-            }
+            o += (size_t)tp__utf8_put((unsigned long)cp, (unsigned char *)out + o);
             break;
         }
         default: out[o++] = c; break;  /* \" \\ \/ */
@@ -2899,29 +2919,42 @@ int termpaper_content_placed(termpaper_t *tp, unsigned i, const char *html, int 
     return tp->available ? 0 : -1;
 }
 
-void termpaper_send(termpaper_t *tp, unsigned i, const char *name, const char *data_json) {
+/* x to content item or canvas `id` (kind 'i' or 'v'): {"name": name, "data": data_json}. */
+static void tp__send_event(termpaper_t *tp, char kind, unsigned id, const char *name, const char *data_json) {
     char keys[24];
     char *json;
-    size_t cap;
+    size_t quoted, cap;
     if (!tp || !tp->interactive || !name) return;
-    cap = strlen(name) + (data_json ? strlen(data_json) : 4) + 32;
+    quoted = tp__json_quote(NULL, 0, name);
+    cap = quoted + (data_json ? strlen(data_json) : 4) + 20;
     json = (char *)malloc(cap);
     if (!json) return;
-    snprintf(json, cap, "{\"name\":\"%s\",\"data\":%s}", name, data_json ? data_json : "null");
-    snprintf(keys, sizeof keys, ";i=%u", i);
+    memcpy(json, "{\"name\":", 8);
+    tp__json_quote(json + 8, quoted + 1, name);
+    snprintf(json + 8 + quoted, cap - 8 - quoted, ",\"data\":%s}", data_json ? data_json : "null");
+    snprintf(keys, sizeof keys, ";%c=%u", kind, id);
     tp__message(tp, "x", keys, keys, (const unsigned char *)json, strlen(json), NULL, 0);
     free(json);
 }
 
-void termpaper_on(termpaper_t *tp, unsigned i, const char *name, termpaper_event_cb cb, void *ctx) {
+/* A listener for events from content item or canvas `id` (kind 'i' or 'v'). */
+static void tp__listen(termpaper_t *tp, char kind, unsigned id, const char *name, termpaper_event_cb cb, void *ctx) {
     tp__listener *l;
     if (!tp || !name || !cb || tp->n_listeners == TP_MAX_LISTENERS) return;
     l = &tp->listeners[tp->n_listeners++];
-    l->kind = 'i';
-    l->item = i;
+    l->kind = kind;
+    l->item = id;
     snprintf(l->name, sizeof l->name, "%s", name);
     l->cb = cb;
     l->ctx = ctx;
+}
+
+void termpaper_send(termpaper_t *tp, unsigned i, const char *name, const char *data_json) {
+    tp__send_event(tp, 'i', i, name, data_json);
+}
+
+void termpaper_on(termpaper_t *tp, unsigned i, const char *name, termpaper_event_cb cb, void *ctx) {
+    tp__listen(tp, 'i', i, name, cb, ctx);
 }
 
 void termpaper_on_error(termpaper_t *tp, termpaper_error_cb cb, void *ctx) {
@@ -3101,28 +3134,11 @@ void termpaper_draw_rect(termpaper_t *tp, int t, const char *keys) {
 }
 
 void termpaper_send_canvas(termpaper_t *tp, unsigned v, const char *name, const char *data_json) {
-    char keys[24];
-    char *json;
-    size_t cap;
-    if (!tp || !tp->interactive || !name) return;
-    cap = strlen(name) + (data_json ? strlen(data_json) : 4) + 32;
-    json = (char *)malloc(cap);
-    if (!json) return;
-    snprintf(json, cap, "{\"name\":\"%s\",\"data\":%s}", name, data_json ? data_json : "null");
-    snprintf(keys, sizeof keys, ";v=%u", v);
-    tp__message(tp, "x", keys, keys, (const unsigned char *)json, strlen(json), NULL, 0);
-    free(json);
+    tp__send_event(tp, 'v', v, name, data_json);
 }
 
 void termpaper_on_canvas(termpaper_t *tp, unsigned v, const char *name, termpaper_event_cb cb, void *ctx) {
-    tp__listener *l;
-    if (!tp || !name || !cb || tp->n_listeners == TP_MAX_LISTENERS) return;
-    l = &tp->listeners[tp->n_listeners++];
-    l->kind = 'v';
-    l->item = v;
-    snprintf(l->name, sizeof l->name, "%s", name);
-    l->cb = cb;
-    l->ctx = ctx;
+    tp__listen(tp, 'v', v, name, cb, ctx);
 }
 
 int termpaper_metadata(termpaper_t *tp, const char *flags, termpaper_metadata_t *out, double timeout_sec) {
@@ -3137,7 +3153,6 @@ int termpaper_metadata(termpaper_t *tp, const char *flags, termpaper_metadata_t 
     tp__flags(flags, f, sizeof f);
     snprintf(body, sizeof body, "mq;h=%s%s", h, f);
     tp__write_body(tp, body, 0);
-    fflush(tp->out);
     snprintf(want, sizeof want, "mr:%s", h);
     got = tp__wait(tp, want, timeout_sec * 1000.0);
     if (!was_raw) tp__restore(tp);

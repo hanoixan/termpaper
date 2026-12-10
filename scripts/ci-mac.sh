@@ -2,8 +2,8 @@
 # The macOS checks, run on a Mac in a checkout of the repo: the frontend (types, tests, lint), the
 # Rust crate's macOS build (format, clippy, tests, which compile capture.rs's macOS module and
 # pty.rs's foreground watch), with the dev-harness feature too, the dev harness's own crates
-# (harness/), a release frontend with none of the harness, the Python client's tests, the C client's vectors and the C examples'
-# builds and parity. It launches no window. Each step runs even when one before it failed, with a
+# (harness/), a release frontend with none of the harness, the Python client's tests, the C client's
+# vectors and the C examples' builds and parity. It launches no window. Each step runs even when one before it failed, with a
 # time limit past which it is killed with everything it started (ci-step-limit.pl); the exit status
 # is 1 if any failed, 2 if something it needs is missing.
 #

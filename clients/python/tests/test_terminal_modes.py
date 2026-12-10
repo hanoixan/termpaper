@@ -1,7 +1,10 @@
 """terminal_modes(on, off): modes a program turns on are off while it is stopped and after it ends."""
 import os
+import re
+import select
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -122,8 +125,6 @@ def test_a_ctrl_z_inside_a_frame_turns_the_modes_off_after_the_frame(monkeypatch
 
 
 def test_a_ctrl_z_while_another_thread_writes_waits_for_its_frame(monkeypatch):
-    import threading
-
     term, tp = connect()
     calls = posix_signals(monkeypatch)
     tp.terminal_modes(ON, OFF)
@@ -195,8 +196,6 @@ while True:
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX job control")
 def test_ctrl_z_turns_the_modes_off_before_the_job_stops_and_fg_turns_them_on():
     import pty
-    import re
-    import select
 
     src = str(Path(__file__).resolve().parents[1] / "src")
     pid, fd = pty.fork()

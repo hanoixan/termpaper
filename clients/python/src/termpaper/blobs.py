@@ -74,4 +74,5 @@ class BlobSource:
                 yield chunk
 
     def read(self) -> bytes:
+        """All the bytes at once."""
         return self.data if self.data is not None else Path(self.path).read_bytes()

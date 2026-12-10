@@ -3,9 +3,8 @@ import json
 
 import pytest
 
+from example_scenarios import PAGE_UP
 from pipe_terminal import python_command, run
-
-PAGE_UP = ("until", "\x1b]1338;c;")
 
 
 def sysmon_run(*args, **kwargs):

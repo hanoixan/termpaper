@@ -109,12 +109,11 @@ main { flex: 1; overflow-y: auto; padding: 8px 10px; }
 .failures .title { font-weight: 600; }
 
 .gutter { flex: none; width: 30px; display: flex; justify-content: center; padding-top: 1px; }
-.gutter .run, .gutter .hand {
+.gutter .hand {
   width: 28px; height: 28px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: 50%;
 }
-.gutter .run { color: var(--accent); }
 .gutter .hand { color: var(--muted); border: 1px dashed var(--line); }
 .gutter svg { width: 16px; height: 16px; fill: currentColor; }
 

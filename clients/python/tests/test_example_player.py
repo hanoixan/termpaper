@@ -86,7 +86,7 @@ def test_keys_become_page_messages_and_time_events_the_status_line(clip):
 
 
 def test_keys_the_page_passes_on_work_like_typed_keys(clip):
-    # Review focus 2: a click on the picture gives the page the keyboard; its keys come back as key events.
+    # A click on the picture gives the page the keyboard; its keys come back as key events.
     typed = player(clip, steps=[*START, ("keys", " mq")])
     passed = player(clip, steps=[*START, ("event", 1, "key", {"key": " "}), ("event", 1, "key", {"key": "m"}),
                                  ("event", 1, "key", {"key": "q"})])

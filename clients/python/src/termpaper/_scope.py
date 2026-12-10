@@ -6,12 +6,16 @@ time, so a test that replaces it there still takes effect here.
 """
 from __future__ import annotations
 
+import re
 import threading
 
 from .fnv import BASIS, fnv_hex, fnv_update
 from .wire import Keys
 
-_NUMERIC = {"wh": int, "ww": int, "r": int, "c": int, "cw": float, "ch": float, "dpr": float}
+_WHOLE = ("wh", "ww", "r", "c")
+_REAL = ("cw", "ch", "dpr")
+_INTEGER = re.compile(r"-?[0-9]{1,16}")
+_DECIMAL = re.compile(r"-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 
 
 def _client():
@@ -21,15 +25,21 @@ def _client():
 
 
 def _values(keys: dict) -> dict:
+    """An mr's keys as values: sizes as numbers, the version, the features and the consent. A size that is not
+    a number (a malformed reply) is left out rather than raised from the reader thread or metadata()."""
     out: dict = {}
     for key, value in keys.items():
-        if key in _NUMERIC and isinstance(value, str):
-            out[key] = _NUMERIC[key](value)
-        elif key == "cs" and isinstance(value, str):
+        if not isinstance(value, str):
+            continue
+        if key in _WHOLE and _INTEGER.fullmatch(value):
+            out[key] = int(value)
+        elif key in _REAL and _DECIMAL.fullmatch(value):
+            out[key] = float(value)
+        elif key == "cs":
             out[key] = value
-        elif key == "v" and isinstance(value, str) and value.isdigit():
+        elif key == "v" and _INTEGER.fullmatch(value) and not value.startswith("-"):
             out[key] = int(value)  # the protocol's version (RFC 5.2)
-        elif key == "f" and isinstance(value, str):
+        elif key == "f":
             out[key] = value.split(",")  # its features (RFC 5.3)
     return out
 

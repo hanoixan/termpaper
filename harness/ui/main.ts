@@ -5,11 +5,11 @@
  * manual step, when the run reaches it, asks the user: its hand, its answer and Pass, Fail or Skip. At the
  * end the window lists any automatic failures, each with Retry, and offers Finish. With --fake-user a
  * scripted user (fake-user.ts) answers the manual steps through the same controls. With --auto-only the
- * manual steps are not run, and the harness finishes by itself once the last automatic step ends, as it does
- * whenever the run asked for no hand (no manual step enabled). With
- * --manual only the manual steps it names are asked: the others are "not rechecked", as the summary says.
- * Without it, a manual step the regression schedule finds stable and not due is not asked ("regression: not
- * due"); each line's tooltip says what the schedule said of it.
+ * manual steps are not run, and the harness finishes by itself once the last automatic step ends, as it
+ * does whenever the run asked for no hand (no manual step enabled). With --manual only the manual steps it
+ * names are asked: the others are "not rechecked", as the summary says. Without it, a manual step the
+ * regression schedule finds stable and not due is not asked ("regression: not due"); each line's tooltip
+ * says what the schedule said of it.
  *
  * A run taken up after a restart (resume.rs: macOS's Quit & Reopen, after a permission) says so, with Start
  * over: each manual step answered before it keeps its answer and is not asked again, and every automatic

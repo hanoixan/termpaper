@@ -87,16 +87,20 @@ const Kit = (() => {
   const tier = () => { const q = quality(); return q < 0.3 ? 0 : q < 0.55 ? 1 : q < 0.8 ? 2 : 3; };
   /** The page's seed: its window's (Termpaper's), or the `seed` parameter, or 413. */
   const seed = () => (given && Number.isFinite(given.seed) ? given.seed >>> 0 : num('seed', 413) >>> 0);
+  /** Local milliseconds of a UTC time (milliseconds since the epoch plus the local offset then), as `now` counts. */
+  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
+  /** A time given as an ISO date or milliseconds since the epoch, as UTC ms (NaN when it is neither). */
+  const parseTime = (text) => (/^-?\d+$/.test(text) ? Number(text) : Date.parse(text));
   /** The forced time (`t`: an ISO date or milliseconds since the epoch), as the local clock reads it then. */
   const forced = (() => {
     const t = query.get('t');
     if (!t) return null;
-    const utc = /^-?\d+$/.test(t) ? Number(t) : Date.parse(t);
-    return Number.isFinite(utc) ? utc - new Date(utc).getTimezoneOffset() * 60000 : null;
+    const utc = parseTime(t);
+    return Number.isFinite(utc) ? localOf(utc) : null;
   })();
   /** The exact local time, in milliseconds since the epoch plus the local offset (or the forced time). */
   const now = () => (forced !== null ? forced
-    : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
+    : window.termpaperClock ? window.termpaperClock.now() : localOf(Date.now()));
   /**
    * When the page opened, as `now` reads (local): the `opened` parameter (an ISO date or milliseconds
    * since the epoch), or the forced time, or Termpaper's (in screen space the one every window's page
@@ -104,14 +108,14 @@ const Kit = (() => {
    */
   const openedHost = given && Number.isFinite(given.opened) ? given.opened : null;
   let openedOwn = null;
-  const localAt = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
   const opened = () => {
     const q = query.get('opened');
-    const asked = q ? (/^-?\d+$/.test(q) ? Number(q) : Date.parse(q)) : NaN;
-    if (Number.isFinite(asked)) return localAt(asked);
+    const asked = q ? parseTime(q) : NaN;
+    if (Number.isFinite(asked)) return localOf(asked);
     if (forced !== null) return forced;
-    if (given && Number.isFinite(given.opened)) return localAt(given.opened);
-    if (openedHost !== null) return localAt(openedHost);
+    // Termpaper's current word, else what it said as the page started (a later change may leave it out).
+    if (given && Number.isFinite(given.opened)) return localOf(given.opened);
+    if (openedHost !== null) return localOf(openedHost);
     if (openedOwn === null) openedOwn = now();
     return openedOwn;
   };
@@ -258,8 +262,6 @@ const Kit = (() => {
     return s / (b - a);
   });
   const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
-  /** Local milliseconds of a UTC time, as now() counts. */
-  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
   const keep = (frame) => {
     const at = localOf(frame.at || Date.now());
     if (record.length && at <= record[record.length - 1].at) return;
@@ -326,6 +328,13 @@ const Kit = (() => {
     return STRENGTH.least + (1 - STRENGTH.least) * Math.min(1, e.excess / peak);
   };
   let detected = { version: -1, events: [] };
+  /** Every onset known at `at` (local ms): the harness's probe, else the query's made-up ones, else those detected in the record. */
+  const onsetsAt = (at) => {
+    if (probe) return probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    if (forcedEvents) return forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+    return detected.events;
+  };
   /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
   const forcedEvents = (() => {
     const text = query.get('events');
@@ -360,14 +369,7 @@ const Kit = (() => {
   const eventsAt = (at) => {
     const s = amount();
     if (s <= 0) return [];
-    let list;
-    if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-    else if (forcedEvents) list = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-    else {
-      if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
-      list = detected.events;
-    }
-    return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+    return onsetsAt(at).filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
   /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
@@ -430,14 +432,7 @@ const Kit = (() => {
     const strengthNow = amount();
     const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
     if (heard) {
-      let all;
-      if (probe) all = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-      else if (forcedEvents) all = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-      else {
-        if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
-        all = detected.events;
-      }
-      all = all.filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
+      const all = onsetsAt(at).filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
       for (let i = 0; i < all.length; i++) {
         const e = all[i];
         const age = (at - e.t) / 1000;
@@ -594,14 +589,6 @@ vec3 curl(vec3 p) {
   const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 
   /**
-   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
-   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
-   * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
-   * draws within one display frame: a target larger than that is drawn a band of rows at a time, up to 16 bands),
-   * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
-   * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
-   */
-  /**
    * Renderers that draw in software, by the name the engine gives (ANGLE's names SwiftShader and WARP's
    * Microsoft Basic Render Driver; Mesa's llvmpipe, softpipe and lavapipe). The name alone: a probe with
    * failIfMajorPerformanceCaveat would take a second of the webview's few contexts.
@@ -617,15 +604,21 @@ vec3 curl(vec3 p) {
   /** Whether a page animates on software WebGL: Termpaper's setting, or the `software` parameter. */
   const softwareAllowed = () => (given && given.software === true) || flag('software');
 
+  /**
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
+   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's scale;
+   * the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it draws within
+   * one display frame: a larger target is drawn a band of rows at a time, up to 16 bands), `o.pixelated`
+   * to scale up without smoothing, `o.depth` for a depth buffer, the still picture `o.still` (CSS) for no
+   * WebGL2, and `o.setup(api)`, which returns { draw(t), resize?(w, h) } (`t` in local seconds; `w`, `h`
+   * the whole scene's size). The page listens to sound while its Sound strength is above 0.
+   */
   function start(o) {
     state.page = o.name;
     const cap = Math.max(1, o.fps || 30);
     const fps = Math.min(cap, num('fps', cap, 1, cap));
     state.fps = fps;
     const scale = num('scale', 1, 0.1, 1);
-    // The render size by quality: a page's own size (`pixels`, 640 x 360 by default) at 0.6, from a
-    // sixteenth of it at 0 (160 x 90) to 2.25 times it at 1 (960 x 540), its sides growing evenly. A page
-    // drawn on a fixed grid of its own (`lines` and `pixelated`) keeps it.
     let gl = null;
     let app = null;
     /** The time of the frame being drawn (local ms). */
@@ -726,11 +719,11 @@ vec3 curl(vec3 p) {
     // is stretched. A move of the part alone (a window moved in screen space) is drawn at once.
     const SETTLE = 300;
     let settle = 0;
-    const size = (now) => {
+    const size = (atOnce) => {
       const l = layout();
       const same = l.x1 - l.x0 === canvas.width && l.y1 - l.y0 === canvas.height && l.fw === full[0] && l.fh === full[1];
       clearTimeout(settle);
-      if (now || same || !state.width) apply(l);
+      if (atOnce || same || !state.width) apply(l);
       else settle = setTimeout(() => apply(layout()), SETTLE);
     };
     size(true);
@@ -930,7 +923,7 @@ vec3 curl(vec3 p) {
       /** The tier of work (0 to 3) the quality asks for, and the value of a list for it (`tiered(a, b, c, d)`). */
       get tier() { return tier(); },
       tiered: (...v) => v[Math.min(v.length - 1, tier())],
-      /** The four star groups' brightness at the frame's time (see starsAt), each 0.45 to about 1. */
+      /** The four star groups' brightness at the frame's time (see starsAt): each 0.42 to 0.72 at rest, lifted toward about 1.2 by onsets. */
       stars: () => {
         const v = starsAt(frameAt, seed());
         state.stars = v.map((x) => Math.round(x * 100) / 100);
@@ -999,9 +992,9 @@ vec3 curl(vec3 p) {
     // A resize, heard or found at a frame (an engine may hold its event back): each restarts the wait.
     let seen = [innerWidth, innerHeight, window.devicePixelRatio || 1];
     const resized = () => {
-      const now = [innerWidth, innerHeight, window.devicePixelRatio || 1];
-      if (now.every((v, i) => v === seen[i])) return;
-      seen = now;
+      const current = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+      if (current.every((v, i) => v === seen[i])) return;
+      seen = current;
       if (state.gl === 'webgl2') size(false);
     };
     addEventListener('resize', resized);
@@ -1025,7 +1018,6 @@ vec3 curl(vec3 p) {
       for (let i = 0; i < px.length; i += 4) hash = Math.imul(hash ^ (px[i] | (px[i + 1] << 8) | (px[i + 2] << 16)), 0x01000193);
       return (hash >>> 0).toString(16);
     };
-    /** The canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
     /** 32 x 18 blocks' mean light, 0 to 255, of pixels `px` (`w` x `h`, RGBA). */
     const signature = (px, w, h) => {
       const sig = [];
@@ -1052,19 +1044,17 @@ vec3 curl(vec3 p) {
       for (let j = 0; j < 18; j++) { const y0 = Math.floor(j * h / 18), y1 = Math.floor((j + 1) * h / 18); block(0, y0, 8, y1); block(w - 8, y0, w, y1); }
       return out;
     };
+    /** What the canvas holds now, read back into `readBack` (reused from read to read). */
+    const readCanvas = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return readBack;
+    };
     /** The signature of what the canvas holds now. */
-    const canvasSig = () => {
-      const w = canvas.width, h = canvas.height;
-      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
-      return signature(readBack, w, h);
-    };
-    const pixelHash = () => {
-      const w = canvas.width, h = canvas.height;
-      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
-      return hashOf(readBack);
-    };
+    const canvasSig = () => signature(readCanvas(), canvas.width, canvas.height);
+    /** A hash of the canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
+    const pixelHash = () => hashOf(readCanvas());
     let capturedAt = -Infinity;
     relaid = () => { capturedAt = -Infinity; };
     const captureWhole = (at) => {
@@ -1142,7 +1132,7 @@ vec3 curl(vec3 p) {
     // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
     const probing = num('probe', 0) > 0;
     const measure = () => {
-      const at = Kit.now();
+      const at = now();
       const one = (events) => {
         probe = { events, gates: {} };
         drawAt(at);
@@ -1173,8 +1163,13 @@ vec3 curl(vec3 p) {
     // start); then each cycle the page asked for (`loop`, `phase`, `lap`) across its next wrap, a spike
     // there (`wraps`); and `smooth`: no spike of 3 or more.
     const continuing = num('continuity', 0) > 0;
+    /** A change `c` against the mean of the changes `round` it, where it changes the picture at all (over 0.08 of 255). */
+    const spikeOf = (c, round) => {
+      const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+      return c > 0.08 ? c / Math.max(near, 0.02) : 0;
+    };
     const measureContinuity = () => {
-      const at = Kit.now(), step = 1000 / fps, n = Math.round(4000 / step);
+      const at = now(), step = 1000 / fps, n = Math.round(4000 / step);
       const changes = [];
       let last = null;
       try {
@@ -1191,16 +1186,12 @@ vec3 curl(vec3 p) {
       // Each cycle the page asked for, across its next wrap (a phase scaled by a fraction, or counted
       // apart from its loop, steps there): the change over the wrap against the changes either side.
       const wraps = [];
-      const spikeOf = (c, round) => {
-        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
-        return c > 0.08 ? c / Math.max(near, 0.02) : 0;
-      };
       try {
         probe = { events: [], gates: {} };
         for (const period of [...periodsAsked].filter((v) => v * 1000 > step * 4).sort((a, b) => a - b).slice(0, 24)) {
           const ms = period * 1000;
           const from = ((((at % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
-          const wrapAt = at + Math.ceil((1 - from) * ms) ;
+          const wrapAt = at + Math.ceil((1 - from) * ms);
           const sigs = [-2, -1, 0, 1].map((i) => { drawAt(wrapAt + i * step); return canvasSig(); });
           const ch = [1, 2, 3].map((i) => sigs[i].reduce((sum, v, j) => sum + Math.abs(v - sigs[i - 1][j]), 0) / sigs[i].length);
           wraps.push({ period, spike: +spikeOf(ch[1], [ch[0], ch[2]]).toFixed(1) });
@@ -1215,8 +1206,7 @@ vec3 curl(vec3 p) {
       let spike = 0, spikeAt = -1;
       changes.forEach((c, i) => {
         const round = [changes[i - 2], changes[i - 1], changes[i + 1], changes[i + 2]].filter((v) => v !== undefined);
-        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
-        const r = c > 0.08 ? c / Math.max(near, 0.02) : 0;
+        const r = spikeOf(c, round);
         if (r > spike) { spike = r; spikeAt = i; }
       });
       state.continuity = {
@@ -1247,7 +1237,7 @@ vec3 curl(vec3 p) {
       }, Math.max(0, due - performance.now() - 4));
     };
     let heldFrom = null, lastWall = null, lastDraw = 0;
-    const frame = (now) => {
+    const frame = (stamp) => {
       raf = 0;
       if (!running) return;
       {
@@ -1258,8 +1248,8 @@ vec3 curl(vec3 p) {
       }
       resized();
       try {
-        const at = Kit.now();
-        // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
+        const at = now();
+        // How many bands: the canvas's pixels over what the page draws in a frame (at most 16).
         // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
         const per = num('slicepixels', o.slicePixels || 0, 0);
         slices = per > 0 ? Math.max(1, Math.min(16, Math.ceil(canvas.width * canvas.height / per))) : 1;
@@ -1299,11 +1289,11 @@ vec3 curl(vec3 p) {
       }
       state.drawn++;
       if (lastWall !== null) lastDraw = performance.now() - lastWall;
-      due = Math.max(due + interval, now + interval * 0.5);
+      due = Math.max(due + interval, stamp + interval * 0.5);
       plan();
     };
     // Paused while the page is hidden, or Termpaper says its window is (hide and show).
-    const follow = () => {
+    const followVisibility = () => {
       if (told || document.visibilityState === 'hidden') {
         stop();
         state.paused = true;
@@ -1315,15 +1305,15 @@ vec3 curl(vec3 p) {
         plan();
       }
     };
-    document.addEventListener('visibilitychange', follow);
+    document.addEventListener('visibilitychange', followVisibility);
     addEventListener('message', (e) => {
       if (e.source !== window.parent || !e.data) return;
       const what = e.data.termpaperBackground;
       if (what !== 'hide' && what !== 'show') return;
       told = what === 'hide';
-      follow();
+      followVisibility();
     });
-    follow();
+    followVisibility();
   }
 
   /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
@@ -1622,52 +1612,52 @@ void main() {
         col = mix(panel, ink, letters) * (0.25 + 0.75 * s.x) + refl * 0.3;
       }
     } else {
-    // Each kind's own window pattern: column width and floor height, frame and sill.
-    vec2 cell = kind == 0 ? vec2(1.6, 3.8) : kind == 1 ? vec2(3.2, 3.4) : kind == 2 ? vec2(2.2, 3.6) : kind == 3 ? vec2(3.6, 3.1) : kind == 4 ? vec2(5.0, 4.5) : vec2(2.0, 3.8);
-    vec2 g = vec2(u, y) / cell;
-    vec2 f = fract(g), id = floor(g) + vec2(seed * 97.0, abs(n.x) > 0.5 ? 31.0 : 0.0) + n.xz * 13.0;
-    float win = kind == 0 ? step(0.05, f.x) * step(f.y, 0.92)
-              : kind == 1 ? step(0.25, f.x) * step(f.x, 0.75) * step(0.2, f.y) * step(f.y, 0.78)
-              : kind == 2 ? step(0.15, f.x) * step(f.x, 0.85) * step(0.18, f.y) * step(f.y, 0.85)
-              : kind == 3 ? step(0.1, f.x) * step(f.x, 0.9) * step(0.32, f.y) * step(f.y, 0.88)
-              : kind == 4 ? step(0.3, f.x) * step(f.x, 0.7) * step(0.3, f.y) * step(f.y, 0.75)
-              : step(0.12, f.x) * step(f.x, 0.88) * step(0.15, f.y) * step(f.y, 0.88);
-    float rnd = hash12(id);
-    float litShare = kind == 0 ? 0.28 : kind == 4 ? 0.55 : kind == 3 ? 0.5 : 0.42;
-    float lit = step(rnd, litShare) * step(4.6, y) * step(y, vLook.w - 1.0 + (vLook.z > 0.5 ? 1e4 : 0.0));
-    vec3 warm = mix(uWarm, uCool, step(0.72, hash12(id + 5.0)));
-    warm *= 0.6 + 0.8 * hash12(id + 9.0);
-    // A lit room: brighter toward its ceiling light, a curtain drawn part way in some, the frame's
-    // mullions across it.
-    vec2 wf = vec2(f.x, f.y);
-    float room = 0.55 + 0.45 * smoothstep(0.2, 0.95, wf.y) * (1.0 - 0.6 * abs(wf.x - 0.5));
-    float curtain = step(0.6, hash12(id + 21.0)) * smoothstep(0.02, 0.0, abs(wf.x - (0.15 + 0.7 * hash12(id + 23.0))) - 0.2);
-    warm *= room * (1.0 - 0.55 * curtain);
-    float mullion = kind == 0 ? step(0.97, fract(u / 0.8)) : step(0.94, fract(f.x * 2.0)) + step(abs(f.y - 0.55), 0.02);
-    win *= 1.0 - 0.85 * clamp(mullion, 0.0, 1.0);
-    // Run: a run of windows an onset lights, across its floors.
-    float run = 0.0;
-    for (int i = 0; i < 4; i++) {
-      if (uRun[i].w <= 0.0) continue;
-      if (any(greaterThan(abs(uRun[i].xy - bl), vec2(0.5))) || vLook.z > 0.5) continue;
-      float total = vLook.w;
-      run = max(run, uRun[i].w * step(uRunAt[i].x * total, y) * step(y, uRunAt[i].y * total) * step(u, 4.0 + uRunAt[i].z));
-    }
-    vec3 wall = kind == 1 ? vec3(0.07, 0.035, 0.025) : kind == 3 ? vec3(0.05, 0.05, 0.055) : kind == 4 ? vec3(0.06, 0.05, 0.045) : vec3(0.03, 0.035, 0.045);
-    wall *= 0.7 + 0.3 * hash12(floor(vec2(u, y) * 0.5) + seed);
-    // Brick courses, or concrete panels' joints.
-    if (kind == 1) wall *= 0.85 + 0.15 * step(0.12, fract(y * 4.0)) * step(0.06, fract(u * 2.0 + 0.5 * floor(y * 4.0)));
-    else wall *= 0.9 + 0.1 * step(0.03, fract(u / 3.0)) * step(0.03, fract(y / 3.0));
-    // Floor bands, cornices, balconies' edges.
-    if (kind == 3 && f.y < 0.12) wall = vec3(0.12, 0.12, 0.13);
-    if (kind == 1 && f.y < 0.08) wall *= 1.6;
-    if (kind == 2 && fract(u / 6.6) < 0.14) wall *= 1.7;
-    float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-    vec3 refl = skyEnv(reflect(-v, n));
-    vec3 glass = (kind == 0 ? vec3(0.02, 0.04, 0.05) : vec3(0.01)) + refl * (kind == 0 ? 0.6 + 0.4 * fres : 0.15 + 0.6 * fres);
-    // The lower floors take the street lamps' light.
-    col = mix(wall * (1.0 + lamp * 3.0) + refl * fres * 0.2, glass + sp * 0.3, win);
-    col += win * max(lit, run) * warm * 1.6 + win * run * vec3(1.0, 0.97, 0.9) * 3.0;
+      // Each kind's own window pattern: column width and floor height, frame and sill.
+      vec2 cell = kind == 0 ? vec2(1.6, 3.8) : kind == 1 ? vec2(3.2, 3.4) : kind == 2 ? vec2(2.2, 3.6) : kind == 3 ? vec2(3.6, 3.1) : kind == 4 ? vec2(5.0, 4.5) : vec2(2.0, 3.8);
+      vec2 g = vec2(u, y) / cell;
+      vec2 f = fract(g), id = floor(g) + vec2(seed * 97.0, abs(n.x) > 0.5 ? 31.0 : 0.0) + n.xz * 13.0;
+      float win = kind == 0 ? step(0.05, f.x) * step(f.y, 0.92)
+                : kind == 1 ? step(0.25, f.x) * step(f.x, 0.75) * step(0.2, f.y) * step(f.y, 0.78)
+                : kind == 2 ? step(0.15, f.x) * step(f.x, 0.85) * step(0.18, f.y) * step(f.y, 0.85)
+                : kind == 3 ? step(0.1, f.x) * step(f.x, 0.9) * step(0.32, f.y) * step(f.y, 0.88)
+                : kind == 4 ? step(0.3, f.x) * step(f.x, 0.7) * step(0.3, f.y) * step(f.y, 0.75)
+                : step(0.12, f.x) * step(f.x, 0.88) * step(0.15, f.y) * step(f.y, 0.88);
+      float rnd = hash12(id);
+      float litShare = kind == 0 ? 0.28 : kind == 4 ? 0.55 : kind == 3 ? 0.5 : 0.42;
+      float lit = step(rnd, litShare) * step(4.6, y) * step(y, vLook.w - 1.0 + (vLook.z > 0.5 ? 1e4 : 0.0));
+      vec3 warm = mix(uWarm, uCool, step(0.72, hash12(id + 5.0)));
+      warm *= 0.6 + 0.8 * hash12(id + 9.0);
+      // A lit room: brighter toward its ceiling light, a curtain drawn part way in some, the frame's
+      // mullions across it.
+      vec2 wf = vec2(f.x, f.y);
+      float room = 0.55 + 0.45 * smoothstep(0.2, 0.95, wf.y) * (1.0 - 0.6 * abs(wf.x - 0.5));
+      float curtain = step(0.6, hash12(id + 21.0)) * smoothstep(0.02, 0.0, abs(wf.x - (0.15 + 0.7 * hash12(id + 23.0))) - 0.2);
+      warm *= room * (1.0 - 0.55 * curtain);
+      float mullion = kind == 0 ? step(0.97, fract(u / 0.8)) : step(0.94, fract(f.x * 2.0)) + step(abs(f.y - 0.55), 0.02);
+      win *= 1.0 - 0.85 * clamp(mullion, 0.0, 1.0);
+      // Run: a run of windows an onset lights, across its floors.
+      float run = 0.0;
+      for (int i = 0; i < 4; i++) {
+        if (uRun[i].w <= 0.0) continue;
+        if (any(greaterThan(abs(uRun[i].xy - bl), vec2(0.5))) || vLook.z > 0.5) continue;
+        float total = vLook.w;
+        run = max(run, uRun[i].w * step(uRunAt[i].x * total, y) * step(y, uRunAt[i].y * total) * step(u, 4.0 + uRunAt[i].z));
+      }
+      vec3 wall = kind == 1 ? vec3(0.07, 0.035, 0.025) : kind == 3 ? vec3(0.05, 0.05, 0.055) : kind == 4 ? vec3(0.06, 0.05, 0.045) : vec3(0.03, 0.035, 0.045);
+      wall *= 0.7 + 0.3 * hash12(floor(vec2(u, y) * 0.5) + seed);
+      // Brick courses, or concrete panels' joints.
+      if (kind == 1) wall *= 0.85 + 0.15 * step(0.12, fract(y * 4.0)) * step(0.06, fract(u * 2.0 + 0.5 * floor(y * 4.0)));
+      else wall *= 0.9 + 0.1 * step(0.03, fract(u / 3.0)) * step(0.03, fract(y / 3.0));
+      // Floor bands, cornices, balconies' edges.
+      if (kind == 3 && f.y < 0.12) wall = vec3(0.12, 0.12, 0.13);
+      if (kind == 1 && f.y < 0.08) wall *= 1.6;
+      if (kind == 2 && fract(u / 6.6) < 0.14) wall *= 1.7;
+      float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+      vec3 refl = skyEnv(reflect(-v, n));
+      vec3 glass = (kind == 0 ? vec3(0.02, 0.04, 0.05) : vec3(0.01)) + refl * (kind == 0 ? 0.6 + 0.4 * fres : 0.15 + 0.6 * fres);
+      // The lower floors take the street lamps' light.
+      col = mix(wall * (1.0 + lamp * 3.0) + refl * fres * 0.2, glass + sp * 0.3, win);
+      col += win * max(lit, run) * warm * 1.6 + win * run * vec3(1.0, 0.97, 0.9) * 3.0;
     }
   }
   o = vec4(haze(col, dist, -v), dist);
@@ -1754,7 +1744,7 @@ void main() {
     vec3 albedo;
     float wet, rough;
     if (surf == 1) {
-      // Asphalt: its aggregate, patches and the darker tracks the tyres polish along each lane.
+      // Asphalt: its aggregate, patches and the darker tracks the tires polish along each lane.
       float agg = noise2(g * 9.0) * 0.5 + noise2(g * 31.0) * 0.5;
       albedo = vec3(0.045, 0.045, 0.05) * (0.75 + 0.5 * agg) * (0.85 + 0.3 * noise2(g * 0.35));
       float lanePos = alongX ? fl.y : fl.x;
@@ -1800,7 +1790,7 @@ void main() {
       wet = 0.55 + 0.45 * smoothstep(0.45, 0.7, noise2(g * 0.25));
       wet = max(wet, 0.8 * iron);
       rough = mix(0.05, 0.015, smoothstep(0.75, 1.0, wet));
-      n = normalize(vec3((noise2(g * 2.0) - 0.5) * 0.06, 1.0, (noise2(g * 2.0 + 5.0) - 0.5) * 0.06) + vec3(0.0, 0.0, 0.0));
+      n = normalize(vec3((noise2(g * 2.0) - 0.5) * 0.06, 1.0, (noise2(g * 2.0 + 5.0) - 0.5) * 0.06));
     } else if (surf == 0) {
       // Pavement: slabs a meter square, their joints, each its own shade; tree pits; the lots behind
       // the building line paved alike.
@@ -1866,7 +1856,6 @@ void main() {
     vec3 rr = normalize(r + vec3((noise2(g * 3.0) - 0.5) * rough * 2.0, 0.0, (noise2(g * 3.0 + 9.0) - 0.5) * rough * 2.0));
     vec3 mirror = skyEnv(rr) * 0.5;
     if (uDetail > 0 && surf == 1 && rr.y > 0.0) {
-      vec2 inb = mod(g, BLOCK);
       if (abs(rr.z) > 0.05 && alongX) {
         float fz = sign(rr.z);
         float lineZ = (floor(g.y / BLOCK + 0.5)) * BLOCK + fz * WALK;
@@ -1909,7 +1898,7 @@ void main() {
 
 // The cars: each a model's body lofted along its length (its wheel arches cut from the sills, its
 // bonnet and boot sloping off, its sides tucked in toward the roof), its glasshouse with pillars, its
-// wheels (tyres and alloy rims); paint with a clear coat that mirrors the city and the street lamps,
+// wheels (tires and alloy rims); paint with a clear coat that mirrors the city and the street lamps,
 // dark glass, black trim; headlamps, tail lamps that brighten as it brakes, a third brake light high in
 // its back window, number plates.
 const CAR_VS = `
@@ -2002,11 +1991,11 @@ void main() {
     col = vec3(0.004, 0.005, 0.006) + (cityEnv(r) * 1.1 + spec * 0.8) * (0.1 + 0.9 * fres);
     if (vLN.x < -0.3 && abs(vL.z) < 0.25 && vL.y > uDims.w + 0.3) col += vec3(2.0, 0.04, 0.03) * braking * step(abs(vL.y - (uDims.w + 0.35)), 0.04);
   } else if (mat == 2) {
-    // Tyres.
+    // Tires.
     lamp = lampLight(wp, n, r, 20.0, spec);
     col = vec3(0.012) * (lamp + 0.05) + spec * 0.02;
   } else if (mat == 3) {
-    // Rims: an alloy's five spokes round its hub, inside the tyre's sidewall.
+    // Rims: an alloy's five spokes round its hub, inside the tire's sidewall.
     lamp = lampLight(wp, n, r, 80.0, spec);
     vec2 q = vec2(vL.x - (vL.x > 0.0 ? uAxles.x : uAxles.y), vL.y - uWheel);
     float rad = length(q) / uWheel;
@@ -2040,7 +2029,7 @@ const MODELS = [
  * A model's mesh: its body lofted through stations along it (finer at its arches and its glass's ends),
  * each a section from the sill up its side to the waist, tucked in to the glasshouse and over the roof (or
  * the bonnet and boot ahead and behind it); capped at its ends; and four wheels. Each vertex: place,
- * normal, material (0 paint, 1 glass, 2 tyre, 3 rim, 4 trim).
+ * normal, material (0 paint, 1 glass, 2 tire, 3 rim, 4 trim).
  */
 function carMesh(m, fine) {
   const out = [];
@@ -2123,7 +2112,7 @@ function carMesh(m, fine) {
     const c = [s.x, (bottom(s.x) + belt(s.x)) / 2, 0];
     for (let j = 0; j + 1 < ring.length; j++) { put(c, [nx, 0, 0], 0); put(ring[j], [nx, 0, 0], 0); put(ring[j + 1], [nx, 0, 0], 0); }
   }
-  // The wheels: tyres (their tread and sidewalls) and rims on their outer faces.
+  // The wheels: tires (their tread and sidewalls) and rims on their outer faces.
   const SEG = fine ? 18 : 8, tw = 0.22;
   for (const ax of axles) for (const side of [-1, 1]) {
     const zo = side * (hw - 0.1), zi = side * (hw - 0.1 - tw);
@@ -2184,7 +2173,7 @@ Piece furniture(vec2 B, vec2 b, int k, int part) {
     if (part == 0) p = piece(0, pole, vec3(0.11, 6.0, 0.11), 0.0);
     else if (part == 1) { p = piece(1, pole + vec3(0.0, 5.85, 0.0) + arm * reach * 0.5, vec3(0.12, 0.12, reach), 0.0); p.ax = face; p.ox = arm; }
     else if (part == 2) { p = piece(1, pole + vec3(0.0, 5.25, 0.0) + arm * reach, vec3(0.34, 1.0, 0.36), 9.0); p.ax = face; p.ox = arm; p.extra = state; }
-    else if (part == 3) { p = piece(1, pole + vec3(0.0, 2.7, 0.0) + face * 0.0 - arm * 0.18, vec3(0.3, 0.42, 0.28), 10.0); p.ax = -arm; p.ox = face; p.extra = state; }
+    else if (part == 3) { p = piece(1, pole + vec3(0.0, 2.7, 0.0) - arm * 0.18, vec3(0.3, 0.42, 0.28), 10.0); p.ax = -arm; p.ox = face; p.extra = state; }
     else p = piece(0, pole, vec3(0.2, 0.6, 0.2), 0.0);
     return p;
   }
@@ -2225,7 +2214,7 @@ Piece furniture(vec2 B, vec2 b, int k, int part) {
   if (item == 3) {
     // A bus stop: a shelter (its roof, its back and end of glass, a lit advert at its other end) and a
     // bench in it.
-    if (part == 0) { p = piece(1, back + vec3(0.0, 2.55, 0.0) - ox * 0.0, vec3(4.2, 0.1, 1.7), 11.0); }
+    if (part == 0) { p = piece(1, back + vec3(0.0, 2.55, 0.0), vec3(4.2, 0.1, 1.7), 11.0); }
     else if (part == 1) { p = piece(1, back + vec3(0.0, 1.3, 0.0) - ox * 0.7, vec3(4.0, 2.3, 0.04), 4.0); }
     else if (part == 2) { p = piece(1, back + vec3(0.0, 1.3, 0.0) - ax * 2.0, vec3(0.04, 2.3, 1.4), 4.0); }
     else if (part == 3) { p = piece(1, back + vec3(0.0, 1.25, 0.0) + ax * 2.0, vec3(0.12, 1.85, 1.25), 5.0); p.extra = h.y; }
@@ -2545,10 +2534,9 @@ Kit.start({
     const lens = k.program(Kit.glsl.screen, LENS_FS);
     const box = boxMesh([[[0, 0, 0], [1, 1, 1]]]);
     const buildVao = k.mesh(build, [{ buffer: k.buffer(box), layout: [['aPos', 3], ['aNrm', 3]] }]);
-    // The cars: each model's mesh, fine for the near ones and plain for the far, sharing one buffer of
-    // instances (filled for each draw).
-    // (each model and fineness its own buffer of instances, filled once a frame: a buffer written again
-    // within a frame, after a draw that reads it, can reach that draw under some engines, WebKit's on Metal)
+    // The cars: each model's mesh, fine for the near ones and plain for the far, each model and fineness
+    // with its own buffer of instances, filled once a frame (a buffer written again within a frame, after
+    // a draw that reads it, can reach that draw under some engines, WebKit's on Metal).
     const carMeshes = MODELS.map((m) => [true, false].map((fine) => {
       const data = carMesh(m, fine);
       const inst = k.buffer(new Float32Array((MAX_CARS + MAX_PARKED) * 8), gl.DYNAMIC_DRAW);
@@ -2907,6 +2895,7 @@ Kit.start({
         gl.enable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
         const vp = Kit.m4.multiply(proj, view);
+        const density = k.num('density', 1, 0.2, 1), height = k.num('height', 1, 0.3, 2);
         const city = (p) => {
           gl.uniform2f(p.u.uCity, here.p[0], here.p[1]);
           gl.uniform3fv(p.u.uLampCol, lampCol);
@@ -2921,8 +2910,8 @@ Kit.start({
         gl.uniform2f(ground.u.uTan, Math.tan(fovy / 2) * aspect, Math.tan(fovy / 2));
         gl.uniform2f(ground.u.uCamBlock, 0, 0);
         gl.uniformMatrix4fv(ground.u.uViewProj, false, vp);
-        gl.uniform1f(ground.u.uDensity, k.num('density', 1, 0.2, 1));
-        gl.uniform1f(ground.u.uHeight, k.num('height', 1, 0.3, 2));
+        gl.uniform1f(ground.u.uDensity, density);
+        gl.uniform1f(ground.u.uHeight, height);
         gl.uniform1i(ground.u.uDetail, k.tier >= 1 ? 1 : 0);
         gl.uniform4fv(ground.u.uLights, lightArr);
         gl.uniform4fv(ground.u.uLightCol, lightCol);
@@ -2937,8 +2926,8 @@ Kit.start({
         gl.uniformMatrix4fv(build.u.uProj, false, proj);
         gl.uniform2f(build.u.uCamBlock, mod(camBlock[0], PERIOD), mod(camBlock[1], PERIOD));
         gl.uniform2fv(build.u.uCamFrac, camFrac);
-        gl.uniform1f(build.u.uDensity, k.num('density', 1, 0.2, 1));
-        gl.uniform1f(build.u.uHeight, k.num('height', 1, 0.3, 2));
+        gl.uniform1f(build.u.uDensity, density);
+        gl.uniform1f(build.u.uHeight, height);
         gl.uniform3fv(build.u.uEye, eye);
         gl.uniform3fv(build.u.uWarm, warm);
         gl.uniform3fv(build.u.uCool, cool);
@@ -2953,8 +2942,8 @@ Kit.start({
         gl.uniformMatrix4fv(prop.u.uProj, false, proj);
         gl.uniform3fv(prop.u.uEye, eye);
         gl.uniform2f(prop.u.uCamBlock, mod(camBlock[0], PERIOD), mod(camBlock[1], PERIOD));
-        gl.uniform1f(prop.u.uDensity, k.num('density', 1, 0.2, 1));
-        gl.uniform1f(prop.u.uHeight, k.num('height', 1, 0.3, 2));
+        gl.uniform1f(prop.u.uDensity, density);
+        gl.uniform1f(prop.u.uHeight, height);
         gl.uniform2fv(prop.u.uSig, sigData);
         // (three blocks round, whatever the tier: the same furniture in every window)
         const pr = 3;

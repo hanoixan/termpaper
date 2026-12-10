@@ -58,7 +58,7 @@ def test_canvas_mode_learns_the_size_then_shows_the_blob_by_reference(photo):
 
 
 def test_canvas_mode_keeps_its_scope_until_the_page_has_drawn(photo):
-    # Review focus 1: ending the scope first would freeze an empty canvas.
+    # Ending the scope first would freeze an empty canvas.
     r = viewer(photo, steps=[*CANVAS[:3], ("pause", 0.5), CANVAS[3]])
     assert r.code == 0, r.err
     assert "sc;k=1;x" not in r.raw[:r.marks[-1]]
@@ -68,7 +68,7 @@ def test_mask_mode_draws_a_run_over_blue_cells_under_a_border_and_caption(photo)
     r = viewer("--mode", "mask", photo, steps=[*SIZE, ("until", "d;k=1\x07"), ("event", 1, "drawn", {})])
     assert r.code == 0, r.err
     assert "td;k=1;t=1;v=1;r=20;c=80;m=4" in r.heads and "dr;k=1;t=1" not in r.heads
-    raw = r.quiet  # heartbeats out: one landing inside the run would break the slice (F2)
+    raw = r.quiet  # heartbeats out: one landing inside the run would break the slice
     run_text = raw[raw.index("d;k=1;t=1\x07") + len("d;k=1;t=1\x07"):raw.index("\x1b]1338;d;k=1\x07")]
     lines = run_text.split("\r\n")
     assert len(lines) == 21 and lines[-1] == ""                       # 20 rows, each ended by CR LF

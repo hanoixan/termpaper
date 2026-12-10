@@ -27,7 +27,9 @@ for (const name of readdirSync(pages).filter((n) => n.endsWith('.html') && n !==
     process.exitCode = 1;
     continue;
   }
-  const next = text.slice(0, begin) + kit + text.slice(end + END.length);
+  // The kit in the page's own line endings, so a page checked out with CRLF is neither mixed nor stale.
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const next = text.slice(0, begin) + kit.replace(/\n/g, eol) + text.slice(end + END.length);
   if (next === text) continue;
   stale++;
   if (check) console.error(`${name}: its kit is not scripts/backgrounds/kit.js`);

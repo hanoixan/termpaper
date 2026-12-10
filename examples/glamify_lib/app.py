@@ -195,7 +195,11 @@ class Glamify:
         if not tp.available:
             tp.close()
             import subprocess
-            return subprocess.call(self.argv)  # not in Termpaper: nothing to upgrade
+            try:
+                return subprocess.call(self.argv)  # not in Termpaper: nothing to upgrade
+            except OSError as e:
+                print(f"glamify: cannot run {self.argv[0]}: {e}", file=sys.stderr)
+                return 127
         meta = tp.metadata("r", "c", "cw", "ch", "dpr")
         if meta:
             self.meta.update(meta)
@@ -385,7 +389,7 @@ class Glamify:
             # The child's own Termpaper output: the terminal up to date first, then everything as it comes.
             self._draw(time.monotonic(), force=True)
             self.raw = True
-            self.raw_since_counter = s._counter
+            self.raw_since_counter = s.counter
             self.raw_last = time.monotonic()
             self.raw_prompt = False
             self.pieces.append(text)
@@ -717,9 +721,8 @@ class Glamify:
                 dirty = [r for r in dirty if not self._waiting(base + r)]
         elif not force:
             dirty = [r for r in dirty if not self._waiting(base + r)]
-        if not dirty and not buf:
-            if not force:
-                return
+        if not dirty and not buf and not force:
+            return
         if not any(not self._waiting(base + r) for r in range(s.rows) if self.shown[r] != tuple(s.cells[r])):
             self.hold_since = None
         for r in dirty:

@@ -85,16 +85,20 @@ const Kit = (() => {
   const tier = () => { const q = quality(); return q < 0.3 ? 0 : q < 0.55 ? 1 : q < 0.8 ? 2 : 3; };
   /** The page's seed: its window's (Termpaper's), or the `seed` parameter, or 413. */
   const seed = () => (given && Number.isFinite(given.seed) ? given.seed >>> 0 : num('seed', 413) >>> 0);
+  /** Local milliseconds of a UTC time (milliseconds since the epoch plus the local offset then), as `now` counts. */
+  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
+  /** A time given as an ISO date or milliseconds since the epoch, as UTC ms (NaN when it is neither). */
+  const parseTime = (text) => (/^-?\d+$/.test(text) ? Number(text) : Date.parse(text));
   /** The forced time (`t`: an ISO date or milliseconds since the epoch), as the local clock reads it then. */
   const forced = (() => {
     const t = query.get('t');
     if (!t) return null;
-    const utc = /^-?\d+$/.test(t) ? Number(t) : Date.parse(t);
-    return Number.isFinite(utc) ? utc - new Date(utc).getTimezoneOffset() * 60000 : null;
+    const utc = parseTime(t);
+    return Number.isFinite(utc) ? localOf(utc) : null;
   })();
   /** The exact local time, in milliseconds since the epoch plus the local offset (or the forced time). */
   const now = () => (forced !== null ? forced
-    : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
+    : window.termpaperClock ? window.termpaperClock.now() : localOf(Date.now()));
   /**
    * When the page opened, as `now` reads (local): the `opened` parameter (an ISO date or milliseconds
    * since the epoch), or the forced time, or Termpaper's (in screen space the one every window's page
@@ -102,14 +106,14 @@ const Kit = (() => {
    */
   const openedHost = given && Number.isFinite(given.opened) ? given.opened : null;
   let openedOwn = null;
-  const localAt = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
   const opened = () => {
     const q = query.get('opened');
-    const asked = q ? (/^-?\d+$/.test(q) ? Number(q) : Date.parse(q)) : NaN;
-    if (Number.isFinite(asked)) return localAt(asked);
+    const asked = q ? parseTime(q) : NaN;
+    if (Number.isFinite(asked)) return localOf(asked);
     if (forced !== null) return forced;
-    if (given && Number.isFinite(given.opened)) return localAt(given.opened);
-    if (openedHost !== null) return localAt(openedHost);
+    // Termpaper's current word, else what it said as the page started (a later change may leave it out).
+    if (given && Number.isFinite(given.opened)) return localOf(given.opened);
+    if (openedHost !== null) return localOf(openedHost);
     if (openedOwn === null) openedOwn = now();
     return openedOwn;
   };
@@ -256,8 +260,6 @@ const Kit = (() => {
     return s / (b - a);
   });
   const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
-  /** Local milliseconds of a UTC time, as now() counts. */
-  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
   const keep = (frame) => {
     const at = localOf(frame.at || Date.now());
     if (record.length && at <= record[record.length - 1].at) return;
@@ -324,6 +326,13 @@ const Kit = (() => {
     return STRENGTH.least + (1 - STRENGTH.least) * Math.min(1, e.excess / peak);
   };
   let detected = { version: -1, events: [] };
+  /** Every onset known at `at` (local ms): the harness's probe, else the query's made-up ones, else those detected in the record. */
+  const onsetsAt = (at) => {
+    if (probe) return probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    if (forcedEvents) return forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+    return detected.events;
+  };
   /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
   const forcedEvents = (() => {
     const text = query.get('events');
@@ -358,14 +367,7 @@ const Kit = (() => {
   const eventsAt = (at) => {
     const s = amount();
     if (s <= 0) return [];
-    let list;
-    if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-    else if (forcedEvents) list = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-    else {
-      if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
-      list = detected.events;
-    }
-    return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+    return onsetsAt(at).filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
   /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
@@ -428,14 +430,7 @@ const Kit = (() => {
     const strengthNow = amount();
     const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
     if (heard) {
-      let all;
-      if (probe) all = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-      else if (forcedEvents) all = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-      else {
-        if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
-        all = detected.events;
-      }
-      all = all.filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
+      const all = onsetsAt(at).filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
       for (let i = 0; i < all.length; i++) {
         const e = all[i];
         const age = (at - e.t) / 1000;
@@ -592,14 +587,6 @@ vec3 curl(vec3 p) {
   const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 
   /**
-   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
-   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
-   * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
-   * draws within one display frame: a target larger than that is drawn a band of rows at a time, up to 16 bands),
-   * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
-   * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
-   */
-  /**
    * Renderers that draw in software, by the name the engine gives (ANGLE's names SwiftShader and WARP's
    * Microsoft Basic Render Driver; Mesa's llvmpipe, softpipe and lavapipe). The name alone: a probe with
    * failIfMajorPerformanceCaveat would take a second of the webview's few contexts.
@@ -615,15 +602,21 @@ vec3 curl(vec3 p) {
   /** Whether a page animates on software WebGL: Termpaper's setting, or the `software` parameter. */
   const softwareAllowed = () => (given && given.software === true) || flag('software');
 
+  /**
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
+   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's scale;
+   * the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it draws within
+   * one display frame: a larger target is drawn a band of rows at a time, up to 16 bands), `o.pixelated`
+   * to scale up without smoothing, `o.depth` for a depth buffer, the still picture `o.still` (CSS) for no
+   * WebGL2, and `o.setup(api)`, which returns { draw(t), resize?(w, h) } (`t` in local seconds; `w`, `h`
+   * the whole scene's size). The page listens to sound while its Sound strength is above 0.
+   */
   function start(o) {
     state.page = o.name;
     const cap = Math.max(1, o.fps || 30);
     const fps = Math.min(cap, num('fps', cap, 1, cap));
     state.fps = fps;
     const scale = num('scale', 1, 0.1, 1);
-    // The render size by quality: a page's own size (`pixels`, 640 x 360 by default) at 0.6, from a
-    // sixteenth of it at 0 (160 x 90) to 2.25 times it at 1 (960 x 540), its sides growing evenly. A page
-    // drawn on a fixed grid of its own (`lines` and `pixelated`) keeps it.
     let gl = null;
     let app = null;
     /** The time of the frame being drawn (local ms). */
@@ -724,11 +717,11 @@ vec3 curl(vec3 p) {
     // is stretched. A move of the part alone (a window moved in screen space) is drawn at once.
     const SETTLE = 300;
     let settle = 0;
-    const size = (now) => {
+    const size = (atOnce) => {
       const l = layout();
       const same = l.x1 - l.x0 === canvas.width && l.y1 - l.y0 === canvas.height && l.fw === full[0] && l.fh === full[1];
       clearTimeout(settle);
-      if (now || same || !state.width) apply(l);
+      if (atOnce || same || !state.width) apply(l);
       else settle = setTimeout(() => apply(layout()), SETTLE);
     };
     size(true);
@@ -928,7 +921,7 @@ vec3 curl(vec3 p) {
       /** The tier of work (0 to 3) the quality asks for, and the value of a list for it (`tiered(a, b, c, d)`). */
       get tier() { return tier(); },
       tiered: (...v) => v[Math.min(v.length - 1, tier())],
-      /** The four star groups' brightness at the frame's time (see starsAt), each 0.45 to about 1. */
+      /** The four star groups' brightness at the frame's time (see starsAt): each 0.42 to 0.72 at rest, lifted toward about 1.2 by onsets. */
       stars: () => {
         const v = starsAt(frameAt, seed());
         state.stars = v.map((x) => Math.round(x * 100) / 100);
@@ -997,9 +990,9 @@ vec3 curl(vec3 p) {
     // A resize, heard or found at a frame (an engine may hold its event back): each restarts the wait.
     let seen = [innerWidth, innerHeight, window.devicePixelRatio || 1];
     const resized = () => {
-      const now = [innerWidth, innerHeight, window.devicePixelRatio || 1];
-      if (now.every((v, i) => v === seen[i])) return;
-      seen = now;
+      const current = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+      if (current.every((v, i) => v === seen[i])) return;
+      seen = current;
       if (state.gl === 'webgl2') size(false);
     };
     addEventListener('resize', resized);
@@ -1023,7 +1016,6 @@ vec3 curl(vec3 p) {
       for (let i = 0; i < px.length; i += 4) hash = Math.imul(hash ^ (px[i] | (px[i + 1] << 8) | (px[i + 2] << 16)), 0x01000193);
       return (hash >>> 0).toString(16);
     };
-    /** The canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
     /** 32 x 18 blocks' mean light, 0 to 255, of pixels `px` (`w` x `h`, RGBA). */
     const signature = (px, w, h) => {
       const sig = [];
@@ -1050,19 +1042,17 @@ vec3 curl(vec3 p) {
       for (let j = 0; j < 18; j++) { const y0 = Math.floor(j * h / 18), y1 = Math.floor((j + 1) * h / 18); block(0, y0, 8, y1); block(w - 8, y0, w, y1); }
       return out;
     };
+    /** What the canvas holds now, read back into `readBack` (reused from read to read). */
+    const readCanvas = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return readBack;
+    };
     /** The signature of what the canvas holds now. */
-    const canvasSig = () => {
-      const w = canvas.width, h = canvas.height;
-      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
-      return signature(readBack, w, h);
-    };
-    const pixelHash = () => {
-      const w = canvas.width, h = canvas.height;
-      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
-      return hashOf(readBack);
-    };
+    const canvasSig = () => signature(readCanvas(), canvas.width, canvas.height);
+    /** A hash of the canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
+    const pixelHash = () => hashOf(readCanvas());
     let capturedAt = -Infinity;
     relaid = () => { capturedAt = -Infinity; };
     const captureWhole = (at) => {
@@ -1140,7 +1130,7 @@ vec3 curl(vec3 p) {
     // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
     const probing = num('probe', 0) > 0;
     const measure = () => {
-      const at = Kit.now();
+      const at = now();
       const one = (events) => {
         probe = { events, gates: {} };
         drawAt(at);
@@ -1171,8 +1161,13 @@ vec3 curl(vec3 p) {
     // start); then each cycle the page asked for (`loop`, `phase`, `lap`) across its next wrap, a spike
     // there (`wraps`); and `smooth`: no spike of 3 or more.
     const continuing = num('continuity', 0) > 0;
+    /** A change `c` against the mean of the changes `round` it, where it changes the picture at all (over 0.08 of 255). */
+    const spikeOf = (c, round) => {
+      const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+      return c > 0.08 ? c / Math.max(near, 0.02) : 0;
+    };
     const measureContinuity = () => {
-      const at = Kit.now(), step = 1000 / fps, n = Math.round(4000 / step);
+      const at = now(), step = 1000 / fps, n = Math.round(4000 / step);
       const changes = [];
       let last = null;
       try {
@@ -1189,16 +1184,12 @@ vec3 curl(vec3 p) {
       // Each cycle the page asked for, across its next wrap (a phase scaled by a fraction, or counted
       // apart from its loop, steps there): the change over the wrap against the changes either side.
       const wraps = [];
-      const spikeOf = (c, round) => {
-        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
-        return c > 0.08 ? c / Math.max(near, 0.02) : 0;
-      };
       try {
         probe = { events: [], gates: {} };
         for (const period of [...periodsAsked].filter((v) => v * 1000 > step * 4).sort((a, b) => a - b).slice(0, 24)) {
           const ms = period * 1000;
           const from = ((((at % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
-          const wrapAt = at + Math.ceil((1 - from) * ms) ;
+          const wrapAt = at + Math.ceil((1 - from) * ms);
           const sigs = [-2, -1, 0, 1].map((i) => { drawAt(wrapAt + i * step); return canvasSig(); });
           const ch = [1, 2, 3].map((i) => sigs[i].reduce((sum, v, j) => sum + Math.abs(v - sigs[i - 1][j]), 0) / sigs[i].length);
           wraps.push({ period, spike: +spikeOf(ch[1], [ch[0], ch[2]]).toFixed(1) });
@@ -1213,8 +1204,7 @@ vec3 curl(vec3 p) {
       let spike = 0, spikeAt = -1;
       changes.forEach((c, i) => {
         const round = [changes[i - 2], changes[i - 1], changes[i + 1], changes[i + 2]].filter((v) => v !== undefined);
-        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
-        const r = c > 0.08 ? c / Math.max(near, 0.02) : 0;
+        const r = spikeOf(c, round);
         if (r > spike) { spike = r; spikeAt = i; }
       });
       state.continuity = {
@@ -1245,7 +1235,7 @@ vec3 curl(vec3 p) {
       }, Math.max(0, due - performance.now() - 4));
     };
     let heldFrom = null, lastWall = null, lastDraw = 0;
-    const frame = (now) => {
+    const frame = (stamp) => {
       raf = 0;
       if (!running) return;
       {
@@ -1256,8 +1246,8 @@ vec3 curl(vec3 p) {
       }
       resized();
       try {
-        const at = Kit.now();
-        // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
+        const at = now();
+        // How many bands: the canvas's pixels over what the page draws in a frame (at most 16).
         // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
         const per = num('slicepixels', o.slicePixels || 0, 0);
         slices = per > 0 ? Math.max(1, Math.min(16, Math.ceil(canvas.width * canvas.height / per))) : 1;
@@ -1297,11 +1287,11 @@ vec3 curl(vec3 p) {
       }
       state.drawn++;
       if (lastWall !== null) lastDraw = performance.now() - lastWall;
-      due = Math.max(due + interval, now + interval * 0.5);
+      due = Math.max(due + interval, stamp + interval * 0.5);
       plan();
     };
     // Paused while the page is hidden, or Termpaper says its window is (hide and show).
-    const follow = () => {
+    const followVisibility = () => {
       if (told || document.visibilityState === 'hidden') {
         stop();
         state.paused = true;
@@ -1313,15 +1303,15 @@ vec3 curl(vec3 p) {
         plan();
       }
     };
-    document.addEventListener('visibilitychange', follow);
+    document.addEventListener('visibilitychange', followVisibility);
     addEventListener('message', (e) => {
       if (e.source !== window.parent || !e.data) return;
       const what = e.data.termpaperBackground;
       if (what !== 'hide' && what !== 'show') return;
       told = what === 'hide';
-      follow();
+      followVisibility();
     });
-    follow();
+    followVisibility();
   }
 
   /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
@@ -1390,7 +1380,7 @@ const smooth01 = (x) => { const c = clamp(x, 0, 1); return c * c * (3 - 2 * c); 
 // the petiole's tip)), size, petiole, vein genes, smoothness, margin, cup, twist, droop, fleshy (thick,
 // leathery), and its finish (look). flower: inflorescence (single, raceme, spike, umbel, capitulum (a
 // composite head), cluster (dense, terminal)), count, size, and its petals (petals: how many, whorled or
-// spiralled, their shape, how they vary round the flower, how they open, their colors along them).
+// spiraled, their shape, how they vary round the flower, how they open, their colors along them).
 // fruit: its type, size, ripe color, how many to a cluster, and fruit set (the share of flowers that set
 // fruit; the rest wither and drop). hormone: growth hormone's activity over the life (a curve: its peak
 // and breadth) and each structure's sensitivity to it. wood: 1 woody and stiff, 0 pliable (drooping
@@ -1455,7 +1445,7 @@ function speciesOf(seed) {
     F.nod = forked || clustered ? 0 : span('nod', 0, 1.2);
     F.merosity = monocot ? 3 : forked ? 4 : pick('mer', [[4, 0.2], [5, 0.8]]);
     F.tepals = monocot;
-    // Its petals: how many, spiralled or whorled; their shape; how they vary round it; how they open.
+    // Its petals: how many, spiraled or whorled; their shape; how they vary round it; how they open.
     const woody = g.wood > 0.6 && g.habit === 'branching';
     const spiral = !monocot && !head && !clustered && !forked && R('spiral') < (woody ? 0.45 : 0.08);
     F.petals = {
@@ -1499,7 +1489,7 @@ function speciesOf(seed) {
  * What a genome is nearest of the forms named (or '' if none): a tulip (a crown of parallel-veined leaves,
  * one cupped flower of six tepals on a scape), a sunflower (an erect stem, a large composite head), cannabis
  * (palmately compound, toothed leaves, paired then alternate, dense terminal flower clusters), a rose (a
- * woody shrub, pinnately compound toothed leaves, many-petalled spiralled flowers, hips), a fern (fronds
+ * woody shrub, pinnately compound toothed leaves, many-petaled spiraled flowers, hips), a fern (fronds
  * uncoiling, no flowers), mistletoe (forking stems, paired leathery leaves, small white berries).
  */
 function formOf(g) {
@@ -1582,17 +1572,16 @@ function skeletonOf(kind, g, r) {
   const W = 0.018;
   if (kind === 'pinnate' || kind === 'leaflet') {
     const n = Math.max(2, Math.round(g.secondaries || 6));
-    const mid = vein(0, 0, jit(0.03), 1, 8, 0, W, W * 0.25);
+    // (the midrib)
+    vein(0, 0, jit(0.03), 1, 8, 0, W, W * 0.25);
     for (const side of [-1, 1]) for (let i = 0; i < n; i++) {
       const y0 = 0.04 + 0.82 * (i + 0.5 + jit(0.15)) / n;
       const peak = g.secPeak ?? 0.4;
       const prof = Math.exp(-(((y0 - peak) / 0.5) ** 2)) * (1 - 0.6 * y0 * y0);
       const len = (g.secLength ?? 0.3) * prof * (1 + jit(0.12));
       const a = side * ((g.secAngle ?? 0.8) * (1 - 0.25 * y0) + jit(0.08));
-      const base = mid[Math.min(7, Math.floor(y0 * 8))];
       const pts = vein(0, y0, a, len, 3, 0.55, W * 0.55 * Math.sqrt(prof + 0.1), W * 0.15);
       if ((g.tertiary || 0) > 0.02) for (let k2 = 1; k2 < pts.length - 1; k2++) vein(pts[k2][0], pts[k2][1], a + side * (0.9 + jit(0.15)), len * g.tertiary * (1 - k2 / pts.length), 2, 0.3, W * 0.15, W * 0.06);
-      void base;
     }
   } else if (kind === 'palmate') {
     const k = Math.max(3, Math.round(g.primaries || 5));
@@ -1780,9 +1769,6 @@ function capsule(kind, part, out) {
   sheet((u, v) => { const a = (v * 0.5 + 0.5) * Math.PI * 2, r = Math.sin(u * Math.PI); return [Math.cos(a) * r, u, Math.sin(a) * r]; }, 6, 8, kind, part, out);
 }
 
-// ---- Veins: a lamina's skeleton by water transport, and the outline it feeds ----
-
-
 /**
  * Life `n` of the plant, planned once from the seed and its number: its parts, parents first. Each part:
  * its kind (0 a tube, 1 a leaf-like sheet, 2 a petal, 3 a dome or capsule), its role, its parent and
@@ -1851,7 +1837,7 @@ function lifeOf(seed, n, g, clearing = true) {
         const b = blade(at, 1, mul3(rot(-0.3 + jit(0.08), 0, 0), rotZ(sj * 1.25 + jit(0.05))), ls, 'compound', birth + 0.002 * Math.abs(sj), color);
         if (first < 0) first = b;
       }
-    } else first = blade(at, L.petiole > 0.02 ? 1 : 1, L.petiole > 0.02 ? rot(-0.3 + jit(0.12), jit(0.08), jit(0.08)) : rot(tilt, az, jit(0.12)), lg, L.venation, birth, color);
+    } else first = blade(at, 1, L.petiole > 0.02 ? rot(-0.3 + jit(0.12), jit(0.08), jit(0.08)) : rot(tilt, az, jit(0.12)), lg, L.venation, birth, color);
     if (first >= 0) leaves.push({ id: first, area: area * (L.venation === 'compound' || L.venation === 'palmcompound' ? (L.leaflets || 5) * 0.5 : 1), born: birth, height: 0 });
     return first;
   };
@@ -1900,7 +1886,7 @@ function lifeOf(seed, n, g, clearing = true) {
         petal({ az: i * 2.39996 + jit(0.05), len: size * (1 - 0.42 * t) * (1 + jit(0.05)), wide: PC.wide * (1.1 - 0.25 * t), u: 0.4 + 0.55 * t, openBy: PC.open * (1 - 0.85 * t), closed: 0.02 + 0.1 * (1 - t), cup: PC.cup * (0.6 + 1.4 * t), droop: Math.abs(PC.droop) * 2 * (1 - t) * (1 - t) - 0.2 * t, roll: 0.1, smooth: 1, birth: birth + 0.004 + 0.0004 * i });
       }
     } else {
-      // Whorls: the sepals (in a tepalled flower, the outer whorl of tepals), then the petals between them;
+      // Whorls: the sepals (in a tepaled flower, the outer whorl of tepals), then the petals between them;
       // each whorl inside the one before (opening less, a little higher, closed tighter in the bud); round
       // the flower a lip (zygomorphy), or alternate petals narrower; a column of the style or of stamens.
       if (!F.tepals) sepals(m, size * F.sepalLen, 0.45 + 0.4 * r(), F.sepalReflex);
@@ -2227,7 +2213,7 @@ function meshOf(parts, pot) {
         }
         grid(out, pts, nu, nv, id, q.kind);
       };
-      // (a petal or sepal as finely as its size asks: a small one, of a many-petalled flower, more coarsely,
+      // (a petal or sepal as finely as its size asks: a small one, of a many-petaled flower, more coarsely,
       // the same at every quality; most of a flowering plant's mesh is its petals)
       const fine = q.kind === 2 ? clamp((q.size[0] || 0.08) / 0.08, 0.45, 1) : 1;
       lam(1, q.kind === 2 ? Math.round(14 * fine) : 16, q.kind === 2 ? Math.round(36 * fine) : 44);
@@ -2257,12 +2243,11 @@ function meshOf(parts, pot) {
       put(P(r0, y0, a0), N(a0), k / sides, i); put(P(r1, y1, a1), N(a1), (k + 1) / sides, i + 1); put(P(r0, y0, a1), N(a1), (k + 1) / sides, i);
     }
   };
-  const { top, bottom, foot, rim, lip } = pot;
+  const { top, foot, rim, lip } = pot;
   lathe([[foot, pot.base], [top - 0.012, -0.06], [top + lip, -0.06], [top + lip, rim], [top, rim], [top - 0.02, -0.04]], 4, potPart);
   lathe([[top - 0.02, -0.04], [0, -0.04]], 5, potPart);
   // The surface: a wide disc at the pot's foot, fading into the dark.
   lathe([[6, pot.base], [0, pot.base]], 6, potPart);
-  void bottom;
   return { data: new Float32Array(out.v), index: new Uint32Array(out.i) };
 }
 /** Each sheet's veins as texels (SEG a part, two texels each: x0, y0, x1, y1; w0, w1), widest first. */
@@ -2282,7 +2267,7 @@ function potOf(seed) {
   const r = (k) => Kit.rand(seed, 'pot', k);
   const finishes = [{ c: [0.62, 0.3, 0.17], rough: 0.78 }, { c: [0.66, 0.36, 0.22], rough: 0.8 }, { c: [0.85, 0.84, 0.8], rough: 0.22 }, { c: [0.12, 0.2, 0.36], rough: 0.25 }, { c: [0.2, 0.31, 0.22], rough: 0.3 }, { c: [0.1, 0.1, 0.11], rough: 0.35 }, { c: [0.72, 0.62, 0.48], rough: 0.6 }];
   const top = 0.27 + 0.07 * r('top');
-  return { top, foot: top * (0.62 + 0.2 * r('taper')), base: -0.3 - 0.16 * r('h'), rim: 0.02 + 0.03 * r('rim'), lip: 0.01 + 0.03 * r('lip'), bottom: 0, ...finishes[Math.floor(r('finish') * finishes.length)] };
+  return { top, foot: top * (0.62 + 0.2 * r('taper')), base: -0.3 - 0.16 * r('h'), rim: 0.02 + 0.03 * r('rim'), lip: 0.01 + 0.03 * r('lip'), ...finishes[Math.floor(r('finish') * finishes.length)] };
 }
 
 // ---- Where: New York City's latitude, and the longitude the local clock keeps ----
@@ -2292,20 +2277,13 @@ function potOf(seed) {
 const LATITUDE = 40.71;
 const longitudeAt = (utcMs) => -new Date(utcMs).getTimezoneOffset() / 4;
 
-
-// A leaf or a petal as it lies in the bud or sheath, `c` from folded (1) to open (0): its point in the
-// lamina's frame (p, with its planar place q) by its vernation or aestivation, the species' own:
-// 1 conduplicate (folded along the midrib), 2 involute (both edges rolled up), 3 revolute (rolled under),
-// 4 convolute (rolled round itself from one edge), 5 plicate (pleated like a fan), 6 circinate (coiled
-// from its tip). Every one opens continuously as c goes to 0.
-
 // ---- A lamina's surface: a flat blade bent by a function of its parameters ----
 // A leaf, a sepal or a petal is a flat blade (its planar place q = (x, y), x across, y along, in lengths of
 // the lamina) bent by one function: cupped across, drooping along, a fleshy one thick in its middle,
 // twisted along its length, then folded as it lies in its bud: folded along its midrib (conduplicate),
 // its edges rolled up or under (involute, revolute), rolled round from one edge (convolute), pleated like
 // a fan (plicate) or coiled from its tip (circinate), by how folded it still is (c, 1 in the bud to 0
-// open). The function carries its partial derivatives along (each step's own, by the chain rule), so the
+// open; type 1 conduplicate to 6 circinate, as FOLDS lists them, 0 none). The function carries its partial derivatives along (each step's own, by the chain rule), so the
 // surface's normal is the cross product of its partials, worked out wherever the surface is: in the
 // vertex shader each frame, as the leaf unfurls.
 // shape: cup, twist, droop, fleshy (0 or 1); hw, dhw: the blade's half-width at y and its slope (for the
@@ -2543,7 +2521,7 @@ out vec3 vW, vN, vLocal, vTu, vTv;
 out vec2 vUv;
 out vec4 vShadow;
 flat out vec4 vCol, vCol2;
-flat out float vKind, vBend;
+flat out float vKind;
 flat out int vPart;
 flat out vec4 vLook;
 ${PART_GLSL}
@@ -2555,7 +2533,6 @@ void main() {
   vLook = part(i, 7);
   vLocal = aPos;
   vPart = i;
-  vBend = 0.0;
   vW = w;
   vN = n;
   vUv = aUv;
@@ -2599,7 +2576,6 @@ void main() {
 
 const DEPTH_FS = `out vec4 o;\nvoid main() { o = vec4(1.0); }`;
 
-
 // Shading by physics, as near as a page allows: GGX highlights and Lambert light from the key (the real
 // sun, with its shadow; by night the room's light), a cool fill and a rim behind; light through the thin
 // leaves and petals; each lamina's own veins, the petals' colors from their foot to their edge, the
@@ -2609,7 +2585,7 @@ in vec3 vW, vN, vLocal, vTu, vTv;
 in vec2 vUv;
 in vec4 vShadow;
 flat in vec4 vCol, vCol2;
-flat in float vKind, vBend;
+flat in float vKind;
 flat in int vPart;
 flat in vec4 vLook;
 out vec4 o;
@@ -2617,7 +2593,6 @@ uniform vec3 uEye, uKey, uKeyCol, uFill, uRim;
 uniform sampler2D uShadowMap;
 uniform sampler2D uVeins;
 uniform int uTaps;
-uniform float uBase;
 uniform vec2 uPot;
 uniform float uDay;
 ${Kit.glsl.noise}
@@ -2679,7 +2654,6 @@ void main() {
   vec3 v = normalize(uEye - vW);
   int kind = int(vKind + 0.5);
   if (dot(n, v) < 0.0 && kind <= 3) n = -n;
-  bool front = gl_FrontFacing;
   vec3 albedo = vCol.rgb;
   float rough = 0.55, thin = 0.0, sheen = 0.0;
   vec3 through = vec3(0.0);
@@ -2869,8 +2843,6 @@ void main() {
   o = vec4(col, 1.0);
 }`;
 
-
-
 // ---- The sun: where it really is, as the sky page finds it (low precision, a fraction of a degree) ----
 const RAD = Math.PI / 180;
 const rev = (x) => ((x % 360) + 360) % 360;
@@ -2917,9 +2889,8 @@ function moonAt(ms, lat, lon) {
 /** A direction of the sky in the scene: the window looks out `facing` (the scene's -z), x to its right. */
 const sceneDir = (alt, az, facing) => { const rho = (az - facing) * RAD, a = alt * RAD; return [Math.sin(rho) * Math.cos(a), Math.sin(a), -Math.cos(rho) * Math.cos(a)]; };
 
-
 // ---- Posing a life at an age ----
-// The pipe model: a stem's cross-section is a least one and the sum of the leaves' areas and the
+// The pipe model: a stem's cross-section is at least one and the sum of the leaves' areas and the
 // flowers' masses beyond it (as grown by then), so its tips are thin and it thickens toward its foot.
 const A0 = 0.0015 * 0.0015, PIPE = 0.00022;
 // (no stem thicker than about 22 mm across: the pipe model's growth eased off toward that)
@@ -3069,7 +3040,7 @@ function poseLife(life, age, opts) {
       b = th > 1e-9 ? [v[0] / th, v[1] / th] : [0, 0];
       // (its own turn about its axis, carried to its end: the rest's turn less the bend it became)
       basis = start;
-      q._twist = carries ? mul3(tm3(rotAxis([b[1], 0, -b[0]], 0)), rest) : null;
+      q._twist = null;
       if (carries) {
         const ry = [rest[1], rest[4], rest[7]]; const l = Math.hypot(ry[0], ry[2]);
         const bend0 = l > 1e-9 ? rotAxis([ry[2] / l, 0, -ry[0] / l], restTilt) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -3151,7 +3122,7 @@ function poseLife(life, age, opts) {
     if (scale > 0 && !(fall > 0)) {
       const end = q.kind === 0 ? arcAt(w, 1).at : [pivot[0] + basis[1] * len, pivot[1] + basis[4] * len, pivot[2] + basis[7] * len];
       // (a stalk from its foot to its end; a leaf or a petal round its middle, as wide as half its length)
-      const half = q.kind === 1 || q.kind === 2 ? len * 0.5 : q.kind === 3 ? len * 0.5 : 0;
+      const half = q.kind === 0 ? 0 : len * 0.5;
       const mid = pivot.map((v, j) => (v + end[j]) / 2);
       for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], pivot[j], end[j], mid[j] - half); hi[j] = Math.max(hi[j], pivot[j], end[j], mid[j] + half); }
     }
@@ -3192,7 +3163,6 @@ function poseLife(life, age, opts) {
 // (A lamina's own z is its lower face (abaxial): its cup turns its edges up, toward its upper face, and
 // its droop its tip down, so both go in against z.)
 const laminaShape = (q, fall = 0) => [-(q.cupG ?? q.cup ?? 0.2) * (1 - 0.92 * fall), (q.twist || 0) * (1 - fall), -(q.droop ?? 0.15) * (1 - fall), q.fleshy ? 1 : 0];
-
 
 // ---- Room between organs ----
 // The plan places its organs with clearance: each life, once planned, is posed at several stages, its
@@ -3477,11 +3447,11 @@ function intersections(life, pose, clearance, limit = 400, fallen = true) {
   const groups = partsOf(vols);
   return pairsOf(life, groups, gridOf(groups), limit, pose);
 }
-/** The stages a life is planned clear at, and those the reading checks (others between them). */
-// (planned with a little room to spare: 0.4 mm between surfaces)
+// (planned with a little room to spare: 1.2 mm round each volume)
 const CLEAR_GAP = 0.0012;
 // (how many stages' scans a plan keeps at once: its memory, against making them again)
 const SCANS_KEPT = 4;
+/** The stages a life is planned clear at, and those the reading checks (others between them). */
 const CLEAR_STAGES = [0.04, 0.065, 0.09, 0.115, 0.14, 0.19, 0.24, 0.29, 0.34, 0.39, 0.44, 0.49, 0.55, 0.61, 0.67, 0.73, 0.8, 0.87, 0.94];
 /** A life's planning stages: the even ones, each flower as it opens, fully open and wilting, and the leaves' falls. */
 function stagesOf(life) {
@@ -3594,9 +3564,9 @@ function readStrategies(seed, base) {
   return out;
 }
 // The harness's reading (`forms`): each named form reachable in the gene space: the first seed whose
-// species is nearest it, and its plan showing the form (a tulip's one six-tepalled flower on a scape
+// species is nearest it, and its plan showing the form (a tulip's one six-tepaled flower on a scape
 // from a crown; a sunflower's composite head; cannabis's palmately compound leaves and dense clusters;
-// a rose's many-petalled flowers on a woody shrub; a fern's uncoiling fronds and no flowers;
+// a rose's many-petaled flowers on a woody shrub; a fern's uncoiling fronds and no flowers;
 // mistletoe's forking stems and white berries).
 function readForms() {
   const want = ['tulip', 'sunflower', 'cannabis', 'rose', 'fern', 'mistletoe'];
@@ -3628,11 +3598,10 @@ function readForms() {
 // length and size changed) against the changes over the plant-minutes before and after.
 function readJumps(life, n, lifespan, air) {
   const poseAll = (l, age, opts) => poseLife(l, age, { ...opts, air, out: null });
-  const g = { life };
-  const P = g.life.parts;
+  const P = life.parts;
   const dt = 1 / (lifespan * 1440);
   const fallFor = 10 / (lifespan * 1440);
-  const still = { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor, fill: false };
+  const still = { spur: 0, open: 0, drop: 0, sway: 0, lean: null, leanBy: 0, fallFor };
   const times = new Set();
   for (const q of P) for (const t of [q.birth, q.birth + q.dur, q.open, q.open + 0.035, q.fade, q.dies, q.dies + 0.03, q.fallsAt, q.fallsAt + fallFor]) if (Number.isFinite(t) && t > 4 * dt && t < 1 - 4 * dt) times.add(+t.toFixed(9));
   for (let i = 1; i < 200; i++) times.add(i / 200);
@@ -3642,7 +3611,7 @@ function readJumps(life, n, lifespan, air) {
   const change = (a, b, i) => { const wa = a.world[i], wb = b.world[i]; return Math.hypot(wb.pivot[0] - wa.pivot[0], wb.pivot[1] - wa.pivot[1], wb.pivot[2] - wa.pivot[2]) + Math.abs(wb.len - wa.len) + Math.abs(b.scales[i] - a.scales[i]); };
   let worst = 0, at = null, which = null, step = 0;
   for (const t of pick) {
-    const [p0, p1, p2, p3] = [-3, -1, 1, 3].map((m) => poseAll(g.life, t + m * dt, still));
+    const [p0, p1, p2, p3] = [-3, -1, 1, 3].map((m) => poseAll(life, t + m * dt, still));
     for (let i = 0; i < P.length; i++) {
       const c0 = change(p0, p1, i), c1 = change(p1, p2, i), c2 = change(p2, p3, i);
       const spike = c1 > 0.004 ? c1 / Math.max((c0 + c2) / 2, 0.002) : 0;
@@ -3650,7 +3619,7 @@ function readJumps(life, n, lifespan, air) {
     }
   }
   return { life: n, moments: pick.length, worst: +worst.toFixed(2), step: +step.toFixed(5), at: at === null ? null : +at.toFixed(6), part: which, role: which === null ? null : P[which].role, ok: worst < 3 };
-};
+}
 // The camera's framing through a life: the plant's bounds, cumulative, at FRAMES + 1 moments of it
 // (held still, the room's air at rest), worked out with the life where it is planned.
 const FRAMES = 40;
@@ -3968,8 +3937,6 @@ Kit.start({
 
     // A pose of a life at an age (poseLife), with the air's phase now, filling the part data if asked.
     const poseAll = (life, age, opts) => poseLife(life, age, { ...opts, air: k.phase(5.7), out: opts.fill ? partData : null });
-    const ease = smooth01;
-    const radius = radiusOf;
 
     // The species (the window's), its pot; each life's plan, mesh and framing: a memo of the last.
     let species = null, speciesSeed = null, potShape = null;
@@ -3988,9 +3955,10 @@ Kit.start({
     const planner = (() => {
       // Each plan and each reading in a worker of its own, let go of (its memory with it) once it answers,
       // one at a time (a plan before the readings waiting). (A page's process holding much memory is
-      // recycled by Termpaper: never more than one plan's or reading's passing memory held at once.) On the page only when asked; a plan whose worker fails thrice is planned on the page, a
-      // reading's says so in its reading, never run on the page, where on WebKitGTK it would hold up the
-      // whole window.
+      // recycled by Termpaper: never more than one plan's or reading's passing memory held at once.) On
+      // the page only when asked; a plan whose worker fails thrice is planned on the page, a reading's
+      // says so in its reading, never run on the page, where on WebKitGTK it would hold up the whole
+      // window.
       const onPage = k.num('syncplan', 0) > 0;
       let failed = onPage, why = onPage ? 'asked to plan on the page' : null, url = null, fails = 0, used = false;
       const done = new Map(), asked = new Set(), jobs = new Map(), errors = [];
@@ -4155,17 +4123,8 @@ Kit.start({
       path = { key, dirs };
       return dirs;
     };
-    // The harness's reading (`intersections`): the life's organs, as planned, posed at stages of it
-    // other than those it was planned at, held still, leaning full to each side and swaying (an onset's
-    // knock, the room's air): any two passing through each other, or one into its pot or soil (their
-    // volumes: stems as capsules along their arcs, leaves and petals as meshes of their own surfaces,
-    // fruits as spheres), are counted, and there must be none.
+    // The harness's reading (`intersections`): readCrossings, in a worker.
     let crossings = null;
-    // The harness's reading (`normals`): the leaves' and petals' surface function, run on the GPU (its
-    // place and normal captured), at points of a blade as it unfurls (folded fully, partly, nearly
-    // open, open), for each way a bud folds: each normal (the cross product of the function's partials)
-    // against the normal of the surface's own places a step apart (their edges' cross product) and
-    // against the page's own copy of the function; and how far the normals turn as the blade unfurls.
     // The harness's reading (`falls`): every leaf and petal that has fallen by the end of the life rests on
     // the surface directly beneath where it fell from: the soil inside the pot, the pot's rim, or the
     // table round it, at that surface's height (within 2 mm, or the layers it lies on), and no farther from
@@ -4195,22 +4154,14 @@ Kit.start({
       });
       falls = { life: g.n, fallen: count.soil + count.rim + count.table, ...count, worstHeight: +worstHeight.toFixed(4), worstDrift: +Math.max(0, worstDrift).toFixed(3), bad, ok: !bad };
     };
-    // The harness's reading (`petals`): no petal passing through another, nor any flower's parts through
-    // another flower's, over many seeds' lives (this window's seed and the next eleven, each planned as
-    // the page plans it) at their check stages and as each flower opens, is fully open and wilts.
-    let petalsReading = null;
-    // The harness's reading (`strategies`): the mutation strategies doing as they say, for this window's
-    // seed over its first lives: growth variation the same genome every life, its growth (its plan) not;
-    // genome variation mutations overlapping, never more than 16 at once, the genome moving life to life;
-    // species variation each life's genome drawn whole from the seed plus its start (UTC seconds) modulo
-    // the largest seed, a different one each life.
-    let strategiesReading = null;
-    // The harness's reading (`forms`): each named form reachable in the gene space: the first seed whose
-    // species is nearest it, and its plan showing the form (a tulip's one six-tepalled flower on a scape
-    // from a crown; a sunflower's composite head; cannabis's palmately compound leaves and dense
-    // clusters; a rose's many-petalled flowers on a woody shrub; a fern's uncoiling fronds and no flowers;
-    // mistletoe's forking stems and white berries).
-    let formsReading = null;
+    // The harness's readings `petals` (this window's seed and the next eleven), `strategies` and `forms`:
+    // readPetals, readStrategies and readForms, each in a worker.
+    let petalsReading = null, strategiesReading = null, formsReading = null;
+    // The harness's reading (`normals`): the leaves' and petals' surface function, run on the GPU (its
+    // place and normal captured), at points of a blade as it unfurls (folded fully, partly, nearly
+    // open, open), for each way a bud folds: each normal (the cross product of the function's partials)
+    // against the normal of the surface's own places a step apart (their edges' cross product) and
+    // against the page's own copy of the function; and how far the normals turn as the blade unfurls.
     let normals = null;
     const measureNormals = () => {
       const np = k.program(NORMALS_VS, null, ['vP', 'vNormal']);
@@ -4282,11 +4233,7 @@ Kit.start({
         ok: maxErr < 2 && jsErr < 0.5 && posErr < 1e-4 && Math.min(...folding) > 10 && changes.none < 1e-3,
       };
     };
-    // The harness's reading (`jumps`): that no part pops in or jumps in plant time (a frame at a fast rate
-    // samples plant time far apart, as a time-lapse does; the growth itself is continuous). Round each
-    // moment a part starts, grows in, opens, fades, dies or falls, and 200 more through the life: the
-    // plant a plant-minute either side, and the change across it (how far any part's foot moved, how
-    // much its length and size changed) against the changes over the plant-minutes before and after.
+    // The harness's reading (`jumps`): readJumps, in a worker.
     let jumps = null;
     let lastRate = null, rateChange = null;
     let loadedAt = null;
@@ -4463,7 +4410,7 @@ Kit.start({
           if (best >= 0) {
             const w = now.world[best];
             at = close !== 'leaf' ? w.pivot : w.pivot.map((v, j) => v + w.basis[3 * j + 1] * w.len * 0.5);
-            const firstSize = close === 'first' && best >= 0 ? P.filter((c) => c.parent === best && c.role === 'petal').reduce((m, c) => Math.max(m, c.size[0]), 0) * now.world[best].scale * (0.3 + 0.7 * now.looks[best].bloom) : 0;
+            const firstSize = close === 'first' ? P.filter((c) => c.parent === best && c.role === 'petal').reduce((m, c) => Math.max(m, c.size[0]), 0) * now.world[best].scale * (0.3 + 0.7 * now.looks[best].bloom) : 0;
             const d = (close === 'bud' ? 0.07 : close === 'first' ? Math.max(0.07, firstSize * 1.7) : close === 'fruit' ? size * 2.2 : size * (close === 'flower' ? 1.5 : 0.75)) / Math.tan(fovy / 2);
             // (a flower from half way between its axis and the room's side, a leaf at its face)
             let dir = close !== 'leaf' ? [w.basis[1], w.basis[4], w.basis[7]] : [w.basis[2], w.basis[5], w.basis[8]];
@@ -4533,7 +4480,6 @@ Kit.start({
         gl.uniform3fv(prog.u.uKeyCol, keyCol);
         gl.uniform3fv(prog.u.uFill, [0.7, 0.3, 0.6]);
         gl.uniform3fv(prog.u.uRim, [0.2, 0.5, -0.9]);
-        gl.uniform1f(prog.u.uBase, potShape.base);
         gl.bindVertexArray(g.vao);
         gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0);
         gl.bindVertexArray(null);

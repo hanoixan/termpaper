@@ -3,7 +3,7 @@
 //
 //   node scripts/release/serve-updates.mjs --dir <folder> [--port 17633]
 //
-// GET only, files directly in the folder only; each request is said on stdout. Ends on Ctrl+C.
+// GET only, files directly in the folder only; each request is logged on stdout. Ends on Ctrl+C.
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, join, resolve } from 'node:path';
@@ -30,10 +30,16 @@ function main(argv) {
     else if (argv[i] === '--port') port = Number(argv[i + 1]);
     else {
       console.error(`serve-updates: unknown argument ${argv[i]}`);
+      process.exitCode = 2;
       return;
     }
   }
-  if (!dir || !existsSync(dir)) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error('serve-updates: --port needs a port number (1-65535)');
+    process.exitCode = 2;
+    return;
+  }
+  if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) {
     console.error('serve-updates: --dir <existing folder> is needed');
     process.exitCode = 2;
     return;

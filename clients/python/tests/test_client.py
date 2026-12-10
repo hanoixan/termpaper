@@ -5,6 +5,8 @@ import os
 import queue
 import re
 import secrets
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -276,9 +278,6 @@ def test_a_sigcont_that_lands_in_a_timed_out_wait_is_still_serviced():
     # before the thread clears the wake event, and the shell has left the tty
     # cooked. In cooked mode the terminal's hr sits in the line buffer, so the
     # client hears nothing back until it restores raw mode.
-    import threading
-    import time
-
     term, tp = connect()
     tp.content(0, "<b>hi</b>", cb=1)
     old_key = tp._key
@@ -360,8 +359,6 @@ class _OrderReader:
 
 def _close_on_another_thread(tp, reader):
     """Run close() on another thread; give it until stop() or a short timeout."""
-    import threading
-
     reader.stopped = threading.Event()
     threading.Thread(target=tp.close, daemon=True).start()
     reader.stopped.wait(0.5)
@@ -373,8 +370,6 @@ def _assert_no_reapply_after_stop(reader):
 
 
 def test_a_heartbeat_never_reapplies_raw_mode_after_close_restored_the_tty():
-    import time
-
     term, tp = connect()
     reader = _OrderReader(on_lost=lambda: _close_on_another_thread(tp, reader))
     tp._reader = reader
@@ -386,8 +381,6 @@ def test_a_heartbeat_never_reapplies_raw_mode_after_close_restored_the_tty():
 
 
 def test_a_resume_never_reapplies_raw_mode_after_close_restored_the_tty():
-    import threading
-
     term, tp = connect()
     reader = _OrderReader()
     tp._reader = reader
@@ -404,8 +397,6 @@ def test_a_resume_never_reapplies_raw_mode_after_close_restored_the_tty():
 
 
 def _wait_in_thread(tp, timeout=2.0):
-    import threading
-
     result = []
     thread = threading.Thread(target=lambda: result.append(tp.wait_for_consent(timeout)), daemon=True)
     thread.start()
@@ -415,8 +406,6 @@ def _wait_in_thread(tp, timeout=2.0):
 def test_consent_is_public_and_read_only():
     term, tp = connect("p")
     assert tp.consent == "p"
-    import pytest
-
     with pytest.raises(AttributeError):
         tp.consent = "y"
 
@@ -467,14 +456,6 @@ def test_wait_for_consent_returns_at_once_when_already_decided():
 def test_wait_for_consent_without_a_timeout_still_ends_on_ctrl_break():
     # On Windows an untimed Condition.wait is not interrupted by a console
     # control event: a script waiting at the consent bar ignored Ctrl+C.
-    import os
-    import subprocess
-    import sys
-    import time
-    from pathlib import Path
-
-    import pytest
-
     if sys.platform != "win32":
         pytest.skip("Windows console control events")
     here = Path(__file__).resolve().parent
@@ -501,7 +482,7 @@ except KeyboardInterrupt:
     try:
         assert p.stdout.readline().strip() == b"waiting"
         time.sleep(0.2)
-        p.send_signal(subprocess.signal.CTRL_BREAK_EVENT)
+        p.send_signal(signal.CTRL_BREAK_EVENT)
         try:
             p.wait(timeout=3)
         except subprocess.TimeoutExpired:
@@ -519,8 +500,6 @@ def test_wait_for_consent_holds_y_until_a_lapsed_scope_is_reopened_and_redrawn()
     # Consent turns y while the scope has lapsed: the hr carries no cs, and the
     # rebuild's sr is what reports y. The waiter must not wake on that sr, before
     # the new short id is set and the program has redrawn.
-    import threading
-
     term, tp = connect("p")
     redrawn = []
     tp.on_rebuild(lambda: redrawn.append(tp._k))
@@ -548,8 +527,6 @@ def test_wait_for_consent_holds_y_until_a_lapsed_scope_is_reopened_and_redrawn()
 
 
 def test_wait_for_consent_does_not_report_y_when_the_scope_cannot_be_reopened(monkeypatch):
-    import threading
-
     import termpaper.client
 
     monkeypatch.setattr(termpaper.client, "REPLY_TIMEOUT_S", 0.1)
@@ -568,8 +545,6 @@ def test_wait_for_consent_does_not_report_y_when_the_scope_cannot_be_reopened(mo
 
 
 def test_a_rebuild_decides_whether_waiters_may_wake_under_the_consent_lock():
-    import threading
-
     term, tp = connect("p")
     owned = []
 
@@ -748,8 +723,6 @@ EXIT_SIGNALS = ("SIGTERM", "SIGHUP", "SIGQUIT")
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 def test_the_exit_signal_handlers_are_given_back_at_close_except_ones_set_since():
-    import signal
-
     sigs = [getattr(signal, name) for name in EXIT_SIGNALS]
     saved = {sig: signal.getsignal(sig) for sig in sigs}
     try:
@@ -868,8 +841,6 @@ class RawChild:
 @pytest.mark.skipif(sys.platform == "win32", reason="a pty")
 @pytest.mark.parametrize("key", ["\x03", "q"], ids=["ctrl_c", "exit_without_close"])
 def test_raw_mode_without_a_scope_is_given_back_on_ctrl_c_and_on_an_exit_without_close(key):
-    import signal
-
     child = RawChild()
     try:
         child.ready()
@@ -888,8 +859,6 @@ def test_raw_mode_without_a_scope_is_given_back_on_ctrl_c_and_on_an_exit_without
 def test_raw_mode_without_a_scope_is_given_back_on_a_kill_or_a_hangup(name):
     # These signals end Python without running atexit (a kill %1): the client's handler gives the
     # terminal back first, then the default action ends the program with the signal's status.
-    import signal
-
     sig = getattr(signal, name)
     child = RawChild()
     try:
@@ -905,8 +874,6 @@ def test_raw_mode_without_a_scope_is_given_back_on_a_kill_or_a_hangup(name):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 def test_a_program_handler_set_before_open_still_runs_with_the_terminal_given_back():
-    import signal
-
     child = RawChild("SIGTERM")
     try:
         child.ready()
@@ -927,7 +894,6 @@ def test_a_program_handler_set_before_open_still_runs_with_the_terminal_given_ba
         assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
     finally:
         child.close()
-
 
 
 MENU_THEN_LINE = r"""
@@ -1083,8 +1049,12 @@ def test_close_waits_for_no_answer_when_none_is_on_its_way_nor_long_for_one_that
     assert 1.9 <= time.monotonic() - start < 3.5
 
 
-def test_close_reads_on_while_the_terminal_still_sends_then_stops():
-    # A page's events sent before the terminal took sc;x: read here, not left for the shell.
+def test_close_reads_on_while_the_terminal_still_sends_then_stops(monkeypatch):
+    # A page's events sent before the terminal took sc;x: read here, not left for the shell. The quiet time
+    # is made long against the events' pace, so a slow machine's late sleep does not end the read early.
+    import termpaper.client as client
+    monkeypatch.setattr(client, "CLOSE_QUIET_S", 0.6)
+    monkeypatch.setattr(client, "CLOSE_DRAIN_S", 5.0)
     term, tp = connect()
     reader = _StopReader()
     tp._reader = reader
@@ -1109,10 +1079,10 @@ def test_ctrl_c_during_runs_wait_ends_it_without_taking_the_events_lock(monkeypa
     out = io.StringIO()
     tp = Termpaper(interactive=False, out=out)
     handlers = []
-    real_signal = __import__("signal").signal
+    real_signal = signal.signal
 
     def capture(sig, handler):
-        if sig == __import__("signal").SIGINT:
+        if sig == signal.SIGINT:
             handlers.append(handler)
             return None
         return real_signal(sig, handler)
@@ -1156,3 +1126,10 @@ def test_client_x_vectors(case):
     tp.on(case["listen"]["name"], got.append, item=case["listen"]["item"])
     tp._frame(case["body"])
     assert got == ([case["data"]] if case["delivered"] else [])
+
+
+def test_metadata_leaves_out_sizes_that_are_not_numbers():
+    # A malformed mr must not raise from metadata() (or, for a subscription, on the reader thread).
+    term, tp = connect()
+    term.meta = "r=abc;c=80;cw=8.x;ch=1e1;dpr=nan;wh=1_0;ww=-0"
+    assert tp.metadata("r") == {"v": 1, "f": ["lf", "cv", "bl", "ip", "er"], "c": 80, "ch": 10.0, "ww": 0}

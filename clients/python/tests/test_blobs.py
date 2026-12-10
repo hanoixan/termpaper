@@ -1,8 +1,9 @@
 """Blobs (RFC 9.9; B2 spec section 5.1) against FakeTerminal."""
 import io
-import threading
 import json
+import os
 import re
+import threading
 from pathlib import Path
 
 import pytest
@@ -173,7 +174,7 @@ def test_output_only_scopes_send_no_blobs():
     assert "bl;" not in out.getvalue()
 
 
-# ---- review fixes ------------------------------------------------------------
+# ---- streaming, refusals and threads -----------------------------------------
 
 def sent_blob_bodies(term):
     return [b for b in term.bodies if b.startswith("bl;")]
@@ -310,7 +311,7 @@ def test_the_fixture_handshake_and_reply_vectors(monkeypatch):
     assert tp._held == set(VECTORS["sr"]["held"])
 
 
-# ---- final review fixes ------------------------------------------------------
+# ---- heartbeats during a stream, changed files, read errors and names --------
 
 PART_BYTES = PART_BUDGET * 3 // 4
 
@@ -397,7 +398,6 @@ def test_the_heartbeat_thread_can_beat_while_a_blob_streams_but_other_messages_w
 
 
 def test_a_file_changed_in_place_with_the_same_size_is_hashed_again(tmp_path):
-    import os
     path = tmp_path / "data.bin"
     path.write_bytes(b"abc")
     os.utime(path, ns=(1_000_000_000, 1_000_000_000))

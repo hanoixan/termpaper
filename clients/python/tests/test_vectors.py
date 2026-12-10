@@ -37,6 +37,11 @@ def test_base62(case):
     assert base62(case["n"], case["width"]) == case["text"]
 
 
+def test_base62_refuses_a_negative_number():
+    with pytest.raises(ValueError):
+        base62(-1)
+
+
 @pytest.mark.parametrize("case", load("wire")["parse"])
 def test_parse(case):
     assert parse(case["body"]) == (case["cmd"], case["keys"], case["payload"])

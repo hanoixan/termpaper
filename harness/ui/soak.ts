@@ -32,6 +32,9 @@ export interface SoakStatus {
   report: { passed: boolean; provisional: boolean; at: string; path: string; findings: string[] } | null;
 }
 
+/** How many of Termpaper's log lines the footer shows (as in main.ts). */
+const TAIL_LINES = 6;
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -96,7 +99,7 @@ export async function runSoak(first: SoakStatus): Promise<void> {
     if (payload.type === 'soak.status') show(payload.fields as unknown as SoakStatus);
     if (payload.type === 'termpaper.log' && typeof payload.fields.line === 'string') {
       tail.push(payload.fields.line.replace(/^\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d)\.\d+Z \[\d+\] /, '$1 '));
-      while (tail.length > 6) tail.shift();
+      while (tail.length > TAIL_LINES) tail.shift();
       $('tail').textContent = tail.join('\n');
     }
   });

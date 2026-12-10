@@ -311,19 +311,25 @@ static inline void ex_fit(int width, int height, const ex_meta *m, int rows_want
 
 /* ---- files and pages ----------------------------------------------------------------------------------- */
 
-/* The whole file (path in UTF-8), or NULL if it cannot be read; *len its size. Free it. */
-static inline unsigned char *ex_read_file(const char *path, size_t *len) {
-    FILE *f;
-    unsigned char *data = NULL;
-    size_t cap = 0, n = 0, got;
+/* fopen with the path in UTF-8: on Windows through the wide API, not the ANSI code page. mode is "rb" or "wb". */
+static inline FILE *ex_fopen(const char *path, const char *mode) {
 #ifdef _WIN32
     int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
     wchar_t *wide = wn > 0 ? (wchar_t *)malloc((size_t)wn * sizeof *wide) : NULL;
-    f = wide && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, wn) == wn ? _wfopen(wide, L"rb") : NULL;
+    FILE *f = wide && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, wn) == wn
+              ? _wfopen(wide, mode[0] == 'w' ? L"wb" : L"rb") : NULL;
     free(wide);
+    return f;
 #else
-    f = fopen(path, "rb");
+    return fopen(path, mode);
 #endif
+}
+
+/* The whole file (path in UTF-8), or NULL if it cannot be read; *len its size. Free it. */
+static inline unsigned char *ex_read_file(const char *path, size_t *len) {
+    FILE *f = ex_fopen(path, "rb");
+    unsigned char *data = NULL;
+    size_t cap = 0, n = 0, got;
     if (!f) return NULL;
     do {
         if (n == cap) {
@@ -405,13 +411,6 @@ static inline void ex_page_key(const char *data, char *out, size_t cap) {
     if (strlen(key) == 1) snprintf(out, cap, "%s", key);
 }
 
-/* The message of a page's error event ({"message": ...}): printable, cut at EX_MESSAGE_MOST characters
-   (as _shared.page_message); "" if none. A cap of EX_MESSAGE_MOST * 4 + 1 bytes holds any. */
-static inline void ex_page_text(const char *data, const char *key, char *out, size_t cap);
-static inline void ex_page_message(const char *data, char *out, size_t cap) {
-    ex_page_text(data, "message", out, cap);
-}
-
 /* `text` (UTF-8) as a JSON string, quotes included: " and \ escaped, control characters and DEL as \u00XX,
    the rest as it is; NULL if out of memory. Free it. */
 static inline char *ex_json_quote(const char *text) {
@@ -446,13 +445,19 @@ static inline void ex_page_text(const char *data, const char *key, char *out, si
     out[n] = '\0';
 }
 
+/* The message of a page's error event ({"message": ...}): printable, cut at EX_MESSAGE_MOST characters
+   (as _shared.page_message); "" if none. A cap of EX_MESSAGE_MOST * 4 + 1 bytes holds any. */
+static inline void ex_page_message(const char *data, char *out, size_t cap) {
+    ex_page_text(data, "message", out, cap);
+}
+
 /* ---- start-up ---------------------------------------------------------------------------------------- */
 
 /* Open a scope (a handshake one when interactive) and ask for the pane's size and its cell size (mq): 1 if
-   content can show, 0 for the plain text fallback (no Termpaper, consent denied, or for output-only, not yet given). *tp stays open either
-   way (termpaper_on_input still reads keys); close it at the end. As _shared.connect. Ctrl+C while it
-   waits (call ex_catch_interrupt first): 0 with ex_interrupted() 1; then end without the fallback, as
-   KeyboardInterrupt ends the Python one. */
+   content can show, 0 for the plain text fallback (no Termpaper, consent denied, or, for output-only, not yet
+   given). *tp stays open either way (termpaper_on_input still reads keys); close it at the end. As
+   _shared.connect. Ctrl+C while it waits (call ex_catch_interrupt first): 0 with ex_interrupted() 1; then end
+   without the fallback, as KeyboardInterrupt ends the Python one. */
 static inline int ex_connect(int interactive, termpaper_t **tp_out, ex_meta *meta) {
     termpaper_metadata_t m;
     termpaper_t *tp = termpaper_open(interactive);
@@ -529,6 +534,38 @@ static inline void ex_on_key(char c, void *ctx) {
 static inline void ex_on_event(unsigned item, const char *name, const char *data, void *ctx) {
     (void)item;
     ex_push(ctx ? (const char *)ctx : name, data, 0);
+}
+
+/* Page events whose data an inbox item cannot hold (EX_VALUE bytes; a dropped file or a saved text is far
+   longer): ex_on_whole keeps a copy of each, in order, and pushes an empty item named by ctx; ex_take_whole
+   gives the oldest copy back. The Python inbox holds any value, so it needs neither. */
+typedef struct ex_whole { struct ex_whole *next; char json[]; } ex_whole;
+static inline ex_whole **ex_wholes(int last) {
+    static ex_whole *ends[2];  /* the oldest and the newest */
+    return &ends[last];
+}
+
+/* For termpaper_on: a copy of the event's data, and an item named by ctx (a string) in the inbox. Dropped, as
+   the inbox drops an item, when it is full or out of memory. */
+static inline void ex_on_whole(unsigned item, const char *name, const char *data, void *ctx) {
+    size_t n = strlen(data);
+    ex_whole *w;
+    (void)item;
+    (void)name;
+    if (ex_box()->count == EX_ITEMS || !(w = (ex_whole *)malloc(sizeof *w + n + 1))) return;
+    memcpy(w->json, data, n + 1);
+    w->next = NULL;
+    if (*ex_wholes(1)) (*ex_wholes(1))->next = w;
+    else *ex_wholes(0) = w;
+    *ex_wholes(1) = w;
+    ex_push((const char *)ctx, "", 0);
+}
+
+/* The oldest copy ex_on_whole kept, or NULL if none is left. Free it. */
+static inline ex_whole *ex_take_whole(void) {
+    ex_whole *w = *ex_wholes(0);
+    if (w && !(*ex_wholes(0) = w->next)) *ex_wholes(1) = NULL;
+    return w;
 }
 
 /* For termpaper_on_rebuild: a redraw, flag 1 when it is a resume (draw at the cursor). */

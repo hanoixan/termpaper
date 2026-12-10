@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A transient progress page that disappears (spec 5): line feed content and a canvas, both l=r.
+"""A transient progress page that disappears (RFC 8.5, 9.8): line feed content and a canvas, both l=r.
 While it runs, Ctrl+Z makes both vanish and fg brings them back below the new prompt. When it
 finishes (or on Ctrl+C) both vanish, and at the next prompt their blank rows are deleted."""
 import time

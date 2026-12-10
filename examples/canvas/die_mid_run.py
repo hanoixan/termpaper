@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Simulates a program killed mid-draw-run: the run is never ended."""
 import os
+import sys
 import time
 
 from _common import DRY_RUN, page, start, write
@@ -32,6 +33,5 @@ try:
 except KeyboardInterrupt:
     pass
 if DRY_RUN:
-    import sys
     sys.stdout.flush()
 os._exit(130)  # no pen_end, no sc;x: like a killed program

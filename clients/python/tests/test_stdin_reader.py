@@ -1,13 +1,15 @@
 import io
 import os
+import queue
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
-from termpaper.stdin_reader import StdinReader
+from termpaper.stdin_reader import RUN, StdinReader
 
 
 def read_all(text):
@@ -135,8 +137,6 @@ def test_windows_raw_mode_without_vt_input_still_turns_line_input_and_echo_off(m
 
 
 def test_a_stopped_reader_started_again_carries_on_with_its_waiting_thread():
-    import queue
-    import threading
     chars = queue.Queue()
     reading = threading.Event()
 
@@ -165,7 +165,6 @@ def test_a_stopped_reader_started_again_carries_on_with_its_waiting_thread():
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_a_reader_whose_thread_died_of_an_exception_starts_again():
-    import queue
     chars = queue.Queue()
     reads = []
 
@@ -192,7 +191,6 @@ def test_a_reader_whose_thread_died_of_an_exception_starts_again():
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the POSIX branch reads the descriptor")
 def test_a_stopped_reader_takes_nothing_more_and_characters_decode_whole(monkeypatch):
-    import threading
     r, w = os.pipe()
     stdin = open(r, encoding="utf-8")
     monkeypatch.setattr(sys, "stdin", stdin)
@@ -228,7 +226,6 @@ def piped_stdin(monkeypatch, **kwargs):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the POSIX branch reads the descriptor")
 def test_bytes_decode_with_the_error_handler_stdin_has(monkeypatch):
-    import threading
     stdin, w = piped_stdin(monkeypatch, encoding="utf-8", errors="surrogateescape")
     got, done = [], threading.Event()
 
@@ -251,7 +248,6 @@ FRAMES = 32  # 2 MB in all
 
 def time_a_frame(reader_for) -> float:
     """Seconds for FRAMES frames of 64 KiB (2 MB) to come through a reader."""
-    import threading
     got = threading.Event()
     seen = []
 
@@ -272,7 +268,6 @@ def time_a_frame(reader_for) -> float:
 @pytest.mark.skipif(sys.platform == "win32", reason="the POSIX branch reads the descriptor")
 def test_a_large_frame_reads_at_least_about_as_fast_as_a_stream_does(monkeypatch):
     # Read a character at a time, with a wait on the descriptor for each, 2 MB of frames took ~7x longer.
-    import threading
     frame = ("\x011338;" + "x;" + "a" * FRAME_BYTES + "\x07") * FRAMES
     stream = time_a_frame(lambda on_frame: StdinReader(on_frame, stdin=io.StringIO(frame)))
     stdin, w = piped_stdin(monkeypatch, encoding="utf-8")
@@ -289,7 +284,6 @@ def test_a_large_frame_reads_at_least_about_as_fast_as_a_stream_does(monkeypatch
 def test_a_buffered_stdin_is_read_in_runs_without_waiting_for_a_full_run(monkeypatch):
     """Inside a message's body a read takes what the input has, up to a run: from a buffered stream with no
     raw stream under it, read1, which returns what is there, not read(n), which waits for all n bytes."""
-    from termpaper.stdin_reader import RUN, StdinReader
     calls = []
 
     class Buffered:
@@ -313,3 +307,21 @@ def test_a_buffered_stdin_is_read_in_runs_without_waiting_for_a_full_run(monkeyp
     calls.clear()
     r._read_char()
     assert calls == [("read", 1)]
+
+
+def test_restoring_a_terminal_that_is_gone_does_not_raise(monkeypatch):
+    # termios.error is not an OSError: stop() (and close()) must not fail on a stdin that is no longer a tty.
+    class TermiosError(Exception):
+        pass
+
+    def tcsetattr(fd, when, attrs):
+        raise TermiosError("not a terminal")
+
+    termios = type(sys)("termios")
+    termios.error, termios.TCSADRAIN, termios.tcsetattr = TermiosError, 1, tcsetattr
+    monkeypatch.setitem(sys.modules, "termios", termios)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "stdin", type("Stdin", (), {"fileno": lambda self: 0})())
+    reader = StdinReader(lambda body: None)
+    reader._old_termios = [0, 0, 0, 0]
+    reader.stop()

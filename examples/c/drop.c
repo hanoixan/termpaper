@@ -24,33 +24,6 @@ static const char USAGE[] =
     "Shows a page to drop files on: each file's name, size and type print here, and a\n"
     "picture or a video shows on the page. q quits.\n";
 
-/* The drops not yet taken, whole (an inbox item holds EX_VALUE bytes, a file up to 7.5 MiB): the inbox
-   holds a "drop" item for each, in order. */
-typedef struct dropped { struct dropped *next; char json[]; } dropped_t;
-static dropped_t *first_drop, *last_drop;
-
-/* For termpaper_on: a copy of the event's data, and its item in the inbox. */
-static void on_drop(unsigned item, const char *name, const char *data, void *ctx) {
-    size_t n = strlen(data);
-    dropped_t *d;
-    (void)item;
-    (void)name;
-    (void)ctx;
-    if (ex_box()->count == EX_ITEMS || !(d = (dropped_t *)malloc(sizeof *d + n + 1))) return;  /* as the inbox drops */
-    memcpy(d->json, data, n + 1);
-    d->next = NULL;
-    if (last_drop) last_drop->next = d;
-    else first_drop = d;
-    last_drop = d;
-    ex_push("drop", "", 0);
-}
-
-static dropped_t *take_drop(void) {
-    dropped_t *d = first_drop;
-    if (d && !(first_drop = d->next)) last_drop = NULL;
-    return d;
-}
-
 static int starts(const char *text, const char *prefix) { return !strncmp(text, prefix, strlen(prefix)); }
 
 /* One dropped file: its line, and the page told what to show. 0, or -1 if out of memory. */
@@ -115,7 +88,7 @@ int main(int argc, char **argv) {
         termpaper_close(tp);
         return ex_fail(PROGRAM, "out of memory");
     }
-    termpaper_on(tp, 0, "@drop", on_drop, NULL);
+    termpaper_on(tp, 0, "@drop", ex_on_whole, "drop");  /* a file up to 7.5 MiB: kept whole */
     termpaper_on(tp, 0, "closed", ex_on_event, "closed");
     termpaper_content_with(tp, 0, html, 0, ROWS - 1, &EX_SIGNAL_KEYS);
     free(html);
@@ -124,7 +97,7 @@ int main(int argc, char **argv) {
         if (!strcmp(item.kind, "closed")) break;
         if (!strcmp(item.kind, "key") && (!strcmp(item.value, "q") || !strcmp(item.value, "\x03"))) break;
         if (!strcmp(item.kind, "drop")) {
-            dropped_t *d = take_drop();
+            ex_whole *d = ex_take_whole();
             int failed;
             if (!d) continue;
             count++;
@@ -138,6 +111,6 @@ int main(int argc, char **argv) {
     }
     ex_printf("%d %s received.\r\n", count, count == 1 ? "file" : "files");
     termpaper_close(tp);
-    while (first_drop) free(take_drop());
+    for (ex_whole *d; (d = ex_take_whole()) != NULL; ) free(d);
     return 0;
 }

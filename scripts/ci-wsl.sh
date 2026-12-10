@@ -2,8 +2,7 @@
 # The Linux checks, in WSL (or on Linux): the Rust crate's Linux build (clippy and its tests, which
 # compile capture.rs's Linux module and pty.rs's foreground watch), with the dev-harness feature too,
 # the dev harness's own crates (harness/), the Python client's tests, the C client's vectors and the C
-# examples' builds and parity. Each step runs even when one before it
-# failed; the exit status is 1 if any failed, 2 if something it needs is missing.
+# examples' builds and parity. Each step runs even when one before it failed; the exit status is 1 if any failed, 2 if something it needs is missing.
 #
 # The crate embeds the frontend (tauri::generate_context!, ../dist), and WSL has no Node: build it on
 # Windows first (npm run build), which scripts/ci.ps1 -Wsl does.
@@ -63,7 +62,7 @@ step 'pytest (clients/python)' bash -c "cd '$repo/clients/python' && python3 -m 
 
 echo
 echo "== Summary (Linux)"
-for name in "${passed[@]}"; do echo "  ok      $name"; done
+for name in "${passed[@]+"${passed[@]}"}"; do echo "  ok      $name"; done
 for name in "${failed[@]+"${failed[@]}"}"; do echo "  FAILED  $name"; done
 if [ "${#failed[@]}" -ne 0 ]; then
   echo "${#failed[@]} of $(( ${#passed[@]} + ${#failed[@]} )) steps failed"

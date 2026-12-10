@@ -22,8 +22,8 @@
 # -ListManual prints the check's manual steps (id: title) and starts nothing; it builds nothing either, so
 # it reads the check with the harness already built.
 #
-# The regression schedule (README.md "Dev harness"): a run takes the steps that are active (new, not yet
-# stable, failed of late, or what they cover changed since their last pass, each with its reason) and the
+# The regression schedule (docs/development.md, "Dev harness"): a run takes the steps that are active
+# (new, not yet stable, failed of late, or what they cover changed since their last pass, each with its reason) and the
 # stable ones that are due (a week since their last pass here, or -Release); a stable manual step that is
 # not due is not asked ("regression: not due"). Before it starts, the run prints that plan; a check with
 # nothing to run is not started. -All runs every step. -Plan prints the plan alone, for the check or, with
@@ -38,7 +38,8 @@
 #
 # The run's results: <Results>\<Platform>\<Check>\<stamp>\ (harness-results in the repository by default).
 # A run cut short (the harness killed or crashed) is taken up when this starts the same check with the same
-# options, in its results folder: its answers kept, its automatic steps run again (README.md "Dev harness").
+# options, in its results folder: its answers kept, its automatic steps run again (docs/development.md,
+# "Dev harness").
 # The harness's own test, unfocused with a scripted user, is scripts\harness\self-test.ps1.
 param(
   [string]$Check = 'smoke',
@@ -79,7 +80,7 @@ function Assert-Harness {
     $ok = ($p.ExitCode -eq 0) -and ($features -contains 'no-window-helpers')
   } finally { Remove-Item -LiteralPath $out, $err -ErrorAction SilentlyContinue }
   if (-not $ok) {
-    [Console]::Error.WriteLine('this harness was built without the no-window fix (f9e5b23): merge rfc-consolidation and rebuild (run without -NoBuild)')
+    [Console]::Error.WriteLine('this harness was built without the no-window fix (f9e5b23): rebuild it from this checkout (run without -NoBuild)')
     exit 1
   }
   $script:harnessChecked = $true
@@ -140,7 +141,6 @@ if ($AllowFocus) { $argList += '--allow-focus' }
 if ($AutoOnly) { $argList += '--auto-only' }
 if ($Manual.Count -gt 0) { $argList += @('--manual', ($Manual -join ',')) }
 if ($All) { $argList += '--all' }
-Assert-Harness
 $proc = Start-Process -FilePath $harness -ArgumentList $argList -WorkingDirectory $repo -PassThru
 Write-Host "harness started (pid $($proc.Id)) with $checkFile"
 if ($Manual.Count -gt 0) { Write-Host "manual steps asked: $($Manual -join ', ') (the others: not rechecked)" }

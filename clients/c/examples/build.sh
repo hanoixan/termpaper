@@ -13,7 +13,7 @@ for f in *.c; do
     [ -f "$f" ] || continue
     name="${f%.c}"
     printf "Building %s ... " "$f"
-    if $CC -Wall -Wextra -o "out/$name" "$f" -lpthread; then
+    if $CC -Wall -Wextra -o "out/$name" "$f"; then
         echo "OK"
         BUILT=$((BUILT + 1))
     else

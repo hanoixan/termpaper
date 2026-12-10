@@ -45,17 +45,20 @@ def _number(value: Any, default: float = 0.0) -> float:
 
 
 def _whole(value: Any, default: int = 0) -> int:
+    """A JSON number as an int (toward zero); anything else is `default`."""
     ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     return int(value) if ok else default
 
 
 # Ctrl+C, Ctrl+Z and Ctrl+\ as a terminal types them. Offered like any key; one the page leaves, or routed to the
-# console, the client raises what the system would have (Termpaper.._raise_key), rather than type it (RFC 7.4).
+# console, the client raises what the system would have (Termpaper._raise_key), rather than type it (RFC 7.4).
 SIGNAL_KEYS = frozenset({"\x03", "\x1a", "\x1c"})
 
 
 def _text(value: Any) -> str:
     return value if isinstance(value, str) else ""
+
+
 _LETTERS = ((Input.KEY, "k"), (Input.MOVE, "m"), (Input.BUTTON, "b"), (Input.WHEEL, "w"))
 FOCUS_MODES = ("first", "modal")
 
@@ -119,6 +122,7 @@ class InputEvent:
         self._claimed: bool | None = None
         self._callbacks: list[Callable[[bool], None]] = []
         self._taken = False
+        self._typed = False  # settled as typed: a key the page left, or routed to the console
         self._in_filter = False
         self._lock = threading.Lock()
 

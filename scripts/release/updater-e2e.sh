@@ -29,10 +29,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --prepare) prepare=1; shift ;;
     --serve) serve=1; shift ;;
-    --from) from="$2"; shift 2 ;;
-    --to) to="$2"; shift 2 ;;
-    --port) port="$2"; shift 2 ;;
-    --work) work="$2"; shift 2 ;;
+    --from) from="${2:?--from needs a value}"; shift 2 ;;
+    --to) to="${2:?--to needs a value}"; shift 2 ;;
+    --port) port="${2:?--port needs a value}"; shift 2 ;;
+    --work) work="${2:?--work needs a value}"; shift 2 ;;
     # Passed on to the build script (build-linux.sh --no-frontend, where there is no Node).
     --no-frontend) build_args+=("$1"); shift ;;
     *) echo "updater-e2e: unknown argument $1" >&2; exit 2 ;;
@@ -73,7 +73,10 @@ if [ "$prepare" = 1 ]; then
     python3 - "$work/$to" "$to" "$base" <<'PY'
 import glob, json, os, sys, time, urllib.parse
 folder, version, base = sys.argv[1:4]
-image = [f for f in glob.glob(os.path.join(folder, '*.AppImage'))][0]
+images = glob.glob(os.path.join(folder, '*.AppImage'))
+if not images:
+    sys.exit(f'no AppImage in {folder}')
+image = images[0]
 name = os.path.basename(image)
 with open(image + '.sig') as f:
     signature = f.read().strip()

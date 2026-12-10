@@ -1,8 +1,8 @@
 # Runs every check a CI run would, on this machine: the frontend (types, tests, lint), Rust (format,
 # clippy, tests, the generated contract), the dev harness (harness/, and Termpaper's dev-harness
 # feature), a release build with none of the harness in it, Python (ruff, pytest) and C (the client's
-# vectors, the examples' builds and their parity with the Python ones). Each step runs even when one before it
-# failed; a summary follows, and the exit status is 1 if any step failed.
+# vectors, the examples' builds and their parity with the Python ones). Each step runs even when one
+# before it failed; a summary follows, and the exit status is 1 if any step failed.
 #
 #   powershell -File scripts\ci.ps1 [-NpmCi] [-Wsl] [-Mac] [-TargetDir <dir>]
 #

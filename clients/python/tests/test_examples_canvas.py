@@ -375,11 +375,7 @@ def test_every_waiting_script_that_binds_cells_binds_them_again_after_a_rebuild(
     assert re.search(re.escape(OSC) + r"dr?;k=2;", rest), f"{name} does not draw again after a rebuild"
 
 
-@pytest.mark.parametrize("platform, default", [
-    ("win32", r"C:\Users\Sean\Downloads\Big_Buck_Bunny_720_10s_5MB.mp4"),
-    ("linux", "/mnt/c/Users/Sean/Downloads/Big_Buck_Bunny_720_10s_5MB.mp4"),
-])
-def test_video_script_default_clip_suits_the_platform(monkeypatch, platform, default):
+def test_video_script_without_a_file_prints_its_usage_and_sends_nothing(monkeypatch):
     terms = []
     original = Recorder.__init__
 
@@ -388,11 +384,11 @@ def test_video_script_default_clip_suits_the_platform(monkeypatch, platform, def
         terms.append(self)
     monkeypatch.setattr(Recorder, "__init__", remember)
     monkeypatch.setattr(sys, "argv", ["video.py"])
-    monkeypatch.setattr(sys, "platform", platform)
-    monkeypatch.setattr(Path, "is_file", lambda self: False)
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as exited:
         run_script(monkeypatch, "video.py")
-    assert f"Video file not found: {Path(default)}" in terms[0].raw
+    assert exited.value.code == 1
+    raw = terms[0].raw if terms else ""
+    assert "usage: python video.py <file>" in raw and "1338" not in raw
 
 
 def test_sound_checklist_starts_by_unmuting_the_window(monkeypatch):
@@ -441,7 +437,7 @@ def test_disappear_and_the_checklist_say_to_press_escape_before_ctrl_z(monkeypat
     expect = term.raw
     assert expect.index("Escape") < expect.index("Ctrl+Z")
     readme = (CANVAS / "README.md").read_text(encoding="utf-8")
-    checklist = readme[readme.index("## Lifetime checks (B3)"):]
+    checklist = readme[readme.index("## Lifetime checks"):]
     step = checklist[checklist.index("disappear.py"):]
     assert step.index("Escape") < step.index("On Ctrl+Z")
 

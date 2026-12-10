@@ -196,17 +196,9 @@ static char *play(termpaper_t *tp, const ex_meta *m, const char *name, const cha
 
 /* The file's size (path in UTF-8), or -1 if it cannot be read (a folder, say). */
 static long long file_size(const char *path) {
-    FILE *f;
+    FILE *f = ex_fopen(path, "rb");
     unsigned char first;
     long long size;
-#ifdef _WIN32
-    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-    wchar_t *wide = wn > 0 ? (wchar_t *)malloc((size_t)wn * sizeof *wide) : NULL;
-    f = wide && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, wn) == wn ? _wfopen(wide, L"rb") : NULL;
-    free(wide);
-#else
-    f = fopen(path, "rb");
-#endif
     if (!f) return -1;
     if (fread(&first, 1, 1, f) != 1 && ferror(f)) { fclose(f); return -1; }
 #ifdef _WIN32

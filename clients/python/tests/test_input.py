@@ -254,7 +254,7 @@ def test_ignores_events_for_another_scope_and_malformed_ones():
 
 
 def test_a_rebuild_on_another_thread_leaves_the_typing_to_the_reader_thread():
-    """Review I3: on_input is only ever called by the thread reading the terminal (here, this test's)."""
+    """on_input is only ever called by the thread reading the terminal (here, this test's)."""
     term, tp, _ = connect()
     callers = []
     tp._input_cb = lambda ch: callers.append((ch, threading.get_ident()))
@@ -277,7 +277,7 @@ def test_close_types_the_keys_still_waiting_once_the_reader_is_gone():
 
 
 def test_a_failing_on_input_loses_no_other_key(capsys):
-    """Review I4: a callback that raises on one character, and the keys after it are still typed."""
+    """A callback that raises on one character, and the keys after it are still typed."""
     term, tp, _ = connect()
     got = []
 
@@ -297,7 +297,7 @@ def test_a_failing_on_input_loses_no_other_key(capsys):
 
 
 def test_fields_of_the_wrong_type_take_their_defaults():
-    """Review M9: an event with a field of the wrong type is still routed, never lost."""
+    """An event with a field of the wrong type is still routed, never lost."""
     term, tp, _ = connect()
     got = []
     tp.content(1, "<p>", cb=0, input_filter=got.append)
@@ -307,7 +307,7 @@ def test_fields_of_the_wrong_type_take_their_defaults():
     assert (ev.type, ev.x, ev.y, ev.button, ev.buttons, ev.texture, ev.alt, ev.dy) == ("", 0.0, 0.0, 0, 0, None, False, 0.0)
 
 
-# ---- Ctrl+C (the owner's answer to M8): offered like any key; unclaimed, it interrupts as usual ----------
+# ---- Ctrl+C: offered like any key; unclaimed, it interrupts as usual -------------------------------------
 
 
 def test_a_page_that_claims_ctrl_c_keeps_the_program_running():
@@ -364,7 +364,7 @@ def test_an_output_only_scope_leaves_the_signals_alone():
 
 
 def test_infinite_and_nan_numbers_take_their_defaults():
-    """Re-review N4: JSON's Infinity and NaN, which json.loads accepts, never raise."""
+    """JSON's Infinity and NaN, which json.loads accepts, never raise."""
     term, tp, _ = connect()
     got = []
     tp.content(1, "<p>", cb=0, input_filter=got.append)
@@ -375,7 +375,7 @@ def test_infinite_and_nan_numbers_take_their_defaults():
 
 @pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows' console")
 def test_ctrl_c_is_raised_to_the_whole_console_on_windows(monkeypatch):
-    """Final review F2: a Ctrl+C no page keeps goes to every process on the console (a child the program waits on
+    """A Ctrl+C no page keeps goes to every process on the console (a child the program waits on
     too), as a Ctrl+C there would, not only to this process."""
     import signal
     import termpaper.client as client
@@ -391,7 +391,7 @@ def test_ctrl_c_is_raised_to_the_whole_console_on_windows(monkeypatch):
 
 
 def test_a_ctrl_c_waiting_at_close_is_raised_after_close_has_given_everything_back():
-    """Final review F3: a Ctrl+C still waiting for its page when close() settles it is held, and raised once close()
+    """A Ctrl+C still waiting for its page when close() settles it is held, and raised once close()
     has typed the keys after it and given the exit handlers back; never inside the settlement."""
     term, tp, typed = connect()
     order = []
@@ -404,3 +404,14 @@ def test_a_ctrl_c_waiting_at_close_is_raised_after_close_has_given_everything_ba
     ie(tp, 2, key="a", typed="a")
     tp.close()
     assert order == [("typed", "a"), ("given back",), ("raised", "\x03")]
+
+
+def test_an_answer_whose_number_is_not_a_plain_decimal_settles_nothing():
+    # RFC 3.2: no leading zeros, as ie's n is read.
+    term, tp, typed = connect()
+    tp.content(1, "<p>", cb=0, input_filter=lambda ev: Route.PAGE)
+    ie(tp, 1, key="a", typed="a")
+    ia(tp, "01", "n")
+    assert typed == []
+    ia(tp, 1, "n")
+    assert typed == ["a"]

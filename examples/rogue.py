@@ -26,7 +26,7 @@ USAGE = (
 LIT, DIM = 100, 196  # the atlas's grid: slot k of the top six rows draws code point 32 + k; the bottom six, dimmed
 TILE = 16            # art pixels per tile side (tiles.html)
 ATLAS = (16, 12)     # the atlas in tiles: its canvas is ATLAS * TILE * scale pixels, at most MAX_CANVAS a side
-DEPTH = 1            # one level, but the status line shows the depth all the same (spec 3)
+DEPTH = 1            # one level, but the status line shows the depth all the same
 MAX_HP = 12
 NAMES = {"#": "a wall", ".": "the floor", "+": "a door", ">": "stairs down", "~": "water", "@": "yourself",
          "g": "a goblin", "o": "an orc", "r": "a rat", "!": "a potion", "$": "some gold", "?": "a scroll",

@@ -26,8 +26,8 @@
 #            -Soak: the load and soak test instead (scripts/soak.sh --no-build --detach), with its minutes.
 #            A run cut short there (the Mac's Quit & Reopen after the screen recording permission, which opens
 #            the harness again with no arguments) is taken up by the harness itself, in the same results folder
-#            (README.md "Dev harness"); start with the same -Check and options takes it up too. The harness is
-#            the same program throughout, so a wait for its process still sees the run going.
+#            (docs/development.md, "Dev harness"); start with the same -Check and options takes it up too.
+#            The harness is the same program throughout, so a wait for its process still sees the run going.
 #   stop     the soak test running there ends early, writing its report (scripts/soak.sh --stop).
 #   collect  that machine's harness-results, copied into this repository's harness-results, with each harness
 #            clone's reflog there (harness-results\<platform>\reflogs\), which gives the regression schedule
@@ -120,7 +120,7 @@ switch ($Action) {
     # The harness built there has the no-window helpers (its --features; run.sh asks again), else refused.
     $features = (& $sshExe @sshOptions $remote "$dir/target-harness/harness/release/termpaper-harness --features 2>/dev/null </dev/null | grep -qx no-window-helpers && echo ok || echo old" | Out-String).Trim()
     if ($features -ne 'ok') {
-      [Console]::Error.WriteLine('this harness was built without the no-window fix (f9e5b23): merge rfc-consolidation and rebuild (run without -NoBuild)')
+      [Console]::Error.WriteLine('this harness was built without the no-window fix (f9e5b23): push this checkout and rebuild it there (-Action push, then -Action build)')
       exit 1
     }
     if ($Soak) {

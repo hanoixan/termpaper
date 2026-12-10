@@ -24,8 +24,8 @@
 # --auto-only. --list-manual prints the check's manual steps (id: title) and starts nothing; it builds
 # nothing either, so it reads the check with the harness already built.
 #
-# The regression schedule (README.md "Dev harness"): a run takes the steps that are active (new, not yet
-# stable, failed of late, or what they cover changed since their last pass, each with its reason) and the
+# The regression schedule (docs/development.md, "Dev harness"): a run takes the steps that are active
+# (new, not yet stable, failed of late, or what they cover changed since their last pass, each with its reason) and the
 # stable ones that are due (a week since their last pass here, or --release); a stable manual step that is
 # not due is not asked ("regression: not due"). Before it starts, the run prints that plan; a check with
 # nothing to run is not started. --all runs every step. --plan prints the plan alone, for the check or, with
@@ -41,7 +41,7 @@
 # without --detach ends with the first harness, not the reopened one.
 #
 # Linux over ssh (no DISPLAY or WAYLAND_DISPLAY here): the graphical session's environment is taken from
-# its plasmashell (KDE), as scripts/repro/split-wheel-linux.sh does. macOS: the harness is started with
+# its plasmashell (KDE). macOS: the harness is started with
 # open (LaunchServices), so it runs in the user's session; it starts Termpaper itself.
 #
 # The harness must be a build whose helpers start with no window (f9e5b23, its --features says
@@ -112,7 +112,7 @@ fi
 [ "$build" -eq 0 ] || bash "$repo/scripts/harness/build.sh"
 
 check_file="$repo/harness/checks/$check.json"
-# TERMPAPER_SOAK_PLAN: another plan for a probe (scripts/repro/webkit-probe.sh), under the repository's harness/.
+# TERMPAPER_SOAK_PLAN: another soak plan (a probe's), a soak.json under the repository's harness/.
 if [ "$soak" -eq 1 ]; then
   check_file="$repo/harness/soak/soak.json"
   case "${TERMPAPER_SOAK_PLAN:-}" in
@@ -126,7 +126,7 @@ harness="$target/harness/release/termpaper-harness"
 # The harness's build has the no-window helpers: an older one does not know --features, or does not list it.
 [ -f "$harness" ] || { echo "missing: $harness (build with scripts/harness/build.sh)" >&2; exit 2; }
 if ! "$harness" --features 2> /dev/null < /dev/null | grep -qx no-window-helpers; then
-  echo "this harness was built without the no-window fix (f9e5b23): merge rfc-consolidation and rebuild (run without --no-build)" >&2
+  echo "this harness was built without the no-window fix (f9e5b23): rebuild it from this checkout (run without --no-build)" >&2
   exit 1
 fi
 # The check's manual steps (id: title), with a --manual filter checked first: the harness's --list-manual,

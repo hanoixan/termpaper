@@ -57,7 +57,7 @@ def test_the_status_lines_show_hp_depth_gold_kills_and_the_message():
 
 
 def test_remembered_cells_are_faint_and_drawn_from_the_dim_half(capsys):
-    # Review focus 3: a texture ignores SGR faint unless tinted, so remembered cells use the dim tiles.
+    # A texture ignores SGR faint unless tinted, so remembered cells use the dim tiles.
     game = rogue.Game(60, 20, rogue.Rng(7))
     x, y = next((x, y) for y in range(game.h) for x in range(game.w)
                 if not game.visible[y][x] and game.tiles[y][x] == "#")
@@ -76,7 +76,7 @@ def test_remembered_cells_are_faint_and_drawn_from_the_dim_half(capsys):
 
 
 def test_keys_from_stdin_and_from_the_page_move_the_same_way():
-    # Review focus 2: once a press has given the page the keyboard, keys reach the program as page events.
+    # Once a press has given the page the keyboard, keys reach the program as page events.
     typed = rogue_run("--seed", "7", steps=[("until", "HP "), ("keys", "\x1b[Cj"), ("until", "HP "), ("keys", "q")])
     passed = rogue_run("--seed", "7", steps=[("until", "HP "), ("event", 1, "key", {"key": "ArrowRight"}),
                                              ("event", 1, "key", {"key": "j"}), ("until", "HP "), ("keys", "q")])
@@ -90,7 +90,7 @@ def test_a_click_on_a_tile_says_what_is_there_and_never_moves_the_player():
         ("until", "HP "), ("event", 1, "look", {"ch": "g", "dim": False}), ("until", "You see: a goblin."),
         ("event", 1, "look", {"ch": "#", "dim": True}), ("until", "You remember: a wall."), ("keys", "q")])
     assert r.code == 0, r.err
-    draws = r.quiet.split("\r\x1b[21A")  # heartbeats out: one landing inside a row would break the slice (F2)
+    draws = r.quiet.split("\r\x1b[21A")  # heartbeats out: one landing inside a row would break the slice
     assert len(draws) == 3
     maps = [first_map(draws[0])] + [d.split("\x1b[2K")[0].split("\r\n")[:-1] for d in draws[1:]]
     assert maps[0] == maps[1] == maps[2]

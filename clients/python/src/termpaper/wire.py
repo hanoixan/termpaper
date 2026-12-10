@@ -11,7 +11,7 @@ PART_BUDGET = 48000          # Base64 characters per part, well inside 64 KiB
 COMPRESS_THRESHOLD = 4096
 ROUTING = {"c": ("i",), "cv": ("v",), "x": ("i", "v"), "bl": ("v", "n")}
 
-_COMMAND = re.compile(r"^[a-z]{1,2}$")
+_COMMAND = re.compile(r"[a-z]{1,2}")  # RFC 3.1 command; used with fullmatch
 _KEY = re.compile(r"[a-z]{1,3}")  # RFC 3.1 key; used with fullmatch
 _VALUE = re.compile(r"[\x20-\x39\x3c\x3e-\x7e]+")  # RFC 3.1 value: printable ASCII but ; : =
 # RFC 3.1 payload: whole quads, padding only at the end

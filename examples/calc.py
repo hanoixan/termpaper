@@ -61,7 +61,7 @@ class Parser:
 
     def expr(self) -> float:
         x = self.term()
-        while (op := self.peek()) in ("+", "-") and op:
+        while (op := self.peek()) in ("+", "-"):
             self.p += 1
             y = self.term()
             x = finite(x + y if op == "+" else x - y)
@@ -69,7 +69,7 @@ class Parser:
 
     def term(self) -> float:
         x = self.power()
-        while (op := self.peek()) in ("*", "/") and op:
+        while (op := self.peek()) in ("*", "/"):
             self.p += 1
             y = self.power()
             if op == "/" and y == 0:

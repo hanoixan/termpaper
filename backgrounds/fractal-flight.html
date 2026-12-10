@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fractal flight</title>
-<meta name="description" content="A ray-marched flight through a fractal on a route worked out from the seed: the halls of a Mandelbox or a repeated Menger sponge, or round a kaleidoscopic IFS. A low onset in the sound breathes the folds, a high one glints along the edges, each onset pushes the flight on, and kept-up loudness warms the palette. Settings: speed, fractal, palette, detail, sound strength.">
+<meta name="description" content="A ray-marched flight through a fractal on a route worked out from the seed: the halls of a Mandelbox or a repeated Menger sponge, or around a kaleidoscopic IFS. A low onset in the sound breathes the folds, a high one glints along the edges, each onset pushes the flight on, and kept-up loudness warms the palette. Settings: speed, fractal, palette, detail, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0b0718}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -85,16 +85,20 @@ const Kit = (() => {
   const tier = () => { const q = quality(); return q < 0.3 ? 0 : q < 0.55 ? 1 : q < 0.8 ? 2 : 3; };
   /** The page's seed: its window's (Termpaper's), or the `seed` parameter, or 413. */
   const seed = () => (given && Number.isFinite(given.seed) ? given.seed >>> 0 : num('seed', 413) >>> 0);
+  /** Local milliseconds of a UTC time (milliseconds since the epoch plus the local offset then), as `now` counts. */
+  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
+  /** A time given as an ISO date or milliseconds since the epoch, as UTC ms (NaN when it is neither). */
+  const parseTime = (text) => (/^-?\d+$/.test(text) ? Number(text) : Date.parse(text));
   /** The forced time (`t`: an ISO date or milliseconds since the epoch), as the local clock reads it then. */
   const forced = (() => {
     const t = query.get('t');
     if (!t) return null;
-    const utc = /^-?\d+$/.test(t) ? Number(t) : Date.parse(t);
-    return Number.isFinite(utc) ? utc - new Date(utc).getTimezoneOffset() * 60000 : null;
+    const utc = parseTime(t);
+    return Number.isFinite(utc) ? localOf(utc) : null;
   })();
   /** The exact local time, in milliseconds since the epoch plus the local offset (or the forced time). */
   const now = () => (forced !== null ? forced
-    : window.termpaperClock ? window.termpaperClock.now() : Date.now() - new Date().getTimezoneOffset() * 60000);
+    : window.termpaperClock ? window.termpaperClock.now() : localOf(Date.now()));
   /**
    * When the page opened, as `now` reads (local): the `opened` parameter (an ISO date or milliseconds
    * since the epoch), or the forced time, or Termpaper's (in screen space the one every window's page
@@ -102,14 +106,14 @@ const Kit = (() => {
    */
   const openedHost = given && Number.isFinite(given.opened) ? given.opened : null;
   let openedOwn = null;
-  const localAt = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
   const opened = () => {
     const q = query.get('opened');
-    const asked = q ? (/^-?\d+$/.test(q) ? Number(q) : Date.parse(q)) : NaN;
-    if (Number.isFinite(asked)) return localAt(asked);
+    const asked = q ? parseTime(q) : NaN;
+    if (Number.isFinite(asked)) return localOf(asked);
     if (forced !== null) return forced;
-    if (given && Number.isFinite(given.opened)) return localAt(given.opened);
-    if (openedHost !== null) return localAt(openedHost);
+    // Termpaper's current word, else what it said as the page started (a later change may leave it out).
+    if (given && Number.isFinite(given.opened)) return localOf(given.opened);
+    if (openedHost !== null) return localOf(openedHost);
     if (openedOwn === null) openedOwn = now();
     return openedOwn;
   };
@@ -256,8 +260,6 @@ const Kit = (() => {
     return s / (b - a);
   });
   const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
-  /** Local milliseconds of a UTC time, as now() counts. */
-  const localOf = (utc) => utc - new Date(utc).getTimezoneOffset() * 60000;
   const keep = (frame) => {
     const at = localOf(frame.at || Date.now());
     if (record.length && at <= record[record.length - 1].at) return;
@@ -324,6 +326,13 @@ const Kit = (() => {
     return STRENGTH.least + (1 - STRENGTH.least) * Math.min(1, e.excess / peak);
   };
   let detected = { version: -1, events: [] };
+  /** Every onset known at `at` (local ms): the harness's probe, else the query's made-up ones, else those detected in the record. */
+  const onsetsAt = (at) => {
+    if (probe) return probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    if (forcedEvents) return forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
+    if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
+    return detected.events;
+  };
   /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
   const forcedEvents = (() => {
     const text = query.get('events');
@@ -358,14 +367,7 @@ const Kit = (() => {
   const eventsAt = (at) => {
     const s = amount();
     if (s <= 0) return [];
-    let list;
-    if (probe) list = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-    else if (forcedEvents) list = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-    else {
-      if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
-      list = detected.events;
-    }
-    return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+    return onsetsAt(at).filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
   /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
@@ -428,14 +430,7 @@ const Kit = (() => {
     const strengthNow = amount();
     const heard = probe || forcedEvents || (strengthNow > 0 && record.length && record[record.length - 1].at > at - 2000);
     if (heard) {
-      let all;
-      if (probe) all = probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-      else if (forcedEvents) all = forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-      else {
-        if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
-        all = detected.events;
-      }
-      all = all.filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
+      const all = onsetsAt(at).filter((e) => e.t <= at).sort((a, b) => a.t - b.t);
       for (let i = 0; i < all.length; i++) {
         const e = all[i];
         const age = (at - e.t) / 1000;
@@ -592,14 +587,6 @@ vec3 curl(vec3 p) {
   const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 
   /**
-   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
-   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's
-   * scale; the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it
-   * draws within one display frame: a target larger than that is drawn a band of rows at a time, up to 16 bands),
-   * `o.pixelated` to scale up without smoothing, `o.depth` for a depth buffer, `o.sound` to listen, the
-   * still picture `o.still` (CSS) for no WebGL2, and `o.setup(api)`, which returns { draw(t, dt), resize? }.
-   */
-  /**
    * Renderers that draw in software, by the name the engine gives (ANGLE's names SwiftShader and WARP's
    * Microsoft Basic Render Driver; Mesa's llvmpipe, softpipe and lavapipe). The name alone: a probe with
    * failIfMajorPerformanceCaveat would take a second of the webview's few contexts.
@@ -615,15 +602,21 @@ vec3 curl(vec3 p) {
   /** Whether a page animates on software WebGL: Termpaper's setting, or the `software` parameter. */
   const softwareAllowed = () => (given && given.software === true) || flag('software');
 
+  /**
+   * Runs the page: `o.name`, its frame rate cap `o.fps` (the `fps` parameter may lower it), `o.lines`
+   * with `o.pixelated` for a fixed grid this many pixels tall (else the quality sets the target's scale;
+   * the `scale` parameter may lower either), `o.slicePixels` for a costly page (the pixels it draws within
+   * one display frame: a larger target is drawn a band of rows at a time, up to 16 bands), `o.pixelated`
+   * to scale up without smoothing, `o.depth` for a depth buffer, the still picture `o.still` (CSS) for no
+   * WebGL2, and `o.setup(api)`, which returns { draw(t), resize?(w, h) } (`t` in local seconds; `w`, `h`
+   * the whole scene's size). The page listens to sound while its Sound strength is above 0.
+   */
   function start(o) {
     state.page = o.name;
     const cap = Math.max(1, o.fps || 30);
     const fps = Math.min(cap, num('fps', cap, 1, cap));
     state.fps = fps;
     const scale = num('scale', 1, 0.1, 1);
-    // The render size by quality: a page's own size (`pixels`, 640 x 360 by default) at 0.6, from a
-    // sixteenth of it at 0 (160 x 90) to 2.25 times it at 1 (960 x 540), its sides growing evenly. A page
-    // drawn on a fixed grid of its own (`lines` and `pixelated`) keeps it.
     let gl = null;
     let app = null;
     /** The time of the frame being drawn (local ms). */
@@ -724,11 +717,11 @@ vec3 curl(vec3 p) {
     // is stretched. A move of the part alone (a window moved in screen space) is drawn at once.
     const SETTLE = 300;
     let settle = 0;
-    const size = (now) => {
+    const size = (atOnce) => {
       const l = layout();
       const same = l.x1 - l.x0 === canvas.width && l.y1 - l.y0 === canvas.height && l.fw === full[0] && l.fh === full[1];
       clearTimeout(settle);
-      if (now || same || !state.width) apply(l);
+      if (atOnce || same || !state.width) apply(l);
       else settle = setTimeout(() => apply(layout()), SETTLE);
     };
     size(true);
@@ -928,7 +921,7 @@ vec3 curl(vec3 p) {
       /** The tier of work (0 to 3) the quality asks for, and the value of a list for it (`tiered(a, b, c, d)`). */
       get tier() { return tier(); },
       tiered: (...v) => v[Math.min(v.length - 1, tier())],
-      /** The four star groups' brightness at the frame's time (see starsAt), each 0.45 to about 1. */
+      /** The four star groups' brightness at the frame's time (see starsAt): each 0.42 to 0.72 at rest, lifted toward about 1.2 by onsets. */
       stars: () => {
         const v = starsAt(frameAt, seed());
         state.stars = v.map((x) => Math.round(x * 100) / 100);
@@ -997,9 +990,9 @@ vec3 curl(vec3 p) {
     // A resize, heard or found at a frame (an engine may hold its event back): each restarts the wait.
     let seen = [innerWidth, innerHeight, window.devicePixelRatio || 1];
     const resized = () => {
-      const now = [innerWidth, innerHeight, window.devicePixelRatio || 1];
-      if (now.every((v, i) => v === seen[i])) return;
-      seen = now;
+      const current = [innerWidth, innerHeight, window.devicePixelRatio || 1];
+      if (current.every((v, i) => v === seen[i])) return;
+      seen = current;
       if (state.gl === 'webgl2') size(false);
     };
     addEventListener('resize', resized);
@@ -1023,7 +1016,6 @@ vec3 curl(vec3 p) {
       for (let i = 0; i < px.length; i += 4) hash = Math.imul(hash ^ (px[i] | (px[i + 1] << 8) | (px[i + 2] << 16)), 0x01000193);
       return (hash >>> 0).toString(16);
     };
-    /** The canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
     /** 32 x 18 blocks' mean light, 0 to 255, of pixels `px` (`w` x `h`, RGBA). */
     const signature = (px, w, h) => {
       const sig = [];
@@ -1050,19 +1042,17 @@ vec3 curl(vec3 p) {
       for (let j = 0; j < 18; j++) { const y0 = Math.floor(j * h / 18), y1 = Math.floor((j + 1) * h / 18); block(0, y0, 8, y1); block(w - 8, y0, w, y1); }
       return out;
     };
+    /** What the canvas holds now, read back into `readBack` (reused from read to read). */
+    const readCanvas = () => {
+      const w = canvas.width, h = canvas.height;
+      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
+      return readBack;
+    };
     /** The signature of what the canvas holds now. */
-    const canvasSig = () => {
-      const w = canvas.width, h = canvas.height;
-      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
-      return signature(readBack, w, h);
-    };
-    const pixelHash = () => {
-      const w = canvas.width, h = canvas.height;
-      if (readBack.length !== w * h * 4) readBack = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, readBack);
-      return hashOf(readBack);
-    };
+    const canvasSig = () => signature(readCanvas(), canvas.width, canvas.height);
+    /** A hash of the canvas's pixels (every one: a change of a point or a line a pixel wide shows in it). */
+    const pixelHash = () => hashOf(readCanvas());
     let capturedAt = -Infinity;
     relaid = () => { capturedAt = -Infinity; };
     const captureWhole = (at) => {
@@ -1140,7 +1130,7 @@ vec3 curl(vec3 p) {
     // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
     const probing = num('probe', 0) > 0;
     const measure = () => {
-      const at = Kit.now();
+      const at = now();
       const one = (events) => {
         probe = { events, gates: {} };
         drawAt(at);
@@ -1171,8 +1161,13 @@ vec3 curl(vec3 p) {
     // start); then each cycle the page asked for (`loop`, `phase`, `lap`) across its next wrap, a spike
     // there (`wraps`); and `smooth`: no spike of 3 or more.
     const continuing = num('continuity', 0) > 0;
+    /** A change `c` against the mean of the changes `round` it, where it changes the picture at all (over 0.08 of 255). */
+    const spikeOf = (c, round) => {
+      const near = round.reduce((sum, v) => sum + v, 0) / round.length;
+      return c > 0.08 ? c / Math.max(near, 0.02) : 0;
+    };
     const measureContinuity = () => {
-      const at = Kit.now(), step = 1000 / fps, n = Math.round(4000 / step);
+      const at = now(), step = 1000 / fps, n = Math.round(4000 / step);
       const changes = [];
       let last = null;
       try {
@@ -1189,16 +1184,12 @@ vec3 curl(vec3 p) {
       // Each cycle the page asked for, across its next wrap (a phase scaled by a fraction, or counted
       // apart from its loop, steps there): the change over the wrap against the changes either side.
       const wraps = [];
-      const spikeOf = (c, round) => {
-        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
-        return c > 0.08 ? c / Math.max(near, 0.02) : 0;
-      };
       try {
         probe = { events: [], gates: {} };
         for (const period of [...periodsAsked].filter((v) => v * 1000 > step * 4).sort((a, b) => a - b).slice(0, 24)) {
           const ms = period * 1000;
           const from = ((((at % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
-          const wrapAt = at + Math.ceil((1 - from) * ms) ;
+          const wrapAt = at + Math.ceil((1 - from) * ms);
           const sigs = [-2, -1, 0, 1].map((i) => { drawAt(wrapAt + i * step); return canvasSig(); });
           const ch = [1, 2, 3].map((i) => sigs[i].reduce((sum, v, j) => sum + Math.abs(v - sigs[i - 1][j]), 0) / sigs[i].length);
           wraps.push({ period, spike: +spikeOf(ch[1], [ch[0], ch[2]]).toFixed(1) });
@@ -1213,8 +1204,7 @@ vec3 curl(vec3 p) {
       let spike = 0, spikeAt = -1;
       changes.forEach((c, i) => {
         const round = [changes[i - 2], changes[i - 1], changes[i + 1], changes[i + 2]].filter((v) => v !== undefined);
-        const near = round.reduce((sum, v) => sum + v, 0) / round.length;
-        const r = c > 0.08 ? c / Math.max(near, 0.02) : 0;
+        const r = spikeOf(c, round);
         if (r > spike) { spike = r; spikeAt = i; }
       });
       state.continuity = {
@@ -1245,7 +1235,7 @@ vec3 curl(vec3 p) {
       }, Math.max(0, due - performance.now() - 4));
     };
     let heldFrom = null, lastWall = null, lastDraw = 0;
-    const frame = (now) => {
+    const frame = (stamp) => {
       raf = 0;
       if (!running) return;
       {
@@ -1256,8 +1246,8 @@ vec3 curl(vec3 p) {
       }
       resized();
       try {
-        const at = Kit.now();
-        // How many bands: the canvas's pixels over what the page draws in a frame (at most 8).
+        const at = now();
+        // How many bands: the canvas's pixels over what the page draws in a frame (at most 16).
         // The harness may ask for a smaller share (`slicepixels`) to see the bands at any size.
         const per = num('slicepixels', o.slicePixels || 0, 0);
         slices = per > 0 ? Math.max(1, Math.min(16, Math.ceil(canvas.width * canvas.height / per))) : 1;
@@ -1297,11 +1287,11 @@ vec3 curl(vec3 p) {
       }
       state.drawn++;
       if (lastWall !== null) lastDraw = performance.now() - lastWall;
-      due = Math.max(due + interval, now + interval * 0.5);
+      due = Math.max(due + interval, stamp + interval * 0.5);
       plan();
     };
     // Paused while the page is hidden, or Termpaper says its window is (hide and show).
-    const follow = () => {
+    const followVisibility = () => {
       if (told || document.visibilityState === 'hidden') {
         stop();
         state.paused = true;
@@ -1313,15 +1303,15 @@ vec3 curl(vec3 p) {
         plan();
       }
     };
-    document.addEventListener('visibilitychange', follow);
+    document.addEventListener('visibilitychange', followVisibility);
     addEventListener('message', (e) => {
       if (e.source !== window.parent || !e.data) return;
       const what = e.data.termpaperBackground;
       if (what !== 'hide' && what !== 'show') return;
       told = what === 'hide';
-      follow();
+      followVisibility();
     });
-    follow();
+    followVisibility();
   }
 
   /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
@@ -1340,7 +1330,7 @@ vec3 curl(vec3 p) {
 
 // The fractals: a Mandelbox (scale 3), whose straight halls run through it at +-1 on two axes; a Menger
 // sponge repeated through space, whose cells' central holes make halls at 2 (mod 4) on two axes; and a
-// kaleidoscopic IFS (a folded tetrahedron), which has no halls and is flown round instead.
+// kaleidoscopic IFS (a folded tetrahedron), which has no halls and is flown around instead.
 const FS = `
 in vec2 vUv;
 out vec4 o;
@@ -1488,7 +1478,7 @@ Kit.start({
         const s = (t + 2.5 * k.pushes({ rise: 0.2, life: 9 })) * speed / 10 + 36 * k.rand(k.seed, 'start');
         let eye, ahead;
         if (which === 2) {
-          // Round the folded tetrahedron.
+          // Around the folded tetrahedron.
           const a = 2 * Math.PI * (((s / 12) % 1) + 1) % (2 * Math.PI);
           eye = [Math.cos(a) * 2.4, 0.6 * Math.sin(a * 2), Math.sin(a) * 2.4];
           ahead = [0, 0, 0];
@@ -1525,7 +1515,7 @@ Kit.start({
         gl.uniform1f(prog.u.uBreath, 0.12 * k.bounded(breath));
         gl.uniform1f(prog.u.uGlint, k.bounded(glint));
         gl.uniform1f(prog.u.uBright, k.gate('all', 0.45));
-        gl.uniform1f(prog.u.uPal, ['ember', 'ice', 'neon'].indexOf(String(k.param('palette', 'ember'))));
+        gl.uniform1f(prog.u.uPal, Math.max(0, ['ember', 'ice', 'neon'].indexOf(String(k.param('palette', 'ember')))));
         gl.uniform1i(prog.u.uKind, which);
         gl.uniform1i(prog.u.uIter, iter);
         gl.uniform1i(prog.u.uSteps, steps);

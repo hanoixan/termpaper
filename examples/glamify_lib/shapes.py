@@ -57,10 +57,6 @@ class Region:
     def rect(self) -> tuple[int, int, int, int]:
         return self.top, self.left, self.rows, self.cols
 
-    def signature(self) -> tuple:
-        """What must stay the same for a live view to take new data instead of being drawn again."""
-        return (self.kind, self.rect, self.model.get("shape"))
-
 
 def _runs(cells: list[Cell], c0: int, c1: int) -> list[list]:
     """The colors of cells c0..c1 as [start, length, fg, bg, at] runs, relative to c0."""
@@ -323,7 +319,7 @@ def _bars(screen: Screen, lines: list[str], rows: range, claims: _Claims) -> lis
     found: dict[int, list[tuple[int, int, float, int]]] = {}
     for r in rows:
         for m in BAR.finditer(lines[r]):
-            if m.end() - m.start() >= 1 and claims.free(r, m.start(), m.end()):
+            if claims.free(r, m.start(), m.end()):
                 value = sum(EIGHTHS[ch] for ch in m.group()) / 8
                 found.setdefault(m.start(), []).append((r, m.end(), value, screen.cells[r][m.start()].fg))
     for c0, hits in found.items():

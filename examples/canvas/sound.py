@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sound (spec 4.4): a canvas page and line feed content, each playing a tone, stay silent until you click their icons."""
+"""Sound (RFC 9.10): a canvas page and line feed content, each playing a tone, stay silent until you click their icons."""
 from _common import draw_in_place, start, wait, write
 
 # Each page starts a Web Audio tone at load; the page runtime keeps it suspended until the user unlocks it.

@@ -14,13 +14,19 @@
 # Usage, from Windows: wsl -e bash scripts/check-nobus-wsl.sh <termpaper binary> [scenario...]
 #   scenarios: wslg (no bus, WSLg's XDG_RUNTIME_DIR; also the second launch), no-runtime-dir (no
 #   bus, XDG_RUNTIME_DIR unset: GLib looks in ~/.cache), real-bus (a dbus-daemon at
-#   $XDG_RUNTIME_DIR/bus), no-display (no DISPLAY, WAYLAND_DISPLAY or Wayland socket: the launch says Termpaper
-#   could not start, and why; no window). All four by default. Exit status 1 if any check failed.
+#   $XDG_RUNTIME_DIR/bus), no-display (no DISPLAY, WAYLAND_DISPLAY or Wayland socket: the launch says
+#   Termpaper could not start, and why; no window). All four by default. Exit status 1 if any check failed.
 set -u
 exe=$(readlink -f "${1:?usage: check-nobus-wsl.sh <termpaper binary> [scenario...]}")
 shift
 scenarios=("$@")
 [ ${#scenarios[@]} -eq 0 ] && scenarios=(wslg no-runtime-dir real-bus no-display)
+for s in "${scenarios[@]}"; do
+  case "$s" in
+    wslg | no-runtime-dir | real-bus | no-display) ;;
+    *) echo "unknown scenario: $s (wslg, no-runtime-dir, real-bus or no-display)" >&2; exit 2 ;;
+  esac
+done
 fail=0
 check() { if eval "$2"; then echo "ok: $1"; else echo "FAILED: $1"; fail=1; fi; }
 

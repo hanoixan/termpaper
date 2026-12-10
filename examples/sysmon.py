@@ -5,7 +5,7 @@ Python twin of examples/c/sysmon.c (examples/c/parity.py).
 The program reads the CPU's load and the memory in use once a second (Windows, Linux and macOS), or takes the
 readings from a file (--samples), and sends each to its page (sysmon.html, line feed content, RFC 8) as an x
 message (7.2); the page only draws them. The program keeps the history: one reading per column of the pane,
-which it hears through a metadata subscription (ms, 5.1); it sends the whole history once the page has loaded,
+which it hears through a metadata subscription (ms, 5.4); it sends the whole history once the page has loaded,
 so a page made again after a rebuild (6.6) shows it all. The page is removed when the program ends (l=r, 8.5).
 q, --count N, the file's end or the terminal ending the item (closed, 7.3) stops it. Outside Termpaper, or with
 consent denied, each reading prints as a line of text."""

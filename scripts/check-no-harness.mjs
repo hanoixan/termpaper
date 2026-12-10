@@ -1,4 +1,4 @@
-// Checks that a build has none of the dev harness (harness/, README.md "Dev harness"): neither its Rust
+// Checks that a build has none of the dev harness (harness/; docs/development.md, "Dev harness"): neither its Rust
 // side (the dev-harness cargo feature, src-tauri/src/dev_harness.rs) in the program, nor its page side
 // (src/dev-harness, behind __DEV_HARNESS__) in the frontend folder the program embeds. Tauri compresses
 // the frontend it embeds, so the folder is read, not the program.
