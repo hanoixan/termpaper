@@ -196,8 +196,8 @@ static char *show_canvas(termpaper_t *tp, const ex_meta *m, const char *name, co
     if (got == 0) return ex_error("the terminal did not decode %s", name);
     if (!strcmp(item.kind, "error")) return page_error(name, item.value);
     /* as int() in viewer.py, which truncates: whole sizes from 1 to BIGGEST (as sniff: no picture is bigger) */
-    width = ex_json_number(item.value, "width", 0);
-    height = ex_json_number(item.value, "height", 0);
+    width = termpaper_json_number(item.value, "width", 0);
+    height = termpaper_json_number(item.value, "height", 0);
     if (!(width >= 1 && width < BIGGEST + 1 && height >= 1 && height < BIGGEST + 1))
         return ex_error("the terminal did not decode %s", name);
     w = (int)width;

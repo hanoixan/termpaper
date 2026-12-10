@@ -394,105 +394,13 @@ static inline void ex_on_sigint(int sig) { (void)sig; *ex_interrupt_flag() = 1; 
 static inline void ex_catch_interrupt(void) { signal(SIGINT, ex_on_sigint); }
 #endif
 
-/* ---- reading the flat JSON objects pages send ------------------------------------------------------ */
-
-/* The value of "name": its first character, or NULL. */
-static inline const char *ex_json_value(const char *json, const char *name) {
-    char key[64];
-    int n = snprintf(key, sizeof key, "\"%s\"", name);
-    for (const char *p = json ? strstr(json, key) : NULL; p; p = strstr(p + 1, key)) {
-        const char *q = p + n;
-        while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
-        if (*q != ':') continue;
-        q++;
-        while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
-        return q;
-    }
-    return NULL;
-}
-
-/* A number (as _shared.number): its value, or `fallback` if absent or not a number. */
-static inline double ex_json_number(const char *json, const char *name, double fallback) {
-    const char *v = ex_json_value(json, name);
-    char *end;
-    double d;
-    if (!v || !((*v >= '0' && *v <= '9') || *v == '-')) return fallback;
-    d = strtod(v, &end);
-    return end == v ? fallback : d;
-}
-
-/* A boolean (as _shared.flag): 1, 0, or -1 if absent or not a boolean. */
-static inline int ex_json_bool(const char *json, const char *name) {
-    const char *v = ex_json_value(json, name);
-    if (v && !strncmp(v, "true", 4)) return 1;
-    if (v && !strncmp(v, "false", 5)) return 0;
-    return -1;
-}
-
-/* The \uXXXX at p (p at the u): the code unit, or -1 if four hex digits do not follow. */
-static inline long ex_json_hex(const char *p) {
-    long v = 0;
-    for (int k = 1; k <= 4; k++) {
-        char c = p[k];
-        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-        if (d < 0) return -1;
-        v = v * 16 + d;
-    }
-    return v;
-}
-
-/* A string (as _shared.string), its escapes undone: \uXXXX (and a surrogate pair) as UTF-8, and a lone
-   surrogate or \u0000 as one byte that is not UTF-8, so ex_printable prints it as '?' (as printable
-   does). Cut at cap - 1 bytes, at a character's end. 1, or 0 if absent or not a string; a string cut
-   short by the end of `json` (an ex_item's value ends at EX_VALUE - 1 bytes) counts, as far as it goes. */
-static inline int ex_json_string(const char *json, const char *name, char *out, size_t cap) {
-    const char *v = ex_json_value(json, name);
-    size_t n = 0;
-    int full = 0;
-    if (!v || *v != '"' || cap == 0) return 0;
-    for (v++; *v && *v != '"'; v++) {
-        unsigned char bytes[4];
-        int len = 1;
-        bytes[0] = (unsigned char)*v;
-        if (*v == '\\' && v[1]) {
-            v++;
-            switch (*v) {
-            case 'n': bytes[0] = '\n'; break;
-            case 't': bytes[0] = '\t'; break;
-            case 'r': bytes[0] = '\r'; break;
-            case 'b': bytes[0] = '\b'; break;
-            case 'f': bytes[0] = '\f'; break;
-            case 'u': {
-                long u = ex_json_hex(v), low;
-                if (u < 0) { bytes[0] = 'u'; break; }
-                v += 4;
-                if (u >= 0xD800 && u <= 0xDBFF && v[1] == '\\' && v[2] == 'u' &&
-                    (low = ex_json_hex(v + 2)) >= 0xDC00 && low <= 0xDFFF) {
-                    u = 0x10000 + ((u - 0xD800) << 10) + (low - 0xDC00);
-                    v += 6;
-                }
-                if (u == 0 || (u >= 0xD800 && u <= 0xDFFF)) bytes[0] = 0xFF;
-                else len = ex_utf8_put((unsigned long)u, bytes);
-                break;
-            }
-            default: bytes[0] = (unsigned char)*v;
-            }
-        }
-        if (full || n + (size_t)len >= cap) { full = 1; continue; }
-        memcpy(out + n, bytes, (size_t)len);
-        n += (size_t)len;
-    }
-    out[n] = '\0';
-    return 1;
-}
-
 /* A key a page passed on ({"key": KeyboardEvent.key}), named as the programs name keys; "" for others (as
    _shared.page_key). */
 static inline void ex_page_key(const char *data, char *out, size_t cap) {
     static const char *const names[][2] = { { "ArrowUp", "up" }, { "ArrowDown", "down" }, { "ArrowLeft", "left" }, { "ArrowRight", "right" } };
     char key[32];
     out[0] = '\0';
-    if (!ex_json_string(data, "key", key, sizeof key)) return;
+    if (!termpaper_json_string(data, "key", key, sizeof key)) return;
     for (size_t i = 0; i < 4; i++) if (!strcmp(key, names[i][0])) { snprintf(out, cap, "%s", names[i][1]); return; }
     if (strlen(key) == 1) snprintf(out, cap, "%s", key);
 }
@@ -504,7 +412,7 @@ static inline void ex_page_message(const char *data, char *out, size_t cap) {
     size_t n = 0;
     int chars = 0;
     if (cap == 0) return;
-    if (!ex_json_string(data, "message", text, sizeof text)) text[0] = '\0';
+    if (!termpaper_json_string(data, "message", text, sizeof text)) text[0] = '\0';
     ex_printable(text);
     for (const char *p = text; *p; p++) {
         if ((*p & 0xC0) != 0x80 && chars++ == EX_MESSAGE_MOST) break;  /* at a character's first byte */

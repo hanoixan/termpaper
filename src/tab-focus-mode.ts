@@ -77,7 +77,6 @@ export class TabFocusMode {
     this.active = false;
     document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: false }));
 
-    // Remove visual indicator
     this.unmarkTabs();
 
     // Clean up new-tab/new-window button and dropdown state
@@ -87,7 +86,7 @@ export class TabFocusMode {
     this.keys?.abort();
     this.keys = null;
 
-    // Refocus active terminal
+    // On the next frame: the key that ended the mode is still being dispatched.
     const terminal = this.host.activePane()?.terminal;
     if (terminal) requestAnimationFrame(() => terminal.focus());
   }

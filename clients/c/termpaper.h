@@ -252,6 +252,20 @@ void termpaper_ticket_free(termpaper_t *tp, termpaper_ticket_t *t);
 /** A key's bytes to the termpaper_on_input callback now, as if typed. */
 void termpaper_input_type(termpaper_t *tp, const termpaper_input_t *ev);
 
+/* Reading the JSON objects pages send (event data, metadata values): members of a top-level object. */
+/** Member `name` of the top-level object `json`: 1 and its value's text (`*start`, `*len` bytes, not
+ *  terminated), or 0 if absent or `json` is not an object. */
+int    termpaper_json_member(const char *json, const char *name, const char **start, size_t *len);
+/** Member `name` as a number: its value, or `fallback` if absent or not a number. */
+double termpaper_json_number(const char *json, const char *name, double fallback);
+/** Member `name` as a boolean: 1 true, 0 false, -1 absent or not a boolean. */
+int    termpaper_json_bool(const char *json, const char *name);
+/** Member `name` as a string, its escapes undone into `out`: \uXXXX (and a surrogate pair) as UTF-8, a
+ *  lone surrogate or \u0000 as the one byte 0xFF (not UTF-8). Cut at `cap` - 1 bytes, at a character's
+ *  end. 1, or 0 if absent or not a string; a string cut short by the end of `json` counts, as far as it
+ *  goes. */
+int    termpaper_json_string(const char *json, const char *name, char *out, size_t cap);
+
 /* Lower level, used by the tests. */
 void termpaper_set_output(termpaper_t *tp, FILE *out);                            /* where messages go */
 uint64_t termpaper_fnv(uint64_t h, const char *text, size_t len);
@@ -754,8 +768,10 @@ static const char *tp__skip_value(const char *p) {
     return p;
 }
 
-static int tp__json_member(const char *json, const char *name, const char **start, size_t *len) {
-    const char *p = tp__ws(json);
+int termpaper_json_member(const char *json, const char *name, const char **start, size_t *len) {
+    const char *p;
+    if (!json) return 0;
+    p = tp__ws(json);
     if (*p != '{') return 0;
     p++;
     for (;;) {
@@ -779,6 +795,88 @@ static int tp__json_member(const char *json, const char *name, const char **star
         if (*p != ',') return 0;
         p++;
     }
+}
+
+double termpaper_json_number(const char *json, const char *name, double fallback) {
+    const char *s;
+    char *end;
+    size_t len;
+    double d;
+    if (!json || !termpaper_json_member(json, name, &s, &len) || len == 0 || !(*s == '-' || (*s >= '0' && *s <= '9'))) return fallback;
+    d = strtod(s, &end);
+    return end == s ? fallback : d;
+}
+
+int termpaper_json_bool(const char *json, const char *name) {
+    const char *s;
+    size_t len;
+    if (!json || !termpaper_json_member(json, name, &s, &len)) return -1;
+    if (len == 4 && strncmp(s, "true", 4) == 0) return 1;
+    if (len == 5 && strncmp(s, "false", 5) == 0) return 0;
+    return -1;
+}
+
+/* The \uXXXX at p (p at the u), before `end`: the code unit, or -1 if four hex digits do not follow. */
+static long tp__json_hex(const char *p, const char *end) {
+    long v = 0;
+    if (end - p < 5) return -1;
+    for (int k = 1; k <= 4; k++) {
+        char c = p[k];
+        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return -1;
+        v = v * 16 + d;
+    }
+    return v;
+}
+
+int termpaper_json_string(const char *json, const char *name, char *out, size_t cap) {
+    const char *v, *end;
+    size_t len, n = 0;
+    int full = 0;
+    if (!json || cap == 0 || !termpaper_json_member(json, name, &v, &len) || len == 0 || *v != '"') return 0;
+    end = v + len;
+    for (v++; v < end && *v != '"'; v++) {
+        unsigned char b[4];
+        int bl = 1;
+        b[0] = (unsigned char)*v;
+        if (*v == '\\' && v + 1 < end) {
+            v++;
+            switch (*v) {
+            case 'n': b[0] = '\n'; break;
+            case 't': b[0] = '\t'; break;
+            case 'r': b[0] = '\r'; break;
+            case 'b': b[0] = '\b'; break;
+            case 'f': b[0] = '\f'; break;
+            case 'u': {
+                long u = tp__json_hex(v, end), low;
+                if (u < 0) { b[0] = 'u'; break; }
+                v += 4;
+                if (u >= 0xD800 && u <= 0xDBFF && end - v > 2 && v[1] == '\\' && v[2] == 'u' &&
+                    (low = tp__json_hex(v + 2, end)) >= 0xDC00 && low <= 0xDFFF) {
+                    u = 0x10000 + ((u - 0xD800) << 10) + (low - 0xDC00);
+                    v += 6;
+                }
+                if (u == 0 || (u >= 0xD800 && u <= 0xDFFF)) b[0] = 0xFF;
+                else if (u < 0x80) b[0] = (unsigned char)u;
+                else if (u < 0x800) { b[0] = (unsigned char)(0xC0 | (u >> 6)); b[1] = (unsigned char)(0x80 | (u & 0x3F)); bl = 2; }
+                else if (u < 0x10000) {
+                    b[0] = (unsigned char)(0xE0 | (u >> 12)); b[1] = (unsigned char)(0x80 | ((u >> 6) & 0x3F));
+                    b[2] = (unsigned char)(0x80 | (u & 0x3F)); bl = 3;
+                } else {
+                    b[0] = (unsigned char)(0xF0 | (u >> 18)); b[1] = (unsigned char)(0x80 | ((u >> 12) & 0x3F));
+                    b[2] = (unsigned char)(0x80 | ((u >> 6) & 0x3F)); b[3] = (unsigned char)(0x80 | (u & 0x3F)); bl = 4;
+                }
+                break;
+            }
+            default: b[0] = (unsigned char)*v;
+            }
+        }
+        if (full || n + (size_t)bl >= cap) { full = 1; continue; }
+        memcpy(out + n, b, (size_t)bl);
+        n += (size_t)bl;
+    }
+    out[n] = '\0';
+    return 1;
 }
 
 /* ---- the client ---------------------------------------------------------- */
@@ -1780,30 +1878,18 @@ static size_t tp__json_unquote(const char *s, size_t len, char *out) {
     return o;
 }
 
-/* A member of the event's JSON: a string into `buf` (moved past it), a number, a boolean. */
+/* A member of the event's JSON as a string, into `buf` (moved past it). */
 static const char *tp__input_string(const char *json, const char *name, char **buf, size_t *len_out) {
     const char *s;
     size_t len;
     char *at = *buf;
     size_t n = 0;
-    if (tp__json_member(json, name, &s, &len) && len >= 2 && s[0] == '"') n = tp__json_unquote(s, len, at);
+    if (termpaper_json_member(json, name, &s, &len) && len >= 2 && s[0] == '"') n = tp__json_unquote(s, len, at);
     else at[0] = '\0';
     *buf += n + 1;
     if (len_out) *len_out = n;
     return at;
 }
-static double tp__input_number(const char *json, const char *name, double otherwise) {
-    const char *s;
-    size_t len;
-    if (!tp__json_member(json, name, &s, &len) || len == 0 || !(*s == '-' || (*s >= '0' && *s <= '9'))) return otherwise;
-    return strtod(s, NULL);
-}
-static int tp__input_bool(const char *json, const char *name) {
-    const char *s;
-    size_t len;
-    return tp__json_member(json, name, &s, &len) && len == 4 && strncmp(s, "true", 4) == 0;
-}
-
 static void tp__input_flush(termpaper_t *tp);
 
 static int tp__signal_char(char c) { return c == '\x03' || c == '\x1a' || c == '\x1c'; }
@@ -1995,19 +2081,19 @@ static void tp__input_event(termpaper_t *tp, const termpaper_kv_t *kv, int n, co
     r->ev.type = tp__input_string(json, "type", &buf, NULL);
     if (t[0] == 'k') r->ev.type = "key";
     if (t[0] == 'w') r->ev.type = "wheel";
-    r->ev.alt = tp__input_bool(json, "alt");
-    r->ev.ctrl = tp__input_bool(json, "ctrl");
-    r->ev.shift = tp__input_bool(json, "shift");
-    r->ev.meta = tp__input_bool(json, "meta");
-    r->ev.repeat = tp__input_bool(json, "repeat");
-    r->ev.x = tp__input_number(json, "x", 0);
-    r->ev.y = tp__input_number(json, "y", 0);
-    r->ev.button = (int)tp__input_number(json, "button", 0);
-    r->ev.buttons = (int)tp__input_number(json, "buttons", 0);
-    r->ev.texture = (int)tp__input_number(json, "t", -1);
-    r->ev.dx = tp__input_number(json, "dx", 0);
-    r->ev.dy = tp__input_number(json, "dy", 0);
-    r->ev.mode = (int)tp__input_number(json, "mode", 0);
+    r->ev.alt = 1 == termpaper_json_bool(json, "alt");
+    r->ev.ctrl = 1 == termpaper_json_bool(json, "ctrl");
+    r->ev.shift = 1 == termpaper_json_bool(json, "shift");
+    r->ev.meta = 1 == termpaper_json_bool(json, "meta");
+    r->ev.repeat = 1 == termpaper_json_bool(json, "repeat");
+    r->ev.x = termpaper_json_number(json, "x", 0);
+    r->ev.y = termpaper_json_number(json, "y", 0);
+    r->ev.button = (int)termpaper_json_number(json, "button", 0);
+    r->ev.buttons = (int)termpaper_json_number(json, "buttons", 0);
+    r->ev.texture = (int)termpaper_json_number(json, "t", -1);
+    r->ev.dx = termpaper_json_number(json, "dx", 0);
+    r->ev.dy = termpaper_json_number(json, "dy", 0);
+    r->ev.mode = (int)termpaper_json_number(json, "mode", 0);
     free(json);
     if (tp->n_inputs == tp->cap_inputs) {
         size_t cap = tp->cap_inputs ? tp->cap_inputs * 2 : 16;
@@ -2193,13 +2279,13 @@ static void tp__handle(termpaper_t *tp, char *body) {
             size_t nl, dl;
             if (!json) return;
             json[tp__b64_decode(payload, (unsigned char *)json)] = '\0';
-            if (tp__json_member(json, "name", &ns, &nl) && nl >= 2 && ns[0] == '"') {
+            if (termpaper_json_member(json, "name", &ns, &nl) && nl >= 2 && ns[0] == '"') {
                 char name[64];
                 char *data = NULL;
                 size_t m = nl - 2 < sizeof name - 1 ? nl - 2 : sizeof name - 1;
                 memcpy(name, ns + 1, m);
                 name[m] = '\0';
-                if (tp__json_member(json, "data", &ds, &dl) && (data = (char *)malloc(dl + 1))) { memcpy(data, ds, dl); data[dl] = '\0'; }
+                if (termpaper_json_member(json, "data", &ds, &dl) && (data = (char *)malloc(dl + 1))) { memcpy(data, ds, dl); data[dl] = '\0'; }
                 tp__dispatch(tp, kind, index, name, data ? data : "null");
                 free(data);
             }

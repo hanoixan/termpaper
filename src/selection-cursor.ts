@@ -34,7 +34,7 @@ export class SelectionCursor {
     this._cursorRow = buf.viewportY + buf.cursorY;
     this._cursorCol = buf.cursorX;
 
-    // Create overlay cursor
+    // The cursor is a div over xterm's screen, not xterm's own cursor, which stays at the prompt.
     const screen = this.container.querySelector('.xterm-screen');
     this._screenEl = screen;
     if (screen) {

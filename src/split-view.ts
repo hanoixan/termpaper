@@ -857,7 +857,6 @@ export class SplitViewTree {
       { dispose: () => releasePaneHeader(header) },
     );
 
-    // Bell handler
     terminal.onBell(() => this.callbacks.onLeafBell(leaf));
 
     // Track focus — xterm.js textarea receives focus events
@@ -869,7 +868,7 @@ export class SplitViewTree {
       });
     }
 
-    // Track iframe focus
+    // A click into a content page focuses its iframe, not the textarea: the pane is still the focused one.
     segmentManager.onIframeFocused = (iframeId) => {
       this._focusedLeaf = leaf;
       this._focusedIframeId = iframeId;
@@ -1084,7 +1083,6 @@ export class SplitViewTree {
     const newLeaf = this.createLeaf(newSessionId, splitContainer, shellPath, { paneId, cwd });
     if (place.first) splitContainer.prepend(newLeaf.container, divider);
 
-    // Build split node
     const splitNode: SplitNode = {
       kind: 'split',
       direction,
@@ -1098,7 +1096,6 @@ export class SplitViewTree {
     leaf.parent = splitNode;
     newLeaf.parent = splitNode;
 
-    // Replace in tree
     if (this._root === leaf) {
       this._root = splitNode;
     } else if (parent) {

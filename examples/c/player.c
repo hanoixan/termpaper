@@ -91,12 +91,12 @@ static void status_line(const state_t *s, int width) {
 /* The page's report (time, ended) into the state: the numbers and booleans it has (as update in player.py). */
 static void update(state_t *s, const char *json) {
     int b;
-    s->t = ex_json_number(json, "t", s->t);
-    s->d = ex_json_number(json, "d", s->d);
-    s->volume = ex_json_number(json, "volume", s->volume);
-    if ((b = ex_json_bool(json, "paused")) >= 0) s->paused = b;
-    if ((b = ex_json_bool(json, "muted")) >= 0) s->muted = b;
-    if ((b = ex_json_bool(json, "blocked")) >= 0) s->blocked = b;
+    s->t = termpaper_json_number(json, "t", s->t);
+    s->d = termpaper_json_number(json, "d", s->d);
+    s->volume = termpaper_json_number(json, "volume", s->volume);
+    if ((b = termpaper_json_bool(json, "paused")) >= 0) s->paused = b;
+    if ((b = termpaper_json_bool(json, "muted")) >= 0) s->muted = b;
+    if ((b = termpaper_json_bool(json, "blocked")) >= 0) s->blocked = b;
 }
 
 /* A page's error event as the message: "cannot play NAME: MESSAGE". */
@@ -134,13 +134,13 @@ static char *play(termpaper_t *tp, const ex_meta *m, const char *name, const cha
     if (got == 0) return ex_error("the terminal did not open %s", name);
     if (!strcmp(item.kind, "blob-error")) return ex_error("cannot read %s", name);
     if (!strcmp(item.kind, "error")) return page_error(name, item.value);
-    width = ex_json_number(item.value, "width", 0);
-    height = ex_json_number(item.value, "height", 0);
+    width = termpaper_json_number(item.value, "width", 0);
+    height = termpaper_json_number(item.value, "height", 0);
     if (!(width >= 1 && width < BIGGEST + 1 && height >= 1 && height < BIGGEST + 1))
         return ex_error("cannot play %s: the video has no picture", name);
     w = (int)width;
     h = (int)height;
-    s.d = ex_json_number(item.value, "duration", 0);
+    s.d = termpaper_json_number(item.value, "duration", 0);
     /* Two thirds of the pane high at most, so the status line and the prompt stay in sight. */
     ex_fit(w, h, m, rows_wanted, most < 1 ? 1 : most, &rows, &cols);
     ex_canvas_size(cols, rows, m, &cw, &ch);

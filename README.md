@@ -31,27 +31,31 @@ To install Termpaper, download the installer for your platform from the [latest 
 
 ```
 termpaper/
-├── src/                     # TypeScript frontend
-│   ├── main.ts              #   App entry point, PTY event loop
-│   ├── terminal.ts          #   xterm.js setup (Cascadia Code, WebGL addon)
+├── src/                     # TypeScript frontend (about 110 modules; the groups below)
+│   ├── main.ts              #   A window's start: settings, tabs, menus, and the Tauri events it listens to
+│   ├── tab-manager.ts, tab-*.ts, tear-off.ts      # Tabs: the strip, dragging, tearing off, focus mode
+│   ├── split-view.ts, pane-*.ts, edge-split.ts    # Panes: the split tree, each pane's terminal, bar, menu, drag and drop
+│   ├── terminal.ts, pane-renderer.ts              # xterm.js setup and its WebGL renderer
+│   ├── settings*.ts, theme.ts, color-scheme.ts    # Settings: stored values, the panel, search, themes
+│   ├── window-*.ts, frame.ts, full-screen.ts      # Windows: sessions, saved sets, the frame and full screen
+│   ├── segment-manager.ts, consent-prompt.ts      # Program content: placing its frames, and the consent bar
 │   ├── protocol/            #   The Termpaper protocol (no DOM, except handlers/)
 │   │   ├── stream.ts        #     Splits PTY bytes into text and 1338 messages
 │   │   ├── wire.ts          #     Message grammar, numbers, Base64, gzip
 │   │   ├── limits.ts        #     Every protocol limit (RFC 3.8)
 │   │   ├── multipart.ts     #     Part assembly by routing keys, transfer limits
-│   │   ├── live-pages.ts    #     Live-page limits and the order pages end in
-│   │   ├── x-rate.ts        #     Token bucket pacing x from programs
 │   │   ├── scopes.ts        #     Scopes, short ids, chained hash, lapse
 │   │   ├── metadata.ts      #     mq values, ms subscriptions, PTY pixel size
 │   │   ├── pane-protocol.ts #     Per-pane dispatcher and stdin gate
-│   │   ├── page-runtime.ts  #     `termpaper` script injected into every page
-│   │   └── handlers/line-feed.ts # Line feed content and its channels
+│   │   ├── page-runtime.ts  #     The `termpaper` script injected into every page (built from runtime/)
+│   │   └── handlers/        #     Line feed content and canvas mode
 │   ├── canvas/              #   Canvas mode: registry, canvas host and pages, provider, self-test
-│   ├── segment-manager.ts   #   Positions content frames, maximize and close
-│   ├── consent-prompt.ts    #   The per-pane consent bar
-│   ├── cell-metrics.ts      #   Cell size from xterm.js
+│   ├── keys/, audio/, freeze/, fonts/, styles/    # Key encoding, sound, frozen pages, the symbol font, CSS
+│   ├── app-test/            #   The app self-test's scenes (--self-test app)
+│   ├── harness/             #   The self-tests' runner, waits and input
+│   ├── dev-harness/         #   The dev harness's side, in development builds only
 │   ├── invoke.ts            #   Tauri invoke, for the commands in src-tauri/contract.json only
-│   ├── log.ts               #   Info lines, warnings and errors, into termpaper.log (and a dev build's console)
+│   ├── log.ts               #   Info lines, warnings and errors, into termpaper.log
 │   └── generated/           #   contract.ts, written from src-tauri/contract.json by build.rs
 ├── src-tauri/               # Rust backend
 │   ├── contract.json        #   What both sides share: browser arguments, commands, watermarks

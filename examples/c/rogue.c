@@ -361,8 +361,8 @@ static void act(const char *key) {
 static void look(const char *data) {
     char ch[8], text[64];
     const char *name;
-    if (!ex_json_string(data, "ch", ch, sizeof ch) || strlen(ch) != 1 || !(name = name_of(ch[0]))) return;
-    snprintf(text, sizeof text, "%s%s.", ex_json_bool(data, "dim") == 1 ? "You remember: " : "You see: ", name);
+    if (!termpaper_json_string(data, "ch", ch, sizeof ch) || strlen(ch) != 1 || !(name = name_of(ch[0]))) return;
+    snprintf(text, sizeof text, "%s%s.", termpaper_json_bool(data, "dim") == 1 ? "You remember: " : "You see: ", name);
     say(text);
 }
 
