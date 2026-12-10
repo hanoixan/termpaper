@@ -150,6 +150,8 @@ const RECENT_MS = 21_000;
 const recentSound: SoundFrame[] = [];
 /** Asked for sound, and the last seconds' frames not yet handed back: the pages wait for them. */
 let soundBackfill = false;
+/** Each ask for sound's number: a backfill that comes after a later ask (off, then on again) holds nothing up. */
+let soundAsk = 0;
 
 /** A frame kept among the recent ones, in its stamp's place (once: a stamp seen is not kept again). */
 function keepSound(frame: SoundFrame): void {
@@ -180,14 +182,20 @@ function tellSound(): void {
   if (!on) {
     recentSound.length = 0;
     soundBackfill = false;
+    soundAsk++;
     invoke('background_sound', { on }).catch((e) => log.warn('background', 'background_sound failed:', e));
     return;
   }
   soundBackfill = true;
+  const ask = ++soundAsk;
   invoke<SoundFrame[]>('background_sound', { on })
-    .then((frames) => { for (const f of Array.isArray(frames) ? frames : []) keepSound(f); })
+    .then((frames) => { if (ask === soundAsk) for (const f of Array.isArray(frames) ? frames : []) keepSound(f); })
     .catch((e) => log.warn('background', 'background_sound failed:', e))
-    .finally(() => { soundBackfill = false; passSound(); });
+    .finally(() => {
+      if (ask !== soundAsk) return;
+      soundBackfill = false;
+      passSound();
+    });
 }
 
 /** A frame of the system's sound (system_sound.rs `EVENT`), for each page of the window that wants it. */
@@ -398,7 +406,7 @@ export class BackgroundPage {
       if (params && params.screen && wanted) {
         invoke<number>('background_page_opened', { source: wanted.source })
           .then((opened) => { if (key === this.key) this.tellParams({ ...params, opened }); })
-          .catch(() => this.tellParams(params));
+          .catch(() => { if (key === this.key) this.tellParams(params); });
       } else if (params) this.tellParams(params);
       return;
     }

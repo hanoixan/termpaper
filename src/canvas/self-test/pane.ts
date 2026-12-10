@@ -215,12 +215,18 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
       host.remove();
     },
   };
-  if (options.handshake) {
-    await openHandshake();
-    // A handshake scope lapses after 6 s without a heartbeat (RFC 6.6).
-    beat = setInterval(() => { send(`hb;k=${k}`).catch(warnWith('self-test', 'a heartbeat was not sent:')); }, 2000);
-  } else {
-    await send(`sc;k=${KEY}`);
+  try {
+    if (options.handshake) {
+      await openHandshake();
+      // A handshake scope lapses after 6 s without a heartbeat (RFC 6.6).
+      beat = setInterval(() => { send(`hb;k=${k}`).catch(warnWith('self-test', 'a heartbeat was not sent:')); }, 2000);
+    } else {
+      await send(`sc;k=${KEY}`);
+    }
+  } catch (err) {
+    // No caller gets the pane to dispose: its terminal and host would stay in the document.
+    pane.dispose();
+    throw err;
   }
   return pane;
 }

@@ -25,12 +25,6 @@ import { installFakeTree, made, setUpPage } from './fixtures/tab-harness';
 
 const css = (file: string) => readFileSync(resolve(__dirname, '../src/styles', file), 'utf8');
 
-/** An element's width as laid out, and its text's (jsdom lays nothing out). */
-function laidOut(el: HTMLElement, box: number, text: number): void {
-  Object.defineProperty(el, 'clientWidth', { configurable: true, get: () => box });
-  Object.defineProperty(el, 'scrollWidth', { configurable: true, get: () => text });
-}
-
 describe('a tab', () => {
   let tabs: TabManager;
   beforeEach(() => {

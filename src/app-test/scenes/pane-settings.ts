@@ -148,7 +148,7 @@ export async function paneSettings(ctx: Ctx): Promise<SceneResult> {
       });
     }
   } finally {
-    if (config()) document.querySelector<HTMLElement>('.pane-config')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    config()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   }
   return c.result();
 }

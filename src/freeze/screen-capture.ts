@@ -67,9 +67,12 @@ export const tauriBackend: ScreenBackend = {
     const sy = Math.round((rect.y - area.y) * scale);
     const sw = Math.max(1, Math.round(rect.width * scale));
     const sh = Math.max(1, Math.round(rect.height * scale));
-    const bitmap = await createImageBitmap(image, sx, sy, sw, sh);
-    image.close();
-    return { bitmap, width: sw, height: sh };
+    try {
+      const bitmap = await createImageBitmap(image, sx, sy, sw, sh);
+      return { bitmap, width: sw, height: sh };
+    } finally {
+      image.close();
+    }
   },
 };
 
@@ -262,7 +265,7 @@ export class ScreenCapture {
       const area = await withTimeout(captured, CAPTURE_TIMEOUT_MS, () => { if (!this.capturing) showAgain(); });
       return area ? { area, rects } : null;
     } finally {
-      // Shown again whatever happened: Rust may have hidden the window and then failed or hung (review focus 5).
+      // Shown again whatever happened: Rust may have hidden the window and then failed or hung.
       this.capturing = false;
       showAgain();
       for (const f of frames) f.removeAttribute(CAPTURE_TARGET);

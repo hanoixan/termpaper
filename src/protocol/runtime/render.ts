@@ -11,7 +11,7 @@
   };
   // Once its still is made the frame is done: its WebGL contexts lost and its canvases emptied then, not
   // when the engine collects the document. Not at pagehide: done as the frame is removed, WebKit kept the
-  // frame's document for good (scripts/repro/iframe-churn.html?tp=hidelose and hidezero: 60 of 60 kept).
+  // frame's document for good (measured by churning frames: 60 of 60 kept).
   function letGoOfDrawing() {
     for (const gl of glContexts) {
       try {

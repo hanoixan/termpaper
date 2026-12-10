@@ -23,7 +23,7 @@ const SEND_MS = 150;
 export const MENU_ACTIONS: readonly ActionId[] = ['openSettings', 'newTab', 'newWindow', 'openWindowSets', 'closeTab', 'nextTab', 'previousTab'];
 
 /** What this window's bar holds (edit_menu.rs `Model`). */
-export interface AppMenuModel {
+interface AppMenuModel {
   keys: Partial<Record<ActionId, string[]>>;
   shells: string[];
   templates: string[];
@@ -35,7 +35,7 @@ export interface AppMenuModel {
 }
 
 /** Where the model's lists come from (main.ts). */
-export interface AppMenuSources {
+interface AppMenuSources {
   shells(): string[];
   templates(): string[];
   presets(): string[];

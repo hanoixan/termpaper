@@ -1,5 +1,5 @@
 /**
- * Output under load (sub-project D backlog, from the freezes and rendering
+ * Output under load (from the freezes and rendering
  * audits): typing in one pane while another floods, a divider dragged during
  * output, a minimized window keeping pace with a build, a file holding an
  * unterminated protocol message, and many tabs against the WebGL budget.
@@ -81,7 +81,7 @@ export async function dividerDuringOutput(ctx: Ctx): Promise<SceneResult> {
   const [a, b] = twoLeaves(ctx);
   await w.run(0, FLOOD);
   await c.step('the flood starts', () => w.waitForBuffer(0, /^y{79}$/m, 15000));
-  const divider = ctx.tm.treeOf(ctx.tm.activeTab!)!.root && a.container.parentElement?.querySelector<HTMLElement>(':scope > .split-divider');
+  const divider = a.container.parentElement?.querySelector<HTMLElement>(':scope > .split-divider');
   if (!c.ok(!!divider, 'no divider between the panes')) return c.result();
   const before = { a: a.container.getBoundingClientRect().width, b: b.container.getBoundingClientRect().width, cols: a.terminal.cols };
   const from = centerOf(divider!.getBoundingClientRect());

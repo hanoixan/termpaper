@@ -688,7 +688,7 @@
     {
       "id": "look-windows-title-bar",
       "watches": ["index.html", "src/frame.ts", "src/chrome.ts", "src/tab-manager.ts", "src/tab-look.ts", "src-tauri/src/frame.rs", "src-tauri/src/chrome.rs", "src/styles/titlebar.css", "src/styles/tokens.css"],
-      "title": "The title row with the tabs: the same as a normal Windows title bar (it doesn't change color on focus)",
+      "title": "The title row with the tabs: the same as a normal Windows title bar (it does not change color on focus)",
       "text": "Termpaper's System frame on Windows has the tabs in the title row with Windows' own buttons. Put Termpaper beside Notepad or File Explorer, click each in turn, and compare the title rows, active and inactive: a normal Windows title bar keeps its color on focus. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
       "kind": "manual",
       "run": [

@@ -10,8 +10,7 @@
  */
 import type { SceneResult } from '../../harness/runner';
 import { evalIn } from '../../harness/input';
-import { Checks, Ctx, newTab, openWindow, SETTLE, sleep, Win, windowLabels } from '../app';
-import { SIDE } from './windows';
+import { Checks, Ctx, newTab, openWindow, SETTLE, SIDE, sleep, Win, windowLabels } from '../app';
 
 /** Records, in the window's page, whether each context menu event was prevented (the browser's menu kept off). */
 const RECORD = `(() => {

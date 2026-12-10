@@ -17,7 +17,7 @@ import { KeyModes, type KeyModesState } from './keys/modes';
 import { ON_MAC, PaneKeys } from './keys/pane-keys';
 import { answerXtversion } from './xtversion';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
-import { computeTerminalTheme, terminalColorTransform, shownBackgroundColor, getSettings, applyPaneBackgrounds, paneColor, transparentPanes } from './settings';
+import { computeTerminalTheme, terminalColorTransform, getSettings, applyPaneBackgrounds, paneColor } from './settings';
 import { listShells, pickShell, shellCommandOf } from './shell-picker';
 import { normalizeSizes, spawnCwd } from './layout';
 import { focusSizes } from './focus-size';
@@ -304,7 +304,7 @@ export function capturePane(leaf: Pick<ViewLeaf, 'paneId' | 'shellPath' | 'start
  * settings, folder, saved buffer `scrollback`, last command and previous commands, background and change
  * time; with `runCommands`, its initial command run and its last command typed (without Enter).
  */
-export function restoredLeafOptions(pane: PaneLayout, session: PaneSession, scrollback: string | null, runCommands: boolean): LeafOptions {
+function restoredLeafOptions(pane: PaneLayout, session: PaneSession, scrollback: string | null, runCommands: boolean): LeafOptions {
   return {
     paneId: pane.id, startCwd: pane.startCwd, command: pane.command, runCommand: runCommands,
     cwd: pane.cwd, scrollback, failed: session.failed,
@@ -786,7 +786,7 @@ export class SplitViewTree {
       }, () => {
         // The press is the pane's, a held key's repeats too: no program's page in this window may take it for
         // a request of its own (page-clipboard.ts).
-        if (keysPlatform() !== 'mac') invoke('clipboard_key_taken').catch(() => {});
+        if (keysPlatform() !== 'mac') invoke('clipboard_key_taken').catch(warnWith('split', 'clipboard_key_taken failed:'));
       }),
       cwd: opts.cwd ?? null,
       startCwd: opts.startCwd ?? null,
@@ -859,7 +859,7 @@ export class SplitViewTree {
 
     terminal.onBell(() => this.callbacks.onLeafBell(leaf));
 
-    // Track focus — xterm.js textarea receives focus events
+    // The pane takes the tree's focus with its terminal's keyboard.
     const textarea = terminal.textarea;
     if (textarea) {
       textarea.addEventListener('focus', () => {
@@ -1043,7 +1043,6 @@ export class SplitViewTree {
 
       const divider = createDivider(direction);
 
-      // Create new leaf — insert into DOM after (or before) the existing leaf
       const newLeaf = this.createLeaf(newSessionId, parent.container, shellPath, { paneId, cwd });
       // Position in DOM: leaf.container, then divider, then newLeaf.container (or the other way round)
       if (place.first) leaf.container.before(newLeaf.container, divider);
@@ -1065,7 +1064,7 @@ export class SplitViewTree {
       return newLeaf;
     }
 
-    // Different direction (or leaf is root) → wrap in new SplitNode
+    // Another direction, or the pane is the root: the pane and the new one in a split of their own.
     const splitContainer = document.createElement('div');
     splitContainer.className = `split-container ${direction}`;
 
@@ -1432,7 +1431,6 @@ export class SplitViewTree {
     const idx = parent.children.indexOf(leaf);
     const N = parent.children.length;
 
-    // Remove divider and redistribute size
     // The neighbor that takes the leaf's size, and the divider between them.
     const into = idx < N - 1 ? idx + 1 : idx - 1; // not last child: the one to the right; else to the left
     const dividerIdx = Math.min(idx, into);
@@ -1444,7 +1442,7 @@ export class SplitViewTree {
     parent.sizes.splice(idx, 1);
     if (getSettings().equalizePanes) parent.sizes = equalSizes(parent.children.length);
 
-    // Determine focus target before potential collapse
+    // The pane that takes the keyboard, found before a collapse.
     let focusNode: ViewNode;
 
     // Collapse if only 1 child remains
@@ -1641,9 +1639,10 @@ export class SplitViewTree {
     }
     if (!ownerLeaf || !iframeId) return;
 
-    // Alt+F11 from iframe: dispatch synthetic keydown on document for fullscreen toggle
+    // Alt+F11 in a page: the window's Maximize (main.ts), as the action itself, so it does not depend on
+    // Alt+F11 still being its key.
     if (key === 'F11') {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', altKey: true, bubbles: true }));
+      runAppAction('toggleMaximized');
       return;
     }
 
@@ -1651,7 +1650,7 @@ export class SplitViewTree {
     if (!dir) return;
 
     if (shiftKey) {
-      // Alt+Shift+Arrow from iframe → resize pane
+      // Alt+Shift+Arrow in a page: the pane grows that way.
       this.resizeInDirection(ownerLeaf, dir);
       return;
     }
@@ -1684,9 +1683,8 @@ export class SplitViewTree {
         const idx = parent.children.indexOf(child);
         const neighborIdx = idx + delta;
         if (neighborIdx >= 0 && neighborIdx < parent.children.length) {
-          // Descend into the sibling, picking the edge closest to origin
-          const pickLast = delta > 0 ? false : true;
-          return this.findEdgeLeaf(nth(parent.children, neighborIdx), axis, pickLast);
+          // Into the sibling, at its edge nearest the pane: its last child going back, its first going forward.
+          return this.findEdgeLeaf(nth(parent.children, neighborIdx), axis, delta < 0);
         }
       }
       child = parent;
@@ -1784,7 +1782,6 @@ export class SplitViewTree {
     return [leaf.terminal, leaf.miniSplit.terminal].some((t) => !!t?.element && t.element.contains(target));
   }
 
-  /** The clipboard pasted into `leaf`, where its keys type (paste-warning.ts asks first before more than one line). */
   /** A previous command typed at `leaf`'s prompt as a paste (bracketed where its program asked): never run. */
   private typeCommand(leaf: ViewLeaf, command: string): void {
     const terminal = this.typingTerminal(leaf);
@@ -1792,6 +1789,7 @@ export class SplitViewTree {
     pasteChecked(terminal, command).catch(warnWith('split', 'Could not type a previous command:'));
   }
 
+  /** The clipboard pasted into `leaf`, where its keys type (paste-warning.ts asks first before more than one line). */
   private pasteInto(leaf: ViewLeaf): void {
     pasteClipboard(this.typingTerminal(leaf), (text) => leaf.input.notice(text)).catch(warnWith('clipboard', 'Could not paste:'));
   }
@@ -1802,7 +1800,7 @@ export class SplitViewTree {
       const idx = pickLast ? node.children.length - 1 : 0;
       return this.findEdgeLeaf(nth(node.children, idx), axis, pickLast);
     }
-    // Orthogonal axis — pick first child
+    // Across the axis: its first child.
     return this.findEdgeLeaf(nth(node.children, 0), axis, pickLast);
   }
 

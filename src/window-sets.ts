@@ -122,8 +122,8 @@ export interface OpenWindow {
 
 /**
  * A set window's layout as its last state brings it back: the set's (its tabs, sizes and place), with the
- * history, last commands and previous commands of the window's own session (`own`), pane by pane. A set window keeps only
- * those of its own; its set's file has the rest (as of its last Update, or as it changes with Auto-update).
+ * history, last commands and previous commands of the window's own session (`own`), pane by pane. A set
+ * window keeps only those of its own; its set's file has the rest (as of its last Update, or as it changes with Auto-update).
  */
 export function setWindowFromLastState(set: SetWindow, own: WindowLayout): WindowLayout {
   const lastCommands = new Map<string, string>();

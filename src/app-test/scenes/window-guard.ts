@@ -8,8 +8,8 @@ import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, openWindow, SETTLE, sleep, windowLabels, writeFile } from '../app';
-import { sessions, SIDE } from './windows';
+import { Checks, Ctx, openWindow, SETTLE, SIDE, sleep, windowLabels, writeFile } from '../app';
+import { sessions } from './windows';
 
 export async function windowGuard(_ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('windowGuard');

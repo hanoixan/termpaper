@@ -85,7 +85,7 @@ export const BAR_ACCESSORY_APP_EVENT = 'window-bar-accessory';
 export const BAR_ACCESSORY_EVENT = 'termpaper-bar-accessory';
 
 /** What MENU_BAR_EVENT tells. */
-export interface MenuBar {
+interface MenuBar {
   down: boolean;
   /**
    * CSS px from the page's top to the bottom of the menu bar (and full screen's title bar); 0 when up. From the
@@ -132,7 +132,7 @@ export class FullScreen {
   private keys = false;
   /** The last input was a key (not the mouse): a control focused now was reached from the keyboard. */
   private byKeys = false;
-  /** The document's listening, until `dispose`. */
+  /** The document's and the bar's listening, until `dispose`. */
   private readonly listening = new AbortController();
   /** The strip at the top edge the mouse rests on. */
   private readonly edge: HTMLElement;
@@ -142,23 +142,21 @@ export class FullScreen {
     this.edge.id = 'titlebar-reveal';
     this.edge.setAttribute('aria-hidden', 'true');
     doc.body.appendChild(this.edge);
-    this.edge.addEventListener('mouseenter', () => this.atEdge(true));
-    this.edge.addEventListener('mouseleave', () => this.atEdge(false));
+    const { signal } = this.listening;
+    this.edge.addEventListener('mouseenter', () => this.atEdge(true), { signal });
+    this.edge.addEventListener('mouseleave', () => this.atEdge(false), { signal });
     bar.addEventListener('mouseenter', () => {
       this.mouseIn = true;
       this.inBar(true);
-    });
+    }, { signal });
     bar.addEventListener('mouseleave', () => {
       this.mouseIn = false;
       this.inBar(false);
-    });
+    }, { signal });
     doc.addEventListener(BAR_KEYS_EVENT, (e) => {
       this.tabMode = (e as CustomEvent<boolean>).detail === true;
       this.keysMoved();
-    }, { signal: this.listening.signal });
-    // A control of the bar takes the keyboard by a key (Tab), not by the mouse (a press on a button focuses it
-    // in some engines): which input came last.
-    const { signal } = this.listening;
+    }, { signal });
     doc.addEventListener(SYSTEM_FULL_SCREEN_EVENT, (e) => {
       this.setMaximized((e as CustomEvent<boolean>).detail === true);
     }, { signal });
@@ -169,12 +167,14 @@ export class FullScreen {
       const bar = (e as CustomEvent<Partial<MenuBar> | null>).detail;
       this.setMenuBar(bar?.down === true, typeof bar?.top === 'number' ? bar.top : 0);
     }, { signal });
+    // A control of the bar takes the keyboard by a key (Tab), not by the mouse (a press on a button focuses it
+    // in some engines): which input came last.
     doc.addEventListener('keydown', () => { this.byKeys = true; }, { capture: true, signal });
     doc.addEventListener('pointerdown', () => { this.byKeys = false; }, { capture: true, signal });
     doc.addEventListener('mousedown', () => { this.byKeys = false; }, { capture: true, signal });
-    bar.addEventListener('focusin', () => this.keysMoved());
+    bar.addEventListener('focusin', () => this.keysMoved(), { signal });
     // Where the focus went is known once the blur is over.
-    bar.addEventListener('focusout', () => setTimeout(() => this.keysMoved(), 0));
+    bar.addEventListener('focusout', () => setTimeout(() => { if (!signal.aborted) this.keysMoved(); }, 0), { signal });
   }
 
   /** The keyboard came into the bar (or left it): shown at once while it is there, hidden as it leaves. */
@@ -197,10 +197,11 @@ export class FullScreen {
     }
   }
 
-  /** Stops hearing the document (the bar's own listeners go with it). */
+  /** Stops hearing the document and the bar, and takes the top edge's strip away. */
   dispose(): void {
     this.listening.abort();
     this.clear();
+    this.edge.remove();
   }
 
   /** Settings' Hide menu bar when maximized. */

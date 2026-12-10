@@ -1,6 +1,6 @@
 /**
  * Typing: keys reach a shell and the example programs, and Ctrl+A alone
- * reaches a program as a key (sub-project D backlog: the lone SOH rule).
+ * reaches a program as a key (the lone SOH rule, RFC 2.7).
  */
 import type { SceneResult } from '../../harness/runner';
 import { Checks, Ctx, examples, newTab, SETTLE, sleep } from '../app';

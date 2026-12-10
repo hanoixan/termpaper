@@ -394,6 +394,8 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
 
   // The shell: Termpaper's own list (any shell may be chosen, the pane's own included, to restart it).
   const shells = await listShells();
+  // Closed, or another pane's opened, while the shells were listed: this one is not shown.
+  if (open !== panel) return;
   const current = (): ShellInfo | undefined => {
     const { entries, selected } = pickerEntries(shells, leaf.shellPath);
     return entries[selected];
@@ -427,7 +429,9 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   addBackground(addGroup(body, toc, 'background', 'Background'), actions);
   toc.refresh();
   // The keys between its controls, and a field's selection and typing (settings-keynav.ts), as Settings has them.
-  const nav = new KeyNav({ root: panel, toc, view: body });
+  // Its document listeners go with the panel (`finish`).
+  const navListening = new AbortController();
+  const nav = new KeyNav({ root: panel, toc, view: body }, navListening.signal);
 
   /** The shell list, then the warning; on yes, the chosen shell replaces the pane's. */
   async function chooseShell(): Promise<void> {
@@ -453,10 +457,11 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
 
   /** Close the panel; the pane's terminal takes the keyboard back unless `refocus` is false (its shell is being replaced). */
   function finish(refocus = true): void {
-    // Commit a field still being edited.
+    // A field still being edited commits its value.
     (document.activeElement as HTMLElement | null)?.blur?.();
     document.removeEventListener('mousedown', onOutside, true);
     leaf.container.removeEventListener('scroll', keepUnscrolled);
+    navListening.abort();
     closePaneConfig();
     if (refocus) requestAnimationFrame(() => leaf.terminal.focus());
   }

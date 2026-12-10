@@ -89,7 +89,7 @@ async function main() {
 
   // First: after a reload, the sessions of the page before this one end (they have no pane now).
   await invoke('window_ready').catch((e) => log.warn('startup', 'window_ready failed:', e));
-  const launch = await invoke<{ selfTest: string | null; webviewDataDir: string | null; unfocused?: boolean; conptyBuild?: number | null }>('get_launch_args');
+  const launch = await invoke<{ shell: string | null; selfTest: string | null; webviewDataDir: string | null; unfocused?: boolean; conptyBuild?: number | null }>('get_launch_args');
   // Every window this one opens: in the run's profile, and in a self-test run unfocused.
   configureWindows(launch);
   // Windows: the panes' terminals lay out their screens as the ConPTY they run in does.
@@ -123,7 +123,6 @@ async function main() {
       frame: pageFrame(), mica: false, kwin: false, lateFrames: false, screenSpaceOff: null, experimental: {},
     };
   });
-  // Load settings before creating tabs
   // Every wheel turn is heard first, so a wheel gesture belongs to where it began (wheel-gesture.ts).
   watchWheelGestures();
   await loadSettings();
@@ -348,7 +347,6 @@ async function main() {
     settingsPanel.loadValues(settings);
   });
 
-  // Apply initial settings (opacity, theme)
   applyInitial();
   // A new mode (theme.ts) from here on recolors the panes (their scheme), the background and the chrome.
   onThemeMode(() => themeModeChanged());
@@ -368,10 +366,6 @@ async function main() {
     settingsPanel.toggle();
   });
 
-  // Each pane takes its session's output, exit and the rest through a channel of its own (output-flow.ts).
-
-  // Window controls
-
   // The chrome's colors changed (the platform's, the window's focus): the tabs' activity glyphs and the
   // Settings panel's System color with the row.
   chromeChanged = () => {
@@ -379,7 +373,6 @@ async function main() {
     tabManager.recolorActivity();
     settingsPanel.loadValues(getSettings());
   };
-
 
   // A maximized window has no resize band: its scroll bars go to the screen's edge (scroll-bar.ts); and a
   // maximized, full-screen or tiled one no rounded corners (chrome.ts). Asked once a resize has settled,
@@ -469,20 +462,16 @@ async function main() {
     await invoke('window_set_maximized', { maximized: !(await invoke<boolean>('window_is_maximized')) });
   };
 
-  // A double click on the strip maximizes (macOS's title bar, in the system's frame, is macOS's own).
-  const titleBarDoubleClicked = async () => {
-    await toggleMaximized();
-  };
-
-  // A double-click on the title bar goes through titleBarDoubleClicked too: Tauri's drag region (its
-  // document listeners) would toggle it with the window's own calls. Dragging stays Tauri's. (On Windows
-  // in the system's frame the strip is a real caption: the system has its double click.)
+  // A double click on the strip maximizes through toggleMaximized too: Tauri's drag region (its document
+  // listeners) would toggle it with the window's own calls. Dragging stays Tauri's. (macOS's title bar in
+  // the system's frame is macOS's own; on Windows in the system's frame the strip is a real caption: the
+  // system has its double click.)
   for (const type of ['mousedown', 'mouseup'] as const) {
     window.addEventListener(type, (e) => {
       if (!isDoubleClickOnDragRegion(e)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (type === 'mousedown') titleBarDoubleClicked().catch(warnWith('window', 'maximize failed:'));
+      if (type === 'mousedown') toggleMaximized().catch(warnWith('window', 'maximize failed:'));
     }, true);
   }
 
@@ -725,7 +714,7 @@ async function main() {
     newTabBtn.addEventListener('click', toggleFor('tab'));
     newWindowBtn.addEventListener('click', toggleFor('window'));
 
-    // Close dropdown when clicking elsewhere
+    // A click elsewhere closes the dropdown; one inside it stops below.
     document.addEventListener('click', () => {
       dropdown.classList.remove('open');
     });
@@ -966,17 +955,16 @@ async function main() {
       // Only the app's first window shows the launch window; a --shell launch asks for a fresh one. In
       // the app suite it opens with a tab (its scenes open the launch window themselves). With no launch
       // window, the saved files that are not the last state go now (they would after its choice).
-      const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
       // After an install over Termpaper (src-tauri/src/updates.rs): its windows back at once, as they were.
-      const updated = !launchArgs.shell && !appSuite ? await invoke<string[] | null>('update_restore').catch(() => null) : null;
+      const updated = !launch.shell && !appSuite ? await invoke<string[] | null>('update_restore').catch(() => null) : null;
       if (updated) {
         opened = await restoreAfterUpdate(session, updated);
-      } else if (!launchArgs.shell && getSettings().showLaunchWindow && !appSuite) {
+      } else if (!launch.shell && getSettings().showLaunchWindow && !appSuite) {
         opened = await showLaunchWindow();
       } else {
         await WindowSession.pruneAtStart().catch(warnWith('session', 'Could not discard old windows:'));
-        if (launchArgs.shell) {
-          await tabManager.createTab(launchArgs.shell, launchArgs.shell);
+        if (launch.shell) {
+          await tabManager.createTab(launch.shell, launch.shell);
           opened = true;
         }
       }
@@ -986,9 +974,8 @@ async function main() {
   }
   if (!opened && tabManager.tabCount === 0) {
     // Its shell (none: Settings' Default shell, by its name).
-    const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
-    const name = launchArgs.shell ?? defaultShellOf(await listShells(), getSettings().defaultShell)?.name ?? 'Terminal';
-    await tabManager.createTab(launchArgs.shell, name);
+    const name = launch.shell ?? defaultShellOf(await listShells(), getSettings().defaultShell)?.name ?? 'Terminal';
+    await tabManager.createTab(launch.shell, name);
   }
   // A window opened for a termpaper -w/-W request is not kept for the next start. One opened while the
   // first window's launch window is up (a second launch's) saves nothing until a choice is made there:
@@ -1001,8 +988,11 @@ async function main() {
       session.keep();
       unlisten();
     });
-    // Chosen meanwhile.
-    if (!(await invoke<boolean>('launch_pending', { pending: null }).catch(() => false))) session.keep();
+    // Chosen meanwhile: kept now, and the listener is not needed.
+    if (!(await invoke<boolean>('launch_pending', { pending: null }).catch(() => false))) {
+      session.keep();
+      unlisten();
+    }
   }
   try {
     storage?.setItem(SESSION_KEY, session.id);

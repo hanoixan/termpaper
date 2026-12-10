@@ -3,16 +3,16 @@
  * the user unlocks it with a click that lands inside the page itself.
  */
 
-/**
- * Every window's WebView2 browser arguments, one string for every window of the process
- * (src-tauri/contract.json says why each is there; the Rust side and tauri.conf.json use the same).
- */
 import { BROWSER_ARGS } from '../generated/contract';
 
 /** Every canvas and line feed frame: no autoplay until a trusted input lands in the frame. */
 export const FRAME_ALLOW = "autoplay 'none'";
 
-/** A new window's options with the shared browser arguments (the JS typings do not list the key). */
+/**
+ * A new window's options with the WebView2 browser arguments every window of the process shares
+ * (src-tauri/contract.json says why each is there; the Rust side and tauri.conf.json use the same).
+ * The JS typings do not list the key.
+ */
 export function withBrowserArgs<T extends object>(options: T): T {
   return { ...options, additionalBrowserArgs: BROWSER_ARGS } as T;
 }

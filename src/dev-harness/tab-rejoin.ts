@@ -7,13 +7,8 @@
  * and the one under the pointer taking it.
  */
 
-const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
-
-function strip(): HTMLElement {
-  const el = document.getElementById('titlebar-tabs');
-  if (!el) throw new Error('no tab strip');
-  return el;
-}
+import { pause } from '../harness/wait';
+import { strip, stripPoint } from './pane-drag';
 
 /**
  * `tab.dropPoint`: a point on this window's strip to drop a tab at, in the page's CSS px: over the left
@@ -21,21 +16,9 @@ function strip(): HTMLElement {
  * just past its end. The page's width with it, to scale a logical point by.
  */
 export function dropPoint(params: Record<string, unknown>) {
-  const s = strip();
-  const tabs = [...s.querySelectorAll<HTMLElement>('.titlebar-tab')];
-  const before = typeof params.before === 'number' ? params.before : 0;
-  const sr = s.getBoundingClientRect();
-  const y = sr.top + sr.height / 2;
-  const tab = tabs[before];
-  let x: number;
-  if (tab) {
-    const r = tab.getBoundingClientRect();
-    x = r.left + r.width / 4;
-  } else {
-    const last = tabs[tabs.length - 1]?.getBoundingClientRect();
-    x = Math.min(sr.right - 2, (last?.right ?? sr.left) + 8);
-  }
-  return { x, y, innerWidth: window.innerWidth, tabs: tabs.length };
+  const tabs = strip().querySelectorAll('.titlebar-tab').length;
+  const { x, y } = stripPoint(typeof params.before === 'number' ? params.before : 0);
+  return { x, y, innerWidth: window.innerWidth, tabs };
 }
 
 /**

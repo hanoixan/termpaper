@@ -1,7 +1,7 @@
 /**
  * The bar at the top of each pane: the pane's title on the left and, with Settings' "Show Time Last
  * Modified" (off by default), the local time its view last changed on the right: the last bytes it received,
- * or its start before any (decision 21; the activity glyph is the tab's alone now); then, at the bar's
+ * or its start before any (the activity glyph is the tab's alone); then, at the bar's
  * right end, the pane's gear, which opens its Pane Settings (split-view.ts). Its text size comes from
  * Settings (Pane bar text size, 5 to 24 pt), its height from the text (layout.ts paneHeaderMetrics). Below
  * 14 px (text under 7 pt) the bar has no gear, which would be too small to hit (Pane Settings stay in the
@@ -17,7 +17,7 @@ import type { Settings } from './settings';
 export interface PaneHeader {
   el: HTMLElement;
   title: HTMLElement;
-  /** The change time, where the glyph was. */
+  /** The change time. */
   time: HTMLElement;
   /** The pane's gear: it opens the pane's settings (pane-config.ts). */
   gear: HTMLButtonElement;

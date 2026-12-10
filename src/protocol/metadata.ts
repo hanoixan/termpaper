@@ -55,13 +55,14 @@ interface Subscription {
 
 /** ms subscriptions of one pane, by scope k and handle (RFC 5.4). */
 export class Subscriptions {
-  private byScope = new Map<string, Map<string, Subscription>>();
+  private readonly byScope = new Map<string, Map<string, Subscription>>();
 
   /** Start, replace or (with no flags) cancel; returns the values to send now, or null. */
   set(k: string, h: string, flags: string[], m: PaneMetrics, consent: Consent): Array<[string, string]> | null {
     const scope = this.byScope.get(k) ?? new Map<string, Subscription>();
     if (flags.length === 0) {
       scope.delete(h);
+      if (scope.size === 0) this.byScope.delete(k);
       return null;
     }
     const values = metadataValues(flags, m, consent);

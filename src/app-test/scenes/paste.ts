@@ -1,5 +1,5 @@
 /**
- * Pastes (sub-project D backlog, from the freezes audit): a multi-MB paste
+ * Pastes (from the freezes audit): a multi-MB paste
  * into a program that doesn't read shows the progress strip after 1 s, and
  * Esc or Ctrl+C cuts it; Esc :w in vim right after a paste saves the file.
  */

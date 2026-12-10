@@ -75,12 +75,13 @@ export class CanvasHandler implements Handler {
   private readonly scopeIds = new WeakMap<Scope, number>();
   private nextScope = 1;
   private readonly canvases = new Map<number, Map<number, CanvasRecord>>();
-  private readonly owners = new Map<CanvasRecord, Owner>();
+  /** Each canvas's program and number; weak, so a canvas gone from the host is not kept for it. */
+  private readonly owners = new WeakMap<CanvasRecord, Owner>();
   private penScope: Scope | null = null;
   /** The pen of the run in progress, as last set at its place in the stream. */
   private pen: DrawPen | null = null;
   private readonly promptMarks: { dispose(): void }[];
-  /** Blobs are verified one after another, so they reach pages in the order they were sent (review focus 4). */
+  /** Blobs are verified one after another, so they reach pages in the order they were sent. */
   private blobQueue: Promise<void> = Promise.resolve();
   /** Distinct frame errors already reported, per canvas (spec 4.3). */
   private readonly frameErrors = new WeakMap<CanvasRecord, Set<string>>();
@@ -234,7 +235,7 @@ export class CanvasHandler implements Handler {
     return canvas && this.host.livePage(canvas);
   }
 
-  /** Run `fn` at this message's place in the stream (D3). */
+  /** Run `fn` at this message's place in the stream. */
   private atStream(fn: () => void): void {
     this.terminal.write('', fn);
   }
@@ -358,9 +359,8 @@ export class CanvasHandler implements Handler {
     return this.blobQueue;
   }
 
-  /** bl (RFC 9.9): with data, verified against h; by reference, from the scope's cache. */
   /**
-   * The stream waits while the blob is checked and stored (RFC 3.8), so a program sending `bl;z` that
+   * bl (RFC 9.9): with data, verified against h; by reference, from the scope's cache. The stream waits while the blob is checked and stored (RFC 3.8), so a program sending `bl;z` that
    * inflates fast cannot queue blob after blob to hash: one is in hand at a time. Its decoded bytes keep
    * room in the blob budget until it is stored or dropped; with no room, it is refused with le.
    */
@@ -462,8 +462,10 @@ export class CanvasHandler implements Handler {
     }
   }
 
-  /** frame-error (spec 4.3): once per distinct error per canvas, for at most MAX_FRAME_ERRORS distinct errors,
-   *  so a broken page cannot flood the program or grow this set. */
+  /**
+   * frame-error (spec 4.3): once per distinct error per canvas, for at most MAX_FRAME_ERRORS distinct errors,
+   * so a broken page cannot flood the program or grow this set.
+   */
   private frameError(record: CanvasRecord, error: unknown): void {
     const e = error as { name?: unknown; message?: unknown } | null;
     const name = typeof e?.name === 'string' ? e.name.slice(0, 100) : 'Error';

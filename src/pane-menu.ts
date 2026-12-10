@@ -7,8 +7,8 @@
  * the terminal's (its program's, when it reads the mouse). Opened from the
  * keyboard, it takes the keys while it shows: Up, Down, Home and End move
  * along its items, Enter or Space chooses one (a dropdown's opens or closes
- * it), Escape closes it, and no other key reaches the program. The focus stays where it was (the terminal), so a
- * program that asked for focus reports hears no change.
+ * it), Escape closes it, and no other key reaches the program. The focus stays where it was (the terminal),
+ * so a program that asked for focus reports hears no change.
  */
 
 /** The menu keeps this far inside the window. */

@@ -78,17 +78,17 @@ type OpenResult = { kind: 'opened'; scope: Scope } | { kind: 'refused' } | { kin
 export class ScopeRegistry {
   consent: Consent;
   private foreground: number | null = null;
-  private byKey = new Map<string, Scope>();
-  private byShort = new Map<string, Scope>();
+  private readonly byKey = new Map<string, Scope>();
+  private readonly byShort = new Map<string, Scope>();
   /**
    * Every short id this pane has issued, live or not: none is issued twice in the pane's life.
    */
-  private issued = new Set<string>();
+  private readonly issued = new Set<string>();
 
   constructor(
     consent: Consent,
-    private onEnd: (scope: Scope, reason: EndReason) => void,
-    private shortIds: ShortIdSource = randomShortId,
+    private readonly onEnd: (scope: Scope, reason: EndReason) => void,
+    private readonly shortIds: ShortIdSource = randomShortId,
   ) {
     this.consent = consent;
   }

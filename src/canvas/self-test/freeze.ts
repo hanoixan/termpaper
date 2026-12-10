@@ -153,11 +153,11 @@ export async function freezePageHeavy(): Promise<SceneResult> {
   }
 }
 
-const WEDGED = `<div style="width: 100%; height: 100%; background: rgba(255, 160, 0, 0.6)"></div>
-<script>termpaper.on('wedge', () => setTimeout(() => { const end = Date.now() + 4000; while (Date.now() < end) {} }, 0));</script>`;
 // Wedged for 4 s, well past the 2 s page render timeout, not forever: a destroyed
 // frame's script keeps running, and a renderer process another frame keeps alive
 // would stay busy, hanging every page put in it later in the run.
+const WEDGED = `<div style="width: 100%; height: 100%; background: rgba(255, 160, 0, 0.6)"></div>
+<script>termpaper.on('wedge', () => setTimeout(() => { const end = Date.now() + 4000; while (Date.now() < end) {} }, 0));</script>`;
 
 /** Spec 2.5: a wedged script does not answer the page render; after 2 s screen capture makes the still instead. */
 export async function freezeFallbackWedged(): Promise<SceneResult> {

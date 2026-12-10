@@ -182,7 +182,7 @@ export interface Settings {
   shiftRightClickToProgram: boolean;
   /** Each pane keeps the commands typed at its prompt, as its shell marks them, in its menu (command-history.ts). */
   rememberCommands: boolean;
-  /** A program may set the clipboard with OSC 52 (osc52.ts), as NEXT.md asks: on by default; off, such a set is refused. Reading it never is allowed. */
+  /** A program may set the clipboard with OSC 52 (osc52.ts): on by default; off, such a set is refused. Reading it is never allowed. */
   programsSetClipboard: boolean;
   /**
    * The experimental features (experimental.ts, contract.json's experimental.flags), by id: each declared one
@@ -746,8 +746,7 @@ export function paneColor(layer?: Element | null): string {
 
 /** Over the background webpage: the background color as much as the opacity leaves of it, as the image's overlay. */
 function pageOverlay(): string {
-  const [r, g, b] = hexToRgb(shownBackgroundColor());
-  return `rgba(${r},${g},${b},${1 - current.backgroundImageOpacity / 100})`;
+  return overlayColor(current.backgroundImageOpacity);
 }
 
 function applyBackgroundImage(): void {
@@ -810,12 +809,11 @@ export function applyPaneBackgrounds(root: ParentNode = document): void {
     if (ownBackgrounds?.style(layer)) continue;
     layer.style.backgroundColor = paneColor();
     if (image) {
-      // Layer: semi-transparent backgroundColor on top of image controls effective opacity
-      const [r, g, b] = hexToRgb(shownBackgroundColor());
-      const overlayAlpha = 1 - current.backgroundImageOpacity / 100;
+      // The background color over the image, as much as the opacity leaves of it: how much of the image shows.
+      const overlay = overlayColor(current.backgroundImageOpacity);
       // In screen space the padded copy (`padImage`), its edge carried on past the picture.
       const url = screen && screenImage ? screenImage.url : cachedImageDataUrl;
-      layer.style.backgroundImage = `linear-gradient(rgba(${r},${g},${b},${overlayAlpha}), rgba(${r},${g},${b},${overlayAlpha})), url(${url})`;
+      layer.style.backgroundImage = `linear-gradient(${overlay}, ${overlay}), url(${url})`;
       // In screen space the image's layer has the desktop's size and place (`placeScreenImage`), the
       // overlay the window's; else both cover the window.
       layer.style.backgroundSize = screen ? `auto, var(${SCREEN_SIZE})` : 'cover';

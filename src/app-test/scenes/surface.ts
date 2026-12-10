@@ -10,9 +10,8 @@ import type { SceneResult } from '../../harness/runner';
 import { cellMetrics } from '../../cell-metrics';
 import { cdp, emulateFocus, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, examples, newTab, openWindow, SETTLE, sleep, split } from '../app';
+import { Checks, Ctx, examples, newTab, openWindow, SETTLE, SIDE, sleep, split } from '../app';
 import { frameEvalAll } from '../frames';
-import { SIDE } from './windows';
 import { promptPresetName } from '../../preset-ui';
 import { nth } from '../../bounds';
 import { systemFrameOn } from '../../frame';
@@ -69,9 +68,8 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('noBrowserSurface');
   const w = ctx.main;
   await settingsOff(c, null, 'the main window');
-  const other = await openWindow('surface-2', SIDE);
+  await openWindow('surface-2', SIDE);
   await settingsOff(c, 'surface-2', 'a second window');
-  void other;
 
   // Every right click in the app's document: was the engine's menu prevented, and which Termpaper menu shows?
   // In capture, ahead of the pane (which stops its own): whether each was prevented is read once it is done.
@@ -82,7 +80,7 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   window.addEventListener('contextmenu', record, true);
   const rightClick = async (where: string, target: Element | { x: number; y: number }, expect: 'none' | 'pane' | 'field', shift = false) => {
     menus.length = 0;
-    await w.input.click(target instanceof Element ? target : target, { button: 'right', modifiers: shift ? 8 : 0 });
+    await w.input.click(target, { button: 'right', modifiers: shift ? 8 : 0 });
     await sleep(SETTLE.menu);
     const pane = visible('.split-context-menu:not(.termpaper-field-menu)');
     const field = visible('.termpaper-field-menu');

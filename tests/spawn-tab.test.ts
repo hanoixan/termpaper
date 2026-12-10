@@ -46,6 +46,8 @@ describe('a tab for a termpaper -w request', () => {
     next = { notice: 'termpaper: the folder /gone no longer exists: running in /home/u' };
     await tabs.createTab('/bin/zsh', 'top', { spawn: 'tok' });
     expect(made[made.length - 1].written.join('')).toContain('the folder /gone no longer exists');
+    // On a line of its own: the shell's prompt after it starts at column 1, not where the notice ended.
+    expect(made[made.length - 1].written.join('')).toMatch(/running in \/home\/u\x1b\[0m\r\n$/);
   });
 
   it('a request that could not start shows why, never a default shell', async () => {

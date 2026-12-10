@@ -1,19 +1,18 @@
 /**
- * Tabs between windows (sub-project D backlog, from the sessions audit):
+ * Tabs between windows (from the sessions audit):
  * tearing off a 3-pane tab, dropping a tab on another window and where two
  * windows overlap, tearing off while a program writes (nothing lost), and a
  * pane's Allow carried with its tab. Every drag is trusted DevTools input in
  * the main window; points outside it carry their screen coordinates.
  */
-import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { centerOf, toClient } from '../../harness/events';
 import type { Point } from '../../harness/events';
 import { evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { updateSetting } from '../../settings';
-import { Checks, Ctx, examples, newTab, openWindow, split, TEAR_OFF_DROP, Win, windowLabels, writeFile } from '../app';
-import { sessions, SIDE } from './windows';
+import { Checks, Ctx, examples, newTab, openWindow, SIDE, split, TEAR_OFF_DROP, Win, windowLabels, writeFile } from '../app';
+import { sessions } from './windows';
 import { frameEval } from '../frames';
 import { nth } from '../../bounds';
 
@@ -24,7 +23,7 @@ async function dragTab(ctx: Ctx, index: number, screen: Point): Promise<void> {
   await ctx.main.input.drag(centerOf(rect), toClient(screen, origin), { steps: 12, stepMs: 60 });
 }
 
-async function sessionIdsOfActiveTab(ctx: Ctx): Promise<string[]> {
+function sessionIdsOfActiveTab(ctx: Ctx): string[] {
   return ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves().map((l) => l.sessionId);
 }
 
@@ -44,7 +43,7 @@ export async function tearOff3Pane(ctx: Ctx): Promise<SceneResult> {
     await ctx.main.run(i, `echo PANE-${i}`);
     await ctx.main.waitForBuffer(i, new RegExp(`^PANE-${i}$`, 'm'), 10000);
   }
-  const ids = await sessionIdsOfActiveTab(ctx);
+  const ids = sessionIdsOfActiveTab(ctx);
   const sizes = (await ctx.main.panes()).map((p) => `${p.cols}x${p.rows}`);
   const before = await windowLabels();
   await dragTab(ctx, index, TEAR_OFF_DROP);
@@ -70,7 +69,7 @@ export async function tabOntoWindow(ctx: Ctx): Promise<SceneResult> {
   const index = await newTab(ctx);
   await ctx.main.run(0, 'echo CARRIED-TAB');
   await ctx.main.waitForBuffer(0, /^CARRIED-TAB$/m, 10000);
-  const [id] = await sessionIdsOfActiveTab(ctx);
+  const [id] = sessionIdsOfActiveTab(ctx);
   const before = await windowLabels();
   await dragTab(ctx, index, { x: SIDE.x + 250, y: SIDE.y + 15 });
   await c.step('the target window takes the tab', () => until(async () => (await w.tabs()).length === 2, 'two tabs there', 10000, 100));
@@ -88,7 +87,7 @@ export async function tabOntoOverlap(ctx: Ctx): Promise<SceneResult> {
   const a = await openWindow('under', SIDE);
   const b = await openWindow('over', { ...SIDE, x: SIDE.x + 220, y: SIDE.y + 60 });
   const index = await newTab(ctx);
-  const [id] = await sessionIdsOfActiveTab(ctx);
+  const [id] = sessionIdsOfActiveTab(ctx);
   const before = await windowLabels();
   await dragTab(ctx, index, { x: SIDE.x + 320, y: SIDE.y + 75 });
   await c.step('one window takes it', () => until(async () => (await a.tabs()).length + (await b.tabs()).length === 3, 'the tab in one of them', 10000, 100));
@@ -185,7 +184,6 @@ export async function consentCarried(ctx: Ctx): Promise<SceneResult> {
   const after = nth(await w.panes(tab), 0);
   c.note(`frames in the carried pane: ${framesBefore} before, ${after.frames} after`);
   c.ok(!after.consentBar, 'the other window asked again');
-  void invoke;
   return c.result();
 }
 

@@ -150,7 +150,7 @@ declare global {
  * before any input reaches it. Resolves once both are done.
  */
 export async function installProbe(tm: TabManager): Promise<Probe> {
-  await emulateFocus(null).catch((e) => log.warn('self-test', 'Could not end the focus emulation:', e));
+  await emulateFocus(null).catch((e) => log.warn('self-test', 'Could not start the focus emulation:', e));
   const probe = new Probe(tm);
   window.__termpaperTest = probe;
   return probe;

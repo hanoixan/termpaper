@@ -5,9 +5,9 @@
  */
 import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
-import { Checks, Ctx, openWindow, writeFile } from '../app';
+import { Checks, Ctx, openWindow, SIDE, sleep, writeFile } from '../app';
 import { evalIn } from '../../harness/input';
-import { sessions, SIDE } from './windows';
+import { sessions } from './windows';
 import { frameEval, frameEvalAll } from '../frames';
 import { until } from '../../harness/wait';
 
@@ -85,7 +85,7 @@ export async function frameCannotInvoke(_ctx: Ctx): Promise<SceneResult> {
   c.ok(!text.includes('frame-reached-log'), 'the frame wrote to the app log');
   c.ok(reached === 'no', `a self-test command ran from the frame (store says ${reached})`);
   // The frame's own navigation to the app's page, with ?shell=: refused, and no program starts.
-  await new Promise((r) => setTimeout(r, ESCAPE_WOULD_RUN_MS));
+  await sleep(ESCAPE_WOULD_RUN_MS);
   // What each frame's document is now (a target's URL can name a navigation that was refused).
   const docs = (await frameEvalAll<string>('frame-probe', 'location.href')).map((f) => f.value);
   // Refused, the frame shows the engine's blank error document (its error page is off), never the app's page.

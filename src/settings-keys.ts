@@ -53,7 +53,7 @@ export class KeyboardSettings {
   private question: { el: HTMLElement; back: () => HTMLElement | undefined } | null = null;
   private capturing: ActionId | null = null;
 
-  constructor(private readonly section: HTMLElement, private readonly save: (bindings: KeyBindings) => void, private readonly platform: KeyPlatform = keyPlatform()) {
+  constructor(section: HTMLElement, private readonly save: (bindings: KeyBindings) => void, private readonly platform: KeyPlatform = keyPlatform()) {
     const hint = document.createElement('div');
     hint.className = 'settings-hint';
     hint.textContent = '+ adds the next key you press (Esc leaves it as it was); − removes that key; ↺ puts back the '

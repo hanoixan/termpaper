@@ -19,11 +19,12 @@
  */
 import type { Terminal } from '@xterm/xterm';
 import { fullText } from '../tab-fit';
-import { getSettings } from '../settings';
+import { getSettings, shownBackgroundColor } from '../settings';
 import { closeButtonSize, tabHeight } from '../tab-look';
 import { paneHeaderMetrics } from '../layout';
-import { frameNow, stripHeightNow } from '../frame';
+import { frameNow, stripHeightNow, systemFrame } from '../frame';
 import { SCROLL_SETTLE_MS } from '../tab-hover';
+import { STRIP_FADE_PX } from '../tab-manager';
 import { blinkEvents } from './blink-trace';
 import { lateFramesOn } from '../late-frames';
 import { emitTo } from '@tauri-apps/api/event';
@@ -31,12 +32,10 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { invoke } from '../invoke';
 import { contrast, MIN_TEXT_CONTRAST, parseHex } from '../chrome';
 import { TEXT_PAIRS, themeMode } from '../theme';
-import { shownBackgroundColor } from '../settings';
-import { systemFrame } from '../frame';
 import { themeNotFollowing, type ThemeReading } from './theme-follows';
+import { pause } from '../harness/wait';
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
-const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const frame = () => new Promise((done) => requestAnimationFrame(() => done(undefined)));
 const shown = (el: Element | null) => !!el && el.getClientRects().length > 0;
 const near = (a: number, b: number, within = 0.6) => Math.abs(a - b) <= within;
@@ -690,7 +689,7 @@ export async function paneCursor(terminal: Terminal, params: Record<string, unkn
   };
   if (kind !== 'webgl') return result;
   if (params.focusDrawn === true) return { ...result, focusDrawn: await focusDrawn(terminal, renderer, redraw) };
-  const rect =(renderer._rectangleRenderer as { value?: { _cursorFloat: Float32Array; _cursorFaintFloat?: Float32Array } }).value;
+  const rect = (renderer._rectangleRenderer as { value?: { _cursorFloat: Float32Array; _cursorFaintFloat?: Float32Array } }).value;
   if (rect?._cursorFaintFloat) result.faintAlpha = r1((rect._cursorFaintFloat[3]! / rect._cursorFloat[3]!) * 100) / 100;
   result.faintOk = result.faintAlpha === FAINT_OPACITY;
   // The pane drawn as without the focus, then as with it, whatever the window has (its renderer told so; a
@@ -723,8 +722,8 @@ export async function paneCursor(terminal: Terminal, params: Record<string, unkn
  * - `otherRow`, the cursor drawn after a drawing of one row that is not the cursor's (WSLg's follow-up draws row 0):
  *   upstream's WebGL renderer drew none then (vendor/xterm PATCHES.md 37);
  * - `followed`, where frames show late (late-frames.ts), whether the focus's drawing was followed by one more,
- *   which brings it to the screen; null elsewhere. Unfollowed, a click showed the drawing before it: the owner
- *   clicked twice to see the focused cursor under WSLg.
+ *   which brings it to the screen; null elsewhere. Unfollowed, a click showed the drawing before it: under WSLg
+ *   the focused cursor showed only at a second click.
  */
 async function focusDrawn(terminal: Terminal, renderer: Record<string, unknown>, redraw: () => Promise<void>) {
   const browser = renderer._coreBrowserService!;
@@ -866,10 +865,10 @@ export function stripView() {
   const moreLeft = strip.classList.contains('tp-more-left');
   const moreRight = strip.classList.contains('tp-more-right');
   const mask = getComputedStyle(strip).getPropertyValue('mask-image') || getComputedStyle(strip).getPropertyValue('-webkit-mask-image');
-  // Clear of the fade on a side with more tabs beyond it (tab-manager.ts STRIP_FADE_PX).
+  // Clear of the fade on a side with more tabs beyond it.
   const all = [...strip.querySelectorAll('.titlebar-tab')];
   const i = active ? all.indexOf(active) : -1;
-  const fade = 24;
+  const fade = STRIP_FADE_PX;
   return {
     activeClear: !!a && (i === 0 || a.left >= s.left + fade - 0.5) && (i === all.length - 1 || a.right <= s.right - fade + 0.5),
     activeVisible: !!a && a.left >= s.left - 0.5 && a.right <= s.right + 0.5,

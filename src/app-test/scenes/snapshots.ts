@@ -25,10 +25,9 @@ import type { SceneResult } from '../../harness/runner';
 import { cdp } from '../../harness/input';
 import type { Point } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, examples, newTab, sleep, split, Win } from '../app';
+import { Checks, Ctx, examples, newTab, sleep, split, toBase64, Win } from '../app';
 import { cellMetrics } from '../../cell-metrics';
-import { chordEvents } from '../../harness/events';
-import { frameEval, frameKeys } from '../frames';
+import { frameEval } from '../frames';
 import { ICON_FULL_MS, SpeakerIcon } from '../../audio/speaker';
 import { hidePaneMenu } from '../../pane-menu';
 import { showConsentBar } from '../../consent-prompt';
@@ -49,12 +48,6 @@ type Folder = 'baseline' | 'current' | 'diff';
 
 const snapshotFile = (action: 'read' | 'write' | 'remove', folder: Folder, name: string, bytes?: Uint8Array) =>
   invoke<string | null>('selftest_snapshot', { action, folder, name, base64: bytes ? toBase64(bytes) : null });
-
-function toBase64(bytes: Uint8Array): string {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
 
 function fromBase64(base64: string): Uint8Array {
   const bin = atob(base64);
@@ -323,7 +316,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
       let problem: string | null = null;
       let picture: Uint8Array | null = null;
       if (file.endsWith('.png')) {
-        if (toBase64(wasBytes) !== toBase64(now)) {
+        if (was !== toBase64(now)) {
           const diff = await pixelDifference(wasBytes, now);
           if (diff) ({ detail: problem, picture } = diff);
         }

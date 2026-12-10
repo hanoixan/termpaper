@@ -8,14 +8,12 @@
 
 import type { Tabs } from './bridge';
 import type { SplitNode, ViewLeaf } from '../split-view';
-import { bufferText } from '../harness/wait';
+import { bufferText, pause } from '../harness/wait';
 import { SPRING_MS } from '../tab-manager';
-
-const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 type Params = Record<string, unknown>;
 
-function strip(): HTMLElement {
+export function strip(): HTMLElement {
   const el = document.getElementById('titlebar-tabs');
   if (!el) throw new Error('no tab strip');
   return el;
@@ -62,16 +60,22 @@ function targetPoint(tabs: Tabs, to: Params): { x: number; y: number } {
   const pane = index(to.pane, 'pane');
   if (pane !== undefined) return pointIn(shownLeaf(tabs, pane).container.getBoundingClientRect(), to.edge);
   const before = index(to.before, 'before');
-  if (before !== undefined) {
-    const s = strip();
-    const all = [...s.querySelectorAll<HTMLElement>('.titlebar-tab')];
-    const sr = s.getBoundingClientRect();
-    const tab = all[before]?.getBoundingClientRect();
-    const last = all[all.length - 1]?.getBoundingClientRect();
-    return { x: tab ? tab.left + tab.width / 4 : Math.min(sr.right - 2, (last?.right ?? sr.left) + 8), y: sr.top + sr.height / 2 };
-  }
+  if (before !== undefined) return stripPoint(before);
   if (typeof to.x === 'number' && typeof to.y === 'number') return { x: to.x, y: to.y };
   throw new Error('to is { pane, edge }, { before } or { x, y }');
+}
+
+/**
+ * The strip over the left quarter of tab `before` (so a tab dropped there goes before it), or with `before`
+ * past the last tab, just past its end.
+ */
+export function stripPoint(before: number): { x: number; y: number } {
+  const s = strip();
+  const all = [...s.querySelectorAll<HTMLElement>('.titlebar-tab')];
+  const sr = s.getBoundingClientRect();
+  const tab = all[before]?.getBoundingClientRect();
+  const last = all[all.length - 1]?.getBoundingClientRect();
+  return { x: tab ? tab.left + tab.width / 4 : Math.min(sr.right - 2, (last?.right ?? sr.left) + 8), y: sr.top + sr.height / 2 };
 }
 
 /**

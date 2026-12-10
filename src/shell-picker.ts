@@ -1,3 +1,7 @@
+/**
+ * The shells offered for new tabs and panes: listing them (the app's list_shells), their icons, finding the
+ * one a saved reference names, and the keyboard-driven list a pane's shell is picked from.
+ */
 import { invoke } from './invoke';
 import { log } from './log';
 
@@ -50,7 +54,7 @@ export function shellIcon(shell: ShellInfo | null | undefined, className = 'shel
 }
 
 /** What shells_file_status says of the shells files: the user's file, and what was wrong with them. */
-export interface ShellsFileStatus {
+interface ShellsFileStatus {
   userFile: string | null;
   userFileExists: boolean;
   shippedFile: string | null;

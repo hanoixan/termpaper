@@ -204,7 +204,7 @@ function parseLayoutNode(raw: unknown, depth = 0): LayoutNode | null {
     const lastCommand = command(r.lastCommand);
     const history = commands(r.history);
     const background = parsePaneBackground(r.background);
-    const changedAt = typeof r.changedAt === 'number' && Number.isFinite(r.changedAt) && r.changedAt > 0 ? r.changedAt : undefined;
+    const changedAt = positive(r.changedAt) ?? undefined;
     return {
       type: 'pane', id: paneId, shell: path(r.shell), startCwd: path(r.startCwd), cwd: path(r.cwd), command: command(r.command),
       ...(lastCommand ? { lastCommand } : {}),
@@ -281,7 +281,7 @@ export function parseScrollback(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   for (const [k, v] of Object.entries(raw)) {
-    if (/^[A-Za-z0-9_-]{1,128}$/.test(k) && typeof v === 'string' && v.length <= MAX_HISTORY_CHARS) out[k] = withoutFormat(v);
+    if (id(k) && typeof v === 'string' && v.length <= MAX_HISTORY_CHARS) out[k] = withoutFormat(v);
   }
   return out;
 }
@@ -333,17 +333,18 @@ export function asPreset(tabs: TabLayout[]): TabLayout[] {
  * closed cleanly (a crash), when it was last saved. 0 if neither is known.
  */
 export function lastActive(raw: unknown): number {
-  if (!raw || typeof raw !== 'object') return 0;
-  const r = raw as Record<string, unknown>;
-  const time = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
-  return Math.max(time(r.savedAt), time(r.closedAt));
+  const r = fields(raw);
+  return r ? Math.max(positive(r.savedAt) ?? 0, positive(r.closedAt) ?? 0) : 0;
+}
+
+/** A time or an id that is a positive finite number, else null. */
+function positive(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
 }
 
 /** When a saved window was closed (ms since the epoch); null if it was open when the app ended. */
 export function closedAt(raw: unknown): number | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const v = (raw as Record<string, unknown>).closedAt;
-  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+  return positive(fields(raw)?.closedAt);
 }
 
 /** Windows closed within this long of the last one closed went as the app quit. */
@@ -351,9 +352,7 @@ const CLOSED_TOGETHER_MS = 10_000;
 
 /** The run (app start time, ms) that last saved a window; 0 if unknown (saved before runs were). */
 export function runIdOf(raw: unknown): number {
-  if (!raw || typeof raw !== 'object') return 0;
-  const v = (raw as Record<string, unknown>).runId;
-  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
+  return positive(fields(raw)?.runId) ?? 0;
 }
 
 /**

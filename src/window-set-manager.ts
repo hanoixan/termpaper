@@ -155,6 +155,11 @@ export class WindowSetManager {
     if (at === this.view) this.showListOf(sets);
   }
 
+  /** Back to the list (from New or a question). */
+  private toList(): void {
+    this.showList().catch((e) => log.warn('window-set', 'Could not list the window sets:', e));
+  }
+
   private showListOf(sets: SetSummary[]): void {
     this.sets = sets;
     const dialog = this.dialog;
@@ -267,7 +272,7 @@ export class WindowSetManager {
     const dialog = this.dialog;
     if (!dialog) return;
     this.view++;
-    const toList = () => { this.showList().catch((e) => log.warn('window-set', 'Could not list the window sets:', e)); };
+    const toList = () => this.toList();
     this.back = toList;
     const text = document.createElement('div');
     text.className = 'wsm-text';
@@ -289,7 +294,7 @@ export class WindowSetManager {
     const [windows, taken] = await Promise.all([this.actions.windows(), this.actions.taken()]);
     const dialog = this.dialog;
     if (!dialog || at !== this.view) return;
-    const toList = () => { this.showList().catch((e) => log.warn('window-set', 'Could not list the window sets:', e)); };
+    const toList = () => this.toList();
     this.back = toList;
 
     const all = document.createElement('label');

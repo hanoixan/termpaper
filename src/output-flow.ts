@@ -311,11 +311,15 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
   /** A held mark or the exit came: nothing follows on this channel. */
   let ended = false;
   let markEnded: () => void = () => {};
+  /** The stall watch's next look (`watch`), while output is owed. */
+  let watching: ReturnType<typeof setTimeout> | null = null;
   const endedPromise = new Promise<void>((resolve) => { markEnded = resolve; });
   const stop = () => {
     if (disposed) return;
     disposed = true;
     acks.dispose();
+    if (watching !== null) clearTimeout(watching);
+    watching = null;
     markEnded();
     // The page's handle on the channel goes too: Tauri keeps a channel's callback (and with it this
     // stream, its sink and the pane's terminal) until Rust's end of it is dropped, which a session's
@@ -325,7 +329,8 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
   };
   const deliver = (message: SessionMessage) => {
     if (disposed) return;
-    if (message instanceof ArrayBuffer || ArrayBuffer.isView(message)) {
+    const bytes = message instanceof ArrayBuffer || ArrayBuffer.isView(message);
+    if (bytes) {
       stall.received += message.byteLength;
       if (watching === null) {
         stall.start(Date.now());
@@ -333,11 +338,10 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
       }
     }
     receive(message, sink, acks);
-    if (message instanceof ArrayBuffer || ArrayBuffer.isView(message)) {
+    if (bytes) {
       const n = message.byteLength;
       sink.whenParsed(() => { parsed += n; });
-    }
-    if (!(message instanceof ArrayBuffer || ArrayBuffer.isView(message)) && ('held' in message || 'exit' in message)) {
+    } else if ('held' in message || 'exit' in message) {
       ended = true;
       markEnded();
     }
@@ -346,7 +350,6 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
   // The stall watch: output received and not acknowledged, and no acknowledgment for STALL_LOG_MS. It
   // looks each second while output is owed, and stops once all is acknowledged or the stall is said; the
   // next output starts it again.
-  let watching: ReturnType<typeof setTimeout> | null = null;
   const watch = () => {
     watching = null;
     if (disposed || stall.acked === stall.received) return;

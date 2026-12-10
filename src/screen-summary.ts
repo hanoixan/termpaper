@@ -1,7 +1,6 @@
 /**
- * A screen summed up as an H x W grid of cells (the user's design, 2026-11-10; native-window-look.md,
- * decision 20): for each cell, a hash of its text and the color of most precedence among its text's
- * colors. General: any H and W, no DOM, read through `ScreenSource` a row at a time with no string or
+ * A screen summed up as an H x W grid of cells (reference/designs/native-window-look.md): for each cell, a
+ * hash of its text and the color of most precedence among its text's colors. General: any H and W, no DOM, read through `ScreenSource` a row at a time with no string or
  * object made per character. The activity glyph (activity-glyph.ts) takes a 4 x 2 grid of it.
  *
  * - Cell edges are spread evenly: row edges at floor(r * rows / H) for r = 0..H, column edges at

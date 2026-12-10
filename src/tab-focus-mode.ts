@@ -46,7 +46,7 @@ export class TabFocusMode {
   private newWindowBtn = document.getElementById('titlebar-new-window');
   private newTabDropdown = document.getElementById('titlebar-new-dropdown');
 
-  constructor(private host: TabFocusHost) {}
+  constructor(private readonly host: TabFocusHost) {}
 
   get isActive(): boolean {
     return this.active;
@@ -56,14 +56,9 @@ export class TabFocusMode {
     if (this.active) return;
     this.active = true;
     const pane = this.host.activePane();
-
-    // Clear pane/iframe focus highlight
     pane?.clearFocusHighlight();
-
-    // Blur the active terminal so keystrokes don't go to the shell
+    // Off the terminal: the mode's keys never reach the shell.
     pane?.terminal?.textarea?.blur();
-
-    // Add visual indicator to active tab
     this.markTab(this.host.activeTab());
 
     this.keys = new AbortController();
@@ -78,8 +73,6 @@ export class TabFocusMode {
     document.dispatchEvent(new CustomEvent(BAR_KEYS_EVENT, { detail: false }));
 
     this.unmarkTabs();
-
-    // Clean up new-tab/new-window button and dropdown state
     this.focusNewButton(null);
     this.closeDropdown();
 
@@ -94,7 +87,7 @@ export class TabFocusMode {
   private onKey(e: KeyboardEvent): void {
     if (e.type !== 'keydown') return;
 
-    // Dropdown navigation mode (no Alt needed)
+    // The shell list open: its own keys, no Alt needed.
     if (this.dropdownOpen) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -112,7 +105,7 @@ export class TabFocusMode {
       return;
     }
 
-    // Enter on + or [+] button (no Alt needed)
+    // Enter on + or [+] opens its list.
     if (e.key === 'Enter' && this.newButtonFocused) {
       e.preventDefault();
       e.stopPropagation();
@@ -141,13 +134,12 @@ export class TabFocusMode {
   /** Alt+Right (1) or Alt+Left (-1): the next tab, or from the last tab on to + and [+], and back. */
   private moveAlongBar(delta: 1 | -1): void {
     if (this.newButtonFocused === 'window') {
-      // ArrowLeft from [+] → +; ArrowRight is a no-op
+      // [+] is the bar's end: only back to +.
       if (delta < 0) this.focusNewButton('tab');
     } else if (this.newButtonFocused === 'tab') {
       if (delta > 0) {
         this.focusNewButton('window');
       } else {
-        // Move from + button back to last tab
         this.focusNewButton(null);
         const tabEls = this.tabEls();
         const lastId = tabEls[tabEls.length - 1]?.dataset.tabId;
@@ -156,13 +148,17 @@ export class TabFocusMode {
           this.markTab(lastId);
         }
       }
-    } else if (delta > 0 && this.tabEls().findIndex((el) => el.dataset.tabId === this.host.activeTab()) === this.tabEls().length - 1) {
-      // On the last tab: on to the + button
+    } else if (delta > 0 && this.onLastTab()) {
       this.unmarkTabs();
       this.focusNewButton('tab');
     } else {
       this.switchToAdjacentTab(delta);
     }
+  }
+
+  private onLastTab(): boolean {
+    const tabEls = this.tabEls();
+    return tabEls.length > 0 && tabEls[tabEls.length - 1]?.dataset.tabId === this.host.activeTab();
   }
 
   private tabEls(): HTMLElement[] {
@@ -182,8 +178,6 @@ export class TabFocusMode {
     const currentIdx = tabEls.findIndex((el) => el.dataset.tabId === this.host.activeTab());
     const newTabId = tabEls[currentIdx + delta]?.dataset.tabId;
     if (!newTabId) return;
-
-    // Remove focus class from old tab, switch, add to new
     this.unmarkTabs();
     this.host.switchTab(newTabId);
     this.markTab(newTabId);

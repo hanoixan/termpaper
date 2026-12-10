@@ -38,7 +38,7 @@ function note(e: Event): WheelGesture {
   const size = Math.abs(dy);
   const sign = Math.sign(dy);
   // A new gesture: after a pause; a turn the other way; or a turn that rises well past the last after they had been
-  // dying away (a new swipe begun during the last one's momentum, final review F4).
+  // dying away (a new swipe begun during the last one's momentum).
   const reversed = sign !== 0 && lastSign !== 0 && sign !== lastSign;
   const risen = lastSize < sizeBefore && size > lastSize * 1.5 && size - lastSize > 2;
   const first = !(at - lastAt <= WHEEL_GESTURE_GAP_MS && at >= lastAt) || reversed || risen;

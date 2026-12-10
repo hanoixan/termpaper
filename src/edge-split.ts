@@ -6,10 +6,10 @@
  * bottom of the pane's bar (its title area), and the right edge the inner edge
  * of its scroll bar: between a handle and the pane's own edge (over the bar, or
  * over the scroll bar) the handle shows at half its opacity, and those keep
- * their mouse. A side edge makes a
- * vertical splitter (panes side by side), the top or bottom edge a horizontal
- * one. The handle is in the page only while it shows or fades: hidden, it
- * takes no events, so a program reading the mouse gets every one.
+ * their mouse. A side edge makes a vertical splitter (panes side by side), the
+ * top or bottom edge a horizontal one. The handle is in the page only while it
+ * shows or fades: hidden, it takes no events, so a program reading the mouse
+ * gets every one.
  *
  * The handle shows only over the pane's own surface (its bar and its
  * terminal): never over a control in the pane (a button, the consent bar, a

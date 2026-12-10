@@ -272,7 +272,6 @@ export class TabManager {
   private externalPlaceholder: HTMLElement | null = null;
   private externalDropIndex: number | null = null;
   private focusMode: TabFocusMode;
-  private activityAnimating = false;
   private tooltipEl: HTMLElement | null = null;
   private tooltipTimer: ReturnType<typeof setTimeout> | null = null;
   private tooltipTabId: string | null = null;
@@ -399,8 +398,8 @@ export class TabManager {
     }
     this.setupTab(shellName, (tree, container) => {
       const leaf = tree.createLeaf(spawned.sessionId, container, shellPath, { paneId });
-      if (spawned.notice) leaf.terminal.write(`[33m${spawned.notice}[0m
-`);
+      // On a line of its own, in yellow: CR LF, so the shell's first prompt starts at column 1.
+      if (spawned.notice) leaf.terminal.write(`\x1b[33m${spawned.notice}\x1b[0m\r\n`);
     });
   }
 
@@ -759,7 +758,7 @@ export class TabManager {
       onLeafActivity: () => this.tabs.get(tabId)?.tabGlyph.output(),
       onLeafHeld: (leaf) => this.routeHeld(leaf.sessionId),
       onLeafExit: (leaf, code) => this.routeExit(leaf.sessionId, code),
-      onLeafBell: (_leaf) => {
+      onLeafBell: () => {
         const tab = this.tabs.get(tabId);
         if (!tab) return;
         tab.bellEl.classList.remove('tab-bell-quiet');
@@ -767,15 +766,9 @@ export class TabManager {
         tab.bellEl.setAttribute('role', 'img');
         tab.bellEl.setAttribute('aria-label', 'Bell');
         tab.bellEl.classList.remove('tab-bell-fade');
-        if (tab.id === this.activeTabId) {
-          // Active tab: start fade immediately
-          void tab.bellEl.offsetWidth; // force reflow
-          tab.bellEl.classList.add('tab-bell-fade');
-          tab.bellPending = false;
-        } else {
-          // Background tab: keep visible until switched to
-          tab.bellPending = true;
-        }
+        // The selected tab's bell fades at once; another's stays until its tab is selected.
+        if (tab.id === this.activeTabId) this.fadeBell(tab);
+        else tab.bellPending = true;
       },
     };
   }
@@ -783,7 +776,7 @@ export class TabManager {
   private setupTab(shellName: string, init: (tree: SplitViewTree, container: HTMLElement) => void, insertBeforeIndex?: number): string {
     // Its own id: its panes, and their sessions, come and go.
     const tabId = `tab-${crypto.randomUUID()}`;
-    // Create container div (hidden initially)
+    // Hidden until the tab is switched to.
     const container = document.createElement('div');
     container.className = 'tab-content';
     container.style.display = 'none';
@@ -1393,12 +1386,15 @@ export class TabManager {
       if (event.payload.token === token) answer('refused');
     });
     const timeout = setTimeout(() => answer('none'), DROP_ANSWER_MS);
-    await emit('tab-drop', { token, shellName, screenX, screenY, sourceLabel: getCurrentWindow().label, kind });
-    const said = await answered;
-    clearTimeout(timeout);
-    unlisten();
-    unlistenRefused();
-    return said;
+    try {
+      await emit('tab-drop', { token, shellName, screenX, screenY, sourceLabel: getCurrentWindow().label, kind });
+      return await answered;
+    } finally {
+      // Also when the emit fails: no listener outlives the drop.
+      clearTimeout(timeout);
+      unlisten();
+      unlistenRefused();
+    }
   }
 
   /**
@@ -1761,13 +1757,8 @@ export class TabManager {
     // Pages of a tab hidden now left the screen now, and those of the tab shown reached it (RFC 3.8).
     for (const [, t] of this.tabs) for (const leaf of t.viewTree.getAllLeaves()) leaf.protocol.pages.refresh();
 
-    // If switching to a tab with a pending bell, start the fade
-    if (tab.bellPending) {
-      tab.bellPending = false;
-      tab.bellEl.classList.remove('tab-bell-fade');
-      void tab.bellEl.offsetWidth; // force reflow
-      tab.bellEl.classList.add('tab-bell-fade');
-    }
+    // A bell that rang while the tab was hidden fades now.
+    if (tab.bellPending) this.fadeBell(tab);
 
     if (!this.focusMode.isActive) {
       const focusTarget = tab.viewTree.focusedLeaf;
@@ -1777,17 +1768,24 @@ export class TabManager {
     }
   }
 
+  /** The tab's bell fades out from now (its animation started again: a reflow between takes the class off). */
+  private fadeBell(tab: TabSession): void {
+    tab.bellPending = false;
+    tab.bellEl.classList.remove('tab-bell-fade');
+    void tab.bellEl.offsetWidth;
+    tab.bellEl.classList.add('tab-bell-fade');
+  }
+
   async closeTab(tabId: string): Promise<void> {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
 
-    // Dispose the entire view tree (closes all PTY sessions)
+    // Disposing the tree closes its panes' sessions.
     tab.tabGlyph.dispose();
     tab.viewTree.dispose();
     if (this.viewedTabId === tabId) this.viewedTabId = null;
     this.fits.unwatch(tab.tabElement);
-
-    // Remove DOM
+    if (this.tooltipTabId === tabId) this.hideTabTooltip();
     tab.container.remove();
     tab.tabElement.remove();
 
@@ -1796,12 +1794,8 @@ export class TabManager {
 
     if (this.activeTabId === tabId) {
       const last = Array.from(this.tabs.keys()).pop();
-      if (last !== undefined) {
-        this.switchTab(last);
-      } else {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        await getCurrentWindow().close();
-      }
+      if (last !== undefined) this.switchTab(last);
+      else await getCurrentWindow().close();
     }
   }
 

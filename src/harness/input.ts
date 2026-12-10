@@ -11,6 +11,7 @@
  * Only in a --self-test run: the commands exist only there (src-tauri/src/self_test.rs).
  */
 import { invoke } from '../invoke';
+import { pause } from './wait';
 import { centerOf, chordEvents, clickEvents, dragEvents, heldKeyEvents, textEvents } from './events';
 import type { ClickOptions, Point } from './events';
 
@@ -42,8 +43,6 @@ interface DragOptions {
   /** A pause between moves, as a hand would make: some handlers throttle moves (the tab drag sends one per 50 ms). */
   stepMs?: number;
 }
-
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A paste event carrying `text`, at the focused element. Self-contained: it is also sent to other windows as source. */
 function pasteInto(doc: Document, text: string): string {

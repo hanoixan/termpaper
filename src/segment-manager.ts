@@ -175,6 +175,10 @@ export class SegmentManager {
   private coverVersion = 0;
   private cover: ContentCover | null = null;
   private coverKey = '';
+  /** What `contentCover` last built its cover for: the same key returns the same cover. */
+  private coverViewKey = '';
+  /** The last virtual texture handle given out (`tn` items' handles are negative). */
+  private tintHandles = 0;
   onIframeFocused?: (id: string) => void;
 
   constructor(root: HTMLElement) {
@@ -230,7 +234,7 @@ export class SegmentManager {
     const onMessage = (event: MessageEvent) => {
       const { type, name } = event.data ?? {};
       if (type !== 'termpaper' || name !== '_focus_release') return;
-      // Only this pane's own content: every pane hears every frame's messages (review focus 3).
+      // Only this pane's own content: every pane hears every frame's messages.
       if (!event.source || this.findIframeIdByWindow(event.source as Window) === null) return;
       releaseFrameHold();
       this.terminal.focus();
@@ -318,7 +322,6 @@ export class SegmentManager {
       this.dropped(id, 'closed');
     });
     wrapper.appendChild(killButton);
-
 
     screen.appendChild(wrapper);
 
@@ -600,18 +603,15 @@ export class SegmentManager {
     };
   }
 
-  private coverViewKey = '';
-  private tintHandles = 0;
-
-  /**
-   * A `tn` item's new snapshot of its page (RFC 8.4): its alpha is drawn in each cell's foreground color. The page's
-   * own frame is hidden meanwhile, still laid out for its input. The old snapshot's bitmap is closed.
-   */
   /** Whether a `tn` item has a snapshot yet. */
   hasTint(id: string): boolean {
     return !!this.iframes.get(id)?.tint;
   }
 
+  /**
+   * A `tn` item's new snapshot of its page (RFC 8.4): its alpha is drawn in each cell's foreground color. The page's
+   * own frame is hidden meanwhile, still laid out for its input. The old snapshot's bitmap is closed.
+   */
   setTint(id: string, still: { bitmap: ImageBitmap; width: number; height: number }): void {
     const entry = this.iframes.get(id);
     if (!entry || !entry.blend.tint) {
@@ -873,7 +873,6 @@ export class SegmentManager {
     return '';
   }
 
-
   /** A still's place (RFC 8.5), in rows and columns, to carry it to another window; null while live or gone. */
   stillPlace(id: string): { rows: number; col: number; cols: number | null } | null {
     const fixed = this.iframes.get(id)?.fixed;
@@ -924,11 +923,6 @@ export class SegmentManager {
     });
   }
 
-  /**
-   * Content about to leave the document while it has the keyboard gives it
-   * back to the terminal, as a canvas does when its page ends (RFC 9):
-   * otherwise focus falls to the body and the shell hears nothing.
-   */
   /** No page under the text has the keyboard now: the canvas takes the pointer again. */
   private underFocusGone(): void {
     const active = document.activeElement;
@@ -936,6 +930,11 @@ export class SegmentManager {
     if (!held) this.root.querySelector('.xterm-screen')?.classList.remove('termpaper-under-focused');
   }
 
+  /**
+   * Content about to leave the document while it has the keyboard gives it
+   * back to the terminal, as a canvas does when its page ends (RFC 9):
+   * otherwise focus falls to the body and the shell hears nothing.
+   */
   private releaseFocus(entry: TrackedIframe): void {
     if (!entry.placement.over) queueMicrotask(() => this.underFocusGone());
     const active = document.activeElement;

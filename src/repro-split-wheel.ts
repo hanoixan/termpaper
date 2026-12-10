@@ -1,7 +1,7 @@
 /**
- * TERMPAPER_REPRO_SPLIT_WHEEL=1 (window_platform): the split pane wheel-up of nov7, run by the app itself
- * where no input can be sent from outside (perfbox, the Mac; scripts/repro-split-wheel-*.sh). In the main
- * window: an H split, `ls -la` in the lower pane, then, in cycles, the pane back at the bottom and a burst of
+ * TERMPAPER_REPRO_SPLIT_WHEEL=1 (window_platform): the split pane wheel-up (a wheel burst at a
+ * pane's bottom that opened the mini split and lost turns), run by the app itself where no input can be sent
+ * from outside (a Linux box, the Mac). In the main window: an H split, `ls -la` in the lower pane, then, in cycles, the pane back at the bottom and a burst of
  * wheel events at its bottom rows, two to a frame, as a high-resolution wheel or a touchpad sends them: the
  * first scrolls the pane back and opens the mini split there, the second lands on the strip at once. A
  * line a second goes to termpaper.log; after RUN_MS (60 s), "repro: done".

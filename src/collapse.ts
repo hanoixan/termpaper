@@ -86,16 +86,17 @@ export function shellKind(shellPath: string | null, windows: boolean): ShellKind
  * Whether deleting rows keeps the shell in step (spec 3.4). ConPTY keeps its
  * own copy of the screen, and PSReadLine tracks absolute cursor positions, so
  * rows deleted under a line editor that runs on ConPTY would put it out of
- * step; a line editor on the far side (WSL, SSH) redraws relative to the cursor.
+ * step; a line editor on the far side (WSL, SSH) redraws relative to the cursor. Each Windows row is the
+ * ConPTY spike's finding (reference/designs/page-lifetime-spikes.md).
  */
 const COLLAPSE: Readonly<Record<ShellKind, boolean>> = {
   posix: true, // no ConPTY
-  wsl: true, // ConPTY spike (page-lifetime-spikes.md).
-  ssh: true, // ConPTY spike (page-lifetime-spikes.md).
-  powershell: false, // ConPTY spike (page-lifetime-spikes.md).
-  cmd: false, // ConPTY spike (page-lifetime-spikes.md).
-  'git-bash': false, // ConPTY spike (page-lifetime-spikes.md).
-  'other-windows': false, // ConPTY spike (page-lifetime-spikes.md).
+  wsl: true,
+  ssh: true,
+  powershell: false,
+  cmd: false,
+  'git-bash': false,
+  'other-windows': false,
 };
 
 export function collapseAllowed(shell: ShellKind): boolean {

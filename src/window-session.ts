@@ -146,7 +146,7 @@ const FRAME_OFFSET_MAX = 64;
  * the other way, so it lands where asked; null when it is there already (within a pixel), and null when
  * it is off by more than a frame's offset (`FRAME_OFFSET_MAX`): the window manager moved it to keep it
  * on screen (a window saved near an edge, or under a panel), and asking past that would land it further
- * off (the final review's M7).
+ * off.
  * @internal Exported for its tests.
  */
 export function correctedPosition(asked: { x: number; y: number }, got: { x: number; y: number }): { x: number; y: number } | null {
@@ -160,7 +160,7 @@ export function correctedPosition(asked: { x: number; y: number }, got: { x: num
  * The place a new window is made at for `bounds`: its saved one where the window can take it (not under
  * KWin, whose script places it: applyBounds) and it is on a connected screen (`onScreen`); else none, and
  * the system places it. A set from another machine, or the last state after a monitor was unplugged, so
- * never opens its windows off every screen (the final review's I6).
+ * never opens its windows off every screen.
  * @internal Exported for its tests.
  */
 export function openingPlace(bounds: WindowBounds | null, kwin: boolean, onScreen: boolean): { x?: number; y?: number } {
@@ -276,8 +276,8 @@ const SET_WRITE_MS = 5000;
 
 /**
  * `layout` as it is compared with the last saved: its panes' change times left out. They move with every
- * byte a pane gets, and the bar shows only their minute: alone they are no change to write (the final
- * review's I5: a busy pane rewrote the session file every 2 s, and its set's file every 5 s). They are
+ * byte a pane gets, and the bar shows only their minute: alone they are no change to write (counted,
+ * a busy pane rewrote the session file every 2 s, and its set's file every 5 s). They are
  * written with a real change, with the history's save, and at the close.
  */
 function comparable(layout: WindowLayout): string {
@@ -303,11 +303,14 @@ export class WindowSession {
   private lastSetWrite = 0;
   /** The tabs' labels last given to the app's register (`reportTitles`). */
   private lastTitles = '';
-
-  constructor(private tabs: TabManager, public id: string = crypto.randomUUID()) {}
-
   /** Whether this window is saved for the next start: not one opened for a `termpaper -w`/`-W` request. */
   private persist = true;
+  /** The close under way: a second close request waits for it. */
+  private closingDone: Promise<void> | null = null;
+  /** A session asked for a checkpoint (`CHECKPOINT_ASKED`): taken at the next layout check. */
+  private checkpointAsked = false;
+
+  constructor(private tabs: TabManager, public id: string = crypto.randomUUID()) {}
 
   /** The window set this window is in, and its id there; null for a free window. */
   get membership(): SetMembership | null {
@@ -370,10 +373,6 @@ export class WindowSession {
     await invoke('update_saved', { windowId: saved ? this.id : null }).catch(warnWith('update', 'update_saved failed:'));
     if (close) await getCurrentWindow().close();
   }
-
-  private closingDone: Promise<void> | null = null;
-  /** A session asked for a checkpoint (`CHECKPOINT_ASKED`): taken at the next layout check. */
-  private checkpointAsked = false;
 
   /**
    * Everything written now, every pane's history included: the page is about to be recycled (recycle.ts),

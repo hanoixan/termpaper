@@ -309,7 +309,7 @@ export async function audioUnlock(): Promise<SceneResult> {
           flowing = got && record.page?.element === frame;
           rate = ` (${record.frame - before} in ${Math.round(performance.now() - since)} ms)`;
         }
-        // A canvas page's click must leave the keyboard where it was; line feed content takes it when it loads, as before.
+        // A canvas page's click must leave the keyboard where it was; line feed content takes it when it loads (its own rule).
         const ok = unmute.ok && quiet && hidden && playing && loads === 0 && flowing && (page.record ? keyboard : true);
         passed &&= ok;
         details.push(`${kind}: ${unmute.detail}; silent before ${quiet}; Termpaper in the foreground ${ours}; icon hidden ${hidden}; window playing ${playing}; reloads ${loads}`

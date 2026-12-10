@@ -134,14 +134,6 @@
 .settings-value { color: var(--tp-overlay0); }
 .settings-mono { color: var(--tp-overlay0); font-family: var(--tp-font-mono); font-size: 11px; }
 .settings-dimmed { opacity: 0.4; }
-.settings-badge {
-  font-size: 10px;
-  color: var(--tp-overlay0);
-  background: var(--tp-surface0);
-  padding: 1px 6px;
-  border-radius: 3px;
-  margin-left: auto;
-}
 
 .settings-checkbox { cursor: pointer; }
 .settings-checkbox:disabled { opacity: 0.4; cursor: not-allowed; }

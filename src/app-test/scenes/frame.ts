@@ -26,8 +26,7 @@ import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, openWindow, SETTLE, sleep } from '../app';
-import { SIDE } from './windows';
+import { Checks, Ctx, openWindow, SETTLE, SIDE, sleep } from '../app';
 import { getSettings, updateSetting } from '../../settings';
 import { frameNow, systemFrame } from '../../frame';
 import { chromeColor, platformChrome, windowActiveNow } from '../../chrome';
@@ -53,9 +52,8 @@ const HTCAPTION = 2;
 const HTMINBUTTON = 8;
 const HTMAXBUTTON = 9;
 const HTTOP = 12;
-const HTCLOSE = 20;
-
 const HTTOPRIGHT = 14;
+const HTCLOSE = 20;
 
 const px = (v: string) => Math.round(parseFloat(v));
 
@@ -81,7 +79,6 @@ function checkHits(c: Checks, who: string, hits: Hits): void {
   c.ok(hits.at[0]?.code === HTCAPTION, `${who}: the strip's empty space answers ${JSON.stringify(hits.at[0])}, not HTCAPTION`);
   c.ok(hits.at[1]?.code === HTCLIENT, `${who}: a tab answers ${JSON.stringify(hits.at[1])}, not HTCLIENT`);
 }
-
 
 export async function windowFrame(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('windowFrame');
@@ -197,7 +194,7 @@ export async function windowFrame(ctx: Ctx): Promise<SceneResult> {
       c.note(`the second window's hits: ${JSON.stringify(hits)}`);
       checkHits(c, 'the second window', hits);
     });
-    } finally {
+  } finally {
     if (getSettings().windowFrame !== keep.frame) updateSetting('windowFrame', keep.frame);
     if (getSettings().windowChromeColor !== keep.chrome) updateSetting('windowChromeColor', keep.chrome);
   }

@@ -7,6 +7,8 @@
  * its section's first control (Right too, and Up from the first goes to the search: settings-keynav.ts).
  */
 
+import { shownIn } from './settings-keynav';
+
 /** One section: its entry, and the box it scrolls to. */
 interface TocSection {
   id: string;
@@ -16,14 +18,6 @@ interface TocSection {
 
 /** The controls a section's first is looked for among: those Tab reaches. */
 const CONTROLS = 'input, select, textarea, button, [tabindex]:not([tabindex="-1"])';
-
-/** Shown, as the panel leaves it: nothing above it, up to `top`, hidden or left out by a search. */
-function shownIn(el: Element, top: Element): boolean {
-  for (let at: Element | null = el; at && at !== top; at = at.parentElement) {
-    if (at.hasAttribute('hidden') || at.classList.contains('settings-search-hidden')) return false;
-  }
-  return true;
-}
 
 export class SettingsToc {
   readonly element: HTMLElement;
@@ -122,8 +116,7 @@ export class SettingsToc {
 
   /**
    * Mark the current section: the last whose top has reached the view's top (the first, before any has, and
-   * with the view at its top);
-   * the one last pressed while the view stays where it scrolled to and its section is in view.
+   * with the view at its top); the one last pressed while the view stays where it scrolled to and its section is in view.
    */
   private mark(): void {
     const view = this.scroller;

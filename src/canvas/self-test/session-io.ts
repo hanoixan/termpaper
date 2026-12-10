@@ -11,6 +11,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** What the pane may have received and not yet parsed: the Rust watermark and one read past it, with the acks' batching. */
 const MAX_UNPARSED = OUTPUT_HIGH_WATER + READ_CHUNK + ACK_BATCH_BYTES;
 
+/** After this, a draining paste's strip shows (PROGRESS_AFTER_MS and a poll). */
+const PROGRESS_SHOWS_BY = 1400;
+
 /** A real cmd.exe session in an unseen pane, through the app's own input and output paths. */
 async function openSession() {
   const failures: string[] = [];
@@ -57,8 +60,8 @@ async function openSession() {
     }
     return true;
   };
-  /** Floods `lines` lines of output; its rate in MB/s, null if it did not finish. */
   let floods = 0;
+  /** Floods `lines` lines of output; its rate in MB/s, null if it did not finish. */
   const flood = async (lines: number, ms: number): Promise<{ mb: number; rate: number } | null> => {
     const marker = `flood${++floods}-%OS%-done`;
     const before = s.received;
@@ -126,9 +129,6 @@ export async function sessionIo(): Promise<SceneResult> {
   }
   return { name: 'sessionIo', passed: t.failures.length === 0, detail: [...t.failures, ...notes].join('; ') };
 }
-
-/** After this, a draining paste's strip shows (PROGRESS_AFTER_MS and a poll). */
-const PROGRESS_SHOWS_BY = 1400;
 
 /**
  * Output keeps its pace while the window is minimized: panes acknowledge

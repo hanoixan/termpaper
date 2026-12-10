@@ -8,8 +8,7 @@
  * through the OS, and the foreground window is checked after every scene.
  */
 import { invoke } from '../invoke';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { availableMonitors } from '@tauri-apps/api/window';
+import { availableMonitors, getCurrentWindow } from '@tauri-apps/api/window';
 import type { TabManager } from '../tab-manager';
 import { foregroundWatch, runScenes, unexpectedViolations, watchCspViolations } from '../harness/runner';
 import type { Scene, SceneResult } from '../harness/runner';
@@ -126,7 +125,6 @@ const APP_SCENES: AppScene[] = [
   { name: 'consentHeldBanner', run: consentHeldBanner, timeoutMs: 60000 },
   { name: 'consentHeldCarried', run: consentHeldCarried, timeoutMs: 90000 },
 ];
-
 
 const APP_SCENE_TIMEOUT_MS = 45000;
 

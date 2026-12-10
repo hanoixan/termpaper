@@ -26,9 +26,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, openWindow, sleep, SETTLE } from '../app';
+import { Checks, Ctx, openWindow, SETTLE, SIDE, sleep } from '../app';
 import { evalIn } from '../../harness/input';
-import { SIDE } from './windows';
 import { getSettings, updateSetting } from '../../settings';
 import {
   applyChrome, contrast, MIN_TEXT_CONTRAST, parseHex, platformChrome, setWindowActive, setWindowRadius, setWindowSquare, windowActiveNow,

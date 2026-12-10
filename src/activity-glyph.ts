@@ -4,11 +4,11 @@
  * pane bar shows its pane's change time instead (pane-header.ts).
  *
  * Every eighth of a second, a tab whose panes got output in that time sums its panes' live screens up as
- * 4 x 2 cells over its pane area (screen-summary.ts) and compares them with the last sum. A cell with no text has no dot, one whose text is still has a dot, and one
- * whose text changed has a dot only on this frame's checkerboard squares ((X + Y + flipflop) % 2, the
- * flipflop turning at each frame with output); a quiet frame shows every cell with text. Its
- * color is the screens' of most precedence: red, yellow, other text, none. No fade: the glyph is drawn
- * at full strength.
+ * 4 x 2 cells over its pane area (screen-summary.ts) and compares them with the last sum. A cell with no
+ * text has no dot, one whose text is still has a dot, and one whose text changed has a dot only on this
+ * frame's checkerboard squares ((X + Y + flipflop) % 2, the flipflop turning at each frame with output); a
+ * quiet frame shows every cell with text. Its color is the screens' of most precedence: red, yellow, other
+ * text, none. No fade: the glyph is drawn at full strength.
  */
 import type { IBufferCell, IBufferLine, Terminal } from '@xterm/xterm';
 import { DEFAULT_COLOR, higher, summarize, summarizePlaced, TRUE_COLOR, type PlacedScreen, type ScreenSource, type SummaryCell, type SummaryColor } from './screen-summary';
@@ -383,10 +383,7 @@ export class TabGlyph {
 
   /** This tab's frame; whether it wants another. */
   frame(): boolean {
-    let grid: SummaryCell[] | null = null;
-    if (this.changed) {
-      grid = summarizeTab(this.placed());
-    }
+    const grid = this.changed ? summarizeTab(this.placed()) : null;
     this.changed = false;
     const next = this.frames.frame(grid);
     if (next && (next.code !== this.glyph.code || next.color !== this.glyph.color)) {

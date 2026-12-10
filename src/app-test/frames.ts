@@ -11,43 +11,49 @@ interface TargetInfo {
 }
 
 /**
- * `expression` evaluated in each out-of-process frame of window `label` (this
- * one when null); the first value that is not null or undefined, or null.
+ * `visit` run with a DevTools session attached to each out-of-process frame of window `label` (this one
+ * when null), until it returns true. A frame that goes away meanwhile is passed over.
  */
-export async function frameEval<T>(label: string | null, expression: string): Promise<T | null> {
+async function eachFrame(label: string | null, visit: (session: string, t: TargetInfo) => Promise<boolean | void>): Promise<void> {
   const { targetInfos } = await cdp<{ targetInfos: TargetInfo[] }>('Target.getTargets', {}, label);
   for (const t of targetInfos.filter((x) => x.type === 'iframe')) {
     let sessionId: string | null = null;
     try {
       ({ sessionId } = await cdp<{ sessionId: string }>('Target.attachToTarget', { targetId: t.targetId, flatten: true }, label));
-      const reply = await cdp<{ result?: { value?: T } }>('Runtime.evaluate', { expression, returnByValue: true }, label, sessionId);
-      const value = reply.result?.value;
-      if (value !== null && value !== undefined) return value;
+      if (await visit(sessionId, t)) return;
     } catch {
       // A frame that went away meanwhile.
     } finally {
       if (sessionId) await cdp('Target.detachFromTarget', { sessionId }, label).catch(() => {});
     }
   }
-  return null;
+}
+
+function evalInFrame<T>(label: string | null, session: string, expression: string): Promise<T | undefined> {
+  return cdp<{ result?: { value?: T } }>('Runtime.evaluate', { expression, returnByValue: true }, label, session).then((r) => r.result?.value);
+}
+
+/**
+ * `expression` evaluated in each out-of-process frame of window `label` (this
+ * one when null); the first value that is not null or undefined, or null.
+ */
+export async function frameEval<T>(label: string | null, expression: string): Promise<T | null> {
+  let found: T | null = null;
+  await eachFrame(label, async (session) => {
+    const value = await evalInFrame<T>(label, session, expression);
+    if (value === null || value === undefined) return false;
+    found = value;
+    return true;
+  });
+  return found;
 }
 
 /** `expression` evaluated in every out-of-process frame of window `label`; each frame's value (by its URL). */
 export async function frameEvalAll<T>(label: string | null, expression: string): Promise<{ url: string; value: T }[]> {
-  const { targetInfos } = await cdp<{ targetInfos: TargetInfo[] }>('Target.getTargets', {}, label);
   const out: { url: string; value: T }[] = [];
-  for (const t of targetInfos.filter((x) => x.type === 'iframe')) {
-    let sessionId: string | null = null;
-    try {
-      ({ sessionId } = await cdp<{ sessionId: string }>('Target.attachToTarget', { targetId: t.targetId, flatten: true }, label));
-      const reply = await cdp<{ result?: { value?: T } }>('Runtime.evaluate', { expression, returnByValue: true }, label, sessionId);
-      out.push({ url: t.url, value: reply.result?.value as T });
-    } catch {
-      // Gone meanwhile.
-    } finally {
-      if (sessionId) await cdp('Target.detachFromTarget', { sessionId }, label).catch(() => {});
-    }
-  }
+  await eachFrame(label, async (session, t) => {
+    out.push({ url: t.url, value: (await evalInFrame<T>(label, session, expression)) as T });
+  });
   return out;
 }
 
@@ -57,24 +63,15 @@ export async function frameEvalAll<T>(label: string | null, expression: string):
  * focused, which, while the window is not the OS's active one, is not always the frame the app focused.
  */
 export async function frameKeys(label: string | null, events: object[]): Promise<number> {
-  const { targetInfos } = await cdp<{ targetInfos: TargetInfo[] }>('Target.getTargets', {}, label);
   let sent = 0;
-  for (const t of targetInfos.filter((x) => x.type === 'iframe')) {
-    let sessionId: string | null = null;
-    try {
-      ({ sessionId } = await cdp<{ sessionId: string }>('Target.attachToTarget', { targetId: t.targetId, flatten: true }, label));
-      for (const e of events) await cdp('Input.dispatchKeyEvent', { ...e }, label, sessionId);
-      sent++;
-    } catch {
-      // Gone meanwhile.
-    } finally {
-      if (sessionId) await cdp('Target.detachFromTarget', { sessionId }, label).catch(() => {});
-    }
-  }
+  await eachFrame(label, async (session) => {
+    for (const e of events) await cdp('Input.dispatchKeyEvent', { ...e }, label, session);
+    sent++;
+  });
   return sent;
 }
 
-/** The client rectangle (in the window) of the element `selector` inside the frame element `frame`. */
+/** The center, in window client pixels, of the element `selector` in a frame whose element sits at `frameRect`. */
 export async function elementInFrame(label: string | null, frameRect: { left: number; top: number }, selector: string): Promise<{ x: number; y: number } | null> {
   const r = await frameEval<{ x: number; y: number }>(label,
     `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);

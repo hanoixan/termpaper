@@ -12,7 +12,7 @@ interface Listening {
   dispose(): void;
 }
 /** The rows a drawing covered, as xterm's render events tell them. */
-export interface DrawnRows {
+interface DrawnRows {
   start: number;
   end: number;
 }
@@ -84,7 +84,7 @@ export function followDrawing(terminal: Drawn, rows?: DrawnRows): void {
       return;
     }
     // A terminal whose drawing is paused (a hidden tab) or held draws nothing for the follow-up: the next frame
-    // forgets it, so the drawing when it is shown again is followed as any (final review F5).
+    // forgets it, so the drawing when it is shown again is followed as any.
     requestAnimationFrame(() => {
       if (following.get(terminal) === 'drawing') following.delete(terminal);
     });

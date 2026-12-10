@@ -8,8 +8,8 @@
  * - The same in yellow, in yellow. With a red character beside it in the same cell: red.
  * - While output keeps coming the glyph moves: two frames a frame apart show different patterns (the
  *   checkerboard turns with the flipflop).
- * - The pane bar shows the time its pane last changed (h:mm am/pm), on by default, nothing with the
- *   setting off; no glyph of its own.
+ * - With Show Time Last Modified on (off by default), the pane bar shows the time its pane last changed
+ *   (h:mm am/pm), and nothing with it off; no glyph of its own.
  * - A resize compares the cells as usual: never all 8 dots for text that did not move.
  * - The glyph sits in the corner of a tab not selected, where its close button is; the selected tab shows its
  *   close button there, and no glyph.
@@ -18,7 +18,7 @@
  */
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, newTab, split, writeFile } from '../app';
+import { Checks, Ctx, newTab, sleep, split, writeFile } from '../app';
 import { defaultSetting, getSettings, updateSetting } from '../../settings';
 import { nth } from '../../bounds';
 import { chromeGlyphColors } from '../../chrome';
@@ -146,7 +146,7 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
   await c.step('two panes side by side: a change in the right one lights the right half of the tab\'s glyph', async () => {
     const right = await split(ctx, 0, 'vertical');
     // The split's own change settles first.
-    await new Promise((r) => setTimeout(r, 600));
+    await sleep(600);
     // The right pane's bottom left cell: in the right column of the tab's grid, its bottom row (dot 8);
     // the left pane's prompt (its top row, after the cls above) still lights its cell (dot 1).
     await shows('right', '\x1b[999;1H\x1b[31ma', 'red', 0x2881, right);

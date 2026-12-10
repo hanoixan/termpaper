@@ -139,6 +139,15 @@ export class InputRouter {
   } | null = null;
   /** The last press went to a page (or a gap left by fit): its mouseup and click are not xterm's. */
   private pressed = false;
+  /** Lines of wheel turns pages left, not yet scrolled: their fractions add up. */
+  private wheelRest = 0;
+  /** The wheel gesture under way, and the canvas its first turn was over. */
+  private wheelOrigin: {
+    id: number;
+    record: CanvasRecord | null;
+    /** Where the gesture last was over its page: its turns made off the page reach it there. */
+    last: { point: [number, number]; t: number; height: number } | null;
+  } | null = null;
   private readonly onEvent = (event: Event) => this.route(event as RoutedEvent);
   private readonly onMouse = (event: Event) => {
     if (this.routes(event as MouseEvent)) this.consume(event);
@@ -372,7 +381,7 @@ export class InputRouter {
       return;
     }
     // First focus (RFC 7.4): the press is offered, and gives no keyboard. Left, it captures nothing; answered
-    // 'focus', it is delivered and gives the page the keyboard, as a press did before.
+    // 'focus', it is delivered and gives the page the keyboard, as under modal focus.
     const { record, point } = target;
     const pressed = this.capture;
     // The user's act on this pane: its terminal takes the keyboard (from another pane, or a page with modal
@@ -461,16 +470,6 @@ export class InputRouter {
       this.scroll(lines);
     });
   }
-
-  /** Lines of wheel turns pages left, not yet scrolled: their fractions add up. */
-  private wheelRest = 0;
-  /** The wheel gesture under way, and the canvas its first turn was over. */
-  private wheelOrigin: {
-    id: number;
-    record: CanvasRecord | null;
-    /** Where the gesture last was over its page: its turns made off the page reach it there. */
-    last: { point: [number, number]; t: number; height: number } | null;
-  } | null = null;
 
   private scroll(lines: number): void {
     // Past the bottom or the top nothing scrolls: the turn is dropped, not kept for later.
@@ -602,7 +601,7 @@ export class InputRouter {
 
   /**
    * An event to the page: offered under first focus to a page with a handler for its kind (RFC 7.4), else
-   * delivered as `_input`, as before; nothing for a kind the page does not accept.
+   * delivered as `_input` (modal focus); nothing for a kind the page does not accept.
    */
   private send(record: CanvasRecord, type: InputType, point: [number, number], e: RoutedEvent, t?: number | null): void {
     const how = this.mode(record, OFFERED[type][0]);

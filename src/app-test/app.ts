@@ -15,7 +15,7 @@ import { primaryMonitor } from '@tauri-apps/api/window';
 import type { TabManager } from '../tab-manager';
 import { newWindowOptions } from '../window-options';
 import { evalIn, Input } from '../harness/input';
-import { until } from '../harness/wait';
+import { pause, until } from '../harness/wait';
 import type { SceneResult } from '../harness/runner';
 import type { PaneInfo, Probe, TabInfo } from './probe';
 import { nth } from '../bounds';
@@ -197,9 +197,14 @@ export interface Ctx {
 /** Writes a file for a scene's program to read (into the profile); its path. */
 export function writeFile(name: string, data: string | Uint8Array): Promise<string> {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  return invoke<string>('selftest_write_file', { name, base64: toBase64(bytes) });
+}
+
+/** `bytes` as Base64, in chunks (a spread of millions of arguments overflows the stack). */
+export function toBase64(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return invoke<string>('selftest_write_file', { name, base64: btoa(bin) });
+  return btoa(bin);
 }
 
 /** Opens a tab in the main window with `shell` (cmd.exe), at its prompt; its index in the tab bar. */
@@ -294,7 +299,8 @@ export class Checks {
   }
 }
 
-export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A fixed wait (see SETTLE for when one is right). */
+export const sleep = pause;
 
 /**
  * The fixed waits a scene may use: only for something that must NOT happen, where no event says it did not,

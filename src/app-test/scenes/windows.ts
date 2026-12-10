@@ -1,5 +1,5 @@
 /**
- * Windows (sub-project D backlog, from the sessions audit): a renderer crash
+ * Windows (from the sessions audit): a renderer crash
  * recovers, closing a window that is not the last ends its shells, and a
  * saved window whose shell is gone restores with a placeholder.
  */
@@ -9,8 +9,6 @@ import { crashRenderer, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { nth } from '../../bounds';
 import { Checks, closeWindow, Ctx, logMark, openWindow, SIDE, waitForLog, Win, windowLabels } from '../app';
-
-export { SIDE };
 
 interface Session {
   id: string;

@@ -127,9 +127,9 @@ export class TabDragController {
   private lastDragMoveTime = 0;
   /** The edge scroll's frame, and the pointer's x it scrolls for (`edgeScroll`). */
   private edgeFrame: number | null = null;
+  private edgeX = 0;
   /** The drag's Esc and blur listeners (`cancel`). */
   private abandon: AbortController | null = null;
-  private edgeX = 0;
 
   constructor(tabBar: HTMLElement, callbacks: TabDragCallbacks) {
     this.tabBar = tabBar;
@@ -138,19 +138,21 @@ export class TabDragController {
 
   attachTab(tabEl: HTMLElement): void {
     tabEl.addEventListener('mousedown', (e: MouseEvent) => {
-      // Ignore right-click and clicks on close button
+      // The left button only, and not on the tab's close button.
       if (e.button !== 0) return;
       if ((e.target as HTMLElement).closest('.tab-close')) return;
+      // A press while one is still held (its release never heard): that one ends first, its listeners with it.
+      this.cancel();
 
       this.startX = e.clientX;
       this.startY = e.clientY;
       this.dragTab = tabEl;
       this.originalIndex = this.getTabIndex(tabEl);
 
-      // Measure now, before dragging restyles the tab: the grab point within
-      // the tab, shifted to the first tab slot where a torn-off tab will land.
-      // That slot is the strip's first as it lies unscrolled: the torn-off window's strip is not scrolled, so
-      // with this one scrolled the first tab's place now was off by the scroll (the tab landed beside the pointer).
+      // Measured now, before dragging restyles the tab: the grab point within the tab, shifted to the first
+      // tab slot, where a torn-off tab lands. That slot is the strip's first as it lies unscrolled (the
+      // torn-off window's strip is not scrolled): with this one scrolled, the first tab's place now is off
+      // by the scroll.
       const tabRect = tabEl.getBoundingClientRect();
       const firstTab = this.tabBar.querySelector('.titlebar-tab') as HTMLElement | null;
       const slotLeft = firstTab ? firstTab.getBoundingClientRect().left + this.tabBar.scrollLeft : tabRect.left;
@@ -189,8 +191,8 @@ export class TabDragController {
   private isInTabBar(clientX: number, clientY: number): boolean {
     const rect = this.tabBar.getBoundingClientRect();
     return (
-      clientY >= rect.top - 20 &&
-      clientY <= rect.bottom + 20 &&
+      clientY >= rect.top - STRIP_SLACK_PX &&
+      clientY <= rect.bottom + STRIP_SLACK_PX &&
       clientX >= 0 &&
       clientX <= window.innerWidth
     );
@@ -212,7 +214,7 @@ export class TabDragController {
       this.dragTab!.classList.add('dragging');
     }
 
-    // Position ghost at cursor
+    // The ghost centered on the pointer.
     this.ghost!.style.left = `${e.clientX - this.ghost!.offsetWidth / 2}px`;
     this.ghost!.style.top = `${e.clientY - this.ghost!.offsetHeight / 2}px`;
 
@@ -232,7 +234,7 @@ export class TabDragController {
       this.ghost!.classList.toggle('tearing', !kept);
       this.removePlaceholder();
 
-      // Broadcast position for cross-window placeholder (throttled to 50ms)
+      // Its place, for the other windows' placeholders (at most every 50 ms).
       if (this.callbacks.onDragMove) {
         const now = Date.now();
         if (now - this.lastDragMoveTime >= 50) {
@@ -282,11 +284,10 @@ export class TabDragController {
       this.cleanup();
       this.callbacks.onDragEnd?.();
     } else if (!inTabBar && this.callbacks.canTearOff()) {
-      // Tear off — don't fire onDragEnd; target window needs placeholder until tab-drop
+      // Torn off: no onDragEnd, as the window it lands in shows its placeholder until the tab arrives.
       this.cleanup();
       this.callbacks.onTearOff(tabId, e.screenX, e.screenY, this.anchor);
     } else if (inTabBar && this.placeholder) {
-      // Reorder
       const toIndex = this.getInsertionIndex(e.clientX);
       this.cleanup();
       this.callbacks.onDragEnd?.();
@@ -345,7 +346,7 @@ export class TabDragController {
     if (insertBefore) {
       this.tabBar.insertBefore(this.placeholder, insertBefore);
     } else {
-      // Append after all tabs (but before any non-tab children)
+      // After the last tab (before anything else the strip holds).
       const lastTab = tabs[tabs.length - 1];
       if (lastTab && lastTab !== this.dragTab) {
         lastTab.after(this.placeholder);

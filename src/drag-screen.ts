@@ -9,7 +9,7 @@
  */
 
 /** Where a page is on the screen: its top left (logical px), and logical px to a CSS px (a zoom's). */
-export interface PagePlace {
+interface PagePlace {
   x: number;
   y: number;
   scale: number;

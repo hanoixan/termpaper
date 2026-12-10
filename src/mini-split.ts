@@ -104,8 +104,10 @@ interface MiniSplitRenderer {
   readonly mode: string;
 }
 
+/** The grip's reach above the strip's top: the line's 2 px and 4 more. Its height: that and 4 px below. */
+const GRIP_ABOVE = 6;
+
 interface MiniSplitHooks {
-  /** Keys typed into the mini split, to send to the pane's shell. */
   /** Input for the pane's process; `key`: the key xterm typed it for, if a key did (RFC 7.4: offered to the key page). */
   input: (data: string, key?: KeyboardEvent | null) => void;
   /** A key in the mini split: return true when it was handled and must not reach the shell. */
@@ -154,9 +156,6 @@ interface MiniSplitHooks {
  * Off, a scrolled-back pane still shows it, 1 row high, while the mouse is over
  * its last row, so it can be dragged open again.
  */
-/** The grip's reach above the strip's top: the line's 2 px and 4 more. Its height: that and 4 px below. */
-const GRIP_ABOVE = 6;
-
 export class MiniSplit {
   private term: Terminal | null = null;
   private box: HTMLElement | null = null;
@@ -182,6 +181,8 @@ export class MiniSplit {
   private dragRows: number | null = null;
   /** The mouse is over the pane's last row (where the strip shows, 1 row high, while it is off). */
   private hovering = false;
+  /** Disposed with its pane: a frame asked for before then opens nothing. */
+  private disposed = false;
 
   constructor(
     private main: Terminal,
@@ -284,6 +285,7 @@ export class MiniSplit {
 
   /** `update`'s work. */
   private follow(): void {
+    if (this.disposed) return;
     if (this.term) {
       // xterm ignores an option set to the value it has.
       const own = this.term.options;
@@ -387,6 +389,7 @@ export class MiniSplit {
 
   dispose(): void {
     this.close();
+    this.disposed = true;
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
   }

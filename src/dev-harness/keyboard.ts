@@ -15,8 +15,8 @@
 import { getSettings } from '../settings';
 import { bindings } from '../key-bindings';
 import type { ActionId } from '../keys/bindings';
+import { pause } from '../harness/wait';
 
-const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const frame = () => new Promise((done) => requestAnimationFrame(() => done(undefined)));
 const seen = (el: Element) => el.getClientRects().length > 0 && !el.closest('[hidden]');
 
@@ -63,7 +63,7 @@ async function openSettings(): Promise<boolean> {
   return panelOpen();
 }
 
-/** Every fold-out of Settings opened (Color override: its expander pressed from the keyboard, Enter on it, as a button takes it). */
+/** Every fold-out of Settings opened (its expander button clicked, as Enter on it would); how many were closed. */
 function openSections(panel: HTMLElement): number {
   let opened = 0;
   for (const heading of panel.querySelectorAll<HTMLButtonElement>('.settings-expander[aria-expanded="false"]')) {

@@ -403,6 +403,18 @@ describe('PageInput: moves and wheel turns are coalesced', () => {
     expect(scrolled).toEqual([10, 20, 30]);
   });
 
+  it('settles a waiting wheel turn, unclaimed, when its page goes', () => {
+    const t = setup();
+    const p = page(scopeOf('3'), FIRST);
+    p.set({ wheel: true });
+    t.input.add(p);
+    const verdicts: Verdict[] = [];
+    for (const dy of [1, 2]) t.input.offer(p, 'w', { dx: 0, dy, mode: 0 }, (v) => verdicts.push(v));
+    t.input.remove(p);
+    // Both turns are heard as left to the terminal, so each still scrolls the pane.
+    expect(verdicts.map((v) => v.claimed)).toEqual([false, false]);
+  });
+
   it('merges wheel turns of one deltaMode only', () => {
     const t = setup();
     const p = page(scopeOf('3'), FIRST);

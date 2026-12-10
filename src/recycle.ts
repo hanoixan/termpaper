@@ -3,7 +3,8 @@
  * platform's threshold): only when the window is idle, its session is saved in full, history included, the
  * window is parked (its shells released, every pane's buffer carried: tab-manager.ts `parkWindow`), and the
  * app ends the page's process; the page that comes back takes the parked window, its shells running on.
- * Not recycled after all, the window takes its shells back (`unpark`). A busy window says why, and is asked again later; one whose session is not saved never goes.
+ * Not recycled after all, the window takes its shells back (`unpark`). A busy window says why, and is asked
+ * again later; one whose session is not saved never goes.
  * The app asks only when every pane's shell is idle at its prompt with nothing running, and checks again
  * before it ends the process (src-tauri/src/pane_idle.rs): a recycle never ends a running program.
  */

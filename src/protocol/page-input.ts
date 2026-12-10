@@ -468,7 +468,7 @@ export class PageInput implements Handler {
         settle(v, e);
         const next = state.nextMove;
         state.nextMove = null;
-        if (next && this.states.get(page) === state) this.offer(page, 'm', next.event, next.settle);
+        if (next) this.offerNext(page, state, 'm', next);
       });
       return;
     }
@@ -495,11 +495,17 @@ export class PageInput implements Handler {
         settle(v, e);
         const next = state.nextWheel;
         state.nextWheel = null;
-        if (next && this.states.get(page) === state) this.offer(page, 'w', next.event, next.settle);
+        if (next) this.offerNext(page, state, 'w', next);
       });
       return;
     }
     this.start(page, kind, event, settle);
+  }
+
+  /** A coalesced move or wheel turn whose turn has come; one whose page has gone is settled, never offered. */
+  private offerNext(page: InputPage, state: PageState, kind: 'm' | 'w', next: { event: Record<string, unknown>; settle: Settle }): void {
+    if (this.states.get(page) === state && !this.disposed) this.offer(page, kind, next.event, next.settle);
+    else next.settle({ claimed: false, focus: false, route: 'p', unsent: true }, next.event);
   }
 
   private start(page: InputPage, kind: InputKind, event: Record<string, unknown>, settle: Settle): void {

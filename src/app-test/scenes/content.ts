@@ -1,5 +1,5 @@
 /**
- * Pages (sub-project D backlog): clicks into line feed content (calc, edit)
+ * Pages: clicks into line feed content (calc, edit)
  * and into a canvas page (paint), files dropped on content (drop), and
  * pages under first focus and modal focus (RFC 7.4: firstFocus).
  */
@@ -7,7 +7,7 @@ import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import type { ViewLeaf } from '../../split-view';
 import { cellMetrics } from '../../cell-metrics';
-import { chordEvents, textEvents } from '../../harness/events';
+import { chordEvents } from '../../harness/events';
 import { cdp } from '../../harness/input';
 import { wheelGesture } from '../../wheel-gesture';
 import { until } from '../../harness/wait';
@@ -161,7 +161,7 @@ export async function firstFocus(ctx: Ctx): Promise<SceneResult> {
   await w.input.wheel(first, -40);
   await c.step('a turn up is left: the pane scrolls back', () => until(() => b.viewportY < b.baseY || null, 'the pane scrolled back', 5000, 20));
   // Typing while scrolled back (the mini split has the keyboard) is offered to the key page as ever: x is
-  // kept by the page, and q reaches the program (review I2).
+  // kept by the page, and q reaches the program.
   const heardX = async () => ((await w.text(0)).match(/^heard key x/gm) ?? []).length;
   const before = await heardX();
   await w.input.type('x');
@@ -189,7 +189,7 @@ export async function firstFocus(ctx: Ctx): Promise<SceneResult> {
   await c.step('a press on the canvas page\'s cells reaches it', () => shown(/^heard canvas press at \d+,\d+/m));
   c.ok(document.activeElement === t.textarea && !leaf.canvas.router?.focusedCanvas, 'the press gave the canvas page the keyboard');
   // Two panes: with the other pane focused, a click on the page's button gives its pane the keyboard (the
-  // pane's terminal, never the page), so the next key reaches this program, not the other pane's shell (review I1).
+  // pane's terminal, never the page), so the next key reaches this program, not the other pane's shell.
   const other = await split(ctx, 0, 'vertical');
   const otherLeaf = leafOf(ctx, other);
   await w.focus(other);
@@ -299,7 +299,7 @@ export async function canvasDrop(ctx: Ctx): Promise<SceneResult> {
 
 /**
  * The focus check's by-hand step, as a user's hand does it (trusted mouse moves, wheel turns and presses
- * through DevTools, which never take the OS focus; the owner's Windows retest): the key page's outline is a dotted
+ * through DevTools, which never take the OS focus): the key page's outline is a dotted
  * border over the page's box, seen on screen; the canvas page's cells show no glyph over it; wheel turns outside a
  * page are never the page's, right after turns over it or once the pointer comes over it; and a modal page's first
  * click gives it the keyboard and the solid outline, and keeps it when the terminal is focused right after (as a
@@ -330,7 +330,7 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
   const outside = () => ({ x: screen().left + 40, y: screen().top + 8 });
   await w.input.moveTo(outside(), false);
 
-  // 1. The key page's outline is drawn around its box, over the page (the owner saw none on the blue page, and the
+  // 1. The key page's outline is drawn around its box, over the page (a hand check saw none on the blue page, and the
   //    canvas page's was the pane's whole screen). Its edge's pixels change with it: it is seen.
   const wrapper = first.closest<HTMLElement>('.termpaper-content-item')!;
   await c.step('the blue page is the key page', () => until(() => wrapper.classList.contains('termpaper-key-page') || null, 'the key page', 10000, 50));
@@ -350,7 +350,7 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
   c.ok(await seen(wrapper, (on) => wrapper.classList.toggle('termpaper-key-page', on)), 'the blue page\'s key page outline cannot be seen on screen');
   // The canvas page (which has no key handler, so is never the key page here; its outline's place is
   // tests/canvas/input-router.test.ts's): its cells show the page only, no glyph of the program's over it (the
-  // dotted rows the owner saw). Its right end, past its text, is its background alone.
+  // dotted rows a hand check saw). Its right end, past its text, is its background alone.
   const record = leaf.canvas.handler.host.liveRecords()[0];
   const area = record ? leaf.canvas.router?.areaOf(record) : null;
   c.ok(!!area, 'the canvas page is not on screen');
@@ -365,7 +365,7 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
   let before = await count(/^heard wheel down/gm);
   await w.input.wheel(first, 120);
   await c.step('a turn over the blue page reaches it', () => until(async () => (await count(/^heard wheel down/gm)) > before || null, 'heard wheel down', 5000, 50));
-  // The same gesture going on with the pointer off the page is still the page's (final review F4) ...
+  // The same gesture going on with the pointer off the page is still the page's ...
   before = await count(/^heard wheel down/gm);
   await w.input.wheel(outside(), 120);
   await c.step('the gesture begun on the blue page stays its own off it', () => until(async () => (await count(/^heard wheel down/gm)) > before || null, 'heard wheel down', 5000, 50));
@@ -380,7 +380,7 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
   await sleep(1000);
   c.ok(await count(/^heard wheel down/gm) === before, `the pointer coming over the blue page after turns outside brought it turns: ${(await count(/^heard wheel down/gm)) - before}`);
 
-  // 2b. The owner's own: the wheel spun over the text below the pages, with the pane at its bottom (nothing can
+  // 2b. As a hand did it: the wheel spun over the text below the pages, with the pane at its bottom (nothing can
   //     scroll), then the pointer put on the blue page while the spun wheel still turns (a free-spinning wheel
   //     goes on sending turns after the finger leaves it). Those turns are the spin's, which began off the page:
   //     none is offered to it, and the pane does not scroll. A new turn there, after a pause, is the page's.
@@ -411,12 +411,15 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
       heard.push(`${(e.target as Element).className.toString().split(' ')[0]} t${Math.round(e.timeStamp)} g${g.id}${g.first ? '*' : ''} from ${o?.className?.toString().split(' ')[0]}`);
     };
     window.addEventListener('wheel', hear, { capture: true, passive: true });
-    await sleep(500); // the turn that scrolled back is a gesture of its own
-    const sr = strip.getBoundingClientRect();
-    await w.input.wheel({ x: sr.left + 60, y: sr.top + sr.height / 2 }, 1);
-    for (let i = 0; i < 3; i++) await w.input.wheel(first, 120);
-    await sleep(1000);
-    window.removeEventListener('wheel', hear, { capture: true });
+    try {
+      await sleep(500); // the turn that scrolled back is a gesture of its own
+      const sr = strip.getBoundingClientRect();
+      await w.input.wheel({ x: sr.left + 60, y: sr.top + sr.height / 2 }, 1);
+      for (let i = 0; i < 3; i++) await w.input.wheel(first, 120);
+      await sleep(1000);
+    } finally {
+      window.removeEventListener('wheel', hear, { capture: true });
+    }
     c.ok((await count(/^heard wheel down/gm)) === before, `turns of a spin begun over the mini split reached the blue page: ${heard.join('; ')}`);
   } else c.note('scrolled back: no strip with the blue page above it to try');
   await sleep(500);
@@ -474,8 +477,7 @@ async function pixels(clip: { x: number; y: number; width: number; height: numbe
 /**
  * Content under the text (RFC 8.4): masked.py places a page under a colored bar. Its frame lies under the
  * pane's canvas, whose default background is transparent meanwhile; whatever is topmost where the page is, is its
- * shield (over the WebGL addon's link layer, a canvas at z-index 2 that took real presses before: focus.json
- * by-hand).
+ * shield (over the WebGL addon's link layer, a canvas at z-index 2 that took real presses before).
  */
 export async function underText(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('underText');

@@ -21,10 +21,10 @@
     <div id="titlebar">
       <div id="titlebar-tabs"></div>
       <div id="titlebar-new-tab-wrapper">
-        <button id="titlebar-new-tab" title="New tab">
+        <button id="titlebar-new-tab" title="New tab" aria-label="New tab">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M7.5 3.5v8M3.5 7.5h8"/></svg>
         </button>
-        <button id="titlebar-new-window" title="New window">
+        <button id="titlebar-new-window" title="New window" aria-label="New window">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1.5" y="1.5" width="12" height="12" rx="1.5"/><path d="M7.5 3.5v8M3.5 7.5h8"/></svg>
         </button>
         <div id="titlebar-new-dropdown"></div>
@@ -46,13 +46,13 @@
       </button>
       <div id="titlebar-settings-gap" data-tauri-drag-region></div>
       <div id="titlebar-controls">
-        <button class="titlebar-btn" id="btn-minimize">
+        <button class="titlebar-btn" id="btn-minimize" aria-label="Minimize">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><line x1="3" y1="8" x2="13" y2="8"/></svg>
         </button>
-        <button class="titlebar-btn" id="btn-maximize">
+        <button class="titlebar-btn" id="btn-maximize" aria-label="Maximize">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="3" y="3" width="10" height="10" rx="1"/></svg>
         </button>
-        <button class="titlebar-btn close" id="btn-close">
+        <button class="titlebar-btn close" id="btn-close" aria-label="Close">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg>
         </button>
       </div>

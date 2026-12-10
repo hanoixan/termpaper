@@ -27,6 +27,9 @@ export function matchIn(t: BufferSource, re: RegExp): RegExpMatchArray | null {
   return bufferText(t).match(re);
 }
 
+/** Resolves after `ms`. */
+export const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
 /**
  * The first truthy value `test` gives, polled every `every` ms; rejects after
  * `ms` with "timed out waiting for <what>".
@@ -37,6 +40,6 @@ export async function until<T>(test: () => T | Promise<T>, what: string, ms = 10
     const value = await test();
     if (value) return value as NonNullable<T>;
     if (performance.now() >= end) throw new Error(`timed out waiting for ${what} (${ms} ms)`);
-    await new Promise((r) => setTimeout(r, every));
+    await pause(every);
   }
 }

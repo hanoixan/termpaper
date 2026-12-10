@@ -1,16 +1,16 @@
 /**
- * splitWheel: a wheel scroll up in the lower pane of an H split, after a listing (the user's runaway of
- * nov7: a 10 s hang on Windows, the memory of the machine taken on Linux).
+ * splitWheel: a wheel scroll up in the lower pane of an H split, after a listing (a reported runaway:
+ * a 10 s hang on Windows, the memory of the machine taken on Linux).
  *
  * Bursts of trusted notches at the strip's rows, a pane put back at the bottom between them, under bounds:
  * the main thread's longest hold, keys reaching the shell, the pane scrolled back, WebGL contexts made and
  * lost, the heap's peak during the wheel and what is kept after, and the DOM given back. Each cycle's
  * sample of the heap, DOM nodes, canvases, contexts and the strip's opens and closes goes in the notes.
- * The TERMPAPER_SELFTEST_WHEEL_* variables make it a diagnostic run instead (scripts/repro/split-wheel-windows.ps1).
+ * The TERMPAPER_SELFTEST_WHEEL_* variables make it a diagnostic run instead, for a run by hand.
  *
  * Windows only, as the app suite is (cmd.exe): WebKit's side of the wheel is guarded by the jsdom tests
- * (tests/mini-split-renderer.test.ts, tests/wheel-unmeasured.test.ts) and the perfbox and Mac runs
- * (scripts/repro/split-wheel-linux.sh, split-wheel-macos.sh), which are not in CI.
+ * (tests/mini-split-renderer.test.ts, tests/wheel-unmeasured.test.ts) and runs on Linux and macOS
+ * (by hand, not in CI).
  */
 import type { SceneResult } from '../../harness/runner';
 import { cdp, emulateFocus } from '../../harness/input';
@@ -106,10 +106,11 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
   const guard = (await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_GUARD' })) === '1';
   const { counters, undo } = count(guard);
   const setup = ((await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_SETUP' })) ?? '').split(',');
+  let probe: ReturnType<typeof setInterval> | undefined;
   const kept = (['backgroundImagePath', 'backgroundImageOpacity', 'terminalPadding', 'paneBarTextSizePt'] as const).map((k) => [k, getSettings()[k]] as const);
   try {
     if ((await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_HOOK' })) === '1') {
-      // The app's own repro (TERMPAPER_REPRO_SPLIT_WHEEL on perfbox and the Mac), here for 15 s.
+      // The app's own repro (TERMPAPER_REPRO_SPLIT_WHEEL on Linux and macOS), here for 15 s.
       const { reproSplitWheel } = await import('../../repro-split-wheel');
       await reproSplitWheel(ctx.tm, 15000);
       c.note(`hook: contexts=${counters.contexts} lost=${counters.lost} opens=${counters.opens} closes=${counters.closes}; strip wheel conversions: ${counters.strip.join(', ')}`);
@@ -158,7 +159,7 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
     let longest = 0;
     let longestAll = 0;
     let peakHeap = 0;
-    const probe = setInterval(() => {
+    probe = setInterval(() => {
       const now = performance.now();
       longest = Math.max(longest, now - last - 100);
       longestAll = Math.max(longestAll, longest);
@@ -248,6 +249,7 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
       c.ok(nodes <= NODES_KEPT, `the page kept ${nodes} more DOM nodes after ${counters.opens} strips closed (at most ${NODES_KEPT})`);
     }
   } finally {
+    clearInterval(probe);
     undo();
     // What the setup changed, back as it was.
     if (setup.includes('small')) {
@@ -262,13 +264,13 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
 }
 
 /**
- * memoryFootprint (diagnostic, with scripts/repro/sample-procs.ps1 sampling the processes): the page at
+ * memoryFootprint (diagnostic, with an outside sampler measuring the processes): the page at
  * rest with one pane, with four, with a pane scrolled back (its mini split open), after the strip closes,
  * and after three panes close, each a mark with the time, for the samples taken meanwhile.
  */
 export async function memoryFootprint(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('memoryFootprint');
-  // Opt-in (scripts/repro/split-wheel-windows.ps1 -Scenes memoryFootprint): a minute of waits for the sampler.
+  // Opt-in (TERMPAPER_SELFTEST_FOOTPRINT=1): a minute of waits for the sampler.
   if ((await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_FOOTPRINT' })) !== '1') return c.skip('TERMPAPER_SELFTEST_FOOTPRINT is not 1');
   const w = ctx.main;
   await emulateFocus(null);

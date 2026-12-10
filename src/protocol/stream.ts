@@ -162,7 +162,6 @@ export class OscParser {
       }
     }
 
-    // Flush any trailing terminal data
     flushData();
     return segments;
   }

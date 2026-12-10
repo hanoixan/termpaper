@@ -71,15 +71,15 @@ export interface HandlerContext {
   readonly frozen?: FrozenBudget;
 }
 
+/** How many programs' runs a pane remembers having told of under Ignore. */
+const IGNORED_KEPT = 64;
+
 /**
  * Commands that display something: ignored under consent n (RFC 6.7). Under p none is reached: the
  * stream waits for the user's answer from the message that raised the consent bar (consentHold).
  * Releasing and ending (cx, tx, e) are not here: content already shown stays
  * until it ends, so a program must still be able to end it.
  */
-/** How many programs' runs a pane remembers having told of under Ignore. */
-const IGNORED_KEPT = 64;
-
 const DISPLAY = new Set(['c', 'cv', 'td', 'd', 'dr', 'bl', 'x']);
 
 /** Subscription updates are coalesced to at most one round per this many ms (RFC 5.4). */
@@ -134,11 +134,11 @@ export class PaneProtocol implements HandlerContext {
   readonly pages: PaneLivePages;
   /** Frozen images, canvas and content stills together, under the pane's budget (RFC 3.8). */
   readonly frozen = new FrozenBudget(FROZEN_BYTES);
-  private parser = new OscParser();
+  private readonly parser = new OscParser();
   /** Blobs still arriving take room in the blob cache (RFC 3.8). */
-  private multipart = new MultipartAssembler(undefined, this.blobs);
-  private subs = new Subscriptions();
-  private handlers = new Map<string, Handler>();
+  private readonly multipart = new MultipartAssembler(undefined, this.blobs);
+  private readonly subs = new Subscriptions();
+  private readonly handlers = new Map<string, Handler>();
   private chain: Promise<void> | null = null;
   private timer: unknown = null;
   private frameRequested = false;
@@ -154,8 +154,11 @@ export class PaneProtocol implements HandlerContext {
   /** Settings' Allow Page Content (content-mode.ts). */
   private mode: ContentMode;
   /** Under Ignore, the programs' runs (their scopes' keys) whose ignored content the pane has told of. */
-  private ignoredTold = new Set<string>();
+  private readonly ignoredTold = new Set<string>();
   private disposed = false;
+  /** Replies dropped since the last log line (droppedReply), and when that line was written. */
+  private repliesDropped = 0;
+  private droppedLoggedAt = -Infinity;
   /** A program can send bad message after bad message: each kind of failure is logged once a minute (src/log.ts). */
   private readonly failures = new LogThrottle(FAILURE_LOG_MS);
   /** When the stream was held (held), or null while it runs. */
@@ -180,15 +183,15 @@ export class PaneProtocol implements HandlerContext {
    * Handshake scopes opened ahead of the held output (openAtOnce), until the stream reaches the place
    * their sc had in it (its `opened` entry): changes of foreground queued before that do not concern them.
    */
-  private ahead = new Set<Scope>();
+  private readonly ahead = new Set<Scope>();
   /** `x` from programs, by messages and by bytes (RFC 3.8). */
   private readonly xMessages: TokenBucket;
   private readonly xBytes: TokenBucket;
 
   /** `shortIds`: random (RFC 6.3) unless a test passes its own. `window`: the window's live pages (this window's by default). */
   constructor(
-    private io: PaneIO,
-    private clock: Clock = realClock,
+    private readonly io: PaneIO,
+    private readonly clock: Clock = realClock,
     consent: Consent = 'p',
     shortIds?: ShortIdSource,
     window: WindowLivePages | null = windowLivePages,
@@ -245,9 +248,6 @@ export class PaneProtocol implements HandlerContext {
     log.info('1338', `${this.repliesDropped} reply(s) to a program that had ended not sent (they would have reached the shell)`);
     this.repliesDropped = 0;
   }
-
-  private repliesDropped = 0;
-  private droppedLoggedAt = -Infinity;
 
   /** Runs `step` in stream order, keeping `entry` in `unhandled` until it has settled. */
   private inOrder(entry: Unhandled, step: () => Promise<void> | void): void {
@@ -416,17 +416,21 @@ export class PaneProtocol implements HandlerContext {
   resized(): void {
     if (this.frameRequested || this.disposed) return;
     this.frameRequested = true;
-    const frame = () => this.io.requestFrame(() => {
-      this.frameRequested = false;
-      // The pane went before its frame: its terminal has no size to tell.
+    const frame = () => {
+      // The pane went while the round waited for its interval.
       if (this.disposed) return;
-      const m = this.io.metrics();
-      this.subsSentAt = this.clock.now();
-      for (const change of this.subs.changed(m, this.scopes.consent)) {
-        const scope = this.scopes.find(change.k);
-        if (scope) this.send('mr', [['h', change.h], ['k', change.k], ...change.values], null, scope);
-      }
-    });
+      this.io.requestFrame(() => {
+        this.frameRequested = false;
+        // The pane went before its frame: its terminal has no size to tell.
+        if (this.disposed) return;
+        const m = this.io.metrics();
+        this.subsSentAt = this.clock.now();
+        for (const change of this.subs.changed(m, this.scopes.consent)) {
+          const scope = this.scopes.find(change.k);
+          if (scope) this.send('mr', [['h', change.h], ['k', change.k], ...change.values], null, scope);
+        }
+      });
+    };
     // At most one round of updates per SUBSCRIPTION_INTERVAL_MS, by time (RFC 5.4), and at a frame.
     const wait = this.subsSentAt + SUBSCRIPTION_INTERVAL_MS - this.clock.now();
     if (wait > 0) this.clock.setTimer(frame, wait);
@@ -836,7 +840,7 @@ export class PaneProtocol implements HandlerContext {
     if (!handshake && result.kind === 'opened') {
       const scope = result.scope;
       // Armed at its place in the stream: a prompt mark xterm has still to parse, but which came
-      // before this sc, must not end it (review focus 1).
+      // before this sc, must not end it.
       if (this.io.atStream) this.io.atStream(() => this.scopes.arm(scope));
       else this.scopes.arm(scope);
     }

@@ -17,8 +17,8 @@ type FontKey = 'bigger' | 'smaller' | 'reset';
 /**
  * The font size key `e` is, or null. Ctrl (Cmd on macOS, `mac`) with no other modifier but Shift: + or =
  * (with or without Shift, the number pad's + too) makes it bigger; - (the number pad's too, never Shift's _,
- * Ctrl+_ being the program's, nor a - on the digit row, AZERTY's 6 whose Ctrl+6 is Ctrl+^) smaller; 0 (the top row's, by its key on a layout where it takes Shift, or the
- * number pad's) resets it.
+ * Ctrl+_ being the program's, nor a - on the digit row, AZERTY's 6 whose Ctrl+6 is Ctrl+^) makes it smaller;
+ * 0 (the top row's, by its key on a layout where it takes Shift, or the number pad's) resets it.
  * @internal Exported for its tests.
  */
 export function fontKeyOf(e: Pick<KeyLike, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>, mac: boolean): FontKey | null {

@@ -1,6 +1,6 @@
 /**
- * The plan's Task 1 spike (tmp/line-feed-features-plan.md), as a measurement: it passes when it could measure,
- * and its detail carries the numbers for the plan's notes. A page under the text as tall as a long output
+ * A measurement of content layers under long output: it passes when it could measure,
+ * and its detail carries the numbers. A page under the text as tall as a long output
  * (harness/checks/assets/spike_pages.py): its frame's height, the frames' times while it grows by a row a frame
  * (and the longest), the JS heap where the engine says, whether a canvas sized to innerHeight could draw, and
  * how far the frame and the renderer's cover drift apart while 200 lines scroll by (the cover is resolved at
@@ -59,5 +59,5 @@ export async function contentLayersSpike(ctx: Ctx): Promise<SceneResult> {
   c.ok(height > 12000, `the page is ${Math.round(height)} px tall, not past 12,000: ${detail}`);
   await w.input.key('Ctrl+C');
   const result = c.result();
-  return { ...result, detail: `${result.detail ?? ''} ${detail}`.trim() };
+  return { ...result, detail: `${result.detail} ${detail}`.trim() };
 }

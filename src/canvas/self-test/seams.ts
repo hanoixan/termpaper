@@ -81,17 +81,21 @@ async function seamChecks(pane: TestPane): Promise<string | null> {
 export async function seams(): Promise<SceneResult> {
   const failures: string[] = [];
   const webview = getCurrentWebview();
-  for (const zoom of [1, 1.25, 1.5, 2]) {
-    await webview.setZoom(zoom);
-    await new Promise((r) => setTimeout(r, 400));
-    const pane = await makeTestPane();
-    try {
-      const failure = await seamChecks(pane);
-      if (failure) failures.push(`zoom ${zoom}: ${failure}`);
-    } finally {
-      pane.dispose();
+  try {
+    for (const zoom of [1, 1.25, 1.5, 2]) {
+      await webview.setZoom(zoom);
+      await new Promise((r) => setTimeout(r, 400));
+      const pane = await makeTestPane();
+      try {
+        const failure = await seamChecks(pane);
+        if (failure) failures.push(`zoom ${zoom}: ${failure}`);
+      } finally {
+        pane.dispose();
+      }
     }
+  } finally {
+    // A failed check must not leave the window zoomed for the scenes after it.
+    await webview.setZoom(1);
   }
-  await webview.setZoom(1);
   return { name: 'seams', passed: failures.length === 0, detail: failures.join('; ') || 'no gaps or seams at zoom 1, 1.25, 1.5, 2' };
 }

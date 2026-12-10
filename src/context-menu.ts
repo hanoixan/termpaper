@@ -13,8 +13,8 @@
  *
  * A text field takes the copy and paste keys a pane takes (keys/clipboard-keys.ts), so they are the same
  * everywhere in Termpaper: on Windows and Linux Ctrl+Shift+C and Ctrl+Insert copy, Ctrl+Shift+V and
- * Shift+Insert paste, besides the engine's own Ctrl+C and Ctrl+V; on the Mac Ctrl+Shift+V pastes, and Cmd+C, Cmd+V and Cmd+A are
- * the Edit menu's (its Select All is the app's: `selectAllInField`).
+ * Shift+Insert paste, besides the engine's own Ctrl+C and Ctrl+V; on the Mac Ctrl+Shift+V pastes, and Cmd+C,
+ * Cmd+V and Cmd+A are the Edit menu's (its Select All is the app's: `editMenuSelectAll`).
  */
 
 import { copyText, pasteNatively, readClipboard } from './clipboard';
@@ -294,7 +294,9 @@ export function suppressBrowserMenus(doc: Document): () => void {
   style.id = 'termpaper-no-browser-surface';
   style.textContent = CHROME_CSS;
   doc.head.appendChild(style);
-  doc.addEventListener('focusin', onFocusIn);
+  const on = new AbortController();
+  const { signal } = on;
+  doc.addEventListener('focusin', onFocusIn, { signal });
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') hideFieldMenu();
     // The terminal's keys are its program's: xterm takes them (and prevents their default) itself.
@@ -302,35 +304,24 @@ export function suppressBrowserMenus(doc: Document): () => void {
   };
   // A field's copy and paste keys, as a pane's: in capture, so a dialog that keeps its keys to itself has them too.
   const onFieldKey = (e: KeyboardEvent) => { if (editable(e.target)) fieldClipboardKey(e, e.target); };
-  doc.addEventListener('keydown', onFieldKey, true);
+  doc.addEventListener('keydown', onFieldKey, { capture: true, signal });
   // Bubbling, so a menu the app shows itself (it prevents the default) is seen as such.
-  doc.addEventListener('contextmenu', onMenu);
-  doc.addEventListener('mousedown', onPress, true);
-  doc.addEventListener('mousedown', onButton);
-  doc.addEventListener('mouseup', onButton);
-  doc.addEventListener('auxclick', onButton);
-  doc.addEventListener('dragstart', onDrag);
-  doc.addEventListener('dragenter', onDragOver);
-  doc.addEventListener('dragover', onDragOver);
-  doc.addEventListener('drop', onDrop);
-  doc.addEventListener('click', onClick);
-  doc.addEventListener('keydown', onKey);
-  doc.addEventListener('scroll', onPageScroll, true);
+  doc.addEventListener('contextmenu', onMenu, { signal });
+  doc.addEventListener('mousedown', onPress, { capture: true, signal });
+  doc.addEventListener('mousedown', onButton, { signal });
+  doc.addEventListener('mouseup', onButton, { signal });
+  doc.addEventListener('auxclick', onButton, { signal });
+  doc.addEventListener('dragstart', onDrag, { signal });
+  doc.addEventListener('dragenter', onDragOver, { signal });
+  doc.addEventListener('dragover', onDragOver, { signal });
+  doc.addEventListener('drop', onDrop, { signal });
+  doc.addEventListener('click', onClick, { signal });
+  doc.addEventListener('keydown', onKey, { signal });
+  doc.addEventListener('scroll', onPageScroll, { capture: true, signal });
   return () => {
-    doc.removeEventListener('scroll', onPageScroll, true);
-    doc.removeEventListener('contextmenu', onMenu);
-    doc.removeEventListener('mousedown', onPress, true);
-    doc.removeEventListener('mousedown', onButton);
-    doc.removeEventListener('mouseup', onButton);
-    doc.removeEventListener('auxclick', onButton);
-    doc.removeEventListener('dragstart', onDrag);
-    doc.removeEventListener('dragenter', onDragOver);
-    doc.removeEventListener('dragover', onDragOver);
-    doc.removeEventListener('drop', onDrop);
-    doc.removeEventListener('click', onClick);
-    doc.removeEventListener('keydown', onKey);
-    doc.removeEventListener('keydown', onFieldKey, true);
-    doc.removeEventListener('focusin', onFocusIn);
+    on.abort();
+    // The open menu's keys go with it.
+    hideFieldMenu();
     style.remove();
     fieldMenu?.remove();
     fieldMenu = null;

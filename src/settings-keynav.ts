@@ -23,7 +23,7 @@ const CONTROLS = 'input, select, textarea, button, [tabindex]:not([tabindex="-1"
 const STATE = 'keynav';
 
 /** A field that takes text (a text input or a text area); the rest are selected and used with keys. */
-export function isTextField(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
+function isTextField(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
   if (el instanceof HTMLTextAreaElement) return true;
   return el instanceof HTMLInputElement && ['text', 'search', 'url', 'email', 'number', 'password', 'tel'].includes(el.type);
 }
@@ -46,19 +46,19 @@ export function shownIn(el: Element, top: Element): boolean {
 }
 
 /** The controls in `box` the selection can land on, in order: shown and enabled. */
-export function controlsIn(box: Element, top: Element = box): HTMLElement[] {
+function controlsIn(box: Element, top: Element = box): HTMLElement[] {
   return [...box.querySelectorAll<HTMLElement>(CONTROLS)]
     .filter((el) => !(el as HTMLButtonElement).disabled && el.tabIndex >= 0 && shownIn(el, top));
 }
 
 /** The table of contents, as the keys use it. */
-export interface NavToc {
+interface NavToc {
   readonly element: HTMLElement;
   /** Scroll section `id` to the view's top, marking its entry. */
   show(id: string): void;
 }
 
-export interface KeyNavParts {
+interface KeyNavParts {
   /** The panel: its keys, its fields' focus. */
   root: HTMLElement;
   /** The table of contents at its left. */
@@ -302,7 +302,7 @@ export class KeyNav {
 }
 
 /** Scroll `view` (only it) so that `el` shows whole, as little as it takes. */
-export function reveal(view: HTMLElement, el: HTMLElement): void {
+function reveal(view: HTMLElement, el: HTMLElement): void {
   const box = view.getBoundingClientRect();
   const r = el.getBoundingClientRect();
   if (box.height === 0) return;

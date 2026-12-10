@@ -7,11 +7,10 @@
  * and for the screen-space check, where the background sits on the desktop (`background.screen`).
  */
 import type { ViewLeaf } from '../split-view';
-import { BACKGROUND_FRAME_ID } from '../background-page';
 import { terminalsRedrawnOverBackground } from '../settings';
-import { bufferText, until } from '../harness/wait';
+import { bufferText, pause, until } from '../harness/wait';
 import { desktopInWindow, heardGeometry, onScreenSpaceFrame, screenGeometry, screenSpaceFollowState, screenSpaceOff, setScreenSpaceFollowing, type ScreenGeometry } from '../screen-space';
-import { BACKGROUND_BOX_ID, windowBackground } from '../background-page';
+import { BACKGROUND_BOX_ID, BACKGROUND_FRAME_ID, windowBackground } from '../background-page';
 
 /** What the check's page says of itself. */
 interface PageReport {
@@ -180,7 +179,7 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
     };
     await until(done, `the background page's report for ${tag}`, ms);
     // Time for the navigation, refused or not, to have reached the server.
-    if (nav) await new Promise((r) => setTimeout(r, 2000));
+    if (nav) await pause(2000);
   }
   if (params.scrollBottom === true) {
     for (const leaf of leaves()) leaf.terminal.scrollToBottom();
@@ -191,7 +190,7 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
   if (params.tryFocus === true && f) {
     f.focus();
     f.contentWindow?.focus();
-    await new Promise((r) => setTimeout(r, 300));
+    await pause(300);
   }
   const area = document.getElementById('termpaper-root')?.getBoundingClientRect();
   const hits: boolean[] = [];
@@ -203,8 +202,8 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
   }
   const saw = serverSaw(leaves(), typeof params.serverPane === 'number' ? params.serverPane : undefined);
   const style = f ? getComputedStyle(f) : null;
-  // The box that clips the frame and stacks it under the window's content (since 2026-11-22 the z-index
-  // is the box's, the frame inside it).
+  // The box that clips the frame and stacks it under the window's content (the z-index is the box's,
+  // the frame inside it).
   const box = f?.parentElement ?? null;
   const boxStyle = box ? getComputedStyle(box) : null;
   const report = tag ? reports.get(tag) ?? null : null;
@@ -269,7 +268,7 @@ export async function backgroundPoints(all: Leaves, params: Record<string, unkno
     if (!frame()) throw new Error('no background page');
     await until(() => document.documentElement.classList.contains('tp-background-page') || null, 'the background page to show', 10_000);
   }
-  // Every terminal drawn again first, then a moment: WebKitGTK's snapshot of the window (perfbox's) at times
+  // Every terminal drawn again first, then a moment: WebKitGTK's snapshot of the window (on Linux) at times
   // still had a terminal's drawing from before the page showed, which the screen did not.
   for (const leaf of leaves()) {
     leaf.terminal.refresh(0, leaf.terminal.rows - 1);
@@ -277,7 +276,7 @@ export async function backgroundPoints(all: Leaves, params: Record<string, unkno
     strip?.refresh(0, strip.rows - 1);
   }
   await twoFrames();
-  await new Promise((r) => setTimeout(r, 250));
+  await pause(250);
   const points: { what: string; x: number; y: number }[] = [];
   leaves().forEach((leaf, i) => {
     const r = leaf.container.getBoundingClientRect();
@@ -335,7 +334,7 @@ function imagePart(value: string): [number, number] | null {
  */
 export async function backgroundScreen(leaves: Leaves, params: Record<string, unknown>) {
   const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : 5000;
-  // With `refresh`, every terminal drawn again first, for a snapshot: WebKitGTK's (perfbox's) had a
+  // With `refresh`, every terminal drawn again first, for a snapshot: WebKitGTK's (on Linux) had a
   // terminal's drawing from before its background changed, opaque, which its screen did not (seen).
   if (params.refresh === true) {
     for (const leaf of leaves()) {
@@ -344,7 +343,7 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
       strip?.refresh(0, strip.rows - 1);
     }
     await twoFrames();
-    await new Promise((r) => setTimeout(r, 250));
+    await pause(250);
   }
   const keyOf = (g: ScreenGeometry | null) => (g ? JSON.stringify(g) : '');
   const paneIndex = typeof params.pane === 'number' ? params.pane : null;
@@ -442,7 +441,6 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
   };
 }
 
-
 /** One frame the page drew while traced: when (ms since 1970), and the place its picture followed. */
 interface TracedFrame {
   t: number;
@@ -519,16 +517,15 @@ export function backgroundTrace(params: Record<string, unknown>) {
   const lags: number[] = [];
   const latencies: number[] = [];
   const leads: number[] = [];
+  // Along the move's direction (signed: negative is ahead of the window).
+  const dir = Math.sign((timeline[timeline.length - 1]!.x - timeline[0]!.x) || 1);
   for (const f of frames) {
     if (f.t < start || f.t > end) continue;
     // Shown a frame after it is drawn: against where the window is then.
     const real = at(f.t + frameMs);
     if (!real) continue;
     const dx = (real.x - f.x) / f.unitsPerCss;
-    const dy = (real.y - f.y) / f.unitsPerCss;
-    // Along the move's direction (signed: negative is ahead of the window).
-    const dir = Math.sign((timeline[timeline.length - 1]!.x - timeline[0]!.x) || 1);
-    lags.push(dir * dx + 0 * dy);
+    lags.push(dir * dx);
     if (f.heardAt) latencies.push(f.t - f.heardAt);
     leads.push(dir * (f.x - f.heardX) / f.unitsPerCss);
   }
@@ -583,19 +580,22 @@ async function dragFrame(): Promise<Record<string, unknown>> {
   let during = 0;
   for (let i = 1; i <= 20; i++) {
     f.style.width = `${start - i * 6}px`;
-    await new Promise((r) => setTimeout(r, 40));
+    await pause(40);
     if (i === 10) during = (await remakes()) - before;
   }
   during = Math.max(during, (await remakes()) - before);
-  await new Promise((r) => setTimeout(r, 1000));
+  await pause(1000);
   const after = (await remakes()) - before - during;
   f.style.width = was;
-  await new Promise((r) => setTimeout(r, 600));
+  await pause(600);
   return { remadeDuringDrag: during, remadeAfterDrag: after };
 }
 
 /** `value`'s field at a dotted path (`info.extra.sun.alt`). */
 const field = (value: unknown, path: string): unknown => path.split('.').reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), value);
+
+/** Answers kept by name (`remember`), for a later one to be compared with (`sameAs`). */
+const remembered = new Map<string, Record<string, unknown>>();
 
 /**
  * The GPU backgrounds' check (harness/checks/gpu-backgrounds.json): the page's frames over `sampleMs`
@@ -607,14 +607,9 @@ const field = (value: unknown, path: string): unknown => path.split('.').reduce<
  * that page to answer, shown. With `hidden`, the window is first taken for minimized or shown again, as
  * main.ts does at a resize (background-page.ts `setMinimized`). `want`: the fields (dotted paths) and the
  * values they must have, as background.state's.
- */
-/** Answers kept by name (`remember`), for a later one to be compared with (`sameAs`). */
-const remembered = new Map<string, Record<string, unknown>>();
-
-/**
- * The page's stats over a sample (`statsOnce`); with `until: true`, sampled again and again until they
- * match `want` or `timeoutMs` has passed (for what the page takes a while to have, a plant's planned life),
- * the last sample returned either way.
+ *
+ * With `until: true`, sampled again and again until it matches `want` or `timeoutMs` has passed (for what the
+ * page takes a while to have, a plant's planned life), the last sample returned either way.
  */
 export async function backgroundStats(params: Record<string, unknown>) {
   if (params.until !== true) return statsOnce(params);
@@ -631,7 +626,7 @@ export async function backgroundStats(params: Record<string, unknown>) {
       return null;
     });
     if (got && (got.matches || performance.now() >= end)) return got;
-    await new Promise((r) => setTimeout(r, 500));
+    await pause(500);
   }
 }
 
@@ -646,7 +641,7 @@ async function statsOnce(params: Record<string, unknown>) {
     return s && (!page || s.info?.page === page) && (params.hidden === true || shown()) ? s : null;
   }, `the background page${page ? ` ${page}` : ''} to answer`, ms, 250);
   const dragged = params.drag === true ? await dragFrame() : null;
-  await new Promise((r) => setTimeout(r, sample));
+  await pause(sample);
   const second = await askStats();
   if (!second) throw new Error('the background page stopped answering');
   const seconds = Math.max(0.001, (second.at - first.at) / 1000);

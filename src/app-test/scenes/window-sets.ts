@@ -185,14 +185,14 @@ export async function windowSetUpdate(ctx: Ctx): Promise<SceneResult> {
 export async function windowSetLoad(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('windowSetLoad');
   const name = setName('load');
-  const window = (member: string, pane: string, x: number, history: string, lastCommand: string) => ({
+  const setWindow = (member: string, pane: string, x: number, history: string, lastCommand: string) => ({
     member,
     layout: { version: 1, id: member, bounds: { x, y: SIDE.y, width: 600, height: 400, maximized: false }, activeTab: 0, tabs: [{ shellName: 'cmd', focusedPane: pane, root: cmdPane(pane, lastCommand) }] },
     scrollback: { [pane]: `${history}\r\n` },
   });
   await invoke('write_config', {
     path: `window-sets/${name}.json`,
-    data: JSON.stringify({ version: 1, name, autoUpdate: false, lastLoaded: 1, windows: [window('m1', 'pa', SIDE.x - 300, 'FROM-SET-ONE', 'echo typed-not-run'), window('m2', 'pb', SIDE.x, 'FROM-SET-TWO', 'ver')] }),
+    data: JSON.stringify({ version: 1, name, autoUpdate: false, lastLoaded: 1, windows: [setWindow('m1', 'pa', SIDE.x - 300, 'FROM-SET-ONE', 'echo typed-not-run'), setWindow('m2', 'pb', SIDE.x, 'FROM-SET-TWO', 'ver')] }),
   });
   const load = async () => {
     await openManager(ctx);
@@ -303,13 +303,13 @@ export async function restoreLastState(_ctx: Ctx): Promise<SceneResult> {
 export async function windowSetLoadAtOnce(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('windowSetLoadAtOnce');
   const name = setName('at-once');
-  const window = (member: string, pane: string, x: number) => ({
+  const setWindow = (member: string, pane: string, x: number) => ({
     member,
     layout: { version: 1, id: member, bounds: { x, y: SIDE.y, width: 600, height: 400, maximized: false }, activeTab: 0, tabs: [{ shellName: 'cmd', focusedPane: pane, root: cmdPane(pane) }] },
   });
   await invoke('write_config', {
     path: `window-sets/${name}.json`,
-    data: JSON.stringify({ version: 1, name, autoUpdate: false, lastLoaded: 1, windows: [window('m1', 'pa', SIDE.x - 300), window('m2', 'pb', SIDE.x)] }),
+    data: JSON.stringify({ version: 1, name, autoUpdate: false, lastLoaded: 1, windows: [setWindow('m1', 'pa', SIDE.x - 300), setWindow('m2', 'pb', SIDE.x)] }),
   });
   const before = await windowLabels();
   try {

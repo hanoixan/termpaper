@@ -22,12 +22,15 @@ export function write(terminal: Terminal, data: string): Promise<void> {
 /** The vendored WebGL renderer draws: a true-color red background shows red. */
 export async function webglSmoke(): Promise<SceneResult> {
   const { terminal, host } = makeTestTerminal();
-  await write(terminal, '\x1b[48;2;255;0;0m    \x1b[0m');
-  await nextFrames(3);
-  const cell = deviceCell(terminal);
-  const p = readCanvasPixels(rendererCanvas(terminal), Math.floor(cell.width * 1.5), Math.floor(cell.height / 2), 1, 1);
-  terminal.dispose();
-  host.remove();
-  const passed = p[0] === 255 && p[1] === 0 && p[2] === 0;
-  return { name: 'webglSmoke', passed, detail: `pixel ${[...p]}` };
+  try {
+    await write(terminal, '\x1b[48;2;255;0;0m    \x1b[0m');
+    await nextFrames(3);
+    const cell = deviceCell(terminal);
+    const p = readCanvasPixels(rendererCanvas(terminal), Math.floor(cell.width * 1.5), Math.floor(cell.height / 2), 1, 1);
+    const passed = p[0] === 255 && p[1] === 0 && p[2] === 0;
+    return { name: 'webglSmoke', passed, detail: `pixel ${[...p]}` };
+  } finally {
+    terminal.dispose();
+    host.remove();
+  }
 }

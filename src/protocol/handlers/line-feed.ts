@@ -92,9 +92,9 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   /** Failures a program's content causes, each kind logged once a minute (src/log.ts LogThrottle). */
   private readonly failures = new LogThrottle(60000);
   readonly commands = ['c', 'x:i', 'e:i'] as const;
-  private items = new Map<string, ContentItem>();
+  private readonly items = new Map<string, ContentItem>();
   private nextId = 0;
-  private onMessage = (event: MessageEvent) => this.pageMessage(event);
+  private readonly onMessage = (event: MessageEvent) => this.pageMessage(event);
   private readonly audioResolver: { dispose(): void } | undefined;
   private readonly freeze: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   private readonly picture: (still: Still | null) => Promise<HTMLElement>;
@@ -107,8 +107,8 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   private disposed = false;
 
   constructor(
-    private segments: SegmentManager,
-    private ctx: HandlerContext,
+    private readonly segments: SegmentManager,
+    private readonly ctx: HandlerContext,
     audio?: Pick<AudioPages, 'addResolver'>,
     private readonly options: LineFeedOptions = {},
   ) {
@@ -344,7 +344,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
    * Spec 2.2: the frame stays in place, talking to no one, until its still is
    * ready; then the still replaces it and the frame is destroyed. Content
    * that has not loaded is given LOAD_WAIT_MS first. Content removed
-   * meanwhile (closed, erased, trimmed) gets no still (review focus 2).
+   * meanwhile (closed, erased, trimmed) gets no still.
    */
   private async freezeItem(item: ContentItem): Promise<void> {
     // Its frame runs until the still is ready: it stays a live page (ending) until then (RFC 3.8).
@@ -488,6 +488,11 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     state.busy = true;
     const wait = Math.max(0, state.last + TINT_INTERVAL_MS - Date.now());
     setTimeout(() => {
+      // The pane went while the snapshot waited its turn.
+      if (this.disposed) {
+        state.busy = false;
+        return;
+      }
       state.last = Date.now();
       this.renderTint(element, size).then((still) => {
         if (still && this.items.get(item.id) === item && item.element === element) this.segments.setTint(item.id, still);

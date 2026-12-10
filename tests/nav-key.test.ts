@@ -4,6 +4,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { focusedFrameOf } from '../src/frame-focus';
 import { SplitViewTree } from '../src/split-view';
+import { APP_ACTION_EVENT } from '../src/app-actions';
 
 function frame(): HTMLIFrameElement {
   const f = document.createElement('iframe');
@@ -50,14 +51,15 @@ describe('page keyboard shortcuts (_nav_key) count only from the page with the k
     const page = frame();
     const view = treeShowing(page);
     const keys = vi.fn();
-    document.addEventListener('keydown', keys);
+    document.addEventListener(APP_ACTION_EVENT, keys);
     navKey(page.contentWindow!, 'F11');
     expect(keys).not.toHaveBeenCalled();
     Object.defineProperty(document, 'activeElement', { value: page, configurable: true });
     navKey(page.contentWindow!, 'F11');
     expect(keys).toHaveBeenCalledTimes(1);
+    expect((keys.mock.calls[0]![0] as CustomEvent).detail).toBe('toggleMaximized');
     delete (document as { activeElement?: unknown }).activeElement;
-    document.removeEventListener('keydown', keys);
+    document.removeEventListener(APP_ACTION_EVENT, keys);
     end(view);
   });
 
@@ -65,12 +67,13 @@ describe('page keyboard shortcuts (_nav_key) count only from the page with the k
     const page = frame();
     const trees = [treeShowing(null), treeShowing(page), treeShowing(null)];
     const keys = vi.fn();
-    document.addEventListener('keydown', keys);
+    document.addEventListener(APP_ACTION_EVENT, keys);
     Object.defineProperty(document, 'activeElement', { value: page, configurable: true });
     navKey(page.contentWindow!, 'F11');
     expect(keys).toHaveBeenCalledTimes(1);
+    expect((keys.mock.calls[0]![0] as CustomEvent).detail).toBe('toggleMaximized');
     delete (document as { activeElement?: unknown }).activeElement;
-    document.removeEventListener('keydown', keys);
+    document.removeEventListener(APP_ACTION_EVENT, keys);
     for (const t of trees) end(t);
   });
 });

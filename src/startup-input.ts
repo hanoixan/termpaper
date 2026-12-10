@@ -18,6 +18,7 @@ export class StartupInput {
   private phase: 'initial' | 'awaiting-start' | 'awaiting-end' | 'awaiting-prompt' | 'typed' | 'done';
   private readonly initial: string | null;
   private readonly typed: string | null;
+  private readonly quietMs: number;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -29,8 +30,6 @@ export class StartupInput {
     this.quietMs = opts.quietMs;
     this.phase = this.initial ? 'initial' : this.typed ? 'typed' : 'done';
   }
-
-  private readonly quietMs: number;
 
   /** The shell's output arrived: what is due waits for it to go quiet again. */
   output(): void {

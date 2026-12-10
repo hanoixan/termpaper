@@ -36,7 +36,7 @@ import type { Scene } from '../../harness/runner';
 import { log } from '../../log';
 
 /**
- * Suites by the name given to --self-test. Later tasks append scenes.
+ * Suites by the name given to --self-test.
  * @internal Exported for its tests.
  */
 export const SUITES: Record<string, Scene[]> = {

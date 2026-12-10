@@ -18,8 +18,8 @@
  * - the main thread's time, and how many times, in each of: the scroll bar's draws; the mini split's
  *   sync with its pane (opening it included), and its own steps: open, fill (the pane's screen written
  *   to it), place, its wheel handler, close; xterm's parsing (each terminal's `_innerWrite`); xterm's
- *   renders (each pane's and mini split's `_renderRows`, the WebGL draw included); xterm's wheel handling (a flood of momentum wheel events shows here and in the
- *   wheel count); making a WebGL context (a pane's or a mini split's addon); xterm's texture atlas
+ *   renders (each pane's and mini split's `_renderRows`, the WebGL draw included); xterm's wheel handling (a
+ *   flood of momentum wheel events shows here and in the wheel count); making a WebGL context (a pane's or a mini split's addon); xterm's texture atlas
  *   being made again (`_refreshCharAtlas`) and glyphs drawn into it (`_drawToCache`); a freeze's
  *   capture (src/freeze, the macOS snapshot included);
  * - WebGL contexts lost, wheel and scroll events;

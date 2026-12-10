@@ -1,4 +1,3 @@
-import { invoke } from '../../invoke';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { SceneResult } from '../../harness/runner';
 import { createTerminal, windowContexts } from '../../terminal';
@@ -18,11 +17,16 @@ const SOLID = `<script>termpaper.canvas.then((c) => {
 /** A pane on a PaneRenderer, as the app's: a canvas texture over rows 0-1, cols 0-3, and red cells on row 4. */
 async function drawnPane(): Promise<TestPane> {
   const pane = await makeTestPane(40, 8, { controlled: true });
-  await pane.send(`cv;k=${KEY};v=1;w=16;h=16`, SOLID);
-  await pane.send(`td;k=${KEY};t=1;v=1;r=2;c=4;a=stretch`);
-  await pane.send(`dr;k=${KEY};t=1`);
-  await pane.feed('\x1b[5;1H\x1b[48;2;255;0;0m    \x1b[0m');
-  await pane.settle();
+  try {
+    await pane.send(`cv;k=${KEY};v=1;w=16;h=16`, SOLID);
+    await pane.send(`td;k=${KEY};t=1;v=1;r=2;c=4;a=stretch`);
+    await pane.send(`dr;k=${KEY};t=1`);
+    await pane.feed('\x1b[5;1H\x1b[48;2;255;0;0m    \x1b[0m');
+    await pane.settle();
+  } catch (err) {
+    pane.dispose(); // the scene never gets the pane to dispose
+    throw err;
+  }
   return pane;
 }
 
@@ -185,6 +189,8 @@ export async function minimizeKeepsPtySize(): Promise<SceneResult> {
   const pane = createTerminal(host);
   const resizes: string[] = [];
   let minimizedAt = 0;
+  let windowResizes = 0;
+  const onWindowResize = () => windowResizes++;
   const sub = pane.terminal.onResize(({ cols, rows }) => {
     const when = minimizedAt ? `+${(performance.now() - minimizedAt).toFixed(0)}ms` : 'before';
     resizes.push(`${cols}x${rows} ${when} (window ${innerWidth}x${innerHeight}, hidden ${document.hidden})`);
@@ -195,8 +201,6 @@ export async function minimizeKeepsPtySize(): Promise<SceneResult> {
     notes.push(`before ${before} (window ${innerWidth}x${innerHeight})`);
     resizes.length = 0;
     minimizedAt = performance.now();
-    let windowResizes = 0;
-    const onWindowResize = () => windowResizes++;
     addEventListener('resize', onWindowResize);
     await show(null, SW.SHOWMINNOACTIVE);
     await sleep(3000);
@@ -210,6 +214,7 @@ export async function minimizeKeepsPtySize(): Promise<SceneResult> {
   } catch (e) {
     failures.push(String(e));
   } finally {
+    removeEventListener('resize', onWindowResize);
     sub.dispose();
     pane.terminal.dispose();
     host.remove();

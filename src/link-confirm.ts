@@ -1,9 +1,9 @@
 /**
  * Termpaper's question before it opens a link whose scheme it does not open at once (links.ts): a dialog over
  * the window, in the window set manager's look, with the link (for a file: link, the real path it resolves
- * to), its scheme, Open and Cancel. Cancel has the
- * keyboard, so an Enter typed on is no Open; Escape and a press outside the dialog cancel too. One question
- * at a time: a new one cancels the one before. The keyboard goes back where it was when it closes.
+ * to), its scheme, Open and Cancel. Cancel has the keyboard, so an Enter typed on is no Open; Escape and a
+ * press outside the dialog cancel too. One question at a time: a new one cancels the one before. The keyboard
+ * goes back where it was when it closes.
  */
 
 /** The question showing now: its answer, given when it goes. */

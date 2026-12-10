@@ -44,13 +44,13 @@ type AddResult =
   | { kind: 'refused'; message: Message };
 
 export class MultipartAssembler {
-  private transfers = new Map<string, Transfer>();
+  private readonly transfers = new Map<string, Transfer>();
 
   /**
    * `frameBytes`: the framing around each part's body in the direction assembled (the terminal: output).
    * `blobRoom`: where a blob's bytes are counted as they arrive; absent, they are not.
    */
-  constructor(private frameBytes = OUTPUT_FRAME_BYTES, private blobRoom?: BlobRoom) {}
+  constructor(private readonly frameBytes = OUTPUT_FRAME_BYTES, private readonly blobRoom?: BlobRoom) {}
 
   /**
    * One part (RFC 3.6): `p` on every part but the last, `q` on every part but the first. A part

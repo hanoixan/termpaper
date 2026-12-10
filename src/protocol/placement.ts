@@ -38,7 +38,7 @@ export interface Blend {
 const START = (n: number): Edge => ({ from: 'start', n });
 const END = (n: number): Edge => ({ from: 'end', n });
 
-/** The defaults per side (RFC 8.2): `ct=0`, `cl=0`, `cr=-0`; `cb` has none. */
+/** Blending when a `c` gives none of its keys (RFC 8.4, 9.3). */
 export const DEFAULT_BLEND: Blend = { mask: { kind: 'any' }, noFg: false, tint: false, scale: 'fit', justify: 'cc' };
 
 /** What `cb=rows-1` with every other key at its default places: today's `h=rows`, and old carried content. */

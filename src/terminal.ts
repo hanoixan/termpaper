@@ -1,5 +1,9 @@
+/**
+ * A pane's xterm terminal: made with Termpaper's options, fonts and keys, its WebGL renderer (pane-renderer.ts),
+ * and fitted to its box whenever that resizes.
+ */
 import { followDrawing, noteWritten, onEveryDrawing } from './late-frames';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { attachLinks } from './links';
@@ -58,7 +62,7 @@ let conptyBuild: number | null = null;
  * scrollback, moving the screen's lines down under ConPTY, whose screen keeps its top: the line editor's
  * next redraw, by ConPTY's absolute cursor moves, landed on a row xterm had filled with an older line and
  * left that line's tail beside it (the soak's stale characters, 2026-11-13: a pty capture replayed through
- * xterm drew 10 of 55 cycles wrong, as the soak saw them, scripts/repro/pty-capture.mjs).
+ * xterm drew 10 of 55 cycles wrong, as the soak saw them).
  */
 export function setConptyBuild(build: number | null): void {
   conptyBuild = build;
@@ -74,7 +78,7 @@ export function terminalOptions(build: number | null): { windowsPty?: { backend:
  * JSON) only when it changed. A new theme puts back the colors a program set (OSC 4, 10, 11, 12), which
  * the overrides apply to, so a change of the overrides alone must leave it.
  */
-export function applyColors(terminal: Terminal, theme: import('@xterm/xterm').ITheme, themeText: string, transform: ((rgb: number) => number) | undefined): void {
+export function applyColors(terminal: Terminal, theme: ITheme, themeText: string, transform: ((rgb: number) => number) | undefined): void {
   terminal.setColorTransform(transform);
   if (JSON.stringify(terminal.options.theme) !== themeText) terminal.options.theme = theme;
 }
@@ -82,7 +86,7 @@ export function applyColors(terminal: Terminal, theme: import('@xterm/xterm').IT
 export function createTerminal(
   container: HTMLElement,
   onAccelerator?: (event: KeyboardEvent) => boolean,
-  theme?: import('@xterm/xterm').ITheme,
+  theme?: ITheme,
   transparentBackground = false,
   padding = 0,
   font: { family: string; size: number } = { family: DEFAULT_FONT_FAMILY, size: DEFAULT_FONT_SIZE },

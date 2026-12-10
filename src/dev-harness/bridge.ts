@@ -33,7 +33,7 @@ import { emit, emitTo } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TabManager } from '../tab-manager';
 import type { ViewLeaf } from '../split-view';
-import { bufferText, until } from '../harness/wait';
+import { bufferText, pause, until } from '../harness/wait';
 import { sendInput } from '../input-progress';
 import { listShells, shellsChanged } from '../shell-picker';
 import { getSettings, updateSettingSaved, type Settings } from '../settings';
@@ -407,7 +407,7 @@ async function paneWheel(leaf: ViewLeaf, params: Params) {
   const listening = leaf.terminal.onData((d) => sent.push(d));
   try {
     for (const [i, deltaY] of deltas.entries()) {
-      if (i && interval) await new Promise((resolve) => setTimeout(resolve, interval));
+      if (i && interval) await pause(interval);
       screen.dispatchEvent(new WheelEvent('wheel', {
         deltaY, deltaMode, ctrlKey: params.ctrl === true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true,
       }));
@@ -845,13 +845,14 @@ function paneMenuMuted(leaf: ViewLeaf) {
   return { muted, ready };
 }
 
+/** The page's device pixel ratio as it loaded: the engine's own zoom (Ctrl+= in the browser) would change it. */
+const LOADED_RATIO = typeof window === 'undefined' ? 1 : window.devicePixelRatio;
+
 /**
  * Pane `leaf`'s input to its pages (RFC 7.4): its scroll position (and whether it is scrolled back), what has the keyboard (its terminal, or
  * content `n`'s frame), and each content item's state: the key page's outline, its shield shown, its frame
  * focused. A canvas page that is the key page outlines the pane's screen (`canvasKeyPage`).
  */
-/** The page's device pixel ratio as it loaded: the engine's own zoom (Ctrl+= in the browser) would change it. */
-const LOADED_RATIO = typeof window === 'undefined' ? 1 : window.devicePixelRatio;
 
 function inputState(leaf: ViewLeaf) {
   const b = leaf.terminal.buffer.active;
@@ -917,13 +918,13 @@ async function edgeHandles(leaf: ViewLeaf) {
   const shown = (edge: string) => pane.querySelector<HTMLElement>(`.edge-pull.${edge}.edge-pull-shown`);
   const opacity = async (x: number, y: number, edge: string) => {
     moveTo(x, y);
-    await new Promise((done) => setTimeout(done, FADE_MS));
+    await pause(FADE_MS);
     const h = shown(edge);
     return h ? round(Number(getComputedStyle(h).opacity)) : 0;
   };
   const measure = async (edge: 'top' | 'right', near: { x: number; y: number }, gap: { x: number; y: number } | null, inside: { x: number; y: number }) => {
     moveTo(middle.x, middle.y);
-    await new Promise((done) => setTimeout(done, FADE_MS));
+    await pause(FADE_MS);
     moveTo(near.x, near.y);
     // Not shown: what was under the mouse, and the pane's box, say why.
     const under = document.elementFromPoint(near.x, near.y);
@@ -963,9 +964,6 @@ async function edgeHandles(leaf: ViewLeaf) {
       && (top.beyond === null || top.beyond === 0.5) && (right.beyond === null || right.beyond === 0.5),
   };
 }
-
-/** Waits `ms`. */
-const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /**
  * The title bar's buttons: the gear's gap to the strip's right end (the room the frame keeps there aside),
@@ -1652,8 +1650,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       // The settings with the platform's default are absent until set; null unsets one again.
       if (!(key in out.settings()) && !PLATFORM_DEFAULT_SETTINGS.includes(key)) throw new Error(`no setting ${key}`);
       // Answered once settings.json is written: a Termpaper stopped right after (the soak's setup, which
-      // starts it again to take them) must find them there. Run 6 on WSL lost alwaysAllowContent so, and
-      // every program waited on its consent prompt.
+      // starts it again to take them) must find them there. Answered before, a run on WSL lost a
+      // consent setting so, and every program waited on its consent prompt.
       await out.setSetting(key as keyof Settings, params.value === null ? undefined : params.value);
       return out.settings()[key as keyof Settings] ?? null;
     }
@@ -1702,7 +1700,7 @@ async function shellIconFacts(params: Record<string, unknown>): Promise<Record<s
   }
   const shell = (await listShells()).find((s) => s.name === name);
   // The tabs' icons follow the list a moment later (tab-manager.ts showShellIcon).
-  await new Promise((r) => setTimeout(r, 300));
+  await pause(300);
   const svg = await invoke<string | null>('read_config', { path });
   const prefix = 'data:image/svg+xml;base64,';
   const url = typeof shell?.iconUrl === 'string' ? shell.iconUrl : null;

@@ -42,13 +42,7 @@ import { LEAVE_MS, MIN_EDGE_INSET_PX, platformScrollBar, SCROLL_LINGER_MS } from
 async function bottomRows(pane: HTMLElement, rows: number): Promise<ImageData> {
   const screen = pane.querySelector('.xterm-screen')!.getBoundingClientRect();
   const cell = screen.height / rows;
-  const clip = { x: screen.left, y: screen.bottom - 4 * cell, width: screen.width, height: 3 * cell, scale: 1 };
-  const { data } = await cdp<{ data: string }>('Page.captureScreenshot', { format: 'png', clip });
-  const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], { type: 'image/png' }));
-  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-  const g = canvas.getContext('2d')!;
-  g.drawImage(bitmap, 0, 0);
-  return g.getImageData(0, 0, bitmap.width, bitmap.height);
+  return pixelsIn({ x: screen.left, y: screen.bottom - 4 * cell, width: screen.width, height: 3 * cell });
 }
 
 /** A `size` px square PNG all of one color. */
@@ -83,13 +77,7 @@ function pixelsNot(img: ImageData, rgb: [number, number, number], tolerance: num
 async function upperRows(pane: HTMLElement, rows: number): Promise<ImageData> {
   const screen = pane.querySelector('.xterm-screen')!.getBoundingClientRect();
   const cell = screen.height / rows;
-  const clip = { x: screen.left, y: screen.top, width: screen.width, height: 10 * cell, scale: 1 };
-  const { data } = await cdp<{ data: string }>('Page.captureScreenshot', { format: 'png', clip });
-  const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], { type: 'image/png' }));
-  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-  const g = canvas.getContext('2d')!;
-  g.drawImage(bitmap, 0, 0);
-  return g.getImageData(0, 0, bitmap.width, bitmap.height);
+  return pixelsIn({ x: screen.left, y: screen.top, width: screen.width, height: 10 * cell });
 }
 
 /** The pixels that differ by more than `tolerance` levels in a channel, and where (x0,y0)-(x1,y1), in device pixels of the clip. */

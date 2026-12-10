@@ -8,9 +8,9 @@
  * inactive window's where the platform has one of its own (Windows' accent, KDE's Inactive group). It
  * colors the title bar row, and the pane bars as its tabs are colored (the focused pane's bar in the
  * active tab's color, which it joins under the strip; pane-header.css): the dividers and the Settings
- * panel keep Termpaper's palette. The tabs, their hover and the active tab are worked out from it, and the text and icons on it
- * take a color that reads on each (WCAG's contrast ratio, `MIN_TEXT_CONTRAST`), as the `--tp-chrome-*`
- * tokens (src/styles/tokens.css).
+ * panel keep Termpaper's palette. The tabs, their hover and the active tab are worked out from it, and the
+ * text and icons on it take a color that reads on each (WCAG's contrast ratio, `MIN_TEXT_CONTRAST`), as the
+ * `--tp-chrome-*` tokens (src/styles/tokens.css).
  *
  * Under Settings' Theme Light or Dark the platform's color is its color for that mode where it has one
  * (Windows' and macOS's, the window being given the mode: src-tauri/src/theme.rs), else the palette's bar

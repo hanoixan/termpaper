@@ -19,6 +19,7 @@ import type { Terminal } from '@xterm/xterm';
 import type { ViewLeaf } from '../split-view';
 import { applyColorOverrides, type Settings } from '../settings';
 import { readCanvasPixels, rendererCanvas } from '../canvas/self-test/pixels';
+import { pause } from '../harness/wait';
 
 /** The sixteen ANSI colors as Termpaper's theme has them (settings.ts ANSI_BASE): red and blue here. */
 const ANSI_RED = '#cd0000';
@@ -148,14 +149,13 @@ function themeEvents(t: Terminal): { onChangeColors(listener: () => void): { dis
 
 /** Watch `t`'s renders and color changes from now on (their times only). */
 function watch(t: Terminal): Times {
-  let times = watched.get(t);
-  if (times) return times;
-  const fresh: Times = { drawnAt: -1, colorsAt: performance.now() };
-  times = fresh;
+  const known = watched.get(t);
+  if (known) return known;
+  const times: Times = { drawnAt: -1, colorsAt: performance.now() };
   watched.set(t, times);
   // Both emitters go with the terminal, and these listeners with them.
-  renderService(t)?.onRender(() => { fresh.drawnAt = performance.now(); });
-  themeEvents(t)?.onChangeColors(() => { fresh.colorsAt = performance.now(); });
+  renderService(t)?.onRender(() => { times.drawnAt = performance.now(); });
+  themeEvents(t)?.onChangeColors(() => { times.colorsAt = performance.now(); });
   return times;
 }
 
@@ -245,7 +245,7 @@ async function probeTerminal(t: Terminal, settings: Settings) {
         if (!verdict.off.length) break;
       }
       if (performance.now() >= until) break;
-      await new Promise((r) => setTimeout(r, 100));
+      await pause(100);
     }
     if (!repainted) verdict.off.push('not drawn since its colors last changed');
   }

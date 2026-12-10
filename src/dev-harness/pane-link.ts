@@ -14,7 +14,7 @@
  */
 import type { Terminal } from '@xterm/xterm';
 import { actAsUser } from '../trusted';
-import { until } from '../harness/wait';
+import { pause, until } from '../harness/wait';
 
 type Params = Record<string, unknown>;
 
@@ -77,7 +77,7 @@ export async function paneLink(terminal: Terminal, container: HTMLElement, param
     if (drag) fire('mousemove', 1, drag);
     fire('mouseup', 0, drag);
     fire('click', 0, drag);
-    await new Promise((resolve) => setTimeout(resolve, typeof params.settleMs === 'number' ? params.settleMs : 300));
+    await pause(typeof params.settleMs === 'number' ? params.settleMs : 300);
     const left = rectangle() !== null;
     fire('mousemove', 0);
     return { at, dialog: dialogState(), engine, hovered, modifier: held ? (mac ? 'meta' : 'ctrl') : 'none', rectangle: left };

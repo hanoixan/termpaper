@@ -3,7 +3,7 @@
 /* Custom title bar, in the chrome's colors (--tp-chrome-*, src/chrome.ts). A button's width: Termpaper's
    own (.titlebar-btn, the window sets and settings buttons'). The gap between the window sets and settings
    buttons and the window buttons is one of them, beside Termpaper's window buttons and DWM's alike (DWM's
-   are 46 px: a gap of one of those, the frame's default on Windows, left the groups as far apart as before). */
+   are 46 px: a gap of one of those, the frame's default on Windows, keeps the groups as far apart as DWM spaces its own). */
 #titlebar {
   --tp-window-button-width: 28px;
   display: flex;

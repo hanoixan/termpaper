@@ -143,8 +143,8 @@ export function pagePlacement(g: ScreenGeometry): PagePlacement {
   const d = g.desktop;
   const asked = positive(g.pageUnitsPerCss);
   const pk = Math.max(asked, d.width / PAGE_MAX_SIDE, d.height / PAGE_MAX_SIDE, Math.sqrt((d.width * d.height) / PAGE_MAX_AREA));
-  const width = g.desktop.width / pk;
-  const height = g.desktop.height / pk;
+  const width = d.width / pk;
+  const height = d.height / pk;
   const scale = width > 0 ? box.width / width : 1;
   return {
     left: box.left,
@@ -435,7 +435,7 @@ const askers = new Set<string>();
 export function setScreenSpaceWanted(on: boolean, by = 'window'): void {
   if (on) askers.add(by);
   else askers.delete(by);
-  if (askers.size > 0 === wanted) return;
+  if ((askers.size > 0) === wanted) return;
   wanted = askers.size > 0;
   follow();
   // Screen space shown or left: the background goes where it now belongs.

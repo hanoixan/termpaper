@@ -2,7 +2,7 @@
  * Chrome text centered by its capitals' ink, not by its font's ascent and descent. A line of text sits
  * in its line box by the font's ascent and descent, so a font whose ascent is tall for its capitals
  * draws them high: WSL's fallback for Segoe UI (13 and 8 px at 12 px) drew the pane bar's title and the
- * tabs' text 2 to 3.5 px high (hand check 6). The shift is the font's own, as the page lays it out: where a
+ * tabs' text 2 to 3.5 px high. The shift is the font's own, as the page lays it out: where a
  * line of it puts its baseline, and its capitals' height, whatever the line's height.
  */
 
@@ -21,7 +21,7 @@ interface CapMetrics {
  * How far down to move a line of text so its capitals' ink is centered in its line: the line's height
  * cancels out, (descent - ascent + capital) / 2, to the nearest whole pixel (a half pixel's move drew
  * the text's edges differently from one shot to the next); none where it is off by less than a pixel
- * already. Toward 0 instead left the Mac's 1.8 px a pixel short, 1.3 px off (hand check 7). 0 where the
+ * already. Toward 0 instead left the Mac's 1.8 px a pixel short, 1.3 px off. 0 where the
  * font cannot be measured.
  * @internal Exported for its tests.
  */

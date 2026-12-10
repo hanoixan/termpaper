@@ -321,10 +321,10 @@ export class PageOptionsArea {
     if (key !== this.address) {
       // The address set: its page is read (again: it may have changed since).
       this.address = key;
-      if (key) forgetManifest(key);
       this.params = [];
       const ask = ++this.asked;
-      if (key && !knownManifest(key)) {
+      if (key) {
+        forgetManifest(key);
         manifestOf(key).then((params) => {
           if (ask !== this.asked) return;
           this.params = params;

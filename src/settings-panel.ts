@@ -214,11 +214,11 @@ export class SettingsPanel {
     // Copy and paste: the question before a multi-line paste (paste-warning.ts), whose a Shift+right click is
     // (pane-right-click.ts), and OSC 52. Copy's and Paste's keys are Settings > Keyboard's.
     const clipboard = this.addGroup('clipboard', 'Clipboard');
-    this.addCheckbox(clipboard, 'warnMultiLinePaste', 'Warn before a multi-line paste', false);
+    this.addCheckbox(clipboard, 'warnMultiLinePaste', 'Warn before a multi-line paste');
     this.addHint(clipboard, 'Asks first when the program has not asked for bracketed paste, so each line would run as it is pasted.');
-    this.addCheckbox(clipboard, 'shiftRightClickToProgram', 'Shift+right-click goes to the program', false);
+    this.addCheckbox(clipboard, 'shiftRightClickToProgram', 'Shift+right-click goes to the program');
     this.addHint(clipboard, "On: Shift+right-click in a pane's text is the program's. On the pane bar it still opens the pane menu.");
-    this.addCheckbox(clipboard, 'programsSetClipboard', 'Programs may set the clipboard', false);
+    this.addCheckbox(clipboard, 'programsSetClipboard', 'Programs may set the clipboard');
     this.addHint(clipboard, 'On: a program may put text on the clipboard (OSC 52), as tmux and Neovim do. It may never read it.');
 
     // The cursor (cursor-style.ts): in the pane with the keyboard, and in the others.
@@ -255,13 +255,13 @@ export class SettingsPanel {
     this.bgPageRows.push(this.addPageOptions(background));
     this.addScreenSpace(background);
     this.bgPageRows.push(
-      this.addCheckbox(background, 'backgroundSoftwareGl', 'Animate without a GPU', false),
+      this.addCheckbox(background, 'backgroundSoftwareGl', 'Animate without a GPU'),
       this.addHint(background, 'Where WebGL is drawn in software (no GPU, or a remote or virtual machine), a page shows a '
         + 'still picture. On: it animates anyway, on the CPU.'),
-      this.addCheckbox(background, 'backgroundSound', 'Backgrounds may react to sound', false),
+      this.addCheckbox(background, 'backgroundSound', 'Backgrounds may react to sound'),
       this.addHint(background, 'On: a page that reacts to sound is given what the system plays, as its loudness in 32 bands, '
         + 'while it shows. Off: nothing is listened to.'),
-      this.addCheckbox(background, 'backgroundPageNetwork', 'Background has network access', false),
+      this.addCheckbox(background, 'backgroundPageNetwork', 'Background has network access'),
       this.addHint(background, 'Off: only the page itself loads, from its folder or address, and nothing else reaches the network. '
         + 'On: it loads as a page does, but keeps no cookies or storage, and shows no frames from other sites.'),
     );
@@ -269,18 +269,18 @@ export class SettingsPanel {
     const panes = this.addGroup('panes', 'Panes');
     // The bar's height follows its text (layout.ts paneHeaderMetrics): 5 pt a 10 px bar, 24 pt a 47 px one.
     this.addSlider(panes, 'paneBarTextSizePt', 'Pane bar text size', PANE_BAR_TEXT_MIN_PT, PANE_BAR_TEXT_MAX_PT, 1, (v) => `${v} pt`);
-    this.addCheckbox(panes, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
-    this.addCheckbox(panes, 'equalizePanes', 'Equal pane sizes on split/close', false);
+    this.addCheckbox(panes, 'paneHeaderHoverOnly', 'Show pane bar only on hover');
+    this.addCheckbox(panes, 'equalizePanes', 'Equal pane sizes on split/close');
     // Dragging the strip's top edge sets it too, up to a pane's rows less 2 (mini-split.ts).
     this.addSlider(panes, 'miniSplitRows', 'Mini split rows', 0, 60, 1, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
     // The panes' scroll bar (scroll-bar.ts): each setting is the platform's until set here.
     this.addSystemCheckbox(panes, 'hideScrollbar', 'Hide scroll bar');
     this.addSlider(panes, 'scrollbarWidth', 'Scroll bar width', MIN_WIDTH_PX, MAX_WIDTH_PX, 1, px);
-    this.addCheckbox(panes, 'rememberCommands', 'Remember previous commands', false);
+    this.addCheckbox(panes, 'rememberCommands', 'Remember previous commands');
     this.addHint(panes, "On: each pane keeps its last 16 commands, from its shell's prompt marks (OSC 133), in the pane menu. Off: none are kept.");
     this.addSlider(panes, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, offOrPercent);
     this.addSlider(panes, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, offOrPercent);
-    this.addCheckbox(panes, 'paneShowsTimeModified', 'Show Time Last Modified', false);
+    this.addCheckbox(panes, 'paneShowsTimeModified', 'Show Time Last Modified');
 
     // The tabs' sizes (tab-look.ts: the strip takes its height from the two fonts), and what they do.
     const tabs = this.addGroup('tabs', 'Tabs');
@@ -289,8 +289,8 @@ export class SettingsPanel {
     // The room above the tabs and left of the first (the strip's height follows), and the tabs' upper corners.
     this.addSlider(tabs, 'tabMargin', 'Tab margin', TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, 1, px);
     this.addSlider(tabs, 'tabCornerRadius', 'Tab corner round', TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, 1, px);
-    this.addCheckbox(tabs, 'viewTabOnHover', 'View tab on hover', false);
-    this.addCheckbox(tabs, 'showTabActivity', 'Show tab activity', false);
+    this.addCheckbox(tabs, 'viewTabOnHover', 'View tab on hover');
+    this.addCheckbox(tabs, 'showTabActivity', 'Show tab activity');
     this.addSelect(tabs, 'spawnBehavior', 'Spawn behavior', [
       { value: 'newWindow', label: 'New Window' },
       { value: 'newTab', label: 'New Tab' },
@@ -308,21 +308,21 @@ export class SettingsPanel {
     ]);
     // Read when Termpaper starts: said, and said plainly while the choice is not this run's frame.
     this.frameHint = this.addHint(win, FRAME_HINT);
-    if (platform.mica) this.addCheckbox(win, 'windowMica', 'Mica backdrop', false);
+    if (platform.mica) this.addCheckbox(win, 'windowMica', 'Mica backdrop');
     this.addChromeColorPicker(win);
     if (platform.systemFrame) this.addHint(win, "In the system frame, the title bar is the system's color.");
-    this.addCheckbox(win, 'hideBarWhenMaximized', 'Hide menu bar when maximized', false);
+    this.addCheckbox(win, 'hideBarWhenMaximized', 'Hide menu bar when maximized');
     this.addHint(win, 'Maximized (on the Mac, full screen or zoomed to fill the screen), the bar with the tabs hides. Rest the mouse at the window\'s top edge to show it.');
 
     const startup = this.addGroup('startup', 'Startup');
     this.addShellSelect(startup);
     this.addShellsFile(startup);
-    this.addCheckbox(startup, 'showLaunchWindow', 'Show launch window at start', false);
-    this.addCheckbox(startup, 'windowAudioStartsMuted', 'Mute at window start', false);
+    this.addCheckbox(startup, 'showLaunchWindow', 'Show launch window at start');
+    this.addCheckbox(startup, 'windowAudioStartsMuted', 'Mute at window start');
 
     // What termpaper.log keeps (applog.rs): warnings and errors, and with this on, what each step did.
     const advanced = this.addGroup('advanced', 'Advanced');
-    this.addCheckbox(advanced, 'detailedLog', 'Detailed log (for bug reports)', false);
+    this.addCheckbox(advanced, 'detailedLog', 'Detailed log (for bug reports)');
     this.addHint(advanced, 'Off: the log keeps warnings and errors. On: what each step did too. Applies at once.');
 
     // Where Termpaper updates itself.
@@ -351,8 +351,8 @@ export class SettingsPanel {
    * Settings' search (the field in the header): with a phrase, only the settings whose label it finds show
    * (settings-search.ts: any of its words, by its stem or a synonym), each with the lines under it (its
    * hint, the font's preview); a section (Color override) shows open with what it finds in it, or whole
-   * where its heading is found, and a block (Settings > Keyboard's) likewise, by its name. Where what is found is in different sections, a divider shows between
-   * them, one between two. An empty phrase shows every setting again, each section as it was.
+   * where its heading is found, and a block (Settings > Keyboard's) likewise, by its name. Where what is
+   * found is in different sections, a divider shows between them, one between two. An empty phrase shows every setting again, each section as it was.
    */
   applySearch(phrase: string): void {
     const terms = searchTerms(phrase);
@@ -599,7 +599,7 @@ export class SettingsPanel {
     const parent = this.addGroup('updates', 'Updates');
     parent.classList.add('settings-updates-section');
     parent.hidden = true;
-    this.addCheckbox(parent, 'checkForUpdates', 'Check for updates at start', false);
+    this.addCheckbox(parent, 'checkForUpdates', 'Check for updates at start');
     const row = document.createElement('div');
     row.className = 'settings-row settings-updates';
     const text = document.createElement('span');
@@ -726,13 +726,12 @@ export class SettingsPanel {
     return hint;
   }
 
-  private addCheckbox(parent: HTMLElement, key: KeysOf<boolean>, label: string, disabled: boolean): HTMLElement {
+  private addCheckbox(parent: HTMLElement, key: KeysOf<boolean>, label: string): HTMLElement {
     const row = document.createElement('div');
     row.className = 'settings-row';
 
     const input = document.createElement('input');
     input.type = 'checkbox';
-    input.disabled = disabled;
     input.className = 'settings-checkbox';
     // Named by its setting, as the dev harness finds it.
     input.dataset.setting = key;
@@ -740,17 +739,9 @@ export class SettingsPanel {
 
     const lbl = document.createElement('span');
     lbl.textContent = label;
-    if (disabled) lbl.className = 'settings-dimmed';
 
     row.appendChild(input);
     row.appendChild(lbl);
-
-    if (disabled) {
-      const badge = document.createElement('span');
-      badge.textContent = 'Coming soon';
-      badge.className = 'settings-badge';
-      row.appendChild(badge);
-    }
 
     input.addEventListener('change', () => {
       this.onChanged(key, input.checked);
@@ -768,7 +759,7 @@ export class SettingsPanel {
    */
   private addScreenSpace(parent: HTMLElement): void {
     const why = this.platform.screenSpaceOff ?? null;
-    const row = this.addCheckbox(parent, 'backgroundScreenSpace', 'Screen space', false);
+    const row = this.addCheckbox(parent, 'backgroundScreenSpace', 'Screen space');
     const input = this.controls.backgroundScreenSpace;
     if (why && input) {
       input.disabled = true;
@@ -1149,14 +1140,8 @@ export class SettingsPanel {
     // As saved: this run's may differ until the next start.
     for (const [id, box] of this.experimentalBoxes) box.checked = settings.experimental[id] === true;
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized', 'showTabActivity', 'equalizePanes', 'backgroundPageNetwork', 'backgroundSound', 'backgroundSoftwareGl'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
-    }
-    if (this.controls.showTabActivity) {
-      this.controls.showTabActivity.checked = settings.showTabActivity;
-    }
-    if (this.controls.equalizePanes) {
-      this.controls.equalizePanes.checked = settings.equalizePanes;
     }
 
     // Sliders
@@ -1214,9 +1199,6 @@ export class SettingsPanel {
     if (this.bgPageUrl && document.activeElement !== this.bgPageUrl) this.bgPageUrl.value = settings.backgroundPageUrl;
     this.loaded = settings;
     this.pageOptions?.show(page ? settings.backgroundPageUrl : '');
-    if (this.controls.backgroundPageNetwork) this.controls.backgroundPageNetwork.checked = settings.backgroundPageNetwork;
-    if (this.controls.backgroundSound) this.controls.backgroundSound.checked = settings.backgroundSound;
-    if (this.controls.backgroundSoftwareGl) this.controls.backgroundSoftwareGl.checked = settings.backgroundSoftwareGl;
     if (this.controls.backgroundScreenSpace) this.controls.backgroundScreenSpace.checked = settings.backgroundScreenSpace && !this.platform.screenSpaceOff;
     this.updateBgOpacityEnabled(page ? !!settings.backgroundPageUrl.trim() : !!settings.backgroundImagePath);
 
@@ -1284,8 +1266,7 @@ export class SettingsPanel {
 
   /**
    * Open the panel. It takes the keyboard (keys meant for it never reach the terminal that had it), its search
-   * selected (settings-keynav.ts: a printable key starts a search), and
-   * while it is open: Esc closes it and goes no further (never to a shell); a press of any button
+   * selected (settings-keynav.ts: a printable key starts a search), and while it is open: Esc closes it and goes no further (never to a shell); a press of any button
    * outside it closes it and goes on to what it lands on; a press in a program's page closes it too.
    */
   open(): void {
