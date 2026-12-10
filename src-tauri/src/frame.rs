@@ -171,7 +171,7 @@ pub fn configure<'a>(
 
 /// Every window gets what the system's frame needs once it is made, whoever made it (`open_window`, or the
 /// frontend: src/window-options.ts builds those for the frame as `configure` does), and its corners as
-/// the platform rounds them (`apply_rounded_corners` in lib.rs), in either frame.
+/// the platform rounds them (`apply_rounded_corners` in window_commands.rs), in either frame.
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("termpaper-frame")
         .on_window_ready(|window| {
@@ -514,6 +514,7 @@ mod windows {
         fn RemoveWindowSubclass(hwnd: isize, proc_: SubclassProc, id: usize) -> i32;
         fn DefSubclassProc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
     }
+    use crate::platform::win::DwmSetWindowAttribute;
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmDefWindowProc(
@@ -525,13 +526,13 @@ mod windows {
         ) -> i32;
         fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
         fn DwmGetWindowAttribute(hwnd: isize, attr: u32, value: *mut Rect, size: u32) -> i32;
-        fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const u32, size: u32) -> i32;
     }
+    use crate::platform::win::{
+        GetSystemMetricsForDpi, GetWindowThreadProcessId, PostMessageW, SetWindowPos,
+    };
     #[link(name = "user32")]
     extern "system" {
         fn GetDpiForWindow(hwnd: isize) -> u32;
-        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
-        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
         fn IsZoomed(hwnd: isize) -> i32;
         fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
         fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
@@ -544,24 +545,11 @@ mod windows {
             title: *const u16,
         ) -> isize;
         fn SetWindowRgn(hwnd: isize, region: isize, redraw: i32) -> i32;
-        fn SetWindowPos(
-            hwnd: isize,
-            after: isize,
-            x: i32,
-            y: i32,
-            cx: i32,
-            cy: i32,
-            flags: u32,
-        ) -> i32;
         fn FillRect(dc: isize, rect: *const Rect, brush: isize) -> i32;
         fn ReleaseCapture() -> i32;
-        fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
         fn GetCursorPos(point: *mut Point) -> i32;
     }
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetCurrentThreadId() -> u32;
-    }
+    use crate::platform::win::GetCurrentThreadId;
     #[link(name = "gdi32")]
     extern "system" {
         fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> isize;
@@ -1284,12 +1272,12 @@ mod windows {
         (monitor_top - client_top).max(0)
     }
 
+    use crate::platform::win::GetClassNameW;
     #[link(name = "user32")]
     extern "system" {
         fn ChildWindowFromPointEx(parent: isize, point: Point, flags: u32) -> isize;
         fn GetParent(hwnd: isize) -> isize;
         fn GetWindowRgn(hwnd: isize, region: isize) -> i32;
-        fn GetClassNameW(hwnd: isize, name: *mut u16, len: i32) -> i32;
         fn SendMessageTimeoutW(
             hwnd: isize,
             msg: u32,
@@ -1631,10 +1619,7 @@ mod windows {
         // Old-style buttons paint their face in COLOR_BTNFACE: the share of the rect that is that color
         // after and was not before (DWM's own hover and pressed looks are other colors, and come and go
         // with the real mouse too, so a plain change would not tell them apart).
-        #[link(name = "user32")]
-        extern "system" {
-            fn GetSysColor(index: i32) -> u32;
-        }
+        use crate::platform::win::GetSysColor;
         const COLOR_BTNFACE: i32 = 15;
         let face = unsafe { GetSysColor(COLOR_BTNFACE) } & 0x00FF_FFFF;
         let near_face = |px: u32| {

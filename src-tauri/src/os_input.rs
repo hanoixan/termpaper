@@ -97,23 +97,21 @@ mod windows {
 
     type EnumProc = unsafe extern "system" fn(isize, isize) -> i32;
 
+    use crate::platform::win::{
+        GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
+        PostMessageW, SetWindowLongPtrW,
+    };
     #[link(name = "user32")]
     extern "system" {
         fn EnumChildWindows(parent: isize, f: EnumProc, data: isize) -> i32;
-        fn GetClassNameW(hwnd: isize, name: *mut u16, len: i32) -> i32;
-        fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
         fn GetKeyboardState(state: *mut u8) -> i32;
         fn SetKeyboardState(state: *const u8) -> i32;
         fn MapVirtualKeyW(code: u32, map: u32) -> u32;
         fn VkKeyScanW(ch: u16) -> i16;
         fn ClientToScreen(hwnd: isize, point: *mut Point) -> i32;
         fn ScreenToClient(hwnd: isize, point: *mut Point) -> i32;
-        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
         fn IsWindowVisible(hwnd: isize) -> i32;
         fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
-        fn GetForegroundWindow() -> isize;
-        fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
-        fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
         fn GetGUIThreadInfo(thread: u32, info: *mut GuiThreadInfo) -> i32;
     }
 

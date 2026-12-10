@@ -732,16 +732,7 @@ fn exec_target() -> PathBuf {
 pub fn listen(app: &tauri::AppHandle) {
     use std::os::windows::ffi::OsStrExt;
     remove_stale_records();
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn CreateEventW(
-            attributes: *const u8,
-            manual: i32,
-            initial: i32,
-            name: *const u16,
-        ) -> isize;
-        fn WaitForSingleObject(handle: isize, ms: u32) -> u32;
-    }
+    use crate::platform::win::{CreateEventW, WaitForSingleObject};
     const INFINITE: u32 = u32::MAX;
     let name: Vec<u16> = std::ffi::OsStr::new(&crate::installer::event_name(std::process::id()))
         .encode_wide()

@@ -33,7 +33,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use portable_pty::{Child, ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize};
 
 /// A Win32 handle, as the crate's other declarations of these functions have it.
-type Handle = isize;
+use crate::platform::win::{
+    GetExitCodeProcess, GetModuleHandleW, Handle, TerminateProcess, WaitForSingleObject, INFINITE,
+    INVALID_HANDLE, STILL_ACTIVE,
+};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -85,6 +88,9 @@ struct SecurityAttributes {
     inherit: i32,
 }
 
+use crate::platform::win::{
+    DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, UpdateProcThreadAttribute,
+};
 extern "system" {
     fn CreatePipe(
         read: *mut Handle,
@@ -93,7 +99,6 @@ extern "system" {
         size: u32,
     ) -> i32;
     fn LoadLibraryExW(name: *const u16, file: Handle, flags: u32) -> Handle;
-    fn GetModuleHandleW(name: *const u16) -> Handle;
     fn GetProcAddress(module: Handle, name: *const u8) -> *const c_void;
     fn WriteFile(
         file: Handle,
@@ -114,25 +119,6 @@ extern "system" {
         startup: *const StartupInfoW,
         info: *mut ProcessInformation,
     ) -> i32;
-    fn InitializeProcThreadAttributeList(
-        list: *mut c_void,
-        count: u32,
-        flags: u32,
-        size: *mut usize,
-    ) -> i32;
-    fn UpdateProcThreadAttribute(
-        list: *mut c_void,
-        flags: u32,
-        attribute: usize,
-        value: *const c_void,
-        size: usize,
-        previous: *mut c_void,
-        returned: *mut usize,
-    ) -> i32;
-    fn DeleteProcThreadAttributeList(list: *mut c_void);
-    fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
-    fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
-    fn TerminateProcess(process: Handle, code: u32) -> i32;
     fn GetProcessId(process: Handle) -> u32;
     fn GetHandleInformation(handle: Handle, flags: *mut u32) -> i32;
     fn GetFileType(file: Handle) -> u32;
@@ -143,9 +129,6 @@ const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
 const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
 const STARTF_USESTDHANDLES: u32 = 0x100;
 const PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: usize = 0x0002_0016;
-const STILL_ACTIVE: u32 = 259;
-const INFINITE: u32 = 0xFFFF_FFFF;
-const INVALID_HANDLE: Handle = -1;
 
 /// portable-pty's flags: the shell starts where the pane's cursor is, sizes come as ConPTY expects
 /// them from a terminal that reflows, and keys arrive in win32-input-mode.

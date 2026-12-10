@@ -395,10 +395,7 @@ fn connect_or_start(channel: &Channel, profile: Option<&Path>) -> Result<Option<
 pub fn say(message: &str) {
     #[cfg(windows)]
     {
-        extern "system" {
-            fn GetStdHandle(which: u32) -> isize;
-            fn AttachConsole(pid: u32) -> i32;
-        }
+        use crate::platform::win::{AttachConsole, GetStdHandle};
         const STD_ERROR_HANDLE: u32 = -12i32 as u32;
         const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
         // SAFETY: plain calls, no pointers.

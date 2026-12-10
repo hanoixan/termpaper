@@ -88,21 +88,11 @@ pub fn parent_exe() -> Option<String> {
 
 #[cfg(windows)]
 mod windows {
-    type Handle = isize;
-
-    #[repr(C)]
-    struct ProcessEntry {
-        size: u32,
-        usage: u32,
-        pid: u32,
-        heap: usize,
-        module: u32,
-        threads: u32,
-        parent: u32,
-        priority: i32,
-        flags: u32,
-        exe: [u16; 260],
-    }
+    use crate::platform::win::{
+        CloseHandle, CreateToolhelp32Snapshot, GetCurrentProcess, GetCurrentProcessId, Handle,
+        OpenProcess, Process32FirstW, Process32NextW, ProcessEntry, QueryFullProcessImageNameW,
+        PROCESS_QUERY_LIMITED_INFORMATION, TH32CS_SNAPPROCESS,
+    };
 
     #[repr(C)]
     #[derive(Default, Clone, Copy)]
@@ -113,16 +103,6 @@ mod windows {
 
     #[link(name = "kernel32")]
     extern "system" {
-        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
-        fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
-        fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
-        fn QueryFullProcessImageNameW(
-            process: Handle,
-            flags: u32,
-            name: *mut u16,
-            size: *mut u32,
-        ) -> i32;
         fn GetProcessTimes(
             process: Handle,
             creation: *mut FileTime,
@@ -130,13 +110,7 @@ mod windows {
             kernel: *mut FileTime,
             user: *mut FileTime,
         ) -> i32;
-        fn GetCurrentProcess() -> Handle;
-        fn GetCurrentProcessId() -> u32;
-        fn CloseHandle(handle: Handle) -> i32;
     }
-
-    const TH32CS_SNAPPROCESS: u32 = 0x2;
-    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
     fn created(process: Handle) -> Option<u64> {
         let (mut c, mut e, mut k, mut u) = Default::default();

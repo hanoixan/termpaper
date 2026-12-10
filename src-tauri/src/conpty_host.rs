@@ -130,38 +130,13 @@ mod sys {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::PathBuf;
 
-    #[repr(C)]
-    #[allow(non_snake_case)]
-    struct PROCESSENTRY32W {
-        dwSize: u32,
-        cntUsage: u32,
-        th32ProcessID: u32,
-        th32DefaultHeapID: usize,
-        th32ModuleID: u32,
-        cntThreads: u32,
-        th32ParentProcessID: u32,
-        pcPriClassBase: i32,
-        dwFlags: u32,
-        szExeFile: [u16; 260],
-    }
-
-    const TH32CS_SNAPPROCESS: u32 = 0x2;
-    const INVALID_HANDLE_VALUE: isize = -1;
-    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    use crate::platform::win::{
+        CloseHandle, CreateToolhelp32Snapshot, GetModuleHandleW, OpenProcess, Process32FirstW,
+        Process32NextW, ProcessEntry, QueryFullProcessImageNameW, INVALID_HANDLE,
+        PROCESS_QUERY_LIMITED_INFORMATION, TH32CS_SNAPPROCESS,
+    };
 
     extern "system" {
-        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
-        fn Process32FirstW(snapshot: isize, entry: *mut PROCESSENTRY32W) -> i32;
-        fn Process32NextW(snapshot: isize, entry: *mut PROCESSENTRY32W) -> i32;
-        fn CloseHandle(handle: isize) -> i32;
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
-        fn QueryFullProcessImageNameW(
-            process: isize,
-            flags: u32,
-            name: *mut u16,
-            size: *mut u32,
-        ) -> i32;
-        fn GetModuleHandleW(name: *const u16) -> isize;
         fn GetModuleFileNameW(module: isize, name: *mut u16, size: u32) -> u32;
         fn SetDllDirectoryW(path: *const u16) -> i32;
     }
@@ -221,18 +196,14 @@ mod sys {
         // its size set, as Process32FirstW and Process32NextW require.
         unsafe {
             let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot == INVALID_HANDLE_VALUE {
+            if snapshot == INVALID_HANDLE {
                 return all;
             }
-            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut entry: ProcessEntry = std::mem::zeroed();
+            entry.size = std::mem::size_of::<ProcessEntry>() as u32;
             let mut more = Process32FirstW(snapshot, &mut entry) != 0;
             while more {
-                all.push((
-                    entry.th32ProcessID,
-                    entry.th32ParentProcessID,
-                    wide_to_string(&entry.szExeFile),
-                ));
+                all.push((entry.pid, entry.parent, wide_to_string(&entry.exe)));
                 more = Process32NextW(snapshot, &mut entry) != 0;
             }
             CloseHandle(snapshot);

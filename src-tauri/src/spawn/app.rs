@@ -521,9 +521,9 @@ fn frontmost(_app: &tauri::AppHandle) -> Option<Source> {
         right: i32,
         bottom: i32,
     }
+    use crate::platform::win::IsIconic;
     extern "system" {
         fn GetForegroundWindow() -> isize;
-        fn IsIconic(hwnd: isize) -> i32;
         fn GetWindowRect(hwnd: isize, rect: *mut RectI) -> i32;
     }
     #[link(name = "dwmapi")]

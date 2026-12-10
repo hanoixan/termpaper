@@ -358,7 +358,10 @@ mod windows {
     use super::*;
     use std::os::windows::ffi::OsStrExt;
 
-    type Handle = isize;
+    use crate::platform::win::{
+        CloseHandle, GetCurrentProcess, Handle, OpenProcessToken, Owned, TerminateProcess,
+        WaitForSingleObject,
+    };
 
     #[repr(C)]
     struct StartupInfo {
@@ -397,6 +400,9 @@ mod windows {
         tid: u32,
     }
 
+    use crate::platform::win::{
+        DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, UpdateProcThreadAttribute,
+    };
     #[link(name = "kernel32")]
     extern "system" {
         fn CreateProcessW(
@@ -411,26 +417,7 @@ mod windows {
             startup: *const StartupInfo,
             info: *mut ProcessInformation,
         ) -> i32;
-        fn InitializeProcThreadAttributeList(
-            list: *mut std::ffi::c_void,
-            count: u32,
-            flags: u32,
-            size: *mut usize,
-        ) -> i32;
-        fn UpdateProcThreadAttribute(
-            list: *mut std::ffi::c_void,
-            flags: u32,
-            attribute: usize,
-            value: *const std::ffi::c_void,
-            size: usize,
-            previous: *mut std::ffi::c_void,
-            returned: *mut usize,
-        ) -> i32;
-        fn DeleteProcThreadAttributeList(list: *mut std::ffi::c_void);
         fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
-        fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
-        fn TerminateProcess(handle: Handle, code: u32) -> i32;
-        fn CloseHandle(handle: Handle) -> i32;
     }
 
     const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -441,22 +428,15 @@ mod windows {
     const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
     const HANDLE_FLAG_INHERIT: u32 = 1;
 
-    pub struct Process(Handle);
+    pub struct Process(Owned);
 
     impl Process {
         pub fn exited(&self) -> bool {
             // SAFETY: `self.0` is a process handle owned until drop.
-            unsafe { WaitForSingleObject(self.0, 0) == 0 }
+            unsafe { WaitForSingleObject(self.0.raw(), 0) == 0 }
         }
         pub fn kill(&self) {
-            unsafe { TerminateProcess(self.0, 1) };
-        }
-    }
-
-    impl Drop for Process {
-        fn drop(&mut self) {
-            // SAFETY: closed once, on drop.
-            unsafe { CloseHandle(self.0) };
+            unsafe { TerminateProcess(self.0.raw(), 1) };
         }
     }
 
@@ -609,7 +589,8 @@ mod windows {
         }
         // SAFETY: CreateProcessW handed over this thread handle; it is closed once.
         unsafe { CloseHandle(process.thread) };
-        Ok(Process(process.process))
+        // SAFETY: CreateProcessW gave this process handle, closed nowhere else.
+        Ok(Process(unsafe { Owned::from_raw(process.process) }))
     }
 
     pub fn start_app(app: &AppLaunch) -> io::Result<Started> {
@@ -620,16 +601,6 @@ mod windows {
     extern "system" {
         fn CreateEnvironmentBlock(env: *mut *mut u16, token: Handle, inherit: i32) -> i32;
         fn DestroyEnvironmentBlock(env: *mut u16) -> i32;
-    }
-
-    #[link(name = "advapi32")]
-    extern "system" {
-        fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
-    }
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetCurrentProcess() -> Handle;
     }
 
     /// The user's default environment, as Explorer starts programs with (none of this process's).

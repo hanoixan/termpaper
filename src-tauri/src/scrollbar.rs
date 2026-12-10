@@ -1,6 +1,6 @@
 //! The panes' scroll bar as the platform has its own (src/scroll-bar.ts): its width, whether it hides
 //! while unused, and the band inside the window's edges where a press resizes the window, which the
-//! scroll bar keeps out of (`window_platform` in lib.rs).
+//! scroll bar keeps out of (`window_platform` in window_commands.rs).
 //!
 //! The band is the undecorated window's resize border, which the window takes inside its own client
 //! area. On Windows it is tauri-runtime-wry's resize window, a child over the client area's outer
@@ -205,22 +205,8 @@ fn linux_hides(
 /// The metrics for `window`. On the main thread: GTK's and AppKit's are read there.
 #[cfg(windows)]
 pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
-    }
-    #[link(name = "advapi32")]
-    extern "system" {
-        fn RegGetValueW(
-            key: isize,
-            subkey: *const u16,
-            value: *const u16,
-            flags: u32,
-            kind: *mut u32,
-            data: *mut core::ffi::c_void,
-            size: *mut u32,
-        ) -> u32;
-    }
+    use crate::platform::win::GetSystemMetricsForDpi;
+    use crate::platform::win::RegGetValueW;
     const SM_CXFRAME: i32 = 32;
     const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
     const RRF_RT_REG_DWORD: u32 = 0x10;

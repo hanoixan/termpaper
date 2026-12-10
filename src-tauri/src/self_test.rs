@@ -258,29 +258,16 @@ pub async fn selftest_cdp(
 
 #[cfg(windows)]
 mod win {
+    pub use crate::platform::win::{GetForegroundWindow, IsIconic, SetWindowPos, ShowWindow};
     extern "system" {
-        pub fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
-        pub fn SetWindowPos(
-            hwnd: isize,
-            after: isize,
-            x: i32,
-            y: i32,
-            cx: i32,
-            cy: i32,
-            flags: u32,
-        ) -> i32;
-        pub fn GetForegroundWindow() -> isize;
         pub fn GetWindowTextW(hwnd: isize, text: *mut u16, max: i32) -> i32;
-        pub fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
-        pub fn IsIconic(hwnd: isize) -> i32;
-        pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
-        pub fn GetExitCodeProcess(process: isize, code: *mut u32) -> i32;
-        pub fn CloseHandle(handle: isize) -> i32;
     }
+    pub use crate::platform::win::{
+        CloseHandle, GetExitCodeProcess, GetWindowThreadProcessId, OpenProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE,
+    };
     pub const SWP_NOZORDER: u32 = 0x0004;
     pub const SWP_NOACTIVATE: u32 = 0x0010;
-    pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    pub const STILL_ACTIVE: u32 = 259;
 }
 
 /// ShowWindow with a non-activating command (`show_allowed`) on a window (the
@@ -395,6 +382,7 @@ pub fn refuses(code: i32) -> bool {
 /// caused it fails. Called once, on the UI thread, where every window and webview of the app lives.
 #[cfg(windows)]
 pub fn refuse_activation() {
+    use crate::platform::win::GetCurrentThreadId;
     extern "system" {
         fn SetWindowsHookExW(
             id: i32,
@@ -403,7 +391,6 @@ pub fn refuse_activation() {
             thread: u32,
         ) -> isize;
         fn CallNextHookEx(hook: isize, code: i32, wparam: usize, lparam: isize) -> isize;
-        fn GetCurrentThreadId() -> u32;
     }
     const WH_CBT: i32 = 5;
     /// # Safety

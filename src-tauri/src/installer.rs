@@ -588,21 +588,14 @@ pub(crate) mod win {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    type Handle = isize;
-
-    #[repr(C)]
-    struct ProcessEntry {
-        size: u32,
-        usage: u32,
-        pid: u32,
-        heap: usize,
-        module: u32,
-        threads: u32,
-        parent: u32,
-        priority: i32,
-        flags: u32,
-        exe: [u16; 260],
-    }
+    use crate::platform::win::{
+        CloseHandle, ConvertSidToStringSidW, CreateToolhelp32Snapshot, GetCurrentProcess,
+        GetCurrentProcessId, GetTokenInformation, GetWindowThreadProcessId, Handle, LocalFree,
+        OpenEventW, OpenProcess, OpenProcessToken, Owned, Process32FirstW, Process32NextW,
+        ProcessEntry, ProcessIdToSessionId, QueryFullProcessImageNameW, SetEvent, TerminateProcess,
+        WaitForSingleObject, EVENT_MODIFY_STATE, INVALID_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_TERMINATE, SYNCHRONIZE, TH32CS_SNAPPROCESS, WAIT_OBJECT_0,
+    };
 
     #[repr(C)]
     struct StartupInfo {
@@ -637,38 +630,11 @@ pub(crate) mod win {
 
     #[link(name = "kernel32")]
     extern "system" {
-        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
-        fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
-        fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
-        fn QueryFullProcessImageNameW(
-            process: Handle,
-            flags: u32,
-            name: *mut u16,
-            size: *mut u32,
-        ) -> i32;
-        fn ProcessIdToSessionId(pid: u32, session: *mut u32) -> i32;
-        fn GetCurrentProcessId() -> u32;
-        fn GetCurrentProcess() -> Handle;
-        fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> Handle;
-        fn SetEvent(event: Handle) -> i32;
-        fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
-        fn TerminateProcess(process: Handle, code: u32) -> i32;
-        fn CloseHandle(handle: Handle) -> i32;
         fn GetFinalPathNameByHandleW(file: Handle, path: *mut u16, len: u32, flags: u32) -> u32;
-        fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     }
 
     #[link(name = "advapi32")]
     extern "system" {
-        fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
-        fn GetTokenInformation(
-            token: Handle,
-            class: u32,
-            info: *mut std::ffi::c_void,
-            length: u32,
-            needed: *mut u32,
-        ) -> i32;
         fn DuplicateTokenEx(
             token: Handle,
             access: u32,
@@ -698,22 +664,13 @@ pub(crate) mod win {
             sacl: *mut *mut std::ffi::c_void,
             descriptor: *mut *mut std::ffi::c_void,
         ) -> u32;
-        fn ConvertSidToStringSidW(sid: *mut std::ffi::c_void, out: *mut *mut u16) -> i32;
     }
 
     #[link(name = "user32")]
     extern "system" {
         fn GetShellWindow() -> Handle;
-        fn GetWindowThreadProcessId(window: Handle, pid: *mut u32) -> u32;
     }
 
-    const TH32CS_SNAPPROCESS: u32 = 0x2;
-    const INVALID_HANDLE: Handle = -1;
-    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    const PROCESS_TERMINATE: u32 = 0x0001;
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    const EVENT_MODIFY_STATE: u32 = 0x0002;
-    const WAIT_OBJECT_0: u32 = 0;
     const TOKEN_QUERY: u32 = 0x0008;
     const TOKEN_DUPLICATE: u32 = 0x0002;
     const TOKEN_ASSIGN_PRIMARY: u32 = 0x0001;
@@ -732,14 +689,6 @@ pub(crate) mod win {
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
     const SYSTEM_SID: &str = "S-1-5-18";
-
-    struct Owned(Handle);
-    impl Drop for Owned {
-        fn drop(&mut self) {
-            // SAFETY: the handle is owned here and closed exactly once.
-            unsafe { CloseHandle(self.0) };
-        }
-    }
 
     /// A process found in the install folder, held open (its id cannot be reused while it is).
     pub struct Process {
@@ -828,7 +777,8 @@ pub(crate) mod win {
             crate::applog::warn("installer: the processes could not be listed");
             return found;
         }
-        let snapshot = Owned(snapshot);
+        // SAFETY: the handle was opened here and is closed nowhere else.
+        let snapshot = unsafe { Owned::from_raw(snapshot) };
         let app_final = final_path(&dir.join(BINARY));
         // SAFETY: PROCESSENTRY32W is plain data, valid when zeroed.
         let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
@@ -836,7 +786,7 @@ pub(crate) mod win {
         // Every other process of the folder, with its parent: the apps' own are kept below.
         let mut others: Vec<(u32, Process)> = Vec::new();
         // SAFETY: `snapshot` is live and `entry.size` is set.
-        let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) } != 0;
+        let mut more = unsafe { Process32FirstW(snapshot.raw(), &mut entry) } != 0;
         while more {
             let (pid, parent) = (entry.pid, entry.parent);
             if pid != own && pid != 0 && session_of(pid) == Some(session) {
@@ -851,8 +801,9 @@ pub(crate) mod win {
                     };
                 }
                 if handle != 0 {
-                    let handle = Owned(handle);
-                    if let Some(image) = image_of(handle.0) {
+                    // SAFETY: the handle was opened here and is closed nowhere else.
+                    let handle = unsafe { Owned::from_raw(handle) };
+                    if let Some(image) = image_of(handle.raw()) {
                         if is_the_app(dir, &image, app_final.as_deref()) {
                             found.apps.push(Process { pid, image, handle });
                         } else if inside(dir, &image) {
@@ -862,7 +813,7 @@ pub(crate) mod win {
                 }
             }
             // SAFETY: `snapshot` is live and `entry.size` is set.
-            more = unsafe { Process32NextW(snapshot.0, &mut entry) } != 0;
+            more = unsafe { Process32NextW(snapshot.raw(), &mut entry) } != 0;
         }
         let apps: Vec<u32> = found.apps.iter().map(|p| p.pid).collect();
         found.children = others
@@ -882,9 +833,10 @@ pub(crate) mod win {
         if event == 0 {
             return false;
         }
-        let event = Owned(event);
+        // SAFETY: the handle was opened here and is closed nowhere else.
+        let event = unsafe { Owned::from_raw(event) };
         // SAFETY: the event handle is live (held by `Owned`).
-        unsafe { SetEvent(event.0) != 0 }
+        unsafe { SetEvent(event.raw()) != 0 }
     }
 
     /// Waits up to `wait` in all for each process to end: those still running.
@@ -895,14 +847,16 @@ pub(crate) mod win {
             .filter(|p| {
                 let left = deadline.saturating_duration_since(Instant::now());
                 // SAFETY: the process handle is live while `p` is held.
-                unsafe { WaitForSingleObject(p.handle.0, left.as_millis() as u32) != WAIT_OBJECT_0 }
+                unsafe {
+                    WaitForSingleObject(p.handle.raw(), left.as_millis() as u32) != WAIT_OBJECT_0
+                }
             })
             .collect()
     }
 
     pub fn terminate(process: &Process) {
         // SAFETY: the process handle is live while `process` is held.
-        if unsafe { TerminateProcess(process.handle.0, 1) } == 0 {
+        if unsafe { TerminateProcess(process.handle.raw(), 1) } == 0 {
             crate::applog::warn(&format!(
                 "installer: {} ({}) could not be ended: {}",
                 process.image.display(),
@@ -915,7 +869,8 @@ pub(crate) mod win {
     fn token_of(process: Handle, access: u32) -> Option<Owned> {
         let mut token = 0;
         // SAFETY: `process` is a live handle and `token` a valid out pointer.
-        (unsafe { OpenProcessToken(process, access, &mut token) } != 0).then(|| Owned(token))
+        (unsafe { OpenProcessToken(process, access, &mut token) } != 0) // SAFETY: the token was opened here and is closed nowhere else.
+            .then(|| unsafe { Owned::from_raw(token) })
     }
 
     fn sid_text(sid: *mut std::ffi::c_void) -> Option<String> {
@@ -974,7 +929,7 @@ pub(crate) mod win {
     pub fn current_user() -> Option<String> {
         // SAFETY: returns a pseudo-handle; no preconditions.
         let token = token_of(unsafe { GetCurrentProcess() }, TOKEN_QUERY)?;
-        user_of(token.0)
+        user_of(token.raw())
     }
 
     /// How this process may start an app (`super::start_as`): its session, whether it runs as SYSTEM or
@@ -986,8 +941,8 @@ pub(crate) mod win {
         let Some(token) = token_of(unsafe { GetCurrentProcess() }, TOKEN_QUERY) else {
             return StartAs::Skip;
         };
-        let system = user_of(token.0).is_none_or(|u| u == SYSTEM_SID);
-        super::start_as(session, system, elevated(token.0))
+        let system = user_of(token.raw()).is_none_or(|u| u == SYSTEM_SID);
+        super::start_as(session, system, elevated(token.raw()))
     }
 
     /// Whether the file at `path` is owned by this process's user.
@@ -1037,10 +992,11 @@ pub(crate) mod win {
         if process == 0 {
             return None;
         }
-        let process = Owned(process);
-        let token = token_of(process.0, TOKEN_DUPLICATE | TOKEN_QUERY)?;
-        let user = user_of(token.0)?;
-        if Some(&user) != current_user().as_ref() || user == SYSTEM_SID || elevated(token.0) {
+        // SAFETY: the handle was opened here and is closed nowhere else.
+        let process = unsafe { Owned::from_raw(process) };
+        let token = token_of(process.raw(), TOKEN_DUPLICATE | TOKEN_QUERY)?;
+        let user = user_of(token.raw())?;
+        if Some(&user) != current_user().as_ref() || user == SYSTEM_SID || elevated(token.raw()) {
             return None;
         }
         let mut primary = 0;
@@ -1052,7 +1008,7 @@ pub(crate) mod win {
         // SAFETY: `token` is live and `primary` a valid out pointer.
         let ok = unsafe {
             DuplicateTokenEx(
-                token.0,
+                token.raw(),
                 access,
                 std::ptr::null(),
                 SECURITY_IMPERSONATION,
@@ -1060,7 +1016,8 @@ pub(crate) mod win {
                 &mut primary,
             )
         };
-        (ok != 0).then(|| Owned(primary))
+        // SAFETY: the duplicated token is new here and closed nowhere else.
+        (ok != 0).then(|| unsafe { Owned::from_raw(primary) })
     }
 
     fn home() -> Option<std::ffi::OsString> {
@@ -1146,7 +1103,7 @@ pub(crate) mod win {
         // SAFETY: the strings are NUL-terminated and live; `line` is mutable as the API requires.
         let ok = unsafe {
             CreateProcessWithTokenW(
-                token.0,
+                token.raw(),
                 0,
                 app.as_ptr(),
                 line.as_mut_ptr(),

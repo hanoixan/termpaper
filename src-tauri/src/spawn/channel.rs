@@ -567,8 +567,12 @@ mod windows {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
     use std::sync::Mutex;
 
-    type Handle = isize;
-    const INVALID_HANDLE_VALUE: Handle = -1;
+    use crate::platform::win::{
+        CloseHandle, ConvertSidToStringSidW, GetCurrentProcess, GetTokenInformation, Handle,
+        LocalFree, OpenProcess, OpenProcessToken, Owned, ProcessIdToSessionId,
+        QueryFullProcessImageNameW, INVALID_HANDLE as INVALID_HANDLE_VALUE,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
 
     #[repr(C)]
     struct SecurityAttributes {
@@ -602,31 +606,11 @@ mod windows {
         fn WaitNamedPipeW(name: *const u16, timeout: u32) -> i32;
         fn GetNamedPipeServerProcessId(pipe: Handle, pid: *mut u32) -> i32;
         fn GetNamedPipeClientProcessId(pipe: Handle, pid: *mut u32) -> i32;
-        fn CloseHandle(handle: Handle) -> i32;
-        fn GetCurrentProcess() -> Handle;
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
-        fn LocalFree(mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
-        fn QueryFullProcessImageNameW(
-            process: Handle,
-            flags: u32,
-            name: *mut u16,
-            size: *mut u32,
-        ) -> i32;
         fn GetLastError() -> u32;
-        fn ProcessIdToSessionId(pid: u32, session: *mut u32) -> i32;
     }
 
     #[link(name = "advapi32")]
     extern "system" {
-        fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
-        fn GetTokenInformation(
-            token: Handle,
-            class: u32,
-            info: *mut std::ffi::c_void,
-            length: u32,
-            needed: *mut u32,
-        ) -> i32;
-        fn ConvertSidToStringSidW(sid: *mut std::ffi::c_void, out: *mut *mut u16) -> i32;
         fn GetSidSubAuthorityCount(sid: *mut std::ffi::c_void) -> *const u8;
         fn IsTokenRestricted(token: Handle) -> i32;
         fn GetSidSubAuthority(sid: *mut std::ffi::c_void, index: u32) -> *const u32;
@@ -656,19 +640,10 @@ mod windows {
     const TOKEN_IS_APP_CONTAINER: u32 = 29;
     /// SECURITY_MANDATORY_MEDIUM_RID: a user's ordinary programs.
     const MEDIUM_INTEGRITY: u32 = 0x2000;
-    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     const BUFFER: u32 = 64 * 1024;
 
     fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
         s.encode_wide().chain([0]).collect()
-    }
-
-    struct Owned(Handle);
-    impl Drop for Owned {
-        fn drop(&mut self) {
-            // SAFETY: `Owned` holds the only copy of a handle it was given open; it is closed once.
-            unsafe { CloseHandle(self.0) };
-        }
     }
 
     /// A token's information of `class`, in u64s (so pointers inside are aligned; they point into it).
@@ -704,12 +679,13 @@ mod windows {
         if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(Owned(token))
+        // SAFETY: the token was opened here and is closed nowhere else.
+        Ok(unsafe { Owned::from_raw(token) })
     }
 
     fn user_sid(process: Handle) -> io::Result<String> {
         let token = token_of(process)?;
-        let info = token_info(token.0, TOKEN_USER)?;
+        let info = token_info(token.raw(), TOKEN_USER)?;
         // TOKEN_USER starts with the SID's pointer, into `info`.
         let sid = info[0] as usize as *mut std::ffi::c_void;
         let mut out: *mut u16 = std::ptr::null_mut();
@@ -754,7 +730,7 @@ mod windows {
 
     fn peer_of(process: Handle) -> io::Result<Peer> {
         let token = token_of(process)?;
-        let label = token_info(token.0, TOKEN_INTEGRITY_LEVEL)?;
+        let label = token_info(token.raw(), TOKEN_INTEGRITY_LEVEL)?;
         // TOKEN_MANDATORY_LABEL starts with its SID's pointer; the level is the SID's last RID.
         let sid = label[0] as usize as *mut std::ffi::c_void;
         // SAFETY: `sid` points to the SID inside `label`, live here; the sub-authority read is below its count.
@@ -766,12 +742,12 @@ mod windows {
                 *GetSidSubAuthority(sid, u32::from(count) - 1)
             }
         };
-        let app_container = token_info(token.0, TOKEN_IS_APP_CONTAINER)
+        let app_container = token_info(token.raw(), TOKEN_IS_APP_CONTAINER)
             .map(|info| info.first().is_some_and(|&w| w & 0xffff_ffff != 0))
             .unwrap_or(true);
         // SAFETY: `token` is open until it drops below.
-        let restricted = unsafe { IsTokenRestricted(token.0) } != 0;
-        let elevated = token_elevated(token.0);
+        let restricted = unsafe { IsTokenRestricted(token.raw()) } != 0;
+        let elevated = token_elevated(token.raw());
         Ok(Peer {
             user: user_sid(process)?,
             integrity,
@@ -788,8 +764,9 @@ mod windows {
         if process == 0 {
             return Err(io::Error::last_os_error());
         }
-        let process = Owned(process);
-        peer_of(process.0)
+        // SAFETY: the handle was opened here and is closed nowhere else.
+        let process = unsafe { Owned::from_raw(process) };
+        peer_of(process.raw())
     }
 
     /// This process, as `Peer`.
@@ -899,7 +876,7 @@ mod windows {
     /// Whether this process runs elevated.
     pub fn elevated() -> bool {
         // SAFETY: GetCurrentProcess takes nothing; its pseudo handle needs no closing.
-        token_of(unsafe { GetCurrentProcess() }).is_ok_and(|token| token_elevated(token.0))
+        token_of(unsafe { GetCurrentProcess() }).is_ok_and(|token| token_elevated(token.raw()))
     }
 
     /// The user's runtime folder of Termpaper's (bash and zsh's startup files are not needed on

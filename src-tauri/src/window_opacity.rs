@@ -1,4 +1,4 @@
-//! Settings > Window opacity on Linux (`set_window_opacity`, `window_platform` in lib.rs).
+//! Settings > Window opacity on Linux (`set_window_opacity`, `window_platform` in window_commands.rs).
 
 use gtk::prelude::{ObjectExt, WidgetExt};
 

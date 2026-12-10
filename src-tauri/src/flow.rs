@@ -77,20 +77,9 @@ impl ReaderThread {
     fn current() -> ReaderThread {
         #[cfg(windows)]
         {
-            extern "system" {
-                fn GetCurrentThread() -> isize;
-                fn GetCurrentProcess() -> isize;
-                fn DuplicateHandle(
-                    sp: isize,
-                    h: isize,
-                    tp: isize,
-                    out: *mut isize,
-                    access: u32,
-                    inherit: i32,
-                    options: u32,
-                ) -> i32;
-            }
-            const DUPLICATE_SAME_ACCESS: u32 = 2;
+            use crate::platform::win::{
+                DuplicateHandle, GetCurrentProcess, GetCurrentThread, DUPLICATE_SAME_ACCESS,
+            };
             let mut handle = 0isize;
             // SAFETY: the pseudo-handles are always valid in this process, and `handle` is a live
             // out-pointer. On failure `handle` stays 0, and the cut just cannot break a read.
@@ -122,9 +111,7 @@ impl ReaderThread {
     fn interrupt(&self) {
         #[cfg(windows)]
         {
-            extern "system" {
-                fn CancelSynchronousIo(thread: isize) -> i32;
-            }
+            use crate::platform::win::CancelSynchronousIo;
             // SAFETY: self.0 is this struct's own duplicated handle (or 0, which fails harmlessly).
             // A failure means no read was under way, which is what was wanted.
             unsafe {
@@ -146,9 +133,7 @@ impl ReaderThread {
 #[cfg(windows)]
 impl Drop for ReaderThread {
     fn drop(&mut self) {
-        extern "system" {
-            fn CloseHandle(h: isize) -> i32;
-        }
+        use crate::platform::win::CloseHandle;
         if self.0 == 0 {
             return;
         }

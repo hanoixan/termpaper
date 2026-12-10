@@ -1,6 +1,6 @@
 //! The window's chrome (its title bar and tab strip) in the color the platform gives its own, and the
 //! window's corners as the platform rounds them (Settings > Window chrome color, src/chrome.ts;
-//! `window_platform` in lib.rs).
+//! `window_platform` in window_commands.rs).
 //!
 //! The colors are an active window's title bar and an inactive one's (`Chrome`). They are read from the
 //! platform at start, and again when the platform says they changed: then the app tells the windows
@@ -8,11 +8,11 @@
 //! on macOS each window hears its own appearance change (tao's `ThemeChanged`); on Linux GTK's theme
 //! settings, GNOME's color scheme and KDE's `kdeglobals` are watched on GTK's thread.
 //!
-//! The corners: Windows 11 rounds them itself (DWM, `apply_rounded_corners` in lib.rs), and squares them
+//! The corners: Windows 11 rounds them itself (DWM, `apply_rounded_corners` in window_commands.rs), and squares them
 //! when the window is maximized; Windows 10 has square corners. On macOS the window's content view is
 //! rounded to AppKit's own window radius (`round_corners`), with the system's shadow drawn from that
 //! shape, and squared only while the window is full screen, as macOS's own windows are: a zoomed or
-//! filled one keeps its round corners (`mac_zoom::square` in lib.rs, at each resize). On Linux no window
+//! filled one keeps its round corners (`mac_zoom::square` in window_commands.rs, at each resize). On Linux no window
 //! manager rounds an undecorated window: the page rounds itself (src/chrome.ts) by the desktop's radius
 //! (`linux_radius`).
 //!
@@ -189,6 +189,7 @@ mod windows {
         flags: u32,
         scheme: *mut u16,
     }
+    use crate::platform::win::GetSysColor;
     #[link(name = "user32")]
     extern "system" {
         fn SystemParametersInfoW(
@@ -197,19 +198,10 @@ mod windows {
             value: *mut HighContrast,
             ini: u32,
         ) -> i32;
-        fn GetSysColor(index: i32) -> u32;
     }
+    use crate::platform::win::RegGetValueW;
     #[link(name = "advapi32")]
     extern "system" {
-        fn RegGetValueW(
-            key: isize,
-            subkey: *const u16,
-            value: *const u16,
-            flags: u32,
-            kind: *mut u32,
-            data: *mut core::ffi::c_void,
-            size: *mut u32,
-        ) -> u32;
         fn RegOpenKeyExW(
             key: isize,
             subkey: *const u16,
@@ -226,16 +218,10 @@ mod windows {
             asynchronous: i32,
         ) -> u32;
     }
+    use crate::platform::win::{CloseHandle, CreateEventW, INFINITE, WAIT_OBJECT_0};
     #[link(name = "kernel32")]
     extern "system" {
-        fn CreateEventW(
-            attributes: *const u8,
-            manual: i32,
-            initial: i32,
-            name: *const u16,
-        ) -> isize;
         fn WaitForMultipleObjects(count: u32, handles: *const isize, all: i32, ms: u32) -> u32;
-        fn CloseHandle(handle: isize) -> i32;
     }
     #[repr(C)]
     struct OsVersion {
@@ -255,8 +241,6 @@ mod windows {
     const RRF_RT_REG_DWORD: u32 = 0x10;
     const KEY_NOTIFY: u32 = 0x10;
     const REG_NOTIFY_CHANGE_LAST_SET: u32 = 0x4;
-    const INFINITE: u32 = u32::MAX;
-    const WAIT_OBJECT_0: u32 = 0;
     pub const DWM: &str = "Software\\Microsoft\\Windows\\DWM";
     pub const PERSONALIZE: &str =
         "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
@@ -882,7 +866,7 @@ pub mod linux {
 
 /// The corner radius the page rounds itself by, in CSS px: the Linux desktop's where a compositor shows
 /// the window's transparent corners (`transparent_shows`), else 0. Windows' and macOS' corners are the
-/// system's (`apply_rounded_corners` in lib.rs, `round_corners`), so the page draws none there.
+/// system's (`apply_rounded_corners` in window_commands.rs, `round_corners`), so the page draws none there.
 pub fn page_radius(transparent_shows: bool) -> f64 {
     #[cfg(target_os = "linux")]
     if transparent_shows {

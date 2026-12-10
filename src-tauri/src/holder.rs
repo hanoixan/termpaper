@@ -38,41 +38,12 @@ pub const WAIT: Duration = Duration::from_secs(60);
 /// then waits, as it would for a slow pane).
 const HOLD_CAP: usize = 64 << 20;
 
-type Handle = isize;
-
-extern "system" {
-    fn GetCurrentProcess() -> Handle;
-    fn DuplicateHandle(
-        sp: Handle,
-        h: Handle,
-        tp: Handle,
-        out: *mut Handle,
-        access: u32,
-        inherit: i32,
-        options: u32,
-    ) -> i32;
-    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
-    fn CloseHandle(h: Handle) -> i32;
-    fn CreateEventW(attrs: *const u8, manual: i32, initial: i32, name: *const u16) -> Handle;
-    fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> Handle;
-    fn SetEvent(h: Handle) -> i32;
-    fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
-    fn GetCurrentThread() -> Handle;
-    fn CancelSynchronousIo(thread: Handle) -> i32;
-    fn QueryFullProcessImageNameW(
-        process: Handle,
-        flags: u32,
-        name: *mut u16,
-        size: *mut u32,
-    ) -> i32;
-}
-
-const DUPLICATE_SAME_ACCESS: u32 = 2;
-const PROCESS_DUP_HANDLE: u32 = 0x0040;
-const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-const SYNCHRONIZE: u32 = 0x0010_0000;
-const EVENT_MODIFY_STATE: u32 = 0x0002;
-const WAIT_OBJECT_0: u32 = 0;
+use crate::platform::win::{
+    CancelSynchronousIo, CloseHandle, CreateEventW, DuplicateHandle, GetCurrentProcess,
+    GetCurrentThread, Handle, OpenEventW, OpenProcess, Owned, QueryFullProcessImageNameW, SetEvent,
+    WaitForSingleObject, DUPLICATE_SAME_ACCESS, EVENT_MODIFY_STATE, PROCESS_DUP_HANDLE,
+    PROCESS_QUERY_LIMITED_INFORMATION, SYNCHRONIZE, WAIT_OBJECT_0,
+};
 
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
@@ -482,7 +453,7 @@ pub fn take() -> Option<HandOver> {
     let note_path = folder.join("hold.json");
     let note: Note = serde_json::from_str(&std::fs::read_to_string(&note_path).ok()?).ok()?;
     let _ = std::fs::remove_file(&note_path);
-    // SAFETY: plain FFI on a process id; the handle is closed by `Closing`.
+    // SAFETY: plain FFI on a process id; the handle is closed by `Owned`.
     let holder = unsafe {
         OpenProcess(
             PROCESS_DUP_HANDLE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
@@ -493,14 +464,8 @@ pub fn take() -> Option<HandOver> {
     if holder == 0 {
         return None;
     }
-    struct Closing(Handle);
-    impl Drop for Closing {
-        fn drop(&mut self) {
-            // SAFETY: `Closing` holds a handle opened here and closes it once.
-            unsafe { CloseHandle(self.0) };
-        }
-    }
-    let _holder = Closing(holder);
+    // SAFETY: `holder` was opened here and is closed nowhere else.
+    let _holder = unsafe { Owned::from_raw(holder) };
     // A holder, not another process that has its id now.
     let ours = image_of(holder).is_some_and(|p| {
         let root = folder.parent().map(|f| f.join("holder"));
@@ -510,7 +475,7 @@ pub fn take() -> Option<HandOver> {
         return None;
     }
     // SAFETY: the name is a NUL-terminated wide string alive for the call; every event opened is
-    // closed by `Closing`, and `holder` stays open until this function returns.
+    // closed by `Owned`, and `holder` stays open until this function returns.
     let open = |what: &str| unsafe {
         OpenEventW(
             EVENT_MODIFY_STATE | SYNCHRONIZE,
@@ -522,7 +487,14 @@ pub fn take() -> Option<HandOver> {
     if give == 0 || given == 0 || taken == 0 {
         return None;
     }
-    let _events = (Closing(give), Closing(given), Closing(taken));
+    // SAFETY: the three events were opened here and are closed nowhere else.
+    let _events = unsafe {
+        (
+            Owned::from_raw(give),
+            Owned::from_raw(given),
+            Owned::from_raw(taken),
+        )
+    };
     unsafe { SetEvent(give) };
     if unsafe { WaitForSingleObject(given, 10_000) } != WAIT_OBJECT_0 {
         crate::applog::warn("restart: the holder did not give what it holds");

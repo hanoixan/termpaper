@@ -125,12 +125,10 @@ mod windows {
     const STD_HANDLES: [u32; 3] = [-10i32 as u32, -11i32 as u32, -12i32 as u32];
     const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
 
+    use crate::platform::win::{AttachConsole, GetStdHandle, SetConsoleCtrlHandler};
     extern "system" {
         fn GetConsoleWindow() -> isize;
-        fn AttachConsole(pid: u32) -> i32;
-        fn GetStdHandle(which: u32) -> Handle;
         fn SetStdHandle(which: u32, handle: Handle) -> i32;
-        fn SetConsoleCtrlHandler(handler: usize, add: i32) -> i32;
     }
 
     fn usable(handle: Handle) -> bool {
