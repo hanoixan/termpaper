@@ -60,6 +60,8 @@ export interface Handler {
 
 export interface HandlerContext {
   send(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, payload: string | null, route: Route): boolean;
+  /** An error reply (RFC 6.8), sent only to a handshake scope that asked for them; absent in some tests. */
+  error?(scope: Scope, cmd: string, code: ErrorCode, keys?: ReadonlyArray<readonly [string, string]>): void;
   isLive(scope: Scope): boolean;
   /** The pane's blob cache (spec 1.5). */
   readonly blobs: BlobCache;
@@ -79,6 +81,23 @@ export interface HandlerContext {
 const IGNORED_KEPT = 64;
 
 const DISPLAY = new Set(['c', 'cv', 'td', 'd', 'dr', 'bl', 'x']);
+
+/** The error codes of `er` (RFC 6.8). */
+export type ErrorCode = 'EINVAL' | 'ENOTSUP' | 'ENOENT' | 'EPERM';
+/** The protocol's version and features, sent on every `mr` answering an `mq` (RFC 5.2, 5.3). */
+export const VERSION = '1';
+export const FEATURES = 'lf,cv,bl,ip,er';
+/** The output-direction commands this terminal knows; another is answered ENOTSUP (RFC 6.8). */
+const KNOWN = new Set(['mq', 'ms', 'sc', 'hb', 'c', 'cv', 'td', 'd', 'dr', 'cx', 'tx', 'bl', 'x', 'e', 'ir']);
+const COMMAND_GRAMMAR = /^[a-z]{1,2}$/;
+
+/** The command and `k` of a body, read before it is validated: what the chained hash and error replies need (RFC 6.5, 6.8). */
+function rawHead(body: string): { cmd: string; k: string | undefined } {
+  const colon = body.indexOf(':');
+  const fields = (colon < 0 ? body : body.slice(0, colon)).split(';');
+  const k = fields.find((f) => f.startsWith('k='));
+  return { cmd: fields[0] ?? '', k: k === undefined ? undefined : k.slice(2) };
+}
 
 /**
  * A metadata handle (`h` of mq and ms, RFC 5.1): 1–16 Base62 characters. The terminal echoes it into
@@ -573,6 +592,16 @@ export class PaneProtocol implements HandlerContext {
     return this.scopes.isLive(scope);
   }
 
+  /**
+   * An error reply (RFC 6.8): only to a live handshake scope that asked for them on its sc (q=1). `cmd` is
+   * named when it has the command grammar.
+   */
+  error(scope: Scope, cmd: string, code: ErrorCode, keys: ReadonlyArray<readonly [string, string]> = []): void {
+    if (!scope.errors || !this.scopes.isLive(scope)) return;
+    const c: [string, string][] = COMMAND_GRAMMAR.test(cmd) ? [['c', cmd]] : [];
+    this.send('er', [['k', scope.short!], ...c, ...keys, ['e', code]], null, scope);
+  }
+
   // ---- ordering -----------------------------------------------------------
 
   /** Run steps in order; once one is asynchronous, queue the rest behind it. */
@@ -644,23 +673,34 @@ export class PaneProtocol implements HandlerContext {
     const now = this.clock.now();
     this.multipart.expire(now);
     this.scopes.expire(now);
+    // Every message carrying a live short id is hashed before it is validated, malformed or not, but sc
+    // and hb (RFC 6.5): the program hashes all it sends, so one bad message is no rebuild loop.
+    const raw = rawHead(body);
+    const live = raw.k === undefined ? undefined : this.scopes.live(raw.k);
+    if (live && raw.cmd !== 'sc' && raw.cmd !== 'hb') this.scopes.hash(raw.k!, body);
     const msg = parseBody(body);
-    if (!msg) return;
+    if (!msg) {
+      if (live) this.error(live, raw.cmd, 'EINVAL');
+      return;
+    }
     if (msg.cmd === 'mq') return this.metadataQuery(msg);
     if (msg.cmd === 'sc') return this.scopeCommand(msg, now, segment);
     const k = text(msg.keys.get('k'));
     if (k === undefined) return;
     if (msg.cmd === 'hb') return this.heartbeat(k, now);
-    this.scopes.hash(k, body);
     const scope = this.scopes.find(k);
     if (!scope) return;
+    if (!KNOWN.has(msg.cmd)) return this.error(scope, msg.cmd, 'ENOTSUP');
     if (msg.cmd === 'ms') return this.subscribe(msg, scope);
     if (DISPLAY.has(msg.cmd) && this.scopes.consent !== 'y') {
       this.tellIgnored(scope);
+      if (this.scopes.consent === 'n') this.error(scope, msg.cmd, 'EPERM');
       return;
     }
-    const handler = this.handlers.get(dispatchKey(msg));
-    if (!handler) return;
+    const key = dispatchKey(msg);
+    const handler = this.handlers.get(key);
+    // No handler: an x or e naming neither or both of i and v is malformed; another, a mode this terminal lacks.
+    if (!handler) return this.error(scope, msg.cmd, key === '' ? 'EINVAL' : 'ENOTSUP');
     if (msg.cmd === 'x') {
       // Past the x rate, the stream waits (and with it the pane's acknowledgements, so the PTY is read
       // more slowly) until the buckets refill: the program is slowed, and nothing is dropped (RFC 3.8).
@@ -722,7 +762,8 @@ export class PaneProtocol implements HandlerContext {
     const k = text(msg.keys.get('k'));
     if (k === undefined) return false;
     if (msg.keys.get('x') === true) {
-      const scope = this.scopes.find(k);
+      // By its short id, or by the key it opened with (RFC 6.2): a known key can end a scope already (6.1).
+      const scope = this.scopes.find(k) ?? this.scopes.findByKey(k);
       if (scope) this.scopes.end(scope, 'ended');
       this.schedule();
       return false;
@@ -733,7 +774,10 @@ export class PaneProtocol implements HandlerContext {
     // bc names the program's blob cache: handshake scopes only, and a malformed one is left out (spec 1.1).
     const bc = text(msg.keys.get('bc'));
     const token = handshake && bc !== undefined && BLOB_ID.test(bc) ? bc : undefined;
-    const result = this.scopes.open(k, handshake, msg.body, now, token, early?.foreground);
+    // q=1 (or q=0): the program asks for error replies (RFC 6.8); handshake scopes only.
+    const q = text(msg.keys.get('q'));
+    const errors = handshake && (q === '0' || q === '1');
+    const result = this.scopes.open(k, handshake, msg.body, now, token, early?.foreground, errors);
     if (early && result.kind === 'opened') early.opened = result.scope;
     // A handshake is a program that shows content: under Ignore it is refused, answered cs=n (and a
     // program that heeds it sends none), so the pane says so at its sc, once for its key (its run).
@@ -800,7 +844,7 @@ export class PaneProtocol implements HandlerContext {
     const h = text(msg.keys.get('h'));
     if (h === undefined || !HANDLE.test(h)) return;
     const values = metadataValues(requestedFlags(msg.keys), this.io.metrics(), this.scopes.consent);
-    this.send('mr', [['h', h], ...values], null, 'reply');
+    this.send('mr', [['h', h], ['v', VERSION], ['f', FEATURES], ...values], null, 'reply');
   }
 
   private subscribe(msg: Message, scope: Scope): void {

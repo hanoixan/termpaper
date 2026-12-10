@@ -182,11 +182,20 @@ def _values(keys: dict) -> dict:
             out[key] = _NUMERIC[key](value)
         elif key == "cs" and isinstance(value, str):
             out[key] = value
+        elif key == "v" and isinstance(value, str) and value.isdigit():
+            out[key] = int(value)  # the protocol's version (RFC 5.2)
+        elif key == "f" and isinstance(value, str):
+            out[key] = value.split(",")  # its features (RFC 5.3)
     return out
 
 
 # How long close() waits for the answer to a heartbeat still on its way.
 BEAT_ANSWER_WAIT_S = 2.0
+# A heartbeat unanswered this long: the scope is taken as lapsed, and rebuilt (RFC 6.5).
+HR_TIMEOUT_S = 10.0
+# The hashes kept for the heartbeat's check, at most (RFC 6.5): past it the oldest go, and an hr naming
+# one of them rebuilds.
+MAX_SENT = 4096
 # close() reads on until the terminal has been quiet this long after sc;x, and at most this long.
 CLOSE_QUIET_S = 0.15
 CLOSE_DRAIN_S = 0.6
@@ -216,8 +225,13 @@ class Termpaper:
     thread running anyway. A long blob stream still beats between its parts.
     """
 
-    def __init__(self, interactive: bool = True, *, out=None, stdin=None, heartbeat: float | None = HEARTBEAT_S):
+    def __init__(self, interactive: bool = True, *, out=None, stdin=None, heartbeat: float | None = HEARTBEAT_S,
+                 on_error: Callable[[dict], None] | None = None):
         self.interactive = interactive
+        # Error replies (RFC 6.8): asked for (q=1 on the handshake sc) only when there is someone to tell.
+        self._on_error = on_error
+        # When the oldest heartbeat still unanswered was sent; None while none is waiting (RFC 6.5).
+        self._beat_waiting_since: float | None = None
         self.available = False
         self._out = out if out is not None else sys.stdout
         self._stdin = stdin
@@ -710,7 +724,8 @@ class Termpaper:
     def status(self) -> dict:
         """The scope and hash-check state, for diagnostics."""
         with self._lock:
-            return {"key": self._key, "short": self._k, "confirmed": self._confirmed, "unconfirmed": len(self._sent),
+            unconfirmed = len(self._sent) - (1 if self._confirmed is not None else 0)
+            return {"key": self._key, "short": self._k, "confirmed": self._confirmed, "unconfirmed": unconfirmed,
                     "blobs": dict(self._blob_stats)}
 
 
@@ -729,7 +744,10 @@ class Termpaper:
             self._update_signals()
             return
         self._ensure_reader()
-        bodies = message_bodies("sc", [("k", self._key), ("h", True), ("bc", blob_token())])
+        sc_keys = [("k", self._key), ("h", True), ("bc", blob_token())]
+        if self._on_error is not None:
+            sc_keys.append(("q", "1"))
+        bodies = message_bodies("sc", sc_keys)
         event, slot = self._expect("sr")
         with self._send_lock, self._lock, self._framed():
             if self._suspended:
@@ -878,6 +896,15 @@ class Termpaper:
             # sit in the line buffer, echoed.
             if self._reader is not None and self._reader.raw_mode_lost():
                 self._reader.reapply_raw_mode()
+            # No hr for HR_TIMEOUT_S: the scope is gone without a word (a new pane, a lost reply); rebuild.
+            if self._beat_answered.is_set():
+                self._beat_waiting_since = _now()
+            elif self._beat_waiting_since is not None and _now() - self._beat_waiting_since >= HR_TIMEOUT_S:
+                self._beat_waiting_since = None
+                self._beat_answered.set()
+                self._rebuild_wanted.set()
+                self._wake.set()
+                return
             self._beat_answered.clear()
             self._emit([f"hb;k={self._k}"], hashed=False)
             self._last_beat = _now()
@@ -1016,6 +1043,8 @@ class Termpaper:
                 if hashed:
                     self._hash = fnv_update(self._hash, b)
                     self._sent.append(fnv_hex(self._hash))
+                    if len(self._sent) > MAX_SENT:
+                        del self._sent[0]
             self._out.flush()
 
     def _message(self, cmd: str, keys: Keys, data: bytes | None = None, cache: str | None = None,
@@ -1307,6 +1336,10 @@ class Termpaper:
         if cmd == "hr":
             self._heartbeat_reply(keys)
             return
+        if cmd == "er":
+            if self._on_error is not None:
+                self._call(self._on_error, {key: v for key, v in keys.items() if key != "k"})
+            return
         if cmd == "be":
             # Answered by the heartbeat thread (rehashing a file takes time); the reader keeps draining.
             self._refusals.append((self._k, keys))
@@ -1437,10 +1470,10 @@ class Termpaper:
             return
         f = keys.get("f")
         with self._lock:
-            if f == self._confirmed:
-                in_step = True
-            elif f in self._sent:
-                del self._sent[: self._sent.index(f) + 1]
+            # The match stays as the oldest entry: a second hr with the same f, nothing sent between, finds it
+            # again (RFC 6.5). Entries after it are messages still on their way.
+            if f in self._sent:
+                del self._sent[: self._sent.index(f)]
                 self._confirmed = f
                 in_step = True
             else:

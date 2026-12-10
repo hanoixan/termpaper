@@ -435,6 +435,7 @@ export class CanvasHandler implements Handler {
   private transmit(msg: DecodedMessage, scope: Scope): Promise<void> | void {
     const v = decimal(msg.keys.get('v'), 0, 65535);
     const record = v === undefined ? undefined : this.canvas(scope, v);
+    if (v !== undefined && !record) this.ctx.error?.(scope, 'x', 'ENOENT', [['v', String(v)]]);
     if (!record || !msg.data) return;
     // Names beginning with _ are the terminal's own and are never relayed (RFC 7.2).
     const message = fromProgram(msg.data);

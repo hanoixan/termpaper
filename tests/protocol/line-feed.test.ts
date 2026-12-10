@@ -741,3 +741,14 @@ describe('LineFeedHandler: input to content (RFC 7.4)', () => {
     expect(input.keyPage()).toBeNull();
   });
 });
+
+describe('LineFeedHandler: error replies (RFC 6.8)', () => {
+  it('reports an x or e for content the scope does not hold as ENOENT, with its i', () => {
+    const t = setup();
+    const error = vi.fn();
+    t.ctx.error = error;
+    t.handler.handle(message('x;k=1;i=9', '{"name":"n"}'), live);
+    t.handler.handle(message('e;k=1;i=9'), live);
+    expect(error.mock.calls).toEqual([[live, 'x', 'ENOENT', [['i', '9']]], [live, 'e', 'ENOENT', [['i', '9']]]]);
+  });
+});

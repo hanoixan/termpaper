@@ -61,6 +61,8 @@ export interface Scope {
   readonly foreground: number | null;
   /** The program's blob cache token (bc, spec 1.1). Handshake scopes only. */
   readonly cacheToken?: string;
+  /** Handshake: the program asked for error replies (`q=1` on its sc, RFC 6.8). */
+  readonly errors?: boolean;
   /** Handshake: when it opened or last heartbeat. */
   beatAt?: number;
   /**
@@ -102,7 +104,7 @@ export class ScopeRegistry {
   }
 
   /** `foreground`: the group it opens under, when not the last one set (an sc answered ahead of held output). */
-  open(key: string, handshake: boolean, body: string, now: number, cacheToken?: string, foreground = this.foreground): OpenResult {
+  open(key: string, handshake: boolean, body: string, now: number, cacheToken?: string, foreground = this.foreground, errors = false): OpenResult {
     if (!KEY.test(key)) return { kind: 'malformed' };
     const old = this.byKey.get(key);
     if (old) this.end(old, 'reopened');
@@ -130,6 +132,7 @@ export class ScopeRegistry {
       beatAt: now,
       foreground,
       cacheToken,
+      errors,
     };
     this.byKey.set(key, scope);
     this.byShort.set(scope.short!, scope);
@@ -142,6 +145,16 @@ export class ScopeRegistry {
     if (live) return live;
     const outputOnly = this.byKey.get(k);
     return outputOnly && !outputOnly.handshake ? outputOnly : undefined;
+  }
+
+  /** The scope opened with full key `key`, handshake or output-only: `sc;k=<key>;x` ends either (RFC 6.2). */
+  findByKey(key: string): Scope | undefined {
+    return this.byKey.get(key);
+  }
+
+  /** The live handshake scope with short id `k`, which every message carrying it is hashed into (RFC 6.5). */
+  live(k: string): Scope | undefined {
+    return this.byShort.get(k);
   }
 
   /** Whether any scope, handshake or output-only, is open. */

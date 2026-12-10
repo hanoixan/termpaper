@@ -79,6 +79,8 @@ typedef struct {
     int rows, cols, width_px, height_px;
     double cell_width, cell_height, dpr;
     char consent;  /* 'y', 'n', 'p', or 0 when not asked for */
+    int version;   /* the protocol's version (RFC 5.2), on a reply to termpaper_metadata; 0 on a subscription's */
+    char features[64];  /* its features, comma-separated, e.g. "lf,cv,bl,ip,er" (RFC 5.3); "" on a subscription's */
 } termpaper_metadata_t;
 typedef void (*termpaper_metadata_cb)(const termpaper_metadata_t *m, void *ctx);
 
@@ -112,6 +114,12 @@ typedef void (*termpaper_input_cb)(char c, void *ctx);
  *  until termpaper_close. NULL stops. A program that ends without termpaper_close (exit(), Ctrl+C, a kill)
  *  still gets the terminal back cooked: see the file comment. */
 void termpaper_on_input(termpaper_t *tp, termpaper_input_cb cb, void *ctx);
+/** An error reply (RFC 6.8): `cmd` the command it concerns ("" if unknown), `code` e.g. "EINVAL", "ENOENT";
+ *  `item` the i or v it names, or -1. */
+typedef void (*termpaper_error_cb)(const char *cmd, const char *code, long item, void *ctx);
+/** Ask the terminal for error replies, delivered to `cb` from termpaper_poll; NULL stops. The scope is reopened
+ *  (a rebuild) to ask for them, if it is open already. */
+void termpaper_on_error(termpaper_t *tp, termpaper_error_cb cb, void *ctx);
 /** The pane's consent as the terminal last reported it: 'y' allowed, 'p' not chosen yet (content is held
  *  back), 'n' denied. */
 char termpaper_consent(const termpaper_t *tp);
@@ -302,6 +310,8 @@ BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG length); /* RtlGenRandom */
 #define TP_COMPRESS      4096
 #define TP_HEARTBEAT_MS  2500.0
 #define TP_REPLY_MS      2000.0
+#define TP_HR_TIMEOUT_MS 10000.0              /* RFC 6.5: an hb unanswered this long, the scope is taken as lapsed */
+#define TP_MAX_SENT      4096                 /* RFC 6.5: hashes kept for the heartbeat's check, at most */
 #define TP_MAX_FRAME     65536                /* RFC 3.5: a message, SOH 1338; and BEL included */
 #define TP_MAX_BODY      (TP_MAX_FRAME - 7)
 #define TP_MAX_LISTENERS 64
@@ -816,8 +826,11 @@ struct termpaper {
     uint64_t hash;
     char (*sent)[17];
     size_t n_sent, cap_sent;
-    char confirmed[17];
     char consent;
+    termpaper_error_cb error_cb;   /* error replies (termpaper_on_error, RFC 6.8) */
+    void *error_ctx;
+    int beat_waiting;              /* an hb is waiting for its hr, since beat_since (RFC 6.5) */
+    double beat_since;
     tp__listener listeners[TP_MAX_LISTENERS];
     int n_listeners;
     termpaper_rebuild_cb rebuild_cb;
@@ -1217,6 +1230,10 @@ static void tp__restore(termpaper_t *tp) {
 }
 
 static void tp__push_sent(termpaper_t *tp) {
+    if (tp->n_sent >= TP_MAX_SENT) {  /* the oldest go: an hr naming one rebuilds (RFC 6.5) */
+        memmove(tp->sent, tp->sent + 1, (tp->n_sent - 1) * sizeof *tp->sent);
+        tp->n_sent--;
+    }
     if (tp->n_sent == tp->cap_sent) {
         size_t cap = tp->cap_sent ? tp->cap_sent * 2 : 32;
         void *grown = realloc(tp->sent, cap * sizeof *tp->sent);
@@ -1681,6 +1698,8 @@ static void tp__fill_metadata(termpaper_metadata_t *m, const termpaper_kv_t *kv,
     if ((v = tp__kv(kv, n, "ch"))) m->cell_height = atof(v);
     if ((v = tp__kv(kv, n, "dpr"))) m->dpr = atof(v);
     if ((v = tp__kv(kv, n, "cs"))) m->consent = v[0];
+    if ((v = tp__kv(kv, n, "v"))) m->version = atoi(v);
+    if ((v = tp__kv(kv, n, "f"))) snprintf(m->features, sizeof m->features, "%s", v);
 }
 
 static void tp__dispatch(termpaper_t *tp, char kind, unsigned item, const char *name, const char *data) {
@@ -2100,14 +2119,13 @@ static void tp__heartbeat_reply(termpaper_t *tp, const termpaper_kv_t *kv, int n
     if (!tp__has_flag(kv, n, "y")) { tp->want_rebuild = 1; return; }
     f = tp__kv(kv, n, "f");
     cs = tp__kv(kv, n, "cs");
-    if (f && strcmp(f, tp->confirmed) == 0) {
-        in_step = 1;
-    } else if (f) {
+    /* The match stays as the oldest entry: a second hr with the same f, nothing sent between, finds it again
+       (RFC 6.5). Entries after it are messages still on their way. */
+    if (f) {
         for (size_t i = 0; i < tp->n_sent; i++) {
             if (strcmp(tp->sent[i], f) == 0) {
-                memmove(tp->sent, tp->sent + i + 1, (tp->n_sent - i - 1) * sizeof *tp->sent);
-                tp->n_sent -= i + 1;
-                snprintf(tp->confirmed, sizeof tp->confirmed, "%s", f);
+                memmove(tp->sent, tp->sent + i, (tp->n_sent - i) * sizeof *tp->sent);
+                tp->n_sent -= i;
                 in_step = 1;
                 break;
             }
@@ -2150,8 +2168,15 @@ static void tp__handle(termpaper_t *tp, char *body) {
         return;
     }
     free(orig);
+    if (strcmp(cmd, "hr") == 0) tp->beat_waiting = 0;  /* read, whatever scope it is for */
     if (!k || !tp->k[0] || strcmp(k, tp->k) != 0) return;
     if (strcmp(cmd, "hr") == 0) { tp__heartbeat_reply(tp, kv, n); return; }
+    if (strcmp(cmd, "er") == 0) {
+        const char *c = tp__kv(kv, n, "c"), *e = tp__kv(kv, n, "e"), *it = tp__kv(kv, n, "i");
+        if (!it) it = tp__kv(kv, n, "v");
+        if (tp->error_cb && e) tp->error_cb(c ? c : "", e, it && tp__is_decimal(it) ? strtol(it, NULL, 10) : -1, tp->error_ctx);
+        return;
+    }
     if (strcmp(cmd, "be") == 0) { tp__blob_refused(tp, tp__kv(kv, n, "n"), h); return; }
     {
         char kind = 'i';
@@ -2467,7 +2492,7 @@ static int tp__wait(termpaper_t *tp, const char *want, double timeout_ms) {
 
 /* The opening sc: a handshake scope carries the blob cache token (bc). */
 static void tp__scope_body(const termpaper_t *tp, char *out, size_t cap) {
-    if (tp->interactive) snprintf(out, cap, "sc;k=%s;h;bc=%s", tp->key, tp__blob_token());
+    if (tp->interactive) snprintf(out, cap, "sc;k=%s;h;bc=%s%s", tp->key, tp__blob_token(), tp->error_cb ? ";q=1" : "");
     else snprintf(out, cap, "sc;k=%s", tp->key);
 }
 
@@ -2497,7 +2522,6 @@ static void tp__open_scope(termpaper_t *tp) {
     tp->hash = termpaper_fnv(TERMPAPER_FNV_BASIS, body, strlen(body));
     tp->n_sent = 0;
     tp__push_sent(tp);
-    tp->confirmed[0] = '\0';
     tp__write_body(tp, body, 0);
     tp__unhold(tp);
     /* A Ctrl+Z may come while the reply is awaited: the scope has no short id to end it by yet. */
@@ -2536,9 +2560,19 @@ static void tp__beat(termpaper_t *tp) {
     char body[24];
     tp__hold(tp);  /* a Ctrl+Z cannot end the scope between the check and the hb */
     if (tp->k[0]) {
+        double now = tp__now_ms();
+        /* No hr for TP_HR_TIMEOUT_MS: the scope is gone without a word (a new pane, a lost reply); rebuild. */
+        if (tp->beat_waiting && now - tp->beat_since >= TP_HR_TIMEOUT_MS) {
+            tp->beat_waiting = 0;
+            tp->want_rebuild = 1;
+            tp__unhold(tp);
+            return;
+        }
+        if (!tp->beat_waiting) tp->beat_since = now;
         snprintf(body, sizeof body, "hb;k=%s", tp->k);
         tp__write_body(tp, body, 0);
-        tp->last_beat = tp__now_ms();
+        tp->last_beat = now;
+        tp->beat_waiting = 1;
     }
     tp__unhold(tp);
 }
@@ -2782,6 +2816,14 @@ void termpaper_on(termpaper_t *tp, unsigned i, const char *name, termpaper_event
     snprintf(l->name, sizeof l->name, "%s", name);
     l->cb = cb;
     l->ctx = ctx;
+}
+
+void termpaper_on_error(termpaper_t *tp, termpaper_error_cb cb, void *ctx) {
+    if (!tp) return;
+    tp->error_cb = cb;
+    tp->error_ctx = ctx;
+    /* The terminal sends error replies only to a scope whose sc asked (q=1): reopen it to ask. */
+    if (cb && tp->interactive && tp->k[0]) tp->want_rebuild = 1;
 }
 
 void termpaper_on_input(termpaper_t *tp, termpaper_input_cb cb, void *ctx) {

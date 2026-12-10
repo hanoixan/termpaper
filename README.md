@@ -224,7 +224,7 @@ tp.run()
 
 | Member | Does |
 |---|---|
-| `Termpaper(interactive=True)` | Opens a scope. `interactive=False` opens an output-only scope: no handshake, no replies, no heartbeat |
+| `Termpaper(interactive=True)` | Opens a scope. `interactive=False` opens an output-only scope: no handshake, no replies, no heartbeat. `on_error=fn` asks the terminal for error replies (RFC 6.8) and calls `fn` with each, a dict of `c`, `e` and `i` or `v` (C: `termpaper_on_error`) |
 | `available` | True once the terminal has answered the handshake (always true for output-only) |
 | `consent` | The pane's consent as last reported: `'y'` (allowed), `'p'` (the user hasn't chosen; content is held back) or `'n'` (denied). Read-only |
 | `wait_for_consent(timeout=None)` | Blocks while consent is `'p'`. Returns `'y'` once the scope has been reopened under it (replayed, `on_rebuild` functions run), `'n'` if denied, or the current value after `timeout` seconds. If the scope could not be reopened (the terminal stopped answering), `available` turns False and it returns `'p'` |
@@ -236,7 +236,7 @@ tp.run()
 | `on(name, callback=None, *, item=None)` | Listens for events from pages (usable as a decorator). `closed` fires when the terminal ends an item |
 | `on_rebuild(fn)` | Registers a drawing function, called now and after every rebuild. Content, canvases and textures are replayed by the client; don't call `content()` from it. Draw runs (`pen`, `glyphs`, `draw_rect`) are not replayed: a program binds its cells again from here, in the same place |
 | `resuming` | True while `on_rebuild` functions run after Ctrl+Z and `fg`: the old pages are gone, so draw at the cursor |
-| `metadata(*flags)` | Asks for sizes and consent (`wh`, `ww`, `r`, `c`, `cw`, `ch`, `dpr`, `cs`); None if the terminal doesn't answer |
+| `metadata(*flags)` | Asks for sizes and consent (`wh`, `ww`, `r`, `c`, `cw`, `ch`, `dpr`, `cs`); None if the terminal doesn't answer. The reply also gives the protocol's version `v` and its features `f`, a list (RFC 5.3) |
 | `subscribe(callback, *flags)` / `unsubscribe(handle)` | The same values now and whenever they change |
 | `canvas(v, html, w=None, h=None, lifetime="f", *, focus="first", accepts=Input.ALL, input_filter=None, signal_keys=True)` | Defines canvas `v`: a hidden page drawing into a `w` by `h` pixel canvas; when it ends, `"f"` freezes it to its last frame and `"r"` removes it, erasing its cells. Its input, over its interactive cells, as `content`'s |
 | `texture(t, v=None, *, x, y, w, h, rows, cols, ...)` | Defines or updates texture `t`, cut from canvas `v`; keys left out keep their values |

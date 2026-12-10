@@ -144,7 +144,10 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     if (index === undefined) return;
     if (msg.cmd === 'c') return this.content(msg, scope, index);
     const item = this.find(scope, index);
-    if (!item) return;
+    if (!item) {
+      this.ctx.error?.(scope, msg.cmd, 'ENOENT', [['i', String(index)]]);
+      return;
+    }
     if (msg.cmd === 'x') this.transmit(item, msg.data);
     else if (msg.cmd === 'e') this.ended(item);
   }

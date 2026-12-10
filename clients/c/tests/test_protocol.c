@@ -1945,6 +1945,76 @@ static void test_exit_gives_terminal_back(void) {
 }
 #endif
 
+/* RFC 6.5: the matching hash stays as the oldest entry, so the same hr twice, nothing sent between, is in step. */
+static void test_heartbeat_keeps_the_match(void) {
+    termpaper_t *tp = interactive_scope();
+    char body[96];
+    tp__push_sent(tp);  /* the sc's hash */
+    termpaper_content(tp, 0, "a", 0, 0, NULL);
+    snprintf(body, sizeof body, "hr;k=1;y;f=%s;cs=y", tp->sent[tp->n_sent - 1]);
+    tp__handle(tp, body);
+    CHECK(!tp->want_rebuild && tp->n_sent == 1, "first hr: rebuild %d, %lu kept", tp->want_rebuild, (unsigned long)tp->n_sent);
+    snprintf(body, sizeof body, "hr;k=1;y;f=%s;cs=y", tp->sent[0]);
+    tp__handle(tp, body);
+    CHECK(!tp->want_rebuild && tp->n_sent == 1, "the same hr again: rebuild %d", tp->want_rebuild);
+    termpaper_close(tp);
+}
+
+/* RFC 6.5: an hb unanswered for TP_HR_TIMEOUT_MS rebuilds; an hr in time does not. */
+static void test_heartbeat_timeout(void) {
+    termpaper_t *tp = interactive_scope();
+    char body[32];
+    tp__beat(tp);
+    tp->beat_since -= TP_HR_TIMEOUT_MS - 1000;
+    tp__beat(tp);
+    CHECK(!tp->want_rebuild, "rebuilt before the timeout");
+    snprintf(body, sizeof body, "hr;k=1");
+    tp->beat_since -= 2000;
+    tp__beat(tp);
+    CHECK(tp->want_rebuild, "no rebuild after %g ms without an hr", TP_HR_TIMEOUT_MS);
+    termpaper_close(tp);
+    (void)body;
+}
+
+/* RFC 6.5: at most TP_MAX_SENT hashes are kept. */
+static void test_sent_list_is_bounded(void) {
+    termpaper_t *tp = interactive_scope();
+    for (int i = 0; i < TP_MAX_SENT + 10; i++) tp__push_sent(tp);
+    CHECK(tp->n_sent == TP_MAX_SENT, "%lu hashes kept", (unsigned long)tp->n_sent);
+    termpaper_close(tp);
+}
+
+static char got_error[64];
+static void error_seen(const char *cmd, const char *code, long item, void *ctx) {
+    (void)ctx;
+    snprintf(got_error, sizeof got_error, "%s %s %ld", cmd, code, item);
+}
+
+/* RFC 6.8: error replies are asked for (q=1 on sc) once a callback is set, and reported to it. */
+static void test_error_replies(void) {
+    termpaper_t *tp = interactive_scope();
+    char body[64], sc[128];
+    termpaper_on_error(tp, error_seen, NULL);
+    CHECK(tp->want_rebuild, "setting the callback does not reopen the scope to ask");
+    tp__scope_body(tp, sc, sizeof sc);
+    CHECK(strstr(sc, ";q=1") != NULL, "sc without q=1: %s", sc);
+    snprintf(body, sizeof body, "er;k=1;c=x;i=9;e=ENOENT");
+    tp__handle(tp, body);
+    CHECK(!strcmp(got_error, "x ENOENT 9"), "error seen: \"%s\"", got_error);
+    termpaper_close(tp);
+}
+
+/* RFC 5.2: the version and features of a metadata reply. */
+static void test_metadata_version(void) {
+    termpaper_metadata_t m;
+    termpaper_kv_t kv[TP_MAX_KVS];
+    const char *cmd, *payload;
+    char body[] = "mr;h=1;v=1;f=lf,cv,bl,ip,er;r=24";
+    int n = termpaper_parse(body, &cmd, kv, TP_MAX_KVS, &payload);
+    tp__fill_metadata(&m, kv, n);
+    CHECK(m.version == 1 && !strcmp(m.features, "lf,cv,bl,ip,er") && m.rows == 24, "v %d f \"%s\"", m.version, m.features);
+}
+
 int main(void) {
     char text[512], out[512];
 
@@ -1954,6 +2024,11 @@ int main(void) {
 #ifdef _WIN32
     test_raw_mode_console();
 #endif
+    test_heartbeat_keeps_the_match();
+    test_heartbeat_timeout();
+    test_sent_list_is_bounded();
+    test_error_replies();
+    test_metadata_version();
 
     for (size_t i = 0; i < COUNT(FNV_SINGLE); i++) {
         hex64(termpaper_fnv(TERMPAPER_FNV_BASIS, FNV_SINGLE[i].text, strlen(FNV_SINGLE[i].text)), text);

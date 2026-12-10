@@ -233,7 +233,7 @@ describe('PaneProtocol', () => {
   it('answers mq with the requested values', () => {
     const t = pane();
     t.p.feed(out('mq;h=q;r;c;cw;ch;dpr;wh;ww'));
-    expect(t.replies()).toEqual(['mr;h=q;wh=384;ww=640;r=24;c=80;cw=8;ch=16;dpr=1']);
+    expect(t.replies()).toEqual(['mr;h=q;v=1;f=lf,cv,bl,ip,er;wh=384;ww=640;r=24;c=80;cw=8;ch=16;dpr=1']);
   });
 });
 
@@ -259,7 +259,7 @@ describe('PaneProtocol: replies reaching the wrong reader (RFC 11)', () => {
   it('still answers mq with handles of 1 to 16 Base62 characters', () => {
     const t = pane();
     feedAll(t, ['mq;h=q;cs', `mq;h=${'Az09'.repeat(4)};cs`]);
-    expect(t.replies()).toEqual(['mr;h=q;cs=y', `mr;h=${'Az09'.repeat(4)};cs=y`]);
+    expect(t.replies()).toEqual(['mr;h=q;v=1;f=lf,cv,bl,ip,er;cs=y', `mr;h=${'Az09'.repeat(4)};v=1;f=lf,cv,bl,ip,er;cs=y`]);
   });
 
   it('ends an mq at a BEL or SOH in its handle, so nothing after it is echoed', () => {
@@ -590,7 +590,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     expect(t.replies()).toEqual(['sr;k=AAAAAA;s=1;cs=p']);
     t.p.feed(out('mq;h=q1;cs'));
     t.p.feed(out('hb;k=1'));
-    expect(t.replies()).toEqual(['mr;h=q1;cs=p', expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
+    expect(t.replies()).toEqual(['mr;h=q1;v=1;f=lf,cv,bl,ip,er;cs=p', expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
     t.p.setConsent('y');
     await settle();
     expect(t.replies()).toEqual([]);
@@ -602,7 +602,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
   it('answers an mq after an output-only sc at once, so the program lays out its fallback and no late reply reaches the shell', async () => {
     const t = heldPane();
     t.p.feed(enc('\x1b]1338;sc;k=AAAAAA\x07\x1b]1338;mq;h=q1;c;cs\x07fallback'));
-    expect(t.replies()).toEqual(['mr;h=q1;c=80;cs=p']);
+    expect(t.replies()).toEqual(['mr;h=q1;v=1;f=lf,cv,bl,ip,er;c=80;cs=p']);
     t.p.setConsent('n');
     await settle();
     expect(t.replies()).toEqual([]);

@@ -48,7 +48,7 @@ The Termpaper protocol lets a program running in a terminal display rich content
 
 **Scopes** keep the definitions of different programs apart:
 - A program that only draws opens an **output-only** scope, with no reply.
-- A program that also wants messages back opens a **handshake** scope. That gives it a short scope id, a channel to each of its items, and a heartbeat that tells it, by a chained hash of everything it sent, whether the terminal's state still matches its own.
+- A program that also wants messages back opens a **handshake** scope. That gives it a short scope id, a channel to each of its items, and a heartbeat that tells it, by a chained hash of everything it sent for the scope, whether the terminal received all of it, in order. The hash detects lost bytes, not a difference of state: a message the terminal received but ignored is hashed all the same. A program that wants to know why a message was ignored asks for error replies (6.8).
 
 ---
 
@@ -410,6 +410,7 @@ The terminal sends `le` when it refuses a message for a limit of this table, oth
 | `bl` | out | short id | Blob stream to a canvas page | 9.9 |
 | `be` | in | short id | Blob missing, or its data did not match | 9.9 |
 | `le` | in | short id | A message refused for a limit | 3.8 |
+| `er` | in | short id | Error reply, when asked for | 6.8 |
 
 ---
 
@@ -435,13 +436,15 @@ E]1338;mq;h=<handle>[;wh][;ww][;r][;c][;cw][;ch][;dpr][;cs] ST
 ### 5.2 `mr`: metadata response
 
 ```
-SOH 1338;mr;h=<handle>[;k=<short id>][;wh=<px>][;ww=<px>][;r=<n>][;c=<n>][;cw=<px>][;ch=<px>][;dpr=<x>][;cs=<y|n|p>] BEL
+SOH 1338;mr;h=<handle>[;k=<short id>][;v=<version>;f=<features>][;wh=<px>][;ww=<px>][;r=<n>][;c=<n>][;cw=<px>][;ch=<px>][;dpr=<x>][;cs=<y|n|p>] BEL
 ```
 
 | Key | Value |
 |---|---|
 | `h` | The handle from the query or subscription |
 | `k` | Present on replies to a subscription (5.4) |
+| `v` | The protocol's major version, a decimal integer: `1` for this document. On every reply to `mq`; never on a subscription's |
+| `f` | The features the terminal implements (5.3), comma-separated, in any order. With `v` |
 | `wh`, `ww` | Integers, CSS pixels |
 | `r`, `c` | Integers |
 | `cw`, `ch` | CSS pixels, with up to 3 decimal places |
@@ -455,8 +458,32 @@ An application sends `mq` and waits. The RECOMMENDED timeout is 2 seconds. The r
 | Outcome | Meaning |
 |---|---|
 | No reply | The terminal does not implement this protocol |
-| `mr` | Everything in this document. There are no versions or optional parts: a terminal that replies supports the whole protocol |
+| `mr` | The protocol, at version `v`, with the features in `f` |
 | `cs=n` | Supported, but the user has declined. Show only the fallback |
+
+**Versions.** `v` changes only for a change a program written for the old version would get wrong: a message whose meaning changes, a reply it would misread. Adding a feature, a command, or a key is not such a change. A program MUST NOT use a terminal whose `v` it does not know: it shows its fallback. A terminal MUST answer an `mq` with the version it implements; it implements one.
+
+**Features.** Each feature names a part of this document. A terminal MUST list every feature it implements, and MUST NOT list one it does not. A program MUST ignore a feature it does not know, and MUST NOT send messages of a feature the terminal did not list (they are ignored, or answered `ENOTSUP`, 6.8).
+
+| Feature | Sections | What it covers |
+|---|---|---|
+| `lf` | 8 | Line feed mode: `c` |
+| `cv` | 9 (without 9.9) | Canvas address mode: `cv`, `td`, `d`, `dr`, `cx`, `tx` |
+| `bl` | 9.9 | Blob streams: `bl`, `be`, the blob cache token |
+| `ip` | 7.4, 9.11 | Input to pages: `ie`, `ir`, `ia`, the `ac` and `rf` keys |
+| `er` | 6.8 | Error replies |
+
+Metadata (5), scopes (6, but 6.8), channels (7.1–7.3) and limits (3.8) are the core: every terminal that answers `mq` implements them, and they are not listed.
+
+**Profiles.** A profile is a named set of features, for a terminal or an intermediary that implements part of the protocol:
+
+| Profile | Features |
+|---|---|
+| Full | `lf`, `cv`, `bl`, `ip`, `er` |
+| Line feed only | `lf` |
+| Canvas only | `cv`, `bl` |
+
+A terminal that implements a profile lists its features; the profile's name is not sent. Termpaper implements the full profile.
 
 ### 5.4 `ms`: metadata subscribe
 
@@ -488,7 +515,7 @@ A scope holds one program's items, canvases and textures. Programs never see or 
 
 ### 6.1 The scope key
 
-A program generates its scope key once, at start-up, from a 32-bit number:
+A program SHOULD generate a fresh scope key for every opening `sc`: at start-up, and again for each rebuild (6.2). A key is made from a 32-bit number:
 
 ```
 pidBits  = number of bits needed for the largest PID the system can issue
@@ -513,15 +540,15 @@ Keys are always exactly 6 characters. Short ids (6.3) are at most 5, so the two 
     - macOS (17 PID bits): 15 random bits, 1 in 32,768.
   - **In one process.** Each rebuild draws a new key from the same PID, so without care one rebuild in `2^(32 - pidBits)` would get its old key back: one in 1024 on Windows, or on Linux under systemd. Programs SHOULD draw again until the new key differs from the old one, as the clients do (B.4).
   - **Across processes.** Two programs collide only when their PIDs are equal modulo `2^pidBits`, which happens across containers and hosts, and then with the probability above.
-- **When one happens,** the second program's opening `sc` restarts the first program's scope (6.2). The first program learns this from its next heartbeat (6.5) and rebuilds with a new key.
+- **When one happens,** the second program's opening `sc` restarts the first program's scope (6.2). The first program learns this from its next heartbeat (6.5) and rebuilds with a new key. It cannot tell a collision from a lapse (6.6), and need not: both are answered by rebuilding with a fresh key, which collides again only with the probability above.
 - **The key is not a secret.** It is predictable from the PID, and it travels in the program's own output: on its opening `sc`, and on every message of an output-only scope, so a log or recording of that output holds it.
 - **A known key can end a scope.** Output that sends `sc;k=<another program's key>`, with or without `h`, ends that program's scope, live handshake scope included, exactly as the program's own reopening `sc` does (6.2): its items end by their lifetime, and a handshake program hears of it at its next heartbeat (6.5) and rebuilds. The terminal cannot refuse this, since repeating `sc` is how a program rebuilds. It is denial of service only: the new scope's short id goes to stdin, which the output cannot read, so the output gains no access to the program's items. An output-only scope is addressed by its key alone, which grants nothing the output could not do by opening a scope of its own.
 
 ### 6.2 `sc`: opening and ending a scope
 
 ```
-E]1338;sc;k=<key>[;h] ST              open the scope; h = expect a handshake
-E]1338;sc;k=<key or short id>;x ST    end the scope
+E]1338;sc;k=<key>[;h][;q=<0|1>] ST    open the scope; h = expect a handshake; q = error replies (6.8)
+E]1338;sc;k=<key or short id>;x ST     end the scope
 ```
 
 A handshake `sc` MAY also carry a blob cache token:
@@ -545,12 +572,37 @@ E]1338;sc;k=<key>;h;bc=<token> ST
 
 **With `h`: a handshake scope.** The terminal replies with `sr` (6.3), and the program waits for that reply before sending anything else for the scope. It then uses the short id as `k`.
 
-**Ending: `sc;k=…;x`.**
+**Ending: `sc;k=…;x`.** `k` is the scope's short id, or the key it was opened with: either ends a handshake scope (a known key can end one already, by opening it again, 6.1).
 - Every item of the scope is removed or frozen, as its lifetime says (7.3, 8, 9.8).
 - Every id is freed.
 - Cells drawn from the scope keep their pictures.
 
 No reply is sent. Programs SHOULD end their scope when they exit.
+
+#### 6.2.1 Lifecycle
+
+A handshake scope, as each side sees it:
+
+| State | Program | Terminal | `k` the terminal accepts |
+|---|---|---|---|
+| Closed | Nothing sent, or the scope ended | No scope for the key | none |
+| Opening | `sc;…;h` sent, `sr` awaited | — (the terminal opens the scope as it reads the `sc`) | — |
+| Live | `sr` with `s` received | Scope open, `s` issued | the short id; the full key only on `sc;…;x` |
+| Lapsed | Heard `hr` without `y`, or no `hr` in time (6.5) | Ended by a lapse (6.6) | none: `hb` with the old short id is answered without `y` |
+| Ended | Sent `sc;…;x`, or its key was opened again | Ended by `x` or by a new `sc` with its key | none |
+
+| From | Event | To | Program does |
+|---|---|---|---|
+| Closed | sends `sc;k=<fresh key>;h` | Opening | waits for `sr`, sending nothing else for the scope |
+| Opening | `sr` with `s` | Live | sends its definitions and drawing with `k=<s>` |
+| Opening | `sr` without `s` (refused) | Closed | shows its fallback; MAY try again, no sooner than 1 second later and backing off (doubling, up to 60 seconds) |
+| Opening | no `sr` within 2 seconds | Closed | treats the terminal as one without the protocol (5.3) |
+| Live | `hr` with `y`, `f` in its list | Live | — |
+| Live | `hr` with `y`, `f` not in its list; `hr` without `y`; no `hr` for 10 seconds after an `hb` | Lapsed | rebuilds: Closed, then Opening with a fresh key |
+| Live | the program ends the scope (`sc;…;x`) | Ended | — |
+| Lapsed, Ended | — | Closed | — |
+
+A message with the scope's full key sent after `sr` reaches no scope, and is ignored: a handshake scope is addressed by its short id. The exception is `sc;k=<key>;x`, which ends it.
 
 ### 6.3 `sr`: the handshake reply
 
@@ -587,10 +639,13 @@ All are chosen by the program. Definitions never wait for a reply.
 
 **The chained hash.** Each side keeps a hash for every handshake scope:
 - It starts at the FNV-1a 64 offset basis (`0xcbf29ce484222325`) when the scope opens.
-- For every output-direction message that carries the scope's `k`, except `hb`, it is updated: `hash = FNV-1a 64 over the message's bytes, continuing from the current hash`.
+- The opening `sc` is hashed first, with the starting value as its basis.
+- Then every output-direction message whose `k` field is the scope's short id, except `hb` and `sc`, updates it: `hash = FNV-1a 64 over the message's bytes, continuing from the current hash`. The terminal hashes the message as it reads it, before it checks anything else: a malformed message, an unknown command, a message refused for a limit, a display message ignored for consent, and one naming an id the scope does not hold are all hashed. A program hashes every message it sends for the scope.
+- The `k` field is the first field of the message, before any `:`, that starts with `k=`.
 - A message's bytes run from its command letter up to, but not including, its terminator.
 - Each part of a multipart message is a message here.
-- The opening `sc` is hashed too, with the starting value as its basis.
+
+The hash therefore says whether the terminal received every byte the program sent, in order. It does not say whether the terminal acted on them: a message it ignored is hashed as one it carried out. Error replies (6.8) report what was ignored.
 
 **Heartbeat.** The program sends a heartbeat at least every 3 seconds:
 
@@ -604,11 +659,13 @@ SOH 1338;hr;k=<short id> BEL                           lapsed: rebuild
 
 The terminal answers every `hb` whose `k` has the short id grammar, 1–5 Base62 characters (2.5): with `y` while the scope is live, and without `y` otherwise, whether the scope ended, lapsed, or was never issued by this pane. The last case is a program carried to a new pane on the same PTY, such as a tab torn off into another window, or a multiplexer reattached: it hears that its scope is gone and rebuilds. Any other `k`, a 6-character scope key among them, gets no reply.
 
-**The program's check.** After each message it sends, the program appends its own new hash to a list. On each `hr`:
+**The program's check.** The program keeps a list of hashes. When the scope opens, the list holds one entry, the hash after the opening `sc`. After each message it sends, the program appends its own new hash. On each `hr`:
 - **Lapsed (no `y`).** The scope is gone. The program rebuilds (6.2).
-- **`f` in the list.** All is well. The program removes every entry up to and including the matching one. Bytes arrive in order, so entries after the match are messages still on their way.
+- **`f` in the list.** All is well. The program removes every entry before the matching one, and keeps the match as the oldest entry: a second `hr` with the same `f`, nothing sent in between, finds it again. Bytes arrive in order, so entries after the match are messages still on their way.
 - **`f` not in the list.** Something was lost. The program rebuilds.
 - **`cs` changed to `y`.** The user has just consented. The program rebuilds, so that its content now shows.
+
+**Limits.** A program SHOULD keep at most 4096 entries: past them it removes the oldest, and an `hr` naming a removed entry then rebuilds, which is safe. A program that gets no `hr` for 10 seconds after an `hb` SHOULD take the scope as lapsed and rebuild: the terminal answers every `hb` (above), so silence means the pane, or the path to it, has changed. The 10 seconds allow for output the terminal holds (3.8, 6.7), during which `hb` waits too.
 
 ### 6.6 Lapse
 
@@ -641,6 +698,32 @@ A terminal MUST NOT show content or canvases from a program without the user's c
 | `n` | Denied | Display messages are ignored. Scopes MAY be refused |
 
 Output-only programs cannot hear about a change of consent. Their output is held while the user is asked, and shown once consent is granted; under `n` they show their fallback.
+
+### 6.8 Error replies
+
+A program that asks for them, with `q=1` on its handshake `sc`, hears why a message for its scope was not carried out:
+
+```
+SOH 1338;er;k=<short id>[;c=<cmd>][;i=<n>|;v=<n>];e=<code> BEL
+```
+
+| Key | Meaning |
+|---|---|
+| `c` | The message's command, when it has the command grammar (3.1) |
+| `i`, `v` | The item the message names, when the error is about it |
+| `e` | The error code |
+
+| Code | Meaning |
+|---|---|
+| `EINVAL` | The message is malformed (3), or its keys are not valid for its command |
+| `ENOTSUP` | The command is unknown, or belongs to a feature the terminal does not implement (5.3) |
+| `ENOENT` | The message names an item, canvas or texture the scope does not hold |
+| `EPERM` | A display message ignored because the user denied consent (6.7) |
+
+- **Asking.** `q=1` asks for error replies; `q=0` asks for them too (there are no success replies to ask for). Without `q`, or with any other value, none are sent. An output-only scope never gets them: it has no reader.
+- **Best effort.** A terminal that lists the `er` feature MUST use these codes when it sends an error reply, but need not send one for every ignored message. Limits keep their own reply, `le` (3.8), and blobs `be` (9.9).
+- **No reply is the same as before.** An error reply never changes what the terminal does with the message: it was hashed (6.5), and ignored.
+- **Rate.** Error replies are replies like `le`: the terminal sends them only while the scope is live, and MAY drop them past a rate of its choosing.
 
 ---
 
@@ -1381,9 +1464,11 @@ E]1338;dr;k=3;t=7\a
 
 ```
 suspend: E]1338;sc;k=3;x\a            the SIGTSTP handler ends the scope: its items freeze or are removed
-resume:  E]1338;sc;k=4fT0bQ;h\a       term: SOH 1338;sr;k=4fT0bQ;s=5;cs=y\a
+resume:  E]1338;sc;k=9rLm2W;h\a       term: SOH 1338;sr;k=9rLm2W;s=5;cs=y\a
          … definitions and drawing from current state, with k=5, at the cursor …
 ```
+
+The resumed scope has a fresh key (6.1), not the one it opened with before.
 
 A program without a SIGTSTP handler (on Windows, say) finds its scope lapsed when it resumes: its `hb` gets a reply without `y`, and it rebuilds the same way.
 

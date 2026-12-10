@@ -44,7 +44,64 @@ def test_handshake_and_matching_hash_cause_no_rebuild():
     tp._beat()
     tp._beat()  # idle: the same hash again is fine
     assert not tp._rebuild_wanted.is_set()
-    assert tp._sent == []
+    assert len(tp._sent) == 1  # the match stays as the oldest entry (RFC 6.5)
+
+
+def test_a_second_hr_with_the_same_f_and_nothing_sent_between_does_not_rebuild():
+    term, tp = connect()
+    tp.content(0, "<b>hi</b>", cb=1)
+    tp._beat()
+    f = tp._sent[0]
+    tp._frame(f"hr;k=1;y;f={f};cs=y")  # the same answer again, as the RFC's old rule would have rebuilt on
+    assert not tp._rebuild_wanted.is_set()
+    assert tp._sent == [f]
+
+
+def test_a_heartbeat_unanswered_for_the_timeout_rebuilds(monkeypatch):
+    import termpaper.client as client
+    term, tp = connect()
+    clock = [100.0]
+    monkeypatch.setattr(client, "_now", lambda: clock[0])
+    term.silent = True  # the terminal stops answering hb
+    tp._beat()
+    clock[0] += client.HR_TIMEOUT_S - 1
+    tp._beat()
+    assert not tp._rebuild_wanted.is_set()
+    clock[0] += 1
+    tp._beat()
+    assert tp._rebuild_wanted.is_set()
+
+
+def test_the_hash_list_keeps_at_most_max_sent(monkeypatch):
+    import termpaper.client as client
+    monkeypatch.setattr(client, "MAX_SENT", 3)
+    term, tp = connect()
+    for i in range(5):
+        tp.content(i, "x", cb=0)
+    assert len(tp._sent) == 3
+
+
+def test_metadata_reports_the_version_and_features():
+    term, tp = connect()
+    values = tp.metadata("cs")
+    assert values["v"] == 1 and values["f"] == ["lf", "cv", "bl", "ip", "er"] and values["cs"] == "y"
+
+
+def test_error_replies_are_asked_for_with_on_error_and_reported():
+    term = FakeTerminal("y")
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    errors = []
+    tp.__init__(out=term, stdin=io.StringIO(""), heartbeat=None, on_error=errors.append)
+    assert term.bodies[0] == f"sc;k={tp._key};h;bc={blob_token()};q=1"
+    tp._frame("er;k=1;c=x;i=9;e=ENOENT")
+    tp._frame("er;k=OTHER;c=x;e=EINVAL")  # another scope's: not ours
+    assert errors == [{"c": "x", "i": "9", "e": "ENOENT"}]
+
+
+def test_without_on_error_no_error_replies_are_asked_for():
+    term, tp = connect()
+    assert term.bodies[0] == f"sc;k={tp._key};h;bc={blob_token()}"
 
 
 def test_lapse_rebuilds_with_a_new_key_and_replays():
@@ -161,7 +218,7 @@ def test_an_x_in_parts_is_assembled_before_it_is_dispatched():
 
 def test_metadata_and_subscriptions():
     term, tp = connect()
-    assert tp.metadata("r", "cw", "dpr") == {"r": 24, "c": 80, "cw": 8.4, "ch": 17.0, "dpr": 1.25}
+    assert tp.metadata("r", "cw", "dpr") == {"v": 1, "f": ["lf", "cv", "bl", "ip", "er"], "r": 24, "c": 80, "cw": 8.4, "ch": 17.0, "dpr": 1.25}
     seen = []
     handle = tp.subscribe(seen.append, "r")
     assert seen == [{"r": 24}]
