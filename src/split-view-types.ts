@@ -79,7 +79,7 @@ export interface ViewLeaf extends PaneMeta {
   keys: PaneKeys;
   /** True when output arrived since the scrollback was last saved. */
   outputSinceSnapshot: boolean;
-  /** True when output arrived since the window's last checkpoint (tab-manager.ts `checkpointWindow`). */
+  /** True when output arrived since the window's last checkpoint (tab-persistence.ts `checkpointWindow`). */
   outputSinceCheckpoint: boolean;
   /** Where the pane is in its session's output (checkpoint.rs); null while that cannot be told. */
   outputPlace(): OutputPlace | null;

@@ -115,7 +115,7 @@ export function handleKeyAccelerator(host: PaneKeyHost, event: KeyboardEvent, le
     return true;
   }
 
-  // Maximize or restore (Alt+F11 by default): left to bubble to the document, which does it (main.ts).
+  // Maximize or restore (Alt+F11 by default): left to bubble to the document, which does it (window/actions.ts).
   if (keys.matches('toggleMaximized', event)) return true;
 
   // Handle keyup: remove arrow from held set

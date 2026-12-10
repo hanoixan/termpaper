@@ -115,7 +115,7 @@ describe('modes a program left on, when the shell has the keyboard again', () =>
     await t.write('\x1b[>1u');
     expect(t.modes.foreground(false)).toBe(false);
     expect(t.modes.kitty).toBe(1);
-    // Back to the shell's: said, for the pane's mouse and focus reports (split-view.ts).
+    // Back to the shell's: said, for the pane's mouse and focus reports (split-view-leaf.ts).
     expect(t.modes.foreground(true)).toBe(true);
     expect(t.modes.kitty).toBe(0);
     expect(t.modes.foreground(true)).toBe(false);

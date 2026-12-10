@@ -39,7 +39,7 @@ async function app(startMuted: boolean) {
   let now = 0;
   const pages = new AudioPages({ now: () => now, raf: (f) => frames.push(f), caf: () => {} });
   disposers.push(() => pages.dispose());
-  followMute(pages, audio); // as getAudioPages does, before start resolves (main.ts does not await it)
+  followMute(pages, audio); // as getAudioPages does, before start resolves (window/chrome.ts does not await it)
   await audio.start(startMuted);
   const step = () => { now += 100; frames.splice(0).forEach((f) => f()); };
 

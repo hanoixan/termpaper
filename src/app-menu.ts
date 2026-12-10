@@ -34,7 +34,7 @@ interface AppMenuModel {
   activeTab: string | null;
 }
 
-/** Where the model's lists come from (main.ts). */
+/** Where the model's lists come from (window/menus.ts). */
 interface AppMenuSources {
   shells(): string[];
   templates(): string[];
@@ -44,7 +44,7 @@ interface AppMenuSources {
   activeTab(): string | null;
 }
 
-/** What an item chosen does (main.ts): each as the bar's control for it does. */
+/** What an item chosen does (window/menus.ts): each as the bar's control for it does. */
 export interface AppMenuHandlers {
   action(action: ActionId): void;
   closeWindow(): void;
@@ -67,7 +67,7 @@ export function barTabs(tabBar: ParentNode): { id: string; title: string }[] {
     });
 }
 
-/** Does what item `id` asks (the ids edit_menu.rs gives): false for one it does not know. */
+/** Does what item `id` asks (the ids edit_menu.rs gives): false for one it does not know. @internal Exported for its tests. */
 export function chooseItem(id: string, handlers: AppMenuHandlers): boolean {
   const routes: [string, (rest: string) => void][] = [
     ['tp.action.', (a) => handlers.action(a as ActionId)],

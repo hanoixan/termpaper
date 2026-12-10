@@ -1,5 +1,5 @@
 /**
- * Where a dragged tab or pane lands (pane-drag.ts, tab-drag.ts, tab-manager.ts): over a pane, the edge slice
+ * Where a dragged tab or pane lands (pane-drag.ts, tab-drag.ts, tab-drop.ts): over a pane, the edge slice
  * the pointer is in, and the half of that pane it then takes; over a window, which of its parts is under the
  * pointer. Geometry only: no DOM here.
  *
@@ -41,7 +41,7 @@ export const EDGE_BAND = 0.25;
  * triangle between the edge and the box's diagonals (the nearest edge, as a share of the box's width or height:
  * a wide pane's side slices are as wide as its top and bottom slices are high, proportionally), up to EDGE_BAND
  * in from the edge. A point on a diagonal goes to the sides first.
- */
+  @internal Exported for its tests. */
 export function sliceAt(x: number, y: number, box: Box): Edge | null {
   const width = box.right - box.left;
   const height = box.bottom - box.top;
@@ -54,7 +54,7 @@ export function sliceAt(x: number, y: number, box: Box): Edge | null {
   return best[1] <= EDGE_BAND ? best[0] : null;
 }
 
-/** How thick the drawn splitter is (split-view.ts DIVIDER_PX). */
+/** How thick the drawn splitter is (split-view-layout.ts DIVIDER_PX). */
 const SPLITTER_PX = 4;
 
 /**

@@ -94,7 +94,7 @@ export async function openWindowSession(ctx: WindowContext): Promise<boolean> {
         await destroyWindow();
         return false;
       }
-      // KDE on Wayland: where the pointer dropped it, by KWin (tab-manager.ts tearOffTab).
+      // KDE on Wayland: where the pointer dropped it, by KWin (tab-drop.ts tearOffTab).
       const kwinAt = parseKwinAt(params.get('kwinAt'));
       if (kwinAt) placeWithKwin(kwinAt).catch(warnWith('tab', 'Could not place the torn-off window:'));
     } else if (spawnToken) {

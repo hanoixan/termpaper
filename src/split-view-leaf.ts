@@ -312,7 +312,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
       withLeaf((leaf) => { host.setFocusedLeaf(leaf); }, undefined);
     },
     selection: () => withLeaf((leaf) => leaf.selectionCursor.getRectText() ?? (leaf.terminal.getSelection() || null), null),
-    // Over the background image as the pane's text is (main.ts sets both when it changes).
+    // Over the background image as the pane's text is (window/settings.ts sets both when it changes).
     renderer: (term) => attachRenderer(term, { transparent: backdrop.transparent }),
     links: (term) => {
       attachLinks(term);

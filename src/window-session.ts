@@ -115,7 +115,7 @@ async function currentBounds(read = false): Promise<WindowBounds> {
 }
 
 /**
- * A torn-off tab's new window under KWin (`kwinAt` in its address: where the pointer put it, tab-manager.ts),
+ * A torn-off tab's new window under KWin (`kwinAt` in its address: where the pointer put it, tab-drop.ts),
  * put there by KWin at its own size, as a restore is (Wayland ignores the place it was made with).
  * @internal Exported for its tests.
  */

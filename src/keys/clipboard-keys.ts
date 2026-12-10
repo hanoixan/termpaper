@@ -6,7 +6,7 @@
  * - macOS: Cmd+C copies, Cmd+V and Ctrl+Shift+V paste, Cmd+A selects all. Ctrl+C and Ctrl+V are the program's.
  *
  * In a pane they are handled ahead of the keyboard modes' encoder (keys/pane-keys.ts), as the font size keys
- * and the pane menu's keys are (split-view.ts handleKeyAccelerator): under win32-input-mode, kitty or
+ * and the pane menu's keys are (split-view-keys.ts handleKeyAccelerator): under win32-input-mode, kitty or
  * modifyOtherKeys a key taken here reaches the program neither pressed nor released (`ClipboardKeys`), though
  * the pane's key page is offered it first (reference/designs/focus-model.md): the key acts only when no page
  * claims it.

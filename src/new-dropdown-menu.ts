@@ -9,7 +9,7 @@ import { shellIcon, type ShellInfo } from './shell-picker';
 type Kind = 'shell' | 'template' | 'preset' | 'delete-template' | 'delete-preset';
 const KINDS: readonly Kind[] = ['shell', 'template', 'preset', 'delete-template', 'delete-preset'];
 
-/** Under the shells while the shells files have problems (shells_file_status): Settings says what they are. */
+/** Under the shells while the shells files have problems (shells_file_status): Settings says what they are. @internal Exported for its tests. */
 export const SHELLS_NOTICE = 'Shells file has problems (see Settings)';
 
 /**

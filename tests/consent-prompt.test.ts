@@ -26,7 +26,7 @@ describe('consent bar', () => {
 });
 
 describe("Allow Page Content's bar at the top of the pane", () => {
-  /** A pane as split-view.ts lays it out: its pane bar, then its terminal's box. */
+  /** A pane as split-view-leaf.ts lays it out: its pane bar, then its terminal's box. */
   function leaf() {
     const pane = document.createElement('div');
     const header = document.createElement('div');

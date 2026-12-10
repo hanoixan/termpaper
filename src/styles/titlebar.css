@@ -29,7 +29,7 @@
 }
 #titlebar-tabs::-webkit-scrollbar { display: none; }
 #titlebar-tabs { scrollbar-width: none; }
-/* Tabs scrolled out of view (tab-manager.ts showStripEdges): the strip fades out at that edge, Termpaper's
+/* Tabs scrolled out of view (tab-strip.ts showStripEdges): the strip fades out at that edge, Termpaper's
    own sign that it scrolls (Shift+wheel), no scroll bar of the engine's. */
 #titlebar-tabs.tp-more-left {
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--tp-strip-fade, 24px));
@@ -95,7 +95,7 @@
 .titlebar-tab.viewed { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
 .titlebar-tab.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }
 
-/* A tab's corner (tab-manager.ts): its activity glyph and its close button in one place, the close button's
+/* A tab's corner (tab-session.ts): its activity glyph and its close button in one place, the close button's
    size (the tab's height within its padding, 16 px at most: tab-look.ts closeButtonSize). The selected tab
    shows its close button and no glyph; another its glyph, and its close button while the mouse is over it.
    With Show tab activity off, no glyph: another tab's corner is empty until the mouse is over it. */
@@ -395,7 +395,7 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
   pointer-events: none;
 }
 /*
- * A tab's text (tab-manager.ts): its title, in Settings' Tab title size (none at 0; tab-look.ts), and its bell
+ * A tab's text (tab-session.ts): its title, in Settings' Tab title size (none at 0; tab-look.ts), and its bell
  * at its end. Every tab shows its title, the selected one too. Each box hides its overflow and clips at its
  * padding box: padding above and below, taken back by a negative margin, gives a font's ink room past its
  * line (accents and descenders, and capitals on WSL's fallback font, were cut) and leaves the line where it
@@ -423,7 +423,7 @@ html.tp-tab-no-title .tab-title { display: none; }
 /* A tab's panes shown over the active tab's while the mouse is on its tab (Settings' View tab on hover):
    laid over them at their size, so neither tab's panes are resized. */
 .tab-content.tab-content-viewed { position: absolute; inset: 0; z-index: 1; }
-/* The selected tab's view while another's shows over it (tab-manager.ts revealWhenDrawn): unseen, so nothing
+/* The selected tab's view while another's shows over it (tab-view.ts revealWhenDrawn): unseen, so nothing
    of it shows through the view's transparent panes (a webpage background, opacity below 100 %), yet laid out
    and drawn as ever, its pane keeping the keyboard (opacity, not visibility or display, which would take it). */
 .tab-content.tab-content-under-view { opacity: 0; }

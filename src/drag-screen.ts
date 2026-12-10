@@ -5,7 +5,7 @@
  * (no other window hears it move). Under KDE's KWin each window can have its page's place read
  * (`window_kwin_client`): the window dragged from puts the pointer on the screen by its own place
  * (`toScreen`), and each window it is told to finds the pointer in its page by its own (`toPage`), so it can
- * show where a drop would land as it does where the places are known (main.ts, tab-manager.ts).
+ * show where a drop would land as it does where the places are known (window/drag.ts, tab-drop.ts).
  */
 
 /** Where a page is on the screen: its top left (logical px), and logical px to a CSS px (a zoom's). */

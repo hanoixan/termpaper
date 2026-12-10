@@ -3,7 +3,7 @@
  * Ctrl+wheel step does, and Ctrl+0 puts it back to the Settings size. On macOS Cmd takes Ctrl's place
  * (Cmd+=, Cmd+-, Cmd+0), as in Mac terminals, so the Ctrl keys stay the program's.
  *
- * Handled ahead of the keyboard modes' encoder (pane-keys.ts), as the pane menu's keys are (split-view.ts
+ * Handled ahead of the keyboard modes' encoder (pane-keys.ts), as the pane menu's keys are (split-view-keys.ts
  * handleKeyAccelerator): under win32-input-mode, kitty or modifyOtherKeys a key such as Ctrl+= would
  * otherwise go to the program. A key taken here goes to the program neither pressed nor released
  * (`FontKeys`), though the pane's key page is offered it first (reference/designs/focus-model.md).

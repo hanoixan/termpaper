@@ -95,7 +95,7 @@ describe("a pane's previous commands, from its shell's prompt marks", () => {
   it('forgets what it had once turned off, though nothing reads it and no mark comes before it is on again', async () => {
     const { term, history, turn } = pane(true);
     await write(term, run('ls'));
-    // Settings applied (main.ts) as it goes off, then on, the pane idle at its prompt.
+    // Settings applied (window/settings.ts) as it goes off, then on, the pane idle at its prompt.
     turn(false);
     history.settingChanged();
     turn(true);

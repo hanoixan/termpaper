@@ -219,7 +219,7 @@ function isGeometry(g: unknown): g is ScreenGeometry {
 let off: string | null = null;
 /** The settings ask for it (Screen space on, and a background to show). */
 let wanted = false;
-/** main.ts has started the watch's side here (a page in a window; not a test's). */
+/** window/settings.ts has started the watch's side here (a page in a window; not a test's). */
 let started = false;
 /** The window watches (`screen_space_watch` asked on). */
 let watching = false;
@@ -414,7 +414,7 @@ function follow(): void {
 }
 
 /**
- * The window's side starts (main.ts, once window_platform has answered): `why` it cannot be had here, or
+ * The window's side starts (window/settings.ts, once window_platform has answered): `why` it cannot be had here, or
  * null. Shown again, the window asks at once (a monitor may have changed while it was hidden).
  */
 export function startScreenSpace(why: string | null): void {

@@ -1,7 +1,7 @@
 /**
  * This window's page recycled when the app asks (src-tauri/src/recycle.rs: its page process past the
  * platform's threshold): only when the window is idle, its session is saved in full, history included, the
- * window is parked (its shells released, every pane's buffer carried: tab-manager.ts `parkWindow`), and the
+ * window is parked (its shells released, every pane's buffer carried: tab-persistence.ts `parkWindow`), and the
  * app ends the page's process; the page that comes back takes the parked window, its shells running on.
  * Not recycled after all, the window takes its shells back (`unpark`). A busy window says why, and is asked
  * again later; one whose session is not saved never goes.

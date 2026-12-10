@@ -605,7 +605,7 @@ const remembered = new Map<string, Record<string, unknown>>();
  * end, and whether any of them moved (`changedAny`); with `remember`, the answer kept under a name, and with
  * `sameAs` (`{ name, fields, near }`), fields against a kept answer's (`sameAsKept`, `sameAsWorst`). With `page`, first waits (up to `timeoutMs`) for
  * that page to answer, shown. With `hidden`, the window is first taken for minimized or shown again, as
- * main.ts does at a resize (background-page.ts `setMinimized`). `want`: the fields (dotted paths) and the
+ * window/settings.ts does at a resize (background-page.ts `setMinimized`). `want`: the fields (dotted paths) and the
  * values they must have, as background.state's.
  *
  * With `until: true`, sampled again and again until it matches `want` or `timeoutMs` has passed (for what the

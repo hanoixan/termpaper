@@ -136,7 +136,7 @@ export function visiblePart(area: { left: number; top: number; width: number; he
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
-/** The window's background page (main.ts makes one), for the dev harness (`background.stats`). */
+/** The window's background page (window/settings.ts makes one), for the dev harness (`background.stats`). */
 let made: BackgroundPage | null = null;
 export const windowBackground = (): BackgroundPage | null => made;
 
@@ -210,7 +210,7 @@ export function hearSound(frame: SoundFrame): void {
   passSound();
 }
 
-/** The window's label, for its pages' seed (main.ts sets it). */
+/** The window's label, for its pages' seed (window/chrome.ts sets it). */
 let windowLabel = 'main';
 export function setBackgroundWindowLabel(label: string): void {
   windowLabel = label;
@@ -278,7 +278,7 @@ export class BackgroundPage {
   /** Each open asked counts up: an answer to an older one is dropped. */
   private asked = 0;
   private readonly resize: ResizeObserver | null;
-  /** The window is minimized (main.ts asks after a resize; WebKit hides the page itself too). */
+  /** The window is minimized (window/settings.ts asks after a resize; WebKit hides the page itself too). */
   private minimized = false;
   /** While the page is hidden: the timer that looks again (`showWhileVisible`). */
   private recheck: ReturnType<typeof setInterval> | null = null;

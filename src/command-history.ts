@@ -83,13 +83,13 @@ export class CommandHistory {
       } else if (mark === 'A' || mark === 'D') {
         this.typing = null;
       }
-      // The other handlers of the marks (split-view.ts) hear them too.
+      // The other handlers of the marks (split-view-leaf.ts) hear them too.
       return false;
     });
   }
 
   /**
-   * The setting changed (main.ts, as Settings apply): turned off, what was kept is forgotten now. Waiting for
+   * The setting changed (window/settings.ts, as Settings apply): turned off, what was kept is forgotten now. Waiting for
    * the next mark or read was not enough: a pane idle at its prompt while the setting went off and on again
    * (no mark between, nobody reading) kept its old commands, shown as soon as it was on.
    */

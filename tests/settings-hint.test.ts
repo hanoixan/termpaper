@@ -17,7 +17,7 @@ describe('Allow Page Content (RFC 11)', () => {
   });
 });
 
-describe('the Open Settings key (main.ts: openOrSearch)', () => {
+describe('the Open Settings key (window/actions.ts: openOrSearch)', () => {
   it('opens Settings, and pressed again leaves it open with the keyboard in its search, to type in: only Esc closes it', () => {
     const panel = new SettingsPanel(vi.fn());
     document.body.appendChild(panel.element);

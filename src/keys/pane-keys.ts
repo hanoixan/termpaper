@@ -270,7 +270,7 @@ function copyOf(e: KeyLike): KeyLike {
 
 /**
  * Keys that keep their meaning whatever the program asked: the clipboard's, the pane's scrolling, Cmd's, and
- * the pane menu's (the menu key, Shift+F10 off the Mac: split-view.ts opens the menu ahead of this).
+ * the pane menu's (the menu key, Shift+F10 off the Mac: split-view-keys.ts opens the menu ahead of this).
  */
 function leftAlone(e: KeyLike, isMac: boolean): boolean {
   if (isMac && e.metaKey) return true;

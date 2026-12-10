@@ -33,7 +33,7 @@ export function setPageHeightPt(height: number): void {
 /**
  * A point of the page in CSS px (`x`, `y` from its top left) in points: the page `innerHeight` CSS px high
  * is `pageHeightPt` points high. The inverse of full-screen.ts `menuBarInPage`; no scaling where either is 0.
- */
+  @internal Exported for its tests. */
 export function anchorInPoints(x: number, y: number, innerHeight: number, pageHeightPt: number): { x: number; y: number } {
   const scale = innerHeight > 0 && pageHeightPt > 0 ? pageHeightPt / innerHeight : 1;
   return { x: x * scale, y: y * scale };

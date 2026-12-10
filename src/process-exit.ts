@@ -5,7 +5,7 @@ interface ExitingPane {
   protocol: { processExited(): void; afterFeed(fn: () => void): void };
   /** xterm's: `callback` runs once this write, and all before it, are parsed. */
   terminal: { write(data: string, callback?: () => void): void };
-  /** The mouse and focus reports its program left on stop (split-view.ts ViewLeaf's). */
+  /** The mouse and focus reports its program left on stop (split-view-leaf.ts). */
   stopReports(): void;
 }
 

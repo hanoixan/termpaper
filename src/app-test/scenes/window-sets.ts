@@ -3,7 +3,7 @@
  * own profile: the launch window's buttons, a set made, updated and auto-updated from the manager, a set
  * loaded twice with no window twice (and a window closed since coming back), a set deleted and its
  * windows freed, and Restore Last State with each pane's history and last command (typed, not run).
- * The launch window shows in a window a scene opens with `?launch` (main.ts): a plain start's, which the
+ * The launch window shows in a window a scene opens with `?launch` (window/session.ts): a plain start's, which the
  * suite's own main window does not show.
  */
 import { invoke } from '../../invoke';

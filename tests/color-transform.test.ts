@@ -264,7 +264,7 @@ describe('a terminal\'s reports and restores under a color transform', () => {
   it('keeps a program\'s colors when only the overrides change (applyColors), and drops them for a new theme', async () => {
     const { t, host } = open();
     const theme = { foreground: '#ffffff', background: '#000000', cursor: '#ffffff' };
-    // As main.ts gives it: the theme as the terminal has it.
+    // As window/settings.ts gives it: the theme as the terminal has it.
     t.options.theme = theme;
     await write(t, '\x1b]4;100;rgb:ff/40/c0\x07');
     applyColors(t, { ...theme }, JSON.stringify(theme), (rgb) => rgb ^ 0x0f0f0f);

@@ -49,7 +49,7 @@ describe('MiniSplit renderer', () => {
     expect(renderer).toHaveBeenCalledTimes(1);
     mini.setTransparentBackground(true);
     expect(setTransparentBackground).toHaveBeenCalledWith(true);
-    // Settings change the pane's font while it is scrolled back (main.ts updates the mini split after).
+    // Settings change the pane's font while it is scrolled back (window/settings.ts updates the mini split after).
     main.options.fontFamily = 'Fira Code';
     mini.update();
     expect((mini as unknown as { term: Terminal }).term.options.fontFamily).toBe('Fira Code');

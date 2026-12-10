@@ -134,7 +134,7 @@ const KINDS: Kind[] = ['canvas page', 'line feed content', 'AudioContext content
 let started: Promise<WindowAudio> | null = null;
 
 /**
- * The window's audio, started once per run as main.ts starts it (the self-test
+ * The window's audio, started once per run as window/chrome.ts starts it (the self-test
  * returns before that). A start that failed is not kept: the next scene tries again.
  */
 function startedWindowAudio(): Promise<WindowAudio> {

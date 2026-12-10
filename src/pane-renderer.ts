@@ -312,7 +312,7 @@ export class PaneRenderer<P = unknown> implements BudgetMember {
   }
 
   /**
-   * The pane's tab is viewed on hover (tab-manager.ts): WebGL only from a free context, never another
+   * The pane's tab is viewed on hover (tab-view.ts): WebGL only from a free context, never another
    * pane's, and the pane stays no more recently used than it was, so any pane shown for real outranks it.
    * Without one it stays released, drawn by xterm's DOM renderer.
    */

@@ -5,7 +5,7 @@
  * section has it true (`experimental.<id>`), and Settings lists it in its Experimental section.
  *
  * What a run has is read once, as Termpaper starts (src-tauri/src/experimental.rs), and every window takes it
- * from window_platform (`freezeExperimental`, main.ts): a change in the file or the panel takes effect at the
+ * from window_platform (`freezeExperimental`, window/chrome.ts): a change in the file or the panel takes effect at the
  * next start. A gated feature with its flag off is absent (no menu items, keys, commands or settings rows):
  * it asks `isExperimentalEnabled` before it adds any of them.
  */
@@ -37,7 +37,7 @@ export function freezeExperimental(values: unknown): void {
   if (on.length) log.info('experimental', `on for this run: ${on.join(', ')}`);
 }
 
-/** Whether the experimental feature `id` is on for this run: false until frozen, and for an id not declared. */
+/** Whether the experimental feature `id` is on for this run: false until frozen, and for an id not declared. @internal Exported for its tests. */
 export function isExperimentalEnabled(id: ExperimentalId): boolean {
   return frozen?.[id] === true;
 }

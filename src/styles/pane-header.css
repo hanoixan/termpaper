@@ -70,7 +70,7 @@ html.tp-frame-windows .split-view-leaf:not(.split-view-leaf-focused) > .pane-hea
 
 /*
  * A pane dragged by its bar (pane-drag.ts): a ghost of its bar follows the pointer, Termpaper's own (no
- * browser drag image). Where a dragged tab or pane would land (tab-manager.ts showDropMark): the half of the
+ * browser drag image). Where a dragged tab or pane would land (tab-drop.ts showDropMark): the half of the
  * pane it would take, tinted, and the splitter it would make at the pane's middle.
  */
 .pane-drag-ghost {

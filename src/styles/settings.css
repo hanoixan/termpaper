@@ -262,9 +262,9 @@
 .settings-page-error[hidden] { display: none; }
 /* A long reason (a path, an address) wraps anywhere rather than widen the panel. */
 .settings-error { color: var(--tp-red); overflow-wrap: anywhere; }
-/* Default shell: the chosen shell's icon before its list (settings-panel.ts showShellIcon). */
+/* Default shell: the chosen shell's icon before its list (settings-sections/startup.ts showShellIcon). */
 .settings-shell-icon { width: 16px; height: 16px; margin: 0 6px 0 0; }
-/* Settings > Shells file: one problem a line (settings-panel.ts addShellsFile). */
+/* Settings > Shells file: one problem a line (settings-sections/startup.ts addShellsFile). */
 .settings-shells-problems { white-space: pre-line; }
 /* The background image: its file's name, ... to choose one, x to clear it */
 .settings-file-row { display: flex; align-items: center; gap: 4px; }
@@ -328,7 +328,7 @@
 }
 .settings-unreadable-text { flex: 1; color: var(--tp-text); line-height: 1.35; }
 
-/* Updates (settings-panel.ts addUpdates): where this copy stands, and Check now or Install and restart. */
+/* Updates (settings-sections/updates.ts addUpdates): where this copy stands, and Check now or Install and restart. */
 .settings-update-text { line-height: 1.35; }
 .settings-update-button { flex: none; padding: 2px 8px; font-size: 11px; }
 .settings-update-button:disabled { opacity: 0.4; cursor: default; }

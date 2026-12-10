@@ -457,7 +457,7 @@ export function updateSettingSaved<K extends keyof Settings>(key: K, value: Sett
 
 let onSettingsChanged: ((settings: Settings) => void) | null = null;
 
-/** What draws the terminals again once the background behind them shows or goes (main.ts). */
+/** What draws the terminals again once the background behind them shows or goes (window/settings.ts). */
 let redrawTerminals: (() => void) | null = null;
 
 /**

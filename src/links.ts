@@ -178,7 +178,7 @@ export async function activateLink(e: MouseEvent, uri: string, using: LinkAction
 /** Where each terminal's refused links are said (setLinkNotice). */
 const notices = new WeakMap<Terminal, (text: string) => void>();
 
-/** Where `terminal`'s refused links say why: its pane's strip (split-view.ts). */
+/** Where `terminal`'s refused links say why: its pane's strip (split-view-leaf.ts). */
 export function setLinkNotice(terminal: Terminal, notice: (text: string) => void): void {
   notices.set(terminal, notice);
 }

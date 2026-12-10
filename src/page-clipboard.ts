@@ -4,7 +4,7 @@
  * (protocol/page-runtime.ts) takes Ctrl+Shift+C and Ctrl+Insert, Ctrl+Shift+V and Shift+Insert, where the page's
  * own handlers left them, and asks the terminal to copy its selection (`_copy`) or to paste into its field
  * (`_paste`). The clipboard is Termpaper's (clipboard.ts), never the engine's API. On the Mac a page's Cmd+C
- * and Cmd+V are the Edit menu's, which reach its field natively, and its Select All is passed on to it (main.ts).
+ * and Cmd+V are the Edit menu's, which reach its field natively, and its Select All is passed on to it (window/actions.ts).
  *
  * A page gets no clipboard read, nor write, it controls. Termpaper answers a request only
  * - while this window has the keyboard (document.hasFocus, and Rust's own check of the window), and in it the

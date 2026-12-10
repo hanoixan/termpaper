@@ -36,7 +36,7 @@ type TopBandPart = 'left' | 'top';
 
 let topBandPress: ((part: TopBandPart) => void) | null = null;
 
-/** What a press in the top band (Windows, the system's frame) does: main.ts starts the system's resize. */
+/** What a press in the top band (Windows, the system's frame) does: window/settings.ts starts the system's resize. */
 export function onTopBandPress(press: (part: TopBandPart) => void): void {
   topBandPress = press;
 }

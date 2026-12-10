@@ -118,7 +118,7 @@ In short:
 ```
 termpaper/
 ├── src/                     # TypeScript frontend (about 110 modules; the groups below)
-│   ├── main.ts              #   A window's start: settings, tabs, menus, and the Tauri events it listens to
+│   ├── main.ts, window/*.ts   #   A window's start: settings, tabs, menus, and the Tauri events it listens to
 │   ├── tab-manager.ts, tab-*.ts, tear-off.ts      # Tabs: the strip, dragging, tearing off, focus mode
 │   ├── split-view.ts, pane-*.ts, edge-split.ts    # Panes: the split tree, each pane's terminal, bar, menu, drag and drop
 │   ├── terminal.ts, pane-renderer.ts              # xterm.js setup and its WebGL renderer

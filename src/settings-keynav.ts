@@ -31,7 +31,7 @@ function isTextField(el: Element | null): el is HTMLInputElement | HTMLTextAreaE
 /** A slider: Left and Right are its own. */
 const isSlider = (el: Element | null) => el instanceof HTMLInputElement && el.type === 'range';
 
-/** A printable key: one character, with no Ctrl, Alt or Cmd (AltGr, Ctrl+Alt on Windows, gives one too). */
+/** A printable key: one character, with no Ctrl, Alt or Cmd (AltGr, Ctrl+Alt on Windows, gives one too). @internal Exported for its tests. */
 export function isPrintable(e: KeyboardEvent): boolean {
   return e.key.length === 1 && !e.metaKey && e.ctrlKey === e.altKey;
 }

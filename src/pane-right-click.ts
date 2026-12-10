@@ -10,7 +10,7 @@
  *   press, its moves a right drag and its release a right release, for the program and the pages alike (not
  *   a left one with Ctrl); Ctrl+Shift+click opens the menu.
  * - The keyboard's menu key, and Shift+F10 on Windows and Linux, open the menu centered in the pane, taking
- *   the keys (split-view.ts, ahead of the keyboard modes' encoder: neither key reaches the program).
+ *   the keys (split-view-keys.ts, ahead of the keyboard modes' encoder: neither key reaches the program).
  *
  * Which of these a click is, is decided once, at its press: its press and its release go to the program
  * together, or neither does, whatever Shift does in between (a release held back from a program that saw
@@ -36,7 +36,7 @@ interface RightClickHost {
 
 /**
  * Whether `e` is a key that opens the pane menu: the menu key, or Shift+F10 except on macOS (`mac`), where
- * it stays the program's. Its press opens the menu (split-view.ts); its release is the menu's too.
+ * it stays the program's. Its press opens the menu (split-view-keys.ts); its release is the menu's too.
  */
 export function isPaneMenuKey(e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'>, mac: boolean): boolean {
   if (e.ctrlKey || e.altKey || e.metaKey) return false;
@@ -184,7 +184,7 @@ export function wirePaneRightClick(container: HTMLElement, host: RightClickHost)
     // Not to xterm, nor to the document (where a context menu event hides the pane menu).
     e.stopPropagation();
     if (performance.now() - menuKeyAt <= MENU_KEY_MS) {
-      // A menu key's: the key opened the menu itself (split-view.ts), unless it was pressed where its handler
+      // A menu key's: the key opened the menu itself (split-view-keys.ts), unless it was pressed where its handler
       // does not hear it.
       menuKeyAt = -Infinity;
       if (!paneMenuShown()) host.openMenu(null);

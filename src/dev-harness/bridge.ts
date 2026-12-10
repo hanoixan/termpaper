@@ -1,6 +1,6 @@
 /**
  * The page's side of the dev harness (harness/, README.md "Dev harness"), in its development build only:
- * main.ts imports it behind __DEV_HARNESS__, which every other build defines false, so their bundle has
+ * window/harness.ts imports it behind __DEV_HARNESS__, which every other build defines false, so their bundle has
  * none of it (scripts/check-no-harness.mjs).
  *
  * src-tauri/src/dev_harness.rs sends this window's page the harness's requests for what only the page
@@ -1459,14 +1459,14 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'ui.select':
       return selectField(root, textOf(params, 'selector'));
     case 'ui.systemFullScreen': {
-      // The window taken for in macOS's full screen (or out of it), as main.ts would learn it (full-screen.ts).
+      // The window taken for in macOS's full screen (or out of it), as window/chrome.ts would learn it (full-screen.ts).
       const on = params.on === true;
       document.dispatchEvent(new CustomEvent(SYSTEM_FULL_SCREEN_EVENT, { detail: on }));
       return { on };
     }
     case 'ui.systemMenuBar': {
       // macOS's menu bar come down over the window's top (`top` CSS px from the page's top to its bottom) or
-      // gone up, as main.ts would learn it from the app (menu_bar.rs): an automatic run cannot move the mouse
+      // gone up, as window/chrome.ts would learn it from the app (menu_bar.rs): an automatic run cannot move the mouse
       // to the screen's top.
       const down = params.down === true;
       const top = down && typeof params.top === 'number' ? params.top : 0;
@@ -1474,7 +1474,7 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return { down, top };
     }
     case 'ui.barAccessory': {
-      // The bar taken for in the full screen title bar's window (or out of it), as main.ts would learn it from
+      // The bar taken for in the full screen title bar's window (or out of it), as window/chrome.ts would learn it from
       // the app (full_screen_bar.rs): its + and [+] lists are native menus there.
       // `standIn`: its native menus answered by ui.popupMenu and ui.choosePopup until it goes off (or is told
       // again without), never shown.

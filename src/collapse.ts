@@ -7,7 +7,7 @@ import type { IBuffer, IBufferCell, IBufferLine, IMarker } from '@xterm/xterm';
 import { Clock, realClock } from './protocol/pane-protocol';
 import { nth } from './bounds';
 
-/** OSC idents and the data that make a prompt mark: OSC 133;A, any OSC 7, OSC 9;9 (RFC 9.4). */
+/** OSC idents and the data that make a prompt mark: OSC 133;A, any OSC 7, OSC 9;9 (RFC 9.4). @internal Exported for its tests. */
 export const PROMPT_MARKS: ReadonlyArray<readonly [number, (data: string) => boolean]> = [
   [133, (data) => data.startsWith('A')],
   [7, () => true],
@@ -25,7 +25,7 @@ interface OscParserLike {
  */
 const hasPromptMark = new WeakSet<object>();
 
-/** Whether OSC `ident` with `data`, on `parser`, is a prompt mark. Every handler of a parser agrees. */
+/** Whether OSC `ident` with `data`, on `parser`, is a prompt mark. Every handler of a parser agrees. @internal Exported for its tests. */
 export function isPromptMark(parser: object, ident: number, data: string): boolean {
   const mark = PROMPT_MARKS.find(([id]) => id === ident);
   if (!mark || !mark[1](data)) return false;

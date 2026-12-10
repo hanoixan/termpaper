@@ -92,7 +92,7 @@ export function wireAppActions(ctx: WindowContext): void {
     runAction(ctx, (e as CustomEvent<ActionId>).detail).catch(warnWith('keys', "Could not do a bound key's action:"));
   });
   // A bound key pressed outside a pane (the tab strip, Settings, a dialog): a pane's own keys are its own
-  // (split-view.ts handleKeyAccelerator), which asks for the action itself; Maximize is done here for both.
+  // (split-view-keys.ts handleKeyAccelerator), which asks for the action itself; Maximize is done here for both.
   document.addEventListener('keydown', (e) => {
     const inPane = e.target instanceof HTMLTextAreaElement && e.target.classList.contains('xterm-helper-textarea');
     const keys = bindings();

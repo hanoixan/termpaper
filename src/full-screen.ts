@@ -58,7 +58,7 @@ export const BAR_KEYS_EVENT = 'termpaper-bar-keys';
 
 /**
  * The event that tells the page the window is in the system's full screen (detail true) or out of it, as
- * main.ts learns from the window: the dev harness's stand-in for macOS's (ui.systemFullScreen), which an
+ * window/chrome.ts learns from the window: the dev harness's stand-in for macOS's (ui.systemFullScreen), which an
  * automatic run cannot enter without taking the focus.
  */
 export const SYSTEM_FULL_SCREEN_EVENT = 'termpaper-system-full-screen';
@@ -66,7 +66,7 @@ export const SYSTEM_FULL_SCREEN_EVENT = 'termpaper-system-full-screen';
 /**
  * The event that tells the page macOS's menu bar came down over the window's top (detail `{ down: true, top }`,
  * `top` in CSS px from the page's top to the bottom of what came down: the menu bar, and in full screen the
- * window's title bar under it) or went up again (`{ down: false }`). main.ts sends it as the app tells
+ * window's title bar under it) or went up again (`{ down: false }`). window/chrome.ts sends it as the app tells
  * (MENU_BAR_APP_EVENT); the dev harness's ui.systemMenuBar stands in for it, as an automatic run cannot
  * move the mouse to the screen's top.
  */
@@ -79,7 +79,7 @@ export const MENU_BAR_APP_EVENT = 'window-menu-bar';
 export const BAR_ACCESSORY_APP_EVENT = 'window-bar-accessory';
 
 /**
- * The event that tells the page the bar is in the title bar's window (detail true) or not (false): main.ts sends
+ * The event that tells the page the bar is in the title bar's window (detail true) or not (false): window/chrome.ts sends
  * it as the app tells (BAR_ACCESSORY_APP_EVENT); the dev harness's ui.barAccessory stands in for it.
  */
 export const BAR_ACCESSORY_EVENT = 'termpaper-bar-accessory';

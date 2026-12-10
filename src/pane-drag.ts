@@ -4,7 +4,7 @@
  * abandoned (`cancel`) by Esc, the window losing the focus, or a release the page never heard. While it drags,
  * a ghost of the bar (Termpaper's own element, no browser drag image) follows the pointer, and the cursor is the
  * drag's everywhere (drag-cursor.ts). Where it would land, and what a drop there does, is the caller's
- * (tab-manager.ts, with pane-drop.ts).
+ * (tab-drop.ts, with pane-drop.ts).
  */
 
 import { holdDragCursor } from './drag-cursor';

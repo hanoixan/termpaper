@@ -12,8 +12,8 @@
  * While an action keeps its defaults, its keys are matched as they always were (`builtin`: the number pad's
  * + makes the font bigger, a layout's own minus key, Shift+Alt+← and → together split); once its list is the
  * user's, by its chords alone. Copy's Ctrl+C copies only while text is selected (else it is the program's ^C),
- * as a default or added by the user. The keys pipeline (split-view.ts handleKeyAccelerator, keys/font-keys.ts,
- * keys/clipboard-keys.ts, keys/pane-keys.ts, main.ts and the pages' runtime) asks here.
+ * as a default or added by the user. The keys pipeline (split-view-keys.ts handleKeyAccelerator, keys/font-keys.ts,
+ * keys/clipboard-keys.ts, keys/pane-keys.ts, window/actions.ts and the pages' runtime) asks here.
  */
 import { keyPlatform, type KeyPlatform } from './clipboard-keys';
 
