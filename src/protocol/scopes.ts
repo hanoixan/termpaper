@@ -59,7 +59,7 @@ export interface Scope {
   deadline: number;
   /** Unix: the PTY's foreground process group when the scope opened. */
   readonly foreground: number | null;
-  /** The program's blob cache token (bc, spec 1.1). Handshake scopes only. */
+  /** The program's blob cache token (bc, RFC 6.2). Handshake scopes only. */
   readonly cacheToken?: string;
   /** Handshake: the program asked for error replies (`q=1` on its sc, RFC 6.8). */
   readonly errors?: boolean;
@@ -67,7 +67,7 @@ export interface Scope {
   beatAt?: number;
   /**
    * Output-only: the terminal has parsed the scope's sc, so a prompt mark later
-   * in the stream ends it (spec 1.3). A mark parsed before it never does.
+   * in the stream ends it (RFC 9.8). A mark parsed before it never does.
    */
   armed?: boolean;
 }
@@ -185,7 +185,7 @@ export class ScopeRegistry {
     scope.armed = true;
   }
 
-  /** A shell prompt mark: the foreground program is done, so its output-only scopes end (spec 1.3). */
+  /** A shell prompt mark: the foreground program is done, so its output-only scopes end (RFC 9.8). */
   promptMark(): void {
     for (const scope of [...this.byKey.values()]) if (!scope.handshake && scope.armed) this.end(scope, 'prompt');
   }

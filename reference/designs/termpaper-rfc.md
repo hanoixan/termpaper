@@ -2,7 +2,13 @@
 
 ## Status of this document
 
-Pre-RFC draft, 2026-11-17. Not yet released.
+Pre-RFC draft, 2026-12-10. Not yet released.
+
+**Changes since 2026-12-09 (the 2026-10-20 audit).**
+- **Wire changes:** `mr` answering `mq` carries the version and features, `v=1;f=…` (5.2, 5.3), with profiles; the heartbeat keeps its match as the oldest entry, and the hash covers every message carrying the short id, before it is validated (6.5); error replies, `er`, for a program that asks with `q=1` (6.8); a handshake scope ends by its key too (6.2); the terminal's own events are named with `@`: `@loaded`, `@placed`, `@drop`, `@frame-error` (7.2.1); `ms` updates are coalesced to one per 50 ms (5.4).
+- **Defined where they were not:** the scope lifecycle as a state machine (6.2.1), prompt marks (1.2), display messages (6.7), values and keys (3.1, 3.2), the draw pen's controls (9.4), frames from a canvas page (7.5.3), fast detection (5.3).
+- **New normative sections:** conformance classes and the test vectors (1.4), the full ABNF (3.1) and a key table per command (4.1), the page runtime (7.5), multiplexers and intermediaries (10.1), registries (13).
+- **Appendix B** is the implementation status (RFC 7942); how Termpaper implements the protocol moved to its implementation notes.
 
 **Changes since 2026-11-17.**
 - **Line feed content placement (8, 8.2 to 8.5, new; wire change):** `c` places content by a rectangle of four inclusive edges, `ct`, `cb`, `cl` and `cr`: rows of its span, counted from its anchor row or (with a sign, `-0` the last) from its end row, the lowest the cursor has reached; columns from the left or the right; an empty value leaves a side free, to the page's natural size. `h` is gone: `h=N` is `cb=N-1`, and a `c` without `cb` is malformed. Content reserves `cb + 1` rows only when both row edges count from the anchor and `nr` is not set. Content now lies under the text by default (`ov` puts it over), with a texture's blend keys: `m` (the matching cell background is transparent over it), `nf`, `tn`, `a` and `j`; `ed` is accepted and ignored. An ended item's still holds only what was on the screen. 3.1 allows empty values where a key's definition says so. The default placement, `cb=9`, looks as `h=10` did.
@@ -32,9 +38,8 @@ The rest of this section describes the document as a whole.
   - metadata.
 - **What it replaces.**
   - It supersedes `reference/designs/1338-protocol.md`.
-  - It is authoritative for the wire format over `tmp/canvas-addressing-spec.md`, which remains the design rationale and implementation plan for canvas address mode.
   - The legacy OSC 7770 encoding and its TCP side channel are out of scope.
-- **Appendices.** Appendix B records where the current Termpaper implementation differs, and documents Termpaper's page script interface. It is informative; the body is normative.
+- **Appendices.** Appendix A gives examples, Appendix B the implementation status (RFC 7942, to be removed before publication). Both are informative; the body is normative. How Termpaper implements the protocol (its transport handling, page runtime and client libraries) is described outside this document, in its implementation notes [TERMPAPER-IMPL].
 
 **Design principle.** The application owns its state, and the terminal's copy of it is disposable. Anything that may desynchronise the two is made cheap to detect and cheap to recover from:
 - a program rebuilds its display by repeating its opening sequence;
@@ -56,9 +61,22 @@ The Termpaper protocol lets a program running in a terminal display rich content
 
 ### 1.1 Conventions
 
-The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "MAY" and "OPTIONAL" are to be interpreted as described in RFC 2119.
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY" and "OPTIONAL" in this document are to be interpreted as described in BCP 14 (RFC 2119, RFC 8174) when, and only when, they appear in all capitals, as shown here.
 
-In examples, `E]` is ESC `]` (0x1B 0x5D), `\a` is BEL (0x07), `E[` is ESC `[`, and `SOH` is 0x01. Spaces in syntax definitions separate symbols and are not literal bytes.
+**Notation.** The grammar is ABNF (RFC 5234), in 3.1. The shorter syntax lines that head each command's section use this notation:
+
+| Notation | Meaning |
+|---|---|
+| `E]`, `ST` | ESC `]` (0x1B 0x5D); the string terminator, BEL or ESC `\` (3.4) |
+| `SOH`, `BEL` | 0x01; 0x07 |
+| `\a`, `E[` | In examples: BEL; ESC `[` |
+| `<name>` | A value, described in the section's key table |
+| `[ … ]` | Optional |
+| `a \| b` | Either |
+| `…` | More of the same |
+| `:<base64>` | A payload (3.3) |
+
+Spaces in syntax lines separate symbols and are not bytes of the message.
 
 ### 1.2 Terminology
 
@@ -83,6 +101,16 @@ In examples, `E]` is ESC `]` (0x1B 0x5D), `\a` is BEL (0x07), `E[` is ESC `[`, a
 | Binding | A texture and an offset, stamped into a cell when a character is printed during a run |
 | Live / frozen | A live canvas updates every cell drawn from it; a frozen one shows its last frame |
 | Lapse | The terminal's decision that a handshake scope's program is gone (6.6) |
+| Draw pen | Cursor state, like SGR attributes, naming a texture: while it is set, printed characters bind to that texture (9.4) |
+| Rebuild | What a program does when the terminal's state may differ from its own: end its scope if live, open a new one with a fresh key, and send its definitions and drawing again (6.2, 6.5) |
+| Fallback | What a program shows where the protocol is not supported or not consented to: its ordinary text, which a draw run's cells carry anyway (5.3, 9.1) |
+| Lifetime | What happens to an item when it ends: frozen to a still (`l=f`) or removed (`l=r`). Defined once, in 9.8 for canvases and 8.5 for line feed content; scopes ending (6.2), channels ending (7.3) and limits (3.8) all end items by it |
+| Still | The picture a frozen item leaves: its last frame, or a capture of its page (8.5, 9.8) |
+| Interactive | A texture with `in`: pointer input over its cells goes to its canvas page (9.3, 9.11) |
+| Logical line | The text from one hard line break to the next, however many rows its soft wraps take |
+| Soft wrap | A line continued on the next row by autowrap, not by a line feed |
+| Rendered frame | One update of the terminal's screen; where a rule counts per rendered frame, a terminal that draws none (headless, remote) uses the time a frame would take, 16 milliseconds |
+| Foreground process group | The PTY's foreground job, as POSIX termios defines it (6.6) |
 | Prompt mark | The shell's sign that the foreground program is done and the prompt is being drawn: OSC 133;A, FinalTerm's prompt start (as kitty, iTerm2, WezTerm and VS Code use it). A terminal MAY also take OSC 7 and OSC 9;9 as prompt marks, as a heuristic, in a pane whose shell has not sent OSC 133;A; once it has, they are not. Those two report the working directory, and an editor or file manager may send them too: a program that sends them ends its own output-only scopes, runs and row collapsing as a shell's prompt would |
 | Focus mode | How a page gets input (7.4): **first focus**, offered the input over it without a click, or **modal focus**, input only once the user gives it the keyboard |
 | Offer, claim | Under first focus the terminal offers a page each event of a kind it accepts; the page claims it, and keeps it, or leaves it to the terminal (7.4) |
@@ -101,9 +129,28 @@ In examples, `E]` is ESC `]` (0x1B 0x5D), `\a` is BEL (0x07), `E[` is ESC `[`, a
 | Channels | `x`, `e` | 7 |
 | Input to pages | `ie`, `ir`, `ia` | 7.4 |
 | Line feed mode | `c` | 8 |
-| Canvas address mode | `cv`, `cx`, `td`, `tx`, `d`, `dr`, `bl` | 9 |
+| Canvas address mode | `cv`, `cx`, `td`, `tx`, `d`, `dr` | 9 |
+| Blobs | `bl`, `be` | 9.9 |
+| Limits and errors | `le`, `er` | 3.8, 6.8 |
 
 Both display modes may be used in one pane, at the same time. Neither needs a mode switch. Every display message belongs to a scope.
+
+### 1.4 Conformance
+
+An implementation conforms as one or more of these classes. Each must implement everything this document requires of it, and is tested against the shared vectors in `fixtures/1338` (14.1), which every class's implementation in the Termpaper repository passes.
+
+| Class | Implements | Features (5.3) |
+|---|---|---|
+| Terminal, full | Sections 2 to 10, the terminal's side | `lf`, `cv`, `bl`, `ip`, `er` |
+| Terminal, line feed only | 2 to 7 and 8; answers `mq` with `f=lf`; ignores the commands of the features it lacks (or answers `ENOTSUP`) | `lf` |
+| Client, output only | Opens output-only scopes (6.2) and sends display messages; reads nothing from the terminal | — |
+| Client, handshake | As output only, plus handshake scopes: `sr`, the heartbeat and its hash (6.5), rebuilds, and what it uses of channels (7), input (7.4) and blobs (9.9) | — |
+
+The vectors cover the message grammar (`wire.json`), the input scanner (`input.json`), multipart assembly (`multipart.json`), FNV-1a (`fnv.json`), scope keys (`keys.json`), the terminal's replies to scope scripts (`scopes.json`), line feed placement (`content.json`), canvas messages (`canvas.json`) and input to pages (`page-input.json`). An implementation that disagrees with a vector does not conform, whatever its reading of the prose.
+
+### 1.5 Relation to other protocols
+
+The protocol borrows what the terminal ecosystem has found to work: OSC framing (ECMA-48), the kitty graphics protocol's quiet levels for replies (6.8) and query-then-DA1 detection (5.3), xterm's control-sequence tables for the pen (9.4), FinalTerm's prompt marks (1.2), and kitty's Unicode placeholders as a model for surviving a redrawing multiplexer (10.1). What it adds, and keeps: consent before content (6.7), the analysis of where replies land on a PTY (2.2, 2.5), a heartbeat whose chained hash keeps the program's state and the terminal's in step (6.5), geometry with seamless edges (9.7), and examples that are checked against the implementation (Appendix A).
 
 ---
 
@@ -260,12 +307,41 @@ A message whose body breaks the grammar of 3.1 (a control character in it, say) 
 
 ### 3.1 Structure
 
+```abnf
+message    = out-message / in-message
+out-message = ESC "]" "1338;" body out-term
+in-message = SOH "1338;" body BEL
+out-term   = BEL / ESC "\"
+body       = command *( ";" field ) [ ":" payload ]
+command    = 1*2LCALPHA
+field      = key [ "=" value ]               ; no "=": a flag
+key        = 1*3LCALPHA
+value      = *vchar                          ; empty only where the key allows (below)
+vchar      = %x20-39 / %x3C / %x3E-7E        ; printable ASCII but ";" (3B), ":" (3A), "=" (3D)
+payload    = *base64-quad [ base64-last ]    ; RFC 4648 §4, with padding
+base64-quad = 4b64char
+base64-last = 2b64char "==" / 3b64char "="
+b64char    = ALPHA / DIGIT / "+" / "/"
+
+; Values with a grammar of their own (3.2, 6.1, 6.3, 9.9)
+decimal    = "0" / %x31-39 0*15DIGIT          ; no leading zeros, at most 16 digits
+edge       = [ "-" ] decimal                 ; c's ct, cb, cl, cr (8.2); "-0" is the last
+scope-key  = 6base62
+short-id   = 1*5base62
+handle     = 1*16base62
+base62     = DIGIT / ALPHA
+blob-id    = 22b64url                        ; a blob hash or cache token (9.9, 6.2)
+b64url     = ALPHA / DIGIT / "-" / "_"
+blob-name  = 1*64( ALPHA / DIGIT / "." / "_" / "-" )
+heartbeat-hash = 16( DIGIT / %x61-66 )       ; lowercase hexadecimal (6.5)
+
+LCALPHA    = %x61-7A
+ESC        = %x1B
+SOH        = %x01
+BEL        = %x07
 ```
-message  = header command *( ";" key [ "=" value ] ) [ ":" payload ] ST
-header   = ESC "]" "1338;"        (output direction)
-         / SOH "1338;"            (input direction)
-command  = 1*2( %x61-7A )         (one or two lowercase letters)
-```
+
+ALPHA and DIGIT are RFC 5234's core rules. A value's own grammar, where it has one, is in its key's table (4.1 and the sections it names).
 
 - **Keys** are one to three lowercase ASCII letters. **Values** consist of printable ASCII (0x20–0x7E), excluding `;`, `=` and `:`. A key without `=` is a **flag**. Keys may appear in any order, and a key given twice takes its last value. Each key's meaning is its command's: the same letters mean different things in different commands (4).
 - **Multipart messages.** The keys of an assembled multipart message are those of its first part; the later parts carry their routing keys (3.6) and their other keys are ignored.
@@ -325,6 +401,19 @@ Any command with a payload MAY be sent in parts, in either direction; one whose 
 
 `ie`, `ir` and `ia` (7.4) are never sent in parts: each is far under 65,536 bytes.
 
+**As a state machine**, per command, `k` and routing keys:
+
+| State | Part arrives | Next state | Action |
+|---|---|---|---|
+| Idle | without `p` or `q` (one part) | Idle | handle the message |
+| Idle | `p` without `q` (a first part) | Assembling | keep its keys and Base64 |
+| Idle | with `q` | Idle | ignore it (nothing to continue) |
+| Assembling | without `q` | as from Idle | discard what is kept, then handle the part as from Idle |
+| Assembling | `q` and `p` (a middle part) | Assembling | append its Base64; check the quads |
+| Assembling | `q` without `p` (the last part) | Idle | append, decode (and gunzip), handle the assembled message |
+| Assembling | none within the timeout | Idle | discard what is kept |
+| Assembling | a part breaking the quad rule, or the size limits (3.5) | Idle | discard what is kept; later parts with `q` are ignored |
+
 **Interleaving.** Multipart messages with different routing may interleave freely, with each other and with single-part messages. Two multipart messages with the same command, `k` and routing keys MUST NOT interleave.
 
 **Timeouts.** An incomplete message is discarded if its next part does not arrive within 10 seconds; an incomplete blob (9.9), within 60 seconds. A blob has no overall timeout: it may take as long as it needs, while its parts keep coming.
@@ -366,7 +455,7 @@ Output can make a terminal hold pages, images, blobs and messages. Every resourc
 
 **Ending live pages.** A canvas, or line feed content, is a live page from its `cv` or `c` until it ends (8, 9.8). A page that has ended but still runs, such as a canvas waiting for its first frame to freeze, still counts.
 - **A program's own limit.** A scope past its own limit ends one of its own pages. A terminal MUST NOT end another scope's page for it.
-- **Shared totals.** Past the pane's total, the terminal ends a page of any scope in the pane. A terminal MAY also keep a total across panes (Termpaper: per window, B.2), no lower than one pane's; past it, it ends a page of any pane.
+- **Shared totals.** Past the pane's total, the terminal ends a page of any scope in the pane. A terminal MAY also keep a total across panes (Termpaper: per window, [TERMPAPER-IMPL]), no lower than one pane's; past it, it ends a page of any pane.
 - **Which page.** The terminal SHOULD end the page with the highest score: (rows from the bottom of the buffer + 1) × the time since the page was last on screen. A page's rows are its content's rectangle's last row (end-tied content is on the screen), or its canvas's lowest bound cell, counted from the bottom of the buffer that holds them: the normal buffer's pages keep their distance while the alternate buffer is shown. A page on screen scores 0, so pages on screen end last. A page with no row or bound cell in either buffer counts as farther back than the normal buffer's first line. Among equal scores, the oldest page ends. A page that has ended and still runs ends before any other.
 
 **Output-only scopes have no timeout.** They have no heartbeat to lapse (6.6). One ends only by a prompt mark (9.8), by `sc;…;x` or its key opening a scope again (6.2), with the pane's process, or, past the pane's open scopes, to make room for a new one (the table). Until then, only the live-page limits end its pages.
@@ -421,6 +510,36 @@ The terminal sends `le` when it refuses a message for a limit of this table, oth
 
 ---
 
+### 4.1 Keys by command
+
+Keys are per command: the same letters mean different things in different commands (`h` alone is a handle in `mq`, a height in `cv`, a hash in `bl` and a flag in `sc`). Routing keys are those that match a multipart message's parts (3.6).
+
+| Cmd | Required | Optional | Routing | Payload |
+|---|---|---|---|---|
+| `mq` | `h` handle | flags `wh`, `ww`, `r`, `c`, `cw`, `ch`, `dpr`, `cs` | — | — |
+| `mr` | `h` handle | `k` short id; `v` decimal, `f` feature list; `wh`, `ww`, `r`, `c` decimal; `cw`, `ch`, `dpr` decimal with up to 3 fraction digits; `cs` `y`/`n`/`p` | — | — |
+| `ms` | `k`, `h` handle | the flags of `mq` | — | — |
+| `sc` | `k` scope key (or short id with `x`) | flags `h`, `x`; `q` `0`/`1`; `bc` blob-id | — | — |
+| `sr` | `k` scope key, `cs` | `s` short id; `bh` blob-ids, comma-separated | — | — |
+| `hb` | `k` short id | — | — | — |
+| `hr` | `k` short id | flag `y`; `f` heartbeat-hash; `cs` | — | — |
+| `er` | `k`, `e` code | `c` command; `i` or `v` decimal | — | — |
+| `le` | `k`, `c` command | `i`, `v`, `t` decimal; `h` handle or blob-id; `n` blob-name | — | — |
+| `x` | `k`, `i` or `v` decimal | `z`, `p`, `q` | `i` or `v` | JSON object (7.2) |
+| `e` | `k`, `i` or `v` decimal | — | — | — |
+| `ie` | `k`, `i` or `v`, `n` decimal, `t` `k`/`m`/`b`/`w` | — | — | JSON (7.4) |
+| `ir` | `k`, `n` decimal or range, `r` `p`/`c`/`d` | — | — | — |
+| `ia` | `k`, `n` decimal, `c` `y`/`n`/`t` | — | — | — |
+| `c` | `k`, `i` decimal, `cb` edge or empty | `ct`, `cl`, `cr` edge or empty; flags `nr`, `ov`, `nf`, `tn`; `m` mask; `a`, `j`, `ed`; `l` `f`/`r`; `fo`, `ac`, flags `rf`; `sk`; `z`, `p`, `q` | `i` | HTML, UTF-8 (8) |
+| `cv` | `k`, `v` decimal; `w`, `h` decimal for a new id | `l`; `fo`, `ac`, `rf`; `z`, `p`, `q` | `v` | HTML, UTF-8 (9.2) |
+| `td` | `k`, `t`, `v` decimal | `x`, `y`, `w`, `h`, `r`, `c` decimal; `g` `<cols>x<rows>`; `m` mask; flags `nf`, `in`, `tn`; `a`, `j`, `ed` | — | — |
+| `d` | `k` | `t` decimal; `o` `<row>,<col>` signed; `u` code point; `n` decimal | — | — |
+| `dr` | `k`, `t` decimal | `o` | — | — |
+| `cx` | `k`, `v` decimal | `n` decimal | — | — |
+| `tx` | `k`, `t` decimal | `n` decimal | — | — |
+| `bl` | `k`, `v` decimal, `n` blob-name, `h` blob-id | `t` MIME type; `z`, `p`, `q` | `v`, `n` | the blob's bytes (9.9) |
+| `be` | `k`, `n` blob-name, `h` blob-id | — | — | — |
+
 ## 5. Metadata
 
 ### 5.1 `mq`: metadata query
@@ -468,7 +587,7 @@ An application sends `mq` and waits. The RECOMMENDED timeout is 2 seconds. The r
 |---|---|
 | No reply | The terminal does not implement this protocol |
 | `mr` | The protocol, at version `v`, with the features in `f` |
-| `cs=n` | Supported, but the user has declined. Show only the fallback |
+| `mr` with `cs=n` (when `cs` was asked for) | Supported, but the user has declined. Show only the fallback |
 
 **Versions.** `v` changes only for a change a program written for the old version would get wrong: a message whose meaning changes, a reply it would misread. Adding a feature, a command, or a key is not such a change. A program MUST NOT use a terminal whose `v` it does not know: it shows its fallback. A terminal MUST answer an `mq` with the version it implements; it implements one.
 
@@ -548,7 +667,7 @@ Keys are always exactly 6 characters. Short ids (6.3) are at most 5, so the two 
     - Linux with the kernel's default `pid_max` of 32768 (15 PID bits): 17 random bits, 1 in 131,072. The kernel raises its default on machines with more than 32 CPUs (1024 PIDs per CPU), which takes bits from the random part;
     - Windows (22 PID bits): 10 random bits, 1 in 1024;
     - macOS (17 PID bits): 15 random bits, 1 in 32,768.
-  - **In one process.** Each rebuild draws a new key from the same PID, so without care one rebuild in `2^(32 - pidBits)` would get its old key back: one in 1024 on Windows, or on Linux under systemd. Programs SHOULD draw again until the new key differs from the old one, as the clients do (B.4).
+  - **In one process.** Each rebuild draws a new key from the same PID, so without care one rebuild in `2^(32 - pidBits)` would get its old key back: one in 1024 on Windows, or on Linux under systemd. Programs SHOULD draw again until the new key differs from the old one, as Termpaper's clients do.
   - **Across processes.** Two programs collide only when their PIDs are equal modulo `2^pidBits`, which happens across containers and hosts, and then with the probability above.
 - **When one happens,** the second program's opening `sc` restarts the first program's scope (6.2). The first program learns this from its next heartbeat (6.5) and rebuilds with a new key. It cannot tell a collision from a lapse (6.6), and need not: both are answered by rebuilding with a fresh key, which collides again only with the probability above.
 - **The key is not a secret.** It is predictable from the PID, and it travels in the program's own output: on its opening `sc`, and on every message of an output-only scope, so a log or recording of that output holds it.
@@ -634,7 +753,7 @@ A terminal MAY refuse a scope, for instance when consent is denied or the pane's
 
 The first reason is replayed output, not attackers. Output that addresses a scope by short id is often shown again: a session log or recording played back with `cat`, a test capture, a program's output saved to a file. If short ids were issued in order, nearly every pane's first program would hold the same id as the recording, and the replay would land in whatever program held it then: messages its pages never expected, its canvases released, its scope ended. With random ids, a replayed message almost never matches a live scope, and is ignored.
 
-The second reason is output that cannot see a program's id (a file shown with `cat`, a background job of the same shell): it cannot guess it but by chance, 1 in 62^5 per try with Termpaper. This gains less than it may seem. Such output can already paint the screen, open a scope of its own under the pane's consent (6.7), and imitate any page (11.3); what a guessed id adds is sending `x` that a program's own pages take as the program's, and ending its scope (11.1). It is not a secret: it travels on the PTY in clear, can appear on screen (echoed in canonical mode, 2.4, or by ConPTY, B.2), and any process that can read the program's input, its memory or the screen can learn it. Programs MUST NOT rely on it for more than keeping other output out of their scope.
+The second reason is output that cannot see a program's id (a file shown with `cat`, a background job of the same shell): it cannot guess it but by chance, 1 in 62^5 per try with Termpaper. This gains less than it may seem. Such output can already paint the screen, open a scope of its own under the pane's consent (6.7), and imitate any page (11.3); what a guessed id adds is sending `x` that a program's own pages take as the program's, and ending its scope (11.1). It is not a secret: it travels on the PTY in clear, can appear on screen (echoed in canonical mode, 2.4, or by ConPTY, 2.6), and any process that can read the program's input, its memory or the screen can learn it. Programs MUST NOT rely on it for more than keeping other output out of their scope.
 
 ### 6.4 Items and ids
 
@@ -688,7 +807,7 @@ Time during which the terminal holds the pane's output back (3.8: a rate, a page
 A lapse ends the scope as `sc;…;x` does, with three differences:
 - the terminal sends nothing;
 - the short id is never issued again in the pane (6.3), so the program's next `hb` with it always gets a reply without `y` (6.5);
-- any later message carrying the lapsed short id is ignored.
+- any later message carrying the lapsed short id is ignored, except `hb`, which is answered without `y` (6.5).
 
 A suspended program therefore finds its scope lapsed when it resumes, and rebuilds from its current state.
 
@@ -697,7 +816,7 @@ A program that can tell it is being suspended (SIGTSTP on POSIX) SHOULD end its 
 ### 6.7 Consent
 
 A terminal MUST NOT show content or canvases from a program without the user's consent. It MAY obtain consent in any of these ways:
-- **always**, by a setting. Termpaper's setting defaults to off (11);
+- **always**, by a setting, which SHOULD default to off (11);
 - **per profile**;
 - **by asking the user** the first time a program in a pane opens a scope.
 
@@ -758,7 +877,7 @@ SOH 1338;x;k=<short id>;i=<content>|v=<canvas>:<base64> BEL    item to program
 - **Terminal events.** Names beginning with `@` are the terminal's own events to a program (7.2.1). A program MUST NOT send them, and a terminal drops an `x` from a program with one; from a page only the runtime's `@drop` passes.
 - **Undelivered messages.** An `x` for an item that does not exist is ignored (or answered `ENOENT`, 6.8).
 - **Size.** `x` may be multipart (3.6), within the fixed limits of 3.5 and 3.8, in either direction: the terminal sends an `x` longer than 65,536 bytes in parts, and does not send one whose payload decodes past 10 MiB.
-- **Streaming.** A program that wants to stream data to a page beyond a blob does so with `x`.
+- **Streaming.** Data that changes as it goes (a log, live samples) is sent as a series of `x` messages, each a piece; a blob (9.9) is for data that is complete when sent.
 
 #### 7.2.1 Terminal events
 
@@ -785,7 +904,7 @@ SOH 1338;e;k=<short id>;i=<content>|v=<canvas> BEL    terminal ends it
 
 **Focus modes.** Every page, line feed content and canvas page alike, has a focus mode, which its program states on the `c` or `cv` that makes it, before the page's own script runs:
 - **First focus** (the default). The terminal keeps the keyboard and the pointer. It offers the page each event of a kind the page accepts that comes over it, and the page **claims** it (keeps it) or **leaves** it. What it leaves goes where it would have gone without the page: a key to the program as typed input, a wheel turn scrolls the terminal, a press does nothing.
-- **Modal focus.** The page sees no input until the user gives it the keyboard (11.3: a press on it, or a key the terminal defines). It then has the keyboard, and the pointer over it, natively, until the user takes them back by the terminal's own means (Termpaper: Escape, unless the page turns that off; a press elsewhere; another pane; B.3).
+- **Modal focus.** The page sees no input until the user gives it the keyboard (11.3: a press on it, or a key the terminal defines). It then has the keyboard, and the pointer over it, natively, until the user takes them back by the terminal's own means (Termpaper: Escape, unless the page turns that off; a press elsewhere; another pane).
 
 Pages of output-only scopes always have modal focus: they have no program to route through, and output (a `cat`'d file) should not see what the user types next (11.3).
 
@@ -844,7 +963,7 @@ A page, line feed content (8) or a canvas page (9.10), is HTML from the program.
   - canvas pages: the same, with `img-src data: blob:` and `worker-src blob:`.
 
   The policy MUST hold for every document the frame loads, not only the first (Termpaper sets it as the frame's `csp` attribute too). A page therefore reaches no network: everything it needs comes inline, by `x` (7.2) or as a blob (9.9).
-- **Sound.** A page MUST NOT play sound until the user has acted inside it (a trusted click). A terminal MAY offer a way to unlock it; Termpaper's is in B.3.
+- **Sound.** A page MUST NOT play sound until the user has acted inside it (a trusted click). A terminal MAY offer a way to unlock it; Termpaper's is in [TERMPAPER-IMPL].
 - **Messages.** The runtime MUST take messages only from the terminal (its parent window), and the terminal only from the frame of the item it is for: a page cannot speak for another.
 
 #### 7.5.2 `window.termpaper`
@@ -984,7 +1103,7 @@ column(-n) = C - 1 - n
 ```
 
 **`ct` is the upper side.**
-- **Static errors** (malformed):
+- **Static errors**, which make the `c` malformed (3.1):
   - both row edges counted the same way, with `ct` below `cb` (`ct=5;cb=3`, `ct=-0;cb=-3`);
   - `ct` counted from the end and `cb` from the anchor (`ct=-2;cb=5`). The two would cross as soon as the program prints.
   - The same rules hold for `cl` right of `cr`.
@@ -1121,9 +1240,7 @@ E]1338;td;k=<scope>;t=<id>;v=<canvas>[;x=<px>;y=<px>;w=<px>;h=<px>][;r=<rows>;c=
 #### 9.3.1 Defining and updating
 
 - **A new id.** A `td` for an id not defined in the scope defines it, with the defaults above for absent keys.
-- **An existing id.** A `td` for an existing id updates it in place: keys present change, keys absent keep their values. Every cell drawn from it shows the change at the next frame. The rule has two refinements:
-  - a changed `m` applies only to cells printed afterwards;
-  - a changed `ed`, `r` or `c` applies to cells already drawn.
+- **An existing id.** A `td` for an existing id updates it in place: keys present change, keys absent keep their values. Every cell drawn from it shows the change at the next frame, but for a changed `m`, which applies only to cells printed afterwards: the mask is tested when a cell is printed (9.7.1).
 - **Flags.** A flag present in an update sets it. An update cannot clear a flag, since an absent key keeps its value: to clear one, release the texture (`tx`) and define it again.
 - **The canvas.** A texture holds the canvas it names when it is defined or given a new `v`, not the canvas id. A later `cv` on that id swaps the page under it.
 
@@ -1362,11 +1479,11 @@ SOH 1338;be;k=<short id>;n=<name>;h=<hash> BEL                                  
 A canvas page is shown under the same sandbox and policy as line feed content (11). It is never displayed itself: it draws into the canvas the terminal gives it, and receives input through its interactive textures (9.11). It MAY:
 - use 2D, WebGL and WebGL2 rendering;
 - use media from `data:` and `blob:` URLs, and the blobs `bl` delivers, which it receives as `Blob` objects;
-- draw HTML of its own through an image of it.
+- draw HTML of its own into its canvas (`drawHTML`, 7.5.2).
 
 A terminal SHOULD keep every page, canvas page or line feed content, silent until the user interacts with it.
 
-The page runtime (7.5) is what a canvas page can rely on; how a terminal implements it is its own (Termpaper's, B.3).
+The page runtime (7.5) is what a canvas page can rely on.
 
 ### 9.11 Input to canvas pages
 
@@ -1378,8 +1495,8 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
   - A point in a gap left by `fit` is not delivered.
   - Presses, releases, moves, wheel turns and enter and leave are delivered as the page's own pointer events, with that position.
   - A press makes the page the target of the following moves and the release, even when the pointer leaves interactive cells.
-- **Focus and keys.** As 7.4 says. Under first focus the page is offered the pointer events and wheel turns over its interactive cells, and the keys while it is the key page. Under modal focus, and under first focus for a page with no handler of the kind, a press on an interactive cell gives the page keyboard focus, as clicking line feed content does; keys then go to the page instead of the PTY, until focus returns to the terminal by the terminal's own means (Termpaper: Escape, B.3), or the page's canvas ends.
-- **Selection.** On interactive cells, pointer presses go to the page, so the terminal's text selection starts elsewhere (Termpaper: with a modifier held). Cells of textures without `in` select text as usual.
+- **Focus and keys.** As 7.4 says. Under first focus the page is offered the pointer events and wheel turns over its interactive cells, and the keys while it is the key page. Under modal focus, and under first focus for a page with no handler of the kind, a press on an interactive cell gives the page keyboard focus, as clicking line feed content does; keys then go to the page instead of the PTY, until focus returns to the terminal by the terminal's own means (Escape, for instance), or the page's canvas ends.
+- **Selection.** On interactive cells, pointer presses go to the page, so the terminal's text selection starts elsewhere (with a modifier held, for instance). Cells of textures without `in` select text as usual.
 - **Several pages.** Each interactive cell sends input to the page of its own canvas. Cells drawn from one canvas through several textures share one page.
 - **Frozen canvases** take no input. Their cells behave as cells without `in`.
 - **Output-only scopes** may make textures interactive. That is how a program leaves an interactive page in the scrollback that outlives it (9.8). The page reaches nobody but itself and the user.
@@ -1398,6 +1515,21 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
 | Several programs in one pane | Each has its own scope, and names it on every message (3.7) |
 | Keys, the pointer and the wheel over pages | Under first focus, offered to the page first; what it leaves is the terminal's or the program's, as without the page (7.4) |
 | Suspend and resume | The scope lapses (6.6); on resume, the heartbeat reports the lapse and the program rebuilds |
+
+### 10.1 Multiplexers and intermediaries
+
+The protocol works through anything that passes its bytes on unchanged, in order: a PTY, ConPTY, SSH. A terminal multiplexer, which keeps its own screen and redraws it into the terminal, is not such a path, and the protocol degrades through one:
+
+| Intermediary | What reaches the terminal | What works |
+|---|---|---|
+| tmux | Nothing of the OSC by default. With `set -g allow-passthrough on`, a program wraps each message as `ESC P tmux; ESC <message with each ESC doubled> ESC \`, and tmux passes it through | Output-only line feed content, at the cursor as tmux places it. Replies come back as keyboard input through tmux, to whichever pane is active, so a handshake is unreliable and SHOULD NOT be attempted. Canvas mode does not survive: tmux redraws the cells without their bindings |
+| GNU screen | Nothing by default. A message wrapped as `ESC P <message> ESC \` is passed through | As tmux |
+| mosh | Nothing: mosh drops unknown OSC sequences | The fallback only |
+| SSH, `script`, a serial line | Everything, unchanged | Everything |
+
+- **Canvas mode needs the real terminal's cells.** A binding lives in a cell of the terminal's buffer (9.4); a multiplexer that redraws its own copy of the screen prints the characters again without the pen, so the cells are unbound. kitty's Unicode placeholders solve this for images by encoding the binding in the characters themselves (placeholder code points with the image id in their colours), which a multiplexer copies like any text. This protocol does not do that; a future feature could.
+- **Detecting an intermediary.** A program can tell it is inside tmux or screen from `TMUX` or `STY` in its environment, and then wrap its messages, or show its fallback.
+- **Heartbeats.** Through a multiplexer that passes output but not input, a handshake program gets no `sr`, and treats the terminal as one without the protocol (6.2.1). Its output-only display still works.
 
 ---
 
@@ -1455,7 +1587,7 @@ When consent is granted always, or for a pane, it is granted to the output, not 
 
 A page draws whatever it likes inside the rows or cells it is given, and output can put those rows and cells over text the user trusts:
 - **Painting over text.** A canvas drawn in a run, for instance a fake prompt in a custom font, or line feed content placed after a cursor move, can cover a URL, a file name, a command's real output or the shell's prompt with a picture of other text. Copying from the screen always yields the real text (10). Terminals SHOULD let the user reveal the plain text under bound cells and content. End-tied content, and content with `nr`, can lie over the latest output and the shell's prompt line until its end row stops (8.2) and its scope ends.
-- **Posing as a prompt.** Line feed content can look like a `sudo` password prompt, a login form or the shell's own line. If it took the keyboard when it loaded, the user's next keys, a password among them, would go to the page and from it, by `x`, to whatever program holds the scope. A terminal MUST NOT give a page keyboard focus when it loads, or because a program or page asks: only when the user clicks it, presses on one of its interactive cells (9.11), or moves to it with a key the terminal defines. **First focus (7.4) is not keyboard focus:** the terminal keeps the keyboard and offers each key to the page's handler, which may keep the key from the program but cannot take the keyboard (it cannot put a caret in a field of its own), and a terminal MUST offer keys only to pages of a live handshake scope, whose program could read the same keys from the PTY. A page that takes modal focus with a press (7.4) does so with the user's own press, received by the terminal first. A terminal SHOULD also turn back focus a page takes by its own script (an `input.focus()` in the page), and SHOULD act on a page's keyboard shortcuts only from the page that has the keyboard. The pointer resting over a page is no grant: the page sees its own pointer, and could focus itself whenever a parked mouse or scrolling output puts the pointer there. The grant SHOULD be an act of the user on the terminal's own controls, such as a press the terminal receives before the page does. Termpaper does all of this (B.3). Terminals SHOULD also show which input target has the keyboard, and SHOULD let the user see what is a page and what is text. Termpaper outlines line feed content that has the keyboard, and the pane of a canvas page that has it, and does not yet mark pages apart from text (sub-project D backlog). Under first focus it outlines the key page faintly, dotted, drawn over the page (line feed content around its own box, a canvas page around its cells), so the user sees which page is offered the keys; content with the keyboard has a solid outline, as a canvas page's pane has.
+- **Posing as a prompt.** Line feed content can look like a `sudo` password prompt, a login form or the shell's own line. If it took the keyboard when it loaded, the user's next keys, a password among them, would go to the page and from it, by `x`, to whatever program holds the scope. A terminal MUST NOT give a page keyboard focus when it loads, or because a program or page asks: only when the user clicks it, presses on one of its interactive cells (9.11), or moves to it with a key the terminal defines. **First focus (7.4) is not keyboard focus:** the terminal keeps the keyboard and offers each key to the page's handler, which may keep the key from the program but cannot take the keyboard (it cannot put a caret in a field of its own), and a terminal MUST offer keys only to pages of a live handshake scope, whose program could read the same keys from the PTY. A page that takes modal focus with a press (7.4) does so with the user's own press, received by the terminal first. A terminal SHOULD also turn back focus a page takes by its own script (an `input.focus()` in the page), and SHOULD act on a page's keyboard shortcuts only from the page that has the keyboard. The pointer resting over a page is no grant: the page sees its own pointer, and could focus itself whenever a parked mouse or scrolling output puts the pointer there. The grant SHOULD be an act of the user on the terminal's own controls, such as a press the terminal receives before the page does. Termpaper does all of this ([TERMPAPER-IMPL]). Terminals SHOULD also show which input target has the keyboard, and SHOULD let the user see what is a page and what is text. Termpaper outlines line feed content that has the keyboard, and the pane of a canvas page that has it, and does not yet mark pages apart from text (sub-project D backlog). Under first focus it outlines the key page faintly, dotted, drawn over the page (line feed content around its own box, a canvas page around its cells), so the user sees which page is offered the keys; content with the keyboard has a solid outline, as a canvas page's pane has.
 - **No attribution.** Nothing on screen says which program, or which output, a page came from: a page from a `cat`'d file and one from the program the user started look alike. Terminals SHOULD attribute each page to its scope and the process that opened it (for instance in a tooltip, a frame, or the pane's bar), and SHOULD reveal it on demand. Termpaper does not yet.
 
 ### 11.4 The blob cache token
@@ -1464,7 +1596,7 @@ The `bc` token (6.2) is the only key to a program's blob cache, and it is writte
 - open a handshake scope with it and read the `sr`'s `bh`, the hashes of the blobs held (6.3), whatever the pane's consent: `sr` is sent under `n` and `p` too. Each hash is the first 16 bytes of the blob's SHA-256 (9.9), so a reader can confirm a guess of what the user viewed (a known picture, a known video), though not recover the bytes from the hash;
 - with consent, send `bl` by reference to a canvas of its own, so that its page receives the blob itself and can send its contents back by `x`.
 
-The token is good only in the pane that holds the cache (9.9), so a token from a recording made elsewhere names nothing. Programs SHOULD choose a fresh token per process, as the clients do (B.4), and SHOULD NOT use `bc` for blobs the user would not want another program in the same pane to see. A terminal MUST NOT list one token's blobs, or deliver them, to a scope opened with another (6.2).
+The token is good only in the pane that holds the cache (9.9), so a token from a recording made elsewhere names nothing. Programs SHOULD choose a fresh token per process, as Termpaper's clients do, and SHOULD NOT use `bc` for blobs the user would not want another program in the same pane to see. A terminal MUST NOT list one token's blobs, or deliver them, to a scope opened with another (6.2).
 
 ### 11.5 Replayed recordings
 
@@ -1496,17 +1628,51 @@ The protocol works through SSH, so whatever the terminal tells a program, or let
 
 ## 13. IANA considerations
 
-This document uses OSC number 1338, from the private-use range. No registration is required.
+**The OSC number.** This document uses OSC number 1338. ECMA-48 defines no private-use range of OSC numbers and no registry of them; 1338 was chosen next to iTerm2's 1337, and no other use of it is known. No registration is possible or required.
+
+**Registries.** This document defines the registries below. Until a registrar exists they are kept in this document, and an entry is added by a revision of it (Specification Required: a public specification of the entry, reviewed for conflicts with existing ones).
+
+| Registry | Entries | Defined in | Policy |
+|---|---|---|---|
+| Commands | the two-letter commands of 4 | 3.1, 4 | Specification Required. One- and two-letter names; a new command needs a feature (5.3) |
+| Keys | per command, the keys of 4.1 | 3.1, 4.1 | Specification Required. A key's meaning is its command's |
+| Features | `lf`, `cv`, `bl`, `ip`, `er` | 5.3 | Specification Required |
+| Terminal events | the `@` names of 7.2.1 | 7.2.1 | Specification Required |
+| Error codes | `EINVAL`, `ENOTSUP`, `ENOENT`, `EPERM` | 6.8 | Specification Required |
+| Enumerated values | `cs` (`y`, `n`, `p`); `l` (`f`, `r`); `fo` (`f`, `m`); `a` (`fit`, `fill`, `stretch`); `j`; `ed` (`c`, `t`); `m` forms; `ac` letters; `t` in `ie` (`k`, `m`, `b`, `w`); `r` in `ir` | 4.1 and the sections named there | Specification Required |
+
+**Extension policy.** A receiver ignores what it does not know (3.1): an unknown command, key, flag, feature or event. So an extension never breaks an implementation that predates it, and needs no new version (5.3) unless it changes the meaning of something already defined.
 
 ## 14. References
 
+### 14.1 Normative references
+
 - RFC 2119: Key words for use in RFCs to Indicate Requirement Levels
-- RFC 4648: The Base16, Base32, and Base64 Data Encodings
-- RFC 1952: GZIP file format specification
-- FNV-1a: Fowler, Noll and Vo, "The FNV Non-Cryptographic Hash Algorithm" (IETF draft-eastlake-fnv)
-- ECMA-48: Control Functions for Coded Character Sets (OSC)
+- RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words
+- RFC 5234: Augmented BNF for Syntax Specifications: ABNF
+- RFC 4648: The Base16, Base32, and Base64 Data Encodings (§4 Base64, §5 Base64url)
+- RFC 1952: GZIP file format specification version 4.3
+- RFC 3629: UTF-8, a transformation format of ISO 10646
+- RFC 8259: The JavaScript Object Notation (JSON) Data Interchange Format
+- FIPS 180-4: Secure Hash Standard (SHS), for SHA-256
+- FNV: Fowler, Noll, Vo and Eastlake, "The FNV Non-Cryptographic Hash Algorithm", draft-eastlake-fnv-21
+- ECMA-48: Control Functions for Coded Character Sets, 5th edition (OSC, the parser model)
+- WHATWG HTML Living Standard: the `iframe` element, `sandbox`, `srcdoc`, `postMessage`, `OffscreenCanvas`
+- W3C Content Security Policy Level 3 (CSP3)
+- FinalTerm / OSC 133: shell integration marks (prompt start, `133;A`)
+- fixtures/1338: the protocol's test vectors, JSON, in the Termpaper repository (1.4)
+
+### 14.2 Informative references
+
+- OSC 7: the working-directory report (as VTE, iTerm2 and others implement it)
+- ConEmu OSC 9;9: the current directory report
+- DEC STD 070, and xterm's Control Sequences (ctlseqs): the controls of 9.4's table
+- POSIX termios: canonical mode, echo, ISIG, foreground process groups
+- The kitty graphics protocol: its query, quiet levels (`q=`) and Unicode placeholders
 - iTerm2 inline images protocol, OSC 1337
 - Microsoft: Windows Pseudo Console (ConPTY)
+- RFC 7942: Improving Awareness of Running Code: The Implementation Status Section
+- TERMPAPER-IMPL: Termpaper's implementation notes for this protocol (`docs/protocol-implementation.md` in the Termpaper repository)
 
 ---
 
@@ -1592,100 +1758,17 @@ term: SOH 1338;ie;k=3;i=0;n=2;t=w:<{"x":40,"y":12,"dx":0,"dy":120,"mode":0,…}>
 app:  E]1338;ir;k=3;n=2;r=c\a                   the terminal scrolls; no ia
 ```
 
-## Appendix B: The current Termpaper implementation (informative)
+## Appendix B: Implementation status (informative; remove before publication)
 
-This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze or disappear), differs from this document. It also records the transport handling, page interface and client behaviour the implementation has. It is a list of work to do, not part of the protocol.
+This appendix records the status of known implementations, as RFC 7942 suggests, and is to be removed before publication.
 
-### B.1 Differences from this document
+- **Termpaper** (a terminal emulator for Windows, macOS and Linux): the terminal side, the full profile (5.3), and two client libraries, Python and C, of the handshake class (1.4). All three pass the vectors of `fixtures/1338`. How it implements the protocol is in [TERMPAPER-IMPL]. Where it differs from this document:
+
 
 | # | Section | This document | Current code |
 |---|---|---|---|
-| 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, a `{"foreground": pgid}` message on the pane's output channel) but not yet run: Termpaper runs only on Windows so far. Not in the Flatpak, whose panes' process groups are the host's (`src-tauri/src/flatpak.rs`): scopes there lapse only by the heartbeat |
-| 24 | 9.4 | A run ends at a shell prompt mark | Termpaper adds OSC 9;9 to the prompts of cmd, PowerShell and bash (Git Bash and WSL bash, through `PROMPT_COMMAND` and `WSLENV`; `src-tauri/src/pty.rs`). On Linux and macOS it adds OSC 7 to the prompts of bash (`PROMPT_COMMAND`, `pty.rs`) and zsh (a `precmd` hook in the startup files it gives zsh, `ZSH_ENV` in `src-tauri/src/spawn/launch.rs`). Other shells (fish, zsh on Windows, MSYS2 shells other than bash) must send OSC 133;A or OSC 7 in their prompt themselves, or a drawing program interrupted mid-run leaves its run open over the prompt (`docs/termpaper-usage.md`) |
-| 27 | 8.4 | `m`, `nf` and `tn` under and over the text | The WebGL renderer draws `m` and `nf` (vendor patch 34), and `tn` from page-render snapshots of the page, taken as its document changes (at most 10 a second, one at a time), its frame hidden but laid out for input (patch 35); a page that changes only by drawing into a canvas (no DOM change) is not taken again, and `termpaper.canvas` is not offered to content. The DOM renderer (a pane given up on WebGL) draws content under the text under its rows, which draw no default background: `m` acts as `d`, `nf` and `tn` are not drawn, and a `tn` item, its frame hidden, does not show |
-| 28 | 8.5 | The still holds the on-screen slice, with the content's order, mask, `nf` and scale | Page render renders the slice (`_render`'s `top`). A page shown scaled (`a`, `j` with a stated size) keeps a still of its whole rectangle. Screen capture captures a frame only when it is shown whole, so a slice of a taller frame falls back to page render |
-| 26 | 8.1 | A terminal MAY collapse rows where it stays in step with the shell | Termpaper is designed to collapse on macOS and Linux (not yet run there, see row 20), and collapses in Windows panes whose shell is WSL (`wsl.exe`, System32's `bash.exe`) or SSH (`ssh.exe`); never in PowerShell, cmd or Git Bash panes, whose line editors run on ConPTY (`collapseAllowed` in `src/collapse.ts`). An SSH or WSL session started from inside another shell counts as that shell |
-
-### B.2 Transport handling
-
-**ConPTY echo.** Termpaper removes echoes as 2.6 allows, in Rust (`src-tauri/src/echo_strip.rs`): each session's writer records every whole `SOH 1338;…BEL` frame just before writing it (`EchoRecorder`, from `src-tauri/src/session.rs`), and the session's output drops an exact raw or caret copy of a recorded frame (`EchoStripper`, from `src-tauri/src/pty.rs`), with the bounds of 2.6. The output parser (`src/protocol/stream.ts`) does not strip echoes: SOH and `^` are text to it.
-
-**Multipart.** Output parts are assembled by `MultipartAssembler` (`src/protocol/multipart.ts`), with the rules of 3.6. Every input message the terminal writes goes through `inputParts` there (from `PaneProtocol.send`): an `x` longer than 65,536 bytes goes in parts; one whose payload decodes past 10 MiB is not sent.
-
-**Output parsing.** The parser is the output state machine of 2.7 (`src/protocol/stream.ts`), with a fixed 64 KiB body buffer. Other OSC sequences pass through to xterm.js, and 1338 sequences are removed before xterm.js sees the stream. If the parser ever throws, the pane shows that read as text and starts the parser afresh (`PaneProtocol.feed`).
-
-**Decompression.** `z` payloads are gunzipped as a stream (`gunzip` in `src/protocol/wire.ts`), which stops at 10 MiB (256 MiB for `bl`) and drops the message; it is already in the state hash by then, like any other dropped message. The client libraries only compress: nothing they read from the terminal is gzipped.
-
-**Draw pen.** The draw pen is set at its place in the stream through xterm write callbacks (`src/protocol/handlers/canvas.ts`).
-
-**Limits.** Every limit of 3.8 is in `src/protocol/limits.ts`, at the minimums of the table. Termpaper adds totals across a window's panes: 48 live pages, 1 GiB of blobs and 512 MiB of frozen images; each pane keeps 512 MiB of blobs and 256 MiB of frozen images of its own. Frozen images are canvas stills and content stills alike (`src/canvas/frozen-budget.ts`), counted as w × h × 4; a content still carried from another window counts at its picture's size.
-- **Live pages** are kept by `PaneLivePages` (`src/protocol/live-pages.ts`), one per pane, which the window's panes join while they have live pages. What is on screen is read as the pane renders, scrolls and resizes, at most every 250 ms, and at once when its tab or window is hidden or shown; a canvas is found by its bound cells (`boundLines`, vendor patch 18), content by its rows. Where each page's lowest line is, which takes a scan of the buffer, is kept until the buffer next changes (a write parsed, a scroll, a resize, a buffer switch). A pane in a hidden tab or a minimized window shows none of its pages. Ended content stays in the ledger while its still is made, and a canvas waiting for its first frame until the frame comes or the wait ends; either goes first past a limit, without a still.
-- **Backpressure.** The `x` rate is a token bucket per pane holding two seconds' worth (`src/protocol/x-rate.ts`). While it is empty, while a canvas page that has not loaded holds 1024 messages or 16 MiB, and while the consent bar waits for its answer (`PaneProtocol.consentHold`), the pane's stream waits: its output is not acknowledged, and Rust stops reading the PTY at 1 MiB unacknowledged (`src/output-flow.ts`; in a hidden window, after up to 8 MiB more acknowledged unparsed, `HIDDEN_ACK_LIMIT`). Scope and part deadlines move on by the time it waited (`PaneProtocol.held`). While the bar waits, `mq`, `hb` and a handshake `sc` are answered as they are read (`PaneProtocol.answerAtOnce`), and those already queued when the bar rose as the stream reaches them; a scope so opened takes the foreground group last queued, and the changes queued before its `sc` pass it by (`ahead`); foreground changes and the pane's exit wait behind the held output, so a program that exits before the answer still has its scope for it. A tab torn off while its pane's bar waits carries the held output to its new window, which asks again, and an exit that waited behind it comes there after it. Known limits (POSIX): past the high water, Rust reports a new foreground group before the bytes it reads next, so a program that wrote its last output into the kernel's buffer and exited while reading was paused has its scope lapse before that output; and a tab carried to another window takes no foreground group with it, so its new pane hears one only at the next change (sub-project D backlog).
-
-### B.3 Page interface
-
-The page runtime is specified in 7.5. This records how Termpaper implements it.
-
-Content runs in an `<iframe sandbox="allow-scripts">` whose `srcdoc` is:
-- the content policy `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'`;
-- the runtime script;
-- the payload as the body (`src/protocol/handlers/line-feed.ts`).
-
-The frame's `csp` attribute carries the same policy, so the webview enforces it on every document the frame loads: a page cannot navigate itself to a document without the policy. The runtime takes messages only from the terminal (the parent window), never from another page.
-
-Termpaper never gives content the keyboard when it loads. Line feed content works as canvas pages do (9.11): while it does not have the keyboard, a transparent shield in the terminal's document covers it, so the page sees no pointer itself, and the terminal decides what each event over it does (7.4, `src/protocol/page-input.ts`, one broker per pane):
-- **Offered** (first focus, a kind the page accepts and has a handler for): the shield sends the event to the page's runtime as `_offer`, in the frame's own pixels, and the page answers `_answer`; a claimed pointer event is then dispatched to the page's document by its runtime, at the element under it (`pointerdown`, `mousedown` for a press; `pointerup`, `mouseup` and `click` for a release; the events are not trusted, so they unlock no sound, and CSS `:hover` does not follow the pointer). A wheel turn the page leaves scrolls the terminal. A right click is never offered: it is the terminal's, as over text (a program reading the mouse gets it), and Shift+right click opens the pane's menu.
-- **As before** (modal focus, or no handler of the kind): a press on the shield gives the page the keyboard, removes the shield, and sends the press on as `_click` at the frame's own pixel, so the first click acts (the runtime dispatches it to the element there, which takes the focus if it can). The shield comes back when the keyboard goes elsewhere. The wheel scrolls the terminal under it.
-- **Not accepted:** the press reaches xterm, as over text.
-
-Alt+Up and the maximize toggle also give the keyboard. A canvas page gets it when the user presses on one of its interactive cells and it has no pointer handler (or answers `'focus'`). Until then keys go to the pane's key page, if any (7.4: Termpaper reads each key's `typed` from xterm, which writes it to the PTY when the page leaves it), else to the PTY; keys typed in the pane's mini split, while it is scrolled back, are the pane's keys like any. An offered press focuses the pane's terminal. The key page has a faint dotted outline: content's on its own box (`termpaper-key-page`), a canvas page's around its cells (`termpaper-key-page-box`). Content with the keyboard has a solid outline (`termpaper-iframe-focused`), and so has the pane of a canvas page with it (`termpaper-page-focused`). A press that gives a page the keyboard holds it for a second against the keyboard moving back by no act of the user's: a press that activates the window is followed by the window's focus, which restores the element focused before (WebView2), and the page is given the keyboard again (`src/frame-focus.ts`). A wheel gesture (turns less than 300 ms apart, unless one turns the other way or rises again after they had been dying away: a new trackpad swipe during the last one's momentum) belongs to what its first turn was over (`src/wheel-gesture.ts`), both ways: the last turns of a wheel spun over text (a free-spinning wheel goes on turning after the finger leaves it) are not offered to a page the pointer is then put on, and scroll the terminal as text's turns do; and a gesture begun on a page is offered to it to its end wherever the pointer drifts in the pane (a canvas page's at the last point over it), never scrolling the terminal unless the page leaves it. A turn that cannot scroll, at the bottom or the top, is dropped, not kept.
-
-A page's script can still focus an element of its own (`input.focus()`), and WebView2 lets that make the frame the focused element, so Termpaper turns it back (`src/frame-focus.ts`): a frame keeps focus only when Termpaper itself just gave it (one of the acts above), or when it had focus already and nothing else took it since; otherwise whatever had the keyboard before gets it back (another page included), or the pane's terminal. The pointer being over a frame grants nothing. The active element is also checked every 250 ms, since no focus events fire while the window is in the background. While a page's 🔊 icon is armed, the shield lets clicks through at the icon only, to the unlock DIV: that click unlocks sound and never gives the keyboard. `_nav_key` (Alt+arrows, Alt+F11) is acted on only from the frame that has the keyboard.
-
-Every frame, line feed content and canvas page alike, also has `allow="autoplay 'none'"`.
-
-The runtime is TypeScript in `src/protocol/runtime/`, type-checked by its own project (`src/protocol/runtime/tsconfig.json`) and linted, built into strings by `vite/runtime-string.ts` and put into each frame by `src/protocol/page-runtime.ts`. Beyond 7.5.2 it keeps `trapEscape(enabled)`, the old name of `releaseOnEscape`, until the public release, with its old meaning: a falsy value keeps Escape for the page.
-
-Internal messages, all with names beginning with `_`, are never relayed:
-- `_focus_release` (Escape, modal focus only);
-- `_offer`, `_answer` and `_handlers`: an event offered to the page, its answer, and the kinds it handles (7.4);
-- `_nav_key` (Alt+arrows, Alt+F11);
-- `_render` and `_render_result` (line feed content, below; `_render` may carry `top`, a slice of the page from that many CSS px down, 8.5);
-- `_size`, a line feed page's natural size, taken only from the item's own frame and capped (8.2, 3.8); `_rect` and `_view`, its rectangle and visible slice, to the page;
-- `_click`, the press that gave line feed content the keyboard (above);
-- `_drop`, files dropped on the shield over line feed content, which the runtime reads and sends as `@drop`, as it does a drop on the page itself;
-- `_send_error`, to the page, heard as `send-error` (above).
-
-**Freezing line feed content.** When `l=f` content ends, Termpaper makes its still by the method the "Frozen Content Capture" setting picks (the last item in Settings), and falls back to the other. Content that has not loaded yet is given 2 seconds to load first.
-- **Page render**, the default on every platform. The frame's runtime copies its document as it looks (canvases and videos as images, form values, the properties animations are moving), lays it out at the content's size in an SVG `<foreignObject>`, rasterizes it with alpha at the window's device pixel ratio, and answers `_render_result` with an `ImageBitmap`. Every WebGL context in line feed content keeps its drawing buffer (`preserveDrawingBuffer`), so an idle one is copied too. It misses external or cross-origin images and fonts, shadow DOM, nested frames, inner scroll positions and `:hover`/`:focus` state. An upscaled video can differ by about 1% from the screen, since the compositor scales video from YUV. A runtime that does not answer within 2 seconds has failed.
-- **Screen capture.** Termpaper hides everything but the frame and captures it from the webview with alpha: on Windows through DevTools (`Page.captureScreenshot` over a transparent background), on macOS through `takeSnapshot` with two private selectors, on Linux through WebKitGTK's snapshot. Frames ending together share one capture, and each capture call has 2 seconds. On Windows a frame Termpaper is not showing (scrolled out, an inactive tab) is paused through DevTools (its media paused, its audio contexts closed, its animations, timers and animation frames stopped) and captured when it is next shown whole; elsewhere, and for content taller than its pane, page render is used. Windows run with `--enable-features=IsolateSandboxedIframes`, so every frame runs out of process and a pause cannot stall the terminal. The macOS selectors are private WebKit API: they may change between releases, and may be a problem for App Store review. The Linux path's check script (`scripts/check-capture-wsl.sh`) has run in WSL (WSLg, WebKitGTK 2.50.4) and passes; the app itself has not yet run on a Linux desktop.
-- Until the still is ready the frame stays in place, sending and receiving nothing. If both methods fail, the content becomes an empty box of its size. A still costs width × height × 4 bytes and goes with its rows.
-- Content carried to another window (a tab torn off) has no program there: live `l=f` content freezes as it arrives, and live `l=r` content is left behind.
-
-Canvas pages (`src/canvas/`) differ as follows:
-- Their content policy is `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'`, with `sandbox="allow-scripts"`.
-- Blobs (7.5.2): images go through `createImageBitmap(blob)`, video through `URL.createObjectURL(blob)`. A page must not draw an SVG image from a `blob:` URL: that taints the canvas, and its frames are lost (reported as `@frame-error`).
-- `termpaper.drawHTML(html, {x, y, width, height, css})` draws a static snapshot of HTML through an SVG `<foreignObject>` image from a `data:` URL, and resolves once the next frame is sent. Scripts in the HTML do not run; fonts, images and stylesheets must be inline `data:` URLs. `x` and `y` default to 0 and the size to the canvas's; a position that is not a finite number, or a size that is not a finite number above 0, rejects. Calls made together draw in the order their images load, not the order of the calls: a page that layers snapshots awaits each before the next.
-- **Input** to interactive textures arrives as real `PointerEvent`s (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`, `pointerenter`, `pointerleave`) and `WheelEvent`s dispatched on the page's `window`, with `clientX`, `clientY`, `offsetX` and `offsetY` set to the canvas pixel. Under first focus, an event of a kind the page accepts and has a handler for is offered instead (7.4); the runtime dispatches it as one of these events when the page claims it. A press on a page with no pointer handler, or under modal focus, gives it keyboard focus; keys then arrive as the browser's own events. **Escape** gives the keyboard back to the terminal (`releaseOnEscape`), as do the canvas freezing and a press on other cells or another pane. **Shift** with a press starts a text selection over interactive cells. While a canvas page is the key page, its cells have the faint dotted outline around them.
-- While its 🔊 icon is shown, a canvas page's frame is restyled to the icon's size and back, so the page sees `resize` events: a canvas page should size itself from its canvas, not from `innerWidth`.
-- Internal messages: `_canvas`, `_frame`, `_frame_error`, `_blob`, `_frozen`, `_input`, and the sound messages every page has (below).
-
-**Sound.** Every window's webview runs with `--autoplay-policy=document-user-activation-required`, and every frame with `allow="autoplay 'none'"`, so no page makes sound until a trusted input lands inside it. Each runtime reports a refused `play()` or a suspended `AudioContext` (`_audio`); Termpaper then shows a 🔊 icon at the right edge of the page's visible area, at its vertical middle (fully opaque for 5 seconds, then half), and arms an unlock DIV inside the page under it (`_audio_arm`, `_audio_disarm`, which the runtime takes only from the terminal). The user's click lands in the page itself and unlocks that page only, for its life; the icon hides once the page is unlocked or plays. Windows can be muted ("Mute Window Audio" in the pane menu), and start muted by default ("Mute at window start" in Settings); a muted window shows no icons.
-
-### B.4 Client libraries
-
-Two client libraries implement the program side: Python (`clients/python/src/termpaper/`) and a single-header C library (`clients/c/termpaper.h`). Both:
-- **Open a scope** with a key from the PID and random bits (6.1), with or without a handshake, and put `k` on every message.
-- **Keep the heartbeat**: `hb` every 2.5 seconds, checking each `hr` hash against the list of hashes sent, and dropping the list up to the match.
-- **Rebuild** on a lapse, a hash mismatch, or consent becoming `y`: they open a new scope, replay every content item, and call the program's `on_rebuild` functions, which redraw text only.
-- **Split and compress** payloads: parts of 48,000 Base64 characters (whole quads), each later one repeating `k` and the routing keys with `q`, and gzip above 4,096 bytes (in C, only when built with `TERMPAPER_USE_ZLIB`). They assemble an `x` the terminal sent in parts (Python `PartAssembler`, C `tp__assemble`).
-- **Send blobs** from a path or bytes (Python `blob`; C `termpaper_blob_file`, `termpaper_blob_bytes`), refusing a name outside 9.9's grammar, with a cache token chosen once per process (`bc`). A file is hashed when first sent and read only to send its data. A rebuild sends a reference for each hash the `sr` listed in `bh`, and data for the rest. A `be` is answered once per name and hash; a second refusal fires `blob-error`.
-- **Give items a lifetime** (Python `content(…, lifetime="f"|"r")`, `canvas(…, lifetime=…)`; C `termpaper_content(…, lifetime)`, `termpaper_canvas_lifetime`), sent as `l=r` only; any other value is refused.
-- **Place line feed content** (8.2 to 8.4): Python `content(i, html, *, ct=0, cb=9, cl=0, cr=end(0), reserve=True, over=False, mask=, no_fg=, tint=, scale=, justify=, edges=)`, where `end(n)` is sent as `-n` and `None` as an empty value (a free side), and a plain negative number is refused; C `termpaper_content(tp, i, html, ct, cb, lifetime)`, `termpaper_content_with` and `termpaper_content_placed` with a `termpaper_place_t` (a zeroed struct: the pane's width, under the text, rows reserved by 8.3), `TP_END(n)` (`TERMPAPER_END`) and `TP_FREE` (`TERMPAPER_FREE`). Keys are sent only where they differ from the defaults. Both print `cb + 1` line feeds only where 8.3 reserves rows, a replay included. `fixtures/1338/content.json` holds the vectors.
-- **End the scope on Ctrl+Z** (POSIX): the SIGTSTP handler writes `sc;…;x`, never inside another message, before the job stops; after SIGCONT a new scope opens and everything is replayed, with `resuming` (Python) or `termpaper_resuming()` (C) true while the program's `on_rebuild` runs, so it draws at the cursor.
-- **Reserve rows** by printing the `h` line feeds after `c` themselves.
-- **Input to pages** (7.4): a page's focus mode and kinds (Python `content(…, focus=, accepts=Input.KEY | …)`, `canvas(…)`; C `termpaper_content_with`, `termpaper_canvas_with` and `termpaper_page_options_t`, a zeroed struct being the default), sent only where they differ from the defaults. An input filter (Python `input_filter=` or `Termpaper.input_filter`; C `.filter` or `termpaper_set_input_filter`) makes the page `rf`: each `ie` runs it (Python on the reader thread, C inside `termpaper_poll`), it returns a route (`Route.PAGE`, `CONSOLE`, `DROP`; `TERMPAPER_ROUTE_…`), sent as `ir`, and `ia` settles the event. A filter may take the event: an answer callback (Python `ev.on_claimed(cb)`, C `termpaper_on_claimed`), or a wait from elsewhere (Python `ev.take()`, then `ev.claimed(timeout)` or `ev.future`; C `termpaper_input_take`, a ticket the program frees, and `termpaper_input_claimed`, which polls while it waits). A wait is refused where it would hang: on Python's reader thread, inside a C callback. An event not taken is the library's: a key the page leaves, or routed to the console, reaches the program's input callback as typed, in order with every other key; a taken one is typed only by `ev.as_typed()` or `termpaper_input_type`. A rebuild or close types the keys still waiting. `fixtures/1338/page-input.json` holds the vectors.
-- **Signal keys** (7.4, `sk=0`): Python's pages are offered them by default (`signal_keys=True`), its reader thread raising them at once; C's only when made with `.signal_keys = 1`, since it reads keys only in `termpaper_poll`: by default it sends `sk=0`, and a C program that computes or blocks between polls keeps its tty's Ctrl+C. While the program has a first-focus page that takes them and a handshake scope, the system's own Ctrl+C handling is off (POSIX: ISIG cleared on the tty, which takes Ctrl+Z and Ctrl+\ too; Windows: ENABLE_PROCESSED_INPUT cleared), and given back with the rest of the modes from before raw mode. A signal key no page kept (read as a byte, or left or routed to the console on the routed path) is raised by the client as the system would: POSIX SIGINT, SIGTSTP or SIGQUIT to the process group; Windows SIGINT in the process (Python) or a CTRL_C_EVENT to the console (C). Without such a page the system has them, as before.
-- **Read input** in raw mode, with the input scanner of 2.7 (Python `InputScanner`, C `tp__scan`): a lone SOH and the keys after it reach the program's input callback, a control character cancels a message, and a message over 65,536 bytes is dropped. Python decodes stdin with `errors="replace"`. Python reads on a thread; C is driven by `termpaper_poll`. `fixtures/1338/input.json` holds the scanner's vectors.
-
-`fixtures/1338/` holds the shared test vectors, which the TypeScript, Python and C tests all load.
+| 1 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, a `{"foreground": pgid}` message on the pane's output channel) but not yet run: Termpaper runs only on Windows so far. Not in the Flatpak, whose panes' process groups are the host's (`src-tauri/src/flatpak.rs`): scopes there lapse only by the heartbeat |
+| 2 | 9.4 | A run ends at a shell prompt mark | Termpaper adds OSC 9;9 to the prompts of cmd, PowerShell and bash (Git Bash and WSL bash, through `PROMPT_COMMAND` and `WSLENV`; `src-tauri/src/pty.rs`). On Linux and macOS it adds OSC 7 to the prompts of bash (`PROMPT_COMMAND`, `pty.rs`) and zsh (a `precmd` hook in the startup files it gives zsh, `ZSH_ENV` in `src-tauri/src/spawn/launch.rs`). Other shells (fish, zsh on Windows, MSYS2 shells other than bash) must send OSC 133;A or OSC 7 in their prompt themselves, or a drawing program interrupted mid-run leaves its run open over the prompt (`docs/termpaper-usage.md`) |
+| 3 | 8.4 | `m`, `nf` and `tn` under and over the text | The WebGL renderer draws `m` and `nf` (vendor patch 34), and `tn` from page-render snapshots of the page, taken as its document changes (at most 10 a second, one at a time), its frame hidden but laid out for input (patch 35); a page that changes only by drawing into a canvas (no DOM change) is not taken again, and `termpaper.canvas` is not offered to content. The DOM renderer (a pane given up on WebGL) draws content under the text under its rows, which draw no default background: `m` acts as `d`, `nf` and `tn` are not drawn, and a `tn` item, its frame hidden, does not show |
+| 4 | 8.5 | The still holds the on-screen slice, with the content's order, mask, `nf` and scale | Page render renders the slice (`_render`'s `top`). A page shown scaled (`a`, `j` with a stated size) keeps a still of its whole rectangle. Screen capture captures a frame only when it is shown whole, so a slice of a taller frame falls back to page render |
+| 5 | 8.1 | A terminal MAY collapse rows where it stays in step with the shell | Termpaper is designed to collapse on macOS and Linux (not yet run there, see row 1), and collapses in Windows panes whose shell is WSL (`wsl.exe`, System32's `bash.exe`) or SSH (`ssh.exe`); never in PowerShell, cmd or Git Bash panes, whose line editors run on ConPTY (`collapseAllowed` in `src/collapse.ts`). An SSH or WSL session started from inside another shell counts as that shell |

@@ -289,9 +289,9 @@ termpaper.accepts;                     // { key, move, button, wheel }
 termpaper.releaseOnEscape(false);
 ```
 
-Canvas pages also get `termpaper.canvas` (a Promise of the page's `OffscreenCanvas`), `termpaper.invalidate()`, `termpaper.blob(name)` and `termpaper.on('blob', …)` for blobs, and `termpaper.drawHTML(html, options)`. Input on interactive cells arrives as `PointerEvent`s and `WheelEvent`s on `window`, at canvas pixels. Pages are silent until you allow them: a page refused sound shows a 🔊 icon, and clicking it lets that page play. A muted window (new windows start muted by default) shows no icons; unmute it (**Mute Window Audio** in the pane menu) to see and click them. See RFC appendix B.3.
+Canvas pages also get `termpaper.canvas` (a Promise of the page's `OffscreenCanvas`), `termpaper.invalidate()`, `termpaper.blob(name)` and `termpaper.on('blob', …)` for blobs, and `termpaper.drawHTML(html, options)`. Input on interactive cells arrives as `PointerEvent`s and `WheelEvent`s on `window`, at canvas pixels. Pages are silent until you allow them: a page refused sound shows a 🔊 icon, and clicking it lets that page play. A muted window (new windows start muted by default) shows no icons; unmute it (**Mute Window Audio** in the pane menu) to see and click them. See RFC 7.5 and docs/protocol-implementation.md.
 
-When line feed content ends, its page is replaced by a still, rendered by the page itself or captured from the screen (Settings → Frozen Content Capture). See RFC appendix B.3.
+When line feed content ends, its page is replaced by a still, rendered by the page itself or captured from the screen (Settings → Frozen Content Capture). See docs/protocol-implementation.md; the page runtime itself is RFC 7.5.
 
 Termpaper itself sends the program its own events, named with `@` (RFC 7.2.1): `@loaded` when the page has loaded, `@placed` when its rectangle or the screen changes, `@drop` with `{name, size, type, data}` when a file is dropped on it, and `@frame-error` when a canvas page cannot send a frame.
 

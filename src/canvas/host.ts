@@ -52,7 +52,7 @@ export interface HostEvents {
   overBudget(): void;
   /** A live page could not send a frame (spec 4.3). */
   frameError?(record: CanvasRecord, error: unknown): void;
-  /** A live page gave keyboard focus back (Escape, RFC appendix B.3). */
+  /** A live page gave keyboard focus back (Escape, RFC 7.5.2). */
   focusRelease?(record: CanvasRecord): void;
   /** A replacement page took over a live canvas (RFC 9.2): record.page is the new one. */
   replaced?(record: CanvasRecord): void;
@@ -84,7 +84,7 @@ export const FIRST_FRAME_MS = 2000;
  */
 const WAITS_FOR_FIRST_FRAME = new Set<FreezeReason>(['scope', 'released', 'channel']);
 
-/** The page message that delivers a blob (`_blob`, RFC B.3). */
+/** The page message that delivers a blob (`_blob`, docs/protocol-implementation.md). */
 const blobMessage = (name: string, blob: Blob, type: string) => ({ name: '_blob', data: { name, blob, type } });
 
 /**
@@ -112,7 +112,7 @@ export class CanvasRecord implements CanvasRef {
   readonly seq = frozenSeq();
   frame = 0;
   state: CanvasState = 'live';
-  /** What happens when the canvas ends (spec 1.1): f freezes, r removes. Set by its cv. */
+  /** What happens when the canvas ends (RFC 9.8): f freezes, r removes. Set by its cv. */
   lifetime: Lifetime = 'f';
   /** What its program declared for its input (fo, ac, rf; RFC 7.4). Set by its cv. */
   input: InputConfig = MODAL;

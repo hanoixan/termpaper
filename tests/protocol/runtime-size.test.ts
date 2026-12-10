@@ -13,7 +13,7 @@ function frame(box: { width: number; height: number }): RuntimeFrame {
   });
 }
 
-describe('line feed runtime: the page\'s natural size, rect and view (RFC 8.2, appendix B.3)', () => {
+describe('line feed runtime: the page\'s natural size, rect and view (RFC 8.2, 7.5.2)', () => {
   let rf: RuntimeFrame | null = null;
   afterEach(() => { rf?.dispose(); rf = null; });
 

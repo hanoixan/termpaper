@@ -166,7 +166,7 @@ describe('LineFeedHandler', () => {
     }
   });
 
-  it('sends placed to a live handshake scope: the last change in a frame only, and on a resize (RFC B.3, R6)', async () => {
+  it('sends @placed to a live handshake scope: the last change in a frame only, and on a resize (RFC 7.2.1, R6)', async () => {
     vi.useFakeTimers();
     try {
       const t = setup();

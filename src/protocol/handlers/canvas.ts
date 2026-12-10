@@ -258,7 +258,7 @@ export class CanvasHandler implements Handler {
     const existing = this.canvases.get(id)?.get(v);
     if (existing?.state === 'live') {
       this.host.replace(existing, html, w, h);
-      existing.lifetime = lifetime; // each cv states it (spec 1.1)
+      existing.lifetime = lifetime; // each cv states it (RFC 9.2)
       existing.input = input; // and its input (RFC 7.4)
       return;
     }
@@ -358,7 +358,7 @@ export class CanvasHandler implements Handler {
     return this.blobQueue;
   }
 
-  /** bl (spec 1.3): with data, verified against h; by reference, from the scope's cache. */
+  /** bl (RFC 9.9): with data, verified against h; by reference, from the scope's cache. */
   /**
    * The stream waits while the blob is checked and stored (RFC 3.8), so a program sending `bl;z` that
    * inflates fast cannot queue blob after blob to hash: one is in hand at a time. Its decoded bytes keep
@@ -423,7 +423,7 @@ export class CanvasHandler implements Handler {
     this.host.deliverBlob(record, name, blob, type);
   }
 
-  /** be (spec 1.4): a reference to a hash not held, or data that does not match its h. Live scopes only. */
+  /** be (RFC 9.9): a reference to a hash not held, or data that does not match its h. Live scopes only. */
   private refuseBlob(scope: Scope, name: string, hash: string): void {
     this.ctx.send('be', [['k', scopeK(scope)], ['n', name], ['h', hash]], null, scope);
   }
@@ -477,7 +477,7 @@ export class CanvasHandler implements Handler {
   }
 
   private frozen(record: CanvasRecord, reason: FreezeReason): void {
-    this.ctx.blobs.release(record); // the canvas's blobs may be evicted now (spec 1.5)
+    this.ctx.blobs.release(record); // the canvas's blobs may be evicted now (RFC 9.9)
     this.collectLater();
     const owner = this.owners.get(record);
     if (!owner || !TERMINAL_FREEZES.has(reason) || !owner.scope.handshake) return;

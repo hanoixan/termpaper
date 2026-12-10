@@ -1,5 +1,5 @@
 /**
- * Prompt marks and collapsing rows (spec 1.3, 3). A prompt mark means the
+ * Prompt marks and collapsing rows (RFC 1.2, 8.1, 9.8). A prompt mark means the
  * foreground program is done: Termpaper ends its output-only scopes there and
  * deletes the blank rows removed items left (RowCollapse).
  */

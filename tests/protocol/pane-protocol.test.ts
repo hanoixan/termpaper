@@ -977,7 +977,7 @@ describe('PaneProtocol: input messages over 64 KiB go in parts (RFC 3.6)', () =>
   });
 });
 
-describe('a dropped file fits an x (RFC 3.5, B.3)', () => {
+describe('a dropped file fits an x (RFC 3.5, 7.5.2)', () => {
   const dropX = (bytes: number) => encodeBase64Utf8(JSON.stringify({
     name: 'drop',
     data: { name: '\u00e9'.repeat(255), size: bytes, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data: 'A'.repeat(4 * Math.ceil(bytes / 3)) },

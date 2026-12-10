@@ -34,7 +34,7 @@ const BASE_RUNTIME = baseSource.replace('__MAX_DROP_BYTES__', String(MAX_DROP_BY
  */
 export const AUDIO_RUNTIME = audioSource;
 
-/** The runtime every page has, canvas or line feed (RFC appendix B.3). */
+/** The runtime every page has, canvas or line feed (RFC 7.5). */
 export const TERMPAPER_RUNTIME = BASE_RUNTIME + AUDIO_RUNTIME;
 
 /**
@@ -63,7 +63,7 @@ export const RENDER_RUNTIME = renderSource;
 export const LINE_FEED_CLICK = lineFeedClickSource;
 
 /**
- * Line feed content's size and place (RFC 8.2, appendix B.3). The page's natural size: what it states
+ * Line feed content's size and place (RFC 8.2, 7.5.2). The page's natural size: what it states
  * (termpaper.setSize({width, height}), either null to be measured) or what its document measures, laid out at
  * CSS fit-content on a free width; posted as _size, at most once an animation frame and only when it changed,
  * and only while a side is free or stated. termpaper.rect (its rectangle: row, col, rows, cols from its anchor
@@ -77,7 +77,7 @@ export const LINE_FEED_SIZE = lineFeedSizeSource;
 export const LINE_FEED_RUNTIME = TERMPAPER_RUNTIME + RENDER_RUNTIME + LINE_FEED_CLICK + LINE_FEED_SIZE;
 
 /**
- * Canvas pages only (RFC 9.10, appendix B.3). termpaper.canvas is a Promise of
+ * Canvas pages only (RFC 9.10, 7.5.2). termpaper.canvas is a Promise of
  * the page's own OffscreenCanvas, made at the size the terminal sends. Each
  * frame is posted as an ImageBitmap one animation frame after it was drawn,
  * once it has been committed; termpaper.invalidate() reports a frame drawn

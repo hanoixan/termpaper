@@ -1,5 +1,5 @@
 /**
- * Blobs (RFC 9.9, spec 1.5). Each pane keeps the blobs programs sent, by cache
+ * Blobs (RFC 9.9). Each pane keeps the blobs programs sent, by cache
  * token and then by hash, so a rebuild can send references instead of data.
  * A blob delivered to a live page under a name is pinned and never evicted;
  * past the budget, unpinned blobs go least recently used first. The window's
@@ -9,7 +9,7 @@
 import { BLOB_BUDGET, WINDOW_BLOB_BUDGET } from '../protocol/limits';
 
 /**
- * Hashes listed in an sr's bh at most: a terminal MAY leave some out (spec 1.2). 2048 × 23 characters
+ * Hashes listed in an sr's bh at most: a terminal MAY leave some out (RFC 6.3). 2048 × 23 characters
  * keeps the sr inside the 65,536 bytes a client must accept (RFC 3.5).
  * @internal Exported for its tests.
  */
@@ -22,7 +22,7 @@ export const BLOB_NAME = /^[0-9A-Za-z._-]{1,64}$/;
 /** A blob hash or a cache token: 128 bits in Base64url without padding. */
 export const BLOB_ID = /^[A-Za-z0-9_-]{22}$/;
 
-/** A blob's h: the first 16 bytes of the SHA-256 of its bytes, Base64url without padding (spec 1.3). */
+/** A blob's h: the first 16 bytes of the SHA-256 of its bytes, Base64url without padding (RFC 9.9). */
 export async function blobHash(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource));
   let bin = '';
@@ -159,7 +159,7 @@ export class BlobCache {
     this.used -= entry.blob.size;
   }
 
-  /** Hashes held under `token`, most recently used first. Other tokens' blobs are never listed (spec 1.1). */
+  /** Hashes held under `token`, most recently used first. Other tokens' blobs are never listed (RFC 6.2, 9.9). */
   held(token: string, max = MAX_LISTED): string[] {
     const out: string[] = [];
     for (const entry of [...this.entries.values()].reverse()) {

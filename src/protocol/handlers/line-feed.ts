@@ -21,7 +21,7 @@ import { errorKind, LogThrottle } from '../../log';
 import { FRAME_COLOR_SCHEME_META, frameColorScheme } from '../../theme';
 
 /**
- * The content policy of line feed content (RFC 11, appendix B.3). Media from data: and blob: URLs plays (spec 4.4).
+ * The content policy of line feed content (RFC 7.5.1, 11). Media from data: and blob: URLs plays (spec 4.4).
  * @internal Exported for its tests.
  */
 export const LINE_FEED_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'";
@@ -53,7 +53,7 @@ export interface LineFeedOptions {
 
 interface ContentItem {
   id: string;
-  /** null once the item has ended (spec 1.2): nothing more is sent to or from it. */
+  /** null once the item has ended (RFC 8.5): nothing more is sent to or from it. */
   scope: Scope | null;
   index: number;
   lifetime: Lifetime;
@@ -63,7 +63,7 @@ interface ContentItem {
   blend: Blend;
   /** At a prompt mark, its scope's deadline then: its end row stops until the scope is heard from (RFC 8.2). */
   quietUntil: number | null;
-  /** Where it lies, waiting for the frame's end to be told (RFC appendix B.3, `placed`: the last change a frame). */
+  /** Where it lies, waiting for the frame's end to be told (RFC 7.2.1, `@placed`: the last change a frame). */
   placed?: PlacedInfo;
   /** Cancels that wait. */
   unplace?: () => void;
@@ -239,7 +239,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     const placement = parsePlacement(msg.keys);
     const blend = parseBlend(msg.keys);
     if (!placement || !blend || msg.data === null) return;
-    // Replacing content ends the old item, which follows its own l (spec 1.2).
+    // Replacing content ends the old item, which follows its own l (RFC 8.5).
     const old = this.find(scope, index);
     if (old) this.ended(old);
     const lifetime = parseLifetime(msg.keys.get('l'));
@@ -283,7 +283,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       // Tinted (RFC 8.4): shown by snapshots of the page, taken as it changes.
       if (item.blend.tint && item.state === 'live') element.contentWindow?.postMessage({ name: '_tint_watch' }, '*');
       if (!item.scope) return;
-      // Termpaper's own event (RFC appendix B.3): the page has loaded.
+      // The terminal's own event (RFC 7.2.1): the page has loaded.
       this.sendX(item, { name: TERMINAL_EVENTS.loaded, data: {} });
       // No focus here: content takes the keyboard only when the user clicks it or a key moves to it, so a
       // page cannot pose as a prompt (a sudo password) and catch what the user was typing (RFC 11).
@@ -323,7 +323,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     }
   }
 
-  /** The item ended (spec 1.2): l=r goes at once, its rows erased and marked; l=f freezes to a still. */
+  /** The item ended (RFC 8.5): l=r goes at once, its rows erased and marked; l=f freezes to a still. */
   private ended(item: ContentItem): void {
     if (item.state !== 'live') return;
     this.leaveInput(item);
@@ -467,13 +467,13 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       const free = { width: p.cl === null || p.cr === null, height: p.ct === null || p.cb === null };
       item.told = { rect: { rect: placed.rect, free }, view: placed.view };
       this.tellPlace(item);
-      // Termpaper's own event (RFC appendix B.3), to a live handshake scope only.
+      // The terminal's own event (RFC 7.2.1), to a live handshake scope only.
       if (item.scope?.handshake) this.sendX(item, { name: TERMINAL_EVENTS.placed, data: { rect: placed.rect, screen: placed.screen } });
     });
   }
 
   /**
-   * A `tn` item's next snapshot of its page (RFC 8.4, appendix B.1): page render, at most 10 a second and one at a
+   * A `tn` item's next snapshot of its page (RFC 8.4, appendix B row 3): page render, at most 10 a second and one at a
    * time, at the page's own laid-out size; the renderer draws its alpha in each cell's foreground colour.
    */
   private snapshot(item: ContentItem): void {

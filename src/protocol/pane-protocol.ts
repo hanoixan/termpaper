@@ -63,7 +63,7 @@ export interface HandlerContext {
   /** An error reply (RFC 6.8), sent only to a handshake scope that asked for them; absent in some tests. */
   error?(scope: Scope, cmd: string, code: ErrorCode, keys?: ReadonlyArray<readonly [string, string]>): void;
   isLive(scope: Scope): boolean;
-  /** The pane's blob cache (spec 1.5). */
+  /** The pane's blob cache (RFC 9.9). */
   readonly blobs: BlobCache;
   /** The pane's live pages, canvases and content together (RFC 3.8); absent, a handler keeps its own. */
   readonly pages?: PaneLivePages;
@@ -113,7 +113,7 @@ export function scopeK(scope: Scope): string {
   return scope.short ?? scope.key;
 }
 
-/** What happens to an item when it ends (spec 1.1): f freezes it to a still, r removes it. */
+/** What happens to an item when it ends (RFC 8.5, 9.8): f freezes it to a still, r removes it. */
 export type Lifetime = 'f' | 'r';
 
 /** l on cv and c: r only for l=r; absent, f, any other value or a bare flag is f. */
@@ -127,7 +127,7 @@ const FAILURE_LOG_MS = 60000;
 /** The protocol for one pane: text to xterm, messages to scopes and handlers, replies to stdin. */
 export class PaneProtocol implements HandlerContext {
   readonly scopes: ScopeRegistry;
-  /** Blobs programs sent to this pane's canvases, by token and hash; lost when the pane closes (spec 1.5). */
+  /** Blobs programs sent to this pane's canvases, by token and hash; lost when the pane closes (RFC 9.9). */
   readonly blobs = new BlobCache();
   /** Live canvases and content, under the limits of RFC 3.8; the window's panes share a total. */
   readonly pages: PaneLivePages;
@@ -548,7 +548,7 @@ export class PaneProtocol implements HandlerContext {
 
   /**
    * A shell prompt mark, called by xterm at the mark's place in the stream:
-   * every output-only scope whose sc came before it ends (spec 1.3).
+   * every output-only scope whose sc came before it ends (RFC 9.8).
    */
   promptMark(): void {
     if (this.disposed) return;
@@ -781,7 +781,7 @@ export class PaneProtocol implements HandlerContext {
     const raises = this.scopes.consent === 'p' && !this.prompted;
     if (this.scopes.consent === 'p') this.prompt();
     const handshake = msg.keys.get('h') === true;
-    // bc names the program's blob cache: handshake scopes only, and a malformed one is left out (spec 1.1).
+    // bc names the program's blob cache: handshake scopes only, and a malformed one is left out (RFC 6.2).
     const bc = text(msg.keys.get('bc'));
     const token = handshake && bc !== undefined && BLOB_ID.test(bc) ? bc : undefined;
     // q=1 (or q=0): the program asks for error replies (RFC 6.8); handshake scopes only.
@@ -829,7 +829,7 @@ export class PaneProtocol implements HandlerContext {
       return;
     }
     const keys: [string, KeyValue][] = [['k', k], ['s', result.scope.short!], cs];
-    // What the terminal still holds under the token, so a rebuild sends references (spec 1.2).
+    // What the terminal still holds under the token, so a rebuild sends references (RFC 6.3).
     const held = token ? this.blobs.held(token) : [];
     if (held.length) keys.push(['bh', held.join(',')]);
     this.send('sr', keys, null, 'reply');

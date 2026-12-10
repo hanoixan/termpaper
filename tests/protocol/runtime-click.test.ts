@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LINE_FEED_RUNTIME } from '../../src/protocol/page-runtime';
 import { runtimeFrame, RuntimeFrame } from '../canvas/runtime-frame';
 
-describe('line feed runtime: the press that gave the page the keyboard (appendix B.3)', () => {
+describe('line feed runtime: the press that gave the page the keyboard (docs/protocol-implementation.md)', () => {
   let rf: RuntimeFrame | null = null;
   afterEach(() => { rf?.dispose(); rf = null; });
 
@@ -27,7 +27,7 @@ describe('line feed runtime: the press that gave the page the keyboard (appendix
   });
 });
 
-describe('line feed runtime: a file dropped on the shield (appendix B.3)', () => {
+describe('line feed runtime: a file dropped on the shield (docs/protocol-implementation.md)', () => {
   let rf: RuntimeFrame | null = null;
   afterEach(() => { rf?.dispose(); rf = null; });
 

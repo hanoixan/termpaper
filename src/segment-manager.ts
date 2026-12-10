@@ -28,7 +28,7 @@ interface PlaceOptions {
   follows?: () => boolean;
 }
 
-/** Where content lies for its program (RFC appendix B.3, `placed`): cells from its anchor row, and CSS px. */
+/** Where content lies for its program (RFC 7.2.1, `@placed`): cells from its anchor row, and CSS px. */
 export interface PlacedInfo {
   rect: { row: number; col: number; rows: number; cols: number; width: number; height: number };
   screen: { rows: number; cols: number; width: number; height: number };
@@ -165,7 +165,7 @@ export class SegmentManager {
   private shieldWheels = new WeakMap<EventTarget, (e: WheelEvent) => void>();
   /** Content removed by the user or the terminal, not by removeIframe. */
   onRemoved?: (id: string, reason: RemovalReason) => void;
-  /** Content's rectangle or the screen changed (RFC appendix B.3, `placed`); called at most once a placing. */
+  /** Content's rectangle or the screen changed (RFC 7.2.1, `@placed`); called at most once a placing. */
   onPlaced?: (id: string, info: PlacedInfo) => void;
   /** Content under the text appeared in the buffer shown, or the last left it: the pane's default background then goes transparent. */
   onUnderChange?: (on: boolean) => void;
@@ -446,7 +446,7 @@ export class SegmentManager {
     this.notePlaced(id, entry, r, top);
   }
 
-  /** Tell the content's program where it lies, when that or the screen changed (RFC appendix B.3, `placed`). */
+  /** Tell the content's program where it lies, when that or the screen changed (RFC 7.2.1, `@placed`). */
   private notePlaced(id: string, entry: TrackedIframe, r: Resolved | null, top: number): void {
     if (!this.onPlaced || !entry.element || !r) return;
     const cell = cellMetrics(this.terminal) ?? { width: 8, height: this.getRowHeight() };
@@ -1020,7 +1020,7 @@ export class SegmentManager {
    * keyboard, the page sees no pointer at all (so it cannot time a focus of
    * its own to a resting pointer), the wheel scrolls the terminal under it,
    * and a press here, in the terminal's own document, is what gives the page
-   * the keyboard and then the click itself (`_click`, appendix B.3).
+   * the keyboard and then the click itself (`_click`, docs/protocol-implementation.md).
    */
   private makeShield(id: string, frame: HTMLIFrameElement, input?: ContentInput): HTMLElement {
     const shield = document.createElement('div');
@@ -1125,7 +1125,7 @@ export class SegmentManager {
     };
     shield.addEventListener('wheel', onWheel, { passive: false });
     this.shieldWheels.set(shield, onWheel);
-    // A file dropped on the content still reaches its page (appendix B.3, drop), without the keyboard.
+    // A file dropped on the content still reaches its page (RFC 7.5.2, @drop), without the keyboard.
     shield.addEventListener('dragover', (e) => e.preventDefault());
     shield.addEventListener('drop', (e) => {
       e.preventDefault();

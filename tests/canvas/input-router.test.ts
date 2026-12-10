@@ -709,7 +709,7 @@ describe('attachCanvasMode', () => {
   });
 });
 
-describe('InputRouter: a file dropped on a canvas page (RFC appendix B.3, drop)', () => {
+describe('InputRouter: a file dropped on a canvas page (RFC 7.5.2, @drop)', () => {
   beforeEach(() => { document.body.innerHTML = ''; });
 
   const dragEvent = (type: string, x: number, y: number, files: File[]) => {

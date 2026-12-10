@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft
+Superseded by `reference/designs/termpaper-rfc.md`, the Termpaper protocol, which is authoritative. Kept as a record of the first design.
 
 ## Abstract
 
