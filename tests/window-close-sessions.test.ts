@@ -34,6 +34,8 @@ function tabs(count: number) {
   return {
     tabCount: count,
     captureTabs: () => ({ tabs: [{ shellName: 'cmd', focusedPane: null, root: { kind: 'leaf' } }], activeTab: 0 }),
+    claimParked: async () => null,
+    checkpointWindow: async () => true,
     collectScrollback: () => null,
     endSessions: vi.fn(() => calls.push({ cmd: '(end sessions)' })),
   };

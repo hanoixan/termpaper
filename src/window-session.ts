@@ -35,6 +35,7 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { asPreset, closedAt, isValidPresetName, keptAtStart, lastActive, parseScrollback, parseTemplate, runIdOf, parseWindowLayout, stableStringify, withFreshIds } from './layout';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
+import { CHECKPOINT_ASKED } from './output-flow';
 import { log, errorKind, LogThrottle, warnWith } from './log';
 import { setWindowSize, windowSize } from './window-options';
 import {
@@ -335,6 +336,7 @@ export class WindowSession {
       await destroyWindow();
     }).catch(warnWith('session', 'Could not watch for the window closing:'));
     this.listenForSets().catch(warnWith('window-set', 'Could not listen for window sets:'));
+    if (typeof window !== 'undefined') window.addEventListener(CHECKPOINT_ASKED, () => { this.checkpointAsked = true; });
     // An install over Termpaper (src-tauri/src/updates.rs): saved as it is now, then closed if asked.
     listen<{ close: boolean }>('update-quit', (event) => {
       this.saveForUpdate(event.payload.close).catch(warnWith('update', 'Could not save the window for the update:'));
@@ -362,6 +364,8 @@ export class WindowSession {
   }
 
   private closingDone: Promise<void> | null = null;
+  /** A session asked for a checkpoint (`CHECKPOINT_ASKED`): taken at the next layout check. */
+  private checkpointAsked = false;
 
   /** Everything written now, every pane's history included: the page is about to be recycled (recycle.ts). */
   async saveInFull(): Promise<boolean> {
@@ -370,6 +374,21 @@ export class WindowSession {
     this.lastScrollbackSave = 0;
     await this.after(() => this.write(false));
     return true;
+  }
+
+  /**
+   * Saved in full (`saveInFull`), then parked: its shells released and every pane's buffer carried, under
+   * its id, for the page that comes back in its place (a recycle; an app restart). False if not saved or
+   * not parked (its shells stay this page's).
+   */
+  async saveAndPark(): Promise<boolean> {
+    if (!(await this.saveInFull())) return false;
+    return this.tabs.parkWindow(this.id);
+  }
+
+  /** The shells `saveAndPark` parked taken back: the page was not recycled after all. */
+  unpark(): Promise<void> {
+    return this.tabs.unpark(this.id);
   }
 
   /** Saved from now on: a `termpaper -w` window that took a tab from another window is an ordinary one. */
@@ -510,6 +529,13 @@ export class WindowSession {
     if (changed) await writeLayout();
     let scrollback: Record<string, string> | null = null;
     if (final || Date.now() - this.lastScrollbackSave >= SCROLLBACK_INTERVAL_MS) scrollback = await this.saveScrollback(!final);
+    // A checkpoint for a crash (src-tauri/src/checkpoint.rs): as the layout changes, with the history's
+    // cadence, and soon when a session asks (it keeps much output for a crash). Not as the window closes.
+    if (!final && (changed || scrollback || this.checkpointAsked)) {
+      this.checkpointAsked = false;
+      // Its failure is the checkpoint's alone: the save stands.
+      await this.tabs.checkpointWindow(this.id).catch(warnWith('session', 'Could not checkpoint the window:'));
+    }
     // The panes' change times, kept as fresh as their history.
     if (!changed && scrollback) await writeLayout();
     // With its set's Auto-update on, every change goes to the set's file too: at most every SET_WRITE_MS
@@ -595,8 +621,17 @@ export class WindowSession {
     return true;
   }
 
-  /** Builds the tabs of `layout`, with its history from the session files of `layout.id`. */
+  /**
+   * Builds the tabs of `layout`, with its history from the session files of `layout.id`; or, when the page
+   * before this one parked the window (a recycle, a reload it saw coming, an app restart), its parked tabs,
+   * their shells running on.
+   */
   private async restoreTabs(layout: WindowLayout): Promise<void> {
+    const parked = await this.tabs.claimParked(layout.id);
+    if (parked) {
+      this.tabs.openParked(parked);
+      if (this.tabs.tabCount > 0) return;
+    }
     const scrollback = parseScrollback(await readJson(scrollbackPath(layout.id)));
     await this.tabs.restoreTabs(layout.tabs, layout.activeTab, scrollback, true);
   }

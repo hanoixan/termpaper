@@ -7,6 +7,7 @@ let nextSession = 0;
 /** What offer_tab was given, by token; claim_tab hands each out once, as Rust does. */
 const offers = new Map<string, { payload: string; sessions: string[] }>();
 let offerFails = false;
+let parkFails = false;
 /** What the app does as a session is released: by default, mark its output held at once. */
 let onRelease: (sessionId: string) => void = () => {};
 /** Sessions release_session says are gone (their child exited just before). */
@@ -26,6 +27,16 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promis
   if (cmd === 'claim_tab') {
     const claim = offers.get(args!.token as string) ?? null;
     offers.delete(args!.token as string);
+    return claim;
+  }
+  if (cmd === 'park_window') {
+    if (parkFails) throw 'park failed';
+    offers.set(`window:${args!.windowId}`, { payload: args!.payload as string, sessions: args!.sessionIds as string[] });
+    return null;
+  }
+  if (cmd === 'claim_parked') {
+    const claim = offers.get(`window:${args!.windowId}`) ?? null;
+    offers.delete(`window:${args!.windowId}`);
     return claim;
   }
   if (cmd === 'retarget_tab') return retargetOk;
@@ -57,7 +68,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 import { Terminal } from '@xterm/headless';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { TabManager } from '../src/tab-manager';
-import { carriedOptions, carryPane, liveSessions, parseTearOff, serializeForMove } from '../src/tear-off';
+import { carriedOptions, carryPane, liveSessions, parkedSessions, parseParked, parseTearOff, serializeForMove } from '../src/tear-off';
 import type { TearOffPayload } from '../src/tear-off';
 import { SplitViewTree, disposeLeafParts, leafStartup } from '../src/split-view';
 import { paneExited, hasExited } from '../src/process-exit';
@@ -200,6 +211,21 @@ describe('a torn-off tab\'s payload', () => {
   });
 });
 
+describe("a parked window's payload", () => {
+  it('round-trips its tabs, in order, and the tab shown', () => {
+    const parked = { version: 1 as const, tabs: [payload(), payload()], activeTab: 1 };
+    expect(parseParked(JSON.stringify(parked))).toEqual(parked);
+    expect(parkedSessions(parked).sort()).toEqual(['s1', 's1', 's2', 's2']);
+  });
+
+  it('that cannot be used is refused, and a tab shown out of range is the first', () => {
+    expect(parseParked(null)).toBeNull();
+    expect(parseParked('{not json')).toBeNull();
+    expect(parseParked(JSON.stringify({ version: 1, tabs: [{ version: 1 }], activeTab: 0 }))).toBeNull();
+    expect(parseParked(JSON.stringify({ version: 1, tabs: [payload()], activeTab: 5 }))!.activeTab).toBe(0);
+  });
+});
+
 describe('a pane whose process exited', () => {
   it('is forgotten as exited once the pane is gone', () => {
     const leaf = fakeLeaf('gone-session');
@@ -258,6 +284,7 @@ describe('tearing off a tab', () => {
     opened.length = 0;
     offers.clear();
     offerFails = false;
+    parkFails = false;
     retargetOk = true;
     kwinCursor = null;
     closeWindow.mockClear();
@@ -313,6 +340,92 @@ describe('tearing off a tab', () => {
       expect(leaf.terminal.dispose).toHaveBeenCalledTimes(1);
       expect(leaf.container.isConnected).toBe(false);
     }
+  });
+
+  describe('parking the whole window (a recycle, an app restart)', () => {
+    it('releases every live session, each held before the park, and parks every tab in order with the tab shown', async () => {
+      const leaves = await threePaneTab();
+      source.switchTab(tabIds()[1]);
+      expect(await source.parkWindow('win-1')).toBe(true);
+      const released = calls.filter((c) => c.cmd === 'release_session').map((c) => c.args!.sessionId);
+      expect(released).toHaveLength(4);
+      const cmds = calls.map((c) => c.cmd);
+      expect(cmds.lastIndexOf('release_session')).toBeLessThan(cmds.indexOf('park_window'));
+      const parked = parseParked(offers.get('window:win-1')!.payload)!;
+      expect(parked.tabs.map((t) => t.tab.shellName)).toEqual(['cmd', 'pwsh']);
+      expect(parked.activeTab).toBe(1);
+      expect(offers.get('window:win-1')!.sessions.sort()).toEqual([made[0].sessionId, ...leaves.map((l) => l.sessionId)].sort());
+      // No shell ends, and the panes stay until the page goes.
+      expect(calls.filter((c) => c.cmd === 'close_session')).toEqual([]);
+      expect(source.tabCount).toBe(2);
+    });
+
+    it('comes back in the page that claims it: every tab, pane, session and buffer, the same tab shown', async () => {
+      const leaves = await threePaneTab();
+      source.switchTab(tabIds()[1]);
+      await source.parkWindow('win-1');
+      made.length = 0;
+      const parked = await target.claimParked('win-1');
+      expect(parked).not.toBeNull();
+      target.openParked(parked!);
+      expect(target.tabCount).toBe(2);
+      expect(made.slice(1).map((l) => l.sessionId)).toEqual(leaves.map((l) => l.sessionId));
+      expect(made.slice(1).map((l) => l.opts.carriedScrollback)).toEqual(['history 1', 'history 2', 'history 3']);
+      expect(target.activeTab).toBe(target.tabIds()[1]);
+      // Claimed once.
+      expect(await target.claimParked('win-1')).toBeNull();
+    });
+
+    it('not recycled after all, takes its shells back: each pane takes what was held since', async () => {
+      const leaves = await threePaneTab();
+      await source.parkWindow('win-1');
+      await source.unpark('win-1');
+      expect(offers.has('window:win-1')).toBe(false);
+      for (const leaf of leaves) expect(leaf.startOutput).toHaveBeenCalled();
+    });
+
+    it('that cannot be parked takes its sessions back', async () => {
+      const leaves = await threePaneTab();
+      parkFails = true;
+      vi.spyOn(log, 'warn').mockImplementation(() => {});
+      expect(await source.parkWindow('win-1')).toBe(false);
+      const adopted = calls.filter((c) => c.cmd === 'adopt_session').map((c) => c.args!.sessionId);
+      expect(adopted).toEqual(expect.arrayContaining(leaves.map((l) => l.sessionId)));
+    });
+
+    it('checkpoints every tab with each live pane's place, carrying again only panes with output since', async () => {
+      const leaves = await threePaneTab();
+      leaves[0].outputPlace = () => ({ epoch: 7, parsed: 123 });
+      expect(await source.checkpointWindow('win-1')).toBe(true);
+      const first = calls.filter((c) => c.cmd === 'checkpoint_window').pop()!.args!;
+      expect(first.windowId).toBe('win-1');
+      const parked = parseParked(first.payload as string)!;
+      expect(parked.tabs).toHaveLength(2);
+      expect(parked.tabs[1].panes[leaves[0].sessionId].scrollback).toBe('history 1');
+      expect(first.places).toContainEqual({ sessionId: leaves[0].sessionId, epoch: 7, parsed: 123 });
+      // No release: nothing is held, the panes keep their output.
+      expect(calls.filter((c) => c.cmd === 'release_session')).toEqual([]);
+      // Unchanged since: carried as it was, at the place it was then.
+      leaves[0].history = 'changed but not marked';
+      leaves[0].outputPlace = () => ({ epoch: 7, parsed: 999 });
+      await source.checkpointWindow('win-1');
+      const second = calls.filter((c) => c.cmd === 'checkpoint_window').pop()!.args!;
+      expect(parseParked(second.payload as string)!.tabs[1].panes[leaves[0].sessionId].scrollback).toBe('history 1');
+      expect(second.places).toContainEqual({ sessionId: leaves[0].sessionId, epoch: 7, parsed: 123 });
+      // With output since, carried again, at its place now.
+      leaves[0].outputSinceCheckpoint = true;
+      await source.checkpointWindow('win-1');
+      const third = calls.filter((c) => c.cmd === 'checkpoint_window').pop()!.args!;
+      expect(parseParked(third.payload as string)!.tabs[1].panes[leaves[0].sessionId].scrollback).toBe('changed but not marked');
+      expect(third.places).toContainEqual({ sessionId: leaves[0].sessionId, epoch: 7, parsed: 999 });
+    });
+
+    it('whose payload cannot be read ends the sessions the page adopted', async () => {
+      offers.set('window:win-9', { payload: '{not json', sessions: ['x1'] });
+      vi.spyOn(log, 'warn').mockImplementation(() => {});
+      expect(await target.claimParked('win-9')).toBeNull();
+      expect(calls.filter((c) => c.cmd === 'close_session').map((c) => c.args!.sessionId)).toEqual(['x1']);
+    });
   });
 
   it('closed instead, ends every pane: its parts released and its session closed', async () => {

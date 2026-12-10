@@ -40,6 +40,8 @@ describe('WindowSession close', () => {
         tabs: [{ shellName: 'cmd', focusedPane: null, root: { kind: 'leaf' } }],
         activeTab: 0,
       }),
+      claimParked: async () => null,
+      checkpointWindow: async () => true,
       collectScrollback: () => null,
       endSessions: () => {},
     };
@@ -67,6 +69,8 @@ describe('WindowSession close', () => {
     const tabs = {
       tabCount: 1,
       captureTabs: () => ({ tabs: [{ shellName: 'top', focusedPane: null, root: { kind: 'leaf' } }], activeTab: 0 }),
+      claimParked: async () => null,
+      checkpointWindow: async () => true,
       collectScrollback: () => 'history',
       endSessions,
     };
@@ -83,6 +87,8 @@ describe('WindowSession close', () => {
     const tabs = {
       tabCount: 1,
       captureTabs: () => ({ tabs: [{ shellName: 'cmd', focusedPane: null, root: { kind: 'leaf' } }], activeTab: 0 }),
+      claimParked: async () => null,
+      checkpointWindow: async () => true,
       collectScrollback: () => null,
       endSessions: () => {},
     };

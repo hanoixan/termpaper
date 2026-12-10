@@ -46,6 +46,7 @@ fn heaptrack_self() {
 }
 #[cfg(test)]
 mod bench;
+mod checkpoint;
 pub mod capture;
 mod channel_post;
 pub mod chrome;
@@ -1015,6 +1016,64 @@ fn claim_tab(
         .map(|(payload, sessions)| serde_json::json!({ "payload": payload, "sessions": sessions }))
 }
 
+/// This window parks before its page goes (a recycle; an app restart): its live sessions (`session_ids`,
+/// released by the page as a torn-off tab's are) and `payload` (every tab, each pane's buffer at its hold)
+/// wait under its window session id `window_id` for the page that comes back (`claim_parked`).
+#[tauri::command]
+fn park_window(
+    offers: tauri::State<tear_off::TearOffs>,
+    state: tauri::State<SessionManager>,
+    window_id: String,
+    payload: String,
+    session_ids: Vec<String>,
+) {
+    tear_off::park_window(
+        &offers,
+        &state,
+        &window_id,
+        payload,
+        session_ids,
+        tear_off::PARKED_WAIT,
+    );
+}
+
+/// This window checkpointed (checkpoint.rs): `payload` (as `park_window`'s, nothing released) with each
+/// live pane's place in its session's output (`places`), kept for its page coming back after a crash.
+#[tauri::command]
+fn checkpoint_window(
+    window: tauri::WebviewWindow,
+    checkpoints: tauri::State<checkpoint::Checkpoints>,
+    state: tauri::State<SessionManager>,
+    window_id: String,
+    payload: String,
+    places: Vec<checkpoint::PanePlace>,
+) {
+    checkpoints.put(&state, window.label(), &window_id, payload, &places);
+}
+
+/// The window parked under window session id `window_id`, taken by this page (its sessions adopted
+/// here): `{payload, sessions}`, or null if none is (or another page took it).
+#[tauri::command]
+fn claim_parked(
+    window: tauri::WebviewWindow,
+    offers: tauri::State<tear_off::TearOffs>,
+    state: tauri::State<SessionManager>,
+    window_id: String,
+) -> Option<serde_json::Value> {
+    let (payload, sessions) = tear_off::claim_tab(
+        &offers,
+        &state,
+        &tear_off::parked_token(&window_id),
+        window.label(),
+    )?;
+    applog::info(&format!(
+        "window {} took back its parked window: {} session(s)",
+        window.label(),
+        sessions.len()
+    ));
+    Some(serde_json::json!({ "payload": payload, "sessions": sessions }))
+}
+
 /// Where the pointer is over this window, for a tab dropped on it, where no window knows its place on
 /// the screen (Wayland); None where the windows' places and the drop's screen point tell (the page
 /// hit-tests those). On the main thread (not async): GDK is read there.
@@ -1071,16 +1130,31 @@ fn set_window_session(
 /// A window's page has loaded; its first call. After a reload (F5, Ctrl+R, a
 /// renderer crash) the sessions the page before it owned have no pane: end
 /// them, and the torn-off ones the page before was opened to adopt.
+///
+/// A page that comes back after a crash (one that did not park) finds its window parked from its last
+/// checkpoint (checkpoint.rs): those sessions run on, for it to take.
 #[tauri::command]
 fn window_ready(
     window: tauri::WebviewWindow,
     state: tauri::State<SessionManager>,
     ready: tauri::State<session::ReadyWindows>,
     offers: tauri::State<tear_off::TearOffs>,
+    checkpoints: tauri::State<checkpoint::Checkpoints>,
 ) {
     recycle::page_ready(window.label());
+    let reloaded = ready.reloaded(window.label());
+    if reloaded {
+        let parked = checkpoints.park_crashed(&offers, &state, window.label());
+        if !parked.is_empty() {
+            applog::info(&format!(
+                "window {} came back after a crash: {} session(s) parked from its checkpoint",
+                window.label(),
+                parked.len()
+            ));
+        }
+    }
     let mut ended = state.close_owned_by(window.label());
-    if ready.reloaded(window.label()) {
+    if reloaded {
         ended.extend(state.close_moving_to(window.label()));
         offers.forget_target(window.label());
     }
@@ -1686,6 +1760,9 @@ fn app_commands() -> (
         offer_tab,
         retarget_tab,
         claim_tab,
+        park_window,
+        claim_parked,
+        checkpoint_window,
         drop_pointer,
         run_id,
         set_window_session,
@@ -2065,6 +2142,7 @@ pub fn run() {
         .manage(window_files::WindowFiles::default())
         .manage(window_sets::Members::default())
         .manage(tear_off::TearOffs::default())
+        .manage(checkpoint::Checkpoints::default())
         .manage(self_test::Store::default())
         .manage(frontend_log::FrontendLog::default())
         .manage(spawn::app::Spawns::default())
@@ -2146,6 +2224,9 @@ pub fn run() {
                     .take(window.label());
                 window
                     .state::<window_sets::Members>()
+                    .forget(window.label());
+                window
+                    .state::<checkpoint::Checkpoints>()
                     .forget(window.label());
                 let sessions = window.state::<SessionManager>();
                 sessions.close_owned_by(window.label());

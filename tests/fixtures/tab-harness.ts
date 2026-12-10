@@ -90,6 +90,8 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
       pages: { refresh: vi.fn() },
     },
     startOutput: vi.fn(),
+    outputSinceCheckpoint: true,
+    outputPlace: () => ({ epoch: 1, parsed: 0 }),
     stopReports: vi.fn(),
     selectionCursor: { dispose: () => {} },
     miniSplit: { dispose: () => {}, update: () => {}, holding: false, release: () => {}, restore: () => {} },

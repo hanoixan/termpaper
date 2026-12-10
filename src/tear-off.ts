@@ -154,12 +154,16 @@ function parsePane(raw: unknown): CarriedPane | null {
 /** A payload as claimed, or null if there is none or it cannot be used (every pane of the layout must be carried). */
 export function parseTearOff(raw: string | null): TearOffPayload | null {
   if (!raw) return null;
-  let r: Record<string, unknown>;
   try {
-    r = JSON.parse(raw);
+    return tearOffOf(JSON.parse(raw));
   } catch {
     return null;
   }
+}
+
+/** A tab's payload, as parsed JSON; null if it is not one. */
+function tearOffOf(value: unknown): TearOffPayload | null {
+  const r = value as Record<string, unknown>;
   if (!r || typeof r !== 'object' || r.version !== 1 || !r.panes || typeof r.panes !== 'object') return null;
   const tab = parseWindowLayout({ tabs: [r.tab] })?.tabs[0];
   if (!tab) return null;
@@ -173,6 +177,42 @@ export function parseTearOff(raw: string | null): TearOffPayload | null {
   const laidOut = paneLayouts(tab.root).map((p) => p.id).sort();
   if (carried.length !== laidOut.length || carried.some((id, i) => id !== laidOut[i])) return null;
   return { version: 1, tab, panes };
+}
+
+/**
+ * A window parked before its page goes (a recycle; an app restart): every tab as a torn-off tab carries it,
+ * each pane's buffer serialized at the moment its session's output was held, in tab-bar order. The page
+ * that comes back claims it by the window's id and carries on from there (src-tauri/src/tear_off.rs).
+ */
+export interface ParkedWindow {
+  version: 1;
+  tabs: TearOffPayload[];
+  /** The tab shown, by its place in `tabs`. */
+  activeTab: number;
+}
+
+export function parseParked(raw: string | null): ParkedWindow | null {
+  if (!raw) return null;
+  let r: Record<string, unknown>;
+  try {
+    r = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!r || typeof r !== 'object' || r.version !== 1 || !Array.isArray(r.tabs)) return null;
+  const tabs: TearOffPayload[] = [];
+  for (const t of r.tabs) {
+    const tab = tearOffOf(t);
+    if (!tab) return null;
+    tabs.push(tab);
+  }
+  const activeTab = Number.isInteger(r.activeTab) && (r.activeTab as number) >= 0 && (r.activeTab as number) < tabs.length ? r.activeTab as number : 0;
+  return { version: 1, tabs, activeTab };
+}
+
+/** Every live session of a parked window. */
+export function parkedSessions(parked: ParkedWindow): string[] {
+  return parked.tabs.flatMap(liveSessions);
 }
 
 /** How a carried pane's leaf is made in its new window. */

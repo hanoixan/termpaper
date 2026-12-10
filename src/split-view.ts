@@ -45,6 +45,8 @@ import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
 import { PaneInput, sessionInput } from './input-progress';
 import { describeWriteBuffer, markingParsed, paneOutput } from './output-flow';
+import type { OutputPlace } from './output-flow';
+import { CHECKPOINT_ASKED } from './output-flow';
 import { INPUT_HOLD_MAX_MS } from './pane-resize';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 import { spawnSession } from './session';
@@ -157,6 +159,10 @@ export interface ViewLeaf extends PaneMeta {
   keys: PaneKeys;
   /** True when output arrived since the scrollback was last saved. */
   outputSinceSnapshot: boolean;
+  /** True when output arrived since the window's last checkpoint (tab-manager.ts `checkpointWindow`). */
+  outputSinceCheckpoint: boolean;
+  /** Where the pane is in its session's output (checkpoint.rs); null while that cannot be told. */
+  outputPlace(): OutputPlace | null;
   /** The last command sent from the shell's prompt, saved with the pane (last-command.ts). */
   lastCommand: LastCommand;
   /** The commands typed at its prompt, the newest first, saved with the pane (command-history.ts). */
@@ -710,10 +716,12 @@ export class SplitViewTree {
         });
       },
       held: () => withLeaf((leaf) => this.callbacks.onLeafHeld(leaf), undefined),
+      // The window checkpoints soon (window-session.ts listens).
+      checkpoint: () => window.dispatchEvent(new Event(CHECKPOINT_ASKED)),
       exit: (code) => withLeaf((leaf) => this.callbacks.onLeafExit(leaf, code), undefined),
     }, () => {
       // Its saved history changes once xterm has the output in its buffer.
-      withLeaf((leaf) => { leaf.outputSinceSnapshot = true; }, undefined);
+      withLeaf((leaf) => { leaf.outputSinceSnapshot = true; leaf.outputSinceCheckpoint = true; }, undefined);
     }));
 
     const selectionCursor = new SelectionCursor(terminal, container);
@@ -787,6 +795,8 @@ export class SplitViewTree {
       keyModes,
       keys,
       outputSinceSnapshot: false,
+      outputSinceCheckpoint: true,
+      outputPlace: () => output.place(),
       lastCommand,
       commandHistory,
       backdrop,

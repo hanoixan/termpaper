@@ -1,8 +1,9 @@
 /**
  * This window's page recycled when the app asks (src-tauri/src/recycle.rs: its page process past the
- * platform's threshold): only when the window is idle, its session is saved in full, history included, and
- * the app ends the page's process; the page that comes back restores its panes from those files, as after
- * a crash. A busy window says why, and is asked again later; one whose session is not saved never goes.
+ * platform's threshold): only when the window is idle, its session is saved in full, history included, the
+ * window is parked (its shells released, every pane's buffer carried: tab-manager.ts `parkWindow`), and the
+ * app ends the page's process; the page that comes back takes the parked window, its shells running on.
+ * Not recycled after all, the window takes its shells back (`unpark`). A busy window says why, and is asked again later; one whose session is not saved never goes.
  * The app asks only when every pane's shell is idle at its prompt with nothing running, and checks again
  * before it ends the process (src-tauri/src/pane_idle.rs): a recycle never ends a running program.
  */
@@ -48,8 +49,11 @@ interface RecycleTabs {
   treeOf(tabId: string): { getAllLeaves(): { terminal: { buffer: { active: { type: string } } } }[] } | null;
 }
 
-/** Listens for the app's asks; `save` writes the window's session in full. */
-export function watchRecycle(tabs: RecycleTabs, save: () => Promise<boolean>): void {
+/**
+ * Listens for the app's asks; `save` writes the window's session in full and parks it, false if it could
+ * not; `unpark` takes the parked window's shells back when the page was not recycled after all.
+ */
+export function watchRecycle(tabs: RecycleTabs, save: () => Promise<boolean>, unpark: () => Promise<void>): void {
   let lastKey = 0;
   document.addEventListener('keydown', () => { lastKey = Date.now(); }, true);
   let busy = false;
@@ -77,16 +81,20 @@ export function watchRecycle(tabs: RecycleTabs, save: () => Promise<boolean>): v
       }
       // The app ends the page's process only when every pane is idle at its prompt (pane_idle.rs);
       // false when one is busy now: asked again later.
-      const ended = await invoke<boolean>('recycle_page', { footprintMb });
+      const ended = await invoke<boolean>('recycle_page', { footprintMb }).catch((e) => {
+        log.warn('recycle', 'Could not recycle the page:', e);
+        return false;
+      });
       if (!ended) {
+        await unpark();
         busy = false;
         return;
       }
-      log.info('recycle', `the page at ${footprintMb} MB is recycled; it comes back from its saved session`);
+      log.info('recycle', `the page at ${footprintMb} MB is recycled; it comes back with its shells`);
       // Still here a while after: its process was not ended (a WebView2 that refused Page.crash, say).
       setTimeout(() => {
-        log.warn('recycle', 'The page lived on after its recycle; it may be asked again');
-        busy = false;
+        log.warn('recycle', 'The page lived on after its recycle; it takes its shells back and may be asked again');
+        unpark().catch(warnWith('recycle', 'Could not take the shells back:')).finally(() => { busy = false; });
       }, ENDED_WITHIN_MS);
     } catch (e) {
       log.warn('recycle', 'Could not recycle the page:', e);

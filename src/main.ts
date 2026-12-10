@@ -1006,7 +1006,7 @@ async function main() {
     // No page storage: a reload starts afresh.
   }
   // Recycled when the app asks and the window is idle: it comes back from what this saves (recycle.ts).
-  watchRecycle(tabManager, () => session.saveInFull());
+  watchRecycle(tabManager, () => session.saveAndPark(), () => session.unpark());
   if (appSuite) {
     // Every window of the run can be read by the suite; the main window runs it.
     const { installProbe, runAppSuite } = await import('./app-test/index');

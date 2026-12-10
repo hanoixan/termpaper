@@ -38,6 +38,8 @@ describe('WindowSession saves', () => {
         tabs: [{ shellName: 'bash', title, focusedPane: null, root: { kind: 'leaf', changedAt: changedAt++ } }],
         activeTab: 0,
       }),
+      claimParked: async () => null,
+      checkpointWindow: async () => true,
       collectScrollback: () => null,
       endSessions: () => {},
     };

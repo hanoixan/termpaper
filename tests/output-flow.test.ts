@@ -33,6 +33,7 @@ function sink() {
     whenParsed: (fn) => parsing.push(fn),
     foreground: (p, shell) => log.push(`foreground ${p}${shell ? ' shell' : ''}`),
     held: () => log.push('held'),
+    checkpoint: () => log.push('checkpoint'),
     exit: (c) => log.push(`exit ${c}`),
   };
   return { s, log, parse: () => parsing.splice(0).forEach((fn) => fn()) };
@@ -77,10 +78,21 @@ describe('pane output', () => {
     receive({ foreground: 42 }, t.s, acks);
     receive({ foreground: 7, shell: true }, t.s, acks);
     receive(new Uint8Array(2).buffer, t.s, acks);
+    receive({ checkpoint: true }, t.s, acks);
     receive({ held: true }, t.s, acks);
     receive({ exit: null }, t.s, acks);
     receive({ exit: 3 }, t.s, acks);
-    expect(t.log).toEqual(['foreground 42', 'foreground 7 shell', 'output 2', 'held', 'exit null', 'exit 3']);
+    expect(t.log).toEqual(['foreground 42', 'foreground 7 shell', 'output 2', 'checkpoint', 'held', 'exit null', 'exit 3']);
+  });
+
+  it('knows its channel and how much of its output the terminal has parsed, not just received', () => {
+    const t = sink();
+    const stream = startOutput('s1', t.s);
+    channels[0].onmessage(new Uint8Array(10).buffer);
+    channels[0].onmessage(new Uint8Array(5).buffer);
+    expect(stream.place()).toEqual({ epoch: channels[0].id, parsed: 0 });
+    t.parse();
+    expect(stream.place()).toEqual({ epoch: channels[0].id, parsed: 15 });
   });
 
   it('logs output left unacknowledged as a stall, once', () => {

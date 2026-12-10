@@ -18,6 +18,25 @@ pub enum Out {
     /// To the window releasing the session: what came before this is all it
     /// gets; what follows is held for the window that takes the session.
     Held,
+    /// To the window: the output kept for a crashed page (`TAIL_ASK` past its last checkpoint) is
+    /// growing; checkpoint the window soon, so less is kept and replayed.
+    Checkpoint,
+}
+
+/// The most output a session keeps for its window's page past that page's last checkpoint
+/// (`Owner::checkpointed`), for a page that crashes: the page that comes back replays it over the
+/// checkpoint's buffer (`rewind`). Beyond it the oldest goes, and the replay says how much is missing.
+pub const TAIL_LIMIT: usize = 4 << 20;
+
+/// Past its window's last checkpoint by this much, a session asks for another (`Out::Checkpoint`).
+pub const TAIL_ASK: u64 = 1 << 20;
+
+/// Written first in a replay that is missing output (`TAIL_LIMIT`).
+fn lost_marker(bytes: u64) -> Out {
+    Out::Data(
+        format!("\r\n\x1b[2m[{bytes} bytes of output lost while the page came back]\x1b[0m\r\n")
+            .into_bytes(),
+    )
 }
 
 /// Sends a session's `Out` to the window it is attached to (its pane's
@@ -119,6 +138,39 @@ struct OwnerState {
     /// Output read while the window has `MESSAGE_HIGH_WATER` messages to acknowledge: it goes as one
     /// message once it has acknowledged one (see `flow`).
     kept: Vec<u8>,
+    /// Bytes of output sent to windows so far (every `Out::Data` emitted, in order): the session's
+    /// place in its output, which a checkpoint names (`offset_of`).
+    emitted: u64,
+    /// `emitted` as each recent channel was attached, by its epoch: a page's place in its channel's
+    /// output, made the session's (`offset_of`).
+    bases: VecDeque<(u64, u64)>,
+    /// The output emitted from `tail_from` on (at most `TAIL_LIMIT`), kept for a page that crashes.
+    tail: VecDeque<u8>,
+    tail_from: u64,
+    /// Where the window's last checkpoint of the session is; None before its first.
+    mark: Option<u64>,
+    /// A checkpoint was asked for (`Out::Checkpoint`) and has not come yet.
+    asked: bool,
+}
+
+impl OwnerState {
+    /// `data` was emitted to the window: counted, and kept in the tail. True when a checkpoint is to
+    /// be asked for now (`TAIL_ASK` past the last one, not yet asked).
+    fn emitted_data(&mut self, data: &[u8]) -> bool {
+        self.emitted += data.len() as u64;
+        self.tail.extend(data);
+        if self.tail.len() > TAIL_LIMIT {
+            let cut = self.tail.len() - TAIL_LIMIT;
+            self.tail.drain(..cut);
+            self.tail_from += cut as u64;
+        }
+        let since = self.emitted - self.mark.unwrap_or(0).max(self.tail_from).min(self.emitted);
+        if since >= TAIL_ASK && !self.asked {
+            self.asked = true;
+            return true;
+        }
+        false
+    }
 }
 
 /// `lock()`, recovering the data from a thread that panicked holding it
@@ -217,8 +269,12 @@ impl Owner {
         }
         let data = std::mem::take(&mut state.kept);
         self.0.flow.released(data.len());
+        let ask = state.emitted_data(&data);
         if let Some(emit) = &state.emit {
             emit(Out::Data(data));
+            if ask {
+                emit(Out::Checkpoint);
+            }
         }
     }
 
@@ -240,6 +296,11 @@ impl Owner {
         self.release(&mut state);
         state.emit = Some(emit);
         state.epoch = epoch;
+        let base = state.emitted;
+        state.bases.push_back((epoch, base));
+        if state.bases.len() > 8 {
+            state.bases.pop_front();
+        }
         let held = state.held.iter().flat_map(|h| h.queue.iter());
         self.0.flow.restart(
             epoch,
@@ -298,15 +359,74 @@ impl Owner {
                 _ => None,
             }),
         );
+        let emit = emit.clone();
         if let Some(marker) = marker {
+            if let Out::Data(data) = &marker {
+                state.emitted_data(data);
+            }
             emit(marker);
         }
         let mut exited = false;
         for out in held.queue {
             exited |= matches!(out, Out::Exit(_));
+            if let Out::Data(data) = &out {
+                state.emitted_data(data);
+            }
             emit(out);
         }
         exited
+    }
+
+    /// The session's place in its output (as `emitted` counts it) for a page that has parsed `parsed`
+    /// bytes of what its channel `epoch` sent; None if that channel is not one of the recent ones.
+    pub fn offset_of(&self, epoch: u64, parsed: u64) -> Option<u64> {
+        let state = self.lock();
+        let base = state.bases.iter().rev().find(|(e, _)| *e == epoch)?.1;
+        Some(base + parsed).filter(|o| *o <= state.emitted)
+    }
+
+    /// The window checkpointed the session at `offset` (its buffer as it was there): the output before
+    /// it is no longer kept, and another checkpoint may be asked for.
+    pub fn checkpointed(&self, offset: u64) {
+        let mut state = self.lock();
+        let offset = offset.min(state.emitted);
+        if offset > state.tail_from {
+            let cut = ((offset - state.tail_from) as usize).min(state.tail.len());
+            state.tail.drain(..cut);
+            state.tail_from += cut as u64;
+        }
+        state.mark = Some(offset);
+        state.asked = false;
+    }
+
+    /// While held (its page crashed): the output from `from` on that its window was sent, put back
+    /// before what was held since, so the page that comes back, given the checkpoint at `from`, sees
+    /// everything after it. What the tail no longer has is said (`lost_marker`). The bytes lost.
+    pub fn rewind(&self, from: u64) -> u64 {
+        let mut state = self.lock();
+        let tail_from = state.tail_from;
+        let emitted = state.emitted;
+        let from = from.min(emitted);
+        let lost = tail_from.saturating_sub(from);
+        let start = (from.max(tail_from) - tail_from) as usize;
+        let replay: Vec<u8> = state.tail.iter().skip(start).copied().collect();
+        let Some(held) = state.held.as_mut() else {
+            return lost;
+        };
+        let mut front: Vec<Out> = Vec::new();
+        if lost > 0 {
+            front.push(lost_marker(lost));
+        }
+        for chunk in replay.chunks(HELD_MESSAGE_LIMIT) {
+            front.push(Out::Data(chunk.to_vec()));
+        }
+        for out in front.into_iter().rev() {
+            if let Out::Data(data) = &out {
+                held.bytes += data.len();
+            }
+            held.queue.push_front(out);
+        }
+        lost
     }
 
     fn may_flush(&self, label: &str) -> bool {
@@ -512,6 +632,18 @@ impl SessionManager {
             .get(id)
             .cloned()
             .ok_or_else(|| SessionError::NotFound(id.to_string()))
+    }
+
+    /// A live session's owner, or an ended one's whose exit is still held.
+    pub fn owner(&self, id: &str) -> Option<Owner> {
+        self.owner_of(id)
+    }
+
+    /// The session is running and window `label`'s, not on its way to another.
+    pub fn owned_by(&self, id: &str, label: &str) -> bool {
+        lock(&self.sessions)
+            .get(id)
+            .is_some_and(|e| e.owner.ended_with(label))
     }
 
     /// A live session's owner, or an ended one's whose exit is still held.
@@ -1992,6 +2124,87 @@ mod flow_tests {
             .iter()
             .map(|o| if let Out::Data(d) = o { d.len() } else { 0 })
             .sum()
+    }
+
+    fn bytes(got: &Got) -> Vec<u8> {
+        got.lock()
+            .unwrap()
+            .iter()
+            .flat_map(|o| if let Out::Data(d) = o { d.clone() } else { Vec::new() })
+            .collect()
+    }
+
+    /// A page that crashed (checkpoint.rs): the one that comes back is given its checkpoint's buffer and
+    /// then, from the session, everything after the checkpoint: what the crashed page was sent and may
+    /// never have shown, and what came while no page read it, in order, nothing twice.
+    #[test]
+    fn a_crashed_page_s_successor_gets_the_output_since_its_checkpoint() {
+        let (owner, got) = collect();
+        owner.send(Out::Data(b"abc".to_vec()));
+        owner.send(Out::Data(b"def".to_vec()));
+        // The page had parsed four bytes of its channel when it serialized its buffer.
+        let at = owner.offset_of(1, 4).unwrap();
+        assert_eq!(at, 4);
+        owner.checkpointed(at);
+        owner.send(Out::Data(b"gh".to_vec()));
+        owner.hold();
+        owner.send(Out::Data(b"ij".to_vec()));
+        assert_eq!(owner.rewind(at), 0);
+        let got2: Got = Arc::new(Mutex::new(Vec::new()));
+        let to = got2.clone();
+        owner.adopt("w1");
+        owner.attach(Arc::new(move |o: Out| to.lock().unwrap().push(o)), 2);
+        owner.flush();
+        assert_eq!(bytes(&got2), b"efghij");
+        assert_eq!(bytes(&got), b"abcdefgh");
+        // Its channel's place counts from what it was given: a checkpoint there is still exact.
+        assert_eq!(owner.offset_of(2, 6), Some(14));
+        assert_eq!(owner.offset_of(9, 0), None, "a channel never attached");
+        assert_eq!(owner.offset_of(2, 7), None, "more parsed than was sent");
+    }
+
+    /// Past `TAIL_LIMIT` the oldest output kept goes, and the replay says how much is missing.
+    #[test]
+    fn a_replay_past_what_was_kept_says_what_was_lost() {
+        let (owner, got) = collect();
+        owner.checkpointed(0);
+        for _ in 0..5 {
+            owner.send(Out::Data(vec![b'x'; 1 << 20]));
+            owner.flow().ack(1, 1 << 20);
+        }
+        let _ = got;
+        owner.hold();
+        let lost = owner.rewind(0);
+        assert_eq!(lost, (5 << 20) - TAIL_LIMIT as u64);
+        let got2: Got = Arc::new(Mutex::new(Vec::new()));
+        let to = got2.clone();
+        owner.adopt("w1");
+        owner.attach(Arc::new(move |o: Out| to.lock().unwrap().push(o)), 2);
+        owner.flush();
+        let replay = bytes(&got2);
+        let marker = format!("[{lost} bytes of output lost while the page came back]");
+        assert!(String::from_utf8_lossy(&replay[..80]).contains(&marker));
+        assert_eq!(replay.iter().filter(|b| **b == b'x').count(), TAIL_LIMIT);
+    }
+
+    /// Output past `TAIL_ASK` since the last checkpoint asks the window for another, once; a
+    /// checkpoint lets it ask again.
+    #[test]
+    fn a_growing_tail_asks_for_a_checkpoint_once() {
+        let (owner, got) = collect();
+        let asks = |got: &Got| got.lock().unwrap().iter().filter(|o| **o == Out::Checkpoint).count();
+        owner.send(Out::Data(vec![0; TAIL_ASK as usize - 1]));
+        owner.flow().ack(1, TAIL_ASK as usize - 1);
+        assert_eq!(asks(&got), 0);
+        owner.send(Out::Data(vec![0; 10]));
+        owner.flow().ack(1, 10);
+        owner.send(Out::Data(vec![0; 10]));
+        assert_eq!(asks(&got), 1);
+        owner.flow().ack(1, 10);
+        let at = owner.offset_of(1, TAIL_ASK + 19).unwrap();
+        owner.checkpointed(at);
+        owner.send(Out::Data(vec![0; TAIL_ASK as usize]));
+        assert_eq!(asks(&got), 2);
     }
 
     /// Output held while a tab moves counts too; the window that takes the

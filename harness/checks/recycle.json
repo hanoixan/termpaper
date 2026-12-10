@@ -1,7 +1,7 @@
 {
   "name": "recycle",
   "title": "Page recycling",
-  "description": "A window's page recycled (src-tauri/src/recycle.rs) with a threshold every page is over: the main window, idle and unfocused, saves its session, its page process is ended, and the page comes back in a new process with its pane, its history and its folder. Run with -AutoOnly (unfocused): a focused window is never recycled. Not under WSLg, whose windows take the focus whatever the harness asks (the window says it is deferred, focused, as it should).",
+  "description": "A window's page recycled (src-tauri/src/recycle.rs) with a threshold every page is over: the main window, idle and unfocused, saves its session, its page process is ended, and the page comes back in a new process with its pane, its history and its folder, the same shell running on (the window parks its shells before its page goes, and the page that comes back takes them: tab-manager.ts parkWindow). Run with -AutoOnly (unfocused): a focused window is never recycled. Not under WSLg, whose windows take the focus whatever the harness asks (the window says it is deferred, focused, as it should).",
   "env": {
     "TERMPAPER_RECYCLE_MB": "40",
     "TERMPAPER_RECYCLE_POLL_S": "75",
@@ -13,7 +13,7 @@
     {
       "id": "before",
       "title": "A folder and a line of history before the recycle",
-      "text": "The pane goes to a folder of its own and prints a marker, which the recycled page must bring back.",
+      "text": "The pane goes to a folder of its own, sets a shell variable, and prints a marker, which the recycled page must bring back.",
       "kind": "auto",
       "run": [
         { "method": "harness.waitReady", "params": { "window": "main" } },
@@ -23,6 +23,8 @@
         { "method": "pane.run", "params": { "command": "cd $env:TEMP" }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "command": "cd /tmp" }, "platforms": ["linux", "wsl", "macos"] },
         { "method": "pane.run", "params": { "command": "echo recycle-marker-{{run}}" } },
+        { "method": "pane.run", "params": { "command": "$tpKept = 'kept-{{run}}'" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "TP_KEPT=kept-{{run}}" }, "platforms": ["linux", "wsl", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^recycle-marker-{{run}}\\s*$", "timeoutMs": 15000 } }
       ]
     },
@@ -30,17 +32,21 @@
       "id": "recycled",
       "title": "The page recycled, and back",
       "platforms": ["windows", "linux", "macos", "-wsl"],
-      "text": "The app's check (every 75 s here) finds the page over 40 MB, the idle window saves itself, its page process is ended and the page comes back from its session: the log says so, the pane shows the marker again and is in the same folder.",
+      "text": "The app's check (every 75 s here) finds the page over 40 MB, the idle window saves itself, its page process is ended and the page comes back with its parked shell: the log says so, the pane shows the marker again, its shell still has the variable set before (the same shell, not a new one) and is in the same folder.",
       "kind": "auto",
       "run": [
         { "method": "harness.wait", "params": { "ms": 150000 } },
         { "method": "log.read", "params": { "from": 0 }, "expect": "recycle: window main's page at \\d+ MB: its process ended" },
-        { "method": "log.read", "params": { "from": 0 }, "expect": "window main reloaded: ended 1 session" },
+        { "method": "log.read", "params": { "from": 0 }, "expect": "window main took back its parked window: 1 session" },
         { "method": "harness.waitReady", "params": { "window": "main" } },
         { "method": "pane.waitFor", "params": { "pattern": "recycle-marker-{{run}}", "timeoutMs": 40000 } },
+        { "method": "pane.run", "params": { "command": "echo \"still=$tpKept\"" }, "platforms": ["windows"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^still=kept-{{run}}\\s*$", "timeoutMs": 15000 }, "platforms": ["windows"], "note": "the shell was not the same one: a new shell has no $tpKept" },
         { "method": "pane.run", "params": { "command": "echo \"at=$((Get-Location).Path)\"" }, "platforms": ["windows"] },
         { "method": "pane.waitFor", "params": { "pattern": "^at=.*\\\\Temp\\s*$", "timeoutMs": 15000 }, "platforms": ["windows"] },
         { "method": "pane.send", "params": { "text": "\u0015" }, "platforms": ["linux", "wsl", "macos"] },
+        { "method": "pane.run", "params": { "command": "echo \"still=$TP_KEPT\"" }, "platforms": ["linux", "wsl", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^still=kept-{{run}}\\s*$", "timeoutMs": 15000 }, "platforms": ["linux", "wsl", "macos"], "note": "the shell was not the same one: a new shell has no TP_KEPT" },
         { "method": "pane.run", "params": { "command": "echo \"at=$(pwd)\"" }, "platforms": ["linux", "wsl", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^at=(/private)?/tmp\\s*$", "timeoutMs": 15000 }, "platforms": ["linux", "wsl", "macos"] },
         { "method": "harness.wait", "params": { "ms": 80000 } },

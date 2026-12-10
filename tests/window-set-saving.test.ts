@@ -51,6 +51,8 @@ function window() {
     title: 'one',
     history: { p1: 'history' } as Record<string, string> | null,
     captureTabs: () => ({ tabs: [{ shellName: 'cmd', title: t.title, focusedPane: null, root: { type: 'pane', id: 'p1', shell: null, startCwd: null, cwd: null, command: null } }], activeTab: 0 }),
+    claimParked: async () => null,
+    checkpointWindow: async () => true,
     collectScrollback: vi.fn((_changedOnly: boolean) => t.history),
     endSessions: () => {},
   };

@@ -34,7 +34,10 @@ export const ACK_DELAY_MS = 16;
 export const HIDDEN_ACK_LIMIT = 8 * 1024 * 1024;
 
 /** What a session's channel carries (Rust `pty::channel_message`). */
-type SessionMessage = ArrayBuffer | Uint8Array | { foreground: number; shell?: boolean } | { held: true } | { exit: number | null };
+type SessionMessage = ArrayBuffer | Uint8Array | { foreground: number; shell?: boolean } | { held: true } | { checkpoint: true } | { exit: number | null };
+
+/** The window event a session's ask for a checkpoint is (`OutputSink.checkpoint`): window-session.ts checkpoints. */
+export const CHECKPOINT_ASKED = 'termpaper-checkpoint-asked';
 
 /** Where a pane's session messages go. */
 export interface OutputSink {
@@ -45,6 +48,11 @@ export interface OutputSink {
   foreground(pgid: number, shell: boolean): void;
   /** The session was released to another window: no more output comes here. */
   held(): void;
+  /**
+   * The session keeps much output for this page should it crash (src-tauri/src/checkpoint.rs): the window
+   * is to checkpoint soon.
+   */
+  checkpoint?(): void;
   /** The session's process exited, with its code (null if unknown); nothing follows. */
   exit(code: number | null): void;
   /** What holds the output back, for the stall log. */
@@ -201,6 +209,8 @@ export function receive(message: SessionMessage, sink: OutputSink, acks: OutputA
   } else if ('held' in message) {
     acks.flush();
     sink.held();
+  } else if ('checkpoint' in message) {
+    sink.checkpoint?.();
   } else if ('exit' in message) {
     sink.exit(message.exit);
   }
@@ -217,6 +227,14 @@ interface OutputStream {
   retire(): void;
   /** Settles once nothing more comes through this channel: its held mark or exit came, or it was disposed. */
   readonly ended: Promise<void>;
+  /** Its channel (Rust's epoch for it), and the bytes of output its terminal has parsed from it. */
+  place(): OutputPlace;
+}
+
+/** Where a pane is in its session's output: its channel, and the bytes of it parsed (checkpoint.rs). */
+export interface OutputPlace {
+  epoch: number;
+  parsed: number;
 }
 
 /**
@@ -224,7 +242,7 @@ interface OutputStream {
  * new one for a session taken back after a tear-off that did not happen (the
  * one before still delivers what was on its way); disposed with the pane.
  */
-export function paneOutput(sessionId: string, sink: OutputSink): { start(): void; dispose(): void } {
+export function paneOutput(sessionId: string, sink: OutputSink): { start(): void; dispose(): void; place(): OutputPlace | null } {
   let stream: OutputStream | null = null;
   /** Streams replaced by a newer one, still delivering what was on its way. */
   const retired = new Set<OutputStream>();
@@ -244,6 +262,8 @@ export function paneOutput(sessionId: string, sink: OutputSink): { start(): void
       stream?.dispose();
       for (const s of retired) s.dispose();
     },
+    // Not while a retired channel still delivers: what the pane has parsed then is from two channels.
+    place: () => (stream && retired.size === 0 ? stream.place() : null),
   };
 }
 
@@ -286,6 +306,8 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
   });
   let disposed = false;
   let retired = false;
+  /** Bytes of this channel's output the terminal has parsed. */
+  let parsed = 0;
   /** A held mark or the exit came: nothing follows on this channel. */
   let ended = false;
   let markEnded: () => void = () => {};
@@ -311,6 +333,10 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
       }
     }
     receive(message, sink, acks);
+    if (message instanceof ArrayBuffer || ArrayBuffer.isView(message)) {
+      const n = message.byteLength;
+      sink.whenParsed(() => { parsed += n; });
+    }
     if (!(message instanceof ArrayBuffer || ArrayBuffer.isView(message)) && ('held' in message || 'exit' in message)) {
       ended = true;
       markEnded();
@@ -363,5 +389,6 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
       if (ended) stop();
     },
     ended: endedPromise,
+    place: () => ({ epoch: channel.id, parsed }),
   };
 }

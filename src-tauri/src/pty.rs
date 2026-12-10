@@ -845,7 +845,8 @@ pub fn watch(
 
 /// What the window is sent for `out`, through its channel: output as raw
 /// bytes (one copy, no JSON), the rest as small JSON objects the window tells
-/// apart from them (`{"foreground": pgid, "shell": bool}`, `{"held": true}`, `{"exit": code}`).
+/// apart from them (`{"foreground": pgid, "shell": bool}`, `{"held": true}`, `{"checkpoint": true}`,
+/// `{"exit": code}`).
 pub fn channel_message(out: crate::session::Out) -> tauri::ipc::InvokeResponseBody {
     use crate::session::Out;
     use tauri::ipc::InvokeResponseBody::{Json, Raw};
@@ -855,6 +856,7 @@ pub fn channel_message(out: crate::session::Out) -> tauri::ipc::InvokeResponseBo
             Json(serde_json::json!({ "foreground": pgid, "shell": shell }).to_string())
         }
         Out::Held => Json(serde_json::json!({ "held": true }).to_string()),
+        Out::Checkpoint => Json(serde_json::json!({ "checkpoint": true }).to_string()),
         Out::Exit(code) => Json(serde_json::json!({ "exit": code }).to_string()),
     }
 }

@@ -33,7 +33,19 @@ impl TearOffs {
         within: Duration,
         release: impl FnOnce(&[String]),
     ) -> String {
-        let token = uuid::Uuid::new_v4().to_string();
+        self.offer_as(uuid::Uuid::new_v4().to_string(), payload, sessions, within, release)
+    }
+
+    /// `offer` under a token of the caller's (a parked window's, `parked_token`): an earlier offer under it
+    /// is replaced, its sessions left to their own wait.
+    pub fn offer_as(
+        &self,
+        token: String,
+        payload: String,
+        sessions: Vec<String>,
+        within: Duration,
+        release: impl FnOnce(&[String]),
+    ) -> String {
         let mut offers = self.locked();
         release(&sessions);
         offers.insert(
@@ -80,6 +92,11 @@ impl TearOffs {
         Some(offer.sessions.clone())
     }
 
+    /// Something is offered under `token`, unclaimed and in time.
+    pub fn has(&self, token: &str) -> bool {
+        self.locked().contains_key(token)
+    }
+
     /// Window `label`, opened for a tab, closed or reloaded before claiming it: its offer goes.
     pub fn forget_target(&self, label: &str) {
         self.locked()
@@ -110,6 +127,33 @@ pub fn offer_tab(
     within: Duration,
 ) -> String {
     offers.offer(payload, ids, within, |ids| {
+        for id in ids {
+            let _ = sessions.release(id, None, within);
+        }
+    })
+}
+
+/// The token a parked window is offered under: its window session's id (`set_window_session`), which the
+/// page that comes back in its place (a reload, or the next run after a restart) claims it by.
+pub fn parked_token(window_id: &str) -> String {
+    format!("window:{window_id}")
+}
+
+/// How long a parked window's sessions wait for its page to come back (a reload: a page that loads slowly).
+pub const PARKED_WAIT: Duration = Duration::from_secs(120);
+
+/// A window parked before its page goes (a recycle, an app restart): its sessions released, and `payload`
+/// (the frontend's description of every tab, with each pane's buffer at the moment its output was held)
+/// offered under its window id, for the page that comes back to claim (`claim_tab` with `parked_token`).
+pub fn park_window(
+    offers: &TearOffs,
+    sessions: &SessionManager,
+    window_id: &str,
+    payload: String,
+    ids: Vec<String>,
+    within: Duration,
+) -> String {
+    offers.offer_as(parked_token(window_id), payload, ids, within, |ids| {
         for id in ids {
             let _ = sessions.release(id, None, within);
         }
@@ -239,6 +283,21 @@ mod tests {
         );
         // A second window the tab was dropped on, or the one opened for it, gets nothing.
         assert_eq!(offers.claim(&token, |_| {}), None);
+    }
+
+    #[test]
+    fn a_parked_window_is_claimed_by_its_id_once() {
+        let offers = TearOffs::default();
+        let token = offers.offer_as(parked_token("w1"), "old".into(), ids(&["s1"]), LONG, |_| {});
+        assert_eq!(token, "window:w1");
+        // Parked again (the page parked, then parked once more before it went): the later one counts.
+        offers.offer_as(parked_token("w1"), "new".into(), ids(&["s1", "s2"]), LONG, |_| {});
+        assert_eq!(offers.claim(&parked_token("w2"), |_| {}), None);
+        assert_eq!(
+            offers.claim(&parked_token("w1"), |_| {}),
+            Some(("new".to_string(), ids(&["s1", "s2"])))
+        );
+        assert_eq!(offers.claim(&parked_token("w1"), |_| {}), None);
     }
 
     #[test]

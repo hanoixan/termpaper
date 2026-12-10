@@ -108,6 +108,8 @@ function saveSet(name: string, windows: { member: string; tabs: unknown[]; scrol
 function tabs(restore: () => Promise<void>, built = 1) {
   const t = {
     tabCount: 0,
+    claimParked: async () => null,
+    checkpointWindow: async () => true,
     restoreTabs: vi.fn(async (_tabs: TabLayout[], _active: number, _scrollback: Record<string, string>) => { await restore(); t.tabCount = built; }),
   };
   return t as unknown as TabManager & { restoreTabs: typeof t.restoreTabs };

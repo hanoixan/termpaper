@@ -18,8 +18,9 @@ import { getSettings } from './settings';
 import { defaultShellOf, findShell, listShells, onShellsChanged, shellIcon, shellIconUrl, type ShellInfo } from './shell-picker';
 import { tabLabel, tabTooltipRows } from './titles';
 import { exitCode, markExited, paneExited } from './process-exit';
-import { carriedOptions, carryTab, liveSessions, parseTearOff } from './tear-off';
-import type { TearOffPayload } from './tear-off';
+import { carriedOptions, carryPane, carryTab, liveSessions, parkedSessions, parseParked, parseTearOff } from './tear-off';
+import type { CarriedPane, ParkedWindow, TearOffPayload } from './tear-off';
+import type { OutputPlace } from './output-flow';
 import type { PaneSession } from './failed-pane';
 import { TabFocusMode, type NewButtonMode } from './tab-focus-mode';
 import { PaneDragController, type DragPoint } from './pane-drag';
@@ -469,6 +470,126 @@ export class TabManager {
     }
     if (this.activeTabId !== tabId) this.switchTab(tabId);
     this.settleCarried(tab, leaves, payload);
+  }
+
+  /**
+   * Park this window before its page goes (a recycle; an app restart): every tab's live sessions released, the
+   * output each sent before its hold parsed, and every tab carried as a torn-off tab is, under the window's
+   * id `windowId`, for the page that comes back to claim (`claimParked`). False if it could not be parked:
+   * its sessions this window's again, with what they held.
+   */
+  async parkWindow(windowId: string): Promise<boolean> {
+    const order = this.tabIds();
+    const released: string[] = [];
+    for (const tabId of order) {
+      const live = this.tabs.get(tabId)?.viewTree.getAllLeaves().filter(isLive).map((leaf) => leaf.sessionId) ?? [];
+      released.push(...live);
+      await this.releaseAndDrain(tabId, live);
+    }
+    const tabs: ParkedWindow['tabs'] = [];
+    let activeTab = 0;
+    for (const tabId of order) {
+      const tab = this.tabs.get(tabId);
+      const layout = tab && this.tabLayout(tab);
+      if (!tab || !layout) continue;
+      if (tabId === this.activeTabId) activeTab = tabs.length;
+      tabs.push(carryTab(layout, tab.viewTree.getAllLeaves()));
+    }
+    const parked: ParkedWindow = { version: 1, tabs, activeTab };
+    try {
+      await invoke('park_window', { windowId, payload: JSON.stringify(parked), sessionIds: parkedSessions(parked) });
+      return true;
+    } catch (e) {
+      log.warn('tab', 'Could not park the window:', e);
+      this.takeBack(released);
+      return false;
+    }
+  }
+
+  /** Each pane's carry as last checkpointed, by leaf: only panes with output since are carried again. */
+  private checkpointed = new WeakMap<ViewLeaf, { carry: CarriedPane; place: OutputPlace }>();
+
+  /**
+   * Checkpoint this window (src-tauri/src/checkpoint.rs): every tab as a park would carry it, nothing
+   * released, with each live pane's place in its session's output at the moment its buffer was
+   * serialized; kept by the app for the page coming back should this one crash. A pane with no output
+   * since the last checkpoint goes as it went then. False if it could not be taken.
+   */
+  async checkpointWindow(windowId: string): Promise<boolean> {
+    const tabs: ParkedWindow['tabs'] = [];
+    const places: { sessionId: string; epoch: number; parsed: number }[] = [];
+    let activeTab = 0;
+    for (const tabId of this.tabIds()) {
+      const tab = this.tabs.get(tabId);
+      const layout = tab && this.tabLayout(tab);
+      if (!tab || !layout) continue;
+      if (tabId === this.activeTabId) activeTab = tabs.length;
+      const panes: TearOffPayload['panes'] = {};
+      for (const leaf of tab.viewTree.getAllLeaves()) {
+        let kept = this.checkpointed.get(leaf);
+        if (!kept || leaf.outputSinceCheckpoint) {
+          const place = isLive(leaf) ? leaf.outputPlace() : { epoch: 0, parsed: 0 };
+          // Its place cannot be told now (a retired channel still delivering): as last time, if ever.
+          if (place) {
+            kept = { carry: carryPane(leaf), place };
+            this.checkpointed.set(leaf, kept);
+            leaf.outputSinceCheckpoint = false;
+          }
+        }
+        if (!kept) continue;
+        panes[leaf.sessionId] = kept.carry;
+        if (isLive(leaf)) places.push({ sessionId: leaf.sessionId, ...kept.place });
+      }
+      // A tab with a pane that cannot be told is left out of this checkpoint (its layout would not match).
+      if (Object.keys(panes).length !== tab.viewTree.getAllLeaves().length) continue;
+      tabs.push({ version: 1, tab: layout, panes });
+    }
+    const parked: ParkedWindow = { version: 1, tabs, activeTab: Math.min(activeTab, Math.max(0, tabs.length - 1)) };
+    try {
+      await invoke('checkpoint_window', { windowId, payload: JSON.stringify(parked), places });
+      return true;
+    } catch (e) {
+      log.warn('tab', 'Could not checkpoint the window:', e);
+      return false;
+    }
+  }
+
+  /**
+   * The window parked under `windowId` (`parkWindow`, by the page before this one), its sessions this
+   * page's now; null if none is (or it cannot be read: its sessions then end, having no pane).
+   */
+  async claimParked(windowId: string): Promise<ParkedWindow | null> {
+    const claim = await invoke<{ payload: string; sessions: string[] } | null>('claim_parked', { windowId }).catch((e) => {
+      log.warn('tab', 'claim_parked failed:', e);
+      return null;
+    });
+    if (!claim) return null;
+    const parked = parseParked(claim.payload);
+    if (!parked) {
+      log.warn('tab', 'A parked window could not be read; ending its sessions');
+      for (const sessionId of claim.sessions) invoke('close_session', { sessionId }).catch(warnWith('session', 'close_session failed:'));
+    }
+    return parked;
+  }
+
+  /**
+   * The window parked under `windowId` by this page taken back (its page was not recycled after all): its
+   * sessions this page's again, each pane taking what was held since the park. Nothing if none is parked.
+   */
+  async unpark(windowId: string): Promise<void> {
+    const claim = await invoke<{ payload: string; sessions: string[] } | null>('claim_parked', { windowId }).catch((e) => {
+      log.warn('tab', 'Could not take back a parked window:', e);
+      return null;
+    });
+    for (const sessionId of claim?.sessions ?? []) this.sessionMap.get(sessionId)?.startOutput();
+  }
+
+  /** A parked window's tabs opened here, its shells running on where they were, and its tab shown. */
+  openParked(parked: ParkedWindow): void {
+    const before = this.tabIds().length;
+    for (const tab of parked.tabs) this.openCarriedTab(tab);
+    const shown = this.tabIds()[before + parked.activeTab];
+    if (shown) this.switchTab(shown);
   }
 
   /** Carried panes made (`leaves`, of tab `tab`): their content back, and any that exited 0 meanwhile closed. */
