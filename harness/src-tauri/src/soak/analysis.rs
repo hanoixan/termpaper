@@ -456,7 +456,7 @@ fn stalled_passes<'a>(samples: &'a [Sample], id: &str) -> Option<(&'a Sample, &'
 }
 
 /// What the samples so far say.
-pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
+pub fn analyze(info: &RunInfo, samples: &[Sample]) -> Analysis {
     let th = &info.thresholds;
     let mut findings = Vec::new();
     let mut trends = Vec::new();
@@ -1626,7 +1626,7 @@ mod tests {
                 p.private_mb = p.private_mb.map(|v| v + wobble(m));
             }
         });
-        let a = analyse(&info("finished", 4.0), &samples);
+        let a = analyze(&info("finished", 4.0), &samples);
         assert!(a.passed, "{:?}", a.findings);
         assert!(!a.provisional);
         assert!(a.trends.iter().all(|t| !t.over), "{:?}", a.trends);
@@ -1651,7 +1651,7 @@ mod tests {
     }
 
     /// A window as the soak's programs leave it: pages and textures up and down as programs come and go,
-    /// levelling off; a few MB of atlas and blobs.
+    /// leveling off; a few MB of atlas and blobs.
     fn busy(m: f64, i: usize) -> Renderer {
         let phase = ((m / 5.0) as usize + i) % 4;
         Renderer {
@@ -1673,7 +1673,7 @@ mod tests {
     #[test]
     fn a_renderer_whose_counts_level_off_passes_and_is_reported() {
         let samples = with_renderer(4.0, busy);
-        let a = analyse(&info("finished", 4.0), &samples);
+        let a = analyze(&info("finished", 4.0), &samples);
         assert!(a.passed, "{:?}", a.findings);
         assert!(
             a.trends
@@ -1700,7 +1700,7 @@ mod tests {
             }
             r
         });
-        let a = analyse(&info("finished", 4.0), &samples);
+        let a = analyze(&info("finished", 4.0), &samples);
         let f = fails(&a);
         assert!(f.contains(&"Window builder's textures grow"), "{f:?}");
         assert!(f.contains(&"Window builder's canvas pages grow"), "{f:?}");
@@ -1718,7 +1718,7 @@ mod tests {
             texture_bytes: (m * 140.0 / 60.0).min(500.0) * 1048576.0,
             ..busy(m, i)
         });
-        let a = analyse(&info("finished", 4.0), &within);
+        let a = analyze(&info("finished", 4.0), &within);
         assert!(a.passed, "{:?}", a.findings);
         let over = with_renderer(4.0, |m, i| Renderer {
             texture_bytes: if i == 2 { m * 4.0 * 1048576.0 } else { 0.0 },
@@ -1726,7 +1726,7 @@ mod tests {
             frozen_bytes: if i == 1 { m * 4.0 * 1048576.0 } else { 0.0 },
             ..busy(m, i)
         });
-        let f = analyse(&info("finished", 4.0), &over);
+        let f = analyze(&info("finished", 4.0), &over);
         let f = fails(&f);
         assert!(
             f.contains(&"Window builder's frozen stills: over its budget"),
@@ -1748,7 +1748,7 @@ mod tests {
             context_losses: if i == 0 { (m / 30.0).floor() } else { 0.0 },
             ..busy(m, i)
         });
-        let a = analyse(&info("finished", 4.0), &climbing);
+        let a = analyze(&info("finished", 4.0), &climbing);
         assert_eq!(
             fails(&a),
             vec!["Window selftest's WebGL contexts were lost"]
@@ -1757,7 +1757,7 @@ mod tests {
             context_losses: if i == 2 && m > 120.0 { 1.0 } else { 0.0 },
             ..busy(m, i)
         });
-        let b = analyse(&info("finished", 4.0), &once);
+        let b = analyze(&info("finished", 4.0), &once);
         assert!(b.passed, "{:?}", b.findings);
         assert!(
             b.findings.iter().any(|f| f.severity == Severity::Warn
@@ -1788,7 +1788,7 @@ mod tests {
         let samples = run(4.0, |m, procs, _| {
             procs[1].private_mb = Some(300.0 + 0.5 * m + wobble(m))
         });
-        let a = analyse(&info("finished", 4.0), &samples);
+        let a = analyze(&info("finished", 4.0), &samples);
         assert!(!a.passed);
         let f = fails(&a);
         assert!(f.contains(&"Steady memory growth"), "{f:?}");
@@ -1815,7 +1815,7 @@ mod tests {
         let samples = run(3.0, |m, procs, _| {
             procs[2].private_mb = Some(200.0 + 4.0 * m.min(40.0) + wobble(m))
         });
-        let a = analyse(&info("finished", 3.0), &samples);
+        let a = analyze(&info("finished", 3.0), &samples);
         assert!(a.passed, "{:?}", a.findings);
     }
 
@@ -1825,7 +1825,7 @@ mod tests {
         let samples = run(1.0, |m, procs, _| {
             procs[1].private_mb = Some(300.0 + 1.0 * m)
         });
-        let a = analyse(&info("running", 1.0), &samples);
+        let a = analyze(&info("running", 1.0), &samples);
         assert!(a.provisional);
         assert!(a.passed, "{:?}", a.findings);
         assert!(
@@ -1846,7 +1846,7 @@ mod tests {
                 procs.push(proc(100 + k, "powershell.exe", "shell", 60.0, 500));
             }
         });
-        let a = analyse(&info("finished", 4.0), &samples);
+        let a = analyze(&info("finished", 4.0), &samples);
         let f = fails(&a);
         assert!(f.contains(&"The number of processes grows"), "{f:?}");
         assert!(f.contains(&"Handles or open files grow"), "{f:?}");
@@ -1854,7 +1854,7 @@ mod tests {
         let samples = run(4.0, |m, procs, _| {
             procs[0].handles = Some(900 + (m * 3.0) as u64)
         });
-        let f2 = analyse(&info("finished", 4.0), &samples);
+        let f2 = analyze(&info("finished", 4.0), &samples);
         assert_eq!(fails(&f2), vec!["Handles or open files grow"]);
     }
 
@@ -1874,7 +1874,7 @@ mod tests {
         let samples = run(4.0, |m, procs, _| linux(m, procs));
         let mut on_linux = info("finished", 4.0);
         on_linux.os = "linux".into();
-        let a = analyse(&on_linux, &samples);
+        let a = analyze(&on_linux, &samples);
         assert!(fails(&a).is_empty(), "{:?}", a.findings);
         let warned: Vec<&str> = a
             .findings
@@ -1901,11 +1901,11 @@ mod tests {
             s.termpaper_heap_mb = Some(20.0 + s.elapsed_min / 6.0);
         }
         assert_eq!(
-            fails(&analyse(&on_linux, &heap)),
+            fails(&analyze(&on_linux, &heap)),
             vec!["Termpaper's malloc heap grows"]
         );
         // On Windows Termpaper's own process is no residual.
-        let b = analyse(&info("finished", 4.0), &samples);
+        let b = analyze(&info("finished", 4.0), &samples);
         // (Its pages' growth there is judged by the recycle bound: the_macs_pages_warn_on_growth...)
         assert!(
             fails(&b)
@@ -1927,7 +1927,7 @@ mod tests {
             });
             let mut i = info("finished", 4.0);
             i.os = "macos".into();
-            analyse(&i, &samples)
+            analyze(&i, &samples)
         };
         // Growing 60 MB an hour, under the threshold: a warning, and left out of the total too.
         let growing = mac(&|m| 300.0 + m);
@@ -1948,7 +1948,7 @@ mod tests {
             procs[1].kind = Some("renderer".into());
             procs[1].private_mb = Some(300.0 + m);
         });
-        let w = analyse(&info("finished", 4.0), &win);
+        let w = analyze(&info("finished", 4.0), &win);
         assert!(
             !fails(&w)
                 .iter()
@@ -1966,7 +1966,7 @@ mod tests {
             });
             let mut i = info("finished", 4.0);
             i.os = os.into();
-            analyse(&i, &samples)
+            analyze(&i, &samples)
         };
         let wsl = linux("linux, WSL", &|m| 300.0 + m);
         let f = fails(&wsl);
@@ -2014,7 +2014,7 @@ mod tests {
         });
         let mut i = info("finished", 4.0);
         i.os = "macos".into();
-        let r = analyse(&i, &recycled);
+        let r = analyze(&i, &recycled);
         assert!(
             !fails(&r).iter().any(|w| w.contains("page's process")),
             "{:?}",
@@ -2040,7 +2040,7 @@ mod tests {
     #[test]
     fn cpu_high_while_idle_fails_and_a_spike_only_warns() {
         let high = run(3.0, |_, _, idle| *idle = 25.0);
-        let a = analyse(&info("finished", 3.0), &high);
+        let a = analyze(&info("finished", 3.0), &high);
         assert_eq!(
             fails(&a),
             vec!["Termpaper's CPU is high while its windows are idle"]
@@ -2049,7 +2049,7 @@ mod tests {
         let spike = run(3.0, |m, _, idle| {
             *idle = if (m - 95.0).abs() < 1.0 { 60.0 } else { 2.0 }
         });
-        let b = analyse(&info("finished", 3.0), &spike);
+        let b = analyze(&info("finished", 3.0), &spike);
         assert!(b.passed, "{:?}", b.findings);
         assert!(
             b.findings
@@ -2063,7 +2063,7 @@ mod tests {
             *idle = if m >= 165.0 { 30.0 } else { 2.0 }
         });
         assert_eq!(
-            fails(&analyse(&info("finished", 3.0), &risen)),
+            fails(&analyze(&info("finished", 3.0), &risen)),
             vec!["Termpaper's CPU while idle has risen and stays high"]
         );
     }
@@ -2074,7 +2074,7 @@ mod tests {
         let mut crashed = info("crashed", 1.5);
         crashed.reason = Some("Termpaper exited (code 3)".into());
         crashed.ended = Some("2026-11-11T01:30:00.000Z".into());
-        let a = analyse(&crashed, &samples);
+        let a = analyze(&crashed, &samples);
         assert_eq!(fails(&a), vec!["Termpaper crashed at 1:30"]);
         let text = report(&crashed, &samples, &a, "now");
         assert!(text.contains("## The crash and the last samples"), "{text}");
@@ -2087,7 +2087,7 @@ mod tests {
             elapsed_min: 91.0,
             ..samples.last().unwrap().clone()
         });
-        let b = analyse(&hung, &samples);
+        let b = analyze(&hung, &samples);
         assert_eq!(fails(&b), vec!["Termpaper hung at 1:30"]);
         assert!(report(&hung, &samples, &b, "now").contains("## The hang and the last samples"));
     }
@@ -2097,7 +2097,7 @@ mod tests {
         let samples = run(0.5, |_, _, _| {});
         let mut stopped = info("stopped", 0.5);
         stopped.reason = Some("Finish, in the harness's window".into());
-        let a = analyse(&stopped, &samples);
+        let a = analyze(&stopped, &samples);
         assert!(a.passed);
         assert!(a.findings.iter().any(|f| f.severity == Severity::Info
             && f.what == "Stopped early at 0:30: the results collected so far"));
@@ -2119,12 +2119,12 @@ mod tests {
             last_min: 119.0,
         }];
         assert_eq!(
-            fails(&analyse(&i, &samples)),
+            fails(&analyze(&i, &samples)),
             vec!["Window 1: the self test: most of its cycles failed"]
         );
         i.loops[0].ok = 97;
         i.loops[0].failed = 3;
-        let a = analyse(&i, &samples);
+        let a = analyze(&i, &samples);
         assert!(a.passed);
         assert!(a
             .findings
@@ -2139,13 +2139,13 @@ mod tests {
             procs[1].private_mb =
                 Some(300.0 + if m >= 12.0 * 60.0 { 120.0 } else { 0.0 } + wobble(m))
         });
-        let a = analyse(&info("finished", 24.0), &samples);
+        let a = analyze(&info("finished", 24.0), &samples);
         assert!(a.passed, "{:?}", a.findings);
         // A slope of 150 MB over the day (over the 5 MB/h limit) fails.
         let leak = run(24.0, |m, procs, _| {
             procs[1].private_mb = Some(300.0 + 150.0 * m / (24.0 * 60.0) + wobble(m))
         });
-        assert!(fails(&analyse(&info("finished", 24.0), &leak))
+        assert!(fails(&analyze(&info("finished", 24.0), &leak))
             .iter()
             .any(|f| f.starts_with("Memory growth in msedgewebview2.exe 11")));
     }
@@ -2163,7 +2163,7 @@ mod tests {
         let mut i = info("finished", 3.0 + 40.0 / 60.0);
         i.loops[0].ok = 360;
         i.loops[0].failed = 80;
-        let f = analyse(&i, &samples);
+        let f = analyze(&i, &samples);
         assert_eq!(
             fails(&f),
             vec!["Window 1: the self test: no cycle passed in the last 30 minutes"],
@@ -2178,7 +2178,7 @@ mod tests {
             .get_mut("selftest")
             .unwrap()
             .ok += 1;
-        assert!(analyse(&i, &samples).passed);
+        assert!(analyze(&i, &samples).passed);
     }
 
     #[test]
@@ -2187,7 +2187,7 @@ mod tests {
         let text = report(
             &info("finished", 2.0),
             &samples,
-            &analyse(&info("finished", 2.0), &samples),
+            &analyze(&info("finished", 2.0), &samples),
             "now",
         );
         assert!(text.contains("| msedgewebview2 x2 |"), "{text}");
@@ -2195,7 +2195,7 @@ mod tests {
         for s in &mut samples {
             s.procs.retain(|p| p.role != "webview");
         }
-        let a = analyse(&info("finished", 2.0), &samples);
+        let a = analyze(&info("finished", 2.0), &samples);
         assert_eq!(
             fails(&a),
             vec!["The sampler found none of Termpaper's web view processes"]
@@ -2224,7 +2224,7 @@ mod tests {
                 }
             }
         }
-        let a = analyse(&info("finished", 4.0), &samples);
+        let a = analyze(&info("finished", 4.0), &samples);
         assert!(a.passed, "{:?}", a.findings);
         assert!(report(&info("finished", 4.0), &samples, &a, "now").contains("interval (busy)"));
     }

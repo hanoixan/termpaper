@@ -26,7 +26,7 @@ async function drawnPane(): Promise<TestPane> {
   return pane;
 }
 
-const centre = (pane: TestPane, col: number, row: number) =>
+const center = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
 const isGreen = (p: Rgba) => p[1] > 150 && p[0] < 80 && p[2] < 80;
 const isRed = (p: Rgba) => p[0] > 200 && p[1] < 60 && p[2] < 60;
@@ -34,8 +34,8 @@ const isRed = (p: Rgba) => p[0] > 200 && p[1] < 60 && p[2] < 60;
 /** What the renderer shows now: the texture cell and a red cell, or why it cannot be read. */
 function look(pane: TestPane): { ok: boolean; detail: string } {
   try {
-    const texture = centre(pane, 1, 0);
-    const text = centre(pane, 1, 4);
+    const texture = center(pane, 1, 0);
+    const text = center(pane, 1, 4);
     return { ok: isGreen(texture) && isRed(text), detail: `texture ${texture}, text ${text}` };
   } catch (e) {
     return { ok: false, detail: String(e) };

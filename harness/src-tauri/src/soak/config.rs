@@ -444,7 +444,7 @@ mod tests {
             ),
             (
                 plan(
-                    json!([main_loop(), { "id": "w2", "title": "W", "window": "new", "cycle": [{ "method": "soak.wait", "colour": 1 }] }]),
+                    json!([main_loop(), { "id": "w2", "title": "W", "window": "new", "cycle": [{ "method": "soak.wait", "color": 1 }] }]),
                 ),
                 "unknown field",
             ),

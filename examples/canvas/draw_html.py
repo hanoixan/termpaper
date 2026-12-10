@@ -19,7 +19,7 @@ PAGE = """<script>termpaper.canvas.then(async (c) => {
 
 tp = start()
 print("EXPECT: one sentence in a serif font: 'drawHTML' bold, pink and spaced out, 'styled' in italics,")
-print("'boxes' on a grey rounded box, and 'underlines' underlined in green.")
+print("'boxes' on a gray rounded box, and 'underlines' underlined in green.")
 tp.canvas(1, PAGE, 640, 120)
 tp.texture(1, 1, rows=5, cols=64)
 draw_in_place(tp, lambda: tp.draw_rect(1), rows=5, lines_under=0)  # redrawn after a rebuild

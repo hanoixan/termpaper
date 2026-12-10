@@ -1,24 +1,24 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { capCentreShift, shiftFor } from '../src/text-centre';
+import { capCenterShift, shiftFor } from '../src/text-center';
 
-describe('the pane bar title centred by its capitals', () => {
+describe('the pane bar title centered by its capitals', () => {
   it('moves the text down by what a font\'s tall ascent and descent put it up (WSL\'s fallback, hand check 6)', () => {
     // As measured on WSL: 12 px text, ascent 13, descent 8, capitals 9 high: drawn 2.5 px high.
-    expect(capCentreShift(12, 'x', () => ({ ascent: 13, descent: 8, cap: 9 }))).toBe(2);
-    expect(capCentreShift(19, 'x', () => ({ ascent: 20, descent: 12, cap: 14 }))).toBe(3);
+    expect(capCenterShift(12, 'x', () => ({ ascent: 13, descent: 8, cap: 9 }))).toBe(2);
+    expect(capCenterShift(19, 'x', () => ({ ascent: 20, descent: 12, cap: 14 }))).toBe(3);
   });
 
   it("moves to the nearest whole pixel: the Mac's fallback, 1.8 px off, by 2 (hand check 7)", () => {
     // As measured on the Mac: 12 px text, ascent 13, descent 8, capitals 8.6 high.
-    expect(capCentreShift(12, 'x', () => ({ ascent: 13, descent: 8, cap: 8.6 }))).toBe(2);
+    expect(capCenterShift(12, 'x', () => ({ ascent: 13, descent: 8, cap: 8.6 }))).toBe(2);
     // Windows' Segoe UI, 0.75 px off: within a pixel, not moved.
-    expect(capCentreShift(12, 'x', () => ({ ascent: 12.9, descent: 3, cap: 8.4 }))).toBe(0);
+    expect(capCenterShift(12, 'x', () => ({ ascent: 12.9, descent: 3, cap: 8.4 }))).toBe(0);
   });
 
-  it('moves nothing where the capitals sit centred already, and nothing without a measure', () => {
-    // Ascent + descent the line's height, capitals centred in it.
-    expect(capCentreShift(12, 'x', () => ({ ascent: 10, descent: 2, cap: 8 }))).toBe(0);
-    expect(capCentreShift(12, 'x', () => null)).toBe(0);
+  it('moves nothing where the capitals sit centered already, and nothing without a measure', () => {
+    // Ascent + descent the line's height, capitals centered in it.
+    expect(capCenterShift(12, 'x', () => ({ ascent: 10, descent: 2, cap: 8 }))).toBe(0);
+    expect(capCenterShift(12, 'x', () => null)).toBe(0);
   });
 });
 
@@ -49,7 +49,7 @@ describe('the shift from a line laid out in the page', () => {
     // capitals 5.7 high; the canvas's font ascent 9 and descent 5.
     page({ ascent: 9, descent: 5, cap: 5.7 }, { height: 9, baseline: 6 });
     expect(shiftFor(8, 'mac-8px-layout', 9.6)).toBe(1);
-    expect(capCentreShift(8, 'x', () => ({ ascent: 9, descent: 5, cap: 5.7 }))).toBe(0);
+    expect(capCenterShift(8, 'x', () => ({ ascent: 9, descent: 5, cap: 5.7 }))).toBe(0);
   });
 
   it('measures the line every element of that size, font and line height shares, once', () => {
@@ -57,7 +57,7 @@ describe('the shift from a line laid out in the page', () => {
     expect(shiftFor(8, 'cached-font', 9.6)).toBe(1);
     page({ ascent: 9, descent: 5, cap: 5.7 }, { height: 9, baseline: 7.3 });
     expect(shiftFor(8, 'cached-font', 9.6)).toBe(1);
-    // Another line height is laid out again: capitals centred already there.
+    // Another line height is laid out again: capitals centered already there.
     expect(shiftFor(8, 'cached-font', 9)).toBe(0);
   });
 

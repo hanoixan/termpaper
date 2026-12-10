@@ -23,7 +23,7 @@ mod checks {
     use tao::window::WindowBuilder;
     use termpaper_lib::capture::Rect;
 
-    /// A "terminal" behind everything, which a capture must hide, and boxes of known colour and alpha.
+    /// A "terminal" behind everything, which a capture must hide, and boxes of known color and alpha.
     const PAGE: &str = r#"<!doctype html><html><head><style>
       html, body { margin: 0; background: transparent; }
       #terminal { position: fixed; inset: 0; background: rgb(30, 30, 46); }

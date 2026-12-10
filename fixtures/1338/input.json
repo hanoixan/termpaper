@@ -28,12 +28,12 @@
       "events": [["key", "\u0001\u0001hello"]]
     },
     {
-      "name": "a stray header is cancelled by Enter, which is a key",
+      "name": "a stray header is canceled by Enter, which is a key",
       "input": ["\u00011338;abc\rls\r"],
       "events": [["key", "\rls\r"]]
     },
     {
-      "name": "a stray header is cancelled by an arrow key",
+      "name": "a stray header is canceled by an arrow key",
       "input": ["\u00011338;ab\u001b[A"],
       "events": [["key", "\u001b[A"]]
     },

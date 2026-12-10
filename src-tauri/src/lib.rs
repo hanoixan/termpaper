@@ -436,7 +436,7 @@ struct WindowPlatform {
     /// `TERMPAPER_REPRO_SPLIT_WHEEL=1` in a run with a profile of its own: the split pane wheel-up, run by
     /// the app (src/repro-split-wheel.ts; `repro_split_wheel`).
     repro_split_wheel: bool,
-    /// The theme's mode and the platform's chrome colours for it, an active window's and an inactive one's,
+    /// The theme's mode and the platform's chrome colors for it, an active window's and an inactive one's,
     /// `{ active, inactive, theme }` (src/chrome.ts, src/theme.ts; `chrome::state`).
     chrome: serde_json::Value,
     /// The corner radius the page rounds the window by, in CSS px: the Linux desktop's where its
@@ -577,7 +577,7 @@ fn window_bar_hidden(window: tauri::WebviewWindow, hidden: bool) {
     frame::set_bar_hidden(&window, hidden);
 }
 
-/// Windows, in the system's frame: Mica under the strip, or the frame's colour (Settings > Mica backdrop).
+/// Windows, in the system's frame: Mica under the strip, or the frame's color (Settings > Mica backdrop).
 #[tauri::command]
 fn window_set_mica(window: tauri::WebviewWindow, on: bool) {
     frame::set_mica(&window, on);
@@ -716,8 +716,8 @@ async fn create_session(
             // The caller's Ctrl+C came first: the request is dropped, as a command stopped by it.
             if !session::lock(&pending.phase).start() {
                 pending.exit.send(Some(130));
-                spawn::app::close_cancelled(window.app_handle(), window.label());
-                return Err("the request was cancelled".into());
+                spawn::app::close_canceled(window.app_handle(), window.label());
+                return Err("the request was canceled".into());
             }
             Some(pending)
         }
@@ -790,13 +790,13 @@ async fn create_session(
         }
         (Ok((mut session, reader)), Some(pending)) => {
             if !session::lock(&pending.phase).started(session_id.clone()) {
-                // Cancelled while it started: stopped now it is up.
+                // Canceled while it started: stopped now it is up.
                 if let Some(child) = session.child.take() {
                     session.killer.kill_unwatched(child);
                 }
                 pending.exit.send(Some(130));
-                spawn::app::close_cancelled(window.app_handle(), window.label());
-                return Err("the request was cancelled".into());
+                spawn::app::close_canceled(window.app_handle(), window.label());
+                return Err("the request was canceled".into());
             }
             session.exit_notice = Some(pending.exit);
             (session, reader)
@@ -2201,7 +2201,7 @@ pub fn run() {
             ) {
                 screen_space::changed(window);
             }
-            // macOS: dark or light mode changed, and the window background's colour with it.
+            // macOS: dark or light mode changed, and the window background's color with it.
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::ThemeChanged(_) = event {
                 chrome::appearance_changed(window);
@@ -2394,7 +2394,7 @@ pub fn run() {
                 });
             }
             config::start_watcher(app.handle().clone());
-            // The platform's chrome colour, told to every window as it changes.
+            // The platform's chrome color, told to every window as it changes.
             chrome::watch(app.handle());
             // Up, its first window open: a terminal's launch waiting for it may go.
             spawn::app::up();

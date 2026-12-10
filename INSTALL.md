@@ -186,7 +186,7 @@ Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`, `src-tauri/Ca
    - an upgrade that ends in `TermpaperRelaunch` (quiet `/qn`);
    - an upgrade over an older MSI install (RemoveExistingProducts runs: no error 2613);
    - an upgrade rolled back after `TermpaperClose` (a failing file): `TermpaperRelaunchOnError` must start the app once the files are back (an `msiexec` killed partway leaves it closed: there is no rollback action, `src-tauri/windows/fragments.wxs` says why);
-   - an upgrade cancelled from its progress window (`TermpaperRelaunchOnCancel`), and one that fails before InstallInitialize (`TermpaperRelaunchOnError`);
+   - an upgrade canceled from its progress window (`TermpaperRelaunchOnCancel`), and one that fails before InstallInitialize (`TermpaperRelaunchOnError`);
    - a quiet uninstall (`/x ... /qn`) with the app running: `TermpaperForgetOnRemove` leaves no record.
 
    In each, check where `records_dir()` looks: the OnExit actions of a quiet install run in the installer's service, so check (in `termpaper.log`) that it reads the user's `%LOCALAPPDATA%\<identifier>\update-quit`, not the system's, and starts the app as the user.

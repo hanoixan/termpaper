@@ -166,7 +166,7 @@ The rest of this section describes the document as a whole.
   - The legacy OSC 7770 encoding and its TCP side channel are out of scope.
 - **Appendices.** {{examples}} gives examples, {{implementation-status}} the implementation status (RFC 7942, to be removed before publication). Both are informative; the body is normative. How Termpaper implements the protocol (its transport handling, page runtime and client libraries) is described outside this document, in its implementation notes {{TERMPAPER-IMPL}}.
 
-**Design principle.** The application owns its state, and the terminal's copy of it is disposable. Anything that may desynchronise the two is made cheap to detect and cheap to recover from:
+**Design principle.** The application owns its state, and the terminal's copy of it is disposable. Anything that may desynchronize the two is made cheap to detect and cheap to recover from:
 
 - a program rebuilds its display by repeating its opening sequence;
 - the heartbeat tells it when it must.
@@ -366,7 +366,7 @@ Removing the echo from the screen does not remove the message from the reader's 
 
 ## Parsing {#parsing}
 
-Each direction is parsed by a byte state machine with a bounded buffer, in the model of ECMA-48 and the DEC VT parser: a message can be cancelled, and a message too long is dropped whole, so that no input, however malformed, makes a receiver hold more than one message or lose the text after it for good. `MAX` is 65,536 bytes, header and terminator included ({{message-size}}): no sender sends a longer message in either direction, and a longer payload is sent in parts ({{multipart-messages}}).
+Each direction is parsed by a byte state machine with a bounded buffer, in the model of ECMA-48 and the DEC VT parser: a message can be canceled, and a message too long is dropped whole, so that no input, however malformed, makes a receiver hold more than one message or lose the text after it for good. `MAX` is 65,536 bytes, header and terminator included ({{message-size}}): no sender sends a longer message in either direction, and a longer payload is sent in parts ({{multipart-messages}}).
 
 **Output direction (the terminal).**
 
@@ -384,19 +384,19 @@ Each direction is parsed by a byte state machine with a bounded buffer, in the m
 | osc-number | any other | ESC `]` and the digits are text; the byte is parsed again in ground |
 | body | BEL | the body is a message; ground |
 | body | ESC | body-escape |
-| body | CAN (0x18), SUB (0x1A) | the message is cancelled (dropped), the byte consumed; ground |
+| body | CAN (0x18), SUB (0x1A) | the message is canceled (dropped), the byte consumed; ground |
 | body | any other, the body under `MAX` − 8 | keep it; body |
 | body | any other, the body at `MAX` − 8 | the message is dropped; discard |
 | body-escape | `\`, the body under `MAX` − 8 | the body is a message; ground |
 | body-escape | `\`, the body at `MAX` − 8 | the message is dropped (with ESC `\` it is `MAX` + 1 bytes); ground |
-| body-escape | any other | the message is cancelled; the ESC starts a new sequence: the byte is parsed again in escape |
+| body-escape | any other | the message is canceled; the ESC starts a new sequence: the byte is parsed again in escape |
 | discard | BEL, CAN, SUB | ground |
 | discard | ESC | discard-escape |
 | discard | any other | dropped; discard |
 | discard-escape | `\` | ground |
 | discard-escape | any other | the byte is parsed again in escape |
 
-A message whose body breaks the grammar of {{structure}} (a control character in it, say) is malformed and ignored. A dropped or cancelled message is gone whole: none of it is shown as text, and none of it is a message.
+A message whose body breaks the grammar of {{structure}} (a control character in it, say) is malformed and ignored. A dropped or canceled message is gone whole: none of it is shown as text, and none of it is a message.
 
 **Input direction (the application).**
 
@@ -409,7 +409,7 @@ A message whose body breaks the grammar of {{structure}} (a control character in
 | body | BEL | the body is a message; ground |
 | body | 0x20–0x7E, the body under `MAX` − 7 | keep it; body |
 | body | 0x20–0x7E, the body at `MAX` − 7 | the message is dropped; discard |
-| body | any other (a control character, DEL, a byte over 0x7E) | the message is cancelled; the byte is parsed again in ground |
+| body | any other (a control character, DEL, a byte over 0x7E) | the message is canceled; the byte is parsed again in ground |
 | discard | BEL | ground |
 | discard | 0x20–0x7E | dropped; discard |
 | discard | any other | the byte is parsed again in ground |
@@ -739,7 +739,7 @@ E]1338;ms;k=<short id>;h=<handle>[;<flags as in mq>] ST
 - **Scope.** Subscriptions belong to a handshake scope.
 - **Handle.** 1–16 Base62 characters, as in `mq`. An `ms` with any other handle is ignored.
 - **Updates.** The terminal immediately sends an `mr` with `k`, the handle, and the requested keys. It then sends another whenever any requested value changes. Changes MUST be coalesced, by time, to at most one reply per subscription every 50 milliseconds, whether or not the terminal draws frames (a headless or remote terminal coalesces the same way); the last value is always sent.
-- **Cancelling.** `ms;k=<short id>;h=<handle>` with no flags cancels the subscription. A cancel for a handle with no subscription does nothing: it never starts one.
+- **Canceling.** `ms;k=<short id>;h=<handle>` with no flags cancels the subscription. A cancel for a handle with no subscription does nothing: it never starts one.
 - **Replacing.** An `ms` with flags for a handle already subscribed replaces its flags, and is answered as a new subscription is.
 - **Ending.** Subscriptions end with their scope ({{lapse}}).
 - **Limit.** A scope holds up to 64 subscriptions ({{limits}}). An `ms` with a new handle past them is refused with `le`. A program SHOULD NOT need more than 8; a terminal MUST accept at least 8.
@@ -945,7 +945,7 @@ A terminal MUST NOT show content or canvases from a program without the user's c
 - **per profile**;
 - **by asking the user** the first time a program in a pane opens a scope.
 
-| `cs` | Meaning | Terminal behaviour |
+| `cs` | Meaning | Terminal behavior |
 |---|---|---|
 | `y` | Granted | Normal |
 | `p` | Pending: the user is being asked | The terminal holds the program's output, text included, from the message that raised the question until the answer, and reads it more slowly past what it holds ({{limits}}). A message that arrives while the question is asked waits with it, except `mq`, `hb` and a handshake `sc`: those are answered as they arrive, with `cs=p` (the `sc`'s scope opens then), since by the answer their program may be gone and its reader another's ({{replies-reaching-the-wrong-reader}}). An `hb` whose scope the held output ends first (its `sc;…;x`, its key opened again, a new foreground process group) gets no reply. Its lapse moves on only by the time since it was last heard from ({{limits}}). On `y` the held output is shown in order; on `n` its display messages are ignored and its text shown. The answer is reported in the next `hr` |
@@ -1096,7 +1096,7 @@ A page, line feed content ({{line-feed-mode-c}}) or a canvas page ({{canvas-page
 
 Types are written as TypeScript.
 
-| Member | Type | Pages | Behaviour |
+| Member | Type | Pages | Behavior |
 |---|---|---|---|
 | `send` | `(name: string, data?: any) => void` | all | Sends `{name, data}` to the program as `x` ({{x}}), while the scope is live. A name beginning with `_` or `@` is dropped ({{x}}) |
 | `on`, `off` | `(name: string, cb: (data: any) => void) => void` | all | Adds or removes a listener for the program's `x` of that name. The runtime's own events (below) are kept in a separate list: a program's `x` of the same name reaches none of them |
@@ -1129,8 +1129,8 @@ Types are written as TypeScript.
 A canvas page draws into its `OffscreenCanvas` (2D or WebGL). After each animation frame in which it drew, and on `invalidate`, the runtime sends the terminal the canvas's contents as a frame:
 
 - **Pixel format.** 8 bits per channel, RGBA, the canvas's own size.
-- **Colour space.** sRGB: the terminal shows the canvas's pixel values as sRGB, as it shows its text colours.
-- **Alpha.** Straight (not premultiplied), as the canvas API reads and writes it. The terminal composites each pixel over the cell's background with source-over blending ({{compositing}}): a pixel of alpha 0 shows the background, and the same pixel value means the same colour at every alpha.
+- **Color space.** sRGB: the terminal shows the canvas's pixel values as sRGB, as it shows its text colors.
+- **Alpha.** Straight (not premultiplied), as the canvas API reads and writes it. The terminal composites each pixel over the cell's background with source-over blending ({{compositing}}): a pixel of alpha 0 shows the background, and the same pixel value means the same color at every alpha.
 - **Errors.** A frame that cannot be taken (a tainted canvas, say) is not sent, and the program hears `@frame-error` ({{terminal-events}}).
 - **Rate.** A terminal MAY send frames on to the screen less often than they come; the page sees no difference.
 
@@ -1159,7 +1159,7 @@ edge = [ "-" ] 1*5DIGIT          0–65535, either sign; "-0" is not "0"
 | `ov` | no | flag | Over: drawn over the text. Without it, under the text ({{order-and-blending}}) |
 | `m` | no | as `td` ({{td}}); default `*` | Under the text only: the cells whose background the content shows through ({{order-and-blending}}). Ignored with `ov` |
 | `nf` | no | flag | The glyphs of cells in the rectangle are not drawn ({{order-and-blending}}) |
-| `tn` | no | flag | Tint: the content's alpha painted in each cell's foreground colour. Implies `nf` ({{order-and-blending}}) |
+| `tn` | no | flag | Tint: the content's alpha painted in each cell's foreground color. Implies `nf` ({{order-and-blending}}) |
 | `a`, `j` | no | as `td`; default `fit`, `cc` | How the page's natural size is scaled and placed in the rectangle ({{the-rectangle}}) |
 | `ed` | no | as `td` | Accepted and ignored |
 | `l` | no | `f` or `r` | Lifetime: what happens when the item ends (below). `f`: it freezes to a still. `r`: it is removed. Default `f`; any other value is `f` |
@@ -1291,13 +1291,13 @@ column(-n) = C - 1 - n
 
 | Key | Under the text | Over the text |
 |---|---|---|
-| `m` | Tested on each cell's stored background ({{the-mask}}'s rules) whenever the cell is drawn. The matching background colour counts as transparent, as in canvas mode: there the cell draws no background and the content shows. Elsewhere the cell's background, the default included, is drawn over the content. Text draws over it everywhere | Ignored |
+| `m` | Tested on each cell's stored background ({{the-mask}}'s rules) whenever the cell is drawn. The matching background color counts as transparent, as in canvas mode: there the cell draws no background and the content shows. Elsewhere the cell's background, the default included, is drawn over the content. Text draws over it everywhere | Ignored |
 | `nf` | The glyphs in the rectangle are not drawn; decorations are; under the block cursor the glyph is drawn | The same |
 | `tn` | Each pixel is `mix(background, foreground, a)`, `a` the content's alpha ({{compositing}}). Implies `nf` | The same |
 | `a`, `j` | {{the-rectangle}} | {{the-rectangle}} |
 | `ed` | Ignored | Ignored |
 
-- **Content alpha.** Unlike a texture ({{compositing}}), content does not blend over the matching cell's own colour: where the page itself is transparent, the pane's default background shows.
+- **Content alpha.** Unlike a texture ({{compositing}}), content does not blend over the matching cell's own color: where the page itself is transparent, the pane's default background shows.
 - **Overlapping masks.** Where several items under the text cover a cell, the topmost one's mask decides it.
 - **Partial cells.** A cell any part of which the rectangle covers counts as covered for `m` and `nf`.
 - **Input.** A page under the text still takes the input over its rectangle ({{input-to-pages}}). A backdrop meant to leave presses to text selection SHOULD be made with `ac` without `b`.
@@ -1322,7 +1322,7 @@ When content ends with `l=f`, its still holds only what was on the screen at tha
 
 A binding belongs to its cell. It moves wherever the character moves, and lasts until the cell is overwritten or erased.
 
-In a terminal without the protocol, every message is dropped and the printed text is all that shows. Programs choose that text so the fallback reads correctly: a mask colour, half-block pixels, or the very characters a custom font replaces.
+In a terminal without the protocol, every message is dropped and the printed text is all that shows. Programs choose that text so the fallback reads correctly: a mask color, half-block pixels, or the very characters a custom font replaces.
 
 ## `cv`: canvas define {#cv}
 
@@ -1362,10 +1362,10 @@ E]1338;td;k=<scope>;t=<id>;v=<canvas>[;x=<px>;y=<px>;w=<px>;h=<px>][;r=<rows>;c=
 | `x`, `y`, `w`, `h` | `0`, `0`, canvas width, canvas height | Source rectangle, in canvas pixels |
 | `r`, `c` | `1`, `1` | The cell rectangle the source maps onto |
 | `g` | none | Grid: `<cols>x<rows>` ({{grids}}) |
-| `m` | `*` | Mask: `*` any background; `d` the default background; `0`–`255` a palette index; `#rrggbb` a true colour ({{the-mask}}) |
+| `m` | `*` | Mask: `*` any background; `d` the default background; `0`–`255` a palette index; `#rrggbb` a true color ({{the-mask}}) |
 | `nf` | not set | Flag: the cell's foreground is not drawn |
 | `in` | not set | Flag: interactive. Pointer input on cells drawn from this texture goes to the canvas page, as {{input-to-pages}} and {{input-to-canvas-pages}} say |
-| `tn` | not set | Flag: tint. The texture's alpha is coverage, painted in the cell's foreground colour. Implies `nf` ({{compositing}}) |
+| `tn` | not set | Flag: tint. The texture's alpha is coverage, painted in the cell's foreground color. Implies `nf` ({{compositing}}) |
 | `a` | `fit` | Scaling: `fit`, `fill` or `stretch` |
 | `j` | `cc` | Justification: horizontal `l`/`c`/`r`, then vertical `t`/`c`/`b` |
 | `ed` | `c` | Edge mode past the rectangle: `c` clamp, `t` tile; one letter for both axes, or two for horizontal then vertical ({{geometry-scaling-and-edge-modes}}) |
@@ -1436,7 +1436,7 @@ E]1338;d;k=<scope> ST                                     end the run
 | RIS, DECSTR, buffer switch, prompt mark | Ends the run | — |
 
 - **Widths.** A character's width is the terminal's (its wcwidth): where the program's idea of a width differs, the offsets follow the terminal's cells, and the program's layout and the texture drift apart from that character on. Programs SHOULD avoid characters of disputed width in runs.
-- **SGR forms.** The mask ({{the-mask}}) tests the stored background however it was set, colon form included (`48:5:n`, `48:2::r:g:b`): `48:5:n` is palette colour `n`, `48:2::r:g:b` the true colour `#rrggbb`.
+- **SGR forms.** The mask ({{the-mask}}) tests the stored background however it was set, colon form included (`48:5:n`, `48:2::r:g:b`): `48:5:n` is palette color `n`, `48:2::r:g:b` the true color `#rrggbb`.
 
 **Glyph runs.** With `u=<code>`, a character with code point `cp` selects texture `t + (cp − u)`, drawn from that texture's offset `0,0`. It binds only when all of these hold:
 
@@ -1493,14 +1493,14 @@ E]1338;tx;k=<scope>;t=<id>[;n=<count>] ST
 
 ### The mask {#the-mask}
 
-The mask is tested once, when a character is printed. A cell whose background does not match is not bound. The test compares the cell's **stored** background attribute, never its displayed colour:
+The mask is tested once, when a character is printed. A cell whose background does not match is not bound. The test compares the cell's **stored** background attribute, never its displayed color:
 
 | Mask | Matches |
 |---|---|
 | `*` | Every background |
 | `d` | Only the default background |
-| `<n>` | A background of palette colour `n`, however set (SGR 40–47, 100–107, `48;5;n`) |
-| `#rrggbb` | Only a true-colour background (`48;2;r;g;b`) of exactly that value |
+| `<n>` | A background of palette color `n`, however set (SGR 40–47, 100–107, `48;5;n`) |
+| `#rrggbb` | Only a true-color background (`48;2;r;g;b`) of exactly that value |
 
 Inverse (SGR 7) does not affect the test.
 
@@ -1549,21 +1549,21 @@ It ends only when the cell is overwritten or erased, or its line leaves the scro
 
 A bound cell is drawn in this order:
 
-1. **Background.** The cell's background colour, visible only where the image does not reach.
+1. **Background.** The cell's background color, visible only where the image does not reach.
 2. **Texture.** The sampled texture, which replaces the background. Canvas alpha blends over the cell's background.
-3. **Foreground.** The cell's glyph and combining marks, in the foreground colour, unless the texture has `nf` or `tn`, which hide both.
+3. **Foreground.** The cell's glyph and combining marks, in the foreground color, unless the texture has `nf` or `tn`, which hide both.
 4. **Decorations and overlays.** Underline, strikethrough and overline as usual, then selection, cursor and search highlights.
 
 **Tinted textures (`tn`)** are drawn as foreground:
 
 - The cell's background fills the cell.
 - Each pixel is `mix(background, foreground, a)`, where `a` is the sampled texture alpha.
-- The foreground is the colour the terminal would use for the cell's own glyph, after bold-as-bright, faint, inverse and any minimum-contrast adjustment. Invisible (SGR 8) draws nothing.
+- The foreground is the color the terminal would use for the cell's own glyph, after bold-as-bright, faint, inverse and any minimum-contrast adjustment. Invisible (SGR 8) draws nothing.
 - Edges MUST be blended as the terminal blends its own glyphs.
 
 ### Seamless edges {#seamless-edges}
 
-Adjoining bound cells MUST meet exactly: no gap, no overlap, and no seam of a different colour. This holds:
+Adjoining bound cells MUST meet exactly: no gap, no overlap, and no seam of a different color. This holds:
 
 - at every cell size and device pixel ratio;
 - in every scale and edge mode;
@@ -1583,7 +1583,7 @@ To meet this, a terminal:
 | live | `cv` defines the canvas | The canvas as it is now |
 | frozen | It ends with `l=f` (below) | The last frame, as a still image; the page is destroyed |
 | removed | It ends with `l=r` (below) | Nothing: the page is destroyed and every cell bound to it is erased to blank |
-| discarded | No cell, texture or id refers to the frozen image, or a memory limit forces it | Cells left fall back to their own text and colours |
+| discarded | No cell, texture or id refers to the frozen image, or a memory limit forces it | Cells left fall back to their own text and colors |
 
 A canvas **ends** when any of these happens:
 
@@ -1652,13 +1652,13 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
 
 # Interaction with the rest of the terminal {#interaction-with-the-rest-of-the-terminal}
 
-| Situation | Behaviour |
+| Situation | Behavior |
 |---|---|
-| SGR | Applies as usual. The stored background decides the mask; the foreground colour is used unless `nf` or `tn` |
+| SGR | Applies as usual. The stored background decides the mask; the foreground color is used unless `nf` or `tn` |
 | Alternate screen | Both modes work there. Content and bindings on the alternate buffer go with it when it is left |
 | Line feed content and the cells under it | Content over the text covers the cells of its rectangle; content under it shows through them by its mask ({{order-and-blending}}) |
 | Selection and copy | Copy the text, never images |
-| Session save and restore | A terminal MAY save and restore content and bindings. One that does not restores the text and colours, which show the fallback. Restored items belong to no live scope |
+| Session save and restore | A terminal MAY save and restore content and bindings. One that does not restores the text and colors, which show the fallback. Restored items belong to no live scope |
 | Several programs in one pane | Each has its own scope, and names it on every message ({{the-scope-key-on-messages}}) |
 | Keys, the pointer and the wheel over pages | Under first focus, offered to the page first; what it leaves is the terminal's or the program's, as without the page ({{input-to-pages}}) |
 | Suspend and resume | The scope lapses ({{lapse}}); on resume, the heartbeat reports the lapse and the program rebuilds |
@@ -1674,7 +1674,7 @@ The protocol works through anything that passes its bytes on unchanged, in order
 | mosh | Nothing: mosh drops unknown OSC sequences | The fallback only |
 | SSH, `script`, a serial line | Everything, unchanged | Everything |
 
-- **Canvas mode needs the real terminal's cells.** A binding lives in a cell of the terminal's buffer ({{d}}); a multiplexer that redraws its own copy of the screen prints the characters again without the pen, so the cells are unbound. kitty's Unicode placeholders solve this for images by encoding the binding in the characters themselves (placeholder code points with the image id in their colours), which a multiplexer copies like any text. This protocol does not do that; a future feature could.
+- **Canvas mode needs the real terminal's cells.** A binding lives in a cell of the terminal's buffer ({{d}}); a multiplexer that redraws its own copy of the screen prints the characters again without the pen, so the cells are unbound. kitty's Unicode placeholders solve this for images by encoding the binding in the characters themselves (placeholder code points with the image id in their colors), which a multiplexer copies like any text. This protocol does not do that; a future feature could.
 - **Detecting an intermediary.** A program can tell it is inside tmux or screen from `TMUX` or `STY` in its environment, and then wrap its messages, or show its fallback.
 - **Heartbeats.** Through a multiplexer that passes output but not input, a handshake program gets no `sr`, and treats the terminal as one without the protocol ({{lifecycle}}). Its output-only display still works.
 
@@ -1757,7 +1757,7 @@ A recording of a session (`script`, asciinema, a saved log) holds every 1338 mes
 - each handshake `sc` is answered with an `sr`, written into the PTY for whatever reads it, usually the shell ({{replies-reaching-the-wrong-reader}}). A replayed `sc` with `bc`, in a pane that still holds that cache, is answered with the `bh` of its blobs;
 - the replay's scopes have no program, so their heartbeats never come and they lapse in 6 seconds ({{lapse}}), and its output-only scopes end at the next prompt mark ({{lifetime}}).
 
-Tools that replay sessions SHOULD strip or neutralise OSC 1338 unless the user asks for it. A user replaying a recording is best off doing so in a pane where content is not always allowed.
+Tools that replay sessions SHOULD strip or neutralize OSC 1338 unless the user asks for it. A user replaying a recording is best off doing so in a pane where content is not always allowed.
 
 # Privacy considerations {#privacy-considerations}
 
@@ -1777,7 +1777,7 @@ The protocol works through SSH, so whatever the terminal tells a program, or let
 **The blob cache (`bc`, `bh`).** Blobs are the pictures and videos a program showed. A program holding a pane's `bc` token can list the hashes of what the cache holds (`bh`) and have it delivered again ({{the-blob-cache-token}}). A hash confirms a guess of what the user viewed.
 
 - A terminal MUST keep a pane's blobs only for that pane, and MUST NOT list or deliver them to a scope opened with another token ({{sc}}, {{bl}}).
-- Termpaper keeps blobs as webview `Blob` objects, never in its own files, and drops them when the pane closes. Its session restore saves the panes' text and colours only ({{interaction-with-the-rest-of-the-terminal}}): no content, blobs or tokens. Stills of line feed content carried to another window (a tab torn off) pass through the webview's local storage, which is on disk, until that window takes them.
+- Termpaper keeps blobs as webview `Blob` objects, never in its own files, and drops them when the pane closes. Its session restore saves the panes' text and colors only ({{interaction-with-the-rest-of-the-terminal}}): no content, blobs or tokens. Stills of line feed content carried to another window (a tab torn off) pass through the webview's local storage, which is on disk, until that window takes them.
 
 **Recordings.** A recording of the output stream (`script`, asciinema, a CI or multiplexer log) holds every page and every blob a program sent, in Base64, and every `bc` token ({{the-blob-cache-token}}). A recording that also logs input (`script --log-in`, `asciinema rec --stdin`) holds every `x` from the pages: what the user typed into them, and the full contents of every file dropped on them. Sharing such a recording shares all of that. Programs SHOULD NOT send what the user would not want kept with the output. Users would do well to treat a recording of a session that used this protocol as holding everything it showed. Replaying one is covered in 11.5.
 

@@ -118,7 +118,7 @@
     {
       "id": "look",
       "title": "The window's look",
-      "text": "Look over Termpaper's window now: does the tab strip, the window buttons, the pane's text and colours, and its corners look right?",
+      "text": "Look over Termpaper's window now: does the tab strip, the window buttons, the pane's text and colors, and its corners look right?",
       "kind": "manual",
       "answer": {
         "type": "choice",

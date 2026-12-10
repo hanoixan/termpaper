@@ -111,7 +111,7 @@ describe('a torn-off tab\'s payload', () => {
     expect(parseTearOff(JSON.stringify(p))).toBeNull();
   });
 
-  it('carries a pane\'s buffer so a fresh terminal shows the same text, colour and cursor', async () => {
+  it('carries a pane\'s buffer so a fresh terminal shows the same text, color and cursor', async () => {
     const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
     const old = new Terminal({ cols: 30, rows: 4, allowProposedApi: true });
     const serializer = new SerializeAddon();

@@ -138,7 +138,7 @@ export class TextureRenderer extends Disposable {
     this._rebuildMeshes(false);
   }
 
-  /** Per-cell tint colours, RGBA, for tn textures (RFC 9.7.4). */
+  /** Per-cell tint colors, RGBA, for tn textures (RFC 9.7.4). */
   public updateForeground(colors: Uint8Array, cols: number, rows: number): void {
     const gl = this._gl;
     this._onUnit(1, () => {

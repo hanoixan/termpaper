@@ -1,10 +1,10 @@
-//! Linux: the platform's chrome colour from the GTK theme (`chrome::linux::gtk_title_bar`). A header bar
+//! Linux: the platform's chrome color from the GTK theme (`chrome::linux::gtk_title_bar`). A header bar
 //! set as an unshown window's title bar is drawn into an image, under Adwaita and under its dark variant:
-//! each gives an opaque colour, the dark one darker.
+//! each gives an opaque color, the dark one darker.
 //!
 //! Nothing is shown on the desktop. Needs a display for GTK (WSLg in WSL); with none it says SKIPPED and
 //! passes, unless TERMPAPER_REQUIRE_DISPLAY=1 (scripts/ci-wsl.sh sets it). GNOME's own settings are kept
-//! out (GSETTINGS_BACKEND=memory): its colour scheme is not this test's.
+//! out (GSETTINGS_BACKEND=memory): its color scheme is not this test's.
 //! Its own main (`harness = false`): GTK is used from the thread that started it.
 
 #[cfg(not(target_os = "linux"))]

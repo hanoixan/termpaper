@@ -8,7 +8,7 @@ Sources: the prompt in `NEXT.md` ("New focus model"), the owner's sketch (`tmp/n
 
 | | Today | New |
 |---|---|---|
-| Who chooses | Nobody: one behaviour for every page | The program, in the message that makes the page (`c`, `cv`), before the page's script runs |
+| Who chooses | Nobody: one behavior for every page | The program, in the message that makes the page (`c`, `cv`), before the page's script runs |
 | Focus modes | Modal only | **First focus** (the default) or **modal** |
 | First focus | n/a | Keys, pointer moves, pointer buttons and the wheel over the page go to the page first, with no click. The page claims an event or leaves it. What it leaves goes where it would have gone without the page |
 | Modal focus | Click gives the page the keyboard; Escape gives it back | The same |
@@ -81,7 +81,7 @@ Example: a program shows one page with a key handler. The user types `ls` with t
 
 ### 2.3 Old pages: what "no handler" means
 
-A page that registered no handler for a kind gets **today's behaviour** for that kind, under either mode:
+A page that registered no handler for a kind gets **today's behavior** for that kind, under either mode:
 
 | Kind | Page has a handler (first focus) | Page has no handler |
 |---|---|---|
@@ -635,7 +635,7 @@ Each with a recommendation.
 
 ---
 
-## 10a. Behaviour settled while building (review round 1)
+## 10a. Behavior settled while building (review round 1)
 
 Where the note left a rule open, the choice a user would expect, now in the RFC (7.4, B.3) and the code:
 - **A press on a first-focus page is the user's act on its pane.** Claimed or left, it gives the pane's terminal the keyboard: from another pane, or from a page of the pane with modal focus (as "a press elsewhere" takes it back, §7). The page itself gets none unless it answers `'focus'`.

@@ -64,20 +64,20 @@ export interface OutputSink {
 }
 
 /**
- * Output received and not acknowledged, with no acknowledgement for this long, is a stall (logged once).
+ * Output received and not acknowledged, with no acknowledgment for this long, is a stall (logged once).
  * @internal Exported for its tests.
  */
 export const STALL_LOG_MS = 5000;
 
 /**
  * A stream's stall watch: what came through the channel and what was acknowledged, in bytes. `tick`
- * says, once a stall began, how long it has lasted; then nothing until acknowledgements go on.
+ * says, once a stall began, how long it has lasted; then nothing until acknowledgments go on.
  * @internal Exported for its tests.
  */
 export class StallWatch {
   received = 0;
   acked = 0;
-  /** The stall was said, and acknowledgements have not gone on since. */
+  /** The stall was said, and acknowledgments have not gone on since. */
   logged = false;
   private lastAcked = 0;
   private since: number;
@@ -139,7 +139,7 @@ export function markingParsed(sink: OutputSink, changed: () => void): OutputSink
 }
 
 /**
- * Acknowledgements of parsed output, gathered into few calls.
+ * Acknowledgments of parsed output, gathered into few calls.
  * @internal Exported for its tests.
  */
 export class OutputAcks {
@@ -343,7 +343,7 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
     }
     if (retired && ended) stop();
   };
-  // The stall watch: output received and not acknowledged, and no acknowledgement for STALL_LOG_MS. It
+  // The stall watch: output received and not acknowledged, and no acknowledgment for STALL_LOG_MS. It
   // looks each second while output is owed, and stops once all is acknowledged or the stall is said; the
   // next output starts it again.
   let watching: ReturnType<typeof setTimeout> | null = null;

@@ -6,7 +6,7 @@
  * `frame`). In the system's frame the page hides its own window buttons and gives the strip the room the
  * frame leaves it (`--tp-strip-height` and `--tp-frame-{left,right,top}`, src/styles/titlebar.css), asked
  * again after each resize (`window_frame`):
- * - Windows: DWM's caption buttons on the strip's right, DWM's frame (its colour, or Mica) behind the
+ * - Windows: DWM's caption buttons on the strip's right, DWM's frame (its color, or Mica) behind the
  *   strip; the strip's empty space is a real caption (`app-region: drag`: the system's drag, snapping,
  *   double click and menu). The resize band at the window's top lies over the tabs, which show whole:
  *   the page draws there, and a press in the band (`#titlebar-resize-top`) starts the system's resize

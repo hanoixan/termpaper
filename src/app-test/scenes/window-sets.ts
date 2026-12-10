@@ -282,7 +282,7 @@ export async function restoreLastState(_ctx: Ctx): Promise<SceneResult> {
   const before = await windowLabels();
   const label = 'launch-last';
   const w = await launchWindow(label);
-  c.ok(!(await evalIn<boolean>(label, "document.querySelector('.launch-last').disabled")), 'Restore Last State is greyed out');
+  c.ok(!(await evalIn<boolean>(label, "document.querySelector('.launch-last').disabled")), 'Restore Last State is grayed out');
   await w.input.click('.launch-last');
   await probeIn(label);
   await c.step('the most recently active window comes back here, its history above the prompt', () => w.waitForBuffer(0, /HISTORY-A[\s\S]*restored/, 20000));

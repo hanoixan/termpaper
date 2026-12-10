@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Phosphor tunnel</title>
-<meta name="description" content="A wireframe tunnel on an old green-phosphor tube, winding on as it is worked out from the time; its afterglow is the tunnel of the last moments drawn again, fading. An onset in the sound sends a bright ring away down the tunnel, a strong low one tears the picture in a glitch, onsets push the travel on, and kept-up highs bring a second wireframe layer inside the first. Settings: phosphor colour, speed, tunnel shape, persistence, scanlines, sound strength.">
+<meta name="description" content="A wireframe tunnel on an old green-phosphor tube, winding on as it is worked out from the time; its afterglow is the tunnel of the last moments drawn again, fading. An onset in the sound sends a bright ring away down the tunnel, a strong low one tears the picture in a glitch, onsets push the travel on, and kept-up highs bring a second wireframe layer inside the first. Settings: phosphor color, speed, tunnel shape, persistence, scanlines, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#020803}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
-{"id": "phosphor", "label": "Phosphor colour", "type": "choice", "options": [{"value": "green", "label": "Green"}, {"value": "amber", "label": "Amber"}, {"value": "blue", "label": "Blue"}], "default": "green", "live": true},
+{"id": "phosphor", "label": "Phosphor color", "type": "choice", "options": [{"value": "green", "label": "Green"}, {"value": "amber", "label": "Amber"}, {"value": "blue", "label": "Blue"}], "default": "green", "live": true},
 {"id": "speed", "label": "Speed", "type": "range", "min": 0, "max": 5, "step": 0.1, "live": true, "default": 1},
 {"id": "shape", "label": "Tunnel shape", "type": "choice", "options": [{"value": "round", "label": "Round"}, {"value": "octagon", "label": "Octagon"}, {"value": "hexagon", "label": "Hexagon"}, {"value": "square", "label": "Square"}, {"value": "triangle", "label": "Triangle"}], "default": "octagon", "live": true},
 {"id": "persistence", "label": "Persistence", "type": "range", "min": 0, "max": 0.9, "step": 0.05, "live": true, "default": 0.55},
@@ -64,8 +64,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -368,7 +368,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -872,7 +872,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1104,7 +1104,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1360,7 +1360,7 @@ const LINE_FS = `
 in float vI;
 out vec4 o;
 void main() { o = vec4(vec3(vI), 1.0); }`;
-// The tube: curved glass, bloom, scanlines, the phosphor's colour, a little flicker, and a glitch's torn
+// The tube: curved glass, bloom, scanlines, the phosphor's color, a little flicker, and a glitch's torn
 // rows.
 const TUBE_FS = `
 in vec2 vUv;
@@ -1458,13 +1458,13 @@ Kit.start({
         };
         // One moment's tunnel, `ago` seconds back, at brightness `bright`.
         const moment = (ago, bright) => {
-          const travelled = (t - ago) * 3.2 * speed + push;
+          const traveled = (t - ago) * 3.2 * speed + push;
           const a = k.phase(29.9) - ago * 0.21, b = k.phase(37) - ago * 0.17;
-          const shift = ((travelled % GAP) + GAP) % GAP;
-          const base = Math.floor(travelled / GAP);
-          const here = path(travelled, a, b);
+          const shift = ((traveled % GAP) + GAP) % GAP;
+          const base = Math.floor(traveled / GAP);
+          const here = path(traveled, a, b);
           const polygon = (z, radius, twist) => {
-            const c = path(travelled + z, a, b);
+            const c = path(traveled + z, a, b);
             const pts = [];
             for (let s = 0; s < sides; s++) {
               const ang = (s / sides) * Math.PI * 2 + twist;

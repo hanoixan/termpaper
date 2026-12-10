@@ -1,5 +1,5 @@
 /**
- * Chrome text centred by its capitals' ink, not by its font's ascent and descent. A line of text sits
+ * Chrome text centered by its capitals' ink, not by its font's ascent and descent. A line of text sits
  * in its line box by the font's ascent and descent, so a font whose ascent is tall for its capitals
  * draws them high: WSL's fallback for Segoe UI (13 and 8 px at 12 px) drew the pane bar's title and the
  * tabs' text 2 to 3.5 px high (hand check 6). The shift is the font's own, as the page lays it out: where a
@@ -18,14 +18,14 @@ interface CapMetrics {
 }
 
 /**
- * How far down to move a line of text so its capitals' ink is centred in its line: the line's height
+ * How far down to move a line of text so its capitals' ink is centered in its line: the line's height
  * cancels out, (descent - ascent + capital) / 2, to the nearest whole pixel (a half pixel's move drew
  * the text's edges differently from one shot to the next); none where it is off by less than a pixel
  * already. Toward 0 instead left the Mac's 1.8 px a pixel short, 1.3 px off (hand check 7). 0 where the
  * font cannot be measured.
  * @internal Exported for its tests.
  */
-export function capCentreShift(fontSize: number, family: string, measure: (size: number, family: string) => CapMetrics | null = measureCap): number {
+export function capCenterShift(fontSize: number, family: string, measure: (size: number, family: string) => CapMetrics | null = measureCap): number {
   const m = measure(fontSize, family);
   if (!m) return 0;
   const shift = (m.descent - m.ascent + m.cap) / 2;
@@ -94,17 +94,17 @@ export function shiftFor(fontSize: number, family: string, lineHeight?: number):
   const key = `${fontSize} ${family} ${lineHeight ?? ''}`;
   let shift = shifts.get(key);
   if (shift === undefined) {
-    shift = family ? capCentreShift(fontSize, family, (size, fam) => measureCap(size, fam, lineHeight)) : 0;
+    shift = family ? capCenterShift(fontSize, family, (size, fam) => measureCap(size, fam, lineHeight)) : 0;
     shifts.set(key, shift);
   }
   return shift;
 }
 
 /**
- * Moves `el`'s text (an element in the page, its font as styled) so its capitals are centred in its line
+ * Moves `el`'s text (an element in the page, its font as styled) so its capitals are centered in its line
  * (`position: relative`, so an inline element moves too, and nothing around it does).
  */
-export function centreCaps(el: HTMLElement): void {
+export function centerCaps(el: HTMLElement): void {
   const cs = getComputedStyle(el);
   const size = parseFloat(cs.fontSize);
   if (!Number.isFinite(size) || !cs.fontFamily) return;

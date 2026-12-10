@@ -1,9 +1,9 @@
 //! Settings' Theme (src/settings.ts `theme`): System (the default), Light or Dark, and the mode it
-//! resolves to, light or dark, which the frontend takes with the platform's chrome colours
+//! resolves to, light or dark, which the frontend takes with the platform's chrome colors
 //! (`window_platform`, then each `chrome::EVENT`) and puts on its root (`data-theme`, src/theme.ts).
 //!
 //! Light and Dark are as set. System is the platform's own mode (`os_dark`): Windows' "app mode"
-//! (`AppsUseLightTheme`), macOS's effective appearance, the freedesktop colour scheme on Linux (the
+//! (`AppsUseLightTheme`), macOS's effective appearance, the freedesktop color scheme on Linux (the
 //! desktop portal's `org.freedesktop.appearance` `color-scheme`), GTK's dark preference where no portal
 //! says, as the desktop set it: read once at start (`init`), before any window is given a theme, because
 //! tao's `set_theme` writes that same GTK setting (`gtk-application-prefer-dark-theme`), so read later it
@@ -97,7 +97,7 @@ pub fn from_settings(json: &str) -> Setting {
 }
 
 /// Windows' app mode is dark: `AppsUseLightTheme` 0. Absent, light (Windows' default, as the title bar's
-/// colour takes it: chrome.rs `windows_colours`).
+/// color takes it: chrome.rs `windows_colors`).
 #[cfg(any(windows, test))]
 pub fn windows_dark(apps_light: Option<u32>) -> Option<bool> {
     Some(apps_light == Some(0))
@@ -110,7 +110,7 @@ pub fn mac_dark(appearance: Option<&str>) -> Option<bool> {
     appearance.map(|name| name.contains("Dark"))
 }
 
-/// The freedesktop colour scheme's (the portal's `color-scheme`: 1 prefers dark, 2 prefers light, 0 no
+/// The freedesktop color scheme's (the portal's `color-scheme`: 1 prefers dark, 2 prefers light, 0 no
 /// preference), else GTK's dark preference.
 #[cfg(any(target_os = "linux", test))]
 pub fn linux_dark(portal: Option<u32>, gtk_prefers_dark: Option<bool>) -> Option<bool> {
@@ -231,7 +231,7 @@ fn mac_appearance() -> Option<String> {
     }
 }
 
-/// The desktop portal's colour scheme (`org.freedesktop.appearance` `color-scheme`), where a portal
+/// The desktop portal's color scheme (`org.freedesktop.appearance` `color-scheme`), where a portal
 /// answers: `ReadOne`, else the older `Read` (which wraps the value once more). None with no session bus
 /// (sessionbus.rs gives GLib one that fails at once), or no portal.
 #[cfg(target_os = "linux")]
@@ -273,7 +273,7 @@ fn unwrap_u32(v: &gtk::glib::Variant) -> Option<u32> {
 }
 
 /// Calls `changed` on GTK's thread each time the portal says a setting changed (its `SettingChanged`
-/// signal): the colour scheme among them. Nothing where there is no session bus.
+/// signal): the color scheme among them. Nothing where there is no session bus.
 #[cfg(target_os = "linux")]
 pub fn watch_portal(changed: impl Fn() + 'static) {
     use gtk::gio;
@@ -294,7 +294,7 @@ pub fn watch_portal(changed: impl Fn() + 'static) {
 }
 
 /// Gives `window` the setting's theme: Light's or Dark's (tao's `set_theme`: the native frame, its menus
-/// and the webview's own colour scheme), or under System the platform's again. A window that never had
+/// and the webview's own color scheme), or under System the platform's again. A window that never had
 /// one forced is left as it is under System (`changed` false: a new window), so on Linux GTK keeps the
 /// dark preference tao took from the portal.
 pub fn apply(window: &tauri::WebviewWindow, changed: bool) {
@@ -311,7 +311,7 @@ pub fn apply(window: &tauri::WebviewWindow, changed: bool) {
         crate::applog::warn(&format!("theme: {} not set: {e}", window.label()));
     }
     // tao writes GTK's dark preference later, from its event loop: written now as well, so the chrome
-    // colours read right after (`set_theme_setting`, chrome.rs) are drawn in the new mode's GTK theme.
+    // colors read right after (`set_theme_setting`, chrome.rs) are drawn in the new mode's GTK theme.
     #[cfg(target_os = "linux")]
     if let (Some(theme), Some(settings)) = (theme, gtk::Settings::default()) {
         use gtk::prelude::GtkSettingsExt;
@@ -323,7 +323,7 @@ pub fn apply(window: &tauri::WebviewWindow, changed: bool) {
 }
 
 /// Settings' Theme changed (src/settings.ts): taken, each window given its theme (`apply`), then told
-/// its mode and chrome colours (`chrome::state`; each its own: macOS's are the window's appearance's).
+/// its mode and chrome colors (`chrome::state`; each its own: macOS's are the window's appearance's).
 /// The same setting again (every window says it as it reads settings.json) changes nothing. On the main
 /// thread, where AppKit and GTK are.
 #[tauri::command]
@@ -412,7 +412,7 @@ mod tests {
     fn linux_takes_the_desktops_gtk_preference_not_the_one_a_forced_mode_wrote() {
         // A light desktop (GTK not preferring dark at start, no portal), then Dark forced: tao's set_theme
         // makes GTK's live preference dark. The desktop is still light: System is Light again, and a
-        // forced Dark is not the desktop's mode (chrome.rs gives the desktop's colours only in its mode).
+        // forced Dark is not the desktop's mode (chrome.rs gives the desktop's colors only in its mode).
         let desktop = desktop_gtk_dark(Some(Some(false)), Some(true));
         assert_eq!(desktop, Some(false));
         assert_eq!(resolve(Setting::System, linux_dark(None, desktop)), Mode::Light);

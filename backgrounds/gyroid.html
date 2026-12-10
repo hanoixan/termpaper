@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gyroid</title>
-<meta name="description" content="A glassy isosurface morphing between a gyroid, a Schwarz P surface and a torus knot. Each onset in the sound sends a ripple across it from a point its balance picks, and pushes the morph on (it sways back a little); kept-up bass melts it toward the torus knot. Settings: shape mix, morph speed, glass colour, refraction, sound strength.">
+<meta name="description" content="A glassy isosurface morphing between a gyroid, a Schwarz P surface and a torus knot. Each onset in the sound sends a ripple across it from a point its balance picks, and pushes the morph on (it sways back a little); kept-up bass melts it toward the torus knot. Settings: shape mix, morph speed, glass color, refraction, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#06121a}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
 {"id": "shape", "label": "Shape mix", "type": "choice", "options": [{"value": "cycle", "label": "Each in turn"}, {"value": "gyroid", "label": "Gyroid"}, {"value": "schwarz-p", "label": "Schwarz P"}, {"value": "torus-knot", "label": "Torus knot"}], "default": "cycle", "live": true},
 {"id": "speed", "label": "Morph speed", "type": "range", "min": 0.2, "max": 3, "step": 0.1, "live": true, "default": 1},
-{"id": "glass", "label": "Glass colour", "type": "colour", "default": "#8cd9f2", "live": true},
+{"id": "glass", "label": "Glass color", "type": "color", "default": "#8cd9f2", "live": true},
 {"id": "refraction", "label": "Refraction", "type": "range", "min": 0, "max": 1, "step": 0.05, "live": true, "default": 0.5},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
@@ -63,8 +63,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -367,7 +367,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -871,7 +871,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1103,7 +1103,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1477,7 +1477,7 @@ Kit.start({
         gl.uniform2f(prog.u.uTan, Math.tan(fovy / 2) * k.width / k.height, Math.tan(fovy / 2));
         gl.uniform3fv(prog.u.uW, w);
         gl.uniformMatrix3fv(prog.u.uSpin, false, spin);
-        gl.uniform3fv(prog.u.uGlass, k.colour('glass', '#8cd9f2'));
+        gl.uniform3fv(prog.u.uGlass, k.color('glass', '#8cd9f2'));
         gl.uniform1i(prog.u.uSteps, k.tiered(50, 80, 110, 150));
         gl.uniform1f(prog.u.uRefract, k.num('refraction', 0.5, 0, 1));
         gl.uniform4fv(prog.u.uRipple, ripples);

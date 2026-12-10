@@ -177,7 +177,7 @@ pub const SHARED: &[Shared] = &[
             "src/startup-input.ts",
             "src/plain-text.ts",
             "src/set-text.ts",
-            "src/text-centre.ts",
+            "src/text-center.ts",
             "src/bounds.ts",
             "src/titles.ts",
             "src/cwd.ts",

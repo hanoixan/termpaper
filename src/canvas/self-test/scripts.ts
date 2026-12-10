@@ -26,13 +26,13 @@ function bound(pane: TestPane): { row: number; col: number }[] {
   return out;
 }
 
-const centre = (pane: TestPane, col: number, row: number) =>
+const center = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
 
 /**
  * Passes when the stream bound cells, and at least `minDiffer` of them look
  * different with the texture provider than without it (what they look like
- * undrawn), in at least 4 distinct colours: a picture, not a flat fill.
+ * undrawn), in at least 4 distinct colors: a picture, not a flat fill.
  */
 async function streamScene(name: string, stream: string, wait: number, minDiffer = 0.8): Promise<SceneResult> {
   // The streams were captured against a test terminal that issued short id 1 (as scripts-e2e.test.ts
@@ -42,18 +42,18 @@ async function streamScene(name: string, stream: string, wait: number, minDiffer
     await pane.feed(crlf(stream));
     await pane.settle(wait);
     const cells = bound(pane);
-    const drawn = cells.map((c) => centre(pane, c.col, c.row).join(','));
+    const drawn = cells.map((c) => center(pane, c.col, c.row).join(','));
     pane.webgl.setTextureProvider(undefined);
     pane.terminal.refresh(0, pane.terminal.rows - 1);
     await nextFrames(3);
-    const plain = cells.map((c) => centre(pane, c.col, c.row).join(','));
+    const plain = cells.map((c) => center(pane, c.col, c.row).join(','));
     const differ = drawn.filter((p, i) => p !== plain[i]).length;
-    const colours = new Set(drawn).size;
-    const passed = cells.length > 0 && differ >= cells.length * minDiffer && colours >= 4;
+    const colors = new Set(drawn).size;
+    const passed = cells.length > 0 && differ >= cells.length * minDiffer && colors >= 4;
     const step = Math.max(1, Math.floor(cells.length / 6));
     const sample = cells.flatMap((c, i) => (i % step === 0 ? [`(${c.row},${c.col}) drawn ${drawn[i]} plain ${plain[i]}`] : []))
       .slice(0, 6).join('; ');
-    return { name, passed, detail: `bound ${cells.length}, differ from plain ${differ}, distinct colours ${colours}; ${sample}` };
+    return { name, passed, detail: `bound ${cells.length}, differ from plain ${differ}, distinct colors ${colors}; ${sample}` };
   } finally {
     pane.dispose();
   }

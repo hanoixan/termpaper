@@ -27,8 +27,8 @@ pub const EXIT_NO_WAIT: i32 = 2;
 pub const EXIT_FAILED: i32 = 125;
 /// The pane ended without a status (its window closed first, or the app went away).
 pub const EXIT_UNKNOWN: i32 = 1;
-/// Cancelled with Ctrl+C before the pane ran: as a command stopped by it.
-pub const EXIT_CANCELLED: i32 = 130;
+/// Canceled with Ctrl+C before the pane ran: as a command stopped by it.
+pub const EXIT_CANCELED: i32 = 130;
 
 /// Set (to anything but empty), a caller that finds no Termpaper running starts none: it fails.
 pub const NO_START: &str = "TERMPAPER_SPAWN_NO_START";
@@ -136,7 +136,7 @@ pub fn request(spawn: &Spawn) -> (Request, Vec<String>) {
 }
 
 /// Set by Ctrl+C (SIGINT); once the request is out, Ctrl+C also goes over `INTERRUPTS`.
-static CANCELLED: AtomicBool = AtomicBool::new(false);
+static CANCELED: AtomicBool = AtomicBool::new(false);
 static INTERRUPTS: Mutex<Option<Conn>> = Mutex::new(None);
 
 /// How long after a Ctrl+C this waits for the pane's exit before it ends anyway (a command that
@@ -145,24 +145,24 @@ pub const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 
 static PRESSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// From now on, Ctrl+C is the request's: before the request is out it cancels (`CANCELLED`);
+/// From now on, Ctrl+C is the request's: before the request is out it cancels (`CANCELED`);
 /// after, it goes to the app, which cancels a pane not yet running or types it into one that is.
 /// Either way this process ends promptly: with the pane's status if it comes within
 /// `INTERRUPT_GRACE`, else 130; at once on a second Ctrl+C.
 fn take_interrupts() {
     let _ = ctrlc::set_handler(|| {
-        CANCELLED.store(true, Ordering::SeqCst);
+        CANCELED.store(true, Ordering::SeqCst);
         if let Ok(mut out) = INTERRUPTS.try_lock() {
             if let Some(out) = out.as_mut() {
                 let _ = protocol::write_message(out, &ToApp::Interrupt);
             }
         }
         if PRESSES.fetch_add(1, Ordering::SeqCst) > 0 {
-            std::process::exit(EXIT_CANCELLED);
+            std::process::exit(EXIT_CANCELED);
         }
         std::thread::spawn(|| {
             std::thread::sleep(INTERRUPT_GRACE);
-            std::process::exit(EXIT_CANCELLED);
+            std::process::exit(EXIT_CANCELED);
         });
     });
 }
@@ -193,13 +193,13 @@ fn try_run(args: &Args, spawn: &Spawn) -> Result<i32, String> {
         .map_err(|e| format!("no channel to Termpaper: {e}"))?;
     take_interrupts();
     let Some(conn) = connect_or_start(&channel, profile.as_deref())? else {
-        return Ok(EXIT_CANCELLED);
+        return Ok(EXIT_CANCELED);
     };
     // The window is the user's to see: this process may hand the app the foreground (Windows).
     #[cfg(windows)]
     allow_foreground(conn.peer);
     let (mut reader, writer) = ask(conn, request)?;
-    if spawn.mode == SpawnMode::Wait || CANCELLED.load(Ordering::SeqCst) {
+    if spawn.mode == SpawnMode::Wait || CANCELED.load(Ordering::SeqCst) {
         return Ok(wait_for_exit(&mut reader, true));
     }
     detach(reader, writer)
@@ -218,7 +218,7 @@ pub fn ask(conn: Conn, request: Request) -> Result<(BufReader<Conn>, Conn), Stri
         .map_err(|e| format!("cannot ask Termpaper: {e}"))?;
     if let Ok(mut out) = writer.try_clone() {
         // A Ctrl+C while the request went out: sent now.
-        if CANCELLED.load(Ordering::SeqCst) {
+        if CANCELED.load(Ordering::SeqCst) {
             let _ = protocol::write_message(&mut out, &ToApp::Interrupt);
         }
         *crate::session::lock(&INTERRUPTS) = Some(out);
@@ -337,7 +337,7 @@ pub(crate) fn allow_foreground(pid: u32) {
 }
 
 /// Connects to the app on `channel`, starting it first when none listens there; None if Ctrl+C
-/// cancelled it meanwhile.
+/// canceled it meanwhile.
 fn connect_or_start(channel: &Channel, profile: Option<&Path>) -> Result<Option<Conn>, String> {
     match channel::connect(channel) {
         Ok(conn) => return Ok(Some(conn)),
@@ -359,7 +359,7 @@ fn connect_or_start(channel: &Channel, profile: Option<&Path>) -> Result<Option<
     let mut exited_at: Option<Instant> = None;
     loop {
         std::thread::sleep(Duration::from_millis(100));
-        if CANCELLED.load(Ordering::SeqCst) {
+        if CANCELED.load(Ordering::SeqCst) {
             // Nothing was asked of it yet.
             started.kill();
             return Ok(None);

@@ -180,7 +180,7 @@ describe('the mask (RFC 9.7.1)', () => {
     expect(t.getCellBinding(0, 3)).toEqual([7, 0, 3]);
   });
 
-  it('matches only the default background, or only an exact true colour', async () => {
+  it('matches only the default background, or only an exact true color', async () => {
     const t = makeCore();
     t.setDrawPen(pen(7, { mask: { kind: 'default' } }));
     await write(t, 'a\x1b[41mb\x1b[0m');

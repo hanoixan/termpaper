@@ -39,13 +39,13 @@ pub struct Flow(Arc<Shared>);
 struct Shared {
     state: Mutex<State>,
     probe: crate::stall::Probe,
-    /// Signalled when the window acknowledges output, or the session ends.
+    /// Signaled when the window acknowledges output, or the session ends.
     room: Condvar,
 }
 
 #[derive(Default)]
 struct State {
-    /// The channel output goes through: acknowledgements through an earlier
+    /// The channel output goes through: acknowledgments through an earlier
     /// one are ignored.
     epoch: u64,
     unacked: usize,
@@ -444,7 +444,7 @@ mod tests {
         // Acknowledged down to just above the low watermark: still paused.
         flow.ack(1, first - OUTPUT_LOW_WATER - 1);
         assert_eq!(settled(&sent), first);
-        // An acknowledgement through an earlier channel counts for nothing.
+        // An acknowledgment through an earlier channel counts for nothing.
         flow.ack(0, first);
         assert_eq!(settled(&sent), first);
         // Down to the low watermark: reading resumes, up to the high one again.

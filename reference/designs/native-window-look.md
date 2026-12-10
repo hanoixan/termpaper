@@ -1,7 +1,7 @@
 # Native window look: a design (research and spikes, 2026-10-31)
 
 The request (NEXT.md, Prompt 4 of the ui-oct31 run): a setting that makes every Termpaper window use the
-host's real window manager for its title bar (its own minimize, maximize and close), its frame colour and
+host's real window manager for its title bar (its own minimize, maximize and close), its frame color and
 thickness and its chrome, with Termpaper's tab strip placed where it belongs in the title bar area. Not
 emulated: an emulated look drifts with OS updates and settings.
 
@@ -148,10 +148,10 @@ builder (lib.rs:1020), so it is not affected, but a native-frame implementation 
   Aero Snap to an edge, a shake, and moves all work), or use CSS `app-region: drag` on the spacer, which makes
   WebView2 answer `HTCAPTION` itself and gives the system menu on a right-click and the system's double-click
   for free. See decision 4.
-- **Colours**: dark or light frame follows the system theme (`DWMWA_USE_IMMERSIVE_DARK_MODE`, tao already
-  sets it from the theme, `dark_mode.rs:160-190`). Windows' "Show accent colour on title bars" and the active
+- **Colors**: dark or light frame follows the system theme (`DWMWA_USE_IMMERSIVE_DARK_MODE`, tao already
+  sets it from the theme, `dark_mode.rs:160-190`). Windows' "Show accent color on title bars" and the active
   or inactive state are DWM's. Mica (`DWMWA_SYSTEMBACKDROP_TYPE`, build 22621+) is optional. The alternative,
-  `DWMWA_CAPTION_COLOR` set to Termpaper's theme, is still drawn by DWM, but the colour is then Termpaper's
+  `DWMWA_CAPTION_COLOR` set to Termpaper's theme, is still drawn by DWM, but the color is then Termpaper's
   choice. See decision 3.
 - **Resize**: the side and bottom borders are real non-client area, outside the visible frame on Windows 11,
   so no band inside the client except the top band in the tab strip. The panes' scroll bar band is 0
@@ -170,11 +170,11 @@ builder (lib.rs:1020), so it is not affected, but a native-frame implementation 
 
 ### Not seen yet on Windows (hand checks on this machine, by the user, with the real pointer)
 
-- The Snap Layouts flyout on hovering maximize, and the buttons' hover and press colours (the spike only proved
+- The Snap Layouts flyout on hovering maximize, and the buttons' hover and press colors (the spike only proved
   `HTMAXBUTTON` reaches the window through `DwmDefWindowProc`).
-- The active-window state: the spike windows were never active, so the shots show inactive colours.
+- The active-window state: the spike windows were never active, so the shots show inactive colors.
 - Maximized: the top inset and that the buttons stay on screen.
-- 150 % and 200 % scale, a monitor change, and "Show accent colour on title bars".
+- 150 % and 200 % scale, a monitor change, and "Show accent color on title bars".
 - Windows 10 (not available here). DWM draws Windows 10 buttons, but Windows 10 draws a full native title bar
   if the top inset is not 0 (tao's comment, util.rs:446-451). The 1 px top border there is Termpaper's to draw,
   as Windows Terminal does.
@@ -216,7 +216,7 @@ there is the page.
   case. Keep `mac_zoom` anyway: one path for both modes, and the rule stands (never tao's zoom).
 - The title bar area is web content (Tauri's caveat: "you need to define a custom drag region", tauri-utils
   `lib.rs:171-177`), so AppKit never sees a double-click there. Termpaper's own handler (`main.ts:172-180`)
-  runs instead. To behave natively it should honour the user's System Settings choice, "Double-click a
+  runs instead. To behave natively it should honor the user's System Settings choice, "Double-click a
   window's title bar to": `NSUserDefaults` `AppleActionOnDoubleClick` (Maximize = zoom, Minimize, None; "Fill"
   on recent macOS). Zoom stays frame-based (`mac_zoom`), Minimize is `miniaturize:`, and None does nothing.
   This is reading a real setting, not imitating a look.
@@ -232,9 +232,9 @@ there is the page.
 
 - No native toolbar items: the tabs are web content, not `NSWindowTab`s or `NSToolbar` items.
 - The traffic lights' vertical place is AppKit's within their container. `trafficLightPosition` sets the
-  container height to "button height + y". Centring them in 36 px means measuring per macOS version, because
+  container height to "button height + y". Centering them in 36 px means measuring per macOS version, because
   Tahoe (26) changed their size and the corner radius. A real alternative is an empty `NSToolbar` with
-  `toolbarStyle = .unifiedCompact`: AppKit then lays out a taller title bar itself, with the lights centred.
+  `toolbarStyle = .unifiedCompact`: AppKit then lays out a taller title bar itself, with the lights centered.
   objc2-app-kit has it, tao does not. See decision 6.
 - Window opacity and transparency: a titled window with `transparent: true` and the private API (as today,
   `macOSPrivateApi`) keeps working. The frame's shadow follows the alpha shape, so the spike should check that
@@ -247,7 +247,7 @@ A copy of `tmp/spike/native-look` with a macOS mode: tao + wry, `with_titlebar_t
 y = 8, 10, 12, 14 (the platform builder methods tauri-runtime-wry calls), and a page with a 36 px strip and
 a `data-tauri-drag-region` spacer. It should show:
 
-1. A screenshot (`screencapture -l <windowid>`) of each y: are the lights centred on a 36 px strip, on the
+1. A screenshot (`screencapture -l <windowid>`) of each y: are the lights centered on a 36 px strip, on the
    macOS release copland runs?
 2. The lights' frames (`standardWindowButton(...).frame` in window coordinates) and the strip's needed left
    padding.
@@ -278,7 +278,7 @@ is listed below.
     protocol (GTK 3 never adopted `xdg-decoration`; KWin keeps both for that reason:
     [KWin commit](https://commits.kde.org/kwin/ac45977e9e641b97c10ccacbc3004657e61e9866),
     [GTK commit](https://git.tsundoku.ne.jp/callisto-debian/gtk3/commit/f2adaba237519642b88ccb42b47a95cf539a2a12)).
-    KWin draws the title bar: Breeze or the user's decoration theme, button order, colours, and the menu.
+    KWin draws the title bar: Breeze or the user's decoration theme, button order, colors, and the menu.
   - **GNOME Wayland**: Mutter draws no decorations, so GTK draws client-side ones: GTK's default title bar
     (the theme's header bar style, buttons in `org.gnome.desktop.wm.preferences button-layout` order), with
     GTK's shadow and rounded top corners. This is GNOME's own native look, drawn by the toolkit as on every
@@ -361,7 +361,7 @@ appears on the user's desktop, so this needs the user's permission.
     (decision 4) Windows would show the system menu there.
   - `drag-region.ts` and `main.ts`'s double-click capture stay. On macOS they should route by
     `AppleActionOnDoubleClick`.
-  - A new scene can assert, on Windows, `WM_NCHITTEST` at the caption buttons' centres (the spike's probe,
+  - A new scene can assert, on Windows, `WM_NCHITTEST` at the caption buttons' centers (the spike's probe,
     which needs no pointer): 8, 9 and 20 on the top-level window.
 - **Edge split** (`edge-split.ts`): the handles are placed from the scroll bar's inner edge, which comes from
   `scrollbar.rs`'s inset.
@@ -383,10 +383,10 @@ appears on the user's desktop, so this needs the user's permission.
 
 | Platform | Work | Estimate |
 |---|---|---|
-| Windows | subclass (`WM_NCCALCSIZE`, `WM_NCHITTEST`, `DwmDefWindowProc`, black paint), extended frame, webview region tracking (size, DPI, maximize), strip layout command, Mica/colour option, opacity check, a hit-test scene, hand checks at 100/150/200 % and maximized | 2-3 days |
+| Windows | subclass (`WM_NCCALCSIZE`, `WM_NCHITTEST`, `DwmDefWindowProc`, black paint), extended frame, webview region tracking (size, DPI, maximize), strip layout command, Mica/color option, opacity check, a hit-test scene, hand checks at 100/150/200 % and maximized | 2-3 days |
 | macOS | builder flags per window (Overlay, hidden title, traffic light position or a compact toolbar), strip padding and full-screen change, `AppleActionOnDoubleClick`, `accept_first_mouse` decision, the copland spike first | 1.5 days, plus the spike (2 h) |
-| Linux | `decorations(true)` per window, strip without buttons, inset 0 and no band holding, opacity behaviour, the perfbox spike (KDE X11 and Wayland), GNOME if a session exists | 1 day, plus the spike (2 h) |
-| Shared | the setting (Settings UI, config, launch args), new-window or restart behaviour, tests in both modes, docs | 1 day |
+| Linux | `decorations(true)` per window, strip without buttons, inset 0 and no band holding, opacity behavior, the perfbox spike (KDE X11 and Wayland), GNOME if a session exists | 1 day, plus the spike (2 h) |
+| Shared | the setting (Settings UI, config, launch args), new-window or restart behavior, tests in both modes, docs | 1 day |
 
 Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
 
@@ -407,11 +407,11 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
      - (c) Live, reopening each window in place with its session.
    - Recommendation: **(c) if cheap through the session restore path, else (a)**. Never re-decorating a live
      window in place, because that is the macOS keyboard bug's path.
-3. **Windows: the frame's colour.**
+3. **Windows: the frame's color.**
    - Options:
      - (a) The system's: dark or light by theme, accent if the user turned it on.
      - (b) Mica behind the strip (Windows 11 22H2+).
-     - (c) `DWMWA_CAPTION_COLOR` set to Termpaper's theme: still DWM-drawn, but Termpaper's colour.
+     - (c) `DWMWA_CAPTION_COLOR` set to Termpaper's theme: still DWM-drawn, but Termpaper's color.
    - Recommendation: **(a), with Mica as an option** (Mica is the system's own material). Not (c), which brings
      the drift the request wants to avoid.
 4. **Windows: dragging the strip.**
@@ -419,7 +419,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
      - (a) Keep `data-tauri-drag-region` (Termpaper's double-click path, no system menu).
      - (b) CSS `app-region: drag` in System mode: WebView2 answers `HTCAPTION`, so the system menu shows on a
        right-click and the system's own double-click applies.
-   - Recommendation: **(b) in System mode** (more of the real behaviour), with the surface scene's "no menu on
+   - Recommendation: **(b) in System mode** (more of the real behavior), with the surface scene's "no menu on
      empty chrome" check made mode-aware.
 5. **macOS: a first click on an inactive window.**
    - Options:
@@ -430,7 +430,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
 6. **macOS: placing the traffic lights.**
    - Options:
      - (a) `trafficLightPosition` tuned per macOS version.
-     - (b) An empty `NSToolbar` with `.unifiedCompact`, so AppKit sizes the title bar and centres the lights
+     - (b) An empty `NSToolbar` with `.unifiedCompact`, so AppKit sizes the title bar and centers the lights
        itself.
    - Recommendation: **(b) if the spike shows its height fits the 36 px strip** (it is AppKit's own layout,
      so it follows OS updates). Else (a).
@@ -450,13 +450,13 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
 
 1. **Windows buttons:** DWM's own, with the tab strip in the same row (the spike's design). The standard title bar with the strip below is the fallback only if the hand checks fail (Snap Layouts flyout, maximized, 150 % and 200 %).
 2. **When the setting applies:** at the next start. Settings says so beside the switch, and no open window is re-decorated in place.
-3. **Windows frame colour:** the system's (dark or light by theme, accent if the user turned it on), with Mica as an option.
+3. **Windows frame color:** the system's (dark or light by theme, accent if the user turned it on), with Mica as an option.
 4. **The strip's empty space on Windows (System mode):** a real caption (`app-region: drag`), so the system menu shows on a right-click and the system's own double-click and snapping apply. The surface scene's "no menu on empty chrome" check becomes mode-aware.
 5. **macOS first click:** it acts as well as activating (`accept_first_mouse(true)`) in System mode, if the copland spike shows panes behave.
 6. **macOS traffic lights:** AppKit lays them out (an empty `.unifiedCompact` toolbar) if its height fits the 36 px strip; otherwise `trafficLightPosition`.
 7. **Linux:** the tab strip goes directly below the native title bar (KWin's or GTK's).
 8. **The default:** today's look (Termpaper), with System opt-in. Changed later by the user (2026-11-07, after the hand check of look-nov5): **System is the default** on every platform; Termpaper's frame is the opt-in, and settings with no `windowFrame` get the system's frame at their next start. The test suite stays on Termpaper's frame (scripts/self-test.ps1 writes it), with the System frame's own runs. Today's look moves closer to the platform with two additions:
-   - **Window chrome colour:** a setting whose default is the platform's own chrome colour (Windows' title bar colour for the theme and accent, macOS's window background, the GTK or KDE header colour), read from the platform, not hard-coded. The user can set their own.
+   - **Window chrome color:** a setting whose default is the platform's own chrome color (Windows' title bar color for the theme and accent, macOS's window background, the GTK or KDE header color), read from the platform, not hard-coded. The user can set their own.
    - **Rounded corners:** the window's corners are rounded to the platform's own corner radius (Windows 11's DWM rounding, macOS's window radius, the desktop's on Linux where it has one), and square where the platform's are square (Windows 10, a maximized window).
 
 9. **macOS strip height in System mode (2026-11-07, by the user):** 38 pt, the height of AppKit's title bar
@@ -479,11 +479,11 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       strip cannot hold a tab's two lines, and in a taller strip the default lights sit at its top.
     - The strip follows the title bar's height as before: 52 pt. Never tao's zoom.
 
-12. **The title bar's colour on Windows (2026-11-08, hand check 2, then by the user).** After hand check 2 the
-    caption was given the theme's colour (79c7e8e), then Mica, then Mica Alt, to make the bar change on
+12. **The title bar's color on Windows (2026-11-08, hand check 2, then by the user).** After hand check 2 the
+    caption was given the theme's color (79c7e8e), then Mica, then Mica Alt, to make the bar change on
     focus as the user saw other windows do. The user then found it was Windows Terminal they had compared
-    with, which draws its own; a normal Windows title bar does not change colour on focus. Those changes
-    are undone: DWM paints the caption and the extended frame as it does for any window (no caption colour,
+    with, which draws its own; a normal Windows title bar does not change color on focus. Those changes
+    are undone: DWM paints the caption and the extended frame as it does for any window (no caption color,
     no backdrop set), and Mica stays an option, off by default (decision 3).
     - Measured with a probe window in dark mode that never takes the focus: DWM's normal caption reads
       #202020 inactive and active, the extended frame #181818 inactive and active. No black when active
@@ -499,13 +499,13 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       title bar and lights are logged two seconds after it shows (`frame.rs` `mac`).
     - Windows: the user first chose the standard title bar with the strip below (15b295a), then reversed it:
       the tabs are in the title row again with DWM's own caption buttons (item 1, as built), with nothing
-      done to change the colour on focus (decision 12).
+      done to change the color on focus (decision 12).
 14. **The look in each frame (2026-11-08, by the user).**
-    - Termpaper's frame: rounded corners at the platform's radius, and the platform's general chrome colour
-      as the Window chrome colour's default.
+    - Termpaper's frame: rounded corners at the platform's radius, and the platform's general chrome color
+      as the Window chrome color's default.
     - System frame: the host's own frame. The corners are whatever the OS gives the window (no corner
-      preference forced on Windows); the strip takes the system's colour, and Window chrome colour is
-      greyed out there.
+      preference forced on Windows); the strip takes the system's color, and Window chrome color is
+      grayed out there.
 
 15. **macOS: the plain titled window, its page below the title bar (2026-11-09, by the user).** The System frame
     window stays a plain titled one, like Terminal's and TextEdit's (28 pt title bar, no toolbar). The user's
@@ -515,7 +515,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     The title bar line in the log says which it is, two seconds after the window shows.
 
 16. **Hand check 3 (2026-11-09, by the user).**
-    - Windows: the title row is one constant colour, the theme's normal title bar colour, active or not:
+    - Windows: the title row is one constant color, the theme's normal title bar color, active or not:
       the strip is painted opaque in it and DWM's caption (behind its buttons) is given the same
       (`DWMWA_CAPTION_COLOR`), since an active window's extended frame showed black in dark mode. With
       Mica on, Mica shows instead. The tabs start at the window's top, their middle at DWM's buttons'
@@ -562,10 +562,10 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - **Tick:** a pane computes again a quarter second after output reaches its screen (onWriteParsed),
       then each quarter second while output goes on; nothing while it is idle. Hidden panes and background
       tabs compute too.
-    - **Fade:** the opacity, from 1 to 0.55 over 30 s, restarting on output. The colour is the meaning.
-    - **Colours:** on the pane bar, the terminal's default foreground, its yellow and its red (the theme
-      with the colour overrides). Yellow is any non-whitespace character in the grid's area in palette 3
-      or 11, red in 1 or 9. Red wins. 256-colour and true-colour cells don't count, and only foregrounds do.
+    - **Fade:** the opacity, from 1 to 0.55 over 30 s, restarting on output. The color is the meaning.
+    - **Colors:** on the pane bar, the terminal's default foreground, its yellow and its red (the theme
+      with the color overrides). Yellow is any non-whitespace character in the grid's area in palette 3
+      or 11, red in 1 or 9. Red wins. 256-color and true-color cells don't count, and only foregrounds do.
     - **Non-whitespace** is not empty and not Unicode White_Space. A wide character counts once, in its
       first cell. The character code is the cell's first code point: xterm's getCode for a single code
       point; the cell's text when the code is a surrogate, a combining mark, a variation selector or a ZWJ
@@ -574,23 +574,23 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - **Bits:** (0,3)=dot 1, (0,2)=dot 2, (0,1)=dot 3, (1,3)=dot 4, (1,2)=dot 5, (1,1)=dot 6, (0,0)=dot 7,
       (1,0)=dot 8.
     - **The tab** shows the glyph of the pane that last got output. A ruling changed in the code: on a tab
-      the colours are the title bar's own, not the terminal's. "Text" is the tab's text colour, and yellow
+      the colors are the title bar's own, not the terminal's. "Text" is the tab's text color, and yellow
       and red are ANSI's moved until they read at 3:1 on a tab and on the active tab (chrome.ts). The
       terminal's white would vanish on a light title bar (Windows' light theme, GTK's).
 
 19. **Hand check 6 (2026-11-10, by the user).**
     - Termpaper's frame, every platform (the user's ruling, after a first build that left the close
-      button 37 px): each window button is 28 px wide, centred on its icon, their edges touching. The
+      button 37 px): each window button is 28 px wide, centered on its icon, their edges touching. The
       close icon stays where 46 px buttons had it, 23 px from the window's right, so the close button runs
-      9 to 37 px from the edge, maximize 37 to 65, minimize 65 to 93; neighbouring icons are 28 px apart
+      9 to 37 px from the edge, maximize 37 to 65, minimize 65 to 93; neighboring icons are 28 px apart
       (18 px closer than 46), as on Linux desktops. The 9 px past the close button is plain title bar
       (`#titlebar-edge`): it drags the window, and the resize border is there where the system gives one.
       The gear sits a 46 px button's width from the group. This corrects 17's 40 px buttons.
     - The pane bar's title on WSL sat 2.5 to 3.5 px high. The fallback for Segoe UI there has an ascent
       and descent of 13 and 8 px at 12 px, and the bar's line-height is 1. The title is now moved by what
       the font's own metrics (measured on a canvas) put its capitals off, and measures within 0.5 px of
-      centre on WSL and Windows. The tabs' title and shell sat 2 to 2.5 px high in their lines on WSL
-      too, and are centred the same way (`text-centre.ts`); `ui.textOffset` measures them, and
+      center on WSL and Windows. The tabs' title and shell sat 2 to 2.5 px high in their lines on WSL
+      too, and are centered the same way (`text-center.ts`); `ui.textOffset` measures them, and
       restore.json checks the bar's title and the active tab's text within 1 px.
     - Every harness Termpaper had logged the System frame at each start. A capture, though, is the page
       alone, without the system's title bar, so a look shot showed what looks like Termpaper's frame. The
@@ -601,18 +601,18 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     `src/screen-summary.ts`, `src/activity-glyph.ts`).** This replaces decision 18. The user's words and
     answers are in `tmp-reports/activity-glyph-2.md`.
     - **The summary:** a general function, with no DOM, that sums a screen up as H x W cells, each a
-      (colour, hash) pair.
+      (color, hash) pair.
       - Cell edges at floor(r * rows / H) and floor(c * cols / W).
       - The hash is 32-bit FNV-1a over each non-whitespace character's code points (a combined
         character's all), with its row and column in the cell. Whitespace alone hashes to 0; a hash that
         comes out 0 otherwise becomes 1.
-      - The colour is the one of most precedence among the non-whitespace characters' foregrounds and
+      - The color is the one of most precedence among the non-whitespace characters' foregrounds and
         backgrounds: red, then yellow, then other. A background behind spaces doesn't count, and a cell
         with no text has none.
       - Red and yellow are judged by hue (red 345 to 15 degrees, yellow 40 to 70; saturation at least 50%,
-        lightness 25 to 85%) on the colour asked for, before the configuration adjusts it. Palette
-        indices go by the standard xterm palette's RGB, and true colour as given. The theme, minimum
-        contrast, bold-as-bright, dim and inverse are all ignored, and the default colours are other.
+        lightness 25 to 85%) on the color asked for, before the configuration adjusts it. Palette
+        indices go by the standard xterm palette's RGB, and true color as given. The theme, minimum
+        contrast, bold-as-bright, dim and inverse are all ignored, and the default colors are other.
       - It reads the live screen: the bottom `rows` lines of the active buffer, whatever the view shows,
         never the scrollback or the mini split.
       - It allocates nothing per character: one reused cell, and a cell's text is read only for a
@@ -623,14 +623,14 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       - A dot for each cell whose hash changed; the first frame's previous sums are all 0, and after a
         resize every cell counts as changed.
       - The pane's flipflop (starting at 0) turns over, and the glyph is the dots crossed with
-        (X + Y + flipflop) % 2, in the colour of most precedence over the 8 cells:
+        (X + Y + flipflop) % 2, in the color of most precedence over the 8 cells:
         red > yellow > other > none.
       - The first quiet frame after a changed one shows that frame's dots alone; after that the glyph
         stays.
       - Dot bits, with Y from the top: left column 0x01, 0x02, 0x04, 0x40; right column 0x08, 0x10,
         0x20, 0x80.
-      - None is drawn in the idle colour (pane bar `--tp-activity-idle`, tab: the tab's dim text);
-        other in the text colour (the terminal's foreground, or the tab's text). Red and yellow are the
+      - None is drawn in the idle color (pane bar `--tp-activity-idle`, tab: the tab's dim text);
+        other in the text color (the terminal's foreground, or the tab's text). Red and yellow are the
         terminal's on the pane bar, and on tabs adjusted to 3:1.
       - No fade: the glyph is always at full strength.
       - A tab shows the glyph of the pane that last got output.
@@ -653,10 +653,10 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
         for several odd row and column counts).
       - Several panes: one 4 x 2 grid over the bounding box of their terminals' boxes (the text areas,
         `.xterm-screen`, each cell's size from that box over its columns and rows), split evenly by
-        pixels. Each character counts once, in the cell that holds its centre. Pane bars, dividers,
+        pixels. Each character counts once, in the cell that holds its center. Pane bars, dividers,
         scroll bars and padding inside the box hold no characters.
       - The hash takes each character's pane id (its FNV-1a) and its row and column in that pane. The
-        colour rules are decision 20's.
+        color rules are decision 20's.
       - A change is bytes received by any of the tab's panes (`onLeafActivity`), a resize of any pane's
         terminal (the window, a divider, the focused pane enlarged, a new tab's first fit, a hidden tab
         fitted when shown), or a pane made or closed. Each starts a frame, and the frame compares the
@@ -680,7 +680,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - **The pane bar:** "Pane shows change time" (`paneShowsChangeTime`, on by default) shows, where the
       glyph was, the local time the pane last received bytes, or its start before any.
       - The format is `3:07pm` when less than 24 hours old, else `2026-11-10 3:07pm`.
-      - It is in the bar's text colour and font, and centred like the title.
+      - It is in the bar's text color and font, and centered like the title.
       - It is redrawn when it changes, and by a minute timer so a time takes the date form at 24 hours.
       - It is saved with the pane (`changedAt` in the layout), so a restored pane shows its saved time.
     - **Corrected (the coordinator, on the user's words):** a first build cut the grid by pixels over the
@@ -695,7 +695,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     takes in a set from outside the sets' folder only after its confirmation, which lists what it starts,
     runs and types. Its panes' history is not taken in: a pane's history is written into its terminal
     through the full parser, so a file's could set window titles, report folders (OSC 7, 9;9), make links
-    (OSC 8) or draw a fake prompt with cursor moves. Keeping only its text and colours was the other way:
+    (OSC 8) or draw a fake prompt with cursor moves. Keeping only its text and colors was the other way:
     the saved history keeps its blank cells and wrapped rows by cursor moves and erases (the serialize
     addon's), so a filter that kept text and SGR alone would misdraw it. The confirmation says so: "The
     panes' history in it is not taken in." A set of the folder's own is loaded with its history, as before.
@@ -713,14 +713,14 @@ So everything below comes from the windows' own measurements. What they cannot s
 
 The app was an Accessory app that never activated, and the window was unfocused.
 
-| Variant | Title bar height | Traffic lights (left, top; 14 x 16 each, 20 apart) | Their centre |
+| Variant | Title bar height | Traffic lights (left, top; 14 x 16 each, 20 apart) | Their center |
 |---|---|---|---|
 | Overlay, nothing else | 28 pt | 7, 6 | 14 |
 | `trafficLightPosition` x=12, y = 8, 10, 12, 14 | 28 pt | 7, 6 (unchanged) | 14 |
 | Empty `NSToolbar`, `.unifiedCompact` | **38 pt** | **12, 11** | **19** |
 
 - **`trafficLightPosition` did nothing.** tao applies it only in its own view's `drawRect` (view.rs:342-350). That view never draws while wry's WKWebView covers it, so the position is never set.
-- **The compact toolbar works.** AppKit makes the title bar 38 pt and centres the lights in it, with nothing set by hand. The lights end at 66 pt, and their left margin is 12. So a strip needs 78 pt on its left.
+- **The compact toolbar works.** AppKit makes the title bar 38 pt and centers the lights in it, with nothing set by hand. The lights end at 66 pt, and their left margin is 12. So a strip needs 78 pt on its left.
 - **`zoom:`:**
   - AppKit's own (the green button's Option-click) filled the visible frame (`fillsVisibleFrame` true), then gave the frame back.
   - The lights and their container followed it.

@@ -2,7 +2,7 @@
 """Fitted: a page of a stated size fitted into 6 reserved rows and aligned left (RFC 8.2: a, j).
 
 The page says it is 320 x 120 CSS px (termpaper.setSize); the terminal scales it by `fit` into the
-rectangle (rows 0 to 5, the pane's width) and places it by `j=lc`: left, vertically centred."""
+rectangle (rows 0 to 5, the pane's width) and places it by `j=lc`: left, vertically centered."""
 from termpaper import Termpaper
 
 PAGE = """

@@ -50,7 +50,7 @@ Sub-project B was split in two. Both halves merge into `rfc-consolidation`, whic
 ### Out of scope (B2 or later)
 
 - `bl` blobs (9.9), input to interactive textures (9.11), `termpaper.drawHTML`, and blob access from pages.
-- Saving bindings across a session restore, or carrying them when a tab moves to another window. RFC 10 allows this: restored cells show their text and colours, which is the fallback.
+- Saving bindings across a session restore, or carrying them when a tab moves to another window. RFC 10 allows this: restored cells show their text and colors, which is the fallback.
 - The Linux and macOS builds. The design uses only web APIs available on all three webviews (section 6.3), but only Windows is built and checked here.
 
 **Detecting support.** RFC 5.3 says a terminal that answers `mq` supports the whole protocol. Between B1 and B2, `rfc-consolidation` answers `mq` without `bl` or input. That is acceptable only because nothing merges to `main` before B2.
@@ -61,7 +61,7 @@ Sub-project B was split in two. Both halves merge into `rfc-consolidation`, whic
 
 | Part | Where | Job |
 |---|---|---|
-| Vendored xterm | `vendor/xterm/` | xterm.js 5.5 `src/browser`, `src/common`, `css`, and addon-webgl 0.18 `src`, with their licences, plus `vendor/xterm/PATCHES.md` listing every patch |
+| Vendored xterm | `vendor/xterm/` | xterm.js 5.5 `src/browser`, `src/common`, `css`, and addon-webgl 0.18 `src`, with their licenses, plus `vendor/xterm/PATCHES.md` listing every patch |
 | Binding patch | `vendor/xterm/src/common/` | Bindings in `ExtendedAttrs`; the draw pen in `InputHandler` (section 2) |
 | Compositor patch | `vendor/xterm/addon-webgl/` | A texture pass, and a transparent default background for background images (section 3) |
 | Geometry | `src/canvas/geometry.ts` | The reference arithmetic for edges, regions, edge modes, scaling and sampling bounds. The shader mirrors it |
@@ -109,7 +109,7 @@ The binding patch adds three fields to `ExtendedAttrs` (`vendor/xterm/src/common
 - `texHandle` (0 = unbound);
 - `texRow`, `texCol`: the signed offsets `(dr, dc)` from 9.7.2–9.7.3.
 
-They take part in `ExtendedAttrs`' equality and `clone()`. Because xterm already copies extended attributes through scrolling, reflow, ICH/DCH, insert mode and erase, bindings move with their characters by construction. Cells without a binding cost nothing: xterm creates the extended-attributes object only when one is needed, as it does for underline colour.
+They take part in `ExtendedAttrs`' equality and `clone()`. Because xterm already copies extended attributes through scrolling, reflow, ICH/DCH, insert mode and erase, bindings move with their characters by construction. Cells without a binding cost nothing: xterm creates the extended-attributes object only when one is needed, as it does for underline color.
 
 The patched public API, declared in `src/canvas/xterm-patch.d.ts`:
 
@@ -185,8 +185,8 @@ The patched WebGL renderer (`vendor/xterm/addon-webgl/src/WebglRenderer.ts`) gai
 ### 3.2 Edges and regions
 
 - **Cell edges.** Every cell edge is computed once from its integer index and xterm's device-pixel cell size: `X(j) = j · cellW`, `Y(i) = i · cellH`. These are the same values xterm's background rectangles use, so bound cells line up with them bit for bit (9.7.5).
-- **Regions.** Each frame, the visible bound cells are grouped into **regions**: 4-connected cells with the same handle whose offsets continue one another (the right neighbour has `dc + 1`, the lower neighbour `dr + 1`). An isolated cell is a 1×1 region.
-- **Meshes.** Each region is one indexed grid mesh. Neighbouring cells share vertices, and each vertex carries:
+- **Regions.** Each frame, the visible bound cells are grouped into **regions**: 4-connected cells with the same handle whose offsets continue one another (the right neighbor has `dc + 1`, the lower neighbor `dr + 1`). An isolated cell is a 1×1 region.
+- **Meshes.** Each region is one indexed grid mesh. Neighboring cells share vertices, and each vertex carries:
   - its screen position `(X(j), Y(i))`;
   - its position in the texture's **unwrapped rectangle**, `(dc · cw, dr · ch)` for its cell's corner, in cell units scaled by the cell size.
   Shared edges are therefore identical by construction: no gaps, overlaps or cracks.
@@ -207,9 +207,9 @@ Per-handle uniforms (a uniform buffer indexed by handle): source rectangle, canv
 
 ### 3.4 Tint (`tn`)
 
-- Each region holds a small RGBA colour texture, one texel per cell: the cell's effective foreground colour as xterm's own glyph would use it (bold-as-bright, dim, inverse, minimum contrast ratio), and an invisible flag for SGR 8. It is taken from xterm's `CellColorResolver`, so it matches xterm's glyph colour exactly.
-- The shader reads it with `texelFetch` at the cell index, and draws `mix(background, foreground, a)`, where `a` is the sampled alpha. The background is already drawn, so this is the foreground colour at alpha `a`, blended as xterm blends its glyphs.
-- The colour texture is refreshed when the region's rows are dirty, which includes SGR changes, theme changes and changes to the minimum contrast ratio. Untinted textures skip the lookup.
+- Each region holds a small RGBA color texture, one texel per cell: the cell's effective foreground color as xterm's own glyph would use it (bold-as-bright, dim, inverse, minimum contrast ratio), and an invisible flag for SGR 8. It is taken from xterm's `CellColorResolver`, so it matches xterm's glyph color exactly.
+- The shader reads it with `texelFetch` at the cell index, and draws `mix(background, foreground, a)`, where `a` is the sampled alpha. The background is already drawn, so this is the foreground color at alpha `a`, blended as xterm blends its glyphs.
+- The color texture is refreshed when the region's rows are dirty, which includes SGR changes, theme changes and changes to the minimum contrast ratio. Untinted textures skip the lookup.
 
 ### 3.5 Canvas textures and redraws
 
@@ -222,7 +222,7 @@ Per-handle uniforms (a uniform buffer indexed by handle): source rectangle, canv
 
 ### 3.6 Background images under WebGL
 
-When a background image is set, the patched renderer draws the default background colour transparent, so the image shows through, while explicit backgrounds still draw. `src/terminal.ts` stops switching to the DOM renderer for background images. If WebGL is unavailable, xterm falls back to its DOM renderer as before, and bound cells show only their text: the fallback.
+When a background image is set, the patched renderer draws the default background color transparent, so the image shows through, while explicit backgrounds still draw. `src/terminal.ts` stops switching to the DOM renderer for background images. If WebGL is unavailable, xterm falls back to its DOM renderer as before, and bound cells show only their text: the fallback.
 
 ---
 
@@ -324,9 +324,9 @@ void termpaper_on_canvas(termpaper_t *tp, int v, const char *name, termpaper_eve
 ### 6.2 The GPU self-test
 
 `termpaper --self-test canvas --report <path>` starts the app in a test mode. It runs these scenes in a real pane, reads the pixels back with `gl.readPixels`, writes a pass/fail report as JSON to `<path>`, and exits with status 0 if every scene passed and 1 otherwise:
-- **Seams:** a continuous gradient and a 1-pixel checkerboard across a 3×3 and a 40×10 region; inside the rectangle, tiled past it and clamped past it, each axis separately; at dpr 1, 1.25, 1.5 and 2 (by zoom), and at a fractional cell width. No column or row of cell-edge pixels may differ from its interpolated neighbours.
-- **Glyph grids:** no bleeding from neighbouring glyphs.
-- **Tint:** tinted glyphs under SGR 30–37, 90–97, 256-colour and true colour, with bold, dim, inverse and invisible, and the minimum contrast ratio on and off, compared with xterm's own glyph colour in the same cell.
+- **Seams:** a continuous gradient and a 1-pixel checkerboard across a 3×3 and a 40×10 region; inside the rectangle, tiled past it and clamped past it, each axis separately; at dpr 1, 1.25, 1.5 and 2 (by zoom), and at a fractional cell width. No column or row of cell-edge pixels may differ from its interpolated neighbors.
+- **Glyph grids:** no bleeding from neighboring glyphs.
+- **Tint:** tinted glyphs under SGR 30–37, 90–97, 256-color and true color, with bold, dim, inverse and invisible, and the minimum contrast ratio on and off, compared with xterm's own glyph color in the same cell.
 - **Frame and throttling probe:** a hidden canvas page's `requestAnimationFrame` rate (expected ≥ 50 per second) through bitmap frames, the only path canvas pages use (4.2), and the pixel it drew.
 
 The probe runs first in the build order. It first measured a transferred canvas too; transfer later failed on WebView2 (4.2) and was dropped.
@@ -367,6 +367,6 @@ Each step leaves the app working and the suites green:
 | WebView2 throttles the hidden pages anyway | Frozen-looking animations | The probe runs first; if needed, move pages on-screen at 1×1 px opacity 0, or add WebView2 flags as a second guard |
 | `transferControlToOffscreen` fails for a cross-origin sandboxed frame | No zero-copy path | Happened (out-of-process sandboxed iframes, 4.2): `ImageBitmap` frames are the only path, measured by the probe |
 | xterm's reflow or attribute handling drops `ExtendedAttrs` somewhere | Bindings lost in some edit | The binding patch tests cover every listed operation against the real core |
-| Per-cell foreground colours differ from xterm's glyph colours | Tinted glyphs mismatch neighbours | Colours come from xterm's own `CellColorResolver`; the tint self-test compares pixels |
+| Per-cell foreground colors differ from xterm's glyph colors | Tinted glyphs mismatch neighbors | Colors come from xterm's own `CellColorResolver`; the tint self-test compares pixels |
 | The vendored code drifts from upstream fixes | Missed bug fixes | `PATCHES.md` and one-concern commits; the fork before the beta release |
 | Large regions with many live canvases cost GPU time | Dropped frames | Upload only changed, visible canvases; cache meshes; measure in the self-test |

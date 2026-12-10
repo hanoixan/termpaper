@@ -21,9 +21,9 @@ interface IRestoreColorSet {
 
 
 /**
- * Termpaper: each colour transform's results (`ThemeService.transformRgb`), shared by every terminal
- * given the same function: a direct-mapped table of RGB_CACHE_SIZE slots, a colour in the slot its hash
- * picks (-1 for none), so many colours (an image in true colour cells) only replace each other's slots,
+ * Termpaper: each color transform's results (`ThemeService.transformRgb`), shared by every terminal
+ * given the same function: a direct-mapped table of RGB_CACHE_SIZE slots, a color in the slot its hash
+ * picks (-1 for none), so many colors (an image in true color cells) only replace each other's slots,
  * never empty the table, and a hit allocates nothing.
  */
 const RGB_CACHE_SIZE = 1 << 16;
@@ -102,16 +102,16 @@ export class ThemeService extends Disposable implements IThemeService {
   private _contrastCache: IColorContrastCache = new ColorContrastCache();
   private _halfContrastCache: IColorContrastCache = new ColorContrastCache();
   private _restoreColors!: IRestoreColorSet;
-  // Termpaper: the colour transform (Settings' colour override) and the colours shown, which are
+  // Termpaper: the color transform (Settings' color override) and the colors shown, which are
   // `_colors` (the theme with the program's OSC changes) through it. `_rgbCache` is the transform's
   // table of results (rgbCacheOf), shared with every terminal given the same transform.
   private _transform: ((rgb: number) => number) | undefined;
   private _rgbCache: IRgbCache | undefined;
   private _shown!: IColorSet;
 
-  /** The colours to draw: the theme's and the program's, through the colour transform. */
+  /** The colors to draw: the theme's and the program's, through the color transform. */
   public get colors(): ReadonlyColorSet { return this._shown; }
-  /** The theme's colours with the program's OSC changes, before the colour transform (what OSC reports). */
+  /** The theme's colors with the program's OSC changes, before the color transform (what OSC reports). */
   public get baseColors(): ReadonlyColorSet { return this._colors; }
 
   private readonly _onChangeColors = this.register(new EventEmitter<ReadonlyColorSet>());
@@ -214,9 +214,9 @@ export class ThemeService extends Disposable implements IThemeService {
   }
 
   /**
-   * Termpaper: every colour drawn goes through `transform` (0xRRGGBB to 0xRRGGBB), or none with
-   * undefined: the theme's, those a program set (OSC 4, 10, 11, 12) and true colour cells
-   * ({@link transformRgb}). The same function again changes nothing. It must be pure (a colour in gives the same colour out, always): its results are kept, shared by every terminal given it; a new behaviour needs a new function.
+   * Termpaper: every color drawn goes through `transform` (0xRRGGBB to 0xRRGGBB), or none with
+   * undefined: the theme's, those a program set (OSC 4, 10, 11, 12) and true color cells
+   * ({@link transformRgb}). The same function again changes nothing. It must be pure (a color in gives the same color out, always): its results are kept, shared by every terminal given it; a new behavior needs a new function.
    */
   public setColorTransform(transform: ((rgb: number) => number) | undefined): void {
     if (transform === this._transform) return;
@@ -227,8 +227,8 @@ export class ThemeService extends Disposable implements IThemeService {
   }
 
   /**
-   * Termpaper: the colours the program set (OSC 4, 10, 11, 12) and still has, as it set them (before
-   * the colour transform): each slot that differs from the theme's.
+   * Termpaper: the colors the program set (OSC 4, 10, 11, 12) and still has, as it set them (before
+   * the color transform): each slot that differs from the theme's.
    */
   public programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[] {
     const out: { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[] = [];
@@ -243,7 +243,7 @@ export class ThemeService extends Disposable implements IThemeService {
     return out;
   }
 
-  /** `rgb` (0xRRGGBB) through the colour transform, each colour computed once. */
+  /** `rgb` (0xRRGGBB) through the color transform, each color computed once. */
   public transformRgb(rgb: number): number {
     const transform = this._transform;
     const cache = this._rgbCache;
@@ -265,7 +265,7 @@ export class ThemeService extends Disposable implements IThemeService {
     return a === 0xFF ? channels.toColor(r, g, b) : channels.toColor(r, g, b, a);
   }
 
-  /** The colours shown made again from `_colors`; the contrast caches, made for the old ones, cleared. */
+  /** The colors shown made again from `_colors`; the contrast caches, made for the old ones, cleared. */
   private _publish(): void {
     const base = this._colors;
     const t = (c: IColor): IColor => this._transformColor(c);

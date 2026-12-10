@@ -68,7 +68,7 @@ static const char *name_of(char ch) {
     case ' ': return "nothing";     default: return NULL;
     }
 }
-static const char *colour_of(char ch) {
+static const char *color_of(char ch) {
     switch (ch) {
     case '#': return "37"; case '.': return "90"; case '+': return "33"; case '>': return "97"; case '~': return "34";
     case '@': return "97"; case 'g': return "32"; case 'o': return "31"; case 'r': return "33"; case '!': return "35";
@@ -397,7 +397,7 @@ static void draw(termpaper_t *tp, int up) {
     else fputs("\r", stdout);
     for (int y = 0; y < g.h; y++) {
         int lit = -1, now;
-        const char *colour = NULL;
+        const char *color = NULL;
         for (int x = 0; x < g.w; x++) {
             char ch = cell(x, y, &now);
             if (now != lit) {
@@ -405,9 +405,9 @@ static void draw(termpaper_t *tp, int up) {
                 fputs(now ? "\x1b[22m" : "\x1b[2m", stdout);
                 lit = now;
             }
-            if (!colour || strcmp(colour, colour_of(ch))) {
-                colour = colour_of(ch);
-                printf("\x1b[%sm", colour);
+            if (!color || strcmp(color, color_of(ch))) {
+                color = color_of(ch);
+                printf("\x1b[%sm", color);
             }
             putchar(ch);
         }
@@ -515,7 +515,7 @@ int main(int argc, char **argv) {
     termpaper_on_input(tp, ex_on_key, NULL);
     if (play(tp) == 0) ex_printf("\r\n%s\r\n", g.over);
     else ex_write("\r\n");  /* Ctrl+C: the shell's prompt on a line of its own */
-    ex_write("\x1b[0m");    /* on every way out: no colour left on the prompt */
+    ex_write("\x1b[0m");    /* on every way out: no color left on the prompt */
     termpaper_close(tp);
     return 0;
 }

@@ -58,7 +58,7 @@ def _win_readable(stream, timeout_s: float) -> bool:
 
 def _console_has_char(kernel32, handle: int, timeout_s: float) -> bool:
     """Whether the console input buffer holds a character to read within `timeout_s`. The buffer is
-    signalled by any record (a key's release, focus, the mouse, a resize), and a read blocks until a key
+    signaled by any record (a key's release, focus, the mouse, a resize), and a read blocks until a key
     press with a character, so only that counts: records before it are taken out of the way."""
     from ctypes import wintypes
 
@@ -160,7 +160,7 @@ class InputScanner:
                     else:
                         self._state = "keys"
                     continue
-                # Cancelled: the message is dropped and this character is parsed afresh.
+                # Canceled: the message is dropped and this character is parsed afresh.
                 self._body, self._length, self._state = [], 0, "keys"
                 i -= 1
                 continue

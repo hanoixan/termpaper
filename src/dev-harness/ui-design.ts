@@ -2,7 +2,7 @@
  * The dev harness's reads of the UI design (harness/checks/ui-design.json), through the page's own events,
  * with no window focused:
  * - `ui.design`: the title bar's buttons, the tabs' shape, gap, corner, width, fonts and lines, their
- *   ellipses, height and close button, each tab's shell icon left of its title (the selected tab's too), its outline and pane bar's colour, the
+ *   ellipses, height and close button, each tab's shell icon left of its title (the selected tab's too), its outline and pane bar's color, the
  *   strip's height, and Settings' pane bar and tab rows.
  * - `tab.hover`: View tab on hover: a move onto a tab, off the strip, and the strip scrolled under a still
  *   mouse, with the timings.
@@ -122,7 +122,7 @@ export function designMetrics() {
       title: parseFloat(getComputedStyle(title).fontSize),
       titleShown: shown(title),
       // The shell's icon: shown, loaded, the tab's first child, left of the title (when there is one), the close
-      // button's size, and centred in the tab as the close button is; its alt the shell's name.
+      // button's size, and centered in the tab as the close button is; its alt the shell's name.
       icon: icon ? { width: r1(icon.getBoundingClientRect().width), loaded, alt: icon.alt } : null,
       iconOk: !!icon && !!close && shown(icon) && loaded && tab.firstElementChild === icon && icon.alt.length > 0
         && (!shown(title) || icon.getBoundingClientRect().right <= title.getBoundingClientRect().left + 0.5)
@@ -153,19 +153,19 @@ export function designMetrics() {
   // Both upper corners round (Tab corner round, 6 px by default), the lower ones square.
   const corners = [cs.borderBottomLeftRadius, cs.borderBottomRightRadius];
   // The selected tab's outline (its ::before): top and sides, none at the bottom, its corner, in the focused
-  // pane's line (its ::after): the same width, style and colour.
+  // pane's line (its ::after): the same width, style and color.
   const ring = active ? getComputedStyle(active, '::before') : null;
   const ringWidths = ring ? [ring.borderTopWidth, ring.borderLeftWidth, ring.borderRightWidth, ring.borderBottomWidth].map((w) => parseFloat(w)) : [];
   const outline = ring && active ? {
     widths: ringWidths,
     style: ring.borderTopStyle,
-    colour: ring.borderTopColor,
+    color: ring.borderTopColor,
     radius: ring.borderTopRightRadius,
     radiusLeft: ring.borderTopLeftRadius,
   } : null;
   const focusedPane = document.querySelector<HTMLElement>('.tab-content:not([style*="display: none"]) .split-view-leaf-focused');
   const paneRing = focusedPane ? getComputedStyle(focusedPane, '::after') : null;
-  const paneLine = paneRing ? { width: parseFloat(paneRing.borderTopWidth), style: paneRing.borderTopStyle, colour: paneRing.borderTopColor } : null;
+  const paneLine = paneRing ? { width: parseFloat(paneRing.borderTopWidth), style: paneRing.borderTopStyle, color: paneRing.borderTopColor } : null;
   const settings = getSettings();
   const wantTab = tabHeight(settings.tabTitleSizePt);
   // Tab margin: the room above the tabs and left of the first; Tab corner round: their upper corners.
@@ -181,14 +181,14 @@ export function designMetrics() {
     const r = getComputedStyle(tab, '::before');
     const w = [r.borderTopWidth, r.borderLeftWidth, r.borderRightWidth, r.borderBottomWidth].map((v) => parseFloat(v));
     return { ok: w.slice(0, 3).every((v) => v === 1) && w[3] === 0 && r.borderTopStyle === 'solid' && r.borderTopRightRadius === cs.borderTopRightRadius
-      && r.borderTopLeftRadius === cs.borderTopLeftRadius, colour: r.borderTopColor };
+      && r.borderTopLeftRadius === cs.borderTopLeftRadius, color: r.borderTopColor };
   };
   const outlineOk = !!outline && !!paneLine && outline.widths.slice(0, 3).every((v) => v === paneLine.width) && outline.widths[3] === 0
     && [ring!.borderLeftStyle, ring!.borderRightStyle, outline.style].every((v) => v === paneLine.style) && ring!.borderBottomStyle === 'none'
-    && [ring!.borderLeftColor, ring!.borderRightColor, outline.colour].every((v) => v === paneLine.colour) && outline.radius === cs.borderTopRightRadius
+    && [ring!.borderLeftColor, ring!.borderRightColor, outline.color].every((v) => v === paneLine.color) && outline.radius === cs.borderTopRightRadius
     && outline.radiusLeft === cs.borderTopLeftRadius;
   const activeBackground = active ? getComputedStyle(active).backgroundColor : '';
-  const othersOutlineOk = !!active && others.every((t) => ringOf(t).ok && ringOf(t).colour === activeBackground);
+  const othersOutlineOk = !!active && others.every((t) => ringOf(t).ok && ringOf(t).color === activeBackground);
   // The close button's room: the tab within its padding.
   const closeRoom = wantTab - 3;
   return {
@@ -923,7 +923,7 @@ export async function tabDrag(params: Record<string, unknown>) {
   };
 }
 
-/** `rgb(r, g, b)` or `#rrggbb` (a computed colour or a token's value) as `#rrggbb`, or null. */
+/** `rgb(r, g, b)` or `#rrggbb` (a computed color or a token's value) as `#rrggbb`, or null. */
 function hexOf(value: string): string | null {
   const v = value.trim();
   if (parseHex(v)) return v.toLowerCase();
@@ -938,7 +938,7 @@ function paneBackground(): string | null {
   return leaf ? hexOf(getComputedStyle(leaf).backgroundColor) : null;
 }
 
-/** The mode the app says now and the platform's chrome colour for it (window_platform's `chrome`). */
+/** The mode the app says now and the platform's chrome color for it (window_platform's `chrome`). */
 async function appChrome(): Promise<{ theme: string | null; active: string | null }> {
   const platform = await invoke<{ chrome?: { theme?: string; active?: string | null } }>('window_platform');
   return { theme: platform.chrome?.theme ?? null, active: platform.chrome?.active ?? null };
@@ -955,7 +955,7 @@ function themeReading(root: HTMLElement, platform: string | null): ThemeReading 
   const back = document.getElementById('termpaper-root');
   const set = getSettings().windowChromeColor;
   return {
-    // A strip that draws no background of its own (Windows' Mica) shows the chrome's colour by its token.
+    // A strip that draws no background of its own (Windows' Mica) shows the chrome's color by its token.
     bar: drawn ?? hexOf(root.style.getPropertyValue('--tp-chrome-bar')),
     button: button ? getComputedStyle(button).color : null,
     background: back ? getComputedStyle(back).backgroundColor : null,
@@ -973,7 +973,7 @@ function themeReading(root: HTMLElement, platform: string | null): ThemeReading 
  * Settings panel is drawn in the palette's mantle and text; the panes' background is the mode's scheme's;
  * each content frame's color-scheme is the mode. The tab strip's bar, a window button's icon and the
  * window's background are read too, and once read in the other mode as well, each must differ from that
- * reading (`followsOk`, theme-follows.ts): a platform's chrome colour that stays in one mode fails it.
+ * reading (`followsOk`, theme-follows.ts): a platform's chrome color that stays in one mode fails it.
  */
 export async function themeLook() {
   const root = document.documentElement;
@@ -992,10 +992,10 @@ export async function themeLook() {
   const panelOk = !panel || (hexOf(getComputedStyle(panel).backgroundColor) === token('mantle') && hexOf(getComputedStyle(panel).color) === token('text'));
   const theme = root.dataset.theme ?? null;
   const setting = getSettings().theme;
-  const { theme: app, active: platformColour } = await appChrome();
+  const { theme: app, active: platformColor } = await appChrome();
   const frames = [...document.querySelectorAll<HTMLIFrameElement>('iframe[data-tp-color-scheme]')];
   const pane = paneBackground();
-  const reading = themeReading(root, platformColour);
+  const reading = themeReading(root, platformColor);
   const other = theme === 'light' ? readIn.dark : theme === 'dark' ? readIn.light : undefined;
   const stuck = other ? themeNotFollowing(reading, other) : [];
   if (theme) readIn[theme] = reading;
@@ -1022,7 +1022,7 @@ export async function themeLook() {
 
 /**
  * `ui.themeOsSwitch`: under System, the platform's mode switched as the app tells it (`platform-chrome` to
- * this window, the other mode, the platform's colours none), read, then the app's own state sent back and
+ * this window, the other mode, the platform's colors none), read, then the app's own state sent back and
  * read again. The window follows each: its root's mode, its palette's base, its panes' background.
  */
 export async function themeOsSwitch() {

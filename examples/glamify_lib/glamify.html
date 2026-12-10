@@ -25,7 +25,7 @@
     const g = 8 + (i - 232) * 10;
     return `rgb(${g},${g},${g})`;
   }
-  function colour(c, fallback) {
+  function color(c, fallback) {
     if (!c) return fallback || INK;
     if (c & 0x1000000) return '#' + (c & 0xffffff).toString(16).padStart(6, '0');
     return palette(c - 1);
@@ -101,7 +101,7 @@
     ctx.lineJoin = 'round';
     ctx.stroke();
   }
-  function gaugeColour(f) {
+  function gaugeColor(f) {
     const hue = 140 - 140 * Math.min(1, Math.max(0, f));
     return `hsl(${hue},70%,58%)`;
   }
@@ -146,7 +146,7 @@
           ctx.fillStyle = 'rgba(255,255,255,0.08)';
           ctx.fill();
           rr(fx, mid - bh / 2, Math.max(bh, bw * frac), bh, bh / 2);
-          ctx.fillStyle = gaugeColour(frac);
+          ctx.fillStyle = gaugeColor(frac);
           ctx.fill();
           return;
         }
@@ -168,14 +168,14 @@
         }
         let tx = fx;
         if (j === m.fields.length - 1 || cell.fg) {
-          // A coloured or last column: a dot of its colour first, as a file manager's icon.
-          const r = CH * 0.16, col = colour(cell.fg, accent(f.left));
+          // A colored or last column: a dot of its color first, as a file manager's icon.
+          const r = CH * 0.16, col = color(cell.fg, accent(f.left));
           ctx.fillStyle = col;
           rr(tx, mid - r * 1.2, r * 2.6, r * 2.4, r * 0.6);
           ctx.fill();
           tx += r * 3.6;
         }
-        text(cell.text, tx, mid, room - (tx - fx), { color: colour(cell.fg), weight: cell.at & 1 ? 650 : 400 });
+        text(cell.text, tx, mid, room - (tx - fx), { color: color(cell.fg), weight: cell.at & 1 ? 650 : 400 });
       });
     });
   }
@@ -207,9 +207,9 @@
       ctx.stroke();
       const next = m.items[i + 1];
       const isDir = next && next.depth > item.depth;
-      if (isDir) folder(x + CH * 0.1, y, colour(item.fg, '#7aa2ff'));
-      else file(x + CH * 0.1, y, colour(item.fg, accent(item.name.split('.').pop())));
-      text(item.name, x + CH * 0.95, y, w - (x - x0) - CH, { color: colour(item.fg), weight: isDir ? 600 : 400 });
+      if (isDir) folder(x + CH * 0.1, y, color(item.fg, '#7aa2ff'));
+      else file(x + CH * 0.1, y, color(item.fg, accent(item.name.split('.').pop())));
+      text(item.name, x + CH * 0.95, y, w - (x - x0) - CH, { color: color(item.fg), weight: isDir ? 600 : 400 });
       ctx.globalAlpha = 1;
     });
   }
@@ -282,12 +282,12 @@
         text(ref, x + CW * 0.6, mid, undefined, { weight: 650, size: FS * 0.78, color: '#10131c' });
         x += rw + CW * 0.5;
       });
-      if (row.text) text(row.text, x, mid, x0 + w - x - CW, { color: colour(row.fg) });
+      if (row.text) text(row.text, x, mid, x0 + w - x - CW, { color: color(row.fg) });
     });
   }
 
   // ---- diagrams --------------------------------------------------------------------------------------
-  // Each box-drawing character joins its cell's centre to some of its edges: up, right, down, left.
+  // Each box-drawing character joins its cell's center to some of its edges: up, right, down, left.
   const JOIN = {};
   const add = (chars, u, r, d, l, heavy) => { for (const ch of chars) JOIN[ch] = [u, r, d, l, heavy]; };
   add('─━┄┅┈┉╴╶', 0, 1, 0, 1); add('│┃┆┇┊┋╵╷', 1, 0, 1, 0);
@@ -390,9 +390,9 @@
           !(row[c2] in ARROW && (join(r, c2 - 1) || join(r, c2 + 1)))) { s += row[c2] === '\0' ? '' : row[c2]; c2++; }
         s = s.trim();
         if (s) {
-          const fg = runColour(m.runs[r], c);
+          const fg = runColor(m.runs[r], c);
           ctx.globalAlpha = ease((t - 150) / 400);
-          text(s, x0 + c * CW, y0 + (r + 0.5) * CH, (c2 - c + 1) * CW, { color: colour(fg), weight: 500 });
+          text(s, x0 + c * CW, y0 + (r + 0.5) * CH, (c2 - c + 1) * CW, { color: color(fg), weight: 500 });
           ctx.globalAlpha = 1;
         }
         c = c2;
@@ -419,7 +419,7 @@
       return false;
     }
   }
-  function runColour(runs, c) {
+  function runColor(runs, c) {
     for (const run of runs || []) if (c >= run[0] && c < run[0] + run[1]) return run[2];
     return 0;
   }
@@ -435,8 +435,8 @@
     ctx.fill();
     const fw = Math.max(bh, (w - 4) * frac);
     const grad = ctx.createLinearGradient(x0, 0, x0 + w, 0);
-    grad.addColorStop(0, gaugeColour(0));
-    grad.addColorStop(1, gaugeColour(frac));
+    grad.addColorStop(0, gaugeColor(0));
+    grad.addColorStop(1, gaugeColor(frac));
     rr(x0 + 2, mid - bh / 2, fw, bh, bh / 2);
     ctx.fillStyle = grad;
     ctx.fill();
@@ -447,7 +447,7 @@
     m.values.forEach((v, i) => {
       const y = y0 + i * CH, frac = (v / max) * ease((t - i * 40) / 500);
       const bw = Math.max(CH * 0.3, g.cols * CW * frac), bh = CH * 0.64;
-      const col = colour(m.fgs[i], ACCENTS[i % ACCENTS.length]);
+      const col = color(m.fgs[i], ACCENTS[i % ACCENTS.length]);
       const grad = ctx.createLinearGradient(x0, 0, x0 + bw, 0);
       grad.addColorStop(0, col);
       grad.addColorStop(1, 'rgba(255,255,255,0.85)');
@@ -461,7 +461,7 @@
   function spark(g, x0, y0, t) {
     const m = g.model, w = g.cols * CW, h = CH * 0.9, top = y0 + CH * 0.05;
     const pts = m.values.map((v, i) => [x0 + (i + 0.5) * (w / m.values.length), top + h - (v / 8) * h * ease(t / 600)]);
-    const col = colour(m.fg, '#5fd4c4');
+    const col = color(m.fg, '#5fd4c4');
     ctx.beginPath();
     pts.forEach(([x, y], i) => {
       if (!i) { ctx.moveTo(x, y); return; }

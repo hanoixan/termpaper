@@ -1,6 +1,6 @@
 import { Terminal } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
-import { applyPaneBackgrounds, getSettings, paneColour, terminalColorTransform, updateSetting } from './settings';
+import { applyPaneBackgrounds, getSettings, paneColor, terminalColorTransform, updateSetting } from './settings';
 import { holdDragCursor } from './drag-cursor';
 import { log } from './log';
 import { timed, traceTerminal } from './frame-trace';
@@ -277,7 +277,7 @@ export class MiniSplit {
     return this.term;
   }
 
-  /** Open or close it to match the pane's scroll position and the setting; an open one takes the pane's font and colours. */
+  /** Open or close it to match the pane's scroll position and the setting; an open one takes the pane's font and colors. */
   update(): void {
     timed('miniSplit', () => this.follow());
   }
@@ -292,8 +292,8 @@ export class MiniSplit {
       own.fontSize = main.fontSize;
       own.theme = main.theme;
       this.term.setColorTransform(terminalColorTransform());
-      // The pane's colour as shown (Color override applied), or clear over the background webpage.
-      if (this.box) this.box.style.backgroundColor = paneColour(this.box);
+      // The pane's color as shown (Color override applied), or clear over the background webpage.
+      if (this.box) this.box.style.backgroundColor = paneColor(this.box);
     }
     const setting = off ? 0 : getSettings().miniSplitRows;
     let rows = miniSplitRowsFor(setting, this.main.rows);
@@ -404,7 +404,7 @@ export class MiniSplit {
 
     const box = document.createElement('div');
     box.className = 'mini-split';
-    box.style.backgroundColor = paneColour(this.host);
+    box.style.backgroundColor = paneColor(this.host);
     const inner = document.createElement('div');
     inner.className = 'mini-split-inner';
     box.appendChild(inner);
@@ -489,7 +489,7 @@ export class MiniSplit {
     this.main.options.scrollOnUserInput = false;
     if (hadFocus) term.focus();
     this.place();
-    // The colours the program set in the pane (OSC 4, 10, 11, 12) go first: the serializer writes none,
+    // The colors the program set in the pane (OSC 4, 10, 11, 12) go first: the serializer writes none,
     // and the strip would draw the theme's. Set as the program set them, the overrides go on top.
     const fill = programColorSequence(this.main.programColors()) + this.serializer.serialize({ scrollback: 0 });
     timed('miniFill', () => term.write(fill, () => {

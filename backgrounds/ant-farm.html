@@ -62,8 +62,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -366,7 +366,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -870,7 +870,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1102,7 +1102,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1338,8 +1338,8 @@ vec3 curl(vec3 p) {
 // ---- end of the kit ----
 // (The shaders' hashes and noise are the kit's, hashed as integers.)
 const NOISE = Kit.glsl.noise;
-// An ant farm: a formicarium of two panes of glass a few millimetres apart with soil between, on a desk,
-// seen side on. Everything is in centimetres: the glass's inside is 24 wide, its soil about 11.5 deep.
+// An ant farm: a formicarium of two panes of glass a few millimeters apart with soil between, on a desk,
+// seen side on. Everything is in centimeters: the glass's inside is 24 wide, its soil about 11.5 deep.
 //
 // The colony is planned from the seed and its number (a new one each time one dies out), as the plant's
 // life is: a founding queen digs a shaft and a chamber and lays her first eggs; each egg's day is the
@@ -1367,7 +1367,7 @@ const MAX_SPRITES = 2600, MAX_PIECES = 3000;
 /** The colony's days in the plan's tables. */
 const DT = 0.25;
 
-// The species: their workers' length (cm), the queen's, how polymorphic, their colours (head, mesosoma,
+// The species: their workers' length (cm), the queen's, how polymorphic, their colors (head, mesosoma,
 // gaster, legs: albedo), their pupae (in cocoons or naked), their diet, their laying rate (eggs a day at
 // most) and their pace (cm a second).
 const SPECIES = [
@@ -1378,8 +1378,8 @@ const SPECIES = [
   { name: 'Pogonomyrmex', len: 0.55, queen: 0.98, poly: 0.08, head: [0.42, 0.13, 0.05], meso: [0.44, 0.14, 0.055], gaster: [0.38, 0.12, 0.05], legs: [0.4, 0.15, 0.07], pupa: 'naked', diet: 'seeds', rmax: [2.4, 3.4], speed: 1.25 },
 ];
 const SOILS = {
-  // Three colours (the soil's body, its dark minerals and its light ones), its grain size (cm), how many
-  // pebbles, how much organic matter (roots, fibres).
+  // Three colors (the soil's body, its dark minerals and its light ones), its grain size (cm), how many
+  // pebbles, how much organic matter (roots, fibers).
   loam: { a: [0.3, 0.21, 0.14], b: [0.14, 0.1, 0.07], c: [0.52, 0.43, 0.33], grain: 0.055, pebbles: 0.11, organic: 0.6 },
   sand: { a: [0.74, 0.6, 0.42], b: [0.5, 0.38, 0.25], c: [0.93, 0.87, 0.75], grain: 0.045, pebbles: 0.05, organic: 0 },
   clay: { a: [0.6, 0.3, 0.17], b: [0.4, 0.18, 0.1], c: [0.76, 0.48, 0.32], grain: 0.03, pebbles: 0.06, organic: 0.1 },
@@ -1769,7 +1769,7 @@ vec2 toClip(vec2 cm) { return (uOrigin.xy + cm * uOrigin.z) / uFull * 2.0 - 1.0;
 // The tunnels' mask: each piece of the nest (a capsule, or a chamber's ellipse with a flat floor) as a
 // soft field, 0.5 at its wall; the most of all. R: inside; G: a chamber's; B: fresh-dug.
 const MASK_VS = `
-in vec4 aA; // a.xy, b.xy (capsule) or centre.xy, radii.xy (chamber)
+in vec4 aA; // a.xy, b.xy (capsule) or center.xy, radii.xy (chamber)
 in vec4 aB; // radius, kind (0 capsule, 1 chamber), fresh, tilt
 out vec2 vP;
 flat out vec4 vA, vB;
@@ -1841,12 +1841,12 @@ vec4 grains(vec2 p) {
   }
   return vec4(sqrt(d2) - sqrt(d1), id, best);
 }
-vec3 soilColour(vec2 p, float px) {
+vec3 soilColor(vec2 p, float px) {
   float g = uSoilK.x;
   float big = fbm2(p * vec2(0.35, 0.9));
   float mid = noise2(p * 2.3);
   vec3 col = mix(uSoilA, uSoilB, smoothstep(0.35, 0.75, big) * 0.6);
-  // Layered sand: bands of coloured sand with wavy edges.
+  // Layered sand: bands of colored sand with wavy edges.
   if (uSoilK.w > 0.5) {
     float band = p.y * 0.55 + 0.6 * fbm2(vec2(p.x * 0.18, p.y * 0.1)) + 0.15 * sin(p.x * 0.4);
     float k = floor(band);
@@ -1856,7 +1856,7 @@ vec3 soilColour(vec2 p, float px) {
     col *= 1.0 - 0.18 * smoothstep(0.92, 1.0, fract(band));
   }
   col *= 0.85 + 0.3 * mid;
-  // Grains, where they are big enough to see; their crevices dark, each its own colour, lit from above.
+  // Grains, where they are big enough to see; their crevices dark, each its own color, lit from above.
   vec4 gr = grains(p / g);
   float seen = smoothstep(0.6, 2.2, g / px);
   vec3 gc = gr.y < 0.6 ? col * (0.9 + 0.2 * hash11(gr.y * 91.0)) : gr.y < 0.86 ? mix(col, uSoilB, 0.6) : gr.y < 0.97 ? mix(col, uSoilC, 0.45) : mix(uSoilC, vec3(0.86, 0.83, 0.78), 0.35);
@@ -1865,7 +1865,7 @@ vec3 soilColour(vec2 p, float px) {
   col = mix(col * 0.92, grained, seen);
   // Quartz glints.
   col += seen * step(0.992, gr.y) * smoothstep(0.25, 0.0, length(gr.zw)) * 0.16 * uLamp;
-  // Organic: dark fibres and roots.
+  // Organic: dark fibers and roots.
   if (uSoilK.z > 0.0) {
     float f = abs(noise2(p * vec2(1.1, 2.6) + 3.0) - 0.5);
     float root = smoothstep(0.018, 0.004, f) * smoothstep(0.55, 0.75, noise2(p * 0.4 + 11.0));
@@ -2011,7 +2011,7 @@ void main() {
     col = mix(col, f.rgb * light, f.a);
   } else {
     // The soil, and the nest dug in it.
-    vec3 soil = soilColour(p, pxCm) * light;
+    vec3 soil = soilColor(p, pxCm) * light;
     // Damp patches against the glass, and the surface's own crumbs.
     float damp = smoothstep(0.55, 0.8, fbm2(p * 0.22 + 4.0));
     soil *= 1.0 - 0.28 * damp;
@@ -2025,7 +2025,7 @@ void main() {
       // reaching it from the front; loose crumbs on the floor.
       float lipShade = 1.0 - smoothstep(0.3, 0.75, maskAt(p + vec2(0.06, 0.2), 0.0).r);
       float open = maskAt(p, 3.0).r;
-      vec3 back = mix(soilColour(p * 1.3 + 13.0, pxCm * 1.3), uSoilA * (0.85 + 0.3 * noise2(p * 3.0)), 0.45) * light;
+      vec3 back = mix(soilColor(p * 1.3 + 13.0, pxCm * 1.3), uSoilA * (0.85 + 0.3 * noise2(p * 3.0)), 0.45) * light;
       back *= 0.2 + 0.16 * smoothstep(0.55, 0.95, open) + 0.06 * noise2(p * 1.5);
       back *= 1.0 - 0.6 * lipShade;
       float floorC = 1.0 - smoothstep(0.3, 0.75, maskAt(p - vec2(0.0, 0.14), 0.0).r);
@@ -2279,7 +2279,7 @@ void main() {
 }`;
 
 // The glass, over the farm: its reflections, dust, a smudge or two, condensation in the air above the
-// soil, and its edges; its tint the blend's (the constant colour).
+// soil, and its edges; its tint the blend's (the constant color).
 const GLASS_VS = `
 out vec2 vP;
 uniform vec4 uRect; // x0, y0, x1, y1 (cm)
@@ -2871,7 +2871,7 @@ Kit.start({
         drawnCounts = [ns, np];
 
         // The view: the glass and its frame filling the width, or the soil and the air above it the height,
-        // whichever is less; centred on what must show.
+        // whichever is less; centered on what must show.
         const scale = Math.min(k.width / VIEW_W, k.height / (VIEW_Y1 - VIEW_Y0));
         const origin = [k.width / 2, k.height / 2 - (VIEW_Y0 + VIEW_Y1) / 2 * scale];
         // ---- What it says of itself.

@@ -87,7 +87,7 @@ interface DropPane {
  * - `outside`: not over the window's page at all;
  * - `strip`: over its tab strip (or within the strip's slack above and below it);
  * - `pane`: in edge slice `edge` of pane `id`, which what is dragged would split;
- * - `centre`: in the middle of pane `id` (no slice): a drop there does nothing;
+ * - `center`: in the middle of pane `id` (no slice): a drop there does nothing;
  * - `self`: over what is dragged itself (the pane, or a pane of the tab dragged);
  * - `window`: in the window, over none of those (a divider, the title bar's buttons).
  */
@@ -95,7 +95,7 @@ type DropAt =
   | { kind: 'outside' }
   | { kind: 'strip' }
   | { kind: 'pane'; id: string; edge: Edge }
-  | { kind: 'centre'; id: string }
+  | { kind: 'center'; id: string }
   | { kind: 'self'; id: string }
   | { kind: 'window' };
 
@@ -108,7 +108,7 @@ export function dropAt(x: number, y: number, view: { width: number; height: numb
     if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) continue;
     if (pane.self) return { kind: 'self', id: pane.id };
     const edge = sliceAt(x, y, box);
-    return edge ? { kind: 'pane', id: pane.id, edge } : { kind: 'centre', id: pane.id };
+    return edge ? { kind: 'pane', id: pane.id, edge } : { kind: 'center', id: pane.id };
   }
   return { kind: 'window' };
 }

@@ -1,12 +1,12 @@
 import type { Terminal } from '@xterm/xterm';
 
-/** A colour as xterm's theme service keeps it: RGBA packed into one number. */
+/** A color as xterm's theme service keeps it: RGBA packed into one number. */
 interface PackedColor {
   rgba: number;
 }
 
 /**
- * What two GPU scenes read inside the vendored xterm, which no API gives: the theme's colours as the
+ * What two GPU scenes read inside the vendored xterm, which no API gives: the theme's colors as the
  * renderer blends them, whether the renderer counts the terminal focused, whether the cursor is drawn yet,
  * and every render, redraws included (Terminal.onRender skips the redraw-only renders canvas frames are).
  * Self-test code only, typed in this one place, so a fork that moves them (vendor/xterm/PATCHES.md) fails

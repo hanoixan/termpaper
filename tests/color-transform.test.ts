@@ -3,12 +3,12 @@ import { Terminal } from '@xterm/xterm';
 import { ThemeService } from 'browser/services/ThemeService';
 import { CellColorResolver } from 'browser/renderer/shared/CellColorResolver';
 import { CellData } from 'common/buffer/CellData';
-import { applyColours } from '../src/terminal';
+import { applyColors } from '../src/terminal';
 
-// The vendored xterm's colour transform (vendor/xterm/PATCHES.md, patch 25): Settings' colour overrides
-// on every colour a terminal draws.
+// The vendored xterm's color transform (vendor/xterm/PATCHES.md, patch 25): Settings' color overrides
+// on every color a terminal draws.
 
-/** xterm's colour modes (common/buffer/Constants.ts, a const enum the build leaves no trace of). */
+/** xterm's color modes (common/buffer/Constants.ts, a const enum the build leaves no trace of). */
 const Attributes = { CM_MASK: 0x3000000, CM_P16: 0x1000000, CM_P256: 0x2000000, CM_RGB: 0x3000000, RGB_MASK: 0xffffff } as const;
 
 /** A transform anyone can check by eye: every channel inverted. */
@@ -32,8 +32,8 @@ function themeService(theme: Record<string, string> = {}) {
   return { service, setTheme };
 }
 
-describe('the theme service colour transform', () => {
-  it('puts every colour shown through it, and keeps the colours before it', () => {
+describe('the theme service color transform', () => {
+  it('puts every color shown through it, and keeps the colors before it', () => {
     const { service } = themeService({ foreground: '#102030', background: '#405060', cursor: '#708090', red: '#cd0000', selectionBackground: '#203040' });
     service.setColorTransform(invert);
     const c = service.colors;
@@ -41,7 +41,7 @@ describe('the theme service colour transform', () => {
     expect(rgbOf(c.background)).toBe(invert(0x405060));
     expect(rgbOf(c.cursor)).toBe(invert(0x708090));
     expect(rgbOf(c.ansi[1]!)).toBe(invert(0xcd0000));
-    // The 256-colour palette (208 is #ff8700) and the greys.
+    // The 256-color palette (208 is #ff8700) and the grays.
     expect(rgbOf(c.ansi[208]!)).toBe(invert(0xff8700));
     expect(rgbOf(c.ansi[255]!)).toBe(invert(0xeeeeee));
     // The selection keeps its alpha, and its opaque blend is over the background shown.
@@ -52,7 +52,7 @@ describe('the theme service colour transform', () => {
     expect(rgbOf(service.baseColors.ansi[208]!)).toBe(0xff8700);
   });
 
-  it('puts the colours a program sets through it, after a theme change too', () => {
+  it('puts the colors a program sets through it, after a theme change too', () => {
     const { service, setTheme } = themeService({ foreground: '#ffffff' });
     service.setColorTransform(invert);
     service.modifyColors((colors) => {
@@ -67,7 +67,7 @@ describe('the theme service colour transform', () => {
     expect(rgbOf(service.colors.foreground)).toBe(0x000010);
   });
 
-  it('computes each true colour once, again only after the transform changes', () => {
+  it('computes each true color once, again only after the transform changes', () => {
     const { service } = themeService();
     const transform = vi.fn(invert);
     service.setColorTransform(transform);
@@ -92,7 +92,7 @@ describe('the theme service colour transform', () => {
   });
 });
 
-describe('the cell colour resolver', () => {
+describe('the cell color resolver', () => {
   const resolver = (service: ThemeService) => new CellColorResolver(
     {} as never,
     { rawOptions: { fontSize: 15 } } as never,
@@ -108,7 +108,7 @@ describe('the cell colour resolver', () => {
     return c;
   };
 
-  it('puts true colour cells through the transform, foreground and background', () => {
+  it('puts true color cells through the transform, foreground and background', () => {
     const { service } = themeService();
     service.setColorTransform(invert);
     const r = resolver(service);
@@ -118,7 +118,7 @@ describe('the cell colour resolver', () => {
     expect(r.result.bg & Attributes.RGB_MASK).toBe(invert(0x28a05a));
   });
 
-  it('leaves palette cells as indices (their colours are the theme\'s, already through it)', () => {
+  it('leaves palette cells as indices (their colors are the theme\'s, already through it)', () => {
     const { service } = themeService();
     service.setColorTransform(invert);
     const r = resolver(service);
@@ -128,7 +128,7 @@ describe('the cell colour resolver', () => {
   });
 });
 
-describe('a terminal with a colour transform', () => {
+describe('a terminal with a color transform', () => {
   const open = () => {
     window.matchMedia ??= (() => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })) as never;
     const host = document.createElement('div');
@@ -138,7 +138,7 @@ describe('a terminal with a colour transform', () => {
   };
   const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
 
-  it('takes one set before it is opened, and reports a program its own colours', async () => {
+  it('takes one set before it is opened, and reports a program its own colors', async () => {
     const { t, host } = open();
     t.setColorTransform(invert);
     t.open(host);
@@ -152,7 +152,7 @@ describe('a terminal with a colour transform', () => {
     host.remove();
   });
 
-  it('draws true colour through it in the DOM renderer', async () => {
+  it('draws true color through it in the DOM renderer', async () => {
     const { t, host } = open();
     t.open(host);
     t.setColorTransform(invert);
@@ -166,7 +166,7 @@ describe('a terminal with a colour transform', () => {
   });
 });
 
-describe('the colour transform, further', () => {
+describe('the color transform, further', () => {
   const resolver = (service: ThemeService) => new CellColorResolver(
     {} as never,
     { rawOptions: { fontSize: 15 } } as never,
@@ -178,7 +178,7 @@ describe('the colour transform, further', () => {
   const HAS_EXTENDED = 0x10000000;
   const INVERSE = 0x4000000;
 
-  it('puts a true colour underline (58;2) through it, in the resolver\'s ext', () => {
+  it('puts a true color underline (58;2) through it, in the resolver\'s ext', () => {
     const { service } = themeService();
     service.setColorTransform(invert);
     const c = CellData.fromCharData([0, 'x', 1, 'x'.charCodeAt(0)]);
@@ -191,7 +191,7 @@ describe('the colour transform, further', () => {
     expect(r.result.ext & Attributes.CM_MASK).toBe(Attributes.CM_RGB);
   });
 
-  it('keeps the inverse flag on a true colour cell, its colours through it', () => {
+  it('keeps the inverse flag on a true color cell, its colors through it', () => {
     const { service } = themeService();
     service.setColorTransform(invert);
     const c = CellData.fromCharData([0, 'x', 1, 'x'.charCodeAt(0)]);
@@ -204,25 +204,25 @@ describe('the colour transform, further', () => {
     expect(r.result.bg & Attributes.RGB_MASK).toBe(invert(0x28a05a));
   });
 
-  it('keeps many colours without starting again, shared by the terminals given the same transform', () => {
+  it('keeps many colors without starting again, shared by the terminals given the same transform', () => {
     const transform = vi.fn(invert);
     const a = themeService().service;
     const b = themeService().service;
     a.setColorTransform(transform);
     b.setColorTransform(transform);
     transform.mockClear();
-    // An image's worth of true colours: 20,000, more than any cap the cache had.
-    const colours = Array.from({ length: 20000 }, (_, i) => (i * 2654435761) & 0xffffff);
-    for (const c of colours) a.transformRgb(c);
+    // An image's worth of true colors: 20,000, more than any cap the cache had.
+    const colors = Array.from({ length: 20000 }, (_, i) => (i * 2654435761) & 0xffffff);
+    for (const c of colors) a.transformRgb(c);
     const first = transform.mock.calls.length;
     transform.mockClear();
-    for (const c of colours) expect(b.transformRgb(c)).toBe(invert(c));
-    // Only the colours whose slot another took are computed again.
+    for (const c of colors) expect(b.transformRgb(c)).toBe(invert(c));
+    // Only the colors whose slot another took are computed again.
     expect(transform.mock.calls.length).toBeLessThan(first * 0.2);
   });
 });
 
-describe('a terminal\'s reports and restores under a colour transform', () => {
+describe('a terminal\'s reports and restores under a color transform', () => {
   const open = () => {
     window.matchMedia ??= (() => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })) as never;
     const host = document.createElement('div');
@@ -249,7 +249,7 @@ describe('a terminal\'s reports and restores under a colour transform', () => {
     host.remove();
   });
 
-  it('puts back the theme\'s colours with OSC 104 and 110, still through it', async () => {
+  it('puts back the theme\'s colors with OSC 104 and 110, still through it', async () => {
     const { t, host } = open();
     await write(t, '\x1b]4;1;rgb:00/ff/00\x07\x1b]10;rgb:e0/b0/30\x07');
     expect(rgbOf(shown(t).ansi[1]!)).toBe(invert(0x00ff00));
@@ -261,23 +261,23 @@ describe('a terminal\'s reports and restores under a colour transform', () => {
     host.remove();
   });
 
-  it('keeps a program\'s colours when only the overrides change (applyColours), and drops them for a new theme', async () => {
+  it('keeps a program\'s colors when only the overrides change (applyColors), and drops them for a new theme', async () => {
     const { t, host } = open();
     const theme = { foreground: '#ffffff', background: '#000000', cursor: '#ffffff' };
     // As main.ts gives it: the theme as the terminal has it.
     t.options.theme = theme;
     await write(t, '\x1b]4;100;rgb:ff/40/c0\x07');
-    applyColours(t, { ...theme }, JSON.stringify(theme), (rgb) => rgb ^ 0x0f0f0f);
+    applyColors(t, { ...theme }, JSON.stringify(theme), (rgb) => rgb ^ 0x0f0f0f);
     expect(t.programColors()).toEqual([{ slot: 100, rgb: 0xff40c0 }]);
     expect(rgbOf(shown(t).ansi[100]!)).toBe(0xff40c0 ^ 0x0f0f0f);
     const other = { ...theme, foreground: '#eeeeee' };
-    applyColours(t, other, JSON.stringify(other), undefined);
+    applyColors(t, other, JSON.stringify(other), undefined);
     expect(t.programColors()).toEqual([]);
     t.dispose();
     host.remove();
   });
 
-  it('draws a true colour underline (58;2) through it in the DOM renderer', async () => {
+  it('draws a true color underline (58;2) through it in the DOM renderer', async () => {
     const { t, host } = open();
     await write(t, '\x1b[4m\x1b[58;2;18;52;86mU\x1b[0m');
     t.refresh(0, t.rows - 1);

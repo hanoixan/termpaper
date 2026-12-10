@@ -43,7 +43,7 @@ def stacks_path(tag: str) -> str:
 
 
 def picture(width: int = 64, height: int = 48) -> bytes:
-    """A small PNG: a colour gradient with a bright diagonal, so a picture shown wrong is easy to see."""
+    """A small PNG: a color gradient with a bright diagonal, so a picture shown wrong is easy to see."""
     rows = bytearray()
     for y in range(height):
         rows.append(0)  # filter: none

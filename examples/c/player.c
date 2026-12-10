@@ -273,7 +273,7 @@ int main(int argc, char **argv) {
     } else {
         error = play(tp, &m, name, path, mime, rows_wanted, loop);
     }
-    ex_write("\x1b[0m");  /* on every way out: no colour left on the prompt */
+    ex_write("\x1b[0m");  /* on every way out: no color left on the prompt */
     termpaper_close(tp);
     code = error ? ex_fail(PROGRAM, error) : 0;
     ex_free_error(error);

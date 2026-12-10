@@ -48,11 +48,11 @@ export class Probe {
    * and active tab hit (`selftest_frame_hits`).
    */
   frameHits(): Promise<unknown> {
-    const centre = (el: Element | null) => {
+    const center = (el: Element | null) => {
       const r = el!.getBoundingClientRect();
       return [r.left + r.width / 2, r.top + r.height / 2];
     };
-    const points = [centre(document.getElementById('titlebar-spacer')), centre(document.querySelector('.titlebar-tab.active'))];
+    const points = [center(document.getElementById('titlebar-spacer')), center(document.querySelector('.titlebar-tab.active'))];
     return invoke('selftest_frame_hits', { points });
   }
 

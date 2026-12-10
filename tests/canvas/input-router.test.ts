@@ -215,7 +215,7 @@ describe('InputRouter (RFC 9.11, spec 3)', () => {
     expect(seen).toEqual(['mousemove 5', 'mousemove 33', 'mousemove 34', 'mousedown 5', 'mouseup 5', 'click 5']);
   });
 
-  it('ends a capture whose pointer capture was lost, cancelling the drag on the page', () => {
+  it('ends a capture whose pointer capture was lost, canceling the drag on the page', () => {
     const t = setup();
     const a = t.canvas(1, 40, 40);
     t.texture(1, a, { rows: 2, cols: 4, interactive: true });
@@ -385,7 +385,7 @@ describe('InputRouter (RFC 9.11, spec 3)', () => {
     const cases: [string, number, number, TextureOptions, [number, number]][] = [
       // stretch 100 × 50 into 40 × 40: x / 0.4, y / 0.8
       ['stretch', 100, 50, { scale: 'stretch' }, [32.5, 31.25]],
-      // fill 80 × 20 into 40 × 40: scale 2, the image 160 wide, centred 60 px left of the rectangle
+      // fill 80 × 20 into 40 × 40: scale 2, the image 160 wide, centered 60 px left of the rectangle
       ['fill', 80, 20, { scale: 'fill' }, [36.5, 12.5]],
       // fit the source rectangle (10, 5) 20 × 20 into 40 × 40: scale 2, from its corner
       ['source rectangle', 40, 40, { x: 10, y: 5, w: 20, h: 20 }, [16.5, 17.5]],

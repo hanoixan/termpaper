@@ -70,7 +70,7 @@ describe('OscParser: the 65,536-byte limit is exact (RFC 3.5)', () => {
   });
 });
 
-describe('OscParser: cancelling a message (ECMA-48 / DEC parser model)', () => {
+describe('OscParser: canceling a message (ECMA-48 / DEC parser model)', () => {
   it('CAN or SUB inside a message drops it; what follows is text', () => {
     expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x18after\x07'])).toBe('after\x07');
     expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x1aafter'])).toBe('after');

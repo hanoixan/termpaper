@@ -1,6 +1,6 @@
 /**
  * The pane menu opens at a Shift+right click in a pane, at the pointer (the press never reaching the program),
- * or at the menu key, centred in the pane; never at a plain right click, which is the terminal's. The pane's
+ * or at the menu key, centered in the pane; never at a plain right click, which is the terminal's. The pane's
  * gear opens its Pane Settings. Real panes (xterm in jsdom), with the backend's commands answered here.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -57,14 +57,14 @@ const choose = (label: string) => [...menu()!.querySelectorAll<HTMLElement>('.sp
 
 describe('placeMenu', () => {
   const view = { width: 1000, height: 800 };
-  it('puts the menu at the click, or centred in the pane', () => {
+  it('puts the menu at the click, or centered in the pane', () => {
     expect(placeMenu({ at: { x: 30, y: 40 } }, { width: 160, height: 100 }, view)).toEqual({ x: 30, y: 40 });
-    expect(placeMenu({ centreIn: { left: 100, top: 50, width: 400, height: 300 } }, { width: 160, height: 100 }, view)).toEqual({ x: 220, y: 150 });
+    expect(placeMenu({ centerIn: { left: 100, top: 50, width: 400, height: 300 } }, { width: 160, height: 100 }, view)).toEqual({ x: 220, y: 150 });
   });
   it('keeps it inside the window, 4 px in', () => {
     expect(placeMenu({ at: { x: 990, y: 790 } }, { width: 160, height: 100 }, view)).toEqual({ x: 836, y: 696 });
-    expect(placeMenu({ centreIn: { left: 900, top: 700, width: 100, height: 100 } }, { width: 160, height: 300 }, view)).toEqual({ x: 836, y: 496 });
-    expect(placeMenu({ centreIn: { left: 0, top: 0, width: 60, height: 40 } }, { width: 160, height: 300 }, view)).toEqual({ x: 4, y: 4 });
+    expect(placeMenu({ centerIn: { left: 900, top: 700, width: 100, height: 100 } }, { width: 160, height: 300 }, view)).toEqual({ x: 836, y: 496 });
+    expect(placeMenu({ centerIn: { left: 0, top: 0, width: 60, height: 40 } }, { width: 160, height: 300 }, view)).toEqual({ x: 4, y: 4 });
   });
 });
 
@@ -279,7 +279,7 @@ describe('the pane menu', () => {
     textarea.dispatchEvent(e);
     expect(shown()).toBe(true);
     expect(e.defaultPrevented).toBe(true);
-    // Centred in the pane: the key has no pointer.
+    // Centered in the pane: the key has no pointer.
     expect([menu()!.style.left, menu()!.style.top]).toEqual(['170px', '200px']);
     hidePaneMenu();
     // Once: the next right click is the terminal's again.

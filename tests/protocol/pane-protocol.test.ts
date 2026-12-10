@@ -589,7 +589,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     expect(t.order[t.order.length - 1]).toBe('end:AAAAAA:prompt');
   });
 
-  it('holds later reads too, and their acknowledgements (afterFeed), until the answer', async () => {
+  it('holds later reads too, and their acknowledgments (afterFeed), until the answer', async () => {
     const t = heldPane();
     const acked: string[] = [];
     t.p.feed(enc('\x1b]1338;sc;k=AAAAAA\x07'));

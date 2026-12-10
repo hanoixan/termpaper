@@ -1,6 +1,6 @@
 /* The title bar: tabs, the + and [+] buttons and their shell list, the shell picker, tooltips, window buttons, tab drags. */
 
-/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A button's width: Termpaper's
+/* Custom title bar, in the chrome's colors (--tp-chrome-*, src/chrome.ts). A button's width: Termpaper's
    own (.titlebar-btn, the window sets and settings buttons'). The gap between the window sets and settings
    buttons and the window buttons is one of them, beside Termpaper's window buttons and DWM's alike (DWM's
    are 46 px: a gap of one of those, the frame's default on Windows, left the groups as far apart as before). */
@@ -16,7 +16,7 @@
 }
 
 /* The tabs: Settings' Tab margin (--tp-tab-gap, 4 px by default) of the bar above them and left of the
-   first, flush with the bar's bottom, where the selected tab meets its pane bar in the same colour. The
+   first, flush with the bar's bottom, where the selected tab meets its pane bar in the same color. The
    tokens are set on the root by tab-look.ts; the fallbacks here are its defaults. */
 #titlebar-tabs {
   display: flex;
@@ -74,7 +74,7 @@
 .titlebar-tab.active { background: var(--tp-chrome-tab-active); color: var(--tp-chrome-text); }
 /* Each tab's outline round its top and sides, following its corner, open along its bottom, where the
    selected tab runs on into its pane bar. The selected tab's is the focused pane's line (tokens.css
-   --tp-focus-line-*: its width, style and colour); every other tab's 1 px solid in the selected tab's
+   --tp-focus-line-*: its width, style and color); every other tab's 1 px solid in the selected tab's
    background. A border of a box of its own over the tab, inside its overflow's clip (the tab's right border
    is the separator). */
 .titlebar-tab { position: relative; }
@@ -288,7 +288,7 @@ html.tp-frame-macos #titlebar-settings-gap, html.tp-frame-linux #titlebar-settin
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
 }
-/* Termpaper's window buttons, on every platform (the user's, hand check 6): each 28 px wide, centred on
+/* Termpaper's window buttons, on every platform (the user's, hand check 6): each 28 px wide, centered on
    its icon, their edges touching; the close icon where 46 px buttons had it, 23 px from the window's
    right, so the close button runs 9 to 37 px from it. The 9 px past it is plain title bar
    (#titlebar-edge): it drags the window, and the resize border is there where the system gives one. */
@@ -351,11 +351,11 @@ html.tp-bar-hidden.tp-frame-windows #titlebar { padding-right: 0; }
 html.tp-frame-system #titlebar-controls { display: none; }
 html.tp-frame-system #titlebar { box-sizing: border-box; padding-left: var(--tp-frame-left, 0px); padding-right: var(--tp-frame-right, 0px); }
 /*
- * Windows: the strip in the title row's colour (or Mica), the active tab Termpaper's; the tabs from the
+ * Windows: the strip in the title row's color (or Mica), the active tab Termpaper's; the tabs from the
  * window's top, under the page's resize band; the empty space a real caption (the strip's own, its padding
  * under DWM's buttons included; what it holds is the page's, the spacer and the settings gap aside).
  */
-/* The title row is one colour, the theme's title bar's, active or not (DWM's caption under the buttons is
+/* The title row is one color, the theme's title bar's, active or not (DWM's caption under the buttons is
    given the same, frame.rs); with Mica, Mica shows through it. The tabs from the window's top: the band
    that resizes from the top edge lies over them, never pushes them down. */
 html.tp-frame-windows.tp-mica #titlebar { background: transparent; }

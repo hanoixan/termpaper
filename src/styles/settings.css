@@ -49,7 +49,7 @@
 .settings-search:focus { outline: none; border-color: var(--tp-faint); }
 .settings-search::placeholder { color: var(--tp-overlay0); }
 /* A settings field selected (settings-keynav.ts): the keyboard's ring, no caret; being typed in: its caret, and
-   its border in the ring's colour, no ring. */
+   its border in the ring's color, no ring. */
 .settings-panel input[data-keynav="selected"], .pane-config input[data-keynav="selected"] { caret-color: transparent; }
 .settings-panel input[data-keynav="typing"], .pane-config input[data-keynav="typing"] { border-color: var(--tp-focus-ring); outline: none; }
 /* What a search leaves out, and a section it opens to show what it found there. */

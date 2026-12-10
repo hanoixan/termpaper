@@ -78,7 +78,7 @@ Removal for other reasons is unchanged: erased rows, an anchor leaving the scrol
 
 A prompt mark (OSC 133;A, OSC 9;9 or OSC 7, as Termpaper already recognizes) ends every output-only scope opened in the pane since the previous prompt mark. Handshake scopes are not affected: they end by their own rules.
 
-### 1.4 Suspending (client behaviour, no wire change)
+### 1.4 Suspending (client behavior, no wire change)
 
 On SIGTSTP a client ends its scope with `sc;…;x` before stopping, then on SIGCONT opens a new one and rebuilds. On Windows, or for a client without the handler, the lapse (RFC 6.6) ends the scope instead, within about 6 seconds.
 
@@ -232,4 +232,4 @@ All on this machine (WebView2 155, 57 Hz), the user's Mac (macOS 26.2, arm64) an
 - **ConPTY collapse** may not be possible for native Windows shells (3.4).
 - **Page render fidelity** varies with content; the setting offers screen capture.
 - **Private macOS selectors** can change between releases and may concern App Store review; the fallback is page render.
-- **Ending output-only scopes at a prompt** changes behaviour for programs that print a page and expect it to stay interactive after they exit; they now freeze.
+- **Ending output-only scopes at a prompt** changes behavior for programs that print a page and expect it to stay interactive after they exit; they now freeze.

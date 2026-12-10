@@ -55,7 +55,7 @@
         { "method": "harness.shot" },
         { "method": "tab.close" }
       ],
-      "verify": "The third tab, Shells Icon Check's, with its made icon left of its title: Command Prompt's drive glyph on Windows, where its program is cmd.exe; a letter S on a coloured box on Linux and macOS, where it is /bin/sh.",
+      "verify": "The third tab, Shells Icon Check's, with its made icon left of its title: Command Prompt's drive glyph on Windows, where its program is cmd.exe; a letter S on a colored box on Linux and macOS, where it is /bin/sh.",
       "shots": { "windows": "main" }
     },
     {

@@ -1,12 +1,12 @@
-//! The window's chrome (its title bar and tab strip) in the colour the platform gives its own, and the
+//! The window's chrome (its title bar and tab strip) in the color the platform gives its own, and the
 //! window's corners as the platform rounds them (Settings > Window chrome color, src/chrome.ts;
 //! `window_platform` in lib.rs).
 //!
-//! The colours are an active window's title bar and an inactive one's (`Chrome`). They are read from the
+//! The colors are an active window's title bar and an inactive one's (`Chrome`). They are read from the
 //! platform at start, and again when the platform says they changed: then the app tells the windows
 //! (`EVENT`). On Windows a thread waits on the registry keys of the theme, the accent and high contrast;
 //! on macOS each window hears its own appearance change (tao's `ThemeChanged`); on Linux GTK's theme
-//! settings, GNOME's colour scheme and KDE's `kdeglobals` are watched on GTK's thread.
+//! settings, GNOME's color scheme and KDE's `kdeglobals` are watched on GTK's thread.
 //!
 //! The corners: Windows 11 rounds them itself (DWM, `apply_rounded_corners` in lib.rs), and squares them
 //! when the window is maximized; Windows 10 has square corners. On macOS the window's content view is
@@ -16,16 +16,16 @@
 //! manager rounds an undecorated window: the page rounds itself (src/chrome.ts) by the desktop's radius
 //! (`linux_radius`).
 //!
-//! The colours are those of the theme's mode (theme.rs): under System the platform's own, as it is; under
+//! The colors are those of the theme's mode (theme.rs): under System the platform's own, as it is; under
 //! Light or Dark the platform's for that mode where it gives one (Windows' and macOS's, the window being
-//! given that theme), else none, and the page takes its palette's bar colour (src/chrome.ts). The mode
-//! goes with them (`state`), so a switch of the platform's mode reaches the page as its colours do.
+//! given that theme), else none, and the page takes its palette's bar color (src/chrome.ts). The mode
+//! goes with them (`state`), so a switch of the platform's mode reaches the page as its colors do.
 
-/// The event that tells the windows the platform's chrome colours or the theme's mode changed: its payload
+/// The event that tells the windows the platform's chrome colors or the theme's mode changed: its payload
 /// is `state`'s.
 pub const EVENT: &str = "platform-chrome";
 
-/// The platform's chrome colours: an active window's title bar, and an inactive window's.
+/// The platform's chrome colors: an active window's title bar, and an inactive window's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chrome {
     pub active: Rgb,
@@ -33,7 +33,7 @@ pub struct Chrome {
 }
 
 impl Chrome {
-    /// One colour for both: where the platform's inactive title bars are its active ones' (macOS, GTK).
+    /// One color for both: where the platform's inactive title bars are its active ones' (macOS, GTK).
     #[cfg(any(target_os = "macos", target_os = "linux", test))]
     fn same(rgb: Rgb) -> Chrome {
         Chrome {
@@ -44,24 +44,24 @@ impl Chrome {
 
 }
 
-/// As the frontend takes it (src/chrome.ts): `{ active, inactive, theme }`, the colours each `#rrggbb`, or
+/// As the frontend takes it (src/chrome.ts): `{ active, inactive, theme }`, the colors each `#rrggbb`, or
 /// null where the platform gives none for the mode, and the mode, "light" or "dark".
-pub fn payload(colours: Option<Chrome>, mode: crate::theme::Mode) -> serde_json::Value {
+pub fn payload(colors: Option<Chrome>, mode: crate::theme::Mode) -> serde_json::Value {
     serde_json::json!({
-        "active": colours.map(|c| c.active.hex()),
-        "inactive": colours.map(|c| c.inactive.hex()),
+        "active": colors.map(|c| c.active.hex()),
+        "inactive": colors.map(|c| c.inactive.hex()),
         "theme": mode.name(),
     })
 }
 
 /// What `window` is told at its start (`window_platform`) and at each change (`EVENT`): the theme's mode,
-/// and the platform's chrome colours for it (`colours_in`). On the main thread.
+/// and the platform's chrome colors for it (`colors_in`). On the main thread.
 pub fn state(window: &tauri::WebviewWindow) -> serde_json::Value {
     let mode = crate::theme::mode();
-    payload(colours_in(window, mode), mode)
+    payload(colors_in(window, mode), mode)
 }
 
-/// A colour, 8 bits a channel.
+/// A color, 8 bits a channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
@@ -90,18 +90,18 @@ const WINDOWS_11_LIGHT: Rgb = Rgb(0xf3, 0xf3, 0xf3);
 #[cfg(any(windows, test))]
 const WINDOWS_10_LIGHT: Rgb = Rgb(0xff, 0xff, 0xff);
 
-/// A Windows colour of 0xAABBGGRR (DWM's) or 0x00BBGGRR (a `COLORREF`).
+/// A Windows color of 0xAABBGGRR (DWM's) or 0x00BBGGRR (a `COLORREF`).
 #[cfg(any(windows, test))]
 fn from_abgr(abgr: u32) -> Rgb {
     Rgb(abgr as u8, (abgr >> 8) as u8, (abgr >> 16) as u8)
 }
 
-/// What Windows' title bar colours come from: HKCU\Software\Microsoft\Windows\DWM's and
-/// ...\CurrentVersion\Themes\Personalize's values, and the system's caption colours under high contrast.
+/// What Windows' title bar colors come from: HKCU\Software\Microsoft\Windows\DWM's and
+/// ...\CurrentVersion\Themes\Personalize's values, and the system's caption colors under high contrast.
 #[cfg(any(windows, test))]
 #[derive(Debug, Default)]
 struct WindowsValues {
-    /// "Show accent colour on title bars and window borders": `ColorPrevalence` 1.
+    /// "Show accent color on title bars and window borders": `ColorPrevalence` 1.
     prevalence: Option<u32>,
     /// `AccentColor`, and `AccentColorInactive` where the user has one (an inactive window's).
     accent: Option<u32>,
@@ -114,9 +114,9 @@ struct WindowsValues {
     high_contrast: Option<(u32, u32)>,
 }
 
-/// Windows' normal title bar colour for the theme, the same active or not: under a contrast theme its
-/// active caption colour, else the theme's for apps (the accent aside). The System frame's title row is
-/// this one colour (hand check 3: no change on focus).
+/// Windows' normal title bar color for the theme, the same active or not: under a contrast theme its
+/// active caption color, else the theme's for apps (the accent aside). The System frame's title row is
+/// this one color (hand check 3: no change on focus).
 #[cfg(any(windows, test))]
 fn windows_title_row(v: &WindowsValues) -> Chrome {
     let quiet = WindowsValues {
@@ -127,7 +127,7 @@ fn windows_title_row(v: &WindowsValues) -> Chrome {
         windows_11: v.windows_11,
         high_contrast: v.high_contrast,
     };
-    let c = windows_colours(&quiet);
+    let c = windows_colors(&quiet);
     Chrome {
         active: c.active,
         inactive: c.active,
@@ -146,17 +146,17 @@ pub fn windows_apps_light() -> Option<u32> {
     windows::apps_light()
 }
 
-/// The title row's colour now (`windows_title_row`), for DWM's caption (frame.rs).
+/// The title row's color now (`windows_title_row`), for DWM's caption (frame.rs).
 #[cfg(windows)]
 pub fn windows_title_row_now() -> Rgb {
     windows::title_row()
 }
 
-/// The title bar colours Windows gives a window: under a contrast theme, its caption colours; else where
+/// The title bar colors Windows gives a window: under a contrast theme, its caption colors; else where
 /// the accent shows on title bars, the accent (an inactive window's `AccentColorInactive`, else the
 /// theme's); else the theme's for apps, active and inactive alike.
 #[cfg(any(windows, test))]
-fn windows_colours(v: &WindowsValues) -> Chrome {
+fn windows_colors(v: &WindowsValues) -> Chrome {
     if let Some((active, inactive)) = v.high_contrast {
         return Chrome {
             active: from_abgr(active),
@@ -298,7 +298,7 @@ mod windows {
         unsafe { RtlGetVersion(&mut info) == 0 && info.build >= 22000 }
     }
 
-    /// The caption colours of a contrast theme, while one is on.
+    /// The caption colors of a contrast theme, while one is on.
     fn high_contrast() -> Option<(u32, u32)> {
         const SPI_GETHIGHCONTRAST: u32 = 0x42;
         const HCF_HIGHCONTRASTON: u32 = 0x1;
@@ -323,7 +323,7 @@ mod windows {
         dword(PERSONALIZE, "AppsUseLightTheme")
     }
 
-    /// The title row's one colour, as `colours` gives it in the System frame, in the theme's mode.
+    /// The title row's one color, as `colors` gives it in the System frame, in the theme's mode.
     pub fn title_row() -> super::Rgb {
         super::windows_title_row(&super::WindowsValues {
             prevalence: None,
@@ -336,10 +336,10 @@ mod windows {
         .active
     }
 
-    /// The title bar colours in `mode`: in the System frame the title row's one colour
+    /// The title bar colors in `mode`: in the System frame the title row's one color
     /// (`windows_title_row`), in Termpaper's frame Windows' own for a window active and not
-    /// (`windows_colours`). Windows has both modes' colours, whatever its own.
-    pub fn colours(mode: crate::theme::Mode) -> Chrome {
+    /// (`windows_colors`). Windows has both modes' colors, whatever its own.
+    pub fn colors(mode: crate::theme::Mode) -> Chrome {
         let values = super::WindowsValues {
             prevalence: dword(DWM, "ColorPrevalence"),
             accent: dword(DWM, "AccentColor"),
@@ -351,14 +351,14 @@ mod windows {
         if crate::frame::system() {
             super::windows_title_row(&values)
         } else {
-            super::windows_colours(&values)
+            super::windows_colors(&values)
         }
     }
 
-    /// The mode and its colours now (`state`, which needs no window here).
+    /// The mode and its colors now (`state`, which needs no window here).
     pub fn state() -> serde_json::Value {
         let mode = crate::theme::mode();
-        super::payload(Some(colours(mode)), mode)
+        super::payload(Some(colors(mode)), mode)
     }
 
     /// Calls `changed` with the state (`state`) each time a write to the theme's, the accent's or high
@@ -377,7 +377,7 @@ mod windows {
                 }
             }
             if keys.is_empty() {
-                crate::applog::warn("chrome colour: its registry keys cannot be watched");
+                crate::applog::warn("chrome color: its registry keys cannot be watched");
                 return;
             }
             let events: Vec<isize> = keys
@@ -425,7 +425,7 @@ const MAC_LIGHT: Rgb = Rgb(236, 236, 236);
 /// `NSColor.windowBackgroundColor` in the window's appearance (its dark or light mode), in sRGB. On the
 /// main thread.
 #[cfg(target_os = "macos")]
-fn mac_colour(window: &tauri::WebviewWindow) -> Rgb {
+fn mac_color(window: &tauri::WebviewWindow) -> Rgb {
     use objc2::runtime::{AnyObject, Bool};
     use objc2::{class, msg_send, sel};
     use std::cell::Cell;
@@ -440,12 +440,12 @@ fn mac_colour(window: &tauri::WebviewWindow) -> Rgb {
     let ns_window = ns_window as *mut AnyObject;
     let read = || -> Option<Rgb> {
         unsafe {
-            let colour: *mut AnyObject = msg_send![class!(NSColor), windowBackgroundColor];
+            let color: *mut AnyObject = msg_send![class!(NSColor), windowBackgroundColor];
             let space: *mut AnyObject = msg_send![class!(NSColorSpace), sRGBColorSpace];
-            if colour.is_null() || space.is_null() {
+            if color.is_null() || space.is_null() {
                 return None;
             }
-            let srgb: *mut AnyObject = msg_send![colour, colorUsingColorSpace: space];
+            let srgb: *mut AnyObject = msg_send![color, colorUsingColorSpace: space];
             if srgb.is_null() {
                 return None;
             }
@@ -466,7 +466,7 @@ fn mac_colour(window: &tauri::WebviewWindow) -> Rgb {
     if !in_appearance.as_bool() {
         return read().unwrap_or(fallback);
     }
-    // A dynamic colour resolves in the drawing appearance: the window's, for the block's length (macOS 11).
+    // A dynamic color resolves in the drawing appearance: the window's, for the block's length (macOS 11).
     let out = Rc::new(Cell::new(None));
     let into = out.clone();
     let block = block2::RcBlock::new(move || into.set(read()));
@@ -476,29 +476,29 @@ fn mac_colour(window: &tauri::WebviewWindow) -> Rgb {
     out.get().unwrap_or(fallback)
 }
 
-/// The platform's chrome colours for `window` in `mode`, or None where the platform gives none for it.
+/// The platform's chrome colors for `window` in `mode`, or None where the platform gives none for it.
 /// Windows has both modes'; macOS's are the window's appearance's, which a forced mode is (theme.rs
 /// `apply`); Linux's are the desktop's own theme's, so only where its mode is `mode`. On the main thread:
 /// AppKit's and GTK's are read there.
-fn colours_in(window: &tauri::WebviewWindow, mode: crate::theme::Mode) -> Option<Chrome> {
+fn colors_in(window: &tauri::WebviewWindow, mode: crate::theme::Mode) -> Option<Chrome> {
     #[cfg(windows)]
     {
         let _ = window;
-        Some(windows::colours(mode))
+        Some(windows::colors(mode))
     }
     #[cfg(target_os = "macos")]
     {
         let _ = mode;
-        Some(Chrome::same(mac_colour(window)))
+        Some(Chrome::same(mac_color(window)))
     }
     #[cfg(target_os = "linux")]
     {
         let _ = window;
-        linux::colours_in(mode)
+        linux::colors_in(mode)
     }
 }
 
-/// Tells every window of the app the platform's chrome colours each time they change. On Windows and
+/// Tells every window of the app the platform's chrome colors each time they change. On Windows and
 /// Linux, at setup (on the main thread, where GTK is); macOS's windows hear their own (`appearance_changed`).
 pub fn watch(app: &tauri::AppHandle) {
     #[cfg(windows)]
@@ -517,7 +517,7 @@ pub fn watch(app: &tauri::AppHandle) {
 }
 
 /// macOS: `window`'s appearance changed (dark or light mode, tao's `ThemeChanged`, which a forced mode's
-/// `set_theme` makes too): it gets the mode and the colour in its own appearance (each window hears its
+/// `set_theme` makes too): it gets the mode and the color in its own appearance (each window hears its
 /// own change). On the main thread.
 #[cfg(target_os = "macos")]
 pub fn appearance_changed(window: &tauri::Window) {
@@ -578,9 +578,9 @@ fn gnome_platform(xml: &str) -> Option<u32> {
     xml[start..end].trim().parse().ok()
 }
 
-/// KDE's title bar colours in a `kdeglobals`: the Header colour group's background (`[Colors:Header]`
+/// KDE's title bar colors in a `kdeglobals`: the Header color group's background (`[Colors:Header]`
 /// `BackgroundNormal`; an inactive window's `[Colors:Header][Inactive]`'s, else the active one's), which
-/// KWin gives the decoration where the colour scheme has the group (src/decorations/decorationpalette.cpp),
+/// KWin gives the decoration where the color scheme has the group (src/decorations/decorationpalette.cpp),
 /// else the legacy `[WM]` `activeBackground` and `inactiveBackground`.
 #[cfg(any(target_os = "linux", test))]
 fn kde_title_bars(kdeglobals: &str) -> Option<Chrome> {
@@ -614,7 +614,7 @@ fn kde_title_bars(kdeglobals: &str) -> Option<Chrome> {
     Some(Chrome { active, inactive })
 }
 
-/// Breeze Light's Header background, KDE's default colour scheme (/usr/share/color-schemes/BreezeLight.colors).
+/// Breeze Light's Header background, KDE's default color scheme (/usr/share/color-schemes/BreezeLight.colors).
 #[cfg(target_os = "linux")]
 const BREEZE_LIGHT_HEADER: Rgb = Rgb(222, 224, 226);
 
@@ -643,7 +643,7 @@ pub mod linux {
         Some(config.join("kdeglobals"))
     }
 
-    /// GNOME's colour scheme preference (org.gnome.desktop.interface `color-scheme`, GNOME 42 on) is dark,
+    /// GNOME's color scheme preference (org.gnome.desktop.interface `color-scheme`, GNOME 42 on) is dark,
     /// where its schema is installed.
     fn gnome_prefers_dark() -> bool {
         let Some(schema) = gtk::gio::SettingsSchemaSource::default()
@@ -667,7 +667,7 @@ pub mod linux {
     pub fn gtk_title_bar() -> Option<Rgb> {
         let settings = gtk::Settings::default()?;
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
-        let read = header_bar_colour(&settings, &window);
+        let read = header_bar_color(&settings, &window);
         // Destroyed whatever the read did: an unshown toplevel stays in GTK's list until it is.
         unsafe { window.destroy() };
         read
@@ -684,7 +684,7 @@ pub mod linux {
     }
 
     /// The background of a header bar set as `window`'s title bar, drawn and read (`gtk_title_bar`).
-    fn header_bar_colour(settings: &gtk::Settings, window: &gtk::Window) -> Option<Rgb> {
+    fn header_bar_color(settings: &gtk::Settings, window: &gtk::Window) -> Option<Rgb> {
         let bar = gtk::HeaderBar::new();
         window.set_titlebar(Some(&bar));
         let context = bar.style_context();
@@ -695,7 +695,7 @@ pub mod linux {
                 .is_some_and(|n| n.to_lowercase().ends_with("-dark"));
         let gnome_dark = gnome_prefers_dark();
         // What was read, said once a change (tao 0.37 sets GTK's dark preference from the desktop portal
-        // at each window's creation): which variant the title bar's colour is drawn in.
+        // at each window's creation): which variant the title bar's color is drawn in.
         log_theme(&format!(
             "chrome: GTK theme {}, prefers dark {}, GNOME prefers dark {gnome_dark}: the {} variant's title bar",
             theme.as_deref().unwrap_or("(none)"),
@@ -730,7 +730,7 @@ pub mod linux {
         let unpremultiply =
             |c: u8| ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8;
         (a == 255).then_some(Rgb(r, g, b)).or_else(|| {
-            // A translucent title bar (a theme for a compositor): its colour as if opaque.
+            // A translucent title bar (a theme for a compositor): its color as if opaque.
             (a > 0).then(|| Rgb(unpremultiply(r), unpremultiply(g), unpremultiply(b)))
         })
     }
@@ -738,9 +738,9 @@ pub mod linux {
     /// GTK's theme background, for a theme whose header bar draws nothing.
     fn gtk_window_bg() -> Option<Rgb> {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
-        let colour = window.style_context().lookup_color("theme_bg_color");
+        let color = window.style_context().lookup_color("theme_bg_color");
         unsafe { window.destroy() };
-        let c = colour?;
+        let c = color?;
         let level = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         Some(Rgb(level(c.red()), level(c.green()), level(c.blue())))
     }
@@ -748,21 +748,21 @@ pub mod linux {
     /// For a theme that gives none: GTK 3 Adwaita's light title bar.
     const GTK_FALLBACK: Rgb = Rgb(0xeb, 0xeb, 0xeb);
 
-    /// The desktop's colours where its own mode is `mode` (they are its theme's, of its mode), else none.
+    /// The desktop's colors where its own mode is `mode` (they are its theme's, of its mode), else none.
     /// Its own mode is theme.rs `os_mode`, from the portal and GTK's dark preference as the desktop set it,
     /// never the preference a forced mode wrote (tao's `set_theme`): taken from there, every forced mode
-    /// would be the desktop's, and the strip would keep the desktop theme's colour in the other mode.
-    pub fn colours_in(mode: crate::theme::Mode) -> Option<Chrome> {
-        (crate::theme::os_mode() == mode).then(colours)
+    /// would be the desktop's, and the strip would keep the desktop theme's color in the other mode.
+    pub fn colors_in(mode: crate::theme::Mode) -> Option<Chrome> {
+        (crate::theme::os_mode() == mode).then(colors)
     }
 
-    /// The mode and its colours now (`state`, which needs no window here).
+    /// The mode and its colors now (`state`, which needs no window here).
     fn state() -> serde_json::Value {
         let mode = crate::theme::mode();
-        super::payload(colours_in(mode), mode)
+        super::payload(colors_in(mode), mode)
     }
 
-    pub fn colours() -> Chrome {
+    pub fn colors() -> Chrome {
         if kde() {
             return kdeglobals()
                 .and_then(|p| std::fs::read_to_string(p).ok())
@@ -784,8 +784,8 @@ pub mod linux {
         super::linux_radius(kde(), env("XDG_CURRENT_DESKTOP").as_deref(), platform)
     }
 
-    /// Tells every window the mode and colours whenever GTK's theme, GNOME's colour scheme, KDE's
-    /// kdeglobals or the portal's colour scheme changes them. On GTK's thread; the watches live as long as
+    /// Tells every window the mode and colors whenever GTK's theme, GNOME's color scheme, KDE's
+    /// kdeglobals or the portal's color scheme changes them. On GTK's thread; the watches live as long as
     /// the app.
     pub fn watch(app: &tauri::AppHandle) {
         use std::cell::RefCell;
@@ -1035,21 +1035,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_colour_is_written_as_css_has_it() {
+    fn a_color_is_written_as_css_has_it() {
         assert_eq!(Rgb(0x20, 0x20, 0x20).hex(), "#202020");
         assert_eq!(Rgb(0, 120, 215).hex(), "#0078d7");
         assert_eq!(Rgb::from_unit(50.0 / 255.0, 1.2, -0.1), Rgb(50, 255, 0));
     }
 
     #[test]
-    fn the_state_has_the_mode_and_its_colours_or_none() {
+    fn the_state_has_the_mode_and_its_colors_or_none() {
         use crate::theme::Mode;
         let state = payload(Some(Chrome::same(Rgb(0xf3, 0xf3, 0xf3))), Mode::Light);
         assert_eq!(
             state,
             serde_json::json!({ "active": "#f3f3f3", "inactive": "#f3f3f3", "theme": "light" })
         );
-        // No colour of the platform's for the mode: the page takes its palette's.
+        // No color of the platform's for the mode: the page takes its palette's.
         assert_eq!(
             payload(None, Mode::Dark),
             serde_json::json!({ "active": null, "inactive": null, "theme": "dark" })
@@ -1064,12 +1064,12 @@ mod tests {
             windows_11: true,
             ..WindowsValues::default()
         };
-        assert_eq!(windows_colours(&values(Mode::Light)).active, WINDOWS_11_LIGHT);
-        assert_eq!(windows_colours(&values(Mode::Dark)).active, WINDOWS_DARK);
+        assert_eq!(windows_colors(&values(Mode::Light)).active, WINDOWS_11_LIGHT);
+        assert_eq!(windows_colors(&values(Mode::Dark)).active, WINDOWS_DARK);
     }
 
     #[test]
-    fn the_system_frames_title_row_is_one_colour_the_themes_whatever_the_accent() {
+    fn the_system_frames_title_row_is_one_color_the_themes_whatever_the_accent() {
         let accent_on = WindowsValues {
             prevalence: Some(1),
             accent: Some(0xffd7_7800),
@@ -1085,7 +1085,7 @@ mod tests {
             ..accent_on
         };
         assert_eq!(windows_title_row(&light).inactive, WINDOWS_11_LIGHT);
-        // Under a contrast theme: its active caption colour, for both.
+        // Under a contrast theme: its active caption color, for both.
         let contrast = WindowsValues {
             high_contrast: Some((0x0000_ff00, 0x0000_0000)),
             ..WindowsValues::default()
@@ -1110,7 +1110,7 @@ mod tests {
         };
         // AccentColor is 0xAABBGGRR: 0xFFD77800 is (0, 120, 215). An inactive window's is the theme's...
         assert_eq!(
-            windows_colours(&values(Some(1), Some(0xffd7_7800), None, Some(0), true)),
+            windows_colors(&values(Some(1), Some(0xffd7_7800), None, Some(0), true)),
             Chrome {
                 active: Rgb(0, 120, 215),
                 inactive: WINDOWS_DARK
@@ -1118,7 +1118,7 @@ mod tests {
         );
         // ...unless the user has an AccentColorInactive.
         assert_eq!(
-            windows_colours(&values(
+            windows_colors(&values(
                 Some(1),
                 Some(0xffd7_7800),
                 Some(0xff40_3020),
@@ -1130,30 +1130,30 @@ mod tests {
         );
         // The accent kept but not shown on title bars: the theme's.
         assert_eq!(
-            windows_colours(&values(Some(0), Some(0xffd7_7800), None, Some(0), true)),
+            windows_colors(&values(Some(0), Some(0xffd7_7800), None, Some(0), true)),
             both(WINDOWS_DARK)
         );
         assert_eq!(
-            windows_colours(&values(None, None, None, Some(1), true)),
+            windows_colors(&values(None, None, None, Some(1), true)),
             both(WINDOWS_11_LIGHT)
         );
         assert_eq!(
-            windows_colours(&values(None, None, None, Some(1), false)),
+            windows_colors(&values(None, None, None, Some(1), false)),
             both(WINDOWS_10_LIGHT)
         );
         assert_eq!(
-            windows_colours(&values(None, None, None, Some(0), false)),
+            windows_colors(&values(None, None, None, Some(0), false)),
             both(WINDOWS_DARK)
         );
-        // No theme value: light, Windows' default. On, with no accent colour: the theme's.
+        // No theme value: light, Windows' default. On, with no accent color: the theme's.
         assert_eq!(
-            windows_colours(&values(Some(1), None, None, None, true)),
+            windows_colors(&values(Some(1), None, None, None, true)),
             both(WINDOWS_11_LIGHT)
         );
     }
 
     #[test]
-    fn windows_contrast_themes_take_the_caption_colours() {
+    fn windows_contrast_themes_take_the_caption_colors() {
         let v = WindowsValues {
             prevalence: Some(1),
             accent: Some(0xffd7_7800),
@@ -1161,7 +1161,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            windows_colours(&v),
+            windows_colors(&v),
             Chrome {
                 active: Rgb(0x80, 0, 0),
                 inactive: Rgb(0xc0, 0xc0, 0xc0)
@@ -1170,7 +1170,7 @@ mod tests {
     }
 
     #[test]
-    fn kde_title_bars_are_the_header_colour_else_the_window_managers() {
+    fn kde_title_bars_are_the_header_color_else_the_window_managers() {
         let plasma6 = "[ColorEffects:Disabled]
 Color=56,56,56
 

@@ -32,7 +32,7 @@
         { "method": "ui.query", "params": { "selector": ".tp-pane-background-page" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
         { "method": "ui.query", "params": { "selector": ".split-view-leaf[data-own-background]" }, "expect": "^\\[\\{[^{}]*\\}\\]$" }
       ],
-      "verify": "The capture shows the second pane red (the page) behind its prompt, the first pane the background colour.",
+      "verify": "The capture shows the second pane red (the page) behind its prompt, the first pane the background color.",
       "shots": { "windows": "main" }
     },
     {
@@ -58,7 +58,7 @@
         { "method": "harness.shot" },
         { "method": "settings.set", "params": { "key": "backgroundImageOpacity", "value": 100 }, "expect": "100" }
       ],
-      "verify": "The first pane shows the check's image under its text, dimmed by the colour, the second still the red page.",
+      "verify": "The first pane shows the check's image under its text, dimmed by the color, the second still the red page.",
       "shots": { "windows": "main" }
     },
     {
@@ -111,7 +111,7 @@
         { "method": "ui.query", "params": { "selector": ".split-view-leaf[data-own-background]" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
         { "method": "ui.query", "params": { "selector": ".split-view-leaf.tp-pane-image" }, "expect": "^\\[\\{[^{}]*\\}\\]$" }
       ],
-      "verify": "The second pane has the background colour again; the first its image.",
+      "verify": "The second pane has the background color again; the first its image.",
       "shots": { "windows": "main" }
     },
     {
@@ -174,7 +174,7 @@
         { "method": "ui.query", "params": { "selector": ".split-view-leaf[data-own-background]" }, "expect": "^\\[\\]$" },
         { "method": "ui.query", "params": { "selector": ".split-view-leaf.tp-pane-image" }, "expect": "^\\[\\]$" }
       ],
-      "verify": "The torn-off window shows the first pane's image under its text, dimmed as before; the old window's pane the background colour.",
+      "verify": "The torn-off window shows the first pane's image under its text, dimmed as before; the old window's pane the background color.",
       "shots": { "windows": "all" }
     },
     {
@@ -193,7 +193,7 @@
         { "method": "window.move", "params": { "window": "{{newestWindow}}", "x": 320, "y": 110, "width": 900, "height": 560 } },
         { "method": "background.screen", "params": { "window": "{{newestWindow}}", "pane": 0, "changed": true, "timeoutMs": 5000 }, "expect": "\"consistent\":true.*\"mode\":\"screen\",\"movedBy\":\\{\"dx\":-(119|120|121),\"dy\":(39|40|41)\\}" }
       ],
-      "verify": "The torn-off pane shows its part of the desktop-sized image, dimmed by the colour.",
+      "verify": "The torn-off pane shows its part of the desktop-sized image, dimmed by the color.",
       "shots": { "windows": "{{newestWindow}}" }
     }
   ]

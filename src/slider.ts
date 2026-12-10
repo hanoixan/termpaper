@@ -11,7 +11,7 @@
  */
 
 /**
- * The thumb's width in px: `--tp-slider-thumb` in settings.css. Its centre runs from one end to the other.
+ * The thumb's width in px: `--tp-slider-thumb` in settings.css. Its center runs from one end to the other.
  * @internal Exported for its tests.
  */
 export const SLIDER_THUMB_PX = 12;
@@ -24,7 +24,7 @@ export function isDragging(input: HTMLInputElement): boolean {
   return dragging.has(input);
 }
 
-/** The value of `input` at client x `x`: the thumb's centre there, in steps, between its minimum and maximum. */
+/** The value of `input` at client x `x`: the thumb's center there, in steps, between its minimum and maximum. */
 function valueAt(input: HTMLInputElement, x: number): number {
   const min = Number(input.min);
   const max = Number(input.max);
@@ -83,9 +83,9 @@ export function wireSlider(input: HTMLInputElement, reset: () => void): void {
     setValue(input, valueAt(input, e.clientX));
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) input.addEventListener(type, end);
-  // The engine's mouse drag, where a cancelled pointerdown does not stop it.
+  // The engine's mouse drag, where a canceled pointerdown does not stop it.
   input.addEventListener('mousedown', (e) => { if (e.button === 0) e.preventDefault(); });
-  // The second click of a double click: WebKit may fire no dblclick after a cancelled pointerdown, but
+  // The second click of a double click: WebKit may fire no dblclick after a canceled pointerdown, but
   // always fires the click.
   input.addEventListener('click', (e) => {
     if (e.detail !== 2) return;

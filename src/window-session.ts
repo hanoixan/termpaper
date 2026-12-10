@@ -174,7 +174,7 @@ export function restoreSteps(b: WindowBounds, kwin: boolean, onScreen: boolean):
   // Under KWin its script sets the size with the place: a size of the window's own as well, still being
   // taken as KWin moved it, left it where it was at the new size (perfbox, hand check 6).
   if ((onScreen && !kwinPlaces) || (kwin && b.placed === false)) steps.push('size');
-  // Never a position of the app's own under KWin: Wayland cannot honour it, and KWin's is the last word.
+  // Never a position of the app's own under KWin: Wayland cannot honor it, and KWin's is the last word.
   if (onScreen && b.placed !== false) steps.push(kwin ? 'kwin' : 'position');
   if (b.maximized) steps.push('maximize');
   return steps;

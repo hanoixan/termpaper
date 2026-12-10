@@ -1,7 +1,7 @@
 /**
  * A screen summed up as an H x W grid of cells (the user's design, 2026-11-10; native-window-look.md,
- * decision 20): for each cell, a hash of its text and the colour of most precedence among its text's
- * colours. General: any H and W, no DOM, read through `ScreenSource` a row at a time with no string or
+ * decision 20): for each cell, a hash of its text and the color of most precedence among its text's
+ * colors. General: any H and W, no DOM, read through `ScreenSource` a row at a time with no string or
  * object made per character. The activity glyph (activity-glyph.ts) takes a 4 x 2 grid of it.
  *
  * - Cell edges are spread evenly: row edges at floor(r * rows / H) for r = 0..H, column edges at
@@ -10,26 +10,26 @@
  *   its row and column in that screen. A cell of whitespace alone is 0; a hash that comes out 0
  *   otherwise is 1.
  * - Several screens placed in one area (`summarizePlaced`, the panes of a tab): each character counts
- *   once, in the cell that holds its centre.
- * - The colour: of the non-whitespace characters' foregrounds and backgrounds (a coloured background
+ *   once, in the cell that holds its center.
+ * - The color: of the non-whitespace characters' foregrounds and backgrounds (a colored background
  *   behind spaces does not count), the one of most precedence: red, then yellow, then other; a cell
- *   without text has none. Red and yellow are judged by hue on the colour the program asked for, before
+ *   without text has none. Red and yellow are judged by hue on the color the program asked for, before
  *   the configuration adjusts it: a palette index by the standard xterm palette's RGB (not the theme), a
- *   true colour as given; the default colours are other.
+ *   true color as given; the default colors are other.
  */
 
-/** A cell's colour, by precedence: none (no text) < other < yellow < red. */
-export type SummaryColour = 'none' | 'other' | 'yellow' | 'red';
+/** A cell's color, by precedence: none (no text) < other < yellow < red. */
+export type SummaryColor = 'none' | 'other' | 'yellow' | 'red';
 
 export interface SummaryCell {
-  colour: SummaryColour;
+  color: SummaryColor;
   /** 0: whitespace alone. */
   hash: number;
 }
 
-/** A colour as the screen gives it: DEFAULT, a palette index 0-255, or TRUE_COLOUR | 0xRRGGBB. */
-export const DEFAULT_COLOUR = -1;
-export const TRUE_COLOUR = 0x1000000;
+/** A color as the screen gives it: DEFAULT, a palette index 0-255, or TRUE_COLOR | 0xRRGGBB. */
+export const DEFAULT_COLOR = -1;
+export const TRUE_COLOR = 0x1000000;
 
 /** The screen, a row at a time (no string or object made per character). */
 export interface ScreenSource {
@@ -41,7 +41,7 @@ export interface ScreenSource {
   code(col: number): number;
   /** The rest of that cell's code points (a combined character's), or null: what the hash takes too. */
   rest(col: number): string | null;
-  /** Its foreground and background (DEFAULT_COLOUR, an index, or TRUE_COLOUR | rgb). */
+  /** Its foreground and background (DEFAULT_COLOR, an index, or TRUE_COLOR | rgb). */
   fg(col: number): number;
   bg(col: number): number;
 }
@@ -54,20 +54,20 @@ function isSpace(code: number): boolean {
     || code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x3000;
 }
 
-const RANK: Record<SummaryColour, number> = { none: 0, other: 1, yellow: 2, red: 3 };
-const BY_RANK: SummaryColour[] = ['none', 'other', 'yellow', 'red'];
+const RANK: Record<SummaryColor, number> = { none: 0, other: 1, yellow: 2, red: 3 };
+const BY_RANK: SummaryColor[] = ['none', 'other', 'yellow', 'red'];
 
-/** The colour of more precedence. */
-export function higher(a: SummaryColour, b: SummaryColour): SummaryColour {
+/** The color of more precedence. */
+export function higher(a: SummaryColor, b: SummaryColor): SummaryColor {
   return RANK[a] >= RANK[b] ? a : b;
 }
 
 /**
- * An RGB colour's class: red at a hue of 345 to 15 degrees, yellow at 40 to 70, each with an HSL
+ * An RGB color's class: red at a hue of 345 to 15 degrees, yellow at 40 to 70, each with an HSL
  * saturation of at least 50% and a lightness of 25% to 85%; other otherwise.
  * @internal Exported for its tests.
  */
-export function classify(r: number, g: number, b: number): SummaryColour {
+export function classify(r: number, g: number, b: number): SummaryColor {
   const [R, G, B] = [r / 255, g / 255, b / 255];
   const max = Math.max(R, G, B);
   const min = Math.min(R, G, B);
@@ -85,7 +85,7 @@ export function classify(r: number, g: number, b: number): SummaryColour {
 }
 
 /**
- * The standard xterm palette's RGB for index `i` (0-255): the 16 colours, the 6 x 6 x 6 cube, the greys.
+ * The standard xterm palette's RGB for index `i` (0-255): the 16 colors, the 6 x 6 x 6 cube, the grays.
  * @internal Exported for its tests.
  */
 export function xtermRgb(i: number): [number, number, number] {
@@ -107,19 +107,19 @@ export function xtermRgb(i: number): [number, number, number] {
 }
 
 /** Each palette index's class, worked out once. */
-const PALETTE: SummaryColour[] = Array.from({ length: 256 }, (_, i) => classify(...xtermRgb(i)));
+const PALETTE: SummaryColor[] = Array.from({ length: 256 }, (_, i) => classify(...xtermRgb(i)));
 
 /**
- * The class of a colour as the screen gives it.
+ * The class of a color as the screen gives it.
  * @internal Exported for its tests.
  */
-export function colourOf(colour: number): SummaryColour {
-  if (colour === DEFAULT_COLOUR) return 'other';
-  if (colour >= TRUE_COLOUR) {
-    const rgb = colour - TRUE_COLOUR;
+export function colorOf(color: number): SummaryColor {
+  if (color === DEFAULT_COLOR) return 'other';
+  if (color >= TRUE_COLOR) {
+    const rgb = color - TRUE_COLOR;
     return classify(rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff);
   }
-  return PALETTE[colour] ?? 'other';
+  return PALETTE[color] ?? 'other';
 }
 
 const FNV_OFFSET = 0x811c9dc5;
@@ -150,7 +150,7 @@ export interface PlacedScreen {
  * Screens placed in an area of `areaWidth` x `areaHeight` px summed up as `height` x `width` cells, row by
  * row (cell (y, x) at y * width + x), the area split evenly (row edges at floor(r * areaHeight / height),
  * column edges at floor(c * areaWidth / width)). Each character counts once, in the cell that holds its
- * centre; its hash takes its screen's id and its row and column in that screen. Several screens may meet
+ * center; its hash takes its screen's id and its row and column in that screen. Several screens may meet
  * in a cell (the panes of a tab, activity-glyph.ts).
  */
 export function summarizePlaced(screens: PlacedScreen[], areaWidth: number, areaHeight: number, height: number, width: number): SummaryCell[] {
@@ -185,14 +185,14 @@ export function summarizePlaced(screens: PlacedScreen[], areaWidth: number, area
         hashes[i] = fold(h, col);
         any[i] = true;
         if (ranks[i]! < RANK.red) {
-          ranks[i] = Math.max(ranks[i]!, RANK[colourOf(src.fg(col))], RANK[colourOf(src.bg(col))]);
+          ranks[i] = Math.max(ranks[i]!, RANK[colorOf(src.fg(col))], RANK[colorOf(src.bg(col))]);
         }
       }
     }
   }
   const cells: SummaryCell[] = [];
   for (let i = 0; i < n; i++) {
-    cells.push(any[i] ? { colour: BY_RANK[Math.max(1, ranks[i]!)]!, hash: hashes[i] || 1 } : { colour: 'none', hash: 0 });
+    cells.push(any[i] ? { color: BY_RANK[Math.max(1, ranks[i]!)]!, hash: hashes[i] || 1 } : { color: 'none', hash: 0 });
   }
   return cells;
 }

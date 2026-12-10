@@ -26,8 +26,8 @@ interface PageReport {
   dark: boolean | null;
 }
 
-/** The colour the check's page paints all over. */
-const PAGE_COLOUR = '#cc0033';
+/** The color the check's page paints all over. */
+const PAGE_COLOR = '#cc0033';
 
 /** The latest report of each tag, as the page sent it. */
 const reports = new Map<string, PageReport & { at: number }>();
@@ -95,16 +95,16 @@ function trapHeard(leaves: ViewLeaf[], pane: number | undefined): string[] {
   return bufferText(leaf.terminal).split('\n').filter((l) => l.startsWith('TRAP ')).map((l) => l.trim());
 }
 
-/** A CSS colour's alpha: 1 for an opaque one, 0 for transparent. */
-function alphaOf(colour: string): number {
-  if (colour === 'transparent') return 0;
-  const m = /rgba?\(([^)]*)\)/.exec(colour);
+/** A CSS color's alpha: 1 for an opaque one, 0 for transparent. */
+function alphaOf(color: string): number {
+  if (color === 'transparent') return 0;
+  const m = /rgba?\(([^)]*)\)/.exec(color);
   const parts = m?.[1]?.split(/[,\s/]+/).filter(Boolean) ?? [];
   return parts.length >= 4 ? Number(parts[3]) : 1;
 }
 
 /**
- * How pane `leaf` lets the background through: its colour's alpha (clear over the window's page), whether it
+ * How pane `leaf` lets the background through: its color's alpha (clear over the window's page), whether it
  * draws the window's image itself, its terminal viewport's alpha and its renderer's transparency; and whether
  * that is all as the window's background asks (`seeThrough`: with a page or an image behind the panes, every
  * one of them; with none, the pane opaque).
@@ -113,15 +113,15 @@ function paneSeeThrough(leaf: ViewLeaf) {
   const page = document.documentElement.classList.contains('tp-background-page');
   const image = document.documentElement.classList.contains('tp-background-image');
   const viewport = leaf.container.querySelector<HTMLElement>('.xterm-viewport');
-  const colour = alphaOf(getComputedStyle(leaf.container).backgroundColor);
+  const color = alphaOf(getComputedStyle(leaf.container).backgroundColor);
   const drawsImage = getComputedStyle(leaf.container).backgroundImage.includes('url(');
   const viewportAlpha = viewport ? alphaOf(getComputedStyle(viewport).backgroundColor) : 1;
   const renderer = leaf.renderer.transparentBackground;
   const own = leaf.container.hasAttribute('data-own-background');
-  const seeThrough = own || (page ? colour === 0 && viewportAlpha === 0 && renderer
+  const seeThrough = own || (page ? color === 0 && viewportAlpha === 0 && renderer
     : image ? drawsImage && viewportAlpha === 0 && renderer
-      : colour === 1);
-  return { page, image, colour, drawsImage, viewport: viewportAlpha, renderer, seeThrough };
+      : color === 1);
+  return { page, image, color, drawsImage, viewport: viewportAlpha, renderer, seeThrough };
 }
 
 /**
@@ -228,7 +228,7 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
     hitsFrame: hits.some(Boolean),
     // Each pane's renderer (webgl, dom ...), for a drawing that does not show the page.
     renderers: leaves().map((l) => l.renderer.mode),
-    // Each pane as see-through to the background as it should be (`seeThrough`): its own colour, its terminal's
+    // Each pane as see-through to the background as it should be (`seeThrough`): its own color, its terminal's
     // viewport, and its renderer drawing over the background or not; and what is behind it, the window's page
     // or its image.
     panes: leaves().map(paneSeeThrough),
@@ -256,7 +256,7 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
 /**
  * Points over the panes where they draw nothing of their own (each pane's lower right, away from its text),
  * and with `miniSplit` one over pane 0's mini split (opened by scrolling the pane back: it needs history),
- * with the colour the page paints there and the page's size, for background.render. With `pane`, that pane
+ * with the color the page paints there and the page's size, for background.render. With `pane`, that pane
  * alone, over its own page (Pane Settings' Background: pane-backdrop.ts) rather than the window's.
  */
 export async function backgroundPoints(all: Leaves, params: Record<string, unknown>) {
@@ -298,13 +298,13 @@ export async function backgroundPoints(all: Leaves, params: Record<string, unkno
   }
   await twoFrames();
   // What paints at each point, top first, as the page lays it out: a drawing that does not show the page is
-  // either one of these (a colour of the page's own) or a terminal's canvas.
+  // either one of these (a color of the page's own) or a terminal's canvas.
   const painters = points.map((p) => document.elementsFromPoint(p.x, p.y).map((el) => {
     const s = getComputedStyle(el);
     const name = `${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/)[0] ?? ''}`;
     return el instanceof HTMLCanvasElement ? `${name} canvas` : s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent' ? `${name} ${s.backgroundColor}` : null;
   }).filter(Boolean).slice(0, 6));
-  return { painters, width: window.innerWidth, height: window.innerHeight, colour: PAGE_COLOUR, points, clipped, strip, renderers: leaves().map((l) => l.renderer.mode) };
+  return { painters, width: window.innerWidth, height: window.innerHeight, color: PAGE_COLOR, points, clipped, strip, renderers: leaves().map((l) => l.renderer.mode) };
 }
 
 /**
@@ -313,7 +313,7 @@ export async function backgroundPoints(all: Leaves, params: Record<string, unkno
  */
 const lastScreens = new Map<string, { left: number; top: number; key: string }>();
 
-/** The two px values of a pane layer's image part (its second, after the colour's: pane-backdrop.ts `styleLayer`). */
+/** The two px values of a pane layer's image part (its second, after the color's: pane-backdrop.ts `styleLayer`). */
 function imagePart(value: string): [number, number] | null {
   const part = value.split(',')[1]?.trim().split(/\s+/).map((v) => parseFloat(v));
   return part && part.length === 2 && part.every((v) => Number.isFinite(v)) ? [part[0]!, part[1]!] : null;
@@ -376,12 +376,12 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
   const near = (a: number, b: number) => Math.abs(a - b) <= 1;
   if (paneLayer) {
     // The pane's own image, fixed to the window: its size and place are the layer's second (the first is
-    // the colour over it).
+    // the color over it).
     const at = imagePart(paneLayer.style.backgroundPosition);
     const wh = imagePart(paneLayer.style.backgroundSize);
     if (at && wh) {
       picture = { left: at[0], top: at[1], width: wh[0], height: wh[1] };
-      // In screen space it covers the desktop's box, centred on it, as the window's image does.
+      // In screen space it covers the desktop's box, centered on it, as the window's image does.
       if (box) {
         consistent = picture.width + 1 >= box.width && picture.height + 1 >= box.height
           && near(picture.left + picture.width / 2, box.left + box.width / 2) && near(picture.top + picture.height / 2, box.top + box.height / 2);
@@ -405,7 +405,7 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
     const [w, h] = px(size);
     const [left, top] = px(position);
     picture = { left: left!, top: top!, width: w!, height: h! };
-    // It covers the desktop's box, centred on it.
+    // It covers the desktop's box, centered on it.
     if (box) {
       consistent = picture.width + 1 >= box.width && picture.height + 1 >= box.height
         && near(picture.left + picture.width / 2, box.left + box.width / 2) && near(picture.top + picture.height / 2, box.top + box.height / 2);
@@ -431,7 +431,7 @@ export async function backgroundScreen(leaves: Leaves, params: Record<string, un
     pageUnitsPerCss: g?.pageUnitsPerCss ?? null,
     picture: picture && { left: round(picture.left), top: round(picture.top), width: round(picture.width), height: round(picture.height) },
     frame: !!f,
-    // The frame drawn (not `display: none`, as while the window is minimised or hidden) and the document
+    // The frame drawn (not `display: none`, as while the window is minimized or hidden) and the document
     // as the engine has it: a frame there but not drawn has no picture.
     frameDrawn: !!f && f.style.display !== 'none',
     hiddenWhy: f ? (f.dataset.hiddenWhy ?? '') : null,
@@ -604,7 +604,7 @@ const field = (value: unknown, path: string): unknown => path.split('.').reduce<
  * (`heard`), and what its `termpaperInfo` says (`info`); with `changes`, fields read at the sample's start and
  * end, and whether any of them moved (`changedAny`); with `remember`, the answer kept under a name, and with
  * `sameAs` (`{ name, fields, near }`), fields against a kept answer's (`sameAsKept`, `sameAsWorst`). With `page`, first waits (up to `timeoutMs`) for
- * that page to answer, shown. With `hidden`, the window is first taken for minimised or shown again, as
+ * that page to answer, shown. With `hidden`, the window is first taken for minimized or shown again, as
  * main.ts does at a resize (background-page.ts `setMinimized`). `want`: the fields (dotted paths) and the
  * values they must have, as background.state's.
  */

@@ -9,7 +9,7 @@
  * - Shift pressed between the press and the release changes nothing: the program reads both, no menu.
  * - At a shell prompt a right click sends nothing, selects nothing and shows no menu.
  * - In none of these does the engine's menu show (no browser surface).
- * - The menu key, and Shift+F10, open the pane menu centred in the pane, and send the program nothing (under
+ * - The menu key, and Shift+F10, open the pane menu centered in the pane, and send the program nothing (under
  *   win32-input-mode, which ConPTY asks for); Alt+Shift+M is the program's.
  *
  * paneGear:
@@ -40,8 +40,8 @@ const paneMenu = () => {
 };
 const paneMenuShown = () => !!paneMenu();
 
-/** Whether `menu` is centred in `pane` (within a pixel), or kept inside the window where it would not fit. */
-function centred(menu: DOMRect, pane: DOMRect): boolean {
+/** Whether `menu` is centered in `pane` (within a pixel), or kept inside the window where it would not fit. */
+function centered(menu: DOMRect, pane: DOMRect): boolean {
   const axis = (start: number, size: number, paneStart: number, paneSize: number, view: number) =>
     Math.abs(start + size / 2 - (paneStart + paneSize / 2)) <= 1 || start <= 4.5 || start + size >= view - 4.5;
   return axis(menu.left, menu.width, pane.left, pane.width, window.innerWidth) && axis(menu.top, menu.height, pane.top, pane.height, window.innerHeight);
@@ -135,12 +135,12 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
       c.ok((await w.text(0)) === before, 'a right click at the prompt changed the pane');
       c.ok(menus.length === 1 && prevented().every(Boolean), `the engine's menu was not kept off (${JSON.stringify(prevented())})`);
     });
-    await c.step('the menu key opens the pane menu, centred in the pane, and sends nothing', async () => {
+    await c.step('the menu key opens the pane menu, centered in the pane, and sends nothing', async () => {
       sent.length = 0;
       await w.focus(0);
       await w.input.key('ContextMenu');
       const menu = await until(() => paneMenu(), 'the pane menu at the menu key', 3000, 20);
-      c.ok(centred(menu.getBoundingClientRect(), leaf.container.getBoundingClientRect()), 'the menu key\'s menu is not centred in the pane');
+      c.ok(centered(menu.getBoundingClientRect(), leaf.container.getBoundingClientRect()), 'the menu key\'s menu is not centered in the pane');
       c.ok(sent.length === 0, `the menu key sent ${JSON.stringify(sent)}`);
       // Its keys are the menu's: a letter typed reaches no program.
       await w.input.key('x');
@@ -155,7 +155,7 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
       await w.focus(0);
       await w.input.key('Shift+F10');
       const menu = await until(() => paneMenu(), 'the pane menu at Shift+F10', 3000, 20);
-      c.ok(centred(menu.getBoundingClientRect(), leaf.container.getBoundingClientRect()), 'Shift+F10\'s menu is not centred in the pane');
+      c.ok(centered(menu.getBoundingClientRect(), leaf.container.getBoundingClientRect()), 'Shift+F10\'s menu is not centered in the pane');
       await w.input.key('Escape');
       await until(() => !paneMenuShown() || null, 'the menu to close at Escape', 3000, 20);
       await sleep(SETTLE.menu);

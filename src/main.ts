@@ -24,7 +24,7 @@ import { popupMenu, setPageHeightPt } from './native-menu';
 import { newDropdownItems, parseChoice, renderShellItems } from './new-dropdown-menu';
 import { onScreenSpaceFailure, startScreenSpace } from './screen-space';
 import { setPrimarySelection } from './primary-selection';
-import { applyColours, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
+import { applyColors, applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
 import { applyPaneHeaderSettings } from './pane-header';
@@ -55,7 +55,7 @@ import { setLateFrames } from './late-frames';
 import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
 import { onTopBandPress, pageFrame, setFrame, setTabStripHeight, systemFrame } from './frame';
 
-/** How long after a window resize whether it is minimised is asked (once the resizes have settled). */
+/** How long after a window resize whether it is minimized is asked (once the resizes have settled). */
 const MINIMIZED_ASK_MS = 100;
 
 /** How long after a window resize its maximized state is asked (once the resize has settled). */
@@ -109,7 +109,7 @@ async function main() {
   }
 
   // What this window can do: Window opacity where it shows (not on a Linux desktop with no compositor),
-  // and Linux's primary selection in the panes. Asked while the settings load: the title bar's colour
+  // and Linux's primary selection in the panes. Asked while the settings load: the title bar's color
   // needs both, and the window shows the row from the start.
   const platformAsked = invoke<{
     windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean; reproSplitWheel?: boolean;
@@ -131,16 +131,16 @@ async function main() {
   // The run's experimental flags (experimental.ts), before anything they gate is made: settings.json's as
   // Termpaper started, the same in every window of the run (none, every flag off, if window_platform failed).
   freezeExperimental(platform.experimental);
-  // The run's window frame (frame.ts), before the row is coloured: the system's has the system's colour.
+  // The run's window frame (frame.ts), before the row is colored: the system's has the system's color.
   setFrame(platform.frame);
   // KDE on Wayland: KWin places and tells this window's place (window-session.ts).
   setKwinPlaces(!!platform.kwin);
   // WSLg without WebKit's DMA-BUF renderer: each terminal drawing is followed by one more (late-frames.ts).
   setLateFrames(!!platform.lateFrames);
   if (platform.lateFrames) log.info('render', 'WSLg with the DMA-BUF renderer off: each terminal drawing is followed by one more');
-  // The platform's chrome colours, for the title bar row while Settings has none of its own: at once, so
-  // the row never shows Termpaper's own colour first (chrome.ts). An inactive window's row is in the
-  // platform's colour for one (Windows' accent, KDE's Inactive group): the OS window's focus, heard from
+  // The platform's chrome colors, for the title bar row while Settings has none of its own: at once, so
+  // the row never shows Termpaper's own color first (chrome.ts). An inactive window's row is in the
+  // platform's color for one (Windows' accent, KDE's Inactive group): the OS window's focus, heard from
   // here on, then asked, so no change between is missed. Each change the platform makes reaches this
   // window alone (its own target: another window's macOS appearance is that window's).
   const win = getCurrentWindow();
@@ -149,7 +149,7 @@ async function main() {
   // Its background pages' seed is the window's (background-options.ts `seedOf`).
   setBackgroundWindowLabel(win.label);
   let chromeChanged = () => applyChrome(getSettings());
-  // Settings' Theme (theme.ts): the mode the app says comes with the platform's colours (`setPlatformChrome`).
+  // Settings' Theme (theme.ts): the mode the app says comes with the platform's colors (`setPlatformChrome`).
   // Dark until it says.
   showInitialMode();
   await win.onFocusChanged(({ payload: focused }) => {
@@ -159,7 +159,7 @@ async function main() {
   await getCurrentWebviewWindow().listen<unknown>('platform-chrome', (event) => {
     setPlatformChrome(event.payload);
     chromeChanged();
-  }).catch(warnWith('window', 'Could not hear the platform\'s chrome colours:'));
+  }).catch(warnWith('window', 'Could not hear the platform\'s chrome colors:'));
   setPlatformChrome(platform.chrome);
   setWindowActive(await win.isFocused().catch(() => true));
   applyChrome(getSettings());
@@ -239,7 +239,7 @@ async function main() {
   const backgroundPage = new BackgroundPage(root, () => tabManager.forEachTerminal((terminal, leaf) => {
     if (leaf.container.classList.contains('split-view-leaf-focused') && leaf.container.offsetParent !== null) terminal.focus();
   }), (why) => settingsPanel.showBackgroundError(why));
-  // A window minimised or shown again changes its size (WebView2 keeps a minimised window's page visible):
+  // A window minimized or shown again changes its size (WebView2 keeps a minimized window's page visible):
   // asked once a run of resizes has settled, not at each.
   let askingMinimized: ReturnType<typeof setTimeout> | null = null;
   win.onResized(() => {
@@ -277,7 +277,7 @@ async function main() {
   const applyMica = (on: boolean) => {
     if (!platform.mica || on === micaOn) return;
     micaOn = on;
-    // The title row lets Mica through (titlebar.css), else it is one opaque colour.
+    // The title row lets Mica through (titlebar.css), else it is one opaque color.
     document.documentElement.classList.toggle('tp-mica', on);
     invoke('window_set_mica', { on }).catch(warnWith('window', 'window_set_mica failed:'));
   };
@@ -316,7 +316,7 @@ async function main() {
       // Its text over a background or not, as it changes (pane-backdrop.ts tells the renderers).
       leaf.backdrop.apply(settings);
       leaf.scrollBar.apply(scrollBar);
-      applyColours(terminal, theme, themeText, transform);
+      applyColors(terminal, theme, themeText, transform);
       applyTerminalPadding(terminal, settings.terminalPadding);
       const family = fontStack(settings.fontFamily);
       if (terminal.options.fontFamily !== family) terminal.options.fontFamily = family;
@@ -343,14 +343,14 @@ async function main() {
     }
     tabManager.applyTabLook();
     tabManager.applyViewTabOnHover(settings.viewTabOnHover);
-    tabManager.recolourActivity();
+    tabManager.recolorActivity();
     tabManager.applyFocusSizes();
     settingsPanel.loadValues(settings);
   });
 
   // Apply initial settings (opacity, theme)
   applyInitial();
-  // A new mode (theme.ts) from here on recolours the panes (their scheme), the background and the chrome.
+  // A new mode (theme.ts) from here on recolors the panes (their scheme), the background and the chrome.
   onThemeMode(() => themeModeChanged());
 
   // The resize band follows the window's scale (on Linux it grows with GTK's): a move to a screen of
@@ -372,11 +372,11 @@ async function main() {
 
   // Window controls
 
-  // The chrome's colours changed (the platform's, the window's focus): the tabs' activity glyphs and the
-  // Settings panel's System colour with the row.
+  // The chrome's colors changed (the platform's, the window's focus): the tabs' activity glyphs and the
+  // Settings panel's System color with the row.
   chromeChanged = () => {
     applyChrome(getSettings());
-    tabManager.recolourActivity();
+    tabManager.recolorActivity();
     settingsPanel.loadValues(getSettings());
   };
 

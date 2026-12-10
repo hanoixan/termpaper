@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""banner: big letters in a built-in font that take the terminal's colours and stay real text
+"""banner: big letters in a built-in font that take the terminal's colors and stay real text
 (examples/README.md). The Python twin of examples/c/banner.c (examples/c/parity.py).
 
 The page draws the font (banner.html) into a glyph atlas; the program cuts a tinted texture (tn, RFC 9.3,
@@ -22,8 +22,8 @@ USAGE = (
     "              [--color C1[,C2]] [--rainbow] [--] <text>\n"
     "\n"
     "Prints <text> in big letters that stay text: copy the top row to get it back.\n"
-    "A colour is #rrggbb or one of red, green, yellow, blue, magenta, cyan, white;\n"
-    "two make a top-to-bottom gradient. --rainbow colours each letter.\n"
+    "A color is #rrggbb or one of red, green, yellow, blue, magenta, cyan, white;\n"
+    "two make a top-to-bottom gradient. --rainbow colors each letter.\n"
     "After --, every word is text, even one that starts with -.\n"
 )
 FONT_LINE = re.compile(r"const FONT = '([0-7]{570})';")
@@ -82,7 +82,7 @@ def lit(font: str, k: int, x: int, q: int, height: int) -> bool:
     return x <= 2 and ((int(font[k * 6 + q * 6 // (2 * height)]) >> (2 - x)) & 1) == 1
 
 
-def parse_colour(text: str) -> tuple[int, int, int] | None:
+def parse_color(text: str) -> tuple[int, int, int] | None:
     if text in NAMED:
         return NAMED[text]
     if re.fullmatch(r"#[0-9a-fA-F]{6}", text):
@@ -90,21 +90,21 @@ def parse_colour(text: str) -> tuple[int, int, int] | None:
     return None
 
 
-def colour_of(i: int, r: int, height: int, colours, rainbow: bool):
-    """Letter i's colour on row r: by letter for a rainbow, one colour, or a top-to-bottom gradient of two
-    (integer arithmetic, as colour_of in banner.c)."""
+def color_of(i: int, r: int, height: int, colors, rainbow: bool):
+    """Letter i's color on row r: by letter for a rainbow, one color, or a top-to-bottom gradient of two
+    (integer arithmetic, as color_of in banner.c)."""
     if rainbow:
         return RAINBOW[i % len(RAINBOW)]
-    if not colours:
+    if not colors:
         return None
-    if len(colours) == 1:
-        return colours[0]
-    (a, b), n = colours, height - 1
+    if len(colors) == 1:
+        return colors[0]
+    (a, b), n = colors, height - 1
     return tuple((a[j] * (n - r) + b[j] * r + n // 2) // n for j in range(3))
 
 
-def sgr(colour) -> str:
-    return "\x1b[38;2;%d;%d;%dm" % colour if colour else ""
+def sgr(color) -> str:
+    return "\x1b[38;2;%d;%d;%dm" % color if color else ""
 
 
 def lines_of(text: str, font: str, width: int) -> list[str]:
@@ -160,7 +160,7 @@ def pane_width(answer: dict | None) -> int:
     return pane if pane > 0 else PANE_COLS
 
 
-def draw_line(tp, font: str, line: str, height: int, colours, rainbow: bool, define) -> None:
+def draw_line(tp, font: str, line: str, height: int, colors, rainbow: bool, define) -> None:
     """One banner line: each letter a d run over its block of cells (its first cell the letter, the rest
     spaces), row by row with cursor moves. The rows are made first: moving down does not scroll."""
     out = sys.stdout
@@ -171,7 +171,7 @@ def draw_line(tp, font: str, line: str, height: int, colours, rainbow: bool, def
         define(k)
         with tp.drawing(32 + k):  # the run ends even when Ctrl+C cuts the letter short
             for r in range(height):
-                out.write(sgr(colour_of(i, r, height, colours, rainbow)) + (ch if r == 0 else " ") + " " * (w - 1))
+                out.write(sgr(color_of(i, r, height, colors, rainbow)) + (ch if r == 0 else " ") + " " * (w - 1))
                 if r < height - 1:
                     out.write(f"\x1b[1B\x1b[{w}D")
         out.write(f"\x1b[{height - 1}A")
@@ -179,13 +179,13 @@ def draw_line(tp, font: str, line: str, height: int, colours, rainbow: bool, def
     out.flush()
 
 
-def plain_line(font: str, line: str, height: int, colours, rainbow: bool) -> None:
+def plain_line(font: str, line: str, height: int, colors, rainbow: bool) -> None:
     """The fallback: the same letters in block characters, two pixel rows per text row."""
     out = sys.stdout
     for r in range(height):
         for i, ch in enumerate(line):
             k = glyph(ch)
-            out.write(sgr(colour_of(i, r, height, colours, rainbow)))
+            out.write(sgr(color_of(i, r, height, colors, rainbow)))
             for x in range(cells(font, ch)):
                 top, bottom = lit(font, k, x, 2 * r, height), lit(font, k, x, 2 * r + 1, height)
                 out.write("█" if top and bottom else "▀" if top else "▄" if bottom else " ")
@@ -194,8 +194,8 @@ def plain_line(font: str, line: str, height: int, colours, rainbow: bool) -> Non
 
 
 def parse(args: list[str]):
-    """(height, style, colours, rainbow, text), or a usage error (a str). The text is shown text."""
-    height, style, colours, rainbow, words = 3, "block", None, False, []
+    """(height, style, colors, rainbow, text), or a usage error (a str). The text is shown text."""
+    height, style, colors, rainbow, words = 3, "block", None, False, []
     i = 0
     while i < len(args):
         arg = args[i]
@@ -214,9 +214,9 @@ def parse(args: list[str]):
                 style = value
             else:
                 parts = value.split(",")
-                colours = [parse_colour(part) for part in parts]
-                if len(parts) > 2 or None in colours:
-                    return "--color takes one or two colours: #rrggbb or a name"
+                colors = [parse_color(part) for part in parts]
+                if len(parts) > 2 or None in colors:
+                    return "--color takes one or two colors: #rrggbb or a name"
         elif arg == "--rainbow":
             rainbow = True
             i += 1
@@ -228,12 +228,12 @@ def parse(args: list[str]):
         else:
             words.append(arg)
             i += 1
-    if rainbow and colours:
+    if rainbow and colors:
         return "use --color or --rainbow, not both"
     text = shown(" ".join(words))
     if not text.strip(" "):
         return "give the text to print (banner --help)"
-    return height, style, colours, rainbow, text
+    return height, style, colors, rainbow, text
 
 
 def main(argv: list[str]) -> int:
@@ -245,7 +245,7 @@ def main(argv: list[str]) -> int:
     parsed = parse(args)
     if isinstance(parsed, str):
         return fail(PROGRAM, parsed)
-    height, style, colours, rainbow, text = parsed
+    height, style, colors, rainbow, text = parsed
     font = load_font()
     tp = Termpaper(False)  # an output-only scope: nothing to wait for but the terminal's sizes
     cut = ""  # while a line is printed: what takes the cursor below it, should it end there (Ctrl+C, a crash)
@@ -260,7 +260,7 @@ def main(argv: list[str]) -> int:
         if meta is None:
             for line in lines:
                 cut = "\r\n"
-                plain_line(font, line, height, colours, rainbow)
+                plain_line(font, line, height, colors, rainbow)
                 cut = ""
             return 0
         u, v = atlas_cell(meta, height)
@@ -279,14 +279,14 @@ def main(argv: list[str]) -> int:
         write("\r")
         for line in lines:
             cut = f"\x1b[{height - 1}B\r\n"  # from any row of the line, past its bottom row
-            draw_line(tp, font, line, height, colours, rainbow, define)
+            draw_line(tp, font, line, height, colors, rainbow, define)
             cut = ""
         return 0
     except KeyboardInterrupt:  # Ctrl+C mid-banner: the shell's prompt on a line of its own
         return 0
     finally:
         try:
-            if cut:  # cut short: no colour left on the prompt, and the prompt below the letters
+            if cut:  # cut short: no color left on the prompt, and the prompt below the letters
                 write("\x1b[0m" + cut)
         finally:
             tp.close()

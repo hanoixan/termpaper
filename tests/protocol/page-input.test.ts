@@ -122,7 +122,7 @@ describe('the shared page-input vectors (fixtures/1338/page-input.json)', () => 
 });
 
 describe('PageInput: what each kind does over a page', () => {
-  it('offers only what is accepted and has a handler; modal pages keep today\'s behaviour', () => {
+  it('offers only what is accepted and has a handler; modal pages keep today\'s behavior', () => {
     const t = setup();
     const scope = scopeOf('3');
     const first = page(scope, parseInputConfig(keys('c;ac=kb'), true));

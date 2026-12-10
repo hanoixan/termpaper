@@ -30,7 +30,7 @@ context it made, every iframe.
 | `anim=1&render=3&stop=after` | reads, then styles every animation off | 0 | 15.8 to 19.1 MB |
 | `anim=1&render=3&stop=hide` | reads; at pagehide cancels and styles them off | 0 | 15.8 to 18.6 MB |
 
-Cancelling the animations after the read without styling them off (`anim=1&render=1&cancel=1`) still kept
+Canceling the animations after the read without styling them off (`anim=1&render=1&cancel=1`) still kept
 every document.
 
 **Expected:** removing the iframe ends its document whatever script read from its animations' styles.
@@ -76,14 +76,14 @@ now does every 10 s):
 |---|---|---|---|
 | view hidden | 43 | 3,520 | 1,766 |
 | view hidden, the block hidden (`display: none`) before removal | 43 | 3,520 | 1,767 |
-| view hidden, `getAnimations({subtree: true})` cancelled before removal | 43 | 3,520 | 1,768 |
+| view hidden, `getAnimations({subtree: true})` canceled before removal | 43 | 3,520 | 1,768 |
 | view shown (`VISIBLE=1`) | 1,155 | 80 | 1,271 (the live ones) |
 | view hidden, transitions styled off while hidden (`?still=hidden`) | 43 | 0 | 369 |
 | view hidden, collected | 43 | 3,600 | 1,802 |
 | view shown, collected | 1,156 | 80 | 328 |
 | view hidden, styled off while hidden, collected | 43 | 0 | 82 |
 
-`leaks --traceTree` on a kept CSSTransition: referenced from the HTMLDocument (its timeline's list). Cancelling
+`leaks --traceTree` on a kept CSSTransition: referenced from the HTMLDocument (its timeline's list). Canceling
 does not let it go; only the page's next rendering update would.
 
 **Expected:** a removed element's transitions end with it, whether the page is shown or not.
@@ -132,7 +132,7 @@ gunzip as it was: a pulled ReadableStream of 16 KB slices of a 200 KB gzip paylo
 | how | runs | StreamPipeToState | ReadableStream | footprint |
 |---|---|---|---|---|
 | piped, read to the end | 8,462 | 8,897 | 9,531 (9,040 runs) | 411 MB |
-| piped, output past the limit, cancelled | 6,300 | 2 | 4 | |
+| piped, output past the limit, canceled | 6,300 | 2 | 4 | |
 | piped, not gzip (the inflater fails) | 9,233 | 8 | 16 | |
 | written and read by hand (no pipe) | 6,579 | 0 | 22 | 283 MB |
 

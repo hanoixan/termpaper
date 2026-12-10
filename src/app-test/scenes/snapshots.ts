@@ -3,7 +3,7 @@
  * baselines taken before (pixel for pixel), with the computed styles of
  * every element of the chrome alongside. It guards a change that must not
  * change what the app looks like (styles moved between files, the UI code
- * reorganised): any pixel or style that differs fails the scene, and its
+ * reorganized): any pixel or style that differs fails the scene, and its
  * picture and a map of what differs are kept to look at.
  *
  * Opt-in: scripts/self-test.ps1 -Scenes uiSnapshots -Snapshots <folder>. The folder's baseline/ holds
@@ -15,10 +15,10 @@
  * one more way: its Settings panel offers Mica only on Windows 11 22H2 and later.
  *
  * Deterministic: a fixed window size, the shells' own output (cmd.exe at its prompt), no animation,
- * transition or text caret, the title bar row's colour (the platform's otherwise: the machine's theme
+ * transition or text caret, the title bar row's color (the platform's otherwise: the machine's theme
  * and accent) and the activity glyphs (a pattern of the screen's text, fading) pinned; the
  * mouse moves only where a hover is shot; menus and keys go to the app's own listeners as untrusted
- * events, so nothing takes the focus and no engine behaviour runs.
+ * events, so nothing takes the focus and no engine behavior runs.
  */
 import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
@@ -69,7 +69,7 @@ const PINS = `
 .tab-activity { color: rgb(127, 127, 150) !important; opacity: 1 !important; }
 `;
 
-/** The platform's chrome colour the screenshots are taken in: Windows 11's dark title bar (chrome.rs). */
+/** The platform's chrome color the screenshots are taken in: Windows 11's dark title bar (chrome.rs). */
 const SNAPSHOT_CHROME = '#202020';
 
 /** What the activity glyphs show while pinned (a pattern of the screen's text, which varies with timing). */
@@ -97,7 +97,7 @@ const PROPERTIES = [
 function computedStyles(pins: HTMLStyleElement, inside = false): Record<string, string> {
   const out: Record<string, string> = {};
   // Read without the pins: the transitions and animations are the app's. A tab's activity glyph has a
-  // colour from its screen, set on it, pinned while read.
+  // color from its screen, set on it, pinned while read.
   const glyphs = Array.from(document.querySelectorAll<HTMLElement>('.tab-activity')).map((el) => [el, el.style.color] as const);
   for (const [el] of glyphs) el.style.color = 'rgb(127, 127, 150)';
   pins.sheet!.disabled = true;
@@ -276,8 +276,8 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   // The panes' scroll bars shown at rest, whatever the machine's own setting (scroll-bar.ts).
   const hideScrollbar = getSettings().hideScrollbar;
   updateSetting('hideScrollbar', false);
-  // The title bar row in Windows 11's dark title bar colour, whatever the machine's theme and accent
-  // (chrome.ts), pinned against the platform's changes during the run, and not a colour of the user's:
+  // The title bar row in Windows 11's dark title bar color, whatever the machine's theme and accent
+  // (chrome.ts), pinned against the platform's changes during the run, and not a color of the user's:
   // the scratch profile has none.
   // As the active window's (its text not dimmed), though the test window is never focused.
   const chrome = { set: getSettings().windowChromeColor, active: windowActiveNow() };
@@ -461,7 +461,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
       .find((item) => item.textContent === 'Pane Settings\u2026')!.click();
     const config = await until(() => document.querySelector<HTMLElement>('.pane-config'), 'the pane settings', 5000, 50);
     await shot('pane-config');
-    // Its shell list, and the warning before the shell is switched (cancelled).
+    // Its shell list, and the warning before the shell is switched (canceled).
     config.querySelector<HTMLElement>('.pane-config-shell')!.click();
     const shellList = await until(() => config.querySelector<HTMLElement>('.shell-picker'), 'the pane\'s shell list', 5000, 50);
     await shot('pane-config-shells');

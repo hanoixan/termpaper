@@ -592,21 +592,21 @@
     },
     {
       "id": "titlebar-buttons",
-      "title": "The title bar's buttons, the gear's spacing, and the pane bar's and tabs' text centred",
+      "title": "The title bar's buttons, the gear's spacing, and the pane bar's and tabs' text centered",
       "text": "The harness reads the title bar: the gap from the gear to the strip's right end, and the window buttons' width.",
       "kind": "auto",
       "run": [
         { "method": "ui.key", "params": { "key": "Escape" } },
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
         { "method": "titlebar.metrics", "expect": "\"buttonsOk\":true.*\"gearGapOk\":true" },
-        { "method": "pane.headerText", "expect": "\"centred\":true.*\"inside\":true" },
-        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-title" }, "expect": "\"centred\":true.*\"inside\":true" },
+        { "method": "pane.headerText", "expect": "\"centered\":true.*\"inside\":true" },
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-title" }, "expect": "\"centered\":true.*\"inside\":true" },
         { "method": "tab.new", "expect": "\"tabs\":\\d+" },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
-        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab:not(.active) .tab-title" }, "expect": "\"centred\":true.*\"inside\":true" },
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab:not(.active) .tab-title" }, "expect": "\"centered\":true.*\"inside\":true" },
         { "method": "tab.close" }
       ],
-      "verify": "Termpaper's window buttons: each 28 px wide, their edges touching, the close icon 23 px from the window's right (as with 46 px buttons) and 9 px of title bar past the close button. The gear one button's width (28 px, its own) from the window buttons, Termpaper's or DWM's; on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title, the active tab's title and another tab's: their capitals' ink centred in their lines within 1 px (they sat 2 to 4 px high on WSL), and no glyph cut: the text's ink, and accented capitals' and descenders', inside every box that clips it (WSL's capitals lost 1 px, accents 3).",
+      "verify": "Termpaper's window buttons: each 28 px wide, their edges touching, the close icon 23 px from the window's right (as with 46 px buttons) and 9 px of title bar past the close button. The gear one button's width (28 px, its own) from the window buttons, Termpaper's or DWM's; on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title, the active tab's title and another tab's: their capitals' ink centered in their lines within 1 px (they sat 2 to 4 px high on WSL), and no glyph cut: the text's ink, and accented capitals' and descenders', inside every box that clips it (WSL's capitals lost 1 px, accents 3).",
       "shots": { "windows": "main" }
     },
     {
@@ -665,12 +665,12 @@
         {"method": "pane.run", "params": {"command": "printf '\\033[?1049h\\033[2J'; sleep 0.8; printf '\\033[999;1H\\033[31ma\\033[0m'; sleep 6; printf '\\033[?1049l'"}, "platforms": ["linux", "macos"]},
         {"method": "harness.wait", "params": {"ms": 3000}},
         {"method": "harness.shot"},
-        {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":10304,\"colour\":\"red\"\\},\"time\":\\{\"shown\":true,\"text\":\"\\d{1,2}:\\d{2}(am|pm)\"\\}"},
+        {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":10304,\"color\":\"red\"\\},\"time\":\\{\"shown\":true,\"text\":\"\\d{1,2}:\\d{2}(am|pm)\"\\}"},
         {"method": "harness.wait", "params": {"ms": 5000}},
         {"method": "pane.run", "params": {"command": "$e=[char]27; Write-Host -NoNewline \"$e[?1049h$e[2J\"; Start-Sleep -Milliseconds 800; Write-Host -NoNewline \"$e[999;1H$e[33ma$e[0m\"; Start-Sleep 6; Write-Host -NoNewline \"$e[?1049l\""}, "platforms": ["windows"]},
         {"method": "pane.run", "params": {"command": "printf '\\033[?1049h\\033[2J'; sleep 0.8; printf '\\033[999;1H\\033[33ma\\033[0m'; sleep 6; printf '\\033[?1049l'"}, "platforms": ["linux", "macos"]},
         {"method": "harness.wait", "params": {"ms": 3000}},
-        {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":10304,\"colour\":\"yellow\"\\},\"time\":\\{\"shown\":true,\"text\":\"\\d{1,2}:\\d{2}(am|pm)\"\\}"},
+        {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":10304,\"color\":\"yellow\"\\},\"time\":\\{\"shown\":true,\"text\":\"\\d{1,2}:\\d{2}(am|pm)\"\\}"},
         {"method": "harness.wait", "params": {"ms": 5000}},
         {"method": "settings.set", "params": {"key": "paneShowsTimeModified", "value": false}},
         {"method": "pane.glyph", "expect": "\"time\":\\{\"shown\":false"},
@@ -682,14 +682,14 @@
         {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":(102[4-9]\\d|103\\d\\d|104[0-8]\\d|1049[0-4]),"},
         {"method": "tab.close"}
       ],
-      "verify": "The tab's glyph ⡀ (U+2840, the bottom left dot alone): red, then yellow, in the title bar's colours. The pane bar shows the time it last changed, as 3:07pm, and nothing with Show Time Last Modified off; no glyph on the pane bar. After a resize of the window, the glyph is not all 8 dots: the cells are compared as usual.",
+      "verify": "The tab's glyph ⡀ (U+2840, the bottom left dot alone): red, then yellow, in the title bar's colors. The pane bar shows the time it last changed, as 3:07pm, and nothing with Show Time Last Modified off; no glyph on the pane bar. After a resize of the window, the glyph is not all 8 dots: the cells are compared as usual.",
       "shots": { "windows": "main" }
     },
     {
       "id": "look-windows-title-bar",
       "watches": ["index.html", "src/frame.ts", "src/chrome.ts", "src/tab-manager.ts", "src/tab-look.ts", "src-tauri/src/frame.rs", "src-tauri/src/chrome.rs", "src/styles/titlebar.css", "src/styles/tokens.css"],
-      "title": "The title row with the tabs: the same as a normal Windows title bar (it doesn't change colour on focus)",
-      "text": "Termpaper's System frame on Windows has the tabs in the title row with Windows' own buttons. Put Termpaper beside Notepad or File Explorer, click each in turn, and compare the title rows, active and inactive: a normal Windows title bar keeps its colour on focus. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
+      "title": "The title row with the tabs: the same as a normal Windows title bar (it doesn't change color on focus)",
+      "text": "Termpaper's System frame on Windows has the tabs in the title row with Windows' own buttons. Put Termpaper beside Notepad or File Explorer, click each in turn, and compare the title rows, active and inactive: a normal Windows title bar keeps its color on focus. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
       "kind": "manual",
       "run": [
         { "method": "titlebar.metrics", "expect": "\"frame\":\"system windows\"" }
@@ -715,7 +715,7 @@
       "id": "look-linux-title-bar",
       "watches": ["index.html", "src/frame.ts", "src/chrome.ts", "src/tab-manager.ts", "src/tab-look.ts", "src-tauri/src/frame.rs", "src-tauri/src/chrome.rs", "src-tauri/src/backend.rs", "src/styles/titlebar.css", "src/styles/tokens.css"],
       "title": "The desktop's own title bar: like Dolphin's or Konsole's (KDE), or another app's on WSLg",
-      "text": "Termpaper's System frame on Linux is the desktop's own title bar (its window manager's decorations), with the tab strip below it. Put Termpaper beside Dolphin or Konsole (KDE), or another app on WSLg, and compare the title bar: height, buttons, colours, active and inactive. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
+      "text": "Termpaper's System frame on Linux is the desktop's own title bar (its window manager's decorations), with the tab strip below it. Put Termpaper beside Dolphin or Konsole (KDE), or another app on WSLg, and compare the title bar: height, buttons, colors, active and inactive. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
       "kind": "manual",
       "platforms": ["linux"],
       "run": [

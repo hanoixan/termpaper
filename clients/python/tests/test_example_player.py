@@ -328,7 +328,7 @@ def interrupt_after(monkeypatch, n):
     monkeypatch.setattr(_shared.Inbox, "wait", interrupted)
 
 
-def test_ctrl_c_while_it_plays_ends_the_line_resets_the_colours_and_closes_the_scope(monkeypatch, clip):
+def test_ctrl_c_while_it_plays_ends_the_line_resets_the_colors_and_closes_the_scope(monkeypatch, clip):
     interrupt_after(monkeypatch, 2)  # the probe's size, the first drawing
     run_ = InProcess(monkeypatch, "player.py", str(clip))
     run_.wait_for("bl;k=1;v=2")
@@ -346,7 +346,7 @@ def test_ctrl_c_while_it_opens_the_video_ends_it_quietly(monkeypatch, clip):
     assert "cx;" not in raw and raw.endswith("\x07\x1b[0m" + CLOSED), repr(raw[-200:])
 
 
-def test_a_crash_still_resets_the_colours_and_closes_the_scope(monkeypatch, clip):
+def test_a_crash_still_resets_the_colors_and_closes_the_scope(monkeypatch, clip):
     import _shared
     wait = _shared.Inbox.wait
     calls = []

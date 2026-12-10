@@ -24,7 +24,7 @@ Made with the user while brainstorming:
 - **Viewer:** one program with a mode switch: line feed content, a cached blob canvas, and a masked draw run.
 - **Roguelike:** a small playable demo, one generated level.
 - **Player:** controls (pause, seek, volume, mute), a status line, click to pause.
-- **Banner:** a built-in tinted font, so big text takes the current colours and stays real text.
+- **Banner:** a built-in tinted font, so big text takes the current colors and stays real text.
 
 Assumptions (stated in brainstorming, not contradicted):
 - No asset files: tiles and fonts are drawn procedurally by the pages; tests generate their own media.
@@ -32,7 +32,7 @@ Assumptions (stated in brainstorming, not contradicted):
 
 ### Success criteria
 
-1. Each example runs in Python and C on Windows (PowerShell, WSL bash) with the behaviour below.
+1. Each example runs in Python and C on Windows (PowerShell, WSL bash) with the behavior below.
 2. Each example degrades to plain text when the terminal lacks the protocol or consent is denied.
 3. Each example survives Ctrl+Z and `fg` in bash (redraw at the cursor, B3) and ends by its lifetime.
 4. The Python and C versions send the same protocol byte stream for the same inputs (checked by tests).
@@ -72,7 +72,7 @@ viewer [--mode text|canvas|mask] [--rows N] <image>      default mode: canvas
 - Rows default to the picture's aspect ratio at the pane's width, from the terminal's reported cell size; `--rows` overrides.
 - **`text`** (RFC 8, line feed content): one `c` item whose HTML is an `<img>` of the bytes as a `data:` URL, then its row line feeds. No handshake; output-only scope.
 - **`canvas`** (RFC 9.2, 9.3, 9.5, 9.9): a handshake scope; the image as a blob (cached by hash, so a rebuild resends it by reference); a canvas whose page draws the blob scaled to fit; one texture; one `dr`.
-- **`mask`** (RFC 9.4, 9.7.1, A.3): the same canvas and texture with `m` set to a background colour, drawn with a `d` run over cells printed as spaces on that colour. Inside the picture's area the program prints a caption box and a border in ordinary text, which shows text and image sharing cells.
+- **`mask`** (RFC 9.4, 9.7.1, A.3): the same canvas and texture with `m` set to a background color, drawn with a `d` run over cells printed as spaces on that color. Inside the picture's area the program prints a caption box and a border in ordinary text, which shows text and image sharing cells.
 - After the picture, one text line: file name, pixel size, mode.
 
 ## 3. Roguelike (`rogue.py`, `rogue.exe`)
@@ -83,7 +83,7 @@ viewer [--mode text|canvas|mask] [--rows N] <image>      default mode: canvas
 - **Game:** one generated level of rooms and corridors; arrow keys or `hjkl` move, `.` waits, `q` quits; bumping a monster attacks it; three to five wandering monsters; two or three items picked up by walking over them; the stairs end the game with a score. About 300–400 lines per language.
 - **Input:** keys from stdin in raw mode (the clients' reader). The map's texture has `in`; a click on a tile arrives as a page event, and the status line says what is there ("You see: a goblin"). Clicks never move the player.
 - **Lifetime:** `l=r`: it disappears on exit, and its rows collapse at the next prompt where the shell allows it. On Ctrl+Z the map vanishes; on `fg` it is drawn below the prompt.
-- **Fallback:** without the protocol it plays in ASCII with SGR colours.
+- **Fallback:** without the protocol it plays in ASCII with SGR colors.
 
 ## 4. Player (`player.py`, `player.exe`)
 
@@ -105,7 +105,7 @@ banner [--height 3|4|6] [--style block|outline|shadow] [--color C1[,C2]] [--rain
 ```
 
 - **Font:** `banner.html` draws a procedural font for printable ASCII (32–126) into a glyph atlas, in three styles: `block` (a chunky pixel face), `outline` (its edges), `shadow` (with a drop shadow). Each letter is two to four columns wide and `--height` rows tall.
-- **Tint:** the glyph textures have `tn`: the atlas alpha is coverage, painted in the cell's foreground colour. The banner therefore follows the terminal's colours and theme, and the program's SGR colours: `--color` one colour or a top-to-bottom gradient of two; `--rainbow` per letter. Bold and inverse apply.
+- **Tint:** the glyph textures have `tn`: the atlas alpha is coverage, painted in the cell's foreground color. The banner therefore follows the terminal's colors and theme, and the program's SGR colors: `--color` one color or a top-to-bottom gradient of two; `--rainbow` per letter. Bold and inverse apply.
 - **Real text:** each letter's first cell holds the character itself and its other cells hold spaces; each letter is drawn by a `d` run over its block of cells, from a texture per glyph defined once and reused. Copying the top row gives the text, spaced; search finds the letters.
 - **Wrapping:** long text wraps at word boundaries to the pane's width.
 - **Lifetime:** `l=f`; banners are output that stays. Later banners in the same process reuse the atlas.

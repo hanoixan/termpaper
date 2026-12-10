@@ -1,6 +1,6 @@
 //! What an agent's shell added to the harness's environment, which Termpaper and the programs in its
 //! panes would otherwise inherit (the owner's report of 2026-11-21: Claude Code's mascot drawn in the
-//! text colour, every colour gone, in panes that inherited the agent's `NO_COLOR=1`).
+//! text color, every color gone, in panes that inherited the agent's `NO_COLOR=1`).
 //!
 //! Only when the harness was started by an agent (`CLAUDECODE` or `AI_AGENT` set). Two kinds go:
 //! - the agent session's markers: `CLAUDECODE`, `AI_AGENT`, the session's `CLAUDE_CODE_*` families

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Paper flight</title>
-<meta name="description" content="Formations of coloured paper planes and folded cranes gliding over a coast and its mountains, in the full-colour, dithered pixel art of a screen saver from around 1990: the sky follows the hour from morning blue through a golden afternoon and a violet dusk to a starry night, the sea glints, and each formation is set off and flown as the seed and the time say. An onset in the sound makes one crane flap hard or one plane bank and right itself, onsets push the formations on, and kept-up highs bring a second formation. Settings: object kinds, count, frame rate, palette, sound strength.">
+<meta name="description" content="Formations of colored paper planes and folded cranes gliding over a coast and its mountains, in the full-color, dithered pixel art of a screen saver from around 1990: the sky follows the hour from morning blue through a golden afternoon and a violet dusk to a starry night, the sea glints, and each formation is set off and flown as the seed and the time say. An onset in the sound makes one crane flap hard or one plane bank and right itself, onsets push the formations on, and kept-up highs bring a second formation. Settings: object kinds, count, frame rate, palette, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#000}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -12,7 +12,7 @@
 {"id": "kinds", "label": "Object kinds", "type": "choice", "options": [{"value": "both", "label": "Planes and cranes"}, {"value": "planes", "label": "Paper planes"}, {"value": "cranes", "label": "Paper cranes"}], "default": "both", "live": true},
 {"id": "count", "label": "Count", "type": "range", "min": 3, "max": 9, "step": 1, "live": true, "default": 7},
 {"id": "fps", "label": "Frame rate", "type": "range", "min": 5, "max": 12, "step": 1, "live": true, "default": 8},
-{"id": "palette", "label": "Palette", "type": "choice", "options": [{"value": "vga", "label": "256 colours"}, {"value": "ega", "label": "16 colours"}], "default": "vga", "live": true},
+{"id": "palette", "label": "Palette", "type": "choice", "options": [{"value": "vga", "label": "256 colors"}, {"value": "ega", "label": "16 colors"}], "default": "vga", "live": true},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
 </script>
@@ -63,8 +63,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -367,7 +367,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -871,7 +871,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1103,7 +1103,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1358,7 +1358,7 @@ const CRANE_WING = [[0.25, 0.05, 0], [-0.25, 0.05, 0], [0.05, 0.05, 1.0]];
 const SLOT = 7;
 
 // The scene is drawn at the page's grid into a picture of its own, then put on the screen through a
-// fixed palette with ordered dithering, the sprites outlined a pixel wide: the look of a 256-colour
+// fixed palette with ordered dithering, the sprites outlined a pixel wide: the look of a 256-color
 // screen saver of around 1990, drawn here for this page.
 const VS = `
 in vec3 aPos;
@@ -1378,7 +1378,7 @@ void main() {
   vW = w.xyz;
   gl_Position = uProj * uView * w;
 }`;
-// A sprite's faces: its paper's colour in three flat tones by how each fold faces the light.
+// A sprite's faces: its paper's color in three flat tones by how each fold faces the light.
 const FS = `
 in vec3 vW;
 out vec4 o;
@@ -1433,14 +1433,14 @@ void main() {
     float c = fbm2(cp) + 0.35 * fbm2(cp * 2.3 + 7.0) - 0.75 + 0.25 * sin(q.y * 9.0);
     float under = fbm2(cp + vec2(0.0, 0.18)) + 0.35 * fbm2((cp + vec2(0.0, 0.18)) * 2.3 + 7.0) - 0.75 + 0.25 * sin(q.y * 9.0);
     if (c > 0.0) col = mix(uBottom, vec3(1.0), 0.82 - 0.5 * uNight) * (under > 0.05 ? 0.82 : 1.0) * (c > 0.12 ? 1.0 : 0.9);
-    // Mountains: a far range and a nearer one, flat colours in the haze.
+    // Mountains: a far range and a nearer one, flat colors in the haze.
     float x = q.x * aspect;
     float far = horizon + 0.12 + 0.1 * fbm2(vec2(x * 2.0 + uSeed, 1.0)) + 0.05 * noise2(vec2(x * 9.0, 2.0));
     float near = horizon + 0.05 + 0.07 * fbm2(vec2(x * 3.5 + uSeed * 0.3, 5.0)) + 0.02 * noise2(vec2(x * 20.0, 4.0));
     if (q.y < far) col = uFar * (q.y > far - 0.012 ? 1.15 : 1.0);
     if (q.y < near) col = uNear * (q.y > near - 0.01 ? 1.2 : 1.0);
   } else {
-    // The sea: the sky's colours darker, rows of glints, a path of them under the sun or moon.
+    // The sea: the sky's colors darker, rows of glints, a path of them under the sun or moon.
     float y = (horizon - q.y) / horizon;
     col = mix(uBottom * 0.75, uTop * 0.55, pow(y, 0.7));
     float row = floor(px.y * 0.5);
@@ -1479,18 +1479,18 @@ void main() {
   float t = bayer(fragPx()) - 0.5;
   vec3 col;
   if (uPalette == 1) {
-    // EGA's sixteen: the nearest to the colour nudged by the dither.
+    // EGA's sixteen: the nearest to the color nudged by the dither.
     vec3 want = c.rgb + t * 0.28;
     float best = 1e9;
     for (int i = 0; i < 16; i++) { float dd = dot(want - EGA[i], want - EGA[i]); if (dd < best) { best = dd; col = EGA[i]; } }
   } else {
-    // A 6 x 7 x 6 cube of 252 colours (VGA's 256, less a few), dithered between its steps.
+    // A 6 x 7 x 6 cube of 252 colors (VGA's 256, less a few), dithered between its steps.
     vec3 levels = vec3(5.0, 6.0, 5.0);
     col = floor(c.rgb * levels + 0.5 + t) / levels;
   }
   o = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;
-/** The sky's colours through the day (local hour: top, bottom, glow, far hills, near hills). */
+/** The sky's colors through the day (local hour: top, bottom, glow, far hills, near hills). */
 const HOURS = [
   [0, [0.03, 0.04, 0.13], [0.1, 0.11, 0.27], [0.1, 0.12, 0.3], [0.06, 0.07, 0.17], [0.03, 0.035, 0.08]],
   [5, [0.05, 0.06, 0.2], [0.22, 0.2, 0.38], [0.3, 0.2, 0.35], [0.12, 0.11, 0.24], [0.05, 0.05, 0.12]],
@@ -1502,7 +1502,7 @@ const HOURS = [
   [21, [0.04, 0.05, 0.16], [0.14, 0.13, 0.32], [0.14, 0.12, 0.3], [0.07, 0.07, 0.18], [0.03, 0.035, 0.08]],
   [24, [0.03, 0.04, 0.13], [0.1, 0.11, 0.27], [0.1, 0.12, 0.3], [0.06, 0.07, 0.17], [0.03, 0.035, 0.08]],
 ];
-/** The papers, light and bright, and the cranes' colours. */
+/** The papers, light and bright, and the cranes' colors. */
 const PAPERS = [[0.97, 0.97, 0.94], [0.62, 0.82, 1.0], [1.0, 0.7, 0.82], [0.7, 1.0, 0.78], [1.0, 0.95, 0.55]];
 const CRANES = [[0.95, 0.22, 0.25], [1.0, 0.6, 0.15], [0.15, 0.7, 0.72], [0.6, 0.35, 0.85], [0.95, 0.82, 0.25]];
 
@@ -1657,8 +1657,8 @@ Kit.start({
             const Z = [ch * (sp * sr) + sh * cr, -cp * sr, -sh * (sp * sr) + ch * cr];
             gl.uniformMatrix4fv(prog.u.uModel, false, new Float32Array([...X.map((v) => v * s), 0, ...Y.map((v) => v * s), 0, ...Z.map((v) => v * s), 0, x, y, z, 1]));
             gl.uniform1f(prog.u.uLight, fl.show ?? 1);
-            const colours = fl.cranes ? CRANES : PAPERS;
-            gl.uniform3fv(prog.u.uPaper, colours[Math.floor(Kit.rand(k.seed, fl.start, i, 'paper') * colours.length)]);
+            const colors = fl.cranes ? CRANES : PAPERS;
+            gl.uniform3fv(prog.u.uPaper, colors[Math.floor(Kit.rand(k.seed, fl.start, i, 'paper') * colors.length)]);
             if (fl.cranes) {
               // Four held frames of a flap, quicker when an onset stirs it.
               const flap = Math.min(1, Math.abs(boost));

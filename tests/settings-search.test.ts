@@ -15,8 +15,8 @@ describe('the search\'s words', () => {
   });
 
   it('stem their endings', () => {
-    expect(stem('colours')).toBe('colour');
-    expect(stem('coloured')).toBe('colour');
+    expect(stem('colors')).toBe('color');
+    expect(stem('colored')).toBe('color');
     expect(stem('blinking')).toBe('blink');
     expect(stem('modified')).toBe('modify');
     expect(stem('padding')).toBe('pad');
@@ -30,10 +30,10 @@ describe('the search\'s words', () => {
     expect(finds('pane', 'Equal pane sizes on split/close')).toBe(true);
     expect(finds('backg', 'Background color')).toBe(true);
     expect(finds('panes', 'Pane bar text size')).toBe(true);
-    // The owner's: panel for pane, colour for color, bar for split, picture for image, foreground for color.
+    // The owner's: panel for pane, color for color, bar for split, picture for image, foreground for color.
     expect(finds('panel', 'Pane bar text size')).toBe(true);
-    expect(finds('colour', 'Background color')).toBe(true);
-    expect(finds('colours', 'Default text color')).toBe(true);
+    expect(finds('color', 'Background color')).toBe(true);
+    expect(finds('colors', 'Default text color')).toBe(true);
     expect(finds('bar', 'Mini split rows')).toBe(true);
     expect(finds('picture', 'Background image')).toBe(true);
     expect(finds('foreground', 'Default text color')).toBe(true);

@@ -243,7 +243,7 @@ export class DomRenderer extends Disposable implements IRenderer {
       `${this._terminalSelector} .${ROW_CONTAINER_CLASS} .${RowCss.CURSOR_CLASS}.${RowCss.CURSOR_STYLE_BAR_CLASS} {` +
       ` box-shadow: ${this._optionsService.rawOptions.cursorWidth}px 0 0 ${colors.cursor.css} inset;` +
       `}` +
-      // Termpaper: the faint bar, in the cursor's colour at FAINT_CURSOR_OPACITY (patch 29).
+      // Termpaper: the faint bar, in the cursor's color at FAINT_CURSOR_OPACITY (patch 29).
       `${this._terminalSelector} .${ROW_CONTAINER_CLASS} .${RowCss.CURSOR_CLASS}.${RowCss.CURSOR_STYLE_FAINT_BAR_CLASS} {` +
       ` box-shadow: ${this._optionsService.rawOptions.cursorWidth}px 0 0 ${color.opacity(colors.cursor, FAINT_CURSOR_OPACITY).css} inset;` +
       `}` +
@@ -252,7 +252,7 @@ export class DomRenderer extends Disposable implements IRenderer {
       ` border-bottom-style: solid;` +
       ` height: calc(100% - 1px);` +
       `}` +
-      // Termpaper: the faint underline, in the cursor's colour at FAINT_CURSOR_OPACITY (patch 29).
+      // Termpaper: the faint underline, in the cursor's color at FAINT_CURSOR_OPACITY (patch 29).
       `${this._terminalSelector} .${ROW_CONTAINER_CLASS} .${RowCss.CURSOR_CLASS}.${RowCss.CURSOR_STYLE_FAINT_UNDERLINE_CLASS} {` +
       ` border-bottom: 1px ${color.opacity(colors.cursor, FAINT_CURSOR_OPACITY).css};` +
       ` border-bottom-style: solid;` +

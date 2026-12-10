@@ -1,18 +1,18 @@
 /**
- * windowChrome: the title bar row's colour (Settings' Window chrome color, src/chrome.ts) and the window's
+ * windowChrome: the title bar row's color (Settings' Window chrome color, src/chrome.ts) and the window's
  * corners.
  *
- * - The row starts in the platform's chrome colour as window_platform reads it (an active window's, or
+ * - The row starts in the platform's chrome color as window_platform reads it (an active window's, or
  *   an inactive one's: a test window has no focus), with the text on it readable (WCAG's 4.5:1).
- * - With the accent on title bars (mocked: an active and an inactive colour that differ), the row is the
- *   colour for the OS window's own focus, not the page's (DevTools' focus emulation makes the page focused).
- * - A change of the platform's colours (`platform-chrome`, sent here as the app sends it) recolours the
+ * - With the accent on title bars (mocked: an active and an inactive color that differ), the row is the
+ *   color for the OS window's own focus, not the page's (DevTools' focus emulation makes the page focused).
+ * - A change of the platform's colors (`platform-chrome`, sent here as the app sends it) recolors the
  *   row at once while the setting is unset, and the pane bars keep Termpaper's palette; the row takes the
- *   inactive colour while the window is inactive and the active one while it is active (the focus mocked:
+ *   inactive color while the window is inactive and the active one while it is active (the focus mocked:
  *   giving it the window would take it from the user).
- * - The setting recolours it at once, active or not, and holds against a platform change; System gives it
+ * - The setting recolors it at once, active or not, and holds against a platform change; System gives it
  *   back.
- * - Where the platform's two colours are one (Windows without the accent on title bars, GTK), an inactive
+ * - Where the platform's two colors are one (Windows without the accent on title bars, GTK), an inactive
  *   window's text and icons dim, as the platforms' own inactive title bars do: the active tab's title still at 4.5:1.
  * - The page clips its corners exactly where window_platform gives a radius (Linux's desktops), never on
  *   Windows (DWM rounds Windows 11's; Windows 10's are square). With a radius (mocked where there is none)
@@ -37,13 +37,13 @@ import {
 import type { PlatformChrome } from '../../chrome';
 import { systemFrame } from '../../frame';
 
-/** `rgb(r, g, b)` (a computed colour) as `#rrggbb`. */
+/** `rgb(r, g, b)` (a computed color) as `#rrggbb`. */
 function hexOf(computed: string): string {
   const m = computed.match(/\d+/g) ?? [];
   return `#${m.slice(0, 3).map((v) => Number(v).toString(16).padStart(2, '0')).join('')}`;
 }
 
-const barColour = () => hexOf(getComputedStyle(document.getElementById('titlebar')!).backgroundColor);
+const barColor = () => hexOf(getComputedStyle(document.getElementById('titlebar')!).backgroundColor);
 const bodyClip = () => getComputedStyle(document.body).clipPath;
 
 /** The active tab's text reads on it. */
@@ -55,7 +55,7 @@ function tabReads(): number {
 export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('windowChrome');
   // Termpaper's frame's row: the system's frame has the system's (windowFrame checks it).
-  if (systemFrame()) return c.skip("the system's frame: its strip is the system's colour (windowFrame)");
+  if (systemFrame()) return c.skip("the system's frame: its strip is the system's color (windowFrame)");
   const keep = { set: getSettings().windowChromeColor, platform: platformChrome() };
   const platform = await invoke<{ chrome: PlatformChrome; windowRadius: number }>('window_platform');
   const radius = platform.windowRadius;
@@ -65,40 +65,40 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
   // app suite, makes the page focused while the window stays inactive.
   const focused = await getCurrentWindow().isFocused();
   const wasActive = windowActiveNow();
-  const send = (colours: PlatformChrome) => emit('platform-chrome', colours);
+  const send = (colors: PlatformChrome) => emit('platform-chrome', colors);
   const setActive = (on: boolean) => {
     setWindowActive(on);
     applyChrome(getSettings());
   };
-  // Colours read as set, not part way through the tabs' and buttons' colour transitions.
+  // Colors read as set, not part way through the tabs' and buttons' color transitions.
   const still = document.createElement('style');
   still.textContent = '*, *::before, *::after { transition: none !important; }';
   document.head.appendChild(still);
   try {
-    await c.step('the row starts in the platform\'s colour, its text readable', async () => {
-      c.note(`the platform's chrome colours: ${platform.chrome.active} active, ${platform.chrome.inactive} inactive; a corner radius of ${radius} px`);
-      c.ok(/^#[0-9a-f]{6}$/.test(platform.chrome.active) && /^#[0-9a-f]{6}$/.test(platform.chrome.inactive), `window_platform's chrome colours are ${JSON.stringify(platform.chrome)}`);
+    await c.step('the row starts in the platform\'s color, its text readable', async () => {
+      c.note(`the platform's chrome colors: ${platform.chrome.active} active, ${platform.chrome.inactive} inactive; a corner radius of ${radius} px`);
+      c.ok(/^#[0-9a-f]{6}$/.test(platform.chrome.active) && /^#[0-9a-f]{6}$/.test(platform.chrome.inactive), `window_platform's chrome colors are ${JSON.stringify(platform.chrome)}`);
       if (getSettings().windowChromeColor !== undefined) updateSetting('windowChromeColor', undefined);
       c.ok(wasActive === focused, `the row takes the window as ${wasActive ? 'active' : 'inactive'}, but the window is ${focused ? 'focused' : 'not focused'}`);
       const expected = focused ? platform.chrome.active : platform.chrome.inactive;
-      c.ok(barColour() === expected, `the title bar is ${barColour()}, not the platform's ${expected}`);
+      c.ok(barColor() === expected, `the title bar is ${barColor()}, not the platform's ${expected}`);
       // An inactive window's text is dimmed, as the platforms' (the active tab's title still 4.5:1).
       c.ok(tabReads() >= MIN_TEXT_CONTRAST, `the active tab's text has ${tabReads().toFixed(2)}:1 on it, under ${MIN_TEXT_CONTRAST}:1`);
     });
 
-    await c.step('with the accent on title bars (mocked), the row is the colour for the window\'s own focus', async () => {
-      // Windows' accent and its inactive colour, as chrome.rs sends them: they differ, as on most machines.
+    await c.step('with the accent on title bars (mocked), the row is the color for the window\'s own focus', async () => {
+      // Windows' accent and its inactive color, as chrome.rs sends them: they differ, as on most machines.
       await send({ active: '#0078d4', inactive: '#202020' });
       const expected = focused ? '#0078d4' : '#202020';
-      await until(() => barColour() === expected || null, `the title bar in the ${focused ? 'active' : 'inactive'} colour ${expected} (it is ${barColour()})`, 3000, 20);
+      await until(() => barColor() === expected || null, `the title bar in the ${focused ? 'active' : 'inactive'} color ${expected} (it is ${barColor()})`, 3000, 20);
     });
 
-    await c.step('a platform change recolours the row at once, and the focused pane\'s bar in the active tab\'s colour', async () => {
+    await c.step('a platform change recolors the row at once, and the focused pane\'s bar in the active tab\'s color', async () => {
       const header = document.querySelector<HTMLElement>('.split-view-leaf-focused > .pane-header');
       const tab = () => getComputedStyle(document.querySelector('.titlebar-tab.active')!).backgroundColor;
       setActive(true);
       await send({ active: '#f3f3f3', inactive: '#f3f3f3' });
-      await until(() => barColour() === '#f3f3f3' || null, 'the title bar in the platform\'s new colour', 3000, 20);
+      await until(() => barColor() === '#f3f3f3' || null, 'the title bar in the platform\'s new color', 3000, 20);
       c.ok(tabReads() >= MIN_TEXT_CONTRAST, 'the active tab\'s text does not read on a light row');
       if (header) {
         c.ok(getComputedStyle(header).backgroundColor === tab(), `the focused pane's bar is ${getComputedStyle(header).backgroundColor}, not the active tab's ${tab()}`);
@@ -107,19 +107,19 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
       }
     });
 
-    await c.step('an inactive window takes the platform\'s inactive colour, an active one the active', async () => {
+    await c.step('an inactive window takes the platform\'s inactive color, an active one the active', async () => {
       await send({ active: '#0078d4', inactive: '#202020' });
-      await until(() => barColour() === '#0078d4' || null, 'the active window\'s accent', 3000, 20);
+      await until(() => barColor() === '#0078d4' || null, 'the active window\'s accent', 3000, 20);
       setActive(false);
-      c.ok(barColour() === '#202020', `inactive, the title bar is ${barColour()}, not the inactive colour`);
+      c.ok(barColor() === '#202020', `inactive, the title bar is ${barColor()}, not the inactive color`);
       setActive(true);
-      c.ok(barColour() === '#0078d4', `active again, the title bar is ${barColour()}`);
+      c.ok(barColor() === '#0078d4', `active again, the title bar is ${barColor()}`);
     });
 
-    await c.step('with one colour for both (Windows without the accent, GTK), an inactive window\'s text and icons dim', async () => {
+    await c.step('with one color for both (Windows without the accent, GTK), an inactive window\'s text and icons dim', async () => {
       await send({ active: '#202020', inactive: '#202020' });
       setActive(true);
-      await until(() => barColour() === '#202020' || null, 'the title bar in #202020', 3000, 20);
+      await until(() => barColor() === '#202020' || null, 'the title bar in #202020', 3000, 20);
       const tabText = () => hexOf(getComputedStyle(document.querySelector('.titlebar-tab.active')!).color);
       const icon = () => hexOf(getComputedStyle(document.getElementById('titlebar-new-tab')!).color);
       const active = { text: tabText(), icon: icon(), reads: tabReads() };
@@ -133,17 +133,17 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
       c.ok(tabText() === active.text, `active again, the tab's text is ${tabText()}, not ${active.text}`);
     });
 
-    await c.step('the setting recolours it, holds against the platform, and System gives it back', async () => {
+    await c.step('the setting recolors it, holds against the platform, and System gives it back', async () => {
       updateSetting('windowChromeColor', '#336699');
-      c.ok(barColour() === '#336699', `the title bar is ${barColour()} after the setting`);
+      c.ok(barColor() === '#336699', `the title bar is ${barColor()} after the setting`);
       setActive(false);
-      c.ok(barColour() === '#336699', `inactive, the set colour gave way to ${barColour()}`);
+      c.ok(barColor() === '#336699', `inactive, the set color gave way to ${barColor()}`);
       setActive(true);
       await send({ active: '#202020', inactive: '#202020' });
       await sleep(SETTLE.nothingHappens);
-      c.ok(barColour() === '#336699', `a platform change took the row from the setting (${barColour()})`);
+      c.ok(barColor() === '#336699', `a platform change took the row from the setting (${barColor()})`);
       updateSetting('windowChromeColor', undefined);
-      c.ok(barColour() === '#202020', `the title bar is ${barColour()}, not the platform's, after System`);
+      c.ok(barColor() === '#202020', `the title bar is ${barColor()}, not the platform's, after System`);
     });
 
     await c.step('a window the frontend opens is built as the app\'s own: transparent, its corners the platform\'s', async () => {
@@ -177,7 +177,7 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
     setWindowSquare(wasSquare);
     setWindowActive(wasActive);
     await send(keep.platform).catch(() => {});
-    await until(() => platformChrome().active === keep.platform.active || null, 'the platform\'s colour back', 3000, 20).catch(() => {});
+    await until(() => platformChrome().active === keep.platform.active || null, 'the platform\'s color back', 3000, 20).catch(() => {});
     if (getSettings().windowChromeColor !== keep.set) updateSetting('windowChromeColor', keep.set);
     applyChrome(getSettings());
   }

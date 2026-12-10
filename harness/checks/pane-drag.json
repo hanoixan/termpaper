@@ -27,7 +27,7 @@
     },
     {
       "id": "move-in-tab",
-      "title": "A pane dragged by its bar onto its neighbour's bottom slice",
+      "title": "A pane dragged by its bar onto its neighbor's bottom slice",
       "text": "PD-A's bar dragged onto the bottom slice of PD-B: the bottom half of PD-B shows, with a horizontal splitter at its middle; let go, PD-A moves there as it is (the same shell: it echoes SAME-A after), the split turned.",
       "kind": "auto",
       "required": "moving a pane within its tab is the feature",
@@ -46,7 +46,7 @@
       "text": "PD-B's bar dragged into the middle of PD-A: nothing shows, and let go nothing moves. Dragged to PD-A's right slice the right half shows, but Esc before letting go: nothing moves. A click on PD-B's bar (no move): no drag, nothing moves.",
       "kind": "auto",
       "run": [
-        { "method": "pane.dragTo", "params": { "drag": { "pane": 0 }, "to": { "pane": 1, "edge": "centre" } }, "expect": "\"shown\":\\{\"edge\":null,\"placeholder\":false\\}" },
+        { "method": "pane.dragTo", "params": { "drag": { "pane": 0 }, "to": { "pane": 1, "edge": "center" } }, "expect": "\"shown\":\\{\"edge\":null,\"placeholder\":false\\}" },
         { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-B/PD-A\\)\"" },
         { "method": "pane.dragTo", "params": { "drag": { "pane": 0 }, "to": { "pane": 1, "edge": "right" }, "esc": true }, "expect": "\"after\":\\{\"edge\":null,.*\"shown\":\\{\"edge\":\"right\",\"half\":\\{[^}]*\\},\"placeholder\":false,\"splitter\":\\{[^}]*\"width\":4\\}" },
         { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-B/PD-A\\)\"" },
@@ -139,7 +139,7 @@
         { "method": "pane.dropOnWindow", "params": { "window": "main", "drag": { "tab": 1 }, "target": "{{newestWindow}}", "to": { "pane": 0, "edge": "bottom" } }, "expect": "\"newWindows\":\\[\\],\"panes\":3,\"panesBefore\":2,.*\"targetShown\":\\{\"edge\":\"bottom\",\"placeholder\":false\\}" },
         { "method": "pane.layout", "params": { "window": "{{newestWindow}}" }, "expect": "\"layout\":\"\\(\\(PD-A/PD-E\\)\\|PD-C\\)\"" },
         { "method": "pane.layout", "expect": "^\\{\"tabs\":\\[\\{[^}]*\"layout\":\"\\(PD-D/PD-B\\)\"\\}\\]\\}$" },
-        { "method": "pane.dropOnWindow", "params": { "window": "main", "drag": { "pane": 0 }, "target": "{{newestWindow}}", "to": { "pane": 0, "edge": "centre" } }, "expect": "\"newWindows\":\\[\\],\"panes\":3,\"panesBefore\":3,.*\"targetShown\":\\{\"edge\":null,\"placeholder\":false\\}" },
+        { "method": "pane.dropOnWindow", "params": { "window": "main", "drag": { "pane": 0 }, "target": "{{newestWindow}}", "to": { "pane": 0, "edge": "center" } }, "expect": "\"newWindows\":\\[\\],\"panes\":3,\"panesBefore\":3,.*\"targetShown\":\\{\"edge\":null,\"placeholder\":false\\}" },
         { "method": "pane.layout", "expect": "\"layout\":\"\\(PD-D/PD-B\\)\"" },
         { "method": "pane.run", "params": { "pane": 0, "command": "echo BACK-D" } },
         { "method": "pane.waitFor", "params": { "pane": 0, "pattern": "^BACK-D\\s*$", "timeoutMs": 10000 } },

@@ -39,7 +39,7 @@ def line(r: int) -> str:
 
 
 tp = start()
-print("EXPECT: a coloured image (circles, shapes, TERMPAPER) visible only inside the blue ellipse; the dots and the label stay plain text.")
+print("EXPECT: a colored image (circles, shapes, TERMPAPER) visible only inside the blue ellipse; the dots and the label stay plain text.")
 tp.canvas(1, PAGE, 640, 360)
 # fill: keep the picture's shape and crop the overflow, so it covers every blue cell
 # (the default, fit, letterboxes it and leaves the edge columns blue).

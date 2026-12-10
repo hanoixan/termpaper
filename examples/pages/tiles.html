@@ -17,13 +17,13 @@
       px(x, y, shade(FLOOR, x === 0 || y === 0 ? 0.8 : 0.92 + noise(x, y, 1) * 0.03));
     }
   }
-  // An 8 x 8 sprite, doubled, over the floor: '.' shows the floor, other letters name colours.
-  function sprite(rows, colours) {
+  // An 8 x 8 sprite, doubled, over the floor: '.' shows the floor, other letters name colors.
+  function sprite(rows, colors) {
     return (px) => {
       floor(px);
       rows.forEach((row, y) => [...row].forEach((ch, x) => {
         if (ch === '.') return;
-        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) px(2 * x + dx, 2 * y + dy, colours[ch]);
+        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) px(2 * x + dx, 2 * y + dy, colors[ch]);
       }));
     };
   }
@@ -90,8 +90,8 @@
       const slot = ch.charCodeAt(0) - 32;
       for (const [rows, k] of [[0, 1], [6, 0.45]]) {
         const ox = (slot % 16) * T * S, oy = (Math.floor(slot / 16) + rows) * T * S;
-        paint((x, y, colour) => {
-          const [r, gr, b] = shade(colour, k);
+        paint((x, y, color) => {
+          const [r, gr, b] = shade(color, k);
           g.fillStyle = 'rgb(' + r + ',' + gr + ',' + b + ')';
           g.fillRect(ox + x * S, oy + y * S, S, S);
         });

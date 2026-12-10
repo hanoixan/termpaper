@@ -2,7 +2,7 @@
 
 After DELAY seconds, captures Termpaper's window as the X server holds it (what is on the screen, with xwd: no
 window is focused or raised) and counts what is shown on the row under the anchor bar the check printed (a
-row of 60 coloured cells): the cells inked after the prompt's "$ ", less the cursor's.
+row of 60 colored cells): the cells inked after the prompt's "$ ", less the cursor's.
 Writes "frame-shown: <characters> of <expected>" to OUT, so the check can read it once the capture is done.
 
     python3 frame_shown.py DELAY EXPECTED OUT
@@ -53,7 +53,7 @@ def capture(wid: str):
 
 
 def count(width: int, height: int, at) -> int:
-    # The anchor: the topmost rows with a long run of one saturated colour (the bar of coloured cells).
+    # The anchor: the topmost rows with a long run of one saturated color (the bar of colored cells).
     bar = []
     for y in range(height):
         run, best, prev = 0, 0, None

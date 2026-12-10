@@ -298,7 +298,7 @@ int main(int argc, char **argv) {
     } else {
         error = show_canvas(tp, &m, name, data, len, mime, rows_wanted, !strcmp(mode, "mask"));
     }
-    if (connected) ex_write("\x1b[0m");  /* on every way out from here: no colour left on the prompt */
+    if (connected) ex_write("\x1b[0m");  /* on every way out from here: no color left on the prompt */
     termpaper_close(tp);
     code = error ? ex_fail(PROGRAM, error) : 0;
     ex_free_error(error);

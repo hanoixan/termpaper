@@ -22,7 +22,7 @@ import { parseKeyModesState, type KeyModesState } from './keys/modes';
 /** A pane as it goes with its torn-off tab. */
 export interface CarriedPane {
   paneId: string;
-  /** Its buffer, serialized with colours and modes, written back as it was; null if it could not be. */
+  /** Its buffer, serialized with colors and modes, written back as it was; null if it could not be. */
   scrollback: string | null;
   /** Line feed content: live pages and stills (PNG data: URLs). */
   content: SavedContent[];

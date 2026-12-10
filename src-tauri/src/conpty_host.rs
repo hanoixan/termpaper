@@ -300,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn recognises_both_hosts() {
+    fn recognizes_both_hosts() {
         assert!(is_console_host("OpenConsole.exe"));
         assert!(is_console_host("openconsole.EXE"));
         assert!(is_console_host("conhost.exe"));

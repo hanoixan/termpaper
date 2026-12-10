@@ -1,7 +1,7 @@
 {
   "name": "text-weight",
   "title": "Dark text on a white default background is as solid as on a cell's own white",
-  "description": "The vendored xterm's glyph blend (vendor/xterm/PATCHES.md, patch 38): the WebGL glyph pass blended alpha by itself, leaving a glyph edge at alpha a² over the pane's transparent default background, so with the terminal's background colour set light, dark text thinned, while a cell with its own opaque background looked right. The automatic step sets the background white and the text black, prints lines on the default background and lines on an SGR white background, and takes a shot; the hand step compares them.",
+  "description": "The vendored xterm's glyph blend (vendor/xterm/PATCHES.md, patch 38): the WebGL glyph pass blended alpha by itself, leaving a glyph edge at alpha a² over the pane's transparent default background, so with the terminal's background color set light, dark text thinned, while a cell with its own opaque background looked right. The automatic step sets the background white and the text black, prints lines on the default background and lines on an SGR white background, and takes a shot; the hand step compares them.",
   "watches": [
     "vendor/xterm/addon-webgl/GlyphRenderer.ts",
     "vendor/xterm/addon-webgl/RectangleRenderer.ts"

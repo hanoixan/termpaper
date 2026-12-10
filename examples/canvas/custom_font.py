@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RFC A.4: a custom outlined font from a 16x16 glyph grid, tinted by the cell colour."""
+"""RFC A.4: a custom outlined font from a 16x16 glyph grid, tinted by the cell color."""
 from _common import page, start
 
 # 256 glyphs of 18 x 36 pixels: glyph k (code point k) is at column k % 16, row k // 16.
@@ -14,7 +14,7 @@ PAGE = page("""
 """)
 
 tp = start()
-print("EXPECT: the 'Custom' line is in a hollow outline font; 'world' is red, the rest in the normal text colour.")
+print("EXPECT: the 'Custom' line is in a hollow outline font; 'world' is red, the rest in the normal text color.")
 print("Plain:  Hello, world")
 tp.canvas(5, PAGE, 288, 576)
 tp.texture(100, 5, grid=(16, 16), scale="stretch", tint=True)

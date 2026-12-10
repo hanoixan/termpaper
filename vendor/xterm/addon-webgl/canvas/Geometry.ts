@@ -110,7 +110,7 @@ export interface IMesh {
 /**
  * One indexed grid mesh per region. Cells share the vertices at their common
  * corners, and every edge is computed once from its integer index, so
- * neighbouring cells meet exactly (RFC 9.7.5).
+ * neighboring cells meet exactly (RFC 9.7.5).
  */
 export function buildMesh(region: IRegion, cellW: number, cellH: number): IMesh {
   const index = new Map<number, number>();

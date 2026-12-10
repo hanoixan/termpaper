@@ -91,7 +91,7 @@ pub fn kept_from_panes() -> &'static [String] {
     KEPT_FROM_PANES.get().map_or(&[], Vec::as_slice)
 }
 
-/// What every pane says of its terminal: 24-bit colour, Termpaper, and off Windows xterm.js's
+/// What every pane says of its terminal: 24-bit color, Termpaper, and off Windows xterm.js's
 /// `TERM`. Windows sets none (as Windows Terminal does): native programs there take a set `TERM`
 /// for an MSYS or Cygwin terminal.
 pub fn own() -> Vec<(String, String)> {

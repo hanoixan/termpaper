@@ -2,7 +2,7 @@
  * Links in a pane: the web links Termpaper finds in the text (xterm's web-links addon) and OSC 8 hyperlinks.
  * Every activation of either comes here, the one path (`activateLink`), and only a click that is the user's
  * own (src/trusted.ts), with Ctrl (Cmd on the Mac) and without moving, opens one. The owner's rule, judged on
- * the link normalised first (`normaliseLink`; src-tauri/src/links.rs `judge` has the whole of it):
+ * the link normalized first (`normalizeLink`; src-tauri/src/links.rs `judge` has the whole of it):
  *
  * - http:, https: and mailto: links are opened at once by the system's default handler, through the app's
  *   `open_link` command;
@@ -43,13 +43,13 @@ const REFUSED = new Set(REFUSED_LINK_SCHEMES.split(' '));
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 
 /** A link as judged: hidden characters taken out, and surrounding whitespace. @internal Exported for its tests. */
-export function normaliseLink(uri: string): string {
+export function normalizeLink(uri: string): string {
   return uri.replace(HIDDEN, '').trim();
 }
 
 /** A link's scheme (lower case, without its colon) and what becomes of it; null when it is not a URL. @internal Exported for its tests. */
 export function linkVerdict(uri: string): { scheme: string; kind: LinkKind; url: string } | null {
-  const text = normaliseLink(uri);
+  const text = normalizeLink(uri);
   // A drive's path (`C:\...`, `d:/...`): refused before it is parsed, as Chromium's parser makes it a file: URL.
   const drive = /^([a-z]):/i.exec(text);
   if (drive) return { scheme: drive[1]!.toLowerCase(), kind: 'refuse', url: text };
@@ -104,7 +104,7 @@ export interface LinkActions {
    * the question showed (`shown`), which the Rust side holds it to.
    */
   open(url: string, asked: boolean, shown?: string): Promise<void>;
-  /** The Rust side's judgement of a link to ask about (`link_check`; a refusal is logged there). */
+  /** The Rust side's judgment of a link to ask about (`link_check`; a refusal is logged there). */
   check(url: string): Promise<LinkCheck>;
   /** Termpaper's own question: true for Open. */
   confirm(shown: string, scheme: string, folder: boolean, handler: string | null): Promise<boolean>;
@@ -194,12 +194,12 @@ function activate(e: MouseEvent, uri: string): void {
 }
 
 /**
- * The address a link opens, as the tooltip shows it: normalised (hidden characters out) and printed by the URL
+ * The address a link opens, as the tooltip shows it: normalized (hidden characters out) and printed by the URL
  * parser (a punycode host, non-ASCII percent-encoded), so no bidi control can reorder what is read. The link
  * itself where it is not a URL. @internal Exported for its tests.
  */
 export function shownAddress(uri: string): string {
-  const text = normaliseLink(uri);
+  const text = normalizeLink(uri);
   try {
     return new URL(text).href;
   } catch {

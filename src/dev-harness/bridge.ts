@@ -17,7 +17,7 @@
  * pane and what it sent, the pane menu at a Shift+right click (pane.rightClick, pane.menuItem,
  * pane.menuMuted; Copy and Paste with a clipboard of the check's own or the system's), the pane's gear and the
  * Pane Settings it opens (pane.gear), a permission asked of the engine as a page would (ui.askPermission), each
- * kind of colour as drawn against the colour overrides (pane.colours, pane.colourState: colour-probe.ts), the
+ * kind of color as drawn against the color overrides (pane.colors, pane.colorState: color-probe.ts), the
  * window's background webpage and what its page said (background.state), and points where it must be drawn
  * (background.points), where the background sits on the desktop in screen space (background.screen), and a
  * link in a pane's text pressed as the user would (pane.link: pane-link.ts), a pane's text selected or not
@@ -40,7 +40,7 @@ import { getSettings, updateSettingSaved, type Settings } from '../settings';
 import { log } from '../log';
 import { DWELL_MS, edgeBox } from '../edge-split';
 import { frameNow } from '../frame';
-import { chromeGlyphColours } from '../chrome';
+import { chromeGlyphColors } from '../chrome';
 import { rendererHealth, type HealthPane } from '../renderer-health';
 import { windowContexts } from '../terminal';
 import { windowLivePages } from '../protocol/live-pages';
@@ -48,7 +48,7 @@ import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
 import { backgroundPoints, backgroundScreen, backgroundState, backgroundStats, backgroundTrace, listenToBackground } from './background';
-import { colourProbe, colourState } from './colour-probe';
+import { colorProbe, colorState } from './color-probe';
 import { paneCells, paneRecord } from './pane-record';
 import { paneLink } from './pane-link';
 import { readClipboard, useClipboardForChecks } from '../clipboard';
@@ -969,7 +969,7 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /**
  * The title bar's buttons: the gear's gap to the strip's right end (the room the frame keeps there aside),
- * and Termpaper's window buttons' icon centres, from the window's right (`closeIcon`) and from each other
+ * and Termpaper's window buttons' icon centers, from the window's right (`closeIcon`) and from each other
  * (`maxToClose`, `minToMax`), as Termpaper's frame lays them (a copy measured off screen where the system's
  * frame hides them). `gearGapOk`: the gap, measured from the gear's right to the window buttons' left, is one
  * button's width (the gear's own, 28 px), beside Termpaper's window buttons or DWM's alike, else 4 px at most
@@ -1005,7 +1005,7 @@ function titlebarMetrics() {
     document.getElementById('titlebar')!.appendChild(holder);
   }
   const right = holder ? holder.getBoundingClientRect().right : bar.right;
-  const centre = (i: number) => {
+  const center = (i: number) => {
     const r = group.children[i]?.querySelector('svg')?.getBoundingClientRect();
     return r ? r.left + r.width / 2 : NaN;
   };
@@ -1013,7 +1013,7 @@ function titlebarMetrics() {
   const widths = rects.map((r) => Math.round(r.width * 10) / 10);
   const touching = rects.every((r, i) => i === 0 || Math.abs(r.left - rects[i - 1]!.right) < 0.6);
   const closeToEdge = Math.round((right - (rects[2]?.right ?? NaN)) * 10) / 10;
-  const [min, max, close] = [centre(0), centre(1), centre(2)];
+  const [min, max, close] = [center(0), center(1), center(2)];
   holder?.remove();
   const r1 = (n: number) => Math.round(n * 10) / 10;
   const icons = { closeIcon: r1(right - close), maxToClose: r1(close - max), minToMax: r1(max - min) };
@@ -1051,8 +1051,8 @@ async function backgroundFill(leaf: ViewLeaf) {
       if (el instanceof HTMLCanvasElement) continue;
       const s = getComputedStyle(el);
       const image = s.backgroundImage.includes('url(');
-      const colour = s.backgroundColor !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(s.backgroundColor);
-      if (!image && !colour) continue;
+      const color = s.backgroundColor !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(s.backgroundColor);
+      if (!image && !color) continue;
       painters.push(`${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/)[0] ?? ''}`);
       if (image) drawn++;
       break;
@@ -1165,25 +1165,25 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
 
 /**
  * A tab's activity glyph (activity-glyph.ts, over all its panes: the active tab's, where the pane is) as
- * its code point and colour ("none", "other", "yellow" or "red", by the colours it is drawn in), and the
+ * its code point and color ("none", "other", "yellow" or "red", by the colors it is drawn in), and the
  * pane's change time on its bar: its text and whether it is shown (Settings' Pane shows change time).
  */
 function paneGlyph(tabs: Tabs, leaf: ViewLeaf) {
-  const kind = (el: HTMLElement | null, colours: Record<string, string>) => {
-    const colour = el?.style.color ?? '';
+  const kind = (el: HTMLElement | null, colors: Record<string, string>) => {
+    const color = el?.style.color ?? '';
     const probe = document.createElement('span');
     const norm = (c: string) => {
       probe.style.color = c;
       return probe.style.color;
     };
-    return Object.keys(colours).find((k) => norm(colours[k]!) === colour) ?? colour;
+    return Object.keys(colors).find((k) => norm(colors[k]!) === color) ?? color;
   };
   const tabEl = tabs.treeOf(tabOf(tabs, {}))?.getAllLeaves().includes(leaf)
     ? document.querySelector<HTMLElement>('.titlebar-tab.active .tab-activity')
     : null;
   const time = leaf.header.time;
   return {
-    tab: { code: tabEl?.textContent?.codePointAt(0) ?? 0, colour: kind(tabEl, chromeGlyphColours()) },
+    tab: { code: tabEl?.textContent?.codePointAt(0) ?? 0, color: kind(tabEl, chromeGlyphColors()) },
     time: { text: time.textContent ?? '', shown: !time.hidden && time.getClientRects().length > 0 },
   };
 }
@@ -1192,7 +1192,7 @@ function paneGlyph(tabs: Tabs, leaf: ViewLeaf) {
  * Where the pane bar's text is drawn against the bar (pane-header.ts): the bar's box (its border aside),
  * the title's font, its baseline (a zero-size mark at the text's baseline), and from the font's metrics
  * (a canvas measures them) the ink of a capital H and of the title itself. `capOffset`: the capital's ink
- * centre less the bar's centre, in px (negative: too high); `centred`: within 1 px.
+ * center less the bar's center, in px (negative: too high); `centered`: within 1 px.
  */
 function paneHeaderText(leaf: ViewLeaf) {
   return textOffset(leaf.header.el, leaf.header.title);
@@ -1212,10 +1212,10 @@ function textOffset(bar: HTMLElement, title: HTMLElement) {
   const r1 = (n: number) => Math.round(n * 10) / 10;
   const box = bar.getBoundingClientRect();
   const cs = getComputedStyle(bar);
-  // Measured against its own line: where the line is, before a centring move of the text (text-centre.ts).
+  // Measured against its own line: where the line is, before a centering move of the text (text-center.ts).
   const moved = bar === title && cs.position === 'relative' ? parseFloat(cs.top) || 0 : 0;
   const inner = { top: box.top - moved + parseFloat(cs.borderTopWidth), bottom: box.bottom - moved - parseFloat(cs.borderBottomWidth) };
-  const centre = (inner.top + inner.bottom) / 2;
+  const center = (inner.top + inner.bottom) / 2;
   const ts = getComputedStyle(title);
   const mark = document.createElement('span');
   mark.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
@@ -1229,7 +1229,7 @@ function textOffset(bar: HTMLElement, title: HTMLElement) {
   const ink = g.measureText(text || 'H');
   const capTop = baseline - cap.actualBoundingBoxAscent;
   const capBottom = baseline + cap.actualBoundingBoxDescent;
-  const capOffset = r1((capTop + capBottom) / 2 - centre);
+  const capOffset = r1((capTop + capBottom) / 2 - center);
   const inkTop = baseline - ink.actualBoundingBoxAscent;
   const inkBottom = baseline + ink.actualBoundingBoxDescent;
   const probe = g.measureText(PROBE_TEXT);
@@ -1238,7 +1238,7 @@ function textOffset(bar: HTMLElement, title: HTMLElement) {
   // The bar's box (its moved box, where the bar is the text), cut by every box that clips the text.
   const clip = clipBox(title, bar === title ? { top: -Infinity, bottom: Infinity } : inner);
   return {
-    bar: { top: r1(inner.top), bottom: r1(inner.bottom), centre: r1(centre) },
+    bar: { top: r1(inner.top), bottom: r1(inner.bottom), center: r1(center) },
     font: `${ts.fontSize} ${ts.fontFamily}`,
     lineHeight: ts.lineHeight,
     baseline: r1(baseline),
@@ -1246,7 +1246,7 @@ function textOffset(bar: HTMLElement, title: HTMLElement) {
     cap: { top: r1(capTop), bottom: r1(capBottom) },
     ink: { text: text.slice(0, 40), top: r1(inkTop), bottom: r1(inkBottom) },
     capOffset,
-    centred: Math.abs(capOffset) <= 1,
+    centered: Math.abs(capOffset) <= 1,
     // Where the ink may be drawn: the bar's box, and every box that clips the text.
     clip: { top: r1(clip.top), bottom: r1(clip.bottom) },
     probe: { text: PROBE_TEXT, top: r1(probeTop), bottom: r1(probeBottom) },
@@ -1487,7 +1487,7 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return { on, standIn };
     }
     case 'ui.barMarker':
-      // The bar painted one solid marker colour (magenta) with nothing on it, or as it was: what the app's
+      // The bar painted one solid marker color (magenta) with nothing on it, or as it was: what the app's
       // window.barCover (src-tauri/src/bar_cover.rs) looks for in the screen's pixels where the bar is.
       return barMarker(params.on === true);
     case 'ui.popupMenu':
@@ -1603,18 +1603,18 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       tree.closePane(leafOf(tabs, params));
       return { tabs: tabs.tabIds().length };
     }
-    case 'pane.colours':
-      // Each kind of colour drawn in the pane (with `write`, written first), against the overrides.
-      return colourProbe(leafOf(tabs, params), out.settings(), params.write === true, params.scrollBack === true);
+    case 'pane.colors':
+      // Each kind of color drawn in the pane (with `write`, written first), against the overrides.
+      return colorProbe(leafOf(tabs, params), out.settings(), params.write === true, params.scrollBack === true);
     case 'pane.record':
       // What the program writes to the pane, from `start` on, summed up (pane-record.ts).
       return paneRecord(leafOf(tabs, params), params.start === true, typeof params.around === 'string' ? params.around : undefined);
     case 'pane.cells':
       // The screen's cells as runs of the same attributes (pane-record.ts).
       return paneCells(leafOf(tabs, params), numberOf(params, 'from') ?? 0, numberOf(params, 'to'));
-    case 'pane.colourState':
+    case 'pane.colorState':
       // Every pane's theme (hidden tabs and mini split strips too), against the overrides.
-      return colourState(tabs.tabIds().flatMap((id, tab) => (tabs.treeOf(id)?.getAllLeaves() ?? []).map((leaf, pane) => ({ tab, pane, leaf }))), out.settings());
+      return colorState(tabs.tabIds().flatMap((id, tab) => (tabs.treeOf(id)?.getAllLeaves() ?? []).map((leaf, pane) => ({ tab, pane, leaf }))), out.settings());
     case 'app.shells':
       return out.shells();
     case 'app.shellIcon':

@@ -308,9 +308,9 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         default, cb=9, is ten rows as wide as the pane. reserve: with both row edges counted from the start, the
         library prints cb + 1 line feeds after it (8.3), so the rows exist; send it at column 1 then. False (nr):
         it lies over or under the text there, and prints none. over (ov): drawn over the text; by default it lies
-        under it, each cell's background drawn over it but where its colour matches mask (8.4: '*', 'd', a
+        under it, each cell's background drawn over it but where its color matches mask (8.4: '*', 'd', a
         palette index or '#rrggbb'). no_fg (nf) hides the glyphs over it, tint (tn) paints its alpha in each cell's
-        colour; scale and justify place a page that states its size (termpaper.setSize); edges is accepted.
+        color; scale and justify place a page that states its size (termpaper.setSize); edges is accepted.
         lifetime: what happens when it ends (the program exits, is suspended, or replaces it):
         "f" freezes it to a still; "r" removes it, and its blank rows go at the next prompt.
         focus: "first" (the page is offered the input over it, no click needed) or "modal" (a click gives it

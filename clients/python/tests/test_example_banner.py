@@ -58,13 +58,13 @@ def test_the_rows_are_made_before_the_cursor_moves_down_through_them():
     assert r.text.endswith("\x1b[3A\x1b[0m\x1b[3B\r\n")
 
 
-def test_two_colours_make_a_top_to_bottom_gradient():
+def test_two_colors_make_a_top_to_bottom_gradient():
     r = banner_run("--color", "red,#00ff80", "I")
     assert after(r, "d;k=KEY1;t=73") == ("text", "\x1b[38;2;220;50;47mI   \x1b[1B\x1b[4D"
                                                  "\x1b[38;2;110;153;88m    \x1b[1B\x1b[4D\x1b[38;2;0;255;128m    ")
 
 
-def test_rainbow_colours_each_letter():
+def test_rainbow_colors_each_letter():
     r = banner_run("--rainbow", "ab")
     assert after(r, "d;k=KEY1;t=97")[1].startswith("\x1b[38;2;230;60;60ma")
     assert after(r, "d;k=KEY1;t=98")[1].startswith("\x1b[38;2;235;150;40mb")
@@ -142,8 +142,8 @@ def test_a_big_cell_scales_the_atlas_by_one_factor_to_fit_4096():
     (["   "], "give the text to print (banner --help)"),
     (["--height", "5", "x"], "--height must be 3, 4 or 6"),
     (["--style", "fancy", "x"], "--style must be block, outline or shadow"),
-    (["--color", "puce", "x"], "--color takes one or two colours: #rrggbb or a name"),
-    (["--color", "red,green,blue", "x"], "--color takes one or two colours: #rrggbb or a name"),
+    (["--color", "puce", "x"], "--color takes one or two colors: #rrggbb or a name"),
+    (["--color", "red,green,blue", "x"], "--color takes one or two colors: #rrggbb or a name"),
     (["--rainbow", "--color", "red", "x"], "use --color or --rainbow, not both"),
     (["--height"], "--height needs a value"),
     (["--big", "x"], "unknown option --big"),

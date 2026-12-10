@@ -285,7 +285,7 @@
 }
 
 /* A background image is drawn by the pane and the mini split's strip, whole (settings.ts applyPaneBackgrounds):
-   the terminals' viewports, which xterm gives the theme's colour, let it through. */
+   the terminals' viewports, which xterm gives the theme's color, let it through. */
 html.tp-background-image .xterm-viewport { background-color: transparent !important; }
 /* A pane with a background of its own (pane-backdrop.ts): its image or its page behind its text. */
 .split-view-leaf.tp-pane-image .xterm-viewport, .split-view-leaf.tp-pane-page .xterm-viewport { background-color: transparent !important; }

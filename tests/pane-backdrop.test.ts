@@ -30,7 +30,7 @@ describe("a pane's own background over the window's", () => {
     expect([s.backgroundType, s.backgroundPageUrl, s.backgroundPageNetwork, s.backgroundScreenSpace, s.backgroundImagePath]).toEqual(['webpage', '/p/index.html', true, false, '/w.png']);
   });
 
-  it('with None, is the background colour alone, whatever the window has', () => {
+  it('with None, is the background color alone, whatever the window has', () => {
     const s = paneSettings(window({ backgroundType: 'webpage', backgroundPageUrl: 'https://example.com', backgroundImagePath: '/w.png' }), { type: 'none' });
     expect([s.backgroundType, s.backgroundImagePath, s.backgroundPageUrl]).toEqual(['image', '', '']);
   });

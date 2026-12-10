@@ -4,7 +4,7 @@
  * panes as the window draws them; trusted clicks, a wheel turn and keys over the panes reach the panes and
  * never the page; with network access off the page's fetch to a server on 127.0.0.1 is refused and never
  * reaches it, with it on the fetch does, and even then the page cannot call the app's commands; the frame
- * is not rendered while the window is minimised; and Background type Image takes it away again.
+ * is not rendered while the window is minimized; and Background type Image takes it away again.
  */
 import type { SceneResult } from '../../harness/runner';
 import { cdp, show, SW } from '../../harness/input';
@@ -15,7 +15,7 @@ import { Checks, Ctx, examples, logMark, SETTLE, sleep, split, waitForLog } from
 
 /** Where the scene's server listens (the harness check's is 48123: both may run on one machine). */
 const PORT = 48124;
-/** The colour the check's page paints all over. */
+/** The color the check's page paints all over. */
 const RED = [0xcc, 0x00, 0x33];
 
 interface TargetInfo {
@@ -117,14 +117,14 @@ export async function backgroundPage(ctx: Ctx): Promise<SceneResult> {
     c.ok(!!after && after.pointer === 0 && after.keys === 0 && after.focus === 0, `the page got none of the input: ${JSON.stringify(after)}`);
     c.ok(document.activeElement !== f, 'the frame never has the keyboard');
 
-    // Minimised, the frame is not rendered: the page pauses.
+    // Minimized, the frame is not rendered: the page pauses.
     const minimized = await show(null, SW.SHOWMINNOACTIVE);
     try {
       if (minimized) {
-        await c.step('the frame not rendered while minimised', () => until(() => frame()?.style.display === 'none' || null, 'the frame hidden', 5000));
-        await c.step('the page paused while minimised', () => until(() => inPage<boolean>(PAUSED).then((p) => p || null), 'the page paused', 5000, 100));
+        await c.step('the frame not rendered while minimized', () => until(() => frame()?.style.display === 'none' || null, 'the frame hidden', 5000));
+        await c.step('the page paused while minimized', () => until(() => inPage<boolean>(PAUSED).then((p) => p || null), 'the page paused', 5000, 100));
       } else {
-        c.note('the window could not be minimised here: its pause not checked');
+        c.note('the window could not be minimized here: its pause not checked');
       }
     } finally {
       if (minimized) await show(null, SW.SHOWNOACTIVATE);

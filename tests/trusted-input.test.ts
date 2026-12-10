@@ -1,5 +1,5 @@
 /**
- * RFC 11.3, defence in depth: a press made by a script (an edge handle's
+ * RFC 11.3, defense in depth: a press made by a script (an edge handle's
  * replay, or any other) never gives a page the keyboard or a press, through
  * the content shield or the canvas input router. Only the user's own do.
  */

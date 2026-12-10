@@ -1,5 +1,5 @@
 /**
- * The panes' colour scheme: their background, their text and the sixteen ANSI colours, by the theme's mode
+ * The panes' color scheme: their background, their text and the sixteen ANSI colors, by the theme's mode
  * (theme.ts). settings.json's `colorScheme` is one scheme, used in both modes, or a pair, `{ light, dark }`,
  * each pane drawing the current mode's half. Without one, Settings' Background color and Default text color
  * are the scheme where the user has set either (one scheme, both modes, as before the theme); left at their
@@ -7,12 +7,12 @@
  */
 import type { ThemeMode } from './theme';
 
-/** The sixteen ANSI colours. */
+/** The sixteen ANSI colors. */
 export type AnsiColor =
   | 'black' | 'red' | 'green' | 'yellow' | 'blue' | 'magenta' | 'cyan' | 'white'
   | 'brightBlack' | 'brightRed' | 'brightGreen' | 'brightYellow' | 'brightBlue' | 'brightMagenta' | 'brightCyan' | 'brightWhite';
 
-/** A scheme: each colour `#rrggbb`. */
+/** A scheme: each color `#rrggbb`. */
 export interface ColorScheme {
   background: string;
   foreground: string;
@@ -29,7 +29,7 @@ export interface ColorSchemePair {
 export type ColorSchemeSetting = ColorScheme | ColorSchemePair;
 
 /**
- * xterm's own ANSI colours: the dark scheme's, as they were before the theme.
+ * xterm's own ANSI colors: the dark scheme's, as they were before the theme.
  * @internal Exported for its tests.
  */
 export const XTERM_ANSI: Readonly<Record<AnsiColor, string>> = {
@@ -52,7 +52,7 @@ export const XTERM_ANSI: Readonly<Record<AnsiColor, string>> = {
 };
 
 /**
- * Catppuccin Latte's terminal colours (catppuccin's own terminal ports): the light mode's default.
+ * Catppuccin Latte's terminal colors (catppuccin's own terminal ports): the light mode's default.
  * @internal Exported for its tests.
  */
 export const LATTE: ColorScheme = {
@@ -84,7 +84,7 @@ function hex(value: unknown): string | null {
   return typeof value === 'string' && HEX.test(value.trim()) ? value.trim().toLowerCase() : null;
 }
 
-/** One scheme as settings.json has it: its background and text colours, and any ANSI ones over `ansi`. */
+/** One scheme as settings.json has it: its background and text colors, and any ANSI ones over `ansi`. */
 function parseOne(value: unknown, ansi: Readonly<Record<AnsiColor, string>>): ColorScheme | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
@@ -92,14 +92,14 @@ function parseOne(value: unknown, ansi: Readonly<Record<AnsiColor, string>>): Co
   const foreground = hex(v.foreground);
   if (background === null || foreground === null) return null;
   const own = v.ansi && typeof v.ansi === 'object' ? (v.ansi as Record<string, unknown>) : {};
-  const colours = { ...ansi };
-  for (const key of Object.keys(ansi) as AnsiColor[]) colours[key] = hex(own[key]) ?? ansi[key];
-  return { background, foreground, ansi: colours };
+  const colors = { ...ansi };
+  for (const key of Object.keys(ansi) as AnsiColor[]) colors[key] = hex(own[key]) ?? ansi[key];
+  return { background, foreground, ansi: colors };
 }
 
 /**
  * settings.json's `colorScheme`: a pair where it has `light` and `dark`, each a scheme (`background`,
- * `foreground`, `#rrggbb`, and any of the ANSI colours, the others the mode's default's); else one scheme;
+ * `foreground`, `#rrggbb`, and any of the ANSI colors, the others the mode's default's); else one scheme;
  * else undefined (none: the default's).
  */
 export function parseColorScheme(value: unknown): ColorSchemeSetting | undefined {
@@ -117,7 +117,7 @@ function isPair(s: ColorSchemeSetting): s is ColorSchemePair {
   return 'light' in s && 'dark' in s;
 }
 
-/** What a scheme is chosen from: settings.json's `colorScheme`, and Settings' two colours with their defaults. */
+/** What a scheme is chosen from: settings.json's `colorScheme`, and Settings' two colors with their defaults. */
 interface SchemeChoice {
   colorScheme?: ColorSchemeSetting;
   backgroundColor: string;
@@ -125,9 +125,9 @@ interface SchemeChoice {
 }
 
 /**
- * The scheme the panes draw in `mode`: the pair's half for it; one scheme as it is; else Settings' colours
+ * The scheme the panes draw in `mode`: the pair's half for it; one scheme as it is; else Settings' colors
  * where either is set (not its default), in both modes; else the default pair's half (Latte, or the dark
- * scheme of Settings' default colours).
+ * scheme of Settings' default colors).
  */
 export function schemeFor(choice: SchemeChoice, mode: ThemeMode, defaults: { backgroundColor: string; defaultTextColor: string }): ColorScheme {
   const set = choice.colorScheme;

@@ -93,7 +93,7 @@ async function domRow(inactive: string): Promise<{ cursor: HTMLElement | undefin
   return { cursor: spans.find((span) => span.classList.contains('xterm-cursor')), css, term };
 }
 
-/** The WebGL renderer's cursor rectangles for `style` (x, y, width, height in device pixels; alpha), its cells 10 by 20, the cursor's colour opaque white. */
+/** The WebGL renderer's cursor rectangles for `style` (x, y, width, height in device pixels; alpha), its cells 10 by 20, the cursor's color opaque white. */
 function webglCursor(style: string, cursorWidth = 2): { x: number; y: number; w: number; h: number; alpha: number }[] {
   const r = Object.create(RectangleRenderer.prototype) as Record<string, unknown> & { updateCursor(model: unknown): void };
   r._dimensions = { device: { cell: { width: 10, height: 20 }, char: { width: 10, height: 20, top: 0, left: 0 }, canvas: { width: 100, height: 100 } } };
@@ -117,7 +117,7 @@ describe('patch 29, the faint bar cursor', () => {
     expect(FAINT_CURSOR_OPACITY).toBeLessThan(0.5);
   });
 
-  it('is drawn by the DOM renderer as the bar, in the cursor\'s colour at a low opacity', async () => {
+  it('is drawn by the DOM renderer as the bar, in the cursor\'s color at a low opacity', async () => {
     const { term } = opened({ cursorInactiveStyle: FAINT_BAR, theme: { cursor: '#ffffff' } });
     await new Promise<void>((done) => term.write('ab', done));
     // The row as the DOM renderer makes it (jsdom lays out nothing, so it draws none itself), not focused.
@@ -135,7 +135,7 @@ describe('patch 29, the faint bar cursor', () => {
     term.dispose();
   });
 
-  it('is drawn by the DOM renderer as the underline too, in the cursor\'s colour at a low opacity', async () => {
+  it('is drawn by the DOM renderer as the underline too, in the cursor\'s color at a low opacity', async () => {
     const { cursor, css, term } = await domRow('faintUnderline');
     expect(cursor?.classList.contains('xterm-cursor-faint-underline')).toBe(true);
     expect(cursor?.classList.contains('xterm-cursor-underline')).toBe(false);
@@ -213,7 +213,7 @@ describe('patch 36, the underline cursors under the font\'s underbar', () => {
   it('draws the line just under where `_` ends, not at the foot of a cell its font leaves room below', () => {
     // A 20 px cell, the glyph box the whole cell; `_` ends 4 px above the box's foot: the line's top at 16.
     expect(underbarTop(20, 0, 20, -4, 1)).toBe(16);
-    // With line height, the glyph box is centred: 2 px down, so 18.
+    // With line height, the glyph box is centered: 2 px down, so 18.
     expect(underbarTop(24, 2, 20, -4, 1)).toBe(18);
     // A whole pixel.
     expect(underbarTop(20, 0, 20, -3.4, 1)).toBe(17);

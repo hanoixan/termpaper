@@ -34,7 +34,7 @@ function editable(target: EventTarget | null): target is HTMLInputElement | HTML
 /**
  * The web engine's own shortcuts: reload, find, print, save page, view source,
  * devtools, zoom, caret browsing, back and forward, new window or tab,
- * downloads, history and favourites. The terminal sends most of these keys to
+ * downloads, history and favorites. The terminal sends most of these keys to
  * its program (xterm prevents their default itself); anywhere else in the
  * app's document they do nothing (`suppressBrowserMenus`).
  * @internal Exported for its tests.

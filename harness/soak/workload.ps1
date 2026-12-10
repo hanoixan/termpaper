@@ -1,5 +1,5 @@
 # The soak test's workload in Windows PowerShell (reference/designs/soak-test.md), the same mix as
-# workload.sh: -Lines lines with colours (16, 256 and 24-bit), wide characters (CJK, Hangul, an emoji) and
+# workload.sh: -Lines lines with colors (16, 256 and 24-bit), wide characters (CJK, Hangul, an emoji) and
 # every tenth one long enough to wrap; a file of 300 lines for the full-screen program (-File); then a
 # question the harness answers by typing. Each step says so with a marker naming -Tag, which the harness
 # waits for.
@@ -18,9 +18,9 @@ $long = ('wrap-' * 90)
 [Console]::Out.WriteLine("soak-start-$Tag")
 $sb = New-Object System.Text.StringBuilder
 for ($i = 1; $i -le $Lines; $i++) {
-  $colour = switch ($i % 3) { 0 { "$e[3$($i % 7 + 1)m" } 1 { "$e[38;5;$($i % 256)m" } default { "$e[38;2;$($i % 256);$((3 * $i) % 256);$((7 * $i) % 256)m" } }
+  $color = switch ($i % 3) { 0 { "$e[3$($i % 7 + 1)m" } 1 { "$e[38;5;$($i % 256)m" } default { "$e[38;2;$($i % 256);$((3 * $i) % 256);$((7 * $i) % 256)m" } }
   $style = if ($i % 4 -eq 0) { "$e[1m" } elseif ($i % 4 -eq 1) { "$e[4m" } else { '' }
-  [void]$sb.Append("$colour$style" + "soak $Tag line $i $wide$e[0m")
+  [void]$sb.Append("$color$style" + "soak $Tag line $i $wide$e[0m")
   if ($i % 10 -eq 0) { [void]$sb.Append(" $long$i") }
   [void]$sb.Append("`n")
   if ($i % 200 -eq 0) { [Console]::Out.Write($sb.ToString()); [void]$sb.Clear() }

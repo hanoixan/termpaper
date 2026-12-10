@@ -63,7 +63,7 @@ class Region:
 
 
 def _runs(cells: list[Cell], c0: int, c1: int) -> list[list]:
-    """The colours of cells c0..c1 as [start, length, fg, bg, at] runs, relative to c0."""
+    """The colors of cells c0..c1 as [start, length, fg, bg, at] runs, relative to c0."""
     runs: list[list] = []
     for c in range(c0, c1):
         cell = cells[c]

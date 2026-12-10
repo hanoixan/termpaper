@@ -214,7 +214,7 @@ export class Terminal extends CoreTerminal implements ITerminal {
       }
       switch (req.type) {
         case ColorRequestType.REPORT:
-          // Termpaper: the program's own colour (or the theme's), before the colour transform.
+          // Termpaper: the program's own color (or the theme's), before the color transform.
           const colorRgb = color.toColorRGB(acc === 'ansi'
             ? this._themeService.baseColors.ansi[req.index]
             : this._themeService.baseColors[acc]);
@@ -272,16 +272,16 @@ export class Terminal extends CoreTerminal implements ITerminal {
     return { css: { width: css.cell.width, height: css.cell.height }, device: { width: device.cell.width, height: device.cell.height } };
   }
 
-  /** Termpaper: the colour transform, kept for the theme service made at open. */
+  /** Termpaper: the color transform, kept for the theme service made at open. */
   private _colorTransform: ((rgb: number) => number) | undefined;
 
-  /** Termpaper: every colour drawn through `transform` (0xRRGGBB to 0xRRGGBB), or none with undefined. */
+  /** Termpaper: every color drawn through `transform` (0xRRGGBB to 0xRRGGBB), or none with undefined. */
   public setColorTransform(transform: ((rgb: number) => number) | undefined): void {
     this._colorTransform = transform;
     this._themeService?.setColorTransform(transform);
   }
 
-  /** Termpaper: the colours the program set (OSC 4, 10, 11, 12) and still has, as set; none before open. */
+  /** Termpaper: the colors the program set (OSC 4, 10, 11, 12) and still has, as set; none before open. */
   public programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[] {
     return this._themeService?.programColors() ?? [];
   }

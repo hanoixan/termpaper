@@ -1,10 +1,10 @@
-"""Draws as Claude Code does, for the colours check (harness/checks/colours.json).
+"""Draws as Claude Code does, for the colors check (harness/checks/colors.json).
 
 Sets the palette (OSC 4), the default foreground and the cursor (OSC 10, 12; not the background, which
-would colour the whole pane), then draws
-the colour probe's sample lines (src/dev-harness/colour-probe.ts) and redraws them in place every 50 ms,
+would color the whole pane), then draws
+the color probe's sample lines (src/dev-harness/color-probe.ts) and redraws them in place every 50 ms,
 moving the cursor up over them and erasing each line first, as Ink does, until the time given (seconds,
-90 by default) is up. Each sample line names the program's colour; the probe reads the cell after it.
+90 by default) is up. Each sample line names the program's color; the probe reads the cell after it.
 """
 
 import sys
@@ -51,7 +51,7 @@ def main() -> None:
         out.flush()
         frame += 1
         time.sleep(0.05)
-    out.write("colour-redraw done\r\n")
+    out.write("color-redraw done\r\n")
     out.flush()
 
 

@@ -13,12 +13,12 @@
 // for each new reading; keep is how many readings the history holds (one per column of the pane).
 (() => {
   let history = [];
-  function line(id, values, colour) {
+  function line(id, values, color) {
     const c = document.getElementById(id);
     c.width = c.clientWidth * devicePixelRatio;
     c.height = c.clientHeight * devicePixelRatio;
     const g = c.getContext('2d');
-    g.strokeStyle = colour;
+    g.strokeStyle = color;
     g.lineWidth = devicePixelRatio;
     g.beginPath();
     values.forEach((v, i) => {

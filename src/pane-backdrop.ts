@@ -6,12 +6,12 @@
  * A pane that sets any is drawn here (`PaneBackdrop`), its mini split's strip with it (settings.ts hands
  * this module the layers of such a pane: `setOwnBackgrounds`):
  * - An image: on the pane and its strip, fixed to the window as the window's is, covering the pane (or in
- *   screen space, the desktop: each pane shows its part of it), the background colour over it as much as
+ *   screen space, the desktop: each pane shows its part of it), the background color over it as much as
  *   its opacity leaves.
  * - A webpage: a page of the pane's own (background-page.ts with `pane`), in a box in the pane under its
- *   text (the pane isolates it, so it is never under another pane's), with the colour over it the same way;
- *   until it shows, the pane has the background colour.
- * - None: the background colour alone, over whatever the window has behind its panes.
+ *   text (the pane isolates it, so it is never under another pane's), with the color over it the same way;
+ *   until it shows, the pane has the background color.
+ * - None: the background color alone, over whatever the window has behind its panes.
  * Its terminal draws its text over the background as the window's do (`transparent`).
  *
  * It is kept with the pane: a session's file, a window set's, a preset's and a template's, a tab torn off.
@@ -19,7 +19,7 @@
 import type { PaneBackground } from './layout';
 import { BackgroundPage } from './background-page';
 import { mergePageOptions, withoutRemoved } from './background-options';
-import { applyPaneBackgrounds, backgroundLooksChanged, overlayColour, setOwnBackgrounds, shownBackgroundColor, transparentPanes, type Settings } from './settings';
+import { applyPaneBackgrounds, backgroundLooksChanged, overlayColor, setOwnBackgrounds, shownBackgroundColor, transparentPanes, type Settings } from './settings';
 import { cover, imagePlacement, onScreenGeometry, screenGeometry, setScreenSpaceWanted } from './screen-space';
 import { invoke } from './invoke';
 import { log } from './log';
@@ -94,7 +94,7 @@ setOwnBackgrounds({
     backdrop.styleLayer(layer);
     return true;
   },
-  colour: (layer) => ownerOf(layer)?.colour() ?? null,
+  color: (layer) => ownerOf(layer)?.color() ?? null,
 });
 
 function ownerOf(layer: Element): PaneBackdrop | null {
@@ -102,7 +102,7 @@ function ownerOf(layer: Element): PaneBackdrop | null {
   return pane ? backdrops.get(pane) ?? null : null;
 }
 
-/** Every pane's own page, the window minimised (`on`) or shown again (background-page.ts `setMinimized`). */
+/** Every pane's own page, the window minimized (`on`) or shown again (background-page.ts `setMinimized`). */
 export function setPanePagesMinimized(on: boolean): void {
   for (const backdrop of backdrops.values()) backdrop.page?.setMinimized(on);
 }
@@ -127,7 +127,7 @@ export class PaneBackdrop {
   private readonly asker = `pane ${++made}`;
 
   /**
-   * `onTransparent`: the pane's text is drawn over a background (true) or on the colour, as it changes.
+   * `onTransparent`: the pane's text is drawn over a background (true) or on the color, as it changes.
    * `report`: why its page is not shown (null once it is).
    */
   constructor(
@@ -208,8 +208,8 @@ export class PaneBackdrop {
     this.restyle();
   }
 
-  /** The pane's colour (its layers'): clear over its page, else the background colour. */
-  colour(): string {
+  /** The pane's color (its layers'): clear over its page, else the background color. */
+  color(): string {
     return this.pageShown ? 'transparent' : shownBackgroundColor();
   }
 
@@ -230,15 +230,15 @@ export class PaneBackdrop {
     for (const strip of this.container.querySelectorAll<HTMLElement>('.mini-split')) this.styleLayer(strip);
   }
 
-  /** One of the pane's layers (the pane, its strip): its colour, and its image over it. */
+  /** One of the pane's layers (the pane, its strip): its color, and its image over it. */
   styleLayer(layer: HTMLElement): void {
-    layer.style.backgroundColor = this.colour();
+    layer.style.backgroundColor = this.color();
     const image = this.pageShown ? null : this.image;
     if (!image) {
       for (const key of ['backgroundImage', 'backgroundSize', 'backgroundPosition', 'backgroundRepeat', 'backgroundAttachment'] as const) layer.style[key] = '';
       return;
     }
-    const overlay = overlayColour(this.shown.backgroundImageOpacity);
+    const overlay = overlayColor(this.shown.backgroundImageOpacity);
     // Fixed to the window, as the window's is, so the strip shows the pane's part of it: covering the pane,
     // or in screen space the desktop.
     const g = this.shown.backgroundScreenSpace ? screenGeometry() : null;

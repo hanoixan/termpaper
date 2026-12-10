@@ -104,7 +104,7 @@ describe('ms subscriptions per scope (RFC 3.8)', () => {
     expect(t.replies()).toHaveLength(SUBSCRIPTIONS_PER_SCOPE);
     t.p.feed(out('ms;k=1;h=extra;r'));
     expect(t.replies()).toEqual(['le;k=1;c=ms;h=extra']);
-    // A handle already held changes its flags; a cancelled one makes room.
+    // A handle already held changes its flags; a canceled one makes room.
     t.p.feed(out('ms;k=1;h=h0;c'));
     expect(t.replies()).toEqual(['mr;h=h0;k=1;c=80']);
     t.p.feed(out('ms;k=1;h=h1'));
@@ -204,7 +204,7 @@ describe('x from programs, per pane (RFC 3.8)', () => {
     expect(b.take(5000, 10_000)).toBe(3000);
   });
 
-  it('past the burst, holds the pane\'s stream (its acknowledgements with it) until the bucket refills; nothing is dropped', async () => {
+  it('past the burst, holds the pane\'s stream (its acknowledgments with it) until the bucket refills; nothing is dropped', async () => {
     const t = pane();
     const r = recorder(['x:v']);
     t.p.addHandler(r.h);

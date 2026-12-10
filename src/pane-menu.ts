@@ -1,7 +1,7 @@
 /**
  * The pane menu (Shift+right click in a pane, the menu key, or Shift+F10):
  * one element for the window, filled with the items of the pane, shown at the
- * click (a key's centred in the pane) and kept inside the window. A click,
+ * click (a key's centered in the pane) and kept inside the window. A click,
  * another right click or Escape anywhere hides it; the document is listened to
  * only while it shows. A plain right click in a pane never opens it: that is
  * the terminal's (its program's, when it reads the mouse). Opened from the
@@ -99,7 +99,7 @@ interface PaneMenu {
   /** An item: chosen, the menu hides and `action` runs. */
   item(label: string, action: () => void): void;
   /**
-   * A dropdown: an item that shows `items` under it, or hides them, the menu staying open (`none`, greyed,
+   * A dropdown: an item that shows `items` under it, or hides them, the menu staying open (`none`, grayed,
    * when there are none); one of them chosen, the menu hides and its action runs.
    */
   dropdown(label: string, items: [string, () => void][], none: string): void;
@@ -111,16 +111,16 @@ const within = (at: number, size: number, view: number) => Math.max(MENU_MARGIN_
 
 type Size = { width: number; height: number };
 type Area = { left: number; top: number; width: number; height: number };
-/** Where the menu shows: its top left at a point (a click's), or centred in an area (a pane's box). */
-export type MenuPlace = { at: { x: number; y: number } } | { centreIn: Area };
+/** Where the menu shows: its top left at a point (a click's), or centered in an area (a pane's box). */
+export type MenuPlace = { at: { x: number; y: number } } | { centerIn: Area };
 
 /**
  * The menu's top left, `size` big, for `place`, kept inside a window `view` big.
  * @internal Exported for its tests.
  */
 export function placeMenu(place: MenuPlace, size: Size, view: Size): { x: number; y: number } {
-  const x = 'at' in place ? place.at.x : place.centreIn.left + (place.centreIn.width - size.width) / 2;
-  const y = 'at' in place ? place.at.y : place.centreIn.top + (place.centreIn.height - size.height) / 2;
+  const x = 'at' in place ? place.at.x : place.centerIn.left + (place.centerIn.width - size.width) / 2;
+  const y = 'at' in place ? place.at.y : place.centerIn.top + (place.centerIn.height - size.height) / 2;
   return { x: Math.round(within(x, size.width, view.width)), y: Math.round(within(y, size.height, view.height)) };
 }
 

@@ -48,14 +48,14 @@ function pointIn(box: DOMRect, edge: unknown): { x: number; y: number } {
     case 'right': return { x: box.right - box.width * 0.08, y: mid.y };
     case 'top': return { x: mid.x, y: box.top + box.height * 0.08 };
     case 'bottom': return { x: mid.x, y: box.bottom - box.height * 0.08 };
-    case 'centre': case undefined: return mid;
-    default: throw new Error(`edge is left, right, top, bottom or centre, not ${String(edge)}`);
+    case 'center': case undefined: return mid;
+    default: throw new Error(`edge is left, right, top, bottom or center, not ${String(edge)}`);
   }
 }
 
 /**
  * Where `to` is in this page: `{ pane, edge }`, the middle of that slice of pane `pane` of the shown tab (edge
- * `centre`, its middle); `{ before }`, the strip over the left quarter of tab `before` (past the last: just past
+ * `center`, its middle); `{ before }`, the strip over the left quarter of tab `before` (past the last: just past
  * its end); `{ x, y }` as given.
  */
 function targetPoint(tabs: Tabs, to: Params): { x: number; y: number } {

@@ -428,7 +428,7 @@ export class SegmentManager {
       wrapper.style.left = `${r.left}px`;
       wrapper.style.width = `${r.width}px`;
       wrapper.style.height = `${r.height}px`;
-      // A `tn` item's page shows only as its tint: nothing until its first snapshot (its own colours, black shapes,
+      // A `tn` item's page shows only as its tint: nothing until its first snapshot (its own colors, black shapes,
       // showed for a frame), its frame still laid out for input.
       if (page) page.style.opacity = entry.blend.tint ? '0' : '';
       if (page && !entry.fixed) {
@@ -604,7 +604,7 @@ export class SegmentManager {
   private tintHandles = 0;
 
   /**
-   * A `tn` item's new snapshot of its page (RFC 8.4): its alpha is drawn in each cell's foreground colour. The page's
+   * A `tn` item's new snapshot of its page (RFC 8.4): its alpha is drawn in each cell's foreground color. The page's
    * own frame is hidden meanwhile, still laid out for its input. The old snapshot's bitmap is closed.
    */
   /** Whether a `tn` item has a snapshot yet. */

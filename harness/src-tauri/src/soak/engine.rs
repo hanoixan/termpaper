@@ -1936,7 +1936,7 @@ impl Soak {
     fn write_report(&self) -> bool {
         let info = self.info();
         let samples = lock(&self.samples).clone();
-        let a = analysis::analyse(&info, &samples);
+        let a = analysis::analyze(&info, &samples);
         let written = format!(
             "{} ({} into the run)",
             results::timestamp(SystemTime::now()),
@@ -2412,7 +2412,7 @@ pub fn report_again(dir: &Path) -> Result<(bool, PathBuf, String), String> {
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str(l).map_err(|e| format!("samples.jsonl: {e}")))
         .collect::<Result<_, _>>()?;
-    let a = analysis::analyse(&info, &samples);
+    let a = analysis::analyze(&info, &samples);
     let report = analysis::report(
         &info,
         &samples,

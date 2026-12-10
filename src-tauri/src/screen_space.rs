@@ -246,7 +246,7 @@ fn monitors(window: &tauri::WebviewWindow) -> Vec<Monitor> {
         .collect()
 }
 
-/// `window`'s geometry now: None where its place cannot be known (`unavailable`), it is minimised (its
+/// `window`'s geometry now: None where its place cannot be known (`unavailable`), it is minimized (its
 /// place then is none on the desktop: Windows puts it at -32000), or there is no monitor.
 pub fn window_geometry(window: &tauri::WebviewWindow) -> Option<Geometry> {
     if unavailable().is_some() || window.is_minimized().unwrap_or(false) {
@@ -355,7 +355,7 @@ pub fn forget(label: &str) {
     mac::forget(label);
 }
 
-/// The window's geometry now (null: it cannot be known, `unavailable`, or it is minimised).
+/// The window's geometry now (null: it cannot be known, `unavailable`, or it is minimized).
 /// On the main thread (not async), where GTK and AppKit are.
 #[tauri::command]
 pub fn screen_geometry(window: tauri::WebviewWindow) -> Option<Geometry> {
@@ -563,7 +563,7 @@ mod win {
         (unsafe { ClientToScreen(hwnd, &mut at) } != 0).then_some((at.x, at.y))
     }
 
-    /// The window's page place now, written, unless it is minimised.
+    /// The window's page place now, written, unless it is minimized.
     fn write_client(hwnd: isize) {
         if unsafe { IsIconic(hwnd) } != 0 {
             return;

@@ -315,9 +315,9 @@ pub mod mac {
     ///
     /// The full size content view is what lets the page show under full screen's title bar window: without it
     /// (a window in the system's frame), while that window is down the window server draws it opaque, the
-    /// window background's grey, over the title bar and the accessory, though none of its views draws and the
+    /// window background's gray, over the title bar and the accessory, though none of its views draws and the
     /// window is clear; the page's bar under the accessory was hidden by it. The dev harness's window.barCover
-    /// found it (bar_cover.rs: the toolbar window's own capture grey across the bar, no view of it drawing).
+    /// found it (bar_cover.rs: the toolbar window's own capture gray across the bar, no view of it drawing).
     unsafe fn make_titlebar_clear(w: &AnyObject) -> TitlebarLook {
         let transparent: bool = msg_send![w, titlebarAppearsTransparent];
         let visibility: isize = msg_send![w, titleVisibility];
@@ -1027,20 +1027,20 @@ pub mod mac {
                 let Some(layer) = layer else {
                     return;
                 };
-                let colour: *const CGColor = msg_send![&*layer, backgroundColor];
-                if colour.is_null() || CGColorGetAlpha(colour) <= 0.0 {
+                let color: *const CGColor = msg_send![&*layer, backgroundColor];
+                if color.is_null() || CGColorGetAlpha(color) <= 0.0 {
                     return;
                 }
                 let none: *const CGColor = std::ptr::null();
                 let _: () = msg_send![&*layer, setBackgroundColor: none];
-                // A layer given a background again: cleared again, its first colour the one put back.
+                // A layer given a background again: cleared again, its first color the one put back.
                 let pointer = &*layer as *const AnyObject;
                 if !super::recorded(
                     layers.iter().map(|(l, _)| &**l as *const AnyObject),
                     pointer,
                 ) {
-                    CFRetain(colour as *const c_void);
-                    layers.push((layer, colour));
+                    CFRetain(color as *const c_void);
+                    layers.push((layer, color));
                 }
             },
         );
@@ -1051,9 +1051,9 @@ pub mod mac {
         for view in c.hidden.drain(..) {
             let _: () = msg_send![&*view, setHidden: false];
         }
-        for (layer, colour) in c.layers.drain(..) {
-            let _: () = msg_send![&*layer, setBackgroundColor: colour];
-            CFRelease(colour as *const c_void);
+        for (layer, color) in c.layers.drain(..) {
+            let _: () = msg_send![&*layer, setBackgroundColor: color];
+            CFRelease(color as *const c_void);
         }
         if let Some(s) = c.window.take() {
             let _: () = msg_send![&*s.window, setOpaque: s.opaque];
@@ -1326,7 +1326,7 @@ pub mod mac {
 
     /// What the accessory and the toolbar window look like now: the catcher on the screen (AppKit's
     /// coordinates), its reading, the toolbar window's frame, whether it is opaque and its background's alpha,
-    /// and the class names of its background views that still show (none may: they would be a grey band over
+    /// and the class names of its background views that still show (none may: they would be a gray band over
     /// the page).
     struct Description {
         frame: Option<Rect>,

@@ -25,7 +25,7 @@
     {
       "id": "maximized-presses",
       "title": "Maximized, each caption button is DWM's: minimize, restore, close",
-      "text": "Maximized, a press on each of DWM's buttons reaches the window itself, and DWM answers minimize, maximize (restore) and close there; above the monitor's top a press is nobody's, and the close button's top row on the screen is DWM's close; the same with an image behind the panes and with a webpage. A hover over each button, and a press on minimize that slides off, leave the window's thread free (DefWindowProc's tracking of a press, which paints the old-style buttons, would hold it) and paint none of the old-style buttons' face colour into the buttons' rect on the screen (window.captionPaint: read before and after, where the window shows; another window over them fails the step, as nothing was read), restored or maximized.",
+      "text": "Maximized, a press on each of DWM's buttons reaches the window itself, and DWM answers minimize, maximize (restore) and close there; above the monitor's top a press is nobody's, and the close button's top row on the screen is DWM's close; the same with an image behind the panes and with a webpage. A hover over each button, and a press on minimize that slides off, leave the window's thread free (DefWindowProc's tracking of a press, which paints the old-style buttons, would hold it) and paint none of the old-style buttons' face color into the buttons' rect on the screen (window.captionPaint: read before and after, where the window shows; another window over them fails the step, as nothing was read), restored or maximized.",
       "kind": "auto",
       "platforms": ["windows"],
       "run": [

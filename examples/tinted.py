@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Tinted: an icon whose alpha is painted in each cell's foreground colour (RFC 8.4: tn).
+"""Tinted: an icon whose alpha is painted in each cell's foreground color (RFC 8.4: tn).
 
 tint=True implies no_fg. Termpaper shows the page only by snapshots of it, taken as its document changes, whose
-alpha it paints in each cell's colour (RFC appendix B.1): here each row's own colour."""
+alpha it paints in each cell's color (RFC appendix B.1): here each row's own color."""
 from termpaper import Termpaper
 
 PAGE = """
@@ -15,8 +15,8 @@ def main() -> None:
     tp = Termpaper()
     print("\x1b[31m" + "#" * 40 + "\x1b[0m")
     tp.content(0, PAGE, cb=2, cr=39, tint=True, reserve=False)
-    for colour in (32, 33, 36):
-        print(f"\x1b[{colour}m" + "#" * 40 + "\x1b[0m")
+    for color in (32, 33, 36):
+        print(f"\x1b[{color}m" + "#" * 40 + "\x1b[0m")
     tp.close()
 
 

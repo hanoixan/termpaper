@@ -74,7 +74,7 @@ describe('Pane Settings', () => {
     expect(slidIn({ left: 230, top: 54, right: 600, bottom: 436, width: 370 }, pane, 54)).toBe(true);
     // As wide as before their table of contents: no.
     expect(slidIn({ left: 320, top: 54, right: 600, bottom: 436, width: 280 }, pane, 54)).toBe(false);
-    // Centred, as they were: no.
+    // Centered, as they were: no.
     expect(slidIn({ left: 115, top: 150, right: 485, bottom: 300, width: 370 }, pane, 54)).toBe(false);
     // Still sliding in.
     expect(slidIn({ left: 460, top: 54, right: 830, bottom: 436, width: 370 }, pane, 54)).toBe(false);

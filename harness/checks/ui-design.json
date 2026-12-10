@@ -1,7 +1,7 @@
 {
   "name": "ui-design",
   "title": "The UI design changes: buttons, tabs, panes, Settings' search and table of contents, cursors",
-  "description": "NEXT.md's UI Design Changes, measured where they can be (gaps, fonts, sizes and the strip's height, the corner radius, colours, the ellipses, the view on hover with its timings, Pane Settings' slides, the search's finds and dividers, the settings' order and table of contents, the field menus, the cursors' styles, blink and defaults from the start) through the page's own events, with no window focused (run with -AutoOnly), and looked at by hand for the rest.",
+  "description": "NEXT.md's UI Design Changes, measured where they can be (gaps, fonts, sizes and the strip's height, the corner radius, colors, the ellipses, the view on hover with its timings, Pane Settings' slides, the search's finds and dividers, the settings' order and table of contents, the field menus, the cursors' styles, blink and defaults from the start) through the page's own events, with no window focused (run with -AutoOnly), and looked at by hand for the rest.",
   "watches": ["src/tab-look.ts", "src/tab-fit.ts", "src/tab-hover.ts", "src/tab-drag.ts", "src/strip-wheel.ts", "src/tab-focus-mode.ts", "src/cursor-style.ts", "src/pane-config.ts", "src/settings-toc.ts", "src/settings-panel.ts", "src/context-menu.ts", "src/clipboard.ts", "src/mini-split.ts", "src-tauri/src/frame.rs", "src/styles/*.css", "harness/checks/assets/background_page.html", "src/theme.ts", "src/color-scheme.ts"],
   "dependsOn": ["settings", "keys", "xterm", "background-core", "pane-core", "app-shell", "rust-core"],
   "steps": [
@@ -231,7 +231,7 @@
     {
       "id": "tabs",
       "title": "Twelve tabs: their gap, corner, width, font, shell icon and title, the ellipses, the height, the selected tab and its pane bar",
-      "text": "Eleven more tabs, so the strip overflows. The harness reads every tab: Settings' Tab margin (4 px) from the title bar's top (the first 4 px from the strip's left), flush with its bottom; both its upper corners rounded in Tab corner round (6 px), the lower ones square; 128 px wide (Settings' Tab width); its shell's icon at its left, the close button's size and centred as it is, the shell's name its text, then its title in Tab title size (9 pt) and its bell; no shell line; its activity glyph in its corner, the close button's place and size: shown on the other tabs (no close button there until hovered), and on the selected tab the close button and no glyph; a title too long for its line cut in the middle, its start and its end kept, an ellipsis between, fitting its line, and the others whole (the first tab's long title among the cut); every tab exactly its width, the strip scrolling where they do not fit, faded at an edge where tabs are out of view, the selected tab whole in view and clear of the fades (a new one, and one chosen from the keyboard); the first tab dragged past the strip's visible end scrolling the strip to its end and dropped last, shown whole; the tab as tall as its title's line and its padding (18 px), the strip the margin (4 px) more (or the system's buttons' height where that is more); the close button within the tab's padding (15 px); every tab's title shown, the selected tab's too; every tab outlined round its top and sides, along its corners, open at its bottom: the selected tab in the focused pane's dotted line (its width, style and colour), the others 1 px solid in the selected tab's background; the focused pane's bar in the selected tab's colour. And Settings' ranges: title 0 to 24 pt, no Tab shell size, width 16 to 256 px, margin 1 to 8 px, corner round 0 to 16 px; Pane bar text size 5 to 24 pt, the focused pane's bar's text in it (9 pt) and its height from it (18 px), with Show Time Last Modified last in Settings > Panes, off.",
+      "text": "Eleven more tabs, so the strip overflows. The harness reads every tab: Settings' Tab margin (4 px) from the title bar's top (the first 4 px from the strip's left), flush with its bottom; both its upper corners rounded in Tab corner round (6 px), the lower ones square; 128 px wide (Settings' Tab width); its shell's icon at its left, the close button's size and centered as it is, the shell's name its text, then its title in Tab title size (9 pt) and its bell; no shell line; its activity glyph in its corner, the close button's place and size: shown on the other tabs (no close button there until hovered), and on the selected tab the close button and no glyph; a title too long for its line cut in the middle, its start and its end kept, an ellipsis between, fitting its line, and the others whole (the first tab's long title among the cut); every tab exactly its width, the strip scrolling where they do not fit, faded at an edge where tabs are out of view, the selected tab whole in view and clear of the fades (a new one, and one chosen from the keyboard); the first tab dragged past the strip's visible end scrolling the strip to its end and dropped last, shown whole; the tab as tall as its title's line and its padding (18 px), the strip the margin (4 px) more (or the system's buttons' height where that is more); the close button within the tab's padding (15 px); every tab's title shown, the selected tab's too; every tab outlined round its top and sides, along its corners, open at its bottom: the selected tab in the focused pane's dotted line (its width, style and color), the others 1 px solid in the selected tab's background; the focused pane's bar in the selected tab's color. And Settings' ranges: title 0 to 24 pt, no Tab shell size, width 16 to 256 px, margin 1 to 8 px, corner round 0 to 16 px; Pane bar text size 5 to 24 pt, the focused pane's bar's text in it (9 pt) and its height from it (18 px), with Show Time Last Modified last in Settings > Panes, off.",
       "kind": "auto",
       "run": [
         {
@@ -768,13 +768,13 @@
     {
       "id": "search",
       "title": "Settings' search: words, synonyms and stems, and the dividers",
-      "text": "Phrases typed into Settings' search (the page's own input event): colour finds the colors, in two sections with one divider between; panel finds Pane bar text size, picture Background image, foreground Default text color, bar Mini split rows, caret the Focused Cursor, blinking (a stem) the same; xyzzy finds nothing and says so. Every divider shown lies between two shown settings.",
+      "text": "Phrases typed into Settings' search (the page's own input event): color finds the colors, in two sections with one divider between; panel finds Pane bar text size, picture Background image, foreground Default text color, bar Mini split rows, caret the Focused Cursor, blinking (a stem) the same; xyzzy finds nothing and says so. Every divider shown lies between two shown settings.",
       "kind": "auto",
       "run": [
         {
           "method": "settings.search",
           "params": {
-            "phrase": "colour"
+            "phrase": "color"
           },
           "expect": "\"dividers\":1,\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Background color\".*\"Window chrome color\""
         },
@@ -872,7 +872,7 @@
       "id": "theme",
       "watches": ["src/theme.ts", "src/color-scheme.ts", "src/chrome.ts", "src/styles/tokens.css", "src-tauri/src/theme.rs", "src-tauri/src/chrome.rs", "src/dev-harness/theme-follows.ts"],
       "title": "Settings' Theme: Light and Dark live, every text readable in each, System the platform's",
-      "text": "Settings opened from its button, its search finding Theme (the Window section's first row). Theme set to Light, then Dark, then System, live, no restart: in each the harness reads the window's mode on its root (data-theme) and the app's (window_platform), the same and the setting's where it forces one; every text and background pair of the palette in use (Catppuccin Latte or Mocha) at WCAG's 4.5:1, read from the live tokens; the chrome's text on its bar at 4.5:1; in Dark, the tab strip's bar, a window button's icon and the window's background each a different colour from Light's (followsOk: not the bar and button where Window chrome color is set, nor the background where one scheme serves both modes), which a platform chrome colour stuck in one mode fails (Linux: the GTK dark preference a forced mode wrote, taken for the desktop's); the Settings panel in the palette's mantle and text; the pane's background the mode's colour scheme's (Latte's in Light, the dark default in Dark); every content frame's color-scheme the mode. Under System the platform's mode is then switched as the app would tell it (platform-chrome, the other mode) and back: the window follows both ways. A shot in Light and one in Dark, Settings open.",
+      "text": "Settings opened from its button, its search finding Theme (the Window section's first row). Theme set to Light, then Dark, then System, live, no restart: in each the harness reads the window's mode on its root (data-theme) and the app's (window_platform), the same and the setting's where it forces one; every text and background pair of the palette in use (Catppuccin Latte or Mocha) at WCAG's 4.5:1, read from the live tokens; the chrome's text on its bar at 4.5:1; in Dark, the tab strip's bar, a window button's icon and the window's background each a different color from Light's (followsOk: not the bar and button where Window chrome color is set, nor the background where one scheme serves both modes), which a platform chrome color stuck in one mode fails (Linux: the GTK dark preference a forced mode wrote, taken for the desktop's); the Settings panel in the palette's mantle and text; the pane's background the mode's color scheme's (Latte's in Light, the dark default in Dark); every content frame's color-scheme the mode. Under System the platform's mode is then switched as the app would tell it (platform-chrome, the other mode) and back: the window follows both ways. A shot in Light and one in Dark, Settings open.",
       "kind": "auto",
       "run": [
         {
@@ -1055,7 +1055,7 @@
           "method": "ui.fieldMenu",
           "params": {
             "selector": ".settings-panel .settings-search",
-            "text": "colour",
+            "text": "color",
             "selection": [
               3,
               3
@@ -1069,7 +1069,7 @@
           "method": "ui.fieldMenu",
           "params": {
             "selector": ".settings-panel .settings-search",
-            "text": "colour",
+            "text": "color",
             "selection": [
               1,
               4
@@ -1192,7 +1192,7 @@
     {
       "id": "cursors",
       "title": "The cursors: each style as the renderer draws it, and the blink's timing",
-      "text": "The pane's cursor read from its WebGL renderer, as drawn without the focus (no window has it) and with it (its renderer told it has). By default: a horizontal line, not blinking, and a faint horizontal line without the focus (one rectangle each). Then Blinking Vertical Line and Faint Vertical Line: a bar blinking 500 ms on and 500 ms off (the timer read every 4 ms for 2.3 s), also with the window's blur and focus traded meanwhile, and a faint bar without the focus. Then Block and Block outline (four rectangles, not blinking), Vertical Line and Invisible (none drawn), and Faint Vertical Line (one rectangle, the cursor's colour at 35 %). Then Blinking Horizontal Line (blinking 500 ms each way) and Faint Horizontal Line (one rectangle at 35 %), and Horizontal Line both ways (not blinking). Then the defaults again.",
+      "text": "The pane's cursor read from its WebGL renderer, as drawn without the focus (no window has it) and with it (its renderer told it has). By default: a horizontal line, not blinking, and a faint horizontal line without the focus (one rectangle each). Then Blinking Vertical Line and Faint Vertical Line: a bar blinking 500 ms on and 500 ms off (the timer read every 4 ms for 2.3 s), also with the window's blur and focus traded meanwhile, and a faint bar without the focus. Then Block and Block outline (four rectangles, not blinking), Vertical Line and Invisible (none drawn), and Faint Vertical Line (one rectangle, the cursor's color at 35 %). Then Blinking Horizontal Line (blinking 500 ms each way) and Faint Horizontal Line (one rectangle at 35 %), and Horizontal Line both ways (not blinking). Then the defaults again.",
       "kind": "auto",
       "run": [
         {
@@ -1555,7 +1555,7 @@
     },
     {
       "id": "tabs-look",
-      "watches": ["src/tab-manager.ts", "src/tab-look.ts", "src/tab-fit.ts", "src/titles.ts", "src/set-text.ts", "src/text-centre.ts", "src/styles/titlebar.css", "src/styles/tab-status.css", "src/styles/tokens.css"],
+      "watches": ["src/tab-manager.ts", "src/tab-look.ts", "src/tab-fit.ts", "src/titles.ts", "src/set-text.ts", "src/text-center.ts", "src/styles/titlebar.css", "src/styles/tab-status.css", "src/styles/tokens.css"],
       "title": "The tabs' look",
       "kind": "manual",
       "text": "Open three tabs, one with a long title (printf '\\e]0;a very long title for the ellipsis check\\a', or $host.ui.RawUI.WindowTitle in PowerShell), then enough to overflow the strip, and change Tab title size, Tab width, Tab margin and Tab corner round in Settings. Do the tabs look right: rounded upper corners, the shell's icon left of the title (the selected tab's too), as big as the close button, the activity glyph and close button in the same place, the selected tab's dotted outline running into its pane bar, the ellipsis in the middle, the strip fading at an edge with tabs out of view (look at 150% and 200% scale where you can)?",
@@ -1608,7 +1608,7 @@
       "watches": ["src/settings-toc.ts", "src/settings-panel.ts", "src/pane-config.ts", "src/styles/settings.css", "src/styles/dialogs.css"],
       "title": "Settings' and Pane Settings' sections and table of contents by hand",
       "kind": "manual",
-      "text": "Open Settings: the sections run Content, Keyboard, Clipboard, Cursor, Font, Colors, Background, Panes, Tabs, Window, Startup, Advanced (then Updates where Termpaper updates itself), each under its name (Keyboard's key bindings right under its heading, the name shown once), and the same names in a column at the panel's left, in Settings' fonts and colours. Click Tabs: its section comes to the top and Tabs is marked; scroll the settings with the wheel: the mark follows the section at the top. Tab to the column (after the search and the ×): each name shows the blue ring; Up and Down move along it, scrolling to each; Enter puts the keyboard in that section. Right click the column: no engine menu. Open a pane's gear: Pane Settings are wider, with Shell and Background in a column at their left, and the same behaviour; nothing in the pane moves.",
+      "text": "Open Settings: the sections run Content, Keyboard, Clipboard, Cursor, Font, Colors, Background, Panes, Tabs, Window, Startup, Advanced (then Updates where Termpaper updates itself), each under its name (Keyboard's key bindings right under its heading, the name shown once), and the same names in a column at the panel's left, in Settings' fonts and colors. Click Tabs: its section comes to the top and Tabs is marked; scroll the settings with the wheel: the mark follows the section at the top. Tab to the column (after the search and the ×): each name shows the blue ring; Up and Down move along it, scrolling to each; Enter puts the keyboard in that section. Right click the column: no engine menu. Open a pane's gear: Pane Settings are wider, with Shell and Background in a column at their left, and the same behavior; nothing in the pane moves.",
       "answer": {
         "type": "choice",
         "options": [
@@ -1636,7 +1636,7 @@
       "watches": ["src/styles/tokens.css", "src/chrome.ts", "src/color-scheme.ts", "src/settings-panel.ts", "src-tauri/src/theme.rs"],
       "title": "Light, Dark and System by hand",
       "kind": "manual",
-      "text": "In Settings > Window set Theme to Light, then Dark. In each: are Settings' hints, headings and rows readable, and the panes, tabs and frame in that mode's colours? Hover a tab's close button and a window set's delete button: is the red right in both? Then set Theme to System and switch the OS between light and dark: does everything follow without a restart? Last, with the OS dark, set Light: do the native frame and its menus turn light?",
+      "text": "In Settings > Window set Theme to Light, then Dark. In each: are Settings' hints, headings and rows readable, and the panes, tabs and frame in that mode's colors? Hover a tab's close button and a window set's delete button: is the red right in both? Then set Theme to System and switch the OS between light and dark: does everything follow without a restart? Last, with the OS dark, set Light: do the native frame and its menus turn light?",
       "answer": {
         "type": "choice",
         "options": ["As described", "Something else (say what in the note)"]

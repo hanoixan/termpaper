@@ -1,7 +1,7 @@
 /**
- * Termpaper's own icons, drawn in SVG in the text's colour (currentColor), as the
+ * Termpaper's own icons, drawn in SVG in the text's color (currentColor), as the
  * title bar's are: they look the same on every system and need no font (an emoji
- * shows nothing where no colour emoji font is installed, as on many Linux systems).
+ * shows nothing where no color emoji font is installed, as on many Linux systems).
  */
 
 const SVG = 'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';

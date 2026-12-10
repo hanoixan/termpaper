@@ -1,13 +1,13 @@
 /*
  * Termpaper's palette and shared values, as custom properties. One token per
- * colour in use, each with its exact value: two colours that are close stay
+ * color in use, each with its exact value: two colors that are close stay
  * two tokens.
  *
  * Two palettes, by Settings' Theme (src/theme.ts puts the mode on the root as
  * data-theme): Catppuccin Mocha, dark (here, the default), and Catppuccin Latte,
- * light (below). Each text colour reads on each surface it is drawn on at WCAG's
+ * light (below). Each text color reads on each surface it is drawn on at WCAG's
  * 4.5:1 (src/theme.ts TEXT_PAIRS, tests/theme.test.ts): where Catppuccin's own
- * does not, it is moved toward the text colour until it does (Mocha's overlay0
+ * does not, it is moved toward the text color until it does (Mocha's overlay0
  * and red; Latte's subtext0, overlay0, blue and red), and Latte's controls and
  * hovers are a step lighter than its surface0 and surface1.
  */
@@ -51,7 +51,7 @@
   --tp-content-button-border: rgba(205, 214, 244, 0.2);
   --tp-page-focus: rgba(137, 180, 250, 0.9);
   --tp-speaker: rgba(30, 30, 46, 0.85);
-  /* The chrome (the title bar row): its colour and what is worked out from it (src/chrome.ts sets them
+  /* The chrome (the title bar row): its color and what is worked out from it (src/chrome.ts sets them
      from Settings' Window chrome color or the platform's; these are for a page before it does) */
   --tp-chrome-bar: var(--tp-mantle);
   --tp-chrome-tab: var(--tp-crust);
@@ -81,7 +81,7 @@
   --tp-window-radius: 0px;
 }
 
-/* Catppuccin Latte: Settings' Theme Light, or System in the platform's light mode. Only the colours
+/* Catppuccin Latte: Settings' Theme Light, or System in the platform's light mode. Only the colors
    change; the sizes and fonts are the dark palette's. */
 :root[data-theme="light"] {
   --tp-base: #eff1f5;

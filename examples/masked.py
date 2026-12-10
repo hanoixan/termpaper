@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Masked: a page under a coloured status bar, with two masks (RFC 8.4).
+"""Masked: a page under a colored status bar, with two masks (RFC 8.4).
 
-Under the text, each cell's background is drawn over the content unless its colour matches the mask. With
+Under the text, each cell's background is drawn over the content unless its color matches the mask. With
 m=d only default-background cells show the page: the blue bar hides it. With m='*' every background
-colour is transparent over it: the bar's colour is gone where the page is, and its text stays."""
+color is transparent over it: the bar's color is gone where the page is, and its text stays."""
 import sys
 
 from termpaper import Termpaper

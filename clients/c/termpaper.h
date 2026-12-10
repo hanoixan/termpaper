@@ -222,7 +222,7 @@ typedef struct {
     int no_reserve;                     /* nr: no line feeds; it lies over or under the text there */
     int over;                           /* ov: drawn over the text; by default under it */
     const char *mask;                   /* under the text, the cell background it shows through: NULL or "*", "d", "0"-"255", "#rrggbb" */
-    int no_fg, tint;                    /* nf: glyphs over it hidden; tn: its alpha in each cell's colour */
+    int no_fg, tint;                    /* nf: glyphs over it hidden; tn: its alpha in each cell's color */
     const char *scale, *justify, *edges;/* a, j (a page that states its size), ed (accepted); NULL: the defaults */
 } termpaper_place_t;
 /** termpaper_content_with with a placement (`p` NULL: the defaults). -1 for a bad edge, an edge on the wrong side
@@ -2346,7 +2346,7 @@ static void tp__scan(tp__scanner *s, char c, void (*key)(char, void *), void (*f
             s->frame[s->len++] = c;
             return;
         }
-        s->state = 0; /* cancelled */
+        s->state = 0; /* canceled */
         break;
     case 3:
         if (c == '\x07') { s->state = 0; return; }

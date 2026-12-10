@@ -1,16 +1,16 @@
 /**
- * The colour overrides as drawn (the dev harness's pane.colours): every kind of colour a program can
+ * The color overrides as drawn (the dev harness's pane.colors): every kind of color a program can
  * draw in, written into a pane as a program's output would arrive, then each one's pixel read back from
- * the pane's renderer and compared with the colour the overrides make of it.
+ * the pane's renderer and compared with the color the overrides make of it.
  *
- * The samples are lines `tpc <name> <fg|bg> #rrggbb ` followed by the cell drawn in that colour (a full
- * block for a foreground, a space for a background): the colour is the program's (the theme's for the
- * sixteen ANSI colours), and the cell must show it through the window's colour overrides. A program can
- * print the same lines (harness/checks/assets/colour_redraw.py, which redraws them as Claude Code does);
+ * The samples are lines `tpc <name> <fg|bg> #rrggbb ` followed by the cell drawn in that color (a full
+ * block for a foreground, a space for a background): the color is the program's (the theme's for the
+ * sixteen ANSI colors), and the cell must show it through the window's color overrides. A program can
+ * print the same lines (harness/checks/assets/color_redraw.py, which redraws them as Claude Code does);
  * the probe finds them wherever they are on the screen.
  *
- * Each pane is watched from its first probe on: when it last drew, and when its colours last changed.
- * One that has not drawn since its colours changed (a pane that did not repaint) fails, after a bounded
+ * Each pane is watched from its first probe on: when it last drew, and when its colors last changed.
+ * One that has not drawn since its colors changed (a pane that did not repaint) fails, after a bounded
  * wait. Pixels are read only while a probe waits, from a drawing the page makes through its own frames.
  * Where the page gets no animation frames (WebKit on the Mac, its windows unfocused), nothing is drawn
  * by itself: there the probe draws once and says so (`forced`); anywhere else that fails.
@@ -20,15 +20,15 @@ import type { ViewLeaf } from '../split-view';
 import { applyColorOverrides, type Settings } from '../settings';
 import { readCanvasPixels, rendererCanvas } from '../canvas/self-test/pixels';
 
-/** The sixteen ANSI colours as Termpaper's theme has them (settings.ts ANSI_BASE): red and blue here. */
+/** The sixteen ANSI colors as Termpaper's theme has them (settings.ts ANSI_BASE): red and blue here. */
 const ANSI_RED = '#cd0000';
 const ANSI_BLUE = '#0000ee';
 
-/** How far a channel may be from the colour wanted (the renderer's rounding). */
+/** How far a channel may be from the color wanted (the renderer's rounding). */
 const TOLERANCE = 3;
 
 /**
- * The sample lines, as a program writes them: each kind of colour as a foreground and a background. The
+ * The sample lines, as a program writes them: each kind of color as a foreground and a background. The
  * OSC ones set the palette (4), the default foreground (10) and background (11) first.
  */
 function sampleText(): string {
@@ -55,7 +55,7 @@ interface Found {
   name: string;
   kind: 'fg' | 'bg';
   raw: number;
-  /** Viewport row and column of the coloured cell. */
+  /** Viewport row and column of the colored cell. */
   row: number;
   col: number;
 }
@@ -79,14 +79,14 @@ function findSamples(t: Terminal): Found[] {
   return found;
 }
 
-/** `rgb` through the colour overrides (applyColorOverrides, which every build of the probe has). */
+/** `rgb` through the color overrides (applyColorOverrides, which every build of the probe has). */
 function overrideRgb(rgb: number, overrides: ReturnType<typeof overridesOf>): number {
   return parseInt(applyColorOverrides(hex(rgb), overrides).slice(1), 16);
 }
 
 const hex = (rgb: number) => `#${(rgb & 0xffffff).toString(16).padStart(6, '0')}`;
 
-/** The colour overrides of `settings`, as overrideRgb takes them. */
+/** The color overrides of `settings`, as overrideRgb takes them. */
 function overridesOf(settings: Settings) {
   return { temperature: settings.overrideTemperature, saturation: settings.overrideSaturation, brightness: settings.overrideBrightnessLevel, contrast: settings.overrideContrast };
 }
@@ -134,28 +134,28 @@ function readNow(t: Terminal): Drawn {
 }
 
 /**
- * When each watched terminal last drew, and when its colours last changed (its theme service's event):
- * two times, set from the first probe of it on. A drawing older than the colours is a pane that did not
+ * When each watched terminal last drew, and when its colors last changed (its theme service's event):
+ * two times, set from the first probe of it on. A drawing older than the colors is a pane that did not
  * repaint. No pixel is read here: only a probe reads them, while it waits.
  */
-interface Times { drawnAt: number; coloursAt: number }
+interface Times { drawnAt: number; colorsAt: number }
 const watched = new WeakMap<Terminal, Times>();
 
-/** The theme service's colour change event (internal to the vendored xterm, as the render service's). */
+/** The theme service's color change event (internal to the vendored xterm, as the render service's). */
 function themeEvents(t: Terminal): { onChangeColors(listener: () => void): { dispose(): void } } | undefined {
   return (t as unknown as { _core: { _themeService?: { onChangeColors(listener: () => void): { dispose(): void } } } })._core._themeService;
 }
 
-/** Watch `t`'s renders and colour changes from now on (their times only). */
+/** Watch `t`'s renders and color changes from now on (their times only). */
 function watch(t: Terminal): Times {
   let times = watched.get(t);
   if (times) return times;
-  const fresh: Times = { drawnAt: -1, coloursAt: performance.now() };
+  const fresh: Times = { drawnAt: -1, colorsAt: performance.now() };
   times = fresh;
   watched.set(t, times);
   // Both emitters go with the terminal, and these listeners with them.
   renderService(t)?.onRender(() => { fresh.drawnAt = performance.now(); });
-  themeEvents(t)?.onChangeColors(() => { fresh.coloursAt = performance.now(); });
+  themeEvents(t)?.onChangeColors(() => { fresh.colorsAt = performance.now(); });
   return times;
 }
 
@@ -201,12 +201,12 @@ const ON_MAC = /Mac/.test(navigator.userAgent);
 
 const near = (a: number, b: number) => [16, 8, 0].every((s) => Math.abs((a >> s & 0xff) - (b >> s & 0xff)) <= TOLERANCE);
 
-/** How long a pane has to repaint in the overrides' colours. */
+/** How long a pane has to repaint in the overrides' colors. */
 const REPAINT_MS = 4000;
 
 /**
  * One terminal's samples as its renderer draws them, against the overrides, and its theme. It must have
- * drawn since its colours last changed (a pane that did not repaint fails), within REPAINT_MS; its next
+ * drawn since its colors last changed (a pane that did not repaint fails), within REPAINT_MS; its next
  * drawing is then read, until every sample is right or the time is up. Without animation frames (the Mac
  * only: anywhere else it fails) the probe draws once itself and says so (`forced`).
  */
@@ -227,7 +227,7 @@ async function probeTerminal(t: Terminal, settings: Settings) {
   const forced = !(await framesCome());
   let last: Drawn | null = null;
   let verdict = judge(null);
-  let repainted = times.drawnAt >= times.coloursAt;
+  let repainted = times.drawnAt >= times.colorsAt;
   if (forced) {
     // No frames: nothing repaints by itself here, so the probe draws once and reads that drawing.
     const service = renderService(t);
@@ -238,7 +238,7 @@ async function probeTerminal(t: Terminal, settings: Settings) {
   } else {
     const until = performance.now() + REPAINT_MS;
     for (;;) {
-      repainted = times.drawnAt >= times.coloursAt;
+      repainted = times.drawnAt >= times.colorsAt;
       if (repainted) {
         last = await nextDrawing(t);
         verdict = judge(last);
@@ -247,7 +247,7 @@ async function probeTerminal(t: Terminal, settings: Settings) {
       if (performance.now() >= until) break;
       await new Promise((r) => setTimeout(r, 100));
     }
-    if (!repainted) verdict.off.push('not drawn since its colours last changed');
+    if (!repainted) verdict.off.push('not drawn since its colors last changed');
   }
   const theme = themeOf(t);
   const red = theme ? theme.colors.ansi[1]!.rgba >>> 8 : null;
@@ -264,13 +264,13 @@ async function probeTerminal(t: Terminal, settings: Settings) {
 }
 
 /**
- * pane.colours: with `write`, the sample lines written into the pane's terminal first; with `scrollBack`,
+ * pane.colors: with `write`, the sample lines written into the pane's terminal first; with `scrollBack`,
  * the pane scrolled back a screen so that its mini split shows them (written after a screen of lines);
  * then the samples on its screen (and its mini split's, when open) as last drawn. `found` counts them;
  * `off` lists each one drawn otherwise than the overrides make it, and says so when none was found or
  * nothing was drawn.
  */
-export async function colourProbe(leaf: ViewLeaf, settings: Settings, write: boolean, scrollBack = false) {
+export async function colorProbe(leaf: ViewLeaf, settings: Settings, write: boolean, scrollBack = false) {
   const t = leaf.terminal;
   watch(t);
   if (write) {
@@ -284,7 +284,7 @@ export async function colourProbe(leaf: ViewLeaf, settings: Settings, write: boo
     const strip = leaf.miniSplit.terminal;
     if (strip) {
       watch(strip);
-      // The strip's fill (the colours the program set, then the screen) parsed; it draws after.
+      // The strip's fill (the colors the program set, then the screen) parsed; it draws after.
       await new Promise<void>((resolve) => strip.write('', resolve));
     }
   }
@@ -299,11 +299,11 @@ export async function colourProbe(leaf: ViewLeaf, settings: Settings, write: boo
 }
 
 /**
- * pane.colourState: every pane of every tab of the window, its theme's red against the settings (a pane
+ * pane.colorState: every pane of every tab of the window, its theme's red against the settings (a pane
  * the update did not reach keeps the old one): the panes of hidden tabs, mini split strips included.
  * `count` is how many were looked at.
  */
-export function colourState(leaves: { tab: number; pane: number; leaf: ViewLeaf }[], settings: Settings) {
+export function colorState(leaves: { tab: number; pane: number; leaf: ViewLeaf }[], settings: Settings) {
   const want = overrideRgb(parseInt(ANSI_RED.slice(1), 16), overridesOf(settings));
   const panes = leaves.flatMap(({ tab, pane, leaf }) => {
     const terminals: [string, Terminal][] = [[`${tab}.${pane}`, leaf.terminal]];
@@ -316,8 +316,8 @@ export function colourState(leaves: { tab: number; pane: number; leaf: ViewLeaf 
       return {
         name,
         red: red === null ? null : hex(red),
-        // A true colour through the pane's transform, where the vendored xterm has one.
-        trueColour: rgb === null ? null : hex(rgb),
+        // A true color through the pane's transform, where the vendored xterm has one.
+        trueColor: rgb === null ? null : hex(rgb),
         ok: red !== null && near(red, want) && (rgb === null || near(rgb, overrideRgb(0xc87828, overridesOf(settings)))),
       };
     });

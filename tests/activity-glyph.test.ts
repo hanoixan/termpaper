@@ -1,13 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { DOT_BITS, GlyphFrames, layoutBoxes, summarizeTab, TabGlyph } from '../src/activity-glyph';
-import { DEFAULT_COLOUR, summarize, type ScreenSource, type SummaryCell, type SummaryColour } from '../src/screen-summary';
+import { DEFAULT_COLOR, summarize, type ScreenSource, type SummaryCell, type SummaryColor } from '../src/screen-summary';
 
 /** The bit of dot (X, Y), Y = 0 at the top. */
 const bit = (x: number, y: number) => DOT_BITS[x]![y]!;
 /** A 4 x 2 grid of hashes (row by row), each cell other where it has text. */
-const grid = (hashes: number[], colours: Partial<Record<number, SummaryColour>> = {}): SummaryCell[] =>
-  hashes.map((hash, i) => ({ hash, colour: colours[i] ?? (hash ? 'other' : 'none') }));
+const grid = (hashes: number[], colors: Partial<Record<number, SummaryColor>> = {}): SummaryCell[] =>
+  hashes.map((hash, i) => ({ hash, color: colors[i] ?? (hash ? 'other' : 'none') }));
 /** The checkerboard of flipflop `f`: the dots whose (X + Y + f) % 2 is 1. */
 const checker = (f: number) => {
   let bits = 0;
@@ -79,15 +79,15 @@ describe("the activity glyph: the user's dot rule", () => {
     expect(f.frame(null)!.code).toBe(0x2800 + cells([1, 0, 0, 1, 0, 0, 0, 0]));
   });
 
-  it('is in the colour of most precedence over the grid: red, yellow, other, none', () => {
+  it('is in the color of most precedence over the grid: red, yellow, other, none', () => {
     const f = new GlyphFrames();
-    expect(f.frame(grid([1, 2, 0, 0, 0, 0, 0, 0], { 1: 'yellow' }))!.colour).toBe('yellow');
-    expect(f.frame(grid([1, 2, 3, 0, 0, 0, 0, 0], { 1: 'yellow', 2: 'red' }))!.colour).toBe('red');
-    expect(f.frame(grid([1, 0, 0, 0, 0, 0, 0, 0]))!.colour).toBe('other');
-    // A screen with no text: none, the idle colour, and no dot.
-    expect(f.frame(grid([0, 0, 0, 0, 0, 0, 0, 0]))).toEqual({ code: 0x2800, colour: 'none' });
-    // The quiet frame keeps the last frame's colour.
-    expect(f.frame(null)!.colour).toBe('none');
+    expect(f.frame(grid([1, 2, 0, 0, 0, 0, 0, 0], { 1: 'yellow' }))!.color).toBe('yellow');
+    expect(f.frame(grid([1, 2, 3, 0, 0, 0, 0, 0], { 1: 'yellow', 2: 'red' }))!.color).toBe('red');
+    expect(f.frame(grid([1, 0, 0, 0, 0, 0, 0, 0]))!.color).toBe('other');
+    // A screen with no text: none, the idle color, and no dot.
+    expect(f.frame(grid([0, 0, 0, 0, 0, 0, 0, 0]))).toEqual({ code: 0x2800, color: 'none' });
+    // The quiet frame keeps the last frame's color.
+    expect(f.frame(null)!.color).toBe('none');
   });
 });
 
@@ -112,8 +112,8 @@ describe('a tab\'s grid', () => {
       load: (row) => { r = row; return row < rows; },
       code: (col) => ((r * 7 + col * 3) % 5 === 0 ? 0x41 + ((r + col) % 26) : 0),
       rest: () => null,
-      fg: () => DEFAULT_COLOUR,
-      bg: () => DEFAULT_COLOUR,
+      fg: () => DEFAULT_COLOR,
+      bg: () => DEFAULT_COLOR,
     };
   };
 
@@ -133,7 +133,7 @@ describe('a tab\'s grid', () => {
         rows: 4, cols: 4,
         load: (row) => { r = row; return row < 4; },
         code: (col) => (at && r === at[0] && col === at[1] ? 0x41 : 0),
-        rest: () => null, fg: () => DEFAULT_COLOUR, bg: () => DEFAULT_COLOUR,
+        rest: () => null, fg: () => DEFAULT_COLOR, bg: () => DEFAULT_COLOR,
       };
     };
     const lit = (screens: Parameters<typeof summarizeTab>[0]) => summarizeTab(screens).map((c) => (c.hash ? 1 : 0));
@@ -143,7 +143,7 @@ describe('a tab\'s grid', () => {
     expect(lit([at(one([0, 0]), 1, 100), at(one(null), 2, 150)])).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
     // The right one's bottom right character: the bottom right cell.
     expect(lit([at(one(null), 1, 100), at(one([3, 3]), 2, 150)])).toEqual([0, 0, 0, 0, 0, 0, 0, 1]);
-    // The right one's top left (centre at 155 px, 55 px into the box, past its middle at 45): the right column.
+    // The right one's top left (center at 155 px, 55 px into the box, past its middle at 45): the right column.
     expect(lit([at(one(null), 1, 100), at(one([0, 0]), 2, 150)])).toEqual([0, 1, 0, 0, 0, 0, 0, 0]);
   });
 

@@ -111,7 +111,7 @@ fn ipc_size(out: &Out) -> usize {
 
 /// An emitter that counts what the window is sent, and a window that
 /// acknowledges output as soon as it arrives (on a thread of its own, as
-/// acknowledgements come through a command): `on_exit` runs at the exit.
+/// acknowledgments come through a command): `on_exit` runs at the exit.
 fn counting_window(
     m: &Arc<SessionManager>,
     id: &str,

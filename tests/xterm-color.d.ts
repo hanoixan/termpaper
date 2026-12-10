@@ -1,4 +1,4 @@
-/** The vendored xterm's colour pieces, imported by tests/color-transform.test.ts through the vitest aliases `browser/` and `common/`. */
+/** The vendored xterm's color pieces, imported by tests/color-transform.test.ts through the vitest aliases `browser/` and `common/`. */
 interface TestColor {
   css: string;
   rgba: number;

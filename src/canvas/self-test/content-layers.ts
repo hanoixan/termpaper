@@ -30,7 +30,7 @@ function cover(masks: (DrawMask | null)[], spans: [number, number, number][], no
 
 const layersOf = (value: ContentCover | null): ContentLayers => ({ cover: () => value, onChange: () => ({ dispose() {} }) });
 
-/** Draw `text` with the content `layers` (transparent default background, as with content under the text), read cells' centre alphas. */
+/** Draw `text` with the content `layers` (transparent default background, as with content under the text), read cells' center alphas. */
 async function drawn(text: string, layers: ContentLayers | undefined, cells: [number, number][], selectFirst = false): Promise<number[][]> {
   const { terminal, webgl, host } = makeTestTerminal(COLS, ROWS);
   try {
@@ -47,10 +47,10 @@ async function drawn(text: string, layers: ContentLayers | undefined, cells: [nu
   }
 }
 
-// Row 0: default cells 0–3, palette red (SGR 41) 4–7, true colour #ff8800 8–11, default 12–19 with a red one at 15.
+// Row 0: default cells 0–3, palette red (SGR 41) 4–7, true color #ff8800 8–11, default 12–19 with a red one at 15.
 const ROW = '    \x1b[41m    \x1b[48;2;255;136;0m    \x1b[0m   \x1b[41m \x1b[0m';
 
-/** Masks `*`, `d`, a palette index and a true colour over columns 0–11: each matching cell a hole, the others opaque. */
+/** Masks `*`, `d`, a palette index and a true color over columns 0–11: each matching cell a hole, the others opaque. */
 export async function contentMasks(): Promise<SceneResult> {
   const at: [number, number][] = [[1, 0], [5, 0], [9, 0], [13, 0], [15, 0]];
   const run = async (mask: DrawMask) => (await drawn(ROW, layersOf(cover([mask], [[0, 0, 11]])), at)).map((p) => p[3]);
@@ -68,7 +68,7 @@ export async function contentMasks(): Promise<SceneResult> {
 export async function contentNoFg(): Promise<SceneResult> {
   const text = '\x1b[41m██\x1b[0m';
   const [hidden = [], shown = []] = await drawn(text, layersOf(cover([null], [[0, 0, 0]], [[0, 0]])), [[0, 0], [1, 0]]);
-  // A full block in the default foreground over red: drawn, it is the foreground colour; hidden, the red background.
+  // A full block in the default foreground over red: drawn, it is the foreground color; hidden, the red background.
   const red = (p: number[]) => (p[0] ?? 0) > 200 && (p[1] ?? 255) < 60 && (p[2] ?? 255) < 60;
   const passed = red(hidden) && !red(shown);
   return { name: 'contentNoFg', passed, detail: `covered with nf ${hidden}, uncovered ${shown}` };
@@ -101,7 +101,7 @@ export async function contentLookUnchanged(): Promise<SceneResult> {
 }
 
 /**
- * A tinted item (`tn`, vendor patch 35): its snapshot's alpha drawn in each cell's foreground colour, by a virtual
+ * A tinted item (`tn`, vendor patch 35): its snapshot's alpha drawn in each cell's foreground color, by a virtual
  * binding the cover gives an unbound cell. An opaque white snapshot over red text (SGR 31) draws red; a cell outside
  * the item keeps its plain background (transparent).
  */

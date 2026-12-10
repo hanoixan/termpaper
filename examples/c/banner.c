@@ -1,5 +1,5 @@
 /*
- * banner: big letters in a built-in font that take the terminal's colours and stay real text
+ * banner: big letters in a built-in font that take the terminal's colors and stay real text
  * (examples/README.md). The C twin of examples/banner.py (parity.py).
  *
  * The page draws the font (banner.html) into a glyph atlas; the program cuts a tinted texture (tn, RFC 9.3,
@@ -27,8 +27,8 @@ static const char USAGE[] =
     "              [--color C1[,C2]] [--rainbow] [--] <text>\n"
     "\n"
     "Prints <text> in big letters that stay text: copy the top row to get it back.\n"
-    "A colour is #rrggbb or one of red, green, yellow, blue, magenta, cyan, white;\n"
-    "two make a top-to-bottom gradient. --rainbow colours each letter.\n"
+    "A color is #rrggbb or one of red, green, yellow, blue, magenta, cyan, white;\n"
+    "two make a top-to-bottom gradient. --rainbow colors each letter.\n"
     "After --, every word is text, even one that starts with -.\n";
 
 static const struct { const char *name; int rgb[3]; } NAMED[] = {
@@ -49,7 +49,7 @@ static const unsigned long KEPT[][2] = {
 typedef unsigned long cp_t;  /* a code point */
 typedef struct { size_t at, n; } span_t;
 
-static int height = 3, rainbow = 0, n_colours = 0, colours[2][3];
+static int height = 3, rainbow = 0, n_colors = 0, colors[2][3];
 static const char *style = "block";
 static termpaper_t *tp;
 static int u, v;
@@ -108,9 +108,9 @@ static int lit(int k, int x, int q) {
     return x <= 2 && (((BANNER_FONT[k * 6 + q * 6 / (2 * height)] - '0') >> (2 - x)) & 1);
 }
 
-/* ---- colours -------------------------------------------------------------------------------------------- */
+/* ---- colors -------------------------------------------------------------------------------------------- */
 
-static int parse_colour(const char *text, size_t n, int out[3]) {
+static int parse_color(const char *text, size_t n, int out[3]) {
     for (size_t i = 0; i < sizeof NAMED / sizeof NAMED[0]; i++) {
         if (strlen(NAMED[i].name) == n && !strncmp(text, NAMED[i].name, n)) {
             memcpy(out, NAMED[i].rgb, sizeof NAMED[i].rgb);
@@ -126,26 +126,26 @@ static int parse_colour(const char *text, size_t n, int out[3]) {
     return 1;
 }
 
-/* --color C1[,C2]: 1, or 0 if it is not one or two colours. */
-static int parse_colours(const char *value) {
+/* --color C1[,C2]: 1, or 0 if it is not one or two colors. */
+static int parse_colors(const char *value) {
     const char *comma = strchr(value, ',');
-    n_colours = 0;
+    n_colors = 0;
     if (comma && strchr(comma + 1, ',')) return 0;
-    if (!parse_colour(value, comma ? (size_t)(comma - value) : strlen(value), colours[0])) return 0;
-    if (comma && !parse_colour(comma + 1, strlen(comma + 1), colours[1])) return 0;
-    n_colours = comma ? 2 : 1;
+    if (!parse_color(value, comma ? (size_t)(comma - value) : strlen(value), colors[0])) return 0;
+    if (comma && !parse_color(comma + 1, strlen(comma + 1), colors[1])) return 0;
+    n_colors = comma ? 2 : 1;
     return 1;
 }
 
-/* Letter i's colour on row r (by letter for a rainbow, one colour, or a top-to-bottom gradient of two, in
-   integer arithmetic as colour_of in banner.py) as SGR, or nothing. */
+/* Letter i's color on row r (by letter for a rainbow, one color, or a top-to-bottom gradient of two, in
+   integer arithmetic as color_of in banner.py) as SGR, or nothing. */
 static void sgr(size_t i, int r) {
     int rgb[3];
     if (rainbow) memcpy(rgb, RAINBOW[i % 6], sizeof rgb);
-    else if (n_colours == 1) memcpy(rgb, colours[0], sizeof rgb);
-    else if (n_colours == 2) {
+    else if (n_colors == 1) memcpy(rgb, colors[0], sizeof rgb);
+    else if (n_colors == 2) {
         int n = height - 1;
-        for (int j = 0; j < 3; j++) rgb[j] = (colours[0][j] * (n - r) + colours[1][j] * r + n / 2) / n;
+        for (int j = 0; j < 3; j++) rgb[j] = (colors[0][j] * (n - r) + colors[1][j] * r + n / 2) / n;
     } else return;
     printf("\x1b[38;2;%d;%d;%dm", rgb[0], rgb[1], rgb[2]);
 }
@@ -329,8 +329,8 @@ static int parse(int argc, char **argv, char **text) {
                 if (strcmp(value, "block") && strcmp(value, "outline") && strcmp(value, "shadow"))
                     return ex_fail(PROGRAM, "--style must be block, outline or shadow");
                 style = value;
-            } else if (!parse_colours(value)) {
-                return ex_fail(PROGRAM, "--color takes one or two colours: #rrggbb or a name");
+            } else if (!parse_colors(value)) {
+                return ex_fail(PROGRAM, "--color takes one or two colors: #rrggbb or a name");
             }
         } else if (!strcmp(arg, "--rainbow")) {
             rainbow = 1;
@@ -346,7 +346,7 @@ static int parse(int argc, char **argv, char **text) {
             strcat(*text, arg);
         }
     }
-    if (rainbow && n_colours) return ex_fail(PROGRAM, "use --color or --rainbow, not both");
+    if (rainbow && n_colors) return ex_fail(PROGRAM, "use --color or --rainbow, not both");
     return 0;
 }
 
@@ -395,7 +395,7 @@ int main(int argc, char **argv) {
                 if (!plain_line(buf + lines[done].at, lines[done].n)) break;
                 cut = 0;
             }
-            if (cut) ex_write("\x1b[0m\r\n");  /* cut short: no colour left on the prompt, which goes below */
+            if (cut) ex_write("\x1b[0m\r\n");  /* cut short: no color left on the prompt, which goes below */
         } else {
             atlas_cell(&m);
             snprintf(config, sizeof config, "{\"height\":%d,\"style\":\"%s\",\"cell\":[%d,%d]}", height, style, u, v);

@@ -9,7 +9,7 @@
  *   leaves, not before.
  * - Dragging the thumb scrolls the pane back; a press beside it pages.
  * - A background image fills the pane to its bottom, below the terminal's last
- *   row too (a solid image's colour in the pane's bottom 3 px rows, above its
+ *   row too (a solid image's color in the pane's bottom 3 px rows, above its
  *   focus outline).
  * - A wheel scroll up leaves the rows the mini split takes over drawn as they
  *   were, to the pixel, with and without a background image (it is drawn by the
@@ -51,7 +51,7 @@ async function bottomRows(pane: HTMLElement, rows: number): Promise<ImageData> {
   return g.getImageData(0, 0, bitmap.width, bitmap.height);
 }
 
-/** A `size` px square PNG all of one colour. */
+/** A `size` px square PNG all of one color. */
 async function solidPng(rgb: [number, number, number], size = 64): Promise<Uint8Array> {
   const canvas = new OffscreenCanvas(size, size);
   const g = canvas.getContext('2d')!;
@@ -207,7 +207,7 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
         // leaves room, on its right half: the prompt is on the left.
         const bottom = await pixelsIn({ x: Math.round(pane.left + pane.width / 2), y: Math.round(pane.bottom - 5), width: Math.round(right - pane.left - pane.width / 2), height: 3 });
         const off = pixelsNot(bottom, magenta, 8);
-        c.ok(off === 0, `${off} of ${bottom.width * bottom.height} pixels in the pane's bottom 3 rows (above its outline) are not the image's colour`);
+        c.ok(off === 0, `${off} of ${bottom.width * bottom.height} pixels in the pane's bottom 3 rows (above its outline) are not the image's color`);
       } finally {
         updateSetting('backgroundImagePath', keep.backgroundImagePath);
         updateSetting('backgroundImageOpacity', keepOpacity);

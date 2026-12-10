@@ -49,7 +49,7 @@ afterEach(() => {
 });
 
 describe('the Settings panel\'s order', () => {
-  it('puts Color override under the colours, then the background in its own section', () => {
+  it('puts Color override under the colors, then the background in its own section', () => {
     const order = labels(new Panel(vi.fn()));
     const at = (label: string) => order.indexOf(label);
     expect(at('Default text color')).toBeGreaterThan(-1);
@@ -116,7 +116,7 @@ describe('the Settings panel\'s order', () => {
   });
 });
 
-describe('the colour overrides\' sliders', () => {
+describe('the color overrides\' sliders', () => {
   it('go from -100 to 100 for Saturation and Contrast, each reported as its setting', () => {
     const changed = vi.fn();
     const panel = new Panel(changed);
@@ -169,7 +169,7 @@ describe('a slider', () => {
     const input = slider(panel, 'Contrast');
     laidOut(input);
     const half = SLIDER_THUMB_PX / 2;
-    // The thumb's centre runs from left + half to right - half: there, the minimum and the maximum.
+    // The thumb's center runs from left + half to right - half: there, the minimum and the maximum.
     const at = (v: number) => 100 + half + ((v + 100) / 200) * (200 - SLIDER_THUMB_PX);
     const down = pointer('pointerdown', at(50), 1);
     input.dispatchEvent(down);

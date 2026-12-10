@@ -122,7 +122,7 @@ describe('the tabs\' look (titlebar.css)', () => {
     // Settings' (tab-look.ts, on the root) win: nothing in the stylesheet sets either token itself.
     expect(titlebar).not.toMatch(/--tp-tab-gap:/);
     expect(titlebar).not.toMatch(/--tp-tab-radius:/);
-    // The line between neighbouring tabs stays 1 px.
+    // The line between neighboring tabs stays 1 px.
     expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*border-right: 1px solid var\(--tp-chrome-bar\);/);
   });
   it('takes the title\'s size, the width and the close button\'s from Settings, the shell icon the close button\'s size', () => {
@@ -145,7 +145,7 @@ describe('the tabs\' look (titlebar.css)', () => {
     expect(titlebar).not.toMatch(/\.tab-(title|shell)[^{]*\{[^}]*mask-image/);
     expect(titlebar).not.toMatch(/\.tab-(title|shell) \{[^}]*text-overflow: ellipsis/);
   });
-  it('colours the focused pane\'s bar as the selected tab', () => {
+  it('colors the focused pane\'s bar as the selected tab', () => {
     expect(css('pane-header.css')).toMatch(/\.split-view-leaf-focused > \.pane-header \{[^}]*background: var\(--tp-chrome-tab-active\)/);
     expect(titlebar).toMatch(/\.titlebar-tab\.active \{[^}]*background: var\(--tp-chrome-tab-active\)/);
   });

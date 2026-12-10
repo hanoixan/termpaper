@@ -18,7 +18,7 @@ const PAGE = `<script>termpaper.canvas.then((c) => {
 
 interface Measure { fps: number; pixel: number[]; error?: string }
 
-/** Frames per second and the centre pixel of a hidden page made by createIframePage, as canvas mode makes them. */
+/** Frames per second and the center pixel of a hidden page made by createIframePage, as canvas mode makes them. */
 async function measure(): Promise<Measure> {
   // Same placement as the canvas host (spec 4.1): full size, in the viewport, invisible.
   const layer = document.createElement('div');

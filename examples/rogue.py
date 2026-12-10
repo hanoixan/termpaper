@@ -31,7 +31,7 @@ MAX_HP = 12
 NAMES = {"#": "a wall", ".": "the floor", "+": "a door", ">": "stairs down", "~": "water", "@": "yourself",
          "g": "a goblin", "o": "an orc", "r": "a rat", "!": "a potion", "$": "some gold", "?": "a scroll",
          " ": "nothing"}
-COLOURS = {"#": "37", ".": "90", "+": "33", ">": "97", "~": "34", "@": "97", "g": "32", "o": "31", "r": "33",
+COLORS = {"#": "37", ".": "90", "+": "33", ">": "97", "~": "34", "@": "97", "g": "32", "o": "31", "r": "33",
            "!": "35", "$": "93", "?": "36", " ": "39"}
 KINDS = {"g": "goblin", "o": "orc", "r": "rat"}
 STRENGTH = {"g": (3, 2), "o": (5, 3), "r": (2, 1)}  # hit points, damage
@@ -332,16 +332,16 @@ def draw(tp, game: Game, up: bool) -> None:
     out = sys.stdout
     out.write(f"\r\x1b[{game.h + 1}A" if up else "\r")
     for y in range(game.h):
-        lit = colour = None
+        lit = color = None
         for x in range(game.w):
             ch, now = game.cell(x, y)
             if now != lit:
                 tp.glyphs(LIT if now else DIM, 32, 95)
                 out.write("\x1b[22m" if now else "\x1b[2m")
                 lit = now
-            if COLOURS[ch] != colour:
-                colour = COLOURS[ch]
-                out.write(f"\x1b[{colour}m")
+            if COLORS[ch] != color:
+                color = COLORS[ch]
+                out.write(f"\x1b[{color}m")
             out.write(ch)
         tp.pen_end()
         out.write("\x1b[0m\r\n")
@@ -411,7 +411,7 @@ def main(argv: list[str]) -> int:
         return 0
     finally:
         try:
-            write("\x1b[0m")  # on every way out, even a crash mid-draw: no colour left on the prompt
+            write("\x1b[0m")  # on every way out, even a crash mid-draw: no color left on the prompt
         finally:
             tp.close()
 

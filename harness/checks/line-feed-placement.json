@@ -392,7 +392,7 @@
           }
         }
       ],
-      "verify": "Text 'tinted n' in the shot, in the cells' foreground colour, with no glyphs over it."
+      "verify": "Text 'tinted n' in the shot, in the cells' foreground color, with no glyphs over it."
     },
     {
       "id": "collapse",
@@ -681,17 +681,17 @@
     },
     {
       "id": "look",
-      "title": "Text over a page under the text looks crisp, and the masked colours are right",
+      "title": "Text over a page under the text looks crisp, and the masked colors are right",
       "text": "Run python examples/masked.py and python examples/footer.py in a pane, from the checkout (python3 on Linux and macOS). Where it says no module named termpaper, set PYTHONPATH=clients/python/src first.",
       "kind": "manual",
       "verify": "In masked.py, with m=d the blue bar hides the striped page; with m=* the bar's blue is gone where the page is and its white text stays, crisp. The footer moves down with the output, its edges without flicker while it scrolls."
     },
     {
       "id": "tint-look",
-      "title": "A tinted icon takes each row's colour",
+      "title": "A tinted icon takes each row's color",
       "text": "Run python examples/tinted.py in a pane, from the checkout (python3 on Linux and macOS). Where it says no module named termpaper, set PYTHONPATH=clients/python/src first: PYTHONPATH=clients/python/src python3 examples/tinted.py.",
       "kind": "manual",
-      "verify": "A row of red #, then a circle and a rounded rectangle over the next three rows: each row's part of them in that row's colour (green, yellow, cyan), never black; no # in those three rows (tn hides the glyphs under the item), and the shapes' edges smooth."
+      "verify": "A row of red #, then a circle and a rounded rectangle over the next three rows: each row's part of them in that row's color (green, yellow, cyan), never black; no # in those three rows (tn hides the glyphs under the item), and the shapes' edges smooth."
     }
   ]
 }

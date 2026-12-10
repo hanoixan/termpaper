@@ -38,7 +38,7 @@ export interface ITerminalOptions extends IPublicTerminalOptions {
 
 export type CursorStyle = 'block' | 'underline' | 'bar';
 
-// Termpaper: 'faintBar' and 'faintUnderline', the bar and the underline in the cursor's colour at a low
+// Termpaper: 'faintBar' and 'faintUnderline', the bar and the underline in the cursor's color at a low
 // opacity (patch 29).
 export type CursorInactiveStyle = 'outline' | 'block' | 'bar' | 'faintBar' | 'underline' | 'faintUnderline' | 'none';
 

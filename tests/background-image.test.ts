@@ -21,7 +21,7 @@ describe('background image under the WebGL renderer', () => {
     pane.className = 'split-view-leaf';
     viewport = document.createElement('div');
     viewport.className = 'xterm-viewport';
-    viewport.style.backgroundColor = OPAQUE; // xterm's Viewport sets the theme colour
+    viewport.style.backgroundColor = OPAQUE; // xterm's Viewport sets the theme color
     pane.appendChild(viewport);
     document.body.appendChild(pane);
   });
@@ -37,7 +37,7 @@ describe('background image under the WebGL renderer', () => {
     expect(css).toMatch(/html\.tp-background-image \.xterm-viewport \{ background-color: transparent !important; \}/);
   });
 
-  it('a failed load drops any earlier image and keeps the opaque colour, never the desktop', async () => {
+  it('a failed load drops any earlier image and keeps the opaque color, never the desktop', async () => {
     invoke.mockImplementation((cmd: string, args: any) => {
       if (cmd !== 'read_image_base64') return Promise.resolve();
       return args.path === 'C:/good2.png' ? Promise.resolve('data:image/png;base64,BBBB') : Promise.reject(new Error('missing'));

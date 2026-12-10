@@ -474,7 +474,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
 
   /**
    * A `tn` item's next snapshot of its page (RFC 8.4, appendix B row 3): page render, at most 10 a second and one at a
-   * time, at the page's own laid-out size; the renderer draws its alpha in each cell's foreground colour.
+   * time, at the page's own laid-out size; the renderer draws its alpha in each cell's foreground color.
    */
   private snapshot(item: ContentItem): void {
     const state = item.tinting ??= { busy: false, again: false, last: 0 };

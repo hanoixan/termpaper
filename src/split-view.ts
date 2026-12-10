@@ -17,7 +17,7 @@ import { KeyModes, type KeyModesState } from './keys/modes';
 import { ON_MAC, PaneKeys } from './keys/pane-keys';
 import { answerXtversion } from './xtversion';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
-import { computeTerminalTheme, terminalColorTransform, shownBackgroundColor, getSettings, applyPaneBackgrounds, paneColour, transparentPanes } from './settings';
+import { computeTerminalTheme, terminalColorTransform, shownBackgroundColor, getSettings, applyPaneBackgrounds, paneColor, transparentPanes } from './settings';
 import { listShells, pickShell, shellCommandOf } from './shell-picker';
 import { normalizeSizes, spawnCwd } from './layout';
 import { focusSizes } from './focus-size';
@@ -151,7 +151,7 @@ export interface ViewLeaf extends PaneMeta {
   clipboardKeys: ClipboardKeys;
   /** Working directory last reported by the shell (OSC 7 or OSC 9;9), if any. */
   cwd: string | null;
-  /** Serializes the buffer, with colours, for the session file. */
+  /** Serializes the buffer, with colors, for the session file. */
   serializer: SerializeAddon;
   /** The keyboard modes its program asked for (win32-input-mode, kitty, modifyOtherKeys: keys/modes.ts). */
   keyModes: KeyModes;
@@ -276,7 +276,7 @@ export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrol
 }
 
 /**
- * A pane's history as saved: its buffer, with colours; for a placeholder,
+ * A pane's history as saved: its buffer, with colors; for a placeholder,
  * the history it was restored with, without the notice of what failed (its
  * shell is retried at each start, and the notices would pile up).
  */
@@ -515,7 +515,7 @@ export class SplitViewTree {
     if (opts.exited) markExited(sessionId, opts.exited.code);
     const container = document.createElement('div');
     container.className = 'split-view-leaf';
-    container.style.backgroundColor = paneColour();
+    container.style.backgroundColor = paneColor();
     parentContainer.appendChild(container);
     const paneId = opts.paneId ?? crypto.randomUUID();
     // Its background, the window's or its own; its text drawn over it or not as that changes.
@@ -897,9 +897,9 @@ export class SplitViewTree {
 
     // Right clicks and the menu key (pane-right-click.ts): a plain right click is the terminal's; Shift+right
     // click opens the pane menu at the pointer (on macOS Ctrl+click is the right button), and the menu key
-    // centred in the pane, with the keyboard in it.
+    // centered in the pane, with the keyboard in it.
     wirePaneRightClick(container, {
-      openMenu: (at) => this.showPaneMenuOf(leaf, at ? { at } : { centreIn: container.getBoundingClientRect() }, !at),
+      openMenu: (at) => this.showPaneMenuOf(leaf, at ? { at } : { centerIn: container.getBoundingClientRect() }, !at),
       mac: macClicks,
       shiftToProgram: () => getSettings().shiftRightClickToProgram,
       signal: listening.signal,
@@ -1418,7 +1418,7 @@ export class SplitViewTree {
   }
 
   /**
-   * The place of `leaf`, gone from the page, closed in the tree: its neighbour takes its share, and a split
+   * The place of `leaf`, gone from the page, closed in the tree: its neighbor takes its share, and a split
    * left with one child gives its place to that child. With `refocus`, the pane next to it takes the keyboard.
    */
   private closeGap(leaf: ViewLeaf, refocus: boolean): void {
@@ -1433,7 +1433,7 @@ export class SplitViewTree {
     const N = parent.children.length;
 
     // Remove divider and redistribute size
-    // The neighbour that takes the leaf's size, and the divider between them.
+    // The neighbor that takes the leaf's size, and the divider between them.
     const into = idx < N - 1 ? idx + 1 : idx - 1; // not last child: the one to the right; else to the left
     const dividerIdx = Math.min(idx, into);
     nth(parent.dividers, dividerIdx).remove();
@@ -1519,11 +1519,11 @@ export class SplitViewTree {
 
   handleKeyAccelerator(event: KeyboardEvent, leaf: ViewLeaf): boolean {
     const keys = bindings();
-    // The menu key, and Shift+F10 on Windows and Linux (or as bound): the pane menu, centred in the pane,
+    // The menu key, and Shift+F10 on Windows and Linux (or as bound): the pane menu, centered in the pane,
     // taking the keys. Here, ahead of the keyboard modes' encoder (keys/pane-keys.ts), so neither its press
     // nor its release reaches the program (win32-input-mode and kitty's report-all-keys would encode them).
     if (keys.matches('paneMenu', event, (e) => isPaneMenuKey(e, macClicks()))) {
-      if (event.type === 'keydown' && !event.repeat) this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
+      if (event.type === 'keydown' && !event.repeat) this.showPaneMenuOf(leaf, { centerIn: leaf.container.getBoundingClientRect() }, true);
       return true;
     }
 
@@ -1623,7 +1623,7 @@ export class SplitViewTree {
       if (move[2]) this.resizeInDirection(leaf, move[1]);
       else this.navigator.move(leaf, iframeId, move[1]);
     } else if (id === 'openPaneSettings') { if (!focusPaneConfigIn(leaf.container)) this.openPaneSettings(leaf); }
-    else if (id === 'paneMenu') this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
+    else if (id === 'paneMenu') this.showPaneMenuOf(leaf, { centerIn: leaf.container.getBoundingClientRect() }, true);
     else if (id === 'closePane') this.closePane(leaf);
     else if (id === 'splitRight' || id === 'splitDown') this.requestSplit(leaf, id === 'splitRight' ? 'horizontal' : 'vertical').catch(warnWith('split', 'Could not split the pane:'));
     else if ((APP_ACTIONS as readonly ActionId[]).includes(id)) runAppAction(id);
@@ -1821,7 +1821,7 @@ export class SplitViewTree {
   }
 
   /**
-   * The pane menu of `leaf`, at `place`: a Shift+right click's point, or centred in the pane (a key); with the
+   * The pane menu of `leaf`, at `place`: a Shift+right click's point, or centered in the pane (a key); with the
    * keyboard in it when a key opened it.
    */
   private showPaneMenuOf(leaf: ViewLeaf, place: MenuPlace, keyboard = false): void {

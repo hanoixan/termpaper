@@ -408,7 +408,7 @@ describe('wheelRows', () => {
   });
 });
 
-describe('MiniSplit and the colours a program set (OSC 4, 10, 11, 12)', () => {
+describe('MiniSplit and the colors a program set (OSC 4, 10, 11, 12)', () => {
   const shown = (t: Terminal) => (t as unknown as { _core: { _themeService: { colors: { foreground: { rgba: number }; background: { rgba: number }; cursor: { rgba: number }; ansi: { rgba: number }[] } } } })._core._themeService.colors;
 
   it('draws the strip in them, as the pane does: the serializer writes none', async () => {

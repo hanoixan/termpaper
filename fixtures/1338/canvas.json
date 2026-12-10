@@ -13,7 +13,7 @@
       "textures": { "2": { "x": 10, "y": 20, "w": 300, "h": 200, "rows": 10, "cols": 40, "mask": "4", "noFg": true, "tint": false, "interactive": true, "scale": "fill", "justify": "lb", "edges": "tc" } }
     },
     {
-      "name": "one edge letter for both axes, true-colour mask, tint",
+      "name": "one edge letter for both axes, true-color mask, tint",
       "canvas": [64, 64],
       "body": "td;k=1;t=3;v=1;m=#A0b1C2;tn;ed=t",
       "textures": { "3": { "mask": "#a0b1c2", "tint": true, "noFg": false, "edges": "tt" } }

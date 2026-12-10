@@ -1017,7 +1017,7 @@ mod tests {
         assert_eq!(kind("/mnt/my share/b.pdf").as_deref(), Some("cifs"));
         assert_eq!(kind("/home/me/remote/x").as_deref(), Some("fuse.sshfs"));
         assert_eq!(kind("/media/stick/doc.pdf").as_deref(), Some("vfat"));
-        // The mount point, the key a stuck judgement is kept under.
+        // The mount point, the key a stuck judgment is kept under.
         let point = |p: &str| mount_point_in_table(table, Path::new(p));
         assert_eq!(point("/mnt/nfs/a/b.pdf").as_deref(), Some("/mnt/nfs"));
         assert_eq!(

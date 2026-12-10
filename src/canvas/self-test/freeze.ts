@@ -183,8 +183,8 @@ export async function freezeFallbackWedged(): Promise<SceneResult> {
   }
 }
 
-const SOLID = (colour: string) =>
-  `<script>termpaper.canvas.then((c) => { const g = c.getContext('2d'); g.fillStyle = '${colour}'; g.fillRect(0, 0, c.width, c.height); termpaper.invalidate(); });</script>`;
+const SOLID = (color: string) =>
+  `<script>termpaper.canvas.then((c) => { const g = c.getContext('2d'); g.fillStyle = '${color}'; g.fillRect(0, 0, c.width, c.height); termpaper.invalidate(); });</script>`;
 
 /** Spec 2.1, 3.1: an l=r canvas's scope ends: the canvas goes, its cells are erased to blank, and their rows are marked. */
 export async function disappearCanvas(): Promise<SceneResult> {

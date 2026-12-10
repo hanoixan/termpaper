@@ -83,13 +83,13 @@ pub fn up() {
 }
 
 /// Where a request's pane is: its window has not taken it yet, its process is starting, it runs
-/// (in this session), or the caller cancelled it before it ran.
+/// (in this session), or the caller canceled it before it ran.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase {
     Waiting,
     Starting,
     Running(String),
-    Cancelled,
+    Canceled,
 }
 
 /// What the caller's Ctrl+C does, by the pane's phase.
@@ -108,18 +108,18 @@ impl Phase {
         match self {
             Phase::Running(id) => OnInterrupt::Type(id.clone()),
             Phase::Waiting => {
-                *self = Phase::Cancelled;
+                *self = Phase::Canceled;
                 OnInterrupt::Cancel
             }
             Phase::Starting => {
-                *self = Phase::Cancelled;
+                *self = Phase::Canceled;
                 OnInterrupt::Nothing
             }
-            Phase::Cancelled => OnInterrupt::Nothing,
+            Phase::Canceled => OnInterrupt::Nothing,
         }
     }
 
-    /// The window takes the request: false if it was cancelled first.
+    /// The window takes the request: false if it was canceled first.
     pub fn start(&mut self) -> bool {
         if *self == Phase::Waiting {
             *self = Phase::Starting;
@@ -128,7 +128,7 @@ impl Phase {
         false
     }
 
-    /// The pane's process is up, as `session`: false if it was cancelled while it started.
+    /// The pane's process is up, as `session`: false if it was canceled while it started.
     pub fn started(&mut self, session: String) -> bool {
         if *self == Phase::Starting {
             *self = Phase::Running(session);
@@ -315,7 +315,7 @@ fn on_interrupt(app: &tauri::AppHandle, token: &str, label: &str, phase: &Shared
                 pending.exit.send(Some(130));
             }
             crate::applog::info(&format!(
-                "spawn: window {label} cancelled before its pane ran"
+                "spawn: window {label} canceled before its pane ran"
             ));
             if let Some(w) = app.get_webview_window(label) {
                 let _ = crate::teardown::destroy(&w);
@@ -325,10 +325,10 @@ fn on_interrupt(app: &tauri::AppHandle, token: &str, label: &str, phase: &Shared
     }
 }
 
-/// The window of a request cancelled while its pane started: closed.
-pub fn close_cancelled(app: &tauri::AppHandle, label: &str) {
+/// The window of a request canceled while its pane started: closed.
+pub fn close_canceled(app: &tauri::AppHandle, label: &str) {
     crate::applog::info(&format!(
-        "spawn: window {label} cancelled while its pane started"
+        "spawn: window {label} canceled while its pane started"
     ));
     if let Some(w) = app.get_webview_window(label) {
         let _ = crate::teardown::destroy(&w);
@@ -740,7 +740,7 @@ mod tests {
     fn ctrl_c_before_the_pane_runs_cancels_and_after_types_it() {
         let mut p = Phase::Waiting;
         assert_eq!(p.interrupt(), OnInterrupt::Cancel);
-        assert!(!p.start(), "a cancelled request is not started");
+        assert!(!p.start(), "a canceled request is not started");
         assert_eq!(p.interrupt(), OnInterrupt::Nothing);
 
         let mut p = Phase::Waiting;
@@ -748,7 +748,7 @@ mod tests {
         assert_eq!(p.interrupt(), OnInterrupt::Nothing);
         assert!(
             !p.started("s".into()),
-            "cancelled while it started: stopped once up"
+            "canceled while it started: stopped once up"
         );
 
         let mut p = Phase::Waiting;

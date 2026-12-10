@@ -319,7 +319,7 @@ describe('the output stall watch', () => {
     expect(w.tick(STALL_LOG_MS - 1)).toBeNull();
     expect(w.tick(STALL_LOG_MS)).toBe(STALL_LOG_MS);
     expect(w.tick(STALL_LOG_MS + 1000)).toBeNull();
-    // Acknowledgements going on end the stall; the next one is said again.
+    // Acknowledgments going on end the stall; the next one is said again.
     w.acked = 50;
     expect(w.tick(STALL_LOG_MS + 2000)).toBeNull();
     expect(w.tick(2 * STALL_LOG_MS + 2000)).toBe(STALL_LOG_MS);

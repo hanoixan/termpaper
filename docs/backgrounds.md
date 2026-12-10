@@ -21,7 +21,7 @@ A page declares its settings in a script block Termpaper reads without running t
 [
 {"id": "speed", "label": "Speed", "type": "range", "min": 0.2, "max": 3, "step": 0.05, "default": 1, "live": true},
 {"id": "kind", "label": "Kind", "type": "choice", "options": [{"value": "a", "label": "First"}, "b"], "default": "a", "live": true},
-{"id": "tint", "label": "Tint", "type": "colour", "default": "#8cd9f2", "live": true},
+{"id": "tint", "label": "Tint", "type": "color", "default": "#8cd9f2", "live": true},
 {"id": "stars", "label": "Stars", "type": "switch", "default": true, "live": true},
 {"id": "rate", "label": "Rate", "type": "range", "min": 1, "max": 100000, "scale": "log", "stops": [1, 10, 60, 300, 1000, 10000, 100000], "default": 60, "live": true, "clock": true}
 ]
@@ -31,7 +31,7 @@ A page declares its settings in a script block Termpaper reads without running t
 Settings' **Page settings** (and Pane Settings') shows each under the page's address, saved per address; the page's quality is there too.
 
 - `id`: a letter, then letters, digits, `_` or `-` (40 at most); `label`: what Page settings shows. At most 32 settings.
-- `type`: `range` (`min`, `max`, `step`), `choice` (`options`: values, or `{value, label}`), `colour` (or `color`: `#rrggbb`), `switch` (true or false).
+- `type`: `range` (`min`, `max`, `step`), `choice` (`options`: values, or `{value, label}`), `color` (or `color`: `#rrggbb`), `switch` (true or false).
 - `default`: the value until one is set. Without one the page decides (Page settings shows the range's middle); the sky's place, for one, is guessed from the time zone.
 - `live`: the page follows a change as it runs. Without it the page reads the value as it starts, and Termpaper loads it again when it changes.
 - `scale: "log"` (a range): the slider is even in the logarithm of the value, through `stops` (values at even steps along it; `min` and `max` when none). A stop within half a step snaps to it; anything else is shown to three significant figures.
@@ -45,7 +45,7 @@ Each setting is also a query parameter of the page's address (`sky-through-the-s
 - `termpaperClock.now()`: the exact local time, in milliseconds since the epoch plus the local offset. A page's frame is drawn for a time, never counted from frames.
 - `termpaperSound.listen(f)`: while Settings' **Backgrounds may react to sound** is on and the window shows, `f` gets frames of the system's sound, many a second: `{ bands, level, at }`, 32 bands of its spectrum (0 to 1, low to high), its level and when it was heard (one clock for every window). Never samples: nothing a page hears could be played back. The function returned stops listening. Every listening page is given the same frames with the same stamps, a page that starts listening late first the last 21 seconds of them, so pages that work out their onsets from what they heard (as the kit does) find the same ones in every window, a second or two after listening first starts (the warm-up of their look-back and gates).
 - `window.termpaperInfo()` (the page's own, optional): what the page says of itself; Termpaper's harness reads it.
-- Messages from the window (`termpaperBackground`): `hide` and `show` (the window minimised and shown again: stop drawing), `params` (handled by the runtime: the change above), `part` (screen space, below), `sound` (handled by the runtime).
+- Messages from the window (`termpaperBackground`): `hide` and `show` (the window minimized and shown again: stop drawing), `params` (handled by the runtime: the change above), `part` (screen space, below), `sound` (handled by the runtime).
 
 ## Seeds and screen space
 
@@ -60,7 +60,7 @@ The quality also picks a **tier of work** (0 under 30%, 1 to 55%, 2 to 80%, 3 ab
 
 ## Pausing
 
-A page draws nothing while the window is hidden or minimised (`hide`, or the document hidden), and its timers stop too. The kit's pages stop their frame loop and restart it at `show`.
+A page draws nothing while the window is hidden or minimized (`hide`, or the document hidden), and its timers stop too. The kit's pages stop their frame loop and restart it at `show`.
 
 ## The rules: determinism and sound
 
@@ -78,7 +78,7 @@ The installed pages share a kit (`scripts/backgrounds/kit.js`), copied into each
 
 | | |
 | --- | --- |
-| Settings | `num(id, default, lo, hi)`, `param(id, default)`, `flag(id, default)`, `colour(id, default)` (as `[r, g, b]`), `has(id)`, `query`, `quality`, `tier`, `tiered(a, b, c, d)`, `seed` |
+| Settings | `num(id, default, lo, hi)`, `param(id, default)`, `flag(id, default)`, `color(id, default)` (as `[r, g, b]`), `has(id)`, `query`, `quality`, `tier`, `tiered(a, b, c, d)`, `seed` |
 | Randomness | `rand(seed, ...keys)` (0 to 1, the same for the same keys), `stream(seed)` (a seeded sequence, for a plan worked out from its start), `path(seed, key, time, { size, period, parts })` (a smooth closed path to ride) |
 | Time | `now()` (the frame's time), `loop(period)` and `phase(period)` (the time as a fraction or an angle within a cycle, each starting at a point of the seed's own), `lap(period)` (how many cycles have begun: it steps exactly as `loop` goes back to 0), `clock(id, rate, at)` (a clock running at a `clock` setting's rate, kept across its changes; at `at`, local ms, another moment), `opened()` (when the page opened: the `opened` parameter, else the forced time, else Termpaper's (in screen space one opening every window's page shares), else its own first look at the clock) |
 | Sound | `events()` (the onsets of the last 10 s: `{ t, group, strength, pan, age }`, group low, mid or high; strength 0.3 to 1, against the biggest onset of its group in the 8 s before it), `gate(name, over)` (a slow gate, 0 to 1, opening gradually 0.08 either side of `over`), `pushes(shape)` (bounded: itself up to 1, then easing toward 1.5), `bounded(x)` (the same bound, for a page's own sums of envelopes), `heard(ago)` (the sound steadied: `{ bands, level }`, each band smoothed with a quick attack and a gentle release and measured against the loudest of the last seconds), `frames(ms)` (the raw frames), `strength`, `env.push`, `env.flash`, `env.ripple` (envelopes from an event's age), `stars()` (four star groups lit in turn by onsets) |

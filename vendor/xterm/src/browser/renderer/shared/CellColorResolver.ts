@@ -46,7 +46,7 @@ export class CellColorResolver {
     this.result.bg = cell.bg;
     this.result.fg = cell.fg;
     this.result.ext = cell.bg & BgFlags.HAS_EXTENDED ? cell.extended.ext : 0;
-    // Termpaper: true colours through the colour transform (the palette's are in the theme's colours),
+    // Termpaper: true colors through the color transform (the palette's are in the theme's colors),
     // before the selection, inverse and decorations below, which take theirs from these or the theme.
     if ((this.result.fg & Attributes.CM_MASK) === Attributes.CM_RGB) {
       this.result.fg = (this.result.fg & ~Attributes.RGB_MASK) | this._themeService.transformRgb(this.result.fg & Attributes.RGB_MASK);
@@ -78,11 +78,11 @@ export class CellColorResolver {
     // Apply decorations on the bottom layer
     this._decorationService.forEachDecorationAtCell(x, y, 'bottom', d => {
       if (d.backgroundColorRGB) {
-        $bg = this._themeService.transformRgb(d.backgroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the colour transform
+        $bg = this._themeService.transformRgb(d.backgroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the color transform
         $hasBg = true;
       }
       if (d.foregroundColorRGB) {
-        $fg = this._themeService.transformRgb(d.foregroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the colour transform
+        $fg = this._themeService.transformRgb(d.foregroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the color transform
         $hasFg = true;
       }
     });
@@ -185,11 +185,11 @@ export class CellColorResolver {
     // Apply decorations on the top layer
     this._decorationService.forEachDecorationAtCell(x, y, 'top', d => {
       if (d.backgroundColorRGB) {
-        $bg = this._themeService.transformRgb(d.backgroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the colour transform
+        $bg = this._themeService.transformRgb(d.backgroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the color transform
         $hasBg = true;
       }
       if (d.foregroundColorRGB) {
-        $fg = this._themeService.transformRgb(d.foregroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the colour transform
+        $fg = this._themeService.transformRgb(d.foregroundColorRGB.rgba >> 8 & Attributes.RGB_MASK); // Termpaper: through the color transform
         $hasFg = true;
       }
     });

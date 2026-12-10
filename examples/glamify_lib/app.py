@@ -7,7 +7,7 @@ bells and queries pass on as they come; its drawing does not.
 Holding. New lines of output are held back a moment instead of drawn. When the output pauses, the rows
 above the cursor are searched for shapes (shapes.py). Rows that hold no shape are drawn then, as text. A
 shape gets a canvas page that draws a modern view of it, and its rows are drawn only once that page says
-it is ready (its first frame is out), each cell printed with its own character and colours inside a draw
+it is ready (its first frame is out), each cell printed with its own character and colors inside a draw
 run bound to the page's texture (RFC 9.4). So a shape goes from nothing to its view, never through its
 text, while the text is still in the cells (copying gives it back) and scrolls with the output. Output that
 keeps streaming is drawn as text after a short hold, and upgraded once it pauses; a page that is not ready

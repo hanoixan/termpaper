@@ -11,7 +11,7 @@
  *   start): its own window buttons stay, and window_frame still says Termpaper's.
  * - The system's:
  *   - Termpaper's window buttons are hidden, and the strip has the room the frame gives it.
- *   - The strip is the system's colour whatever Window chrome color says, which Settings has greyed out.
+ *   - The strip is the system's color whatever Window chrome color says, which Settings has grayed out.
  *   - On Windows, found without the pointer (`selftest_frame_hits`): DWM's caption buttons answer
  *     minimize, maximize and close (8, 9, 20) on the window itself, where the web view is cut away; the top
  *     band resizes (HTTOP, 12), over the close button too (HTTOPRIGHT, 14); the strip's empty space is a
@@ -30,7 +30,7 @@ import { Checks, Ctx, openWindow, SETTLE, sleep } from '../app';
 import { SIDE } from './windows';
 import { getSettings, updateSetting } from '../../settings';
 import { frameNow, systemFrame } from '../../frame';
-import { chromeColour, platformChrome, windowActiveNow } from '../../chrome';
+import { chromeColor, platformChrome, windowActiveNow } from '../../chrome';
 
 interface Metrics {
   mode: string;
@@ -145,13 +145,13 @@ export async function windowFrame(ctx: Ctx): Promise<SceneResult> {
       if (now.platform === 'windows') c.ok(now.right >= 3 * 40, `DWM's caption buttons are ${now.right}px wide`);
     });
 
-    await c.step('the strip is the system\'s colour, and Window chrome color is greyed out', async () => {
+    await c.step('the strip is the system\'s color, and Window chrome color is grayed out', async () => {
       updateSetting('windowChromeColor', '#336699');
-      const platformColour = windowActiveNow() ? platformChrome().active : platformChrome().inactive;
-      c.ok(chromeColour(getSettings()) === platformColour, `the strip's colour is ${chromeColour(getSettings())}, not the system's ${platformColour}`);
+      const platformColor = windowActiveNow() ? platformChrome().active : platformChrome().inactive;
+      c.ok(chromeColor(getSettings()) === platformColor, `the strip's color is ${chromeColor(getSettings())}, not the system's ${platformColor}`);
       const picker = [...document.querySelectorAll<HTMLInputElement>('.settings-panel input[type="color"]')]
         .find((i) => i.parentElement?.textContent?.includes('Window chrome color'));
-      c.ok(!!picker?.disabled, 'Window chrome color is not greyed out');
+      c.ok(!!picker?.disabled, 'Window chrome color is not grayed out');
     });
 
     if (platform.frame.platform === 'windows') {

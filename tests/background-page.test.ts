@@ -84,7 +84,7 @@ describe('the background page\'s frame', () => {
     expect(f.style.colorScheme).toBe('dark');
   });
 
-  it('is sandboxed, takes no input, sits behind the panes on the background colour, and lets them through once it has run', async () => {
+  it('is sandboxed, takes no input, sits behind the panes on the background color, and lets them through once it has run', async () => {
     bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' }));
     await flush();
     expect(invoke).toHaveBeenCalledWith('background_page_open', { source: 'C:/bg/index.html', network: false, retry: false, boot: { quality: 0.5, values: {}, seed: expect.any(Number), screen: false, software: false } });
@@ -108,7 +108,7 @@ describe('the background page\'s frame', () => {
     expect(box.scrollTo).toHaveBeenCalledWith(0, 0);
     expect(box.style.pointerEvents).toBe('none');
     expect(f.style.position).toBe('absolute');
-    // Its transparent parts lie on the background colour, never the desktop.
+    // Its transparent parts lie on the background color, never the desktop.
     expect(f.style.backgroundColor).toBe('rgb(30, 30, 46)');
     expect(document.body.firstElementChild).toBe(box);
     // Loaded is not enough for a page Termpaper serves (a "Not found" loads too): its runtime must say so.
@@ -120,7 +120,7 @@ describe('the background page\'s frame', () => {
     ready(f);
     expect(shown()).toBe(true);
     expect(reported).toHaveBeenLastCalledWith(null);
-    // The panes are clear; their root holds the colour, once, for them and the space between them.
+    // The panes are clear; their root holds the color, once, for them and the space between them.
     expect(pane.style.backgroundColor).toBe('transparent');
     expect(strip.style.backgroundColor).toBe('transparent');
     expect(root.style.backgroundColor).toBe('rgba(30, 30, 46, 0)');
@@ -134,7 +134,7 @@ describe('the background page\'s frame', () => {
     expect(shown()).toBe(true);
   });
 
-  it('keeps the background colour over the page as the opacity leaves it', async () => {
+  it('keeps the background color over the page as the opacity leaves it', async () => {
     getSettings().backgroundImageOpacity = 25;
     bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html' }));
     await flush();
@@ -250,7 +250,7 @@ describe('the background page\'s frame', () => {
     expect(asked()).toEqual([true]);
     bg.hear(frameOf);
     expect(posted).toHaveBeenLastCalledWith({ termpaperBackground: 'sound', bands: frameOf.bands, level: 0.25, at: undefined }, '*');
-    // Minimised: not wanted, and given nothing; shown again, wanted again.
+    // Minimized: not wanted, and given nothing; shown again, wanted again.
     bg.setMinimized(true);
     expect(asked()).toEqual([true, false]);
     posted.mockClear();

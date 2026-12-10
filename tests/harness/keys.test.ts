@@ -96,7 +96,7 @@ describe('mouse events', () => {
 });
 
 describe('geometry', () => {
-  it('finds a rectangle\'s centre, and a screen point in a window\'s client area', () => {
+  it('finds a rectangle\'s center, and a screen point in a window\'s client area', () => {
     expect(centerOf({ left: 10, top: 20, width: 30, height: 40 })).toEqual({ x: 25, y: 40 });
     expect(toClient({ x: 1150, y: 75 }, { x: 60, y: 60 })).toEqual({ x: 1090, y: 15 });
   });

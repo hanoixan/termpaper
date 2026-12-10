@@ -232,7 +232,7 @@ impl Owner {
 
     /// Sends `out` to the window (with the emitter attached), or keeps it while
     /// held. True if sent now (output past `MESSAGE_HIGH_WATER` messages
-    /// unacknowledged goes with the next acknowledgement, see `ack`). Sent under
+    /// unacknowledged goes with the next acknowledgment, see `ack`). Sent under
     /// the lock, so nothing overtakes a flush. Output counts as unacknowledged either way.
     pub fn send(&self, out: Out) -> bool {
         let mut state = self.lock();
@@ -1639,7 +1639,7 @@ mod exit_tests {
     /// Once the waiter has reaped the child its pid may be reused: no signal.
     #[cfg(unix)]
     #[test]
-    fn a_reaped_child_is_not_signalled() {
+    fn a_reaped_child_is_not_signaled() {
         use portable_pty::ChildKiller;
         let mut other = std::process::Command::new("sleep")
             .arg("30")
@@ -1652,7 +1652,7 @@ mod exit_tests {
         let alive = other.try_wait().unwrap().is_none();
         let _ = other.kill();
         let _ = other.wait();
-        assert!(alive, "a reaped pid was signalled");
+        assert!(alive, "a reaped pid was signaled");
     }
 }
 
@@ -2289,7 +2289,7 @@ mod flow_tests {
 
     /// Output held while a tab moves counts too; the window that takes the
     /// session starts afresh with its own channel: what the old window never
-    /// acknowledged is forgotten, and its late acknowledgements are ignored.
+    /// acknowledged is forgotten, and its late acknowledgments are ignored.
     #[test]
     fn a_new_window_s_channel_starts_with_what_was_held() {
         let (owner, got) = collect();
@@ -2308,7 +2308,7 @@ mod flow_tests {
         assert_eq!(
             owner.flow().unacked(),
             300,
-            "an old window's acknowledgement counted"
+            "an old window's acknowledgment counted"
         );
         owner.flow().ack(2, 300);
         assert_eq!(owner.flow().unacked(), 0);

@@ -33,7 +33,7 @@ pub enum InputError {
 pub struct Progress {
     /// Accepted from the window.
     pub accepted: u64,
-    /// Written to the child, or dropped (cancelled, or the child is gone).
+    /// Written to the child, or dropped (canceled, or the child is gone).
     pub done: u64,
 }
 
@@ -53,7 +53,7 @@ struct State {
 
 struct Shared {
     state: Mutex<State>,
-    /// Signalled when input is queued, or the session ends.
+    /// Signaled when input is queued, or the session ends.
     wake: Condvar,
 }
 

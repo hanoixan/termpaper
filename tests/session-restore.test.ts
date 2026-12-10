@@ -35,7 +35,7 @@ describe('restoredScrollback', () => {
   }
 
   for (const [label, rows, resizeTo] of [['as created', 8, null], ['after the pane grows', 8, 12], ['after it shrinks', 12, 6]] as const) {
-    it(`keeps the history, with colour, above the new shell ${label}`, async () => {
+    it(`keeps the history, with color, above the new shell ${label}`, async () => {
       const fresh = await restoreInto(rows, resizeTo);
       const all = lines(fresh);
       const first = all.indexOf('first line');

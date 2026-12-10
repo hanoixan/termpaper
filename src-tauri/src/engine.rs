@@ -50,14 +50,14 @@ mod win {
         use webview2_com::Microsoft::Web::WebView2::Win32::{
             ICoreWebView2Controller2, COREWEBVIEW2_COLOR,
         };
-        let mut colour = COREWEBVIEW2_COLOR::default();
+        let mut color = COREWEBVIEW2_COLOR::default();
         unsafe {
             webview
                 .controller()
                 .cast::<ICoreWebView2Controller2>()
-                .and_then(|c| c.DefaultBackgroundColor(&mut colour))
+                .and_then(|c| c.DefaultBackgroundColor(&mut color))
                 .ok()
-                .map(|()| colour.A)
+                .map(|()| color.A)
         }
     }
 

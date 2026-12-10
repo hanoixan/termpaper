@@ -206,7 +206,7 @@ export class GlyphRenderer extends Disposable {
     gl.enable(gl.BLEND);
     // Termpaper (patch 38): alpha adds as coverage (ONE, ONE_MINUS_SRC_ALPHA), not SRC_ALPHA. Upstream's
     // blendFunc left a glyph's edge of coverage a at alpha a² over a transparent default background, its
-    // colour premultiplied by a: composited over a light page behind, dark text looked thin.
+    // color premultiplied by a: composited over a light page behind, dark text looked thin.
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     // Set viewport

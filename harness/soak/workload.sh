@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The soak test's workload in bash (reference/designs/soak-test.md), the same mix as workload.ps1: LINES
-# lines with colours (16, 256 and 24-bit), wide characters (CJK, Hangul, an emoji) and every tenth one long
+# lines with colors (16, 256 and 24-bit), wide characters (CJK, Hangul, an emoji) and every tenth one long
 # enough to wrap; a file of 300 lines for the full-screen program (FILE); then a question the harness
 # answers by typing. Each step says so with a marker naming TAG, which the harness waits for. bash 3.2
 # (macOS's /bin/bash) is enough.
@@ -18,16 +18,16 @@ out=''
 i=1
 while [ "$i" -le "$lines" ]; do
   case $((i % 3)) in
-    0) colour="$e[3$((i % 7 + 1))m" ;;
-    1) colour="$e[38;5;$((i % 256))m" ;;
-    *) colour="$e[38;2;$((i % 256));$((3 * i % 256));$((7 * i % 256))m" ;;
+    0) color="$e[3$((i % 7 + 1))m" ;;
+    1) color="$e[38;5;$((i % 256))m" ;;
+    *) color="$e[38;2;$((i % 256));$((3 * i % 256));$((7 * i % 256))m" ;;
   esac
   case $((i % 4)) in
     0) style="$e[1m" ;;
     1) style="$e[4m" ;;
     *) style='' ;;
   esac
-  line="${colour}${style}soak ${tag} line ${i} ${wide}${e}[0m"
+  line="${color}${style}soak ${tag} line ${i} ${wide}${e}[0m"
   if [ $((i % 10)) -eq 0 ]; then line="${line} ${long}${i}"; fi
   out="${out}${line}"$'\n'
   if [ $((i % 200)) -eq 0 ]; then printf '%s' "$out"; out=''; fi

@@ -15,7 +15,7 @@ Windows alone, and unit tests do not run the app.
 |---|---|---|---|
 | `tn` tinted content (`tintedContent`) | None. line-feed-placement places `nf` and masks, never `tn`; the canvas self-test draws no `tn` | Everything: the tint drawn, the snapshot loop, the frame hidden, the freeze | line-feed-placement `tint` (a): a `tn` page in reserved rows (assets/tint_collapse.py): its cells drawn as its tint, the glyphs hidden, its frame transparent, snapshots taken again as its document changes (more than four in 3 s), frozen at the end with its tint gone. `tint-look` (m): examples/tinted.py by eye |
 | macOS Open With and URL handlers (`openWith`) | None (open_with.rs's unit tests only) | The handler RunEvent::Opened calls, end to end; the system's side | New check `open-with` (macOS): an executable script by its path, a plain one by /bin/sh, both in the home folder; `x-man-page://1/ls`; `ssh://127.0.0.1:1` (-p and `--`); a host taken for an option, a manual page with a `;`, and an http URL refused, no window. Through a new harness method, `app.opened`, which hands URLs to the same handler (the harness build is no .app, so the system cannot open anything with it). `by-hand-finder` (m, release): Finder's Open With and `open -a` with an installed app |
-| Screen-space backgrounds (`screenSpace`) | screen-space: 8 a (image and page in screen space, moved, dragged, two windows, minimise), 2 m; pane-overrides `torn-off-screen` (a); gpu-backgrounds `seeds`, `screen-plans` (a) | Covered | None |
+| Screen-space backgrounds (`screenSpace`) | screen-space: 8 a (image and page in screen space, moved, dragged, two windows, minimize), 2 m; pane-overrides `torn-off-screen` (a); gpu-backgrounds `seeds`, `screen-plans` (a) | Covered | None |
 | Background sound (`backgroundSound`) | gpu-backgrounds: `sound-off`, `sound-on`, `sound-shared`, `sound-hidden`, `noise`, `sound-gain`, `system-sound`, `system-sound-heard` (a), `by-hand-sound`, `by-hand-mac-permission` (m). All through settings.set | The Settings row itself: off by default, shown for a webpage alone, ticked and unticked by its control; an image background with the setting on captures nothing | background-page `sound-row` (a), with the made-up sound (no permission is asked) |
 | Pane drag (`paneDrag`) | pane-drag: 9 a (within a tab, tab into pane, to the strip, to another tab, to a new window, across windows, the window left empty), 1 m (`real-drag`); tab-rejoin | Covered | None |
 | Content under the text (`contentUnderText`) | line-feed-placement `placed`, `resize`, `ended` (a: under or over, reserved rows, masks, `nf`, transparent background, stills), `look` (m); the canvas self-test's content scenes (pixels); focus (the shield's first-focus and modal input) | Covered | None |
@@ -38,7 +38,7 @@ check lists. What a check already reaches:
 |---|---|
 | Background image, opacity, the arrows | bg-arrows, restore `background-bottom`, pane-overrides |
 | Webpage, network access, page settings, Animate without a GPU | background-page, gpu-backgrounds, software-webgl |
-| Colour overrides (saturation and the rest) | colours |
+| Color overrides (saturation and the rest) | colors |
 | Cursor styles, tab sizes, View tab on hover, Settings' search and contents | ui-design |
 | Allow Page Content | page-content |
 | Key bindings, Settings and Pane Settings from the keyboard | keyboard, keys, font-keys, shift-enter |
@@ -64,9 +64,9 @@ Settings rows no check reached, and what was added (new check `settings-effects`
 | Show tab activity | `tab-activity`: the glyphs hidden and back |
 
 Rows still not reached by any check, left for later (each is small, and most have a self-test scene or unit
-tests): Window opacity (by-hand-blend looks at it), Background colour, Default text colour, Font family, Pane bar
-text size (the settings and split-wheel self-test scenes), Scroll bar (the scroll-bar scene), Window chrome colour
-(the chrome scene), Spawn behaviour, Detailed log, Check for updates, Mute audio at window start, Focus mode's
+tests): Window opacity (by-hand-blend looks at it), Background color, Default text color, Font family, Pane bar
+text size (the settings and split-wheel self-test scenes), Scroll bar (the scroll-bar scene), Window chrome color
+(the chrome scene), Spawn behavior, Detailed log, Check for updates, Mute audio at window start, Focus mode's
 minimum width and height.
 
 ## Harness changes
@@ -103,7 +103,7 @@ leave at once, the real pointer being elsewhere), so the bar shown under the mou
 
 | Check | Step | What to look at |
 |---|---|---|
-| line-feed-placement | `tint-look` | examples/tinted.py: the shapes in each row's colour, no # inside them |
+| line-feed-placement | `tint-look` | examples/tinted.py: the shapes in each row's color, no # inside them |
 | settings-effects | `bar-on-hover-look` | Show pane bar only on hover: the bar fades in over the pane under the real mouse, the text not moving |
 | open-with | `by-hand-finder` (macOS, release only) | Finder's Open With lists Termpaper and runs the script; `open -a Termpaper x-man-page://ls` |
 

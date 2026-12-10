@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Swarm surface</title>
-<meta name="description" content="A swarm of tens of thousands of points streaming over a melting, morphing surface, each point's place worked out from the seed and the time. An onset in the sound raises a bulge the swarm breaks round, onsets push the swarm on along its paths, and kept-up bass brings a second swarm on a shell outside the first. Settings: swarm size, surface shapes, colour, morph speed, sound strength.">
+<meta name="description" content="A swarm of tens of thousands of points streaming over a melting, morphing surface, each point's place worked out from the seed and the time. An onset in the sound raises a bulge the swarm breaks round, onsets push the swarm on along its paths, and kept-up bass brings a second swarm on a shell outside the first. Settings: swarm size, surface shapes, color, morph speed, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#05050b}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
 {"id": "swarm", "label": "Swarm size", "type": "range", "min": 1024, "max": 65536, "step": 1024, "live": true, "default": 32768},
 {"id": "shape", "label": "Surface shapes", "type": "choice", "options": [{"value": "melt", "label": "Torus and lobes"}, {"value": "torus", "label": "Torus"}, {"value": "lobes", "label": "Lobes"}], "default": "melt", "live": true},
-{"id": "colour", "label": "Colour", "type": "choice", "options": [{"value": "rainbow", "label": "Sky and rose"}, {"value": "ember", "label": "Ember"}, {"value": "ice", "label": "Ice"}], "default": "rainbow", "live": true},
+{"id": "color", "label": "Color", "type": "choice", "options": [{"value": "rainbow", "label": "Sky and rose"}, {"value": "ember", "label": "Ember"}, {"value": "ice", "label": "Ice"}], "default": "rainbow", "live": true},
 {"id": "morph", "label": "Morph speed", "type": "range", "min": 0.1, "max": 3, "step": 0.05, "live": true, "default": 1},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
@@ -63,8 +63,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -367,7 +367,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -871,7 +871,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1103,7 +1103,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1436,7 +1436,7 @@ void main() {
   o = vec4(mix(vec3(0.06, 0.05, 0.11), vec3(0.01, 0.01, 0.025), smoothstep(0.0, 0.7, length(p))), 1.0);
 }`;
 
-const COLOURS = {
+const COLORS = {
   rainbow: [[0.2, 0.75, 1.0], [1.0, 0.45, 0.65]],
   ember: [[1.0, 0.35, 0.1], [1.0, 0.85, 0.35]],
   ice: [[0.35, 0.6, 1.0], [0.8, 1.0, 1.0]],
@@ -1459,7 +1459,7 @@ Kit.start({
         const count = Math.min(65536, Math.round(k.num('swarm', 32768, 1024, 65536)));
         const morph = k.num('morph', 1, 0.1, 3);
         const shape = ['melt', 'torus', 'lobes'].indexOf(String(k.param('shape', 'melt')));
-        const [hueA, hueB] = COLOURS[String(k.param('colour', 'rainbow'))] || COLOURS.rainbow;
+        const [hueA, hueB] = COLORS[String(k.param('color', 'rainbow'))] || COLORS.rainbow;
         const angles = RATES.map((r) => k.phase(2 * Math.PI / (r * morph)));
         // The swarm along its paths: onsets push it on round its axis (slowly back to its own pace).
         const turn = k.phase(105) + 0.8 * k.pushes({ rise: 0.3, life: 9 });
@@ -1508,7 +1508,7 @@ Kit.start({
         gl.uniform1f(dot.u.uShell, 0);
         gl.bindVertexArray(null);
         gl.drawArrays(gl.POINTS, 0, count);
-        // Kept-up bass: a second swarm on a shell further out, in the other colours.
+        // Kept-up bass: a second swarm on a shell further out, in the other colors.
         if (second > 0.01) {
           gl.uniform1f(dot.u.uFirst, 65536);
           gl.uniform1f(dot.u.uShow, second);

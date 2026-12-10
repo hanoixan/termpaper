@@ -200,31 +200,31 @@ describe('a tab dragged along the strip', () => {
 });
 
 describe('a tab half out of view, clicked', () => {
-  it('scrolls whole into view without showing the neighbour that slid under the mouse', () => {
+  it('scrolls whole into view without showing the neighbor that slid under the mouse', () => {
     vi.useFakeTimers();
     try {
       const bar = document.createElement('div');
-      const neighbour = document.createElement('div');
-      neighbour.className = 'titlebar-tab';
-      neighbour.dataset.tabId = 'neighbour';
-      bar.appendChild(neighbour);
+      const neighbor = document.createElement('div');
+      neighbor.className = 'titlebar-tab';
+      neighbor.dataset.tabId = 'neighbor';
+      bar.appendChild(neighbor);
       const view = vi.fn();
       let own = false;
-      new TabHover(bar, { enabled: () => true, tabAt: () => 'neighbour', view, scrolled: vi.fn(), ownScroll: () => own }, () => performance.now());
+      new TabHover(bar, { enabled: () => true, tabAt: () => 'neighbor', view, scrolled: vi.fn(), ownScroll: () => own }, () => performance.now());
       bar.dispatchEvent(new MouseEvent('mousemove', { clientX: 390, clientY: 18 }));
       view.mockClear();
       // The click's tab scrolled whole into view by the app: the engine then sends a move where the mouse
-      // still is, over the neighbour now.
+      // still is, over the neighbor now.
       own = true;
       bar.dispatchEvent(new Event('scroll'));
       own = false;
-      neighbour.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 390, clientY: 18 }));
+      neighbor.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 390, clientY: 18 }));
       vi.advanceTimersByTime(SCROLL_SETTLE_MS * 3);
-      neighbour.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 390, clientY: 18 }));
+      neighbor.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 390, clientY: 18 }));
       expect(view).not.toHaveBeenCalled();
       // The mouse moves: the tab under it shows, as ever.
-      neighbour.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 392, clientY: 18 }));
-      expect(view).toHaveBeenLastCalledWith('neighbour');
+      neighbor.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 392, clientY: 18 }));
+      expect(view).toHaveBeenLastCalledWith('neighbor');
     } finally {
       vi.useRealTimers();
     }
@@ -236,34 +236,34 @@ describe('after the app\'s own scroll, a move that stops on a tab', () => {
     vi.useFakeTimers();
     try {
       const bar = document.createElement('div');
-      const neighbour = document.createElement('div');
-      neighbour.className = 'titlebar-tab';
-      neighbour.dataset.tabId = 'neighbour';
-      bar.appendChild(neighbour);
+      const neighbor = document.createElement('div');
+      neighbor.className = 'titlebar-tab';
+      neighbor.dataset.tabId = 'neighbor';
+      bar.appendChild(neighbor);
       const view = vi.fn();
       let own = false;
       let now = 0;
-      new TabHover(bar, { enabled: () => true, tabAt: () => 'neighbour', view, scrolled: vi.fn(), ownScroll: () => own }, () => now);
+      new TabHover(bar, { enabled: () => true, tabAt: () => 'neighbor', view, scrolled: vi.fn(), ownScroll: () => own }, () => now);
       bar.dispatchEvent(new MouseEvent('mousemove', { clientX: 390, clientY: 18 }));
       view.mockClear();
       own = true;
       bar.dispatchEvent(new Event('scroll'));
       own = false;
-      // A real move within the 80 ms, then the mouse still on the neighbour.
+      // A real move within the 80 ms, then the mouse still on the neighbor.
       now = 20;
       vi.advanceTimersByTime(20);
-      neighbour.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 395, clientY: 18 }));
+      neighbor.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 395, clientY: 18 }));
       vi.advanceTimersByTime(SCROLL_SETTLE_MS - 1);
       expect(view).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1);
-      expect(view).toHaveBeenCalledWith('neighbour');
+      expect(view).toHaveBeenCalledWith('neighbor');
       // A still mouse after the app's own scroll: nothing, however long.
       view.mockClear();
       now = 1000;
       own = true;
       bar.dispatchEvent(new Event('scroll'));
       own = false;
-      neighbour.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 395, clientY: 18 }));
+      neighbor.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 395, clientY: 18 }));
       vi.advanceTimersByTime(SCROLL_SETTLE_MS * 4);
       expect(view).not.toHaveBeenCalled();
     } finally {

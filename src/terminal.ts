@@ -70,11 +70,11 @@ export function terminalOptions(build: number | null): { windowsPty?: { backend:
 }
 
 /**
- * Settings' colours on a terminal: the overrides as its colour transform, and `theme` (`themeText` its
- * JSON) only when it changed. A new theme puts back the colours a program set (OSC 4, 10, 11, 12), which
+ * Settings' colors on a terminal: the overrides as its color transform, and `theme` (`themeText` its
+ * JSON) only when it changed. A new theme puts back the colors a program set (OSC 4, 10, 11, 12), which
  * the overrides apply to, so a change of the overrides alone must leave it.
  */
-export function applyColours(terminal: Terminal, theme: import('@xterm/xterm').ITheme, themeText: string, transform: ((rgb: number) => number) | undefined): void {
+export function applyColors(terminal: Terminal, theme: import('@xterm/xterm').ITheme, themeText: string, transform: ((rgb: number) => number) | undefined): void {
   terminal.setColorTransform(transform);
   if (JSON.stringify(terminal.options.theme) !== themeText) terminal.options.theme = theme;
 }
@@ -91,7 +91,7 @@ export function createTerminal(
    * its onData hands it on): true when it was (xterm then leaves the key).
    */
   encodeKey?: (event: KeyboardEvent, via: (data: string, user: boolean) => void) => boolean,
-  /** The colour overrides as a colour transform (settings.ts terminalColorTransform), set before the renderer is made. */
+  /** The color overrides as a color transform (settings.ts terminalColorTransform), set before the renderer is made. */
   colorTransform?: (rgb: number) => number,
 ): {
   terminal: Terminal;
@@ -119,7 +119,7 @@ export function createTerminal(
   // Links, the web links found in the text and OSC 8's, open with the system at a Ctrl+click (links.ts).
   attachLinks(terminal);
 
-  // Before open: the renderer's first atlas is made in the overrides' colours, not made again at once.
+  // Before open: the renderer's first atlas is made in the overrides' colors, not made again at once.
   terminal.setColorTransform(colorTransform);
   terminal.open(container);
   reserveScrollBarGutter(terminal);

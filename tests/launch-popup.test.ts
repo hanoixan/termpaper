@@ -138,7 +138,7 @@ describe('the launch window', () => {
     expect(await chosen).toEqual({ kind: 'set', name: 'imported' });
   });
 
-  it('Restore Last State restores; with no last state it is greyed out', async () => {
+  it('Restore Last State restores; with no last state it is grayed out', async () => {
     const chosen = chooseLaunch(options());
     buttons('launch-last')[0]!.click();
     expect(await chosen).toEqual({ kind: 'last' });

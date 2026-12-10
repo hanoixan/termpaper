@@ -256,7 +256,7 @@ void termpaper_blob_file(termpaper_t *tp, int v, const char *name, const char *p
 void termpaper_blob_bytes(termpaper_t *tp, int v, const char *name, const void *data, size_t len, const char *mime);
 ```
 
-Same behaviour. SHA-256 is implemented in the header (public-domain-style compact implementation, tested against the RFC 6234 vectors). `termpaper_blob_bytes` copies the bytes.
+Same behavior. SHA-256 is implemented in the header (public-domain-style compact implementation, tested against the RFC 6234 vectors). `termpaper_blob_bytes` copies the bytes.
 
 ### 5.3 Conformance vectors
 
@@ -276,7 +276,7 @@ Same behaviour. SHA-256 is implemented in the header (public-domain-style compac
 
 ### 6.2 The GPU self-test
 
-New scenes: `drawHtml` (pixel of a coloured div), `blobImage` (an image sent as a blob, drawn), `blobVideo` (a short generated video; frames change and are origin-clean), `pointerInput` (synthetic pointer events through the real router reach a page that paints the pixel under the pointer, read back on screen, for `fit` and tiled textures; its Escape is a real keystroke into the page's frame, which must return the keyboard to the terminal), `audioBlocked` (a page's unmuted `play()` is refused with no interaction, and its icon appears at its area's right edge, midpoint), `audioUnlock` (a trusted click delivered at the icon reaches the armed DIV, the page plays, the window reports audio, the icon hides; the canvas frame did not reload).
+New scenes: `drawHtml` (pixel of a colored div), `blobImage` (an image sent as a blob, drawn), `blobVideo` (a short generated video; frames change and are origin-clean), `pointerInput` (synthetic pointer events through the real router reach a page that paints the pixel under the pointer, read back on screen, for `fit` and tiled textures; its Escape is a real keystroke into the page's frame, which must return the keyboard to the terminal), `audioBlocked` (a page's unmuted `play()` is refused with no interaction, and its icon appears at its area's right edge, midpoint), `audioUnlock` (a trusted click delivered at the icon reaches the armed DIV, the page plays, the window reports audio, the icon hides; the canvas frame did not reload).
 
 ### 6.3 Live checklist (release build, by hand)
 

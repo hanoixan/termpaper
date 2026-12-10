@@ -611,7 +611,7 @@ mod tests {
             answer_line("setup", "pass", None),
             json!({ "type": "shot", "step": "look", "path": "shots/001-look-main.png" })
                 .to_string(),
-            answer_line("look", "fail", Some("the frame is grey")),
+            answer_line("look", "fail", Some("the frame is gray")),
             answer_line("tweak", "fail", Some("1 of 3 checks failed")),
             json!({ "type": "step.run", "step": "permission" }).to_string(),
             json!({ "type": "step.ran", "step": "permission", "ok": true }).to_string(),
@@ -653,7 +653,7 @@ mod tests {
         let look = lines[1].answer.as_ref().unwrap();
         assert_eq!(
             (look.verdict.as_str(), look.note.as_deref()),
-            ("fail", Some("the frame is grey"))
+            ("fail", Some("the frame is gray"))
         );
         assert_eq!(lines[1].shots, ["shots/001-look-main.png"]);
         assert!(lines[0].answer.is_none() && lines[4].answer.is_none());
@@ -730,7 +730,7 @@ mod tests {
         );
         assert!(
             text.contains(
-                "(look) | manual | fail | - |  | the frame is grey | shots/001-look-main.png |"
+                "(look) | manual | fail | - |  | the frame is gray | shots/001-look-main.png |"
             ),
             "{text}"
         );

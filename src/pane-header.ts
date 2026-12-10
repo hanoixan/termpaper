@@ -11,7 +11,7 @@
 import { GEAR_ICON } from './icons';
 import { paneHeaderMetrics } from './layout';
 import { setText } from './set-text';
-import { shiftFor } from './text-centre';
+import { shiftFor } from './text-center';
 import type { Settings } from './settings';
 
 export interface PaneHeader {
@@ -140,7 +140,7 @@ export function applyPaneHeaderSettings(header: PaneHeader, settings: Settings):
   }
   header.el.style.height = `${height}px`;
   header.el.style.fontSize = `${fontSize}px`;
-  // The title's and the time's capitals centred in the bar, whatever the font's ascent and descent (their
+  // The title's and the time's capitals centered in the bar, whatever the font's ascent and descent (their
   // lines as high as the text: the bar's line-height 1).
   const family = typeof document !== 'undefined' ? getComputedStyle(document.documentElement).getPropertyValue('--tp-font-ui').trim() : '';
   const shift = shiftFor(fontSize, family, fontSize);

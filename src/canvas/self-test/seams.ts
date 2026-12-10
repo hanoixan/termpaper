@@ -20,7 +20,7 @@ const gradientPage = (vertical: boolean) => `<script>termpaper.canvas.then((c) =
 const BG: [number, number, number] = [0x1e, 0x1e, 0x2e];
 export const isBackground = (p: Rgba) => p[0] === BG[0] && p[1] === BG[1] && p[2] === BG[2];
 
-/** No gap (background showing) and no seam: neighbours differ by at most `step`, except next to `breaks`. */
+/** No gap (background showing) and no seam: neighbors differ by at most `step`, except next to `breaks`. */
 function smooth(values: Rgba[], step: number, breaks: number[] = []): string | null {
   let previous: Rgba | undefined;
   for (const [i, value] of values.entries()) {

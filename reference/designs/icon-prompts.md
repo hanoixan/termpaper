@@ -16,7 +16,7 @@ geometric shape. None of the designs below uses a black screen with `>_` as its 
 - Square canvas at 1024×1024 with a flat or transparent background.
 - One simple silhouette that can still be read at 16×16.
 - No words and no letters, apart from a single `>` or `_` where a design calls for one.
-- No more than three main colours.
+- No more than three main colors.
 - No photorealism, no drop shadows that blur at small sizes, no fine textures.
 - Each design should be tested at 16, 32, 64, 128, 256 and 512 px.
 
@@ -39,7 +39,7 @@ chevron says "terminal".
 **Prompt:**
 Flat geometric app icon, 1024×1024, transparent background. A dark slate rounded rectangle (a terminal window, no
 title bar detail). From its lower half, a light cream card slides upward and out past the top edge, like a ticket
-from a machine, tilted slightly. The card carries three simple coloured blocks (teal, amber, coral) suggesting a
+from a machine, tilted slightly. The card carries three simple colored blocks (teal, amber, coral) suggesting a
 tiny web page layout. Bold silhouettes, two-tone shading at most, crisp edges, no text, readable at 16 px.
 
 **Why it works:** the card coming out of the frame is the product: rich content coming out of a terminal.
@@ -49,7 +49,7 @@ tiny web page layout. Bold silhouettes, two-tone shading at most, crisp edges, n
 **Prompt:**
 Minimalist app icon, 1024×1024, transparent background. A paper plane folded from a single sheet, seen from the
 side and flying up-right, whose folded nose forms a clear `>` chevron shape. Behind it, a short horizontal
-underscore line like a blinking cursor, in a contrasting colour. Palette: ink navy plane with a pale cream inner
+underscore line like a blinking cursor, in a contrasting color. Palette: ink navy plane with a pale cream inner
 fold, cursor in bright mint. Flat vector, heavy shapes, no gradients beyond a single subtle one on the plane.
 Legible at 16 pixels.
 
@@ -62,7 +62,7 @@ read as a reference to that background.
 Isometric flat app icon, 1024×1024, transparent background. Three thin square layers stacked with gaps between
 them, seen from a gentle isometric angle: the bottom layer is a soft gradient wash (a background), the middle
 layer is translucent with a few horizontal lines of text-like bars (the terminal text), the top layer is a small
-bright card offset to one side (a page). Colours: deep indigo, translucent white, bright amber. Simple, bold, no
+bright card offset to one side (a page). Colors: deep indigo, translucent white, bright amber. Simple, bold, no
 fine detail, no letters. Clear at 16 pixels as three stacked tiles.
 
 **Why it works:** it shows how the terminal is built (background, text, page) as one stack of three layers.
@@ -73,7 +73,7 @@ fine detail, no letters. Clear at 16 pixels as three stacked tiles.
 App icon, flat vector, 1024×1024, transparent background. A short scroll of paper, unrolled in the middle and
 rolled at both ends, the rolls drawn as simple thick cylinders. On the unrolled part, in bold ink: a `>` chevron
 and three horizontal lines of decreasing length. The paper is a warm parchment tone, the ink is near-black blue,
-and the roll ends have a single accent colour of teal. Chunky shapes, generous margins, readable at 16 px, no
+and the roll ends have a single accent color of teal. Chunky shapes, generous margins, readable at 16 px, no
 texture or ornament.
 
 **Why it works:** "scrollback" made literal, with a classic shape that's easy to read.
@@ -83,10 +83,10 @@ texture or ornament.
 **Prompt:**
 Bold negative-space app icon, 1024×1024, solid rounded-square background in deep teal. Cut out of the background,
 in white, a single shape: a rectangle whose top-right corner is folded like paper; inside it the negative space
-forms a chevron `>` in the teal background colour. Only two colours, teal and white. Perfectly geometric, thick
+forms a chevron `>` in the teal background color. Only two colors, teal and white. Perfectly geometric, thick
 strokes, generous padding, iconic, crisp at 16 pixels.
 
-**Why it works:** the strongest design at small sizes, with only two colours and one silhouette. The safest of the
+**Why it works:** the strongest design at small sizes, with only two colors and one silhouette. The safest of the
 ten.
 
 ## 7. A screen like a notebook
@@ -105,7 +105,7 @@ it.
 **Prompt:**
 Minimal flat app icon, 1024×1024, transparent background. A single oversized block cursor shape (a tall upright
 rectangle, like a terminal's blinking block), in vivid electric blue, with rounded corners. Inside it, cut out in
-white, a small folded-corner page icon. Under it, a short horizontal shadow bar. Two colours plus white. Extremely
+white, a small folded-corner page icon. Under it, a short horizontal shadow bar. Two colors plus white. Extremely
 simple, iconic, legible at 16 pixels.
 
 **Why it works:** the cursor is the strongest symbol of a terminal, and the page inside it is the twist.
@@ -114,7 +114,7 @@ simple, iconic, legible at 16 pixels.
 
 **Prompt:**
 Flat app icon, 1024×1024, transparent background. A rounded square split vertically into two panes with a clear
-gap: the left pane dark charcoal with two short light-grey text bars and a `>` chevron; the right pane is a cream
+gap: the left pane dark charcoal with two short light-gray text bars and a `>` chevron; the right pane is a cream
 sheet of paper with its bottom-right corner gently curling up, showing a simple bright illustration of a sun and a
 hill (two shapes, amber and green). Bold shapes, no small detail, no letters, readable at 16 px as dark-half /
 light-half.
@@ -126,7 +126,7 @@ half and one light half, so it stays distinctive at that size.
 
 **Prompt:**
 App icon, 1024×1024, transparent background. A single chevron `>` folded from paper, origami style: two faceted
-planes meeting at the point, each plane in a different tone of the same colour (a light and a dark coral), with
+planes meeting at the point, each plane in a different tone of the same color (a light and a dark coral), with
 one crisp fold line. Under the chevron, a short thick underscore folded from a strip of paper in deep navy. Flat
 facets, no gradients inside facets, no texture, no shadow. Bold and geometric, legible at 16 pixels.
 

@@ -31,7 +31,7 @@ export interface PaneLayout {
 
 /**
  * A pane's own background, over the window's (Settings'): each field it has is the pane's; one it does not
- * have is the window's ("Use the window's"). `type` may also be `none`: the background colour alone.
+ * have is the window's ("Use the window's"). `type` may also be `none`: the background color alone.
  */
 export interface PaneBackground {
   type?: 'image' | 'webpage' | 'none';
@@ -40,7 +40,7 @@ export interface PaneBackground {
   /** A webpage: a full path, `~/...`, a `file:` or an `http(s)` address. */
   pageUrl?: string;
   pageNetwork?: boolean;
-  /** How much of the image or the page shows through the background colour, 0 to 100. */
+  /** How much of the image or the page shows through the background color, 0 to 100. */
   opacity?: number;
   screenSpace?: boolean;
   /** The pane's own options of background webpages, by address, over the window's (background-options.ts). */
@@ -269,7 +269,7 @@ export function parseWindowLayout(raw: unknown): WindowLayout | null {
   };
 }
 
-/** A pane's saved history is at most this long (its 1,000 rows, with colours, are far less). */
+/** A pane's saved history is at most this long (its 1,000 rows, with colors, are far less). */
 const MAX_HISTORY_CHARS = 8 * 1024 * 1024;
 
 /**

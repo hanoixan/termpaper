@@ -9,7 +9,7 @@ function bindings(cols: number, rows: number, cells: [number, number, number, nu
 }
 
 describe('placement (RFC 9.7.2)', () => {
-  it('fits, fills and stretches, centred by default', () => {
+  it('fits, fills and stretches, centered by default', () => {
     expect(placement(80, 40, 100, 100, 'fit', 'cc')).toEqual({ sx: 0.4, sy: 0.4, ox: 20, oy: 0 });
     expect(placement(80, 40, 100, 100, 'fill', 'cc')).toEqual({ sx: 0.8, sy: 0.8, ox: 0, oy: -20 });
     expect(placement(80, 40, 100, 100, 'stretch', 'cc')).toEqual({ sx: 0.8, sy: 0.4, ox: 0, oy: 0 });
@@ -69,7 +69,7 @@ describe('regions and meshes (RFC 9.7.5)', () => {
     expect(regions[1]).toMatchObject({ dr: 0, dc: -3 });
   });
 
-  it('builds one mesh whose neighbouring cells share their corner vertices', () => {
+  it('builds one mesh whose neighboring cells share their corner vertices', () => {
     const [region] = buildRegions(bindings(2, 2, [[0, 0, 7, 0, 0], [1, 0, 7, 0, 1], [0, 1, 7, 1, 0], [1, 1, 7, 1, 1]]), 2, 2);
     const mesh = buildMesh(region, 9, 17);
     expect(mesh.positions.length / 2).toBe(9);
@@ -80,7 +80,7 @@ describe('regions and meshes (RFC 9.7.5)', () => {
     expect(new Set(all.map((v) => v.join())).size).toBe(9);
   });
 
-  it('computes every edge from its integer index, so neighbours meet exactly at any cell size', () => {
+  it('computes every edge from its integer index, so neighbors meet exactly at any cell size', () => {
     for (const cellW of [7, 8.4, 9.333, 12.5]) {
       const [region] = buildRegions(bindings(40, 1, [...Array(40).keys()].map((x) => [x, 0, 1, 0, x] as [number, number, number, number, number])), 40, 1);
       const mesh = buildMesh(region, cellW, 10);

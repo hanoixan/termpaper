@@ -36,7 +36,7 @@ export interface ITextureProvider {
 /**
  * Hands the renderer the definitions cells are bound to. A texture whose
  * canvas has not drawn a frame yet (a source alone is not one), or was discarded, is undefined: its cells show
- * their own text and colours (RFC 9.8; review focus 1).
+ * their own text and colors (RFC 9.8; review focus 1).
  */
 export class TextureProvider implements ITextureProvider, CanvasNotify {
   private readonly frames = new Set<() => void>();

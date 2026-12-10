@@ -712,7 +712,7 @@ export class PaneProtocol implements HandlerContext {
     // No handler: an x or e naming neither or both of i and v is malformed; another, a mode this terminal lacks.
     if (!handler) return this.error(scope, msg.cmd, key === '' ? 'EINVAL' : 'ENOTSUP');
     if (msg.cmd === 'x') {
-      // Past the x rate, the stream waits (and with it the pane's acknowledgements, so the PTY is read
+      // Past the x rate, the stream waits (and with it the pane's acknowledgments, so the PTY is read
       // more slowly) until the buckets refill: the program is slowed, and nothing is dropped (RFC 3.8).
       const wait = Math.max(this.xMessages.take(1, now), this.xBytes.take(msg.body.length, now));
       if (wait > 0) {

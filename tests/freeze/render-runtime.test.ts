@@ -124,7 +124,7 @@ describe('RENDER_RUNTIME (spec 2.3)', () => {
       new Function(RENDER_RUNTIME)();
       window.dispatchEvent(new MessageEvent('message', { data: { name: '_render', data: { id: 4, width: 10, height: 10, scale: 2 } }, source: window.parent }));
       await vi.waitFor(() => expect(sources.length).toBeGreaterThan(0));
-      // 64 x 48 contained in 240 x 136 device pixels: 181.33 x 136, centred at x 29.33, put at x 29.
+      // 64 x 48 contained in 240 x 136 device pixels: 181.33 x 136, centered at x 29.33, put at x 29.
       // Every runtime an earlier test installed answers too: all draw the same.
       expect(drawn.length).toBeGreaterThan(0);
       for (const d of drawn) expect(d).toEqual(drawn[0]);

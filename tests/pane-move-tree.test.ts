@@ -143,7 +143,7 @@ describe('a pane dropped on, moved, or taken out', () => {
       const [, b, c] = await row([0.5, 0.25, 0.25]);
       const terminal = a.terminal;
       expect(tree.moveLeaf(a, c!, 'right')).toBe(true);
-      // a's half went to b, its neighbour; c's share is halved with a.
+      // a's half went to b, its neighbor; c's share is halved with a.
       expect(shape(tree.root)).toEqual({ d: 'v', s: [0.75, 0.125, 0.125], c: [b!.paneId, c!.paneId, 'a'] });
       expect(a.terminal).toBe(terminal);
       expect(closed()).toEqual([]);
@@ -152,7 +152,7 @@ describe('a pane dropped on, moved, or taken out', () => {
       expect(domMatches(tree.root!, root)).toBe(true);
     });
 
-    it('onto its only neighbour\'s bottom: the split turns, half each', async () => {
+    it('onto its only neighbor\'s bottom: the split turns, half each', async () => {
       const b = await tree.split(a, 'vertical');
       expect(tree.moveLeaf(a, b, 'bottom')).toBe(true);
       expect(shape(tree.root)).toEqual({ d: 'h', s: [0.5, 0.5], c: [b.paneId, 'a'] });

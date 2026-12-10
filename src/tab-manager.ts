@@ -27,9 +27,9 @@ import { PaneDragController, type DragPoint } from './pane-drag';
 import { dropAt, landing, stripIndex, type Rect } from './pane-drop';
 import { toScreen, type DragPlace } from './drag-screen';
 import type { Edge } from './edge-split';
-import { centreCaps } from './text-centre';
+import { centerCaps } from './text-center';
 import { EMPTY_GLYPH, TabGlyph, type Glyph, type GlyphNode } from './activity-glyph';
-import { chromeGlyphColours } from './chrome';
+import { chromeGlyphColors } from './chrome';
 import { log, errorKind, warnWith } from './log';
 import { BELL_ICON } from './icons';
 import { windowSize } from './window-options';
@@ -58,7 +58,7 @@ type DragSource = { kind: 'tab'; tabId: string } | { kind: 'pane'; tabId: string
 
 /**
  * Where a drag over this window would land (pane-drop.ts `dropAt`, with this window's parts): `strip`, in the
- * tab strip at `index`; `pane`, in the half of pane `leaf` of the shown tab on its `edge` side; `centre`, in a
+ * tab strip at `index`; `pane`, in the half of pane `leaf` of the shown tab on its `edge` side; `center`, in a
  * pane's middle, where a drop does nothing; `self`, over what is dragged; `window`, over none of those;
  * `outside`, not over this window's page.
  */
@@ -66,7 +66,7 @@ type DropHere =
   | { kind: 'outside' }
   | { kind: 'window' }
   | { kind: 'self' }
-  | { kind: 'centre' }
+  | { kind: 'center' }
   | { kind: 'strip'; index: number }
   | { kind: 'pane'; tabId: string; leaf: ViewLeaf; edge: Edge };
 
@@ -339,7 +339,7 @@ export class TabManager {
       overBody: (tabId, x, y) => {
         const here = this.dropTargetAt(x, y, { kind: 'tab', tabId });
         this.showDropMark(here);
-        return here.kind === 'pane' || here.kind === 'centre';
+        return here.kind === 'pane' || here.kind === 'center';
       },
       dropOnBody: (tabId, x, y) => {
         const here = this.dropTargetAt(x, y, { kind: 'tab', tabId });
@@ -348,7 +348,7 @@ export class TabManager {
           this.dropTabIntoPane(tabId, here.tabId, here.leaf, here.edge).catch(warnWith('tab', 'Could not drop the tab into the pane:'));
           return true;
         }
-        return here.kind === 'centre';
+        return here.kind === 'center';
       },
       leaveBody: () => this.clearDropMark(),
     });
@@ -669,7 +669,7 @@ export class TabManager {
   private unserializable = new Set<string>();
 
   /**
-   * Each pane's buffer, serialized with colours, by pane id. Only the panes
+   * Each pane's buffer, serialized with colors, by pane id. Only the panes
    * with output since the last collection (or not collected yet) are
    * serialized again: the rest are as collected then. With `changedOnly`,
    * null unless some pane is.
@@ -829,8 +829,8 @@ export class TabManager {
     } else {
       this.tabBar.appendChild(tabEl);
     }
-    // Its text's capitals centred in their lines, whatever the font's ascent and descent (text-centre.ts).
-    centreCaps(tabLabel);
+    // Its text's capitals centered in their lines, whatever the font's ascent and descent (text-center.ts).
+    centerCaps(tabLabel);
     this.fits.watch(tabEl, [tabLabel]);
     this.dragController.attachTab(tabEl);
 
@@ -1017,7 +1017,7 @@ export class TabManager {
         const leaf = leaves.find((l) => l.paneId === at.id);
         return leaf && shown ? { kind: 'pane', tabId: shown.id, leaf, edge: at.edge } : { kind: 'window' };
       }
-      case 'centre': return { kind: 'centre' };
+      case 'center': return { kind: 'center' };
       case 'self': return { kind: 'self' };
       default: return at;
     }
@@ -1073,7 +1073,7 @@ export class TabManager {
     this.clearDropMark();
     this.hideExternalDropPlaceholder();
     if (here.kind === 'outside') return 'missed';
-    if (here.kind === 'centre' || (kind === 'pane' && here.kind !== 'strip' && here.kind !== 'pane')) {
+    if (here.kind === 'center' || (kind === 'pane' && here.kind !== 'strip' && here.kind !== 'pane')) {
       answer(false);
       return 'refused';
     }
@@ -1832,12 +1832,12 @@ export class TabManager {
   }
 
   /**
-   * Settings' tab sizes changed (tab-look.ts): each tab's lines centred and fitted again in their new font
+   * Settings' tab sizes changed (tab-look.ts): each tab's lines centered and fitted again in their new font
    * and width.
    */
   applyTabLook(): void {
     for (const [, tab] of this.tabs) {
-      centreCaps(tab.tabLabel);
+      centerCaps(tab.tabLabel);
     }
     this.fits.refreshAll();
     // A new width: the selected tab in view again, and the strip's edges as they are.
@@ -1850,18 +1850,18 @@ export class TabManager {
     if (!on) this.viewTab(null);
   }
 
-  /** A tab's glyph (activity-glyph.ts), in the chrome's colours. */
+  /** A tab's glyph (activity-glyph.ts), in the chrome's colors. */
   private showTabGlyph(tab: TabSession, glyph: Glyph): void {
     tab.glyph = glyph;
     setText(tab.activityEl, String.fromCodePoint(glyph.code));
-    tab.activityEl.style.color = chromeGlyphColours()[glyph.colour];
+    tab.activityEl.style.color = chromeGlyphColors()[glyph.color];
   }
 
-  /** The tabs' activity glyphs in the chrome's colours now (chrome.ts: they changed). */
-  recolourActivity(): void {
-    const colours = chromeGlyphColours();
+  /** The tabs' activity glyphs in the chrome's colors now (chrome.ts: they changed). */
+  recolorActivity(): void {
+    const colors = chromeGlyphColors();
     for (const [, tab] of this.tabs) {
-      if (tab.glyph !== EMPTY_GLYPH) tab.activityEl.style.color = colours[tab.glyph.colour];
+      if (tab.glyph !== EMPTY_GLYPH) tab.activityEl.style.color = colors[tab.glyph.color];
     }
   }
 

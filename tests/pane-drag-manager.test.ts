@@ -160,7 +160,7 @@ describe('tabs and panes dragged into panes and strips', () => {
       const tabId = await tabOf(2);
       const [a] = leavesOf(tabId);
       calls.length = 0;
-      for (const here of [{ kind: 'centre' }, { kind: 'self' }, { kind: 'window' }] as const) await tabs.dropPane(tabId, a!, here, at);
+      for (const here of [{ kind: 'center' }, { kind: 'self' }, { kind: 'window' }] as const) await tabs.dropPane(tabId, a!, here, at);
       expect(calls).toEqual([]);
       expect(leavesOf(tabId)).toHaveLength(2);
     });
@@ -276,7 +276,7 @@ describe('tabs and panes dragged into panes and strips', () => {
     it('a pane\'s edge slice, its middle, the pane dragged itself, the strip', async () => {
       const { left, right, tabId } = await laidOut();
       expect(tabs.dropTargetAt(990, 300, { kind: 'pane', tabId, leaf: left })).toMatchObject({ kind: 'pane', leaf: right, edge: 'right' });
-      expect(tabs.dropTargetAt(750, 330, { kind: 'pane', tabId, leaf: left })).toEqual({ kind: 'centre' });
+      expect(tabs.dropTargetAt(750, 330, { kind: 'pane', tabId, leaf: left })).toEqual({ kind: 'center' });
       expect(tabs.dropTargetAt(100, 300, { kind: 'pane', tabId, leaf: left })).toEqual({ kind: 'self' });
       expect(tabs.dropTargetAt(140, 16, { kind: 'pane', tabId, leaf: left })).toEqual({ kind: 'strip', index: 1 });
       expect(tabs.dropTargetAt(2000, 16, null)).toEqual({ kind: 'outside' });
@@ -295,7 +295,7 @@ describe('tabs and panes dragged into panes and strips', () => {
       const splitter = document.querySelector<HTMLElement>('.pane-drop-splitter')!;
       expect([half.style.left, half.style.top, half.style.width, half.style.height]).toEqual(['504px', '340px', '500px', '300px']);
       expect([splitter.style.top, splitter.style.height, splitter.style.width]).toEqual(['338px', '4px', '500px']);
-      tabs.showDropMark({ kind: 'centre' });
+      tabs.showDropMark({ kind: 'center' });
       expect(document.querySelector('.pane-drop-half')).toBeNull();
       expect(document.querySelector('.pane-drop-splitter')).toBeNull();
     });

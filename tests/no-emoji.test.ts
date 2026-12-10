@@ -14,7 +14,7 @@ function sources(dir: string): string[] {
   });
 }
 
-/** A character a system may have no font for: one drawn as an emoji (Linux without a colour emoji font draws nothing). */
+/** A character a system may have no font for: one drawn as an emoji (Linux without a color emoji font draws nothing). */
 const EMOJI = /\p{Emoji_Presentation}|\p{Extended_Pictographic}️/u;
 
 /** The source's text with its \u escapes written out, as the page would get them. */

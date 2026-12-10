@@ -2,7 +2,7 @@
 //! scheme (Windows' ShellExecute, macOS's `open`, `xdg-open` on Linux), never to the web engine, which would
 //! show its own dialog or error page with the app's internal address.
 //!
-//! The owner's rule (`judge`), on the link as normalised first (`normalise`: control, bidi and zero-width
+//! The owner's rule (`judge`), on the link as normalized first (`normalize`: control, bidi and zero-width
 //! characters and surrounding whitespace taken out; the URL parser then lowercases the scheme and
 //! percent-encodes the rest; a file: path is percent-decoded before it is judged):
 //! - http:, https: and mailto: open at once (a mailto: link's attachment parameters dropped: some mail
@@ -19,14 +19,14 @@
 //!     one no program is set to open; an app bundle; on macOS and Linux an executable file (not on file
 //!     systems whose execute bits say nothing: FAT, exFAT, NTFS); a link in its path to another machine (each
 //!     judged before it is followed, `follow_links`); or a target that is not there or does not answer in time
-//!     (`JUDGE_WAIT`, judged off the window's thread, one stuck judgement at a time);
+//!     (`JUDGE_WAIT`, judged off the window's thread, one stuck judgment at a time);
 //! - any other scheme, and a file: link to a document or a folder, after Termpaper's own question, which
 //!   shows the real path the link resolves to (symbolic links followed) and the program that opens it; that
 //!   program is then launched itself (GIO's desktop entry, NSWorkspace's application), nothing choosing again.
 //!
 //! `link_check` judges for the question; `open_link` judges again before it opens, and refuses when what it
 //! would open is not what the question showed, so a link not asked about is not opened. Only the app's own windows may call
-//! either (`frontend_log::caller_allowed`, defence in depth behind what keeps frames from the IPC: the
+//! either (`frontend_log::caller_allowed`, defense in depth behind what keeps frames from the IPC: the
 //! capability is for the app's local pages only, frames' policies refuse the IPC protocol, WebView2
 //! delivers no message from a frame, and Tauri gives its script to the main frame alone on macOS and Linux).
 //!
@@ -75,7 +75,7 @@ pub fn refused_scheme(scheme: &str) -> bool {
         .any(|s| s == scheme)
 }
 
-/// How long a file: link's judgement may take (its target's place asked, resolved and its handler looked
+/// How long a file: link's judgment may take (its target's place asked, resolved and its handler looked
 /// up) before it is refused: a dead share or mount must not hold the question, nor the window.
 pub const JUDGE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -207,7 +207,7 @@ pub const PROGRAM_EXTENSIONS: &[&str] = &[
 ];
 
 /// The link as judged: control (C0, C1), bidi and zero-width characters taken out, and surrounding whitespace.
-pub fn normalise(raw: &str) -> String {
+pub fn normalize(raw: &str) -> String {
     raw.chars()
         .filter(|&c| {
             !(c.is_control()
@@ -495,7 +495,7 @@ fn judge_file_bounded(text: &str, url: &tauri::Url) -> Result<FileTarget, &'stat
     })
 }
 
-/// Refused while an earlier judgement on the same mount is still stuck.
+/// Refused while an earlier judgment on the same mount is still stuck.
 const STILL_STUCK: &str = "a previous link's place is not answering";
 
 /// `work` on a thread of its own, given `wait` to finish: past it, refused, and counted in `stuck` under `key`
@@ -598,7 +598,7 @@ pub fn judge(raw: &str) -> Judged {
     if raw.len() > MAX_URL_BYTES {
         return refused("", "it is too long");
     }
-    let text = normalise(raw);
+    let text = normalize(raw);
     let Ok(url) = tauri::Url::parse(&text) else {
         return refused("", "it is not a URL");
     };
@@ -697,7 +697,7 @@ fn log_refusal(window: &tauri::WebviewWindow, judged: &Judged) {
 }
 
 /// `judge` on a blocking thread, so the window's thread never waits on a file system (a file: link's
-/// judgement is bounded by `JUDGE_WAIT` besides).
+/// judgment is bounded by `JUDGE_WAIT` besides).
 async fn judged(url: String) -> Result<Judged, String> {
     tauri::async_runtime::spawn_blocking(move || judge(&url))
         .await
@@ -773,7 +773,7 @@ pub async fn open_link(
     // The harness is told what the system would be given (a mailto: link without its attachments), or for
     // a file: link the link itself (what is given is a path, the machine's own).
     let told = if judged.scheme == "file" {
-        normalise(&url)
+        normalize(&url)
     } else {
         judged.hand_on.clone()
     };
@@ -813,7 +813,7 @@ fn system_open(target: &str) -> Result<(), String> {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let file = HSTRING::from(target);
-    // ShellExecute's own advice: COM initialised on the calling thread, single-threaded, no OLE1 DDE.
+    // ShellExecute's own advice: COM initialized on the calling thread, single-threaded, no OLE1 DDE.
     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
     let done = unsafe {
         ShellExecuteW(
@@ -1075,7 +1075,7 @@ mod tests {
         assert!(refused("ms-\u{200B}msdt:x"));
         assert!(refused("\u{0000}ms-msdt:x"));
         assert_eq!(
-            normalise(" \u{2066}https://example.com/\u{2069}\n"),
+            normalize(" \u{2066}https://example.com/\u{2069}\n"),
             "https://example.com/"
         );
         assert_eq!(judge("\u{202E}https://example.com/").verdict, Verdict::Open);
@@ -1271,7 +1271,7 @@ mod tests {
     }
 
     #[test]
-    fn one_stuck_judgement_refuses_the_next_on_its_mount_at_once_until_it_ends() {
+    fn one_stuck_judgment_refuses_the_next_on_its_mount_at_once_until_it_ends() {
         use std::time::{Duration, Instant};
         static STUCK: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
         let (release, wait_for_release) = std::sync::mpsc::channel::<()>();

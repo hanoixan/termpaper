@@ -28,7 +28,7 @@ pub fn fills(frame: Rect, visible: Rect) -> bool {
 }
 
 /// The frame a window maximized with no frame remembered gets back: two thirds of the visible frame,
-/// centred in it.
+/// centered in it.
 fn default_restore(visible: Rect) -> Rect {
     let (width, height) = (visible.width * 2.0 / 3.0, visible.height * 2.0 / 3.0);
     Rect {

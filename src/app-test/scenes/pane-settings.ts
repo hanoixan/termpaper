@@ -5,7 +5,7 @@
  * - There is no pane bar text size in it (Settings has it, for every pane).
  * - A shell chosen there, after its warning, replaces the running one at once:
  *   in the pane's starting folder, entered before its initial command runs, its
- *   history cleared. Cancelled, nothing changes.
+ *   history cleared. Canceled, nothing changes.
  * - The pane's own shell chosen restarts it, its history kept, the initial
  *   command run again.
  * - WSL's bash, where installed, starts in the starting folder too.
@@ -79,7 +79,7 @@ export async function paneSettings(ctx: Ctx): Promise<SceneResult> {
       c.ok(pane().startCwd === folder && pane().initialCommand === 'echo TPSTART', `the pane starts in ${pane().startCwd} with ${pane().initialCommand}`);
     });
 
-    await c.step('a switch cancelled changes nothing', async () => {
+    await c.step('a switch canceled changes nothing', async () => {
       const old = pane();
       await press(await choose(POWERSHELL), 'Cancel');
       await sleep(SETTLE.nothingHappens);

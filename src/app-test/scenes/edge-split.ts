@@ -15,7 +15,7 @@
  *   bar keeps its mouse, and dragging its thumb scrolls.
  * - The top handle is drawn just below the pane's bar, at half its opacity over
  *   the bar, at its own over itself.
- * - A pull cancelled by Esc makes nothing, and the Esc does not reach the shell.
+ * - A pull canceled by Esc makes nothing, and the Esc does not reach the shell.
  * - A released pull asks which shell, as a split from the menu does, the pane's
  *   own chosen; Esc there makes nothing.
  * - A pull up from the bottom edge makes a horizontal split, the new pane below,
@@ -291,7 +291,7 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
     c.ok(!leaf.container.querySelector('.edge-pull-preview'), 'the preview stayed after Esc');
     await w.input.release({ x: left.x + 150, y: left.y });
     await w.input.moveTo(middle, false);
-    c.ok(tree.getAllLeaves().length === 1, `${tree.getAllLeaves().length} panes after a cancelled pull`);
+    c.ok(tree.getAllLeaves().length === 1, `${tree.getAllLeaves().length} panes after a canceled pull`);
     // cmd.exe clears its line at Esc: the command typed before is still there if Esc never reached it.
     await w.input.key('Enter');
     await w.waitForBuffer(0, /^kept$/m, 5000, 'the typed command run after Esc (Esc reached the shell)');
@@ -343,7 +343,7 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
     const split = tree.root as SplitNode;
     c.ok(split.kind === 'split' && split.direction === 'horizontal', `the split is ${split.kind === 'split' ? split.direction : 'not a split'}`);
     c.ok(split.children[0] === leaf && split.children[1] === made, 'the new pane is not below the pane pulled from');
-    // The new pane runs from the splitter (centred on where the pull ended) to the old pane's bottom.
+    // The new pane runs from the splitter (centered on where the pull ended) to the old pane's bottom.
     const want = r.bottom - to.y;
     const height = () => made.container.getBoundingClientRect().height;
     await until(() => Math.abs(height() - want) <= PULL_SLACK_PX || null, `the new pane about ${want} px tall`, 3000, 20)

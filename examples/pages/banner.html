@@ -5,7 +5,7 @@
 // fallback, so keep it on one line. A glyph is 1-3 pixels wide and a pixel of space: 2-4 cells, a pixel per
 // cell across and two per cell down. The atlas has a slot of 4 x CONFIG.height cells per glyph, 16 slots a
 // row, each cell CONFIG.cell[0] x CONFIG.cell[1] canvas pixels. The program cuts a tinted texture (tn) from
-// each slot, so the alpha drawn here is coverage, painted in each cell's foreground colour.
+// each slot, so the alpha drawn here is coverage, painted in each cell's foreground color.
 // It draws at once, with no waiting: the banner's scope is output-only and ends as soon as the letters are
 // printed, so the canvas freezes (l=f) on the first frame the terminal takes.
 const FONT = '000000444040550000575750767370512450252530440000244420422240052500027200000044007000000040112440755570262270717470713170557110747170747570711220757570757170040400040440124210070700421240713020257430257550656560344430655560746470746440345530557550722270111520556550444470577550655550255520656440255630656550342160722220555570555520557750552550552220712470644460442110622260250000000070420000035530465560034430135530025630127220035316465550404440202224456650444440067550065550025520065564035531056440036160272210055530055520055750052250055316072470326230444444623260036000';

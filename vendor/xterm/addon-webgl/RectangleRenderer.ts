@@ -85,7 +85,7 @@ export class RectangleRenderer extends Disposable {
   // Termpaper canvas mode (RFC 9)
   private _transparentDefault = false;
   private _cursorFloat!: Float32Array;
-  /** Termpaper: the faint bar and underline cursors' colour, the cursor's at FAINT_CURSOR_OPACITY (patch 29). */
+  /** Termpaper: the faint bar and underline cursors' color, the cursor's at FAINT_CURSOR_OPACITY (patch 29). */
   private _cursorFaintFloat!: Float32Array;
 
   private _vertices: Vertices = new Vertices();
@@ -187,7 +187,7 @@ export class RectangleRenderer extends Disposable {
     if (!blending) gl.disable(gl.BLEND);
   }
 
-  /** Termpaper canvas mode (RFC 9.7.4 step 4): one RGBA colour per viewport cell, 0 for none. */
+  /** Termpaper canvas mode (RFC 9.7.4 step 4): one RGBA color per viewport cell, 0 for none. */
   public updateOverlay(colors: Uint32Array): void {
     const terminal = this._terminal;
     const vertices = this._verticesOverlay;
@@ -341,7 +341,7 @@ export class RectangleRenderer extends Disposable {
     let offset: number;
     let rectangleCount = 0;
 
-    // Termpaper: the faint bar and the faint underline are the bar and the underline in the faint colour (patch 29).
+    // Termpaper: the faint bar and the faint underline are the bar and the underline in the faint color (patch 29).
     const faintBar = cursor.style === 'faintBar';
     const faintUnderline = cursor.style === 'faintUnderline';
     if (cursor.style === 'bar' || faintBar || cursor.style === 'outline') {

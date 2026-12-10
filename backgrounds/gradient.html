@@ -4,24 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gradient</title>
-<meta name="description" content="A gradient of up to four colours, of many kinds: linear, reflected, radial, elliptical, conic, spiral, diamond, square, waves, four corners, four colour points, or a warped mesh; blended in a perceptual colour space and dithered, so it never bands. Still by default, or drifting slowly with Drift speed. An onset in the sound sends a soft wave through its stops, and kept-up loudness pushes the drift on. Unset, its kind and colours are the window's own (from its seed). Settings: kind, colours (up to four) and the middle stops' places, angle, centre, scale, repeat, drift speed, sound strength.">
+<meta name="description" content="A gradient of up to four colors, of many kinds: linear, reflected, radial, elliptical, conic, spiral, diamond, square, waves, four corners, four color points, or a warped mesh; blended in a perceptual color space and dithered, so it never bands. Still by default, or drifting slowly with Drift speed. An onset in the sound sends a soft wave through its stops, and kept-up loudness pushes the drift on. Unset, its kind and colors are the window's own (from its seed). Settings: kind, colors (up to four) and the middle stops' places, angle, center, scale, repeat, drift speed, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:linear-gradient(135deg,#1d2b64,#f8cdda)}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
-{"id": "kind", "label": "Kind (unset, the window's own)", "type": "choice", "options": [{"value": "linear", "label": "Linear"}, {"value": "reflected", "label": "Reflected"}, {"value": "radial", "label": "Radial"}, {"value": "elliptical", "label": "Elliptical"}, {"value": "conic", "label": "Conic"}, {"value": "spiral", "label": "Spiral"}, {"value": "diamond", "label": "Diamond"}, {"value": "square", "label": "Square"}, {"value": "waves", "label": "Waves"}, {"value": "corners", "label": "Four corners"}, {"value": "points", "label": "Four colour points"}, {"value": "mesh", "label": "Warped mesh"}], "live": true},
-{"id": "colours", "label": "Colours", "type": "range", "min": 2, "max": 4, "step": 1, "live": true},
-{"id": "c1", "label": "Colour 1 (unset, the window's own)", "type": "colour", "live": true},
-{"id": "c2", "label": "Colour 2", "type": "colour", "live": true},
-{"id": "c3", "label": "Colour 3", "type": "colour", "live": true},
-{"id": "c4", "label": "Colour 4", "type": "colour", "live": true},
-{"id": "stop2", "label": "Colour 2's place (of three or four)", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.4, "live": true},
-{"id": "stop3", "label": "Colour 3's place (of four)", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.7, "live": true},
+{"id": "kind", "label": "Kind (unset, the window's own)", "type": "choice", "options": [{"value": "linear", "label": "Linear"}, {"value": "reflected", "label": "Reflected"}, {"value": "radial", "label": "Radial"}, {"value": "elliptical", "label": "Elliptical"}, {"value": "conic", "label": "Conic"}, {"value": "spiral", "label": "Spiral"}, {"value": "diamond", "label": "Diamond"}, {"value": "square", "label": "Square"}, {"value": "waves", "label": "Waves"}, {"value": "corners", "label": "Four corners"}, {"value": "points", "label": "Four color points"}, {"value": "mesh", "label": "Warped mesh"}], "live": true},
+{"id": "colors", "label": "Colors", "type": "range", "min": 2, "max": 4, "step": 1, "live": true},
+{"id": "c1", "label": "Color 1 (unset, the window's own)", "type": "color", "live": true},
+{"id": "c2", "label": "Color 2", "type": "color", "live": true},
+{"id": "c3", "label": "Color 3", "type": "color", "live": true},
+{"id": "c4", "label": "Color 4", "type": "color", "live": true},
+{"id": "stop2", "label": "Color 2's place (of three or four)", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.4, "live": true},
+{"id": "stop3", "label": "Color 3's place (of four)", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.7, "live": true},
 {"id": "angle", "label": "Angle (degrees)", "type": "range", "min": 0, "max": 359, "step": 1, "live": true},
-{"id": "cx", "label": "Centre across", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.5, "live": true},
-{"id": "cy", "label": "Centre up", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.5, "live": true},
+{"id": "cx", "label": "Center across", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.5, "live": true},
+{"id": "cy", "label": "Center up", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0.5, "live": true},
 {"id": "scale", "label": "Scale", "type": "range", "min": 0.2, "max": 3, "step": 0.05, "default": 1, "live": true},
-{"id": "repeat", "label": "Beyond its ends", "type": "choice", "options": [{"value": "clamp", "label": "Hold the end colours"}, {"value": "repeat", "label": "Repeat"}, {"value": "mirror", "label": "Mirror"}], "default": "clamp", "live": true},
+{"id": "repeat", "label": "Beyond its ends", "type": "choice", "options": [{"value": "clamp", "label": "Hold the end colors"}, {"value": "repeat", "label": "Repeat"}, {"value": "mirror", "label": "Mirror"}], "default": "clamp", "live": true},
 {"id": "drift", "label": "Drift speed", "type": "range", "min": 0, "max": 1, "step": 0.01, "default": 0, "live": true},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
@@ -73,8 +73,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -377,7 +377,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -881,7 +881,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1113,7 +1113,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1350,7 +1350,7 @@ vec3 curl(vec3 p) {
 
 // The kinds, in the shader's order.
 const KINDS = ['linear', 'reflected', 'radial', 'elliptical', 'conic', 'spiral', 'diamond', 'square', 'waves', 'corners', 'points', 'mesh'];
-// Palettes for an unset colour (the window's own, by its seed).
+// Palettes for an unset color (the window's own, by its seed).
 const PALETTES = [
   ['#1d2b64', '#6a3093', '#f8cdda', '#fff1e6'], ['#0f2027', '#2c5364', '#4ca1af', '#c4e0e5'], ['#134e5e', '#3a7d44', '#a8c66c', '#f5e6a8'],
   ['#ff5f6d', '#ffc371', '#fff3b0', '#ffd6e0'], ['#23074d', '#cc5333', '#f4a261', '#2a9d8f'], ['#000428', '#004e92', '#6dd5ed', '#e0f7fa'],
@@ -1365,7 +1365,7 @@ out vec4 o;
 uniform vec2 uSize;
 uniform int uKind, uCount, uRepeat;
 uniform vec3 uC[4];
-uniform vec2 uStops, uCentre, uPoints[4];
+uniform vec2 uStops, uCenter, uPoints[4];
 uniform float uAngle, uScale;
 uniform vec2 uDrift;
 uniform vec4 uWave[4];
@@ -1384,7 +1384,7 @@ vec3 fromLab(vec3 l) {
   vec3 c = mat3(4.0767416621, -1.2684380046, -0.0041960863, -3.3077115913, 2.6097574011, -0.7034186147, 0.2309699292, -0.3413193965, 1.7076147010) * lms;
   return pow(max(c, 0.0), vec3(1.0 / 2.2));
 }
-// The colour at t along the stops (0, its middle stops, 1), blended in OKLab.
+// The color at t along the stops (0, its middle stops, 1), blended in OKLab.
 vec3 along(float t) {
   vec3 l0 = toLab(uC[0]), l1 = toLab(uC[1]), l2 = toLab(uC[2]), l3 = toLab(uC[3]);
   if (uCount == 2) return fromLab(mix(l0, l1, t));
@@ -1403,9 +1403,9 @@ float ends(float t) {
 float waves(float x) { float b = 0.0; for (int i = 0; i < 4; i++) b += uWave[i].z * exp(-pow((x - uWave[i].x) / uWave[i].y, 2.0)); return b; }
 void main() {
   float aspect = uSize.x / uSize.y;
-  // (A gradient of colours placed across the picture takes its waves as a nudge of its place.)
+  // (A gradient of colors placed across the picture takes its waves as a nudge of its place.)
   vec2 uv = vUv + waves(dot(vUv, vec2(0.6, 0.4))) * vec2(0.7, 0.5);
-  vec2 p = (vUv - uCentre) * vec2(aspect, 1.0);
+  vec2 p = (vUv - uCenter) * vec2(aspect, 1.0);
   float ca = cos(uAngle), sa = sin(uAngle);
   vec2 q = vec2(ca * p.x + sa * p.y, -sa * p.x + ca * p.y) / uScale;
   float t = 0.0;
@@ -1422,12 +1422,12 @@ void main() {
   else if (uKind == 7) t = max(abs(q.x), abs(q.y)) / 0.6;
   else if (uKind == 8) t = 0.5 + 0.5 * sin(q.x * 6.0 + 1.3 * sin(q.y * 4.0 + uDrift.x * 3.0));
   else if (uKind == 9) {
-    // Four corners: each corner its colour, blended across (in OKLab).
+    // Four corners: each corner its color, blended across (in OKLab).
     vec2 u = clamp(vec2(ca * (uv.x - 0.5) + sa * (uv.y - 0.5), -sa * (uv.x - 0.5) + ca * (uv.y - 0.5)) / uScale + 0.5, 0.0, 1.0);
     vec3 lab = mix(mix(toLab(uC[0]), toLab(uC[1]), u.x), mix(toLab(uC[3]), toLab(uC[2]), u.x), u.y);
     col = fromLab(lab); direct = true;
   } else if (uKind == 10) {
-    // Four colour points: each colour weighed by its nearness (Shepard's), smoothly.
+    // Four color points: each color weighed by its nearness (Shepard's), smoothly.
     vec3 lab = vec3(0.0); float w = 0.0;
     for (int i = 0; i < 4; i++) {
       if (i >= uCount) break;
@@ -1466,22 +1466,22 @@ Kit.start({
     k.info(() => shown);
     return {
       draw() {
-        // Unset, the kind, the palette, the number of colours and the angle are the window's own.
+        // Unset, the kind, the palette, the number of colors and the angle are the window's own.
         const r = (key) => k.rand(k.seed, 'gradient', key);
         const kind = k.has('kind') ? Math.max(0, KINDS.indexOf(String(k.param('kind', 'linear')))) : Math.floor(r('kind') * KINDS.length);
-        const count = Math.round(k.num('colours', 2 + Math.floor(r('count') * 3), 2, 4));
+        const count = Math.round(k.num('colors', 2 + Math.floor(r('count') * 3), 2, 4));
         const palette = PALETTES[Math.floor(r('palette') * PALETTES.length)];
-        const colours = [1, 2, 3, 4].map((i) => (k.has(`c${i}`) ? k.colour(`c${i}`, palette[i - 1]) : hex(palette[i - 1])));
-        // A two- or three-colour gradient from four: its last colour is the palette's last.
-        if (count < 4 && !k.has(`c${count}`)) colours[count - 1] = hex(palette[3]);
+        const colors = [1, 2, 3, 4].map((i) => (k.has(`c${i}`) ? k.color(`c${i}`, palette[i - 1]) : hex(palette[i - 1])));
+        // A two- or three-color gradient from four: its last color is the palette's last.
+        if (count < 4 && !k.has(`c${count}`)) colors[count - 1] = hex(palette[3]);
         const stops = [k.num('stop2', 0.4, 0, 1), k.num('stop3', 0.7, 0, 1)];
-        // The drift: still at 0; at more, the angle, the centre and the colour points wander slowly, each
+        // The drift: still at 0; at more, the angle, the center and the color points wander slowly, each
         // a phase of its own period; kept-up loudness and onsets push it on.
         const drift = k.num('drift', 0, 0, 1);
         const push = 0.6 * k.pushes({ rise: 0.5, life: 9 }) + 0.8 * k.gate('all', 0.45);
         const wander = (period) => drift * Math.sin(k.phase(period / Math.max(0.05, drift))) + push * 0.15 * Math.sin(k.phase(period) + 1.3);
         const angle = (k.num('angle', Math.floor(r('angle') * 360), 0, 359) * Math.PI / 180) + 0.6 * wander(97);
-        const centre = [k.num('cx', 0.5, 0, 1) + 0.12 * wander(71), k.num('cy', 0.5, 0, 1) + 0.12 * wander(83)];
+        const center = [k.num('cx', 0.5, 0, 1) + 0.12 * wander(71), k.num('cy', 0.5, 0, 1) + 0.12 * wander(83)];
         const points = new Float32Array(8);
         for (let i = 0; i < 4; i++) {
           points[i * 2] = 0.2 + 0.6 * r(`px${i}`) + 0.1 * wander(53 + 11 * i);
@@ -1502,9 +1502,9 @@ Kit.start({
         gl.uniform1i(prog.u.uKind, kind);
         gl.uniform1i(prog.u.uCount, count);
         gl.uniform1i(prog.u.uRepeat, ['clamp', 'repeat', 'mirror'].indexOf(String(k.param('repeat', 'clamp'))));
-        gl.uniform3fv(prog.u.uC, colours.flat());
+        gl.uniform3fv(prog.u.uC, colors.flat());
         gl.uniform2f(prog.u.uStops, stops[0], stops[1]);
-        gl.uniform2f(prog.u.uCentre, centre[0], centre[1]);
+        gl.uniform2f(prog.u.uCenter, center[0], center[1]);
         gl.uniform2fv(prog.u.uPoints, points);
         gl.uniform1f(prog.u.uAngle, angle);
         gl.uniform1f(prog.u.uScale, k.num('scale', 1, 0.2, 3));

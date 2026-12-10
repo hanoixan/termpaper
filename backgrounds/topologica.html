@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Topologica</title>
-<meta name="description" content="A slow flight over a dark land of rolling ground and mesas, drawn as a topographic map in glowing vector lines coloured by their height: contours a fixed height apart, every fifth heavier, the focus racking from the near land to the far so detail swims into and out of the lens's blur. The land repeats exactly and the flight is worked out from the seed and the time. An onset in the sound sweeps a bright pulse along one contour, its height picked by the balance of the bands, onsets push the flight on, and kept-up loudness brings in a second, finer layer of contours. Settings: speed, contour spacing, terrain roughness, mesas, palette, depth of field, sound strength.">
+<meta name="description" content="A slow flight over a dark land of rolling ground and mesas, drawn as a topographic map in glowing vector lines colored by their height: contours a fixed height apart, every fifth heavier, the focus racking from the near land to the far so detail swims into and out of the lens's blur. The land repeats exactly and the flight is worked out from the seed and the time. An onset in the sound sweeps a bright pulse along one contour, its height picked by the balance of the bands, onsets push the flight on, and kept-up loudness brings in a second, finer layer of contours. Settings: speed, contour spacing, terrain roughness, mesas, palette, depth of field, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#c9b79a}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
-{"id": "speed", "label": "Speed (metres a second)", "type": "range", "min": 0, "max": 200, "step": 1, "live": true, "default": 30},
-{"id": "spacing", "label": "Contour spacing (metres)", "type": "range", "min": 2, "max": 30, "step": 1, "live": true, "default": 8},
+{"id": "speed", "label": "Speed (meters a second)", "type": "range", "min": 0, "max": 200, "step": 1, "live": true, "default": 30},
+{"id": "spacing", "label": "Contour spacing (meters)", "type": "range", "min": 2, "max": 30, "step": 1, "live": true, "default": 8},
 {"id": "rough", "label": "Terrain roughness", "type": "range", "min": 0.3, "max": 2, "step": 0.05, "live": true, "default": 1},
 {"id": "mesas", "label": "Mesas", "type": "range", "min": 0, "max": 1, "step": 0.05, "live": true, "default": 0.6},
-{"id": "palette", "label": "Palette", "type": "choice", "options": [{"value": "spectral", "label": "Spectral"}, {"value": "thermal", "label": "Thermal"}, {"value": "ocean", "label": "Ocean"}, {"value": "mono", "label": "One colour"}], "default": "spectral", "live": true},
+{"id": "palette", "label": "Palette", "type": "choice", "options": [{"value": "spectral", "label": "Spectral"}, {"value": "thermal", "label": "Thermal"}, {"value": "ocean", "label": "Ocean"}, {"value": "mono", "label": "One color"}], "default": "spectral", "live": true},
 {"id": "dof", "label": "Depth of field", "type": "range", "min": 0, "max": 1, "step": 0.05, "live": true, "default": 0.6},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
 ]
@@ -65,8 +65,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -369,7 +369,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -873,7 +873,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1105,7 +1105,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1340,7 +1340,7 @@ vec3 curl(vec3 p) {
 })();
 // ---- end of the kit ----
 
-// The land: a heightfield PERIOD metres a side that repeats exactly, so the flight's place is exact
+// The land: a heightfield PERIOD meters a side that repeats exactly, so the flight's place is exact
 // modulo it; rolling ground cut by mesas (flat tops, sheer sides) and strata. Drawn as a topographic map
 // is: contour lines a constant spacing apart in height, every fifth heavier, glowing on the dark.
 const PERIOD = 2048;
@@ -1393,7 +1393,7 @@ uniform int uPalette;
 uniform vec4 uPulse[4];
 uniform vec2 uOrigin;
 ${LAND}
-// A line's colour by its height (0 low to 1 high), in the chosen palette.
+// A line's color by its height (0 low to 1 high), in the chosen palette.
 vec3 inkOf(float e) {
   e = clamp(e, 0.0, 1.0);
   if (uPalette == 1) return mix(mix(vec3(0.35, 0.1, 0.6), vec3(1.0, 0.35, 0.1), smoothstep(0.0, 0.55, e)), vec3(1.0, 0.95, 0.5), smoothstep(0.55, 1.0, e));
@@ -1494,7 +1494,7 @@ void main() {
   o = vec4(pow(col, vec3(1.0 / 1.8)), 1.0);
 }`;
 
-/** The palettes the lines are coloured by height in. */
+/** The palettes the lines are colored by height in. */
 const PALETTES = ['spectral', 'thermal', 'ocean', 'mono'];
 const mod = (a, n) => ((a % n) + n) % n;
 

@@ -18,7 +18,7 @@
 //!   same onsets at the same times in all of them. Only when the capture itself starts do all windows
 //!   start from nothing together: their first onsets come once the kit's look-back has filled (under a
 //!   second; its slow gates, about two).
-//! - Levelled before it is analysed (`Agc`): a slow automatic gain brings what is heard toward one loudness
+//! - Leveled before it is analyzed (`Agc`): a slow automatic gain brings what is heard toward one loudness
 //!   (`TARGET_DB`), so loud and quiet music give the bands the same range and onsets of the same size. Its
 //!   gain is held under `MAX_GAIN_DB`, so silence stays silent and a faint hiss is never raised to music.
 //! - The dev harness may ask for a made-up sound in place of the system's (`synthetic`), where a check can
@@ -284,7 +284,7 @@ fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: Synth) {
             source.rate()
         ));
         let mut agc = Agc::new(source.rate());
-        let mut analyser = Analyser::new(source.rate());
+        let mut analyzer = Analyzer::new(source.rate());
         let mut samples = Vec::with_capacity(FFT_SIZE);
         let mut next = Instant::now() + FRAME;
         // WASAPI's loopback gives nothing while nothing plays: that time is silence.
@@ -310,12 +310,12 @@ fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: Synth) {
             }
             agc.process(&mut samples);
             GAIN_DB.store(agc.gain_db().to_bits(), Ordering::Relaxed);
-            analyser.push(&samples);
+            analyzer.push(&samples);
             if now < next {
                 continue;
             }
             next = (next + FRAME).max(now);
-            let mut frame = analyser.frame();
+            let mut frame = analyzer.frame();
             frame.at = capture_clock();
             for label in keep_heard(&frame, stop) {
                 let _ = app.emit_to(label.as_str(), EVENT, &frame);
@@ -424,11 +424,11 @@ pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json
     })
 }
 
-/// The automatic gain: what is heard brought toward `TARGET_DB` before it is analysed, so loud and quiet
+/// The automatic gain: what is heard brought toward `TARGET_DB` before it is analyzed, so loud and quiet
 /// music give the same range. Its loudness (mean power) follows the sound, quickly up and slowly down, and
 /// the gain is what brings that loudness to the target, held between `MIN_GAIN_DB` and `MAX_GAIN_DB`: a
 /// sound the same but for its level comes out the same, and silence comes out silent. It starts at the
-/// first sound heard (not from a guess), so the capture's first frames are already levelled.
+/// first sound heard (not from a guess), so the capture's first frames are already leveled.
 struct Agc {
     /// The loudness followed, mean power; None until something is heard.
     power: Option<f32>,
@@ -521,7 +521,7 @@ fn reset_permission(app: &str) -> Result<(), String> {
 
 /// Samples made into frames: the last FFT_SIZE samples' spectrum in BANDS log-spaced bands, and their
 /// loudness, each eased (quick to rise, slower to fall) and scaled to 0..1.
-struct Analyser {
+struct Analyzer {
     ring: Vec<f32>,
     at: usize,
     window: Vec<f32>,
@@ -533,7 +533,7 @@ struct Analyser {
     im: Vec<f32>,
 }
 
-impl Analyser {
+impl Analyzer {
     fn new(rate: u32) -> Self {
         let rate = rate.max(8000);
         let window = (0..FFT_SIZE)
@@ -561,7 +561,7 @@ impl Analyser {
                 }
             })
             .collect();
-        Analyser {
+        Analyzer {
             ring: vec![0.0; FFT_SIZE],
             at: 0,
             window,
@@ -1134,14 +1134,14 @@ mod tests {
 
     #[test]
     fn a_tone_lights_its_own_band_and_silence_none() {
-        let mut a = Analyser::new(48_000);
+        let mut a = Analyzer::new(48_000);
         a.push(&vec![0.0; FFT_SIZE]);
         let quiet = a.frame();
         assert_eq!(quiet.bands.len(), BANDS);
         assert!(quiet.bands.iter().all(|&b| b == 0.0), "{quiet:?}");
         assert_eq!(quiet.level, 0.0);
 
-        let mut a = Analyser::new(48_000);
+        let mut a = Analyzer::new(48_000);
         a.push(&tone(1000.0, 0.5, 48_000, FFT_SIZE));
         let f = a.frame();
         let loudest = f
@@ -1165,7 +1165,7 @@ mod tests {
     #[test]
     fn every_band_is_read_from_at_least_a_few_bins() {
         for rate in [44_100, 48_000, 96_000] {
-            let a = Analyser::new(rate);
+            let a = Analyzer::new(rate);
             assert!(
                 a.edges
                     .iter()
@@ -1179,7 +1179,7 @@ mod tests {
     #[test]
     fn white_noise_reads_alike_in_the_low_middle_and_high_bands() {
         for amplitude in [0.02f32, 0.2, 0.9] {
-            let mut a = Analyser::new(48_000);
+            let mut a = Analyzer::new(48_000);
             let mut n = 7u32;
             let noise: Vec<f32> = (0..FFT_SIZE)
                 .map(|_| {
@@ -1201,7 +1201,7 @@ mod tests {
 
     #[test]
     fn bands_rise_at_once_and_fall_slowly() {
-        let mut a = Analyser::new(44_100);
+        let mut a = Analyzer::new(44_100);
         a.push(&tone(100.0, 0.8, 44_100, FFT_SIZE));
         let loud = a.frame();
         a.push(&vec![0.0; FFT_SIZE]);
@@ -1220,7 +1220,7 @@ mod tests {
     #[test]
     fn every_band_has_bins_of_its_own_range() {
         for rate in [22_050, 44_100, 48_000, 96_000] {
-            let a = Analyser::new(rate);
+            let a = Analyzer::new(rate);
             assert_eq!(a.edges.len(), BANDS);
             for (i, &(lo, hi)) in a.edges.iter().enumerate() {
                 assert!(
@@ -1248,7 +1248,7 @@ mod tests {
     #[test]
     fn the_made_up_sound_has_a_beat_in_the_low_bands() {
         let mut s = Synthetic::default();
-        let mut a = Analyser::new(s.rate());
+        let mut a = Analyzer::new(s.rate());
         let mut buf = Vec::new();
         let mut lows = Vec::new();
         let end = Instant::now() + Duration::from_millis(600);
@@ -1264,15 +1264,15 @@ mod tests {
         assert!(hi > 0.5 && hi - lo > 0.1, "{lo}..{hi}");
     }
 
-    /// `seconds` of the made-up music at `level` through the gain and the analyser, a frame every 33 ms
+    /// `seconds` of the made-up music at `level` through the gain and the analyzer, a frame every 33 ms
     /// (1584 samples): the frames.
-    fn levelled(level: f32, seconds: f32, gain: bool) -> Vec<Frame> {
+    fn leveled(level: f32, seconds: f32, gain: bool) -> Vec<Frame> {
         let mut s = Synthetic {
             level,
             ..Synthetic::default()
         };
         let mut agc = Agc::new(48_000);
-        let mut a = Analyser::new(48_000);
+        let mut a = Analyzer::new(48_000);
         let mut frames = Vec::new();
         for _ in 0..(seconds * 30.3) as usize {
             let mut buf: Vec<f32> = (0..1584).map(|_| s.next_sample()).collect();
@@ -1294,14 +1294,14 @@ mod tests {
     }
 
     #[test]
-    fn loud_and_quiet_music_give_the_same_bands_once_levelled() {
+    fn loud_and_quiet_music_give_the_same_bands_once_leveled() {
         // The same music at its own level and 30 dB quieter: without the gain the quiet one's bands are far
         // lower; with it, after a few seconds, each band's mean is within a small ratio of the loud one's.
-        let raw_loud = mean_band(&levelled(1.0, 4.0, false)[60..]);
-        let raw_quiet = mean_band(&levelled(0.03, 4.0, false)[60..]);
+        let raw_loud = mean_band(&leveled(1.0, 4.0, false)[60..]);
+        let raw_quiet = mean_band(&leveled(0.03, 4.0, false)[60..]);
         assert!(raw_loud - raw_quiet > 0.2, "{raw_loud} {raw_quiet}");
-        let loud = levelled(1.0, 10.0, true);
-        let quiet = levelled(0.03, 10.0, true);
+        let loud = leveled(1.0, 10.0, true);
+        let quiet = leveled(0.03, 10.0, true);
         let (loud, quiet) = (&loud[150..], &quiet[150..]);
         for b in 0..BANDS {
             let l = loud.iter().map(|f| f.bands[b]).sum::<f32>() / loud.len() as f32;
@@ -1315,7 +1315,7 @@ mod tests {
         }
         let (l, q) = (mean_band(loud), mean_band(quiet));
         assert!((q / l - 1.0).abs() < 0.03, "loud {l}, quiet {q}");
-        // Levelled, the bands have room both ways: not pinned at the top, not lost at the bottom.
+        // Leveled, the bands have room both ways: not pinned at the top, not lost at the bottom.
         assert!(l > 0.25 && l < 0.7, "{l}");
         let level = loud.iter().map(|f| f.level).sum::<f32>() / loud.len() as f32;
         assert!(level > 0.2 && level < 0.6, "{level}");
@@ -1326,7 +1326,7 @@ mod tests {
         // Loud, then 30 dB quieter: the quiet part's bands come back to the loud part's within about 10 s.
         let mut s = Synthetic::default();
         let mut agc = Agc::new(48_000);
-        let mut a = Analyser::new(48_000);
+        let mut a = Analyzer::new(48_000);
         let mut means = Vec::new();
         for i in 0..(30.3 * 25.0) as usize {
             if i == (30.3 * 8.0) as usize {
@@ -1347,7 +1347,7 @@ mod tests {
     #[test]
     fn silence_stays_silent_and_a_faint_hiss_is_not_raised_to_music() {
         let mut agc = Agc::new(48_000);
-        let mut a = Analyser::new(48_000);
+        let mut a = Analyzer::new(48_000);
         for _ in 0..300 {
             let mut buf = vec![0.0f32; 1584];
             agc.process(&mut buf);
@@ -1358,7 +1358,7 @@ mod tests {
         assert!(f.bands.iter().all(|&b| b == 0.0) && f.level == 0.0, "{f:?}");
         // White noise 70 dB down: the gain no more than its ceiling, the bands still near nothing.
         let mut agc = Agc::new(48_000);
-        let mut a = Analyser::new(48_000);
+        let mut a = Analyzer::new(48_000);
         let mut n = 11u32;
         let mut f = a.frame();
         for _ in 0..300 {

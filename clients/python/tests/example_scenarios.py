@@ -110,7 +110,7 @@ SCENARIOS.update({
 })
 if os.name != "nt":
     # Ctrl+C while it waits for consent (nothing more is written), and in the game, with and without the
-    # canvas (CR LF, the colours reset, the scope closed).
+    # canvas (CR LF, the colors reset, the scope closed).
     SCENARIOS.update({
         "rogue-interrupt-consent": {"program": "rogue", "args": ["--seed", "7"], "consent": "p",
                                     "steps": [("until", "Waiting for you"), ("signal", "SIGINT")]},
@@ -197,7 +197,7 @@ SCENARIOS.update({
 })
 if os.name != "nt":
     # Ctrl+C while it waits for consent and during the probe (nothing more written), and while it plays
-    # (CR LF); the colours reset and the scope closed but in the consent wait.
+    # (CR LF); the colors reset and the scope closed but in the consent wait.
     SCENARIOS.update({
         "player-interrupt-consent": {"program": "player", "args": ["{webm}"], "consent": "p",
                                      "steps": [("until", "Waiting for you"), ("signal", "SIGINT")]},
@@ -221,7 +221,7 @@ SCENARIOS.update({
     "banner-denied": {"program": "banner", "args": ["--color", "#ff8800", "Hi! ~"], "consent": "n", "steps": []},
     "banner-pending": {"program": "banner", "args": ["--color", "#ff8800", "Hi! ~"], "consent": "p", "steps": []},
     "banner-bad-height": {"program": "banner", "args": ["--height", "5", "x"], "steps": []},
-    "banner-both-colours": {"program": "banner", "args": ["--rainbow", "--color", "red", "x"], "steps": []},
+    "banner-both-colors": {"program": "banner", "args": ["--rainbow", "--color", "red", "x"], "steps": []},
     "banner-empty": {"program": "banner", "args": ["   "], "steps": []},
     # Every style at every height, the gradient over 6 rows, and every printable letter of the face.
     "banner-outline-6-gradient": {"program": "banner", "args": ["--style", "outline", "--height", "6", "--color",
@@ -231,7 +231,7 @@ SCENARIOS.update({
                                                            "Ok"], "steps": []},
     "banner-every-letter": {"program": "banner", "args": ["--rainbow", "".join(chr(c) for c in range(33, 127))],
                             "meta": "r=24;c=200;cw=8.4;ch=17;dpr=1.25", "steps": []},
-    "banner-named-colours": {"program": "banner", "args": ["--color", "blue,white", "--color", "#AbCdEf", "hi"], "steps": []},
+    "banner-named-colors": {"program": "banner", "args": ["--color", "blue,white", "--color", "#AbCdEf", "hi"], "steps": []},
     # Wrapping: at spaces, a word longer than the pane cut, and a letter wider than the pane on its own line.
     "banner-wrap": {"program": "banner", "args": ["aaaa bbbb cccc dddd eeee"], "meta": "r=24;c=41;cw=8.4;ch=17;dpr=1.25",
                     "steps": []},
@@ -256,7 +256,7 @@ SCENARIOS.update({
     "banner-single-dash": {"program": "banner", "args": ["-x", "-", "y"], "steps": []},
     # Usage errors.
     "banner-bad-style": {"program": "banner", "args": ["--style", "fancy", "x"], "steps": []},
-    "banner-bad-colour": {"program": "banner", "args": ["--color", "red,green,blue", "x"], "steps": []},
+    "banner-bad-color": {"program": "banner", "args": ["--color", "red,green,blue", "x"], "steps": []},
     "banner-bad-hex": {"program": "banner", "args": ["--color", "#12345g", "x"], "steps": []},
     "banner-no-value": {"program": "banner", "args": ["x", "--height"], "steps": []},
     "banner-unknown": {"program": "banner", "args": ["--big", "x"], "steps": []},

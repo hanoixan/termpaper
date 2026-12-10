@@ -680,7 +680,7 @@ struct KillState {
     killer: Box<dyn ChildKiller + Send + Sync>,
     pid: Option<u32>,
     /// Set by the waiter as it reaps the child, under the lock signals are sent
-    /// under, so a reaped (and possibly reused) pid is never signalled.
+    /// under, so a reaped (and possibly reused) pid is never signaled.
     reaped: bool,
 }
 

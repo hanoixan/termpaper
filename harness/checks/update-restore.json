@@ -60,7 +60,7 @@
     {
       "id": "background-before",
       "title": "The windows over a background page",
-      "text": "Settings' background set to the check's webpage (network access off): in both windows every pane is see-through to it (its own colour clear, its terminal's viewport clear, its renderer drawing over the background), its terminals drawn again since the background showed (a frame drawn before stays opaque on WebKitGTK's screen, though the page's snapshot has it clear), and the page is what the windows draw behind the panes.",
+      "text": "Settings' background set to the check's webpage (network access off): in both windows every pane is see-through to it (its own color clear, its terminal's viewport clear, its renderer drawing over the background), its terminals drawn again since the background showed (a frame drawn before stays opaque on WebKitGTK's screen, though the page's snapshot has it clear), and the page is what the windows draw behind the panes.",
       "kind": "auto",
       "run": [
         { "method": "settings.set", "params": { "key": "backgroundPageNetwork", "value": false } },
@@ -155,7 +155,7 @@
     {
       "id": "the-look",
       "title": "The windows look as they did",
-      "text": "Compare the captures of the first two steps (harness-results, shots): the windows after the update look as they did before it, each pane's history in its colours, the tab bar as it was, the pane bars' titles and folders.",
+      "text": "Compare the captures of the first two steps (harness-results, shots): the windows after the update look as they did before it, each pane's history in its colors, the tab bar as it was, the pane bars' titles and folders.",
       "kind": "manual",
       "answer": { "type": "choice", "options": ["As before", "Something differs"] }
     },

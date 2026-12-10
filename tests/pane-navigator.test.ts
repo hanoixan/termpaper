@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { PaneNavigator } from '../src/pane-navigator';
 import type { NavigationDirection } from '../src/pane-navigator';
 
-/** Panes by name, with the items each shows; neighbours by direction. */
+/** Panes by name, with the items each shows; neighbors by direction. */
 function setUp(items: Record<string, string[]>, neighbors: Record<string, Partial<Record<NavigationDirection, string>>>) {
   const panes = Object.fromEntries(Object.entries(items).map(([name, ids]) => [name, {
     name,

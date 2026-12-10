@@ -30,7 +30,7 @@ export const TAB_WIDTH_MAX_PX = 256;
 export const TAB_WIDTH_DEFAULT_PX = 128;
 /**
  * Tab margin: the room above the tabs and left of the first (titlebar.css `--tp-tab-gap`), 4 px by default
- * (2 px, fixed, before). The 1 px line between neighbouring tabs is not it.
+ * (2 px, fixed, before). The 1 px line between neighboring tabs is not it.
  */
 export const TAB_MARGIN_MIN_PX = 1;
 export const TAB_MARGIN_MAX_PX = 8;

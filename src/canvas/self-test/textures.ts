@@ -3,13 +3,13 @@ import { KEY, makeTestPane, TestPane } from './pane';
 import { nextFrames, rendererCanvas } from './pixels';
 import { isBackground } from './seams';
 
-const centre = (pane: TestPane, col: number, row: number) =>
+const center = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
 
 /**
  * Over the transparent default background (a background image), a
  * half-transparent texture pixel leaves alpha ≈ its own, not its square, and
- * its colour premultiplied once: rgba(255,0,0,0.5) is ≈ 128,0,0,128.
+ * its color premultiplied once: rgba(255,0,0,0.5) is ≈ 128,0,0,128.
  */
 export async function textureAlpha(): Promise<SceneResult> {
   const pane = await makeTestPane(20, 4);
@@ -65,7 +65,7 @@ export async function texelClamp(): Promise<SceneResult> {
     await pane.send(`td;k=${KEY};t=1;v=1;r=1;c=4;a=stretch`);
     await pane.send(`dr;k=${KEY};t=1`);
     await pane.settle(800);
-    const far = centre(pane, 3, 0);
+    const far = center(pane, 3, 0);
     const passed = !isBackground(far) && far[1] > 200 && far[0] < 50;
     return { name: 'texelClamp', passed, detail: `past the shrunk canvas: ${far} (its green edge wanted)` };
   } finally {

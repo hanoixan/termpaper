@@ -270,7 +270,7 @@ tp.run()                               # blocking event loop
   2. Replay the cache with the new short id.
   3. Call `on_rebuild`.
 
-  Rebuilds are serialised: a rebuild requested during a rebuild runs once more afterwards.
+  Rebuilds are serialized: a rebuild requested during a rebuild runs once more afterwards.
 - **Input.** A handshake scope puts stdin in raw mode (RFC 2.4). The `SIGTSTP` close-and-resend handler is removed. A `SIGCONT` handler restores raw mode and sends `hb` at once, so a scope that lapsed while suspended triggers a rebuild immediately.
 - **Output-only** clients never read stdin and never wait for replies. `metadata()` is still available, since `mq` needs no scope.
 
@@ -329,7 +329,7 @@ vitest, pytest and `clients/c/tests/test_protocol.c` all run every file. `fixtur
 |---|---|
 | vitest, pure | `wire`, `multipart`, `fnv`, `scopes` (fake clock: lapse, reopen, short ids never reused, consent states), `metadata` (coalescing, the PTY pixel size), the stdin gate, and the conformance vectors |
 | vitest, jsdom | `line-feed` against a stub terminal and segment manager: anchor while scrolled back, replace by `i`, removal by ED, scrollback trim, ×, `e` and scope end, buffer switches; and the consent bar |
-| pytest | Key generation, the hash list and pruning, replay order and replacement, rebuild serialisation, heartbeat and lapse with a fake clock, the vectors |
+| pytest | Key generation, the hash list and pruning, replay order and replacement, rebuild serialization, heartbeat and lapse with a fake clock, the vectors |
 | C | `test_protocol.c` against the vectors; `examples/hello.c` built with `build.bat` |
 | Live, release build | Every example in cmd and in WSL; Ctrl+Z / `fg` with `resume.py`; consent with the setting off (Allow, Deny, a rebuild after Allow); content removal by `clear`, by scrolling out of the scrollback, by `vim` (alternate screen) and by ×; `ms` updates while resizing and zooming |
 
@@ -341,7 +341,7 @@ The 4 tests that fail on `main` today (`iframe-manager` ×3, `segment-manager` �
 
 | Risk | Mitigation |
 |---|---|
-| `edit.py` (about 2,600 lines) is tightly coupled to the single-content API | Port it last, behind a thin adapter if needed; its behaviour is checked live |
+| `edit.py` (about 2,600 lines) is tightly coupled to the single-content API | Port it last, behind a thin adapter if needed; its behavior is checked live |
 | The heartbeat thread in Python races with the program's own writes to stdout | One lock around every protocol write and its hash update, so the order of hashes equals the order of bytes |
 | A frame's page loads after its scope has lapsed | The stdin gate drops its `loaded` event; nothing is written for a dead scope |
 | xterm's private renderer dimensions change in an update | Isolated in `cellMetrics()`, with a unit test against the pinned version |

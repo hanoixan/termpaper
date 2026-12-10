@@ -266,8 +266,8 @@ mod live {
         "app.checkClipboard",
         "app.editSelectAll",
         "pane.menuMuted",
-        "pane.colours",
-        "pane.colourState",
+        "pane.colors",
+        "pane.colorState",
         "pane.record",
         "pane.cells",
         "ui.askPermission",
@@ -986,7 +986,7 @@ mod live {
 
     /// `pane.dropOnWindow`: what `drag` names in window `window` (main) — `{ "tab": i }`, a tab of its strip, or
     /// `{ "pane": i }`, a pane of its shown tab by its bar — dragged by the page's own mouse events onto window
-    /// `target` at `to` (`{ "pane": j, "edge": "right" }`, that slice of pane j of its shown tab, `"centre"`
+    /// `target` at `to` (`{ "pane": j, "edge": "right" }`, that slice of pane j of its shown tab, `"center"`
     /// its middle; `{ "before": k }`, its strip over tab k) and let go (src/dev-harness/pane-drag.ts). Where the
     /// windows' places are known the drag's screen point is that spot's; where they are not (Wayland) the
     /// pointer is stood in for over it (`drop_pointer`), as `tab.dropOnWindow` does. Then waited for (up to
@@ -1055,7 +1055,7 @@ mod live {
             drag["restMs"] = json!(1500);
         }
         let dragged = ask_page(app, "pane.dragTo", drag);
-        let refused = params["to"]["edge"] == json!("centre");
+        let refused = params["to"]["edge"] == json!("center");
         let wait = Duration::from_millis(params["waitMs"].as_u64().unwrap_or(if refused {
             3000
         } else {
@@ -2310,8 +2310,8 @@ mod live {
 
     /// Whether the window's background webpage is what is drawn behind its panes: the page (the dev
     /// harness's `background.points`) names points over its panes where they draw nothing of their own and
-    /// the colour its page paints there, and the window's snapshot (`shoot`) is read at each. `matched`:
-    /// every point within 24 of that colour in each channel, in a snapshot taken within RENDER_WAIT (a
+    /// the color its page paints there, and the window's snapshot (`shoot`) is read at each. `matched`:
+    /// every point within 24 of that color in each channel, in a snapshot taken within RENDER_WAIT (a
     /// terminal's drawing follows its change a few frames later: `tries` says how many were taken).
     fn background_render(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
         const RENDER_WAIT: Duration = Duration::from_secs(3);
@@ -2698,7 +2698,7 @@ mod live {
     /// Whether the window's background picture is where the desktop says, against an outside reading
     /// of the window's place (`os_inner`), not Termpaper's own: the picture's top left on the desktop
     /// (its place in the page times the window's units per CSS px, plus where the system has the page)
-    /// against where covering the desktop's box puts it (centred on it), within `tolerance` desktop
+    /// against where covering the desktop's box puts it (centered on it), within `tolerance` desktop
     /// units (2 by default). `offBy` says by how much; `termpaperOffBy` how far Termpaper's own reading of
     /// the window's place is from the system's.
     fn background_truth(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
@@ -2757,7 +2757,7 @@ mod live {
     /// Whether windows `a` and `b` show one picture where they overlap: points on the desktop over both
     /// windows' panes (clear of each pane's top, where its bar and prompt are), read from each window's
     /// own snapshot at the place the system has each window (`os_inner`), along runs a pixel apart. A
-    /// point matches when the other window has its colour within 40 a channel at it or a device pixel
+    /// point matches when the other window has its color within 40 a channel at it or a device pixel
     /// beside it; `matched` when every point does, and the same runs read 4 px apart do not
     /// (`discriminates`: the picture has the detail to show a misalignment).
     fn background_match(app: &tauri::AppHandle, params: Value) -> Result<Value, RpcError> {
@@ -2837,7 +2837,7 @@ mod live {
                 (cy / s.view.1 * s.png.1 as f64) as i64,
             )
         };
-        let colour = |s: &Side, (px, py): (i64, i64)| -> Option<[u8; 3]> {
+        let color = |s: &Side, (px, py): (i64, i64)| -> Option<[u8; 3]> {
             let (w, h, rgba) = (&s.png.0, &s.png.1, &s.png.2);
             if px < 0 || py < 0 || px >= *w as i64 || py >= *h as i64 {
                 return None;
@@ -2846,15 +2846,15 @@ mod live {
             Some([rgba[at], rgba[at + 1], rgba[at + 2]])
         };
         let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
-        // The colour of b nearest a's at desktop point (x, y), b read `shift` device px off (along the
+        // The color of b nearest a's at desktop point (x, y), b read `shift` device px off (along the
         // run), within a device pixel each way: (a's, b's, the largest channel difference).
         let compare = |x: f64, y: f64, shift: (i64, i64)| -> Option<([u8; 3], [u8; 3], i32)> {
-            let ca = colour(&a, pixel(&a, x, y))?;
+            let ca = color(&a, pixel(&a, x, y))?;
             let (bx, by) = pixel(&b, x, y);
             let mut best: Option<([u8; 3], i32)> = None;
             for ddx in -1..=1 {
                 for ddy in -1..=1 {
-                    if let Some(cb) = colour(&b, (bx + shift.0 + ddx, by + shift.1 + ddy)) {
+                    if let Some(cb) = color(&b, (bx + shift.0 + ddx, by + shift.1 + ddy)) {
                         let diff = (0..3)
                             .map(|i| (ca[i] as i32 - cb[i] as i32).abs())
                             .max()
@@ -3121,7 +3121,7 @@ mod live {
         }
     }
 
-    /// The snapshot `png` read at the points `asked` names: whether each is the page's colour, what each is,
+    /// The snapshot `png` read at the points `asked` names: whether each is the page's color, what each is,
     /// and the snapshot's size.
     fn render_seen(asked: &Value, png: &[u8]) -> Result<(bool, Vec<Value>, [u32; 2]), RpcError> {
         let (width, height, rgba) = decode_rgba(png).ok_or("the snapshot could not be read")?;
@@ -3134,7 +3134,7 @@ mod live {
             .filter(|h| *h > 0.0)
             .ok_or("no page height")?;
         let want =
-            parse_hex(asked["colour"].as_str().unwrap_or("")).ok_or("no colour to look for")?;
+            parse_hex(asked["color"].as_str().unwrap_or("")).ok_or("no color to look for")?;
         let mut seen = Vec::new();
         let mut matched = true;
         for p in asked["points"].as_array().cloned().unwrap_or_default() {
@@ -3151,7 +3151,7 @@ mod live {
                 .zip(want.iter())
                 .all(|(a, b)| (*a as i32 - *b as i32).abs() <= 24);
             matched &= close;
-            seen.push(json!({ "what": p["what"], "colour": format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]), "close": close }));
+            seen.push(json!({ "what": p["what"], "color": format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]), "close": close }));
         }
         Ok((matched && !seen.is_empty(), seen, [width, height]))
     }
@@ -3275,7 +3275,7 @@ mod refusal_tests {
         }
         let scratch: PathBuf = std::env::temp_dir().join("termpaper-harness-smoke-1");
         assert_eq!(refusal(Some(&scratch), &defaults), None);
-        // A neighbour whose name only starts the same is apart.
+        // A neighbor whose name only starts the same is apart.
         assert_eq!(
             refusal(
                 Some(Path::new(&format!("{}-2", defaults[0].display()))),

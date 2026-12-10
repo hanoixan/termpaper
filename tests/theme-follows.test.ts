@@ -15,7 +15,7 @@ describe('ui.theme: the chrome and background follow Light and Dark', () => {
     expect(themeNotFollowing(dark, light)).toEqual([]);
   });
 
-  it('fails a strip left in the desktop\'s colour in the other mode (the WSL fault)', () => {
+  it('fails a strip left in the desktop\'s color in the other mode (the WSL fault)', () => {
     // Dark forced on a light Yaru desktop: the strip, its buttons and the background stayed as in Light.
     const stuck: ThemeReading = { ...light, scheme: dark.scheme };
     expect(themeNotFollowing(stuck, light)).toEqual(['bar', 'button', 'background']);
@@ -28,7 +28,7 @@ describe('ui.theme: the chrome and background follow Light and Dark', () => {
     expect(themeNotFollowing({ ...dark, background: light.background, scheme: light.scheme }, light)).toEqual([]);
   });
 
-  it('lets Windows give one title bar colour for both modes, but nowhere else', () => {
+  it('lets Windows give one title bar color for both modes, but nowhere else', () => {
     const accent = { bar: '#0078d4', button: 'rgb(255, 255, 255)', platform: '#0078d4' };
     expect(themeNotFollowing({ ...dark, ...accent, windows: true }, { ...light, ...accent, windows: true })).toEqual([]);
     expect(themeNotFollowing({ ...dark, ...accent }, { ...light, ...accent })).toEqual(['bar', 'button']);

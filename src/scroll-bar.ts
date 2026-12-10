@@ -371,7 +371,7 @@ export class PaneScrollBar {
     el.addEventListener('pointerenter', () => this.state.enter(), { signal });
     el.addEventListener('pointerleave', () => this.state.leave(), { signal });
     el.addEventListener('pointerdown', (e) => this.press(e), { signal });
-    // The engine's mouse press, which a cancelled pointerdown does not stop: no selection, no focus moved,
+    // The engine's mouse press, which a canceled pointerdown does not stop: no selection, no focus moved,
     // and not the terminal's (it would select, or report the press to a program reading the mouse).
     for (const type of ['mousedown', 'mouseup', 'click', 'dblclick'] as const) {
       el.addEventListener(type, (e) => {

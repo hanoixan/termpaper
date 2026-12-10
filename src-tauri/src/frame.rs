@@ -282,7 +282,7 @@ pub fn set_inner_size(window: &tauri::WebviewWindow, width: f64, height: f64) ->
 }
 
 /// Windows: sets the frame's backdrop under the strip, Mica (`DWMSBT_MAINWINDOW`) or the system's choice
-/// (`DWMSBT_AUTO`: the frame's colour). Nothing in Termpaper's frame, nor elsewhere.
+/// (`DWMSBT_AUTO`: the frame's color). Nothing in Termpaper's frame, nor elsewhere.
 pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
     #[cfg(windows)]
     if system() {
@@ -327,7 +327,7 @@ pub fn resize_from_top(window: &tauri::WebviewWindow, corner: bool) {
     }
 }
 
-/// Windows: the theme changed: each window's caption takes the title row's colour again
+/// Windows: the theme changed: each window's caption takes the title row's color again
 /// (`windows::paint_caption`), on the main thread. Nothing in Termpaper's frame.
 #[cfg(windows)]
 pub fn title_row_changed(app: &tauri::AppHandle) {
@@ -841,11 +841,11 @@ mod windows {
     }
 
     /// Gives DWM's caption, which shows under the strip and behind DWM's buttons, the title row's one
-    /// colour (chrome.rs `windows_title_row`), whether the window is active or not: left to itself, an
+    /// color (chrome.rs `windows_title_row`), whether the window is active or not: left to itself, an
     /// active window's extended frame showed black in dark mode (hand check 3). With Mica, DWM's own.
-    /// Fails before Windows 11 (no caption colour), where DWM's own stays.
+    /// Fails before Windows 11 (no caption color), where DWM's own stays.
     pub fn paint_caption(hwnd: isize) {
-        let colour = if MICA.load(std::sync::atomic::Ordering::Relaxed) {
+        let color = if MICA.load(std::sync::atomic::Ordering::Relaxed) {
             DWMWA_COLOR_DEFAULT
         } else {
             let crate::chrome::Rgb(r, g, b) = crate::chrome::windows_title_row_now();
@@ -856,7 +856,7 @@ mod windows {
             DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_CAPTION_COLOR,
-                &colour,
+                &color,
                 std::mem::size_of::<u32>() as u32,
             );
         }
@@ -867,7 +867,7 @@ mod windows {
         std::sync::Mutex::new(None);
 
     /// DWM's frame under the strip, in physical px for the window's DPI: the caption buttons' strip, or the
-    /// one the page's tabs want where that is taller (so Mica, or the frame's colour, is under all of it);
+    /// one the page's tabs want where that is taller (so Mica, or the frame's color, is under all of it);
     /// none while the bar hides (full screen mode, `set_bar_hidden`): the wanted strip again once it is back.
     fn extend_frame(hwnd: isize) {
         let scale = f64::from(dpi(hwnd)) / 96.0;
@@ -1434,7 +1434,7 @@ mod windows {
     /// DefWindowProc's tracking of one (a loop that holds the window's thread until the button is up):
     /// the buttons' rect read off the screen (where the window shows there), then a hover over each
     /// button and a press on minimize that slides off (WM_NCMOUSEMOVE, WM_NCLBUTTONDOWN, a move off),
-    /// posted as input is, then the rect read again. `changed`: the share of the rect whose colour moved
+    /// posted as input is, then the rect read again. `changed`: the share of the rect whose color moved
     /// by more than 24 in a channel (null where another window covers the buttons). The caller then sees
     /// whether the window's thread still runs its loop, and `release_buttons` ends any tracking.
     #[cfg(feature = "dev-harness")]
@@ -1505,8 +1505,8 @@ mod windows {
         let lp = |p: Point| ((p.y as u16 as isize) << 16) | (p.x as u16 as isize);
         let third = (b.right - b.left) / 3;
         let mid_y = (b.top.max(0) + b.bottom) / 2;
-        let centre = screen_at((b.left + b.right) / 2, mid_y);
-        let shows = unsafe { GetAncestor(WindowFromPoint(centre), GA_ROOT) } == hwnd;
+        let center = screen_at((b.left + b.right) / 2, mid_y);
+        let shows = unsafe { GetAncestor(WindowFromPoint(center), GA_ROOT) } == hwnd;
         // The rect off the screen in one copy, as BGRA (a pixel at a time off the screen is slow).
         let read = || -> Vec<u32> {
             let (top, bottom) = (screen_at(0, b.top.max(0)).y, screen_at(0, b.bottom).y);
@@ -1558,9 +1558,9 @@ mod windows {
             PostMessageW(hwnd, WM_NCMOUSEMOVE, 2, lp(screen_at(b.left - 40, mid_y)));
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
-        // Each third of the rect (minimize, maximize, close): the share that changed, and its mean colour
+        // Each third of the rect (minimize, maximize, close): the share that changed, and its mean color
         // before and after (DWM's own hover or pressed look changes a button's middle; old-style buttons
-        // paint grey faces and edges).
+        // paint gray faces and edges).
         let (w_px, h_px) = {
             let (top, bottom) = (screen_at(0, b.top.max(0)).y, screen_at(0, b.bottom).y);
             let (left, right) = (screen_at(b.left, 0).x, screen_at(b.right, 0).x);
@@ -1603,8 +1603,8 @@ mod windows {
                 })
             })
             .collect();
-        // Old-style buttons paint their face in COLOR_BTNFACE: the share of the rect that is that colour
-        // after and was not before (DWM's own hover and pressed looks are other colours, and come and go
+        // Old-style buttons paint their face in COLOR_BTNFACE: the share of the rect that is that color
+        // after and was not before (DWM's own hover and pressed looks are other colors, and come and go
         // with the real mouse too, so a plain change would not tell them apart).
         #[link(name = "user32")]
         extern "system" {
@@ -1813,7 +1813,7 @@ mod windows {
         let kind = if on { DWMSBT_MAINWINDOW } else { DWMSBT_AUTO };
         MICA.store(on, std::sync::atomic::Ordering::Relaxed);
         paint_caption(hwnd.0 as isize);
-        // Fails before Windows 11 22H2 (no backdrops): the frame's colour stays.
+        // Fails before Windows 11 22H2 (no backdrops): the frame's color stays.
         unsafe {
             DwmSetWindowAttribute(
                 hwnd.0 as isize,

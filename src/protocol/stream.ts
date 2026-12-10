@@ -2,7 +2,7 @@
  * Pre-parser that intercepts Termpaper OSC sequences from the PTY byte
  * stream before they reach xterm.js: the output parser of RFC 2.7.
  *
- * It recognises ESC ] 1338 ; <body> BEL (or ESC \) and nothing else. It is
+ * It recognizes ESC ] 1338 ; <body> BEL (or ESC \) and nothing else. It is
  * a state machine in the ECMA-48 / DEC parser model:
  * - CAN or SUB inside a message cancels it (the byte is consumed);
  * - ESC followed by anything but `\` cancels it, and starts a new escape

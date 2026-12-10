@@ -68,7 +68,7 @@ back to its own window, at best. What is left, in order:
    `MasterPty` over the pipes: reads, writes, and resize as a `PTY_SIGNAL_RESIZE_WINDOW` message on the
    signal pipe. Implement `Child` over the client process handle. The window then opens through
    `spawn::app`, as `-W` does, with a new kind of pending request that carries the pty in place of a command.
-3. **Marshalling.** `ITerminalHandoff3` and `IConsoleHandoff` carry `system_handle` parameters, so they need
+3. **Marshaling.** `ITerminalHandoff3` and `IConsoleHandoff` carry `system_handle` parameters, so they need
    the MIDL proxy/stub (`OpenConsoleProxy.dll`). The ConPTY NuGet package does not ship it. On this machine
    neither IID is in the classic registry (`HKCR\Interface`); Windows Terminal (1.25, installed) registers
    its proxy only in its MSIX manifest. To check: whether COM finds that packaged proxy for an unpackaged

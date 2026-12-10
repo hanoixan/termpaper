@@ -294,7 +294,7 @@ describe('the dev harness bridge: input to pages (RFC 7.4)', () => {
     expect(heard).toEqual([true, false]);
   });
 
-  it('ui.barMarker paints the bar the marker colour and takes it off again', async () => {
+  it('ui.barMarker paints the bar the marker color and takes it off again', async () => {
     const { tabs, out } = fixture();
     const bar = document.createElement('div');
     bar.id = 'titlebar';

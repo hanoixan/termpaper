@@ -71,12 +71,12 @@ export async function drawHtml(): Promise<SceneResult> {
   }
 }
 
-/** A 16 × 16 PNG of one colour, made by this window's canvas. */
-async function png(colour: string): Promise<Uint8Array> {
+/** A 16 × 16 PNG of one color, made by this window's canvas. */
+async function png(color: string): Promise<Uint8Array> {
   const c = document.createElement('canvas');
   c.width = c.height = 16;
   const g = c.getContext('2d')!;
-  g.fillStyle = colour;
+  g.fillStyle = color;
   g.fillRect(0, 0, 16, 16);
   const blob = await new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png'));
   return new Uint8Array(await blob.arrayBuffer());

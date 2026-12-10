@@ -38,7 +38,7 @@ interface PanelPlatform {
   /** The window's opacity can be set and shows (window_platform): its slider is left out otherwise. */
   windowOpacity: boolean;
   /**
-   * The window has the system's frame (src/frame.ts): its strip is in the system's colour, so Window
+   * The window has the system's frame (src/frame.ts): its strip is in the system's color, so Window
    * chrome color is off.
    */
   systemFrame?: boolean;
@@ -93,7 +93,7 @@ export class SettingsPanel {
   private onChanged: SettingChanged;
   /** Settings > Keyboard. */
   private keyboard: KeyboardSettings | null = null;
-  /** The checkboxes, sliders and colour pickers, by setting. */
+  /** The checkboxes, sliders and color pickers, by setting. */
   private controls: Partial<Record<keyof Settings, HTMLInputElement>> = {};
   /** The drop-down lists, by setting. */
   private selects: Partial<Record<keyof Settings, HTMLSelectElement>> = {};
@@ -232,7 +232,7 @@ export class SettingsPanel {
     this.addSlider(font, 'fontSize', 'Font size', 8, 32, 1, px);
     this.addSlider(font, 'terminalPadding', 'Terminal padding', 0, 32, 1, px);
 
-    // The colours: the text's, the background's, then the overrides of the text's.
+    // The colors: the text's, the background's, then the overrides of the text's.
     const colors = this.addGroup('colors', 'Colors');
     this.addColorPicker(colors, 'defaultTextColor', 'Default text color');
     this.addColorPicker(colors, 'backgroundColor', 'Background color');
@@ -297,7 +297,7 @@ export class SettingsPanel {
     ]);
 
     // The window: its theme (System, Light or Dark, live: theme.ts), its opacity, where it can be made
-    // see-through, its frame (Termpaper's or the system's, read at start), and its chrome's colour (the
+    // see-through, its frame (Termpaper's or the system's, read at start), and its chrome's color (the
     // platform's until set here; always, in the system's frame).
     const win = this.addGroup('window', 'Window');
     this.addSelect(win, 'theme', 'Theme', [...THEME_SETTINGS]);
@@ -986,7 +986,7 @@ export class SettingsPanel {
   }
 
   /**
-   * The title bar row's colour (`windowChromeColor`, src/chrome.ts): while it is not set the picker shows
+   * The title bar row's color (`windowChromeColor`, src/chrome.ts): while it is not set the picker shows
    * the platform's, its System button dim; once set, that button gives it the platform's back (unset).
    */
   private addChromeColorPicker(parent: HTMLElement): void {
@@ -1000,7 +1000,7 @@ export class SettingsPanel {
     const input = document.createElement('input');
     input.type = 'color';
     input.className = 'settings-color';
-    // Off in the system's frame, whose strip has the system's colour.
+    // Off in the system's frame, whose strip has the system's color.
     const off = !!this.platform.systemFrame;
     input.disabled = off;
     if (off) lbl.classList.add('settings-dimmed');

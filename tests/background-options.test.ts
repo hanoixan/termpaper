@@ -67,7 +67,7 @@ describe('a background page\'s options', () => {
     ]);
     expect(params.map((p) => p.id)).toEqual(['lat', 'shape', 'tint', 'on']);
     expect(params[1]!.options).toEqual([{ value: 'a', label: 'a' }, { value: 'b', label: 'Bee' }]);
-    expect(params[2]!.type).toBe('colour');
+    expect(params[2]!.type).toBe('color');
     expect(params[3]!.live).toBe(true);
     expect(parseManifest(null)).toEqual([]);
   });
@@ -112,7 +112,7 @@ describe('the page options area', () => {
   it('keeps an open choice while the panel is shown again unchanged (the window\'s focus going to its list), so a pick other than the first is saved', async () => {
     invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === 'background_page_manifest'
       ? [{ id: 'mode', label: 'Pattern', type: 'choice', options: [{ value: 'xy', label: 'X-Y figure' }, { value: 'wave', label: 'Waveform' }, { value: 'knot', label: 'Lissajous knot' }], default: 'xy', live: true },
-        { id: 'tint', label: 'Tint', type: 'colour' }]
+        { id: 'tint', label: 'Tint', type: 'color' }]
       : null));
     const area = new PageOptionsArea((address, o) => { saved = withOptions(saved, address, o); }, (address) => optionsOf(saved, address));
     document.body.appendChild(area.element);
@@ -120,15 +120,15 @@ describe('the page options area', () => {
     await flush();
     await flush();
     const select = area.element.querySelector<HTMLSelectElement>('select[data-page-option="mode"]')!;
-    const colour = area.element.querySelector<HTMLInputElement>('input[data-page-option="tint"]')!;
+    const color = area.element.querySelector<HTMLInputElement>('input[data-page-option="tint"]')!;
     expect(select.value).toBe('xy');
     // Its list opens: on KDE the window loses its focus to it, and Settings is shown again with nothing
-    // changed (as at every change of the window's focus). The open list and the colour's dialog stay.
+    // changed (as at every change of the window's focus). The open list and the color's dialog stay.
     select.focus();
     area.show('C:/bg/sky.html');
     area.show('C:/bg/sky.html');
     expect(select.isConnected).toBe(true);
-    expect(colour.isConnected).toBe(true);
+    expect(color.isConnected).toBe(true);
     select.value = 'knot';
     select.dispatchEvent(new Event('change'));
     expect(saved['C:/bg/sky.html']).toEqual({ values: { mode: 'knot' } });

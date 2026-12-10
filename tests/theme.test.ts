@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 
 import { invoke } from '@tauri-apps/api/core';
-import { applyChrome, chromeColour, contrast, MIN_TEXT_CONTRAST, PALETTE_BAR, parseHex, platformChrome, setPlatformChrome } from '../src/chrome';
+import { applyChrome, chromeColor, contrast, MIN_TEXT_CONTRAST, PALETTE_BAR, parseHex, platformChrome, setPlatformChrome } from '../src/chrome';
 import { FRAME_COLOR_SCHEME_META, frameColorScheme, onThemeMode, setThemeMode, TEXT_PAIRS, themeMode, themeSettingOf } from '../src/theme';
 import { LATTE, parseColorScheme, schemeFor, XTERM_ANSI } from '../src/color-scheme';
 import { computeTerminalTheme, defaultSetting, getSettings, loadSettings, parseSettings, shownBackgroundColor, updateSetting } from '../src/settings';
@@ -26,12 +26,12 @@ function palettes(): { dark: Map<string, string>; light: Map<string, string> } {
   return { dark, light };
 }
 
-/** A token's colour, through its `var()`s. */
-function colourOf(palette: Map<string, string>, name: string): [number, number, number] {
+/** A token's color, through its `var()`s. */
+function colorOf(palette: Map<string, string>, name: string): [number, number, number] {
   let value = palette.get(name);
   for (let i = 0; i < 8 && value?.startsWith('var('); i++) value = palette.get(/var\(--tp-([\w-]+)\)/.exec(value)![1]!);
   const rgb = value ? parseHex(value) : null;
-  if (!rgb) throw new Error(`--tp-${name} is not a #rrggbb colour: ${value}`);
+  if (!rgb) throw new Error(`--tp-${name} is not a #rrggbb color: ${value}`);
   return rgb;
 }
 
@@ -40,19 +40,19 @@ describe('the two palettes (tokens.css)', () => {
 
   it.each([['dark', dark], ['light', light]] as const)('every text and background pair reads at WCAG AA in the %s palette', (_, palette) => {
     for (const [text, background] of TEXT_PAIRS) {
-      const ratio = contrast(colourOf(palette, text), colourOf(palette, background));
+      const ratio = contrast(colorOf(palette, text), colorOf(palette, background));
       expect(ratio, `--tp-${text} on --tp-${background}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
     }
   });
 
   it('the light palette is Catppuccin Latte\'s, the dark one Mocha\'s, each with its own translucent tokens', () => {
-    expect(colourOf(dark, 'base')).toEqual(parseHex('#1e1e2e'));
-    expect(colourOf(light, 'base')).toEqual(parseHex('#eff1f5'));
-    expect(colourOf(light, 'text')).toEqual(parseHex('#4c4f69'));
-    // The bar colour the chrome falls back to is each palette's mantle.
-    expect(colourOf(dark, 'mantle')).toEqual(parseHex(PALETTE_BAR.dark));
-    expect(colourOf(light, 'mantle')).toEqual(parseHex(PALETTE_BAR.light));
-    // What was a hard-coded Mocha colour is a token each palette has its own value of.
+    expect(colorOf(dark, 'base')).toEqual(parseHex('#1e1e2e'));
+    expect(colorOf(light, 'base')).toEqual(parseHex('#eff1f5'));
+    expect(colorOf(light, 'text')).toEqual(parseHex('#4c4f69'));
+    // The bar color the chrome falls back to is each palette's mantle.
+    expect(colorOf(dark, 'mantle')).toEqual(parseHex(PALETTE_BAR.dark));
+    expect(colorOf(light, 'mantle')).toEqual(parseHex(PALETTE_BAR.light));
+    // What was a hard-coded Mocha color is a token each palette has its own value of.
     for (const token of ['content-button', 'speaker', 'dim', 'faint', 'shadow', 'page-focus', 'color-scheme']) {
       expect(light.get(token), token).toBeDefined();
       expect(light.get(token), token).not.toBe(dark.get(token));
@@ -60,7 +60,7 @@ describe('the two palettes (tokens.css)', () => {
     expect([dark.get('color-scheme'), light.get('color-scheme')]).toEqual(['dark', 'light']);
   });
 
-  it('no stylesheet has a colour of its own: each is a token', () => {
+  it('no stylesheet has a color of its own: each is a token', () => {
     for (const file of ['settings', 'dialogs', 'menus', 'panes', 'pane-header', 'tab-status', 'base']) {
       const css = readFileSync(resolve(__dirname, `../src/styles/${file}.css`), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
       expect(css.match(/#[0-9a-f]{3,8}\b|rgba?\(/gi), file).toBeNull();
@@ -89,10 +89,10 @@ describe('the mode (theme.ts)', () => {
     // The OS goes light: its light title bar and the mode, as theme.rs sends them; then dark again.
     setPlatformChrome({ active: '#f3f3f3', inactive: '#f3f3f3', theme: 'light' });
     expect(document.documentElement.dataset.theme).toBe('light');
-    expect(chromeColour({})).toBe('#f3f3f3');
+    expect(chromeColor({})).toBe('#f3f3f3');
     setPlatformChrome({ active: '#202020', inactive: '#202020', theme: 'dark' });
     expect(document.documentElement.dataset.theme).toBe('dark');
-    expect(chromeColour({})).toBe('#202020');
+    expect(chromeColor({})).toBe('#202020');
     expect(heard.mock.calls).toEqual([['light'], ['dark']]);
     // The same mode again is no change.
     setPlatformChrome({ active: '#2b2b2b', theme: 'dark' });
@@ -100,13 +100,13 @@ describe('the mode (theme.ts)', () => {
     stop();
   });
 
-  it('takes the palette\'s bar where the platform has no colour for a forced mode, and the setting\'s colour over all', () => {
+  it('takes the palette\'s bar where the platform has no color for a forced mode, and the setting\'s color over all', () => {
     setPlatformChrome({ active: null, inactive: null, theme: 'light' });
     expect(platformChrome()).toEqual({ active: PALETTE_BAR.light, inactive: PALETTE_BAR.light });
-    expect(chromeColour({ windowChromeColor: '#336699' })).toBe('#336699');
+    expect(chromeColor({ windowChromeColor: '#336699' })).toBe('#336699');
     applyChrome({});
     expect(document.documentElement.style.getPropertyValue('--tp-chrome-bar')).toBe(PALETTE_BAR.light);
-    // A colour that is no colour, with no mode, is not taken (as before the theme).
+    // A color that is no color, with no mode, is not taken (as before the theme).
     setPlatformChrome({ active: 'oops' });
     expect(platformChrome().active).toBe(PALETTE_BAR.light);
   });
@@ -124,7 +124,7 @@ describe('the mode (theme.ts)', () => {
   });
 });
 
-describe('the panes\' colour scheme (color-scheme.ts)', () => {
+describe('the panes\' color scheme (color-scheme.ts)', () => {
   const defaults = { backgroundColor: '#1e1e2e', defaultTextColor: '#ffffff' };
   const dark = { background: '#1e1e2e', foreground: '#ffffff', ansi: XTERM_ANSI };
 
@@ -157,7 +157,7 @@ describe('the panes\' colour scheme (color-scheme.ts)', () => {
     expect(parseColorScheme({ light: { background: '#ffffff', foreground: '#000000' } })).toBeUndefined();
   });
 
-  it('Latte\'s text and colours read on its background', () => {
+  it('Latte\'s text and colors read on its background', () => {
     const bg = parseHex(LATTE.background)!;
     expect(contrast(parseHex(LATTE.foreground)!, bg)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
   });

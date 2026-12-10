@@ -473,7 +473,7 @@
     {
       "id": "sound-hidden",
       "title": "Hidden, the page pauses and the capture stops",
-      "text": "The window taken for minimised (as main.ts does after a resize): the page draws nothing, its runtime holds its animations, the window no longer wants sound and the capture stops. Shown again, both come back.",
+      "text": "The window taken for minimized (as main.ts does after a resize): the page draws nothing, its runtime holds its animations, the window no longer wants sound and the capture stops. Shown again, both come back.",
       "kind": "auto",
       "run": [
         {
@@ -652,7 +652,7 @@
       "watches": [
         "src-tauri/src/system_sound.rs"
       ],
-      "title": "Loud and quiet music give the pages the same range: the sound is levelled before its bands are made",
+      "title": "Loud and quiet music give the pages the same range: the sound is leveled before its bands are made",
       "text": "The made-up music at its own level, then 30 dB quieter (level 0.03), each heard for 5 s: the automatic gain turns the loud one down and the quiet one up (gainDb below 0, then above), and the windows are given bands of the same range from both (the mean of every band over the last 2 s, bandsMean, 0.2 to 0.32 each time; without the gain the quiet music's would be about 0.12, the loud one's 0.39), and the same loudness (levelMean, 0.3 to 0.48). The murmuration hears both. Then the music at its own level again.",
       "kind": "auto",
       "run": [
@@ -4671,7 +4671,7 @@
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "Behind the pane: coloured streams of points flowing over a shape that slowly changes.",
+      "verify": "Behind the pane: colored streams of points flowing over a shape that slowly changes.",
       "shots": {
         "windows": "main"
       }
@@ -5197,7 +5197,7 @@
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "Behind the pane: coloured paper planes or cranes over a dithered coast and mountains, in 256-colour pixel art, jerkily.",
+      "verify": "Behind the pane: colored paper planes or cranes over a dithered coast and mountains, in 256-color pixel art, jerkily.",
       "shots": {
         "windows": "main"
       }
@@ -5461,7 +5461,7 @@
           "expect": "\"matches\":true"
         }
       ],
-      "verify": "Behind the pane: a still gradient of its window’s own kind and colours, smooth and unbanded.",
+      "verify": "Behind the pane: a still gradient of its window’s own kind and colors, smooth and unbanded.",
       "shots": {
         "windows": "main"
       }
@@ -12763,7 +12763,7 @@
     {
       "id": "by-hand-sound",
       "title": "By hand: the sound-reactive pages follow the system's own sound",
-      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (the harness's made-up sound is off: with nothing playing, every page hears silence) (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the low, middle or high bands against the others) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. The fireflies flash together on the beat and drift apart after it; the murmuration splits in two on a long bass passage and comes together again, never losing a bird; each star group lights in turn on the beats. In the ant farm a kick scatters the ants of a tunnel, which gather again, and a hi-hat sends a relay of foragers on; a long loud passage brings a swarm of workers out onto the surface, going back in as it ends. In civilization a beat lights a district and sends a surge of traffic through it; a long loud passage brings lanterns and fireworks over the city (bonfires before the age of gunpowder). Play the same music very quietly, then loud: after a few seconds each page reacts about as much to the one as to the other (the sound is levelled before its bands are made). Lower a page's Sound strength from 1 a step at a time: each step looks about as much weaker as the one before, down to faint at 0.1; at 0 it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
+      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (the harness's made-up sound is off: with nothing playing, every page hears silence) (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the low, middle or high bands against the others) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. The fireflies flash together on the beat and drift apart after it; the murmuration splits in two on a long bass passage and comes together again, never losing a bird; each star group lights in turn on the beats. In the ant farm a kick scatters the ants of a tunnel, which gather again, and a hi-hat sends a relay of foragers on; a long loud passage brings a swarm of workers out onto the surface, going back in as it ends. In civilization a beat lights a district and sends a surge of traffic through it; a long loud passage brings lanterns and fireworks over the city (bonfires before the age of gunpowder). Play the same music very quietly, then loud: after a few seconds each page reacts about as much to the one as to the other (the sound is leveled before its bands are made). Lower a page's Sound strength from 1 a step at a time: each step looks about as much weaker as the one before, down to faint at 0.1; at 0 it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
       "kind": "manual",
       "run": [
         {
@@ -12802,9 +12802,9 @@
     },
     {
       "id": "cost",
-      "title": "The costliest pages' CPU, and none while minimised",
+      "title": "The costliest pages' CPU, and none while minimized",
       "kind": "auto",
-      "text": "Each of the costliest pages (the plant, the aquarium, civilization, the fractal flight, the night city flight, the gyroid) picked through Browse... and drawing: Termpaper's CPU (Windows: its job, the app with its web view's processes and its shells; Linux: its process group, the app and its web processes) over 4 s is under 60% of a core on Windows, at the default quality (on Linux it is read for the log: WSLg and VMs draw WebGL in software). Minimised (Windows), under 5%. Each reading is in the log, for comparing runs. Not on macOS, where the web view's processes are not Termpaper's to count.",
+      "text": "Each of the costliest pages (the plant, the aquarium, civilization, the fractal flight, the night city flight, the gyroid) picked through Browse... and drawing: Termpaper's CPU (Windows: its job, the app with its web view's processes and its shells; Linux: its process group, the app and its web processes) over 4 s is under 60% of a core on Windows, at the default quality (on Linux it is read for the log: WSLg and VMs draw WebGL in software). Minimized (Windows), under 5%. Each reading is in the log, for comparing runs. Not on macOS, where the web view's processes are not Termpaper's to count.",
       "run": [
         {
           "method": "settings.set",

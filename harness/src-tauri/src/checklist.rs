@@ -88,8 +88,8 @@ pub const TERMPAPER_METHODS: [&str; 129] = [
     "app.checkClipboard",
     "app.editSelectAll",
     "pane.menuMuted",
-    "pane.colours",
-    "pane.colourState",
+    "pane.colors",
+    "pane.colorState",
     "pane.record",
     "pane.cells",
     "ui.askPermission",
@@ -678,7 +678,7 @@ mod tests {
             ),
             (
                 list(
-                    json!([{ "id": "a", "title": "T", "text": "x", "kind": "manual", "colour": 1 }]),
+                    json!([{ "id": "a", "title": "T", "text": "x", "kind": "manual", "color": 1 }]),
                 ),
                 "unknown field",
             ),

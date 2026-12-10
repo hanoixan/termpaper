@@ -6,7 +6,7 @@
  *   after the release, moves (with or without the button held) change nothing,
  *   and the next slider pressed is the one that moves.
  * - A double click on a slider gives it its default.
- * - Its search, typed, shows only the settings it finds ("colour" finds the colors), a divider between
+ * - Its search, typed, shows only the settings it finds ("color" finds the colors), a divider between
  *   sections, and Esc in it clears it, the panel staying open.
  * - It takes the keyboard as it opens; its X and Esc close it and give the keyboard back to the pane
  *   that had it, and that Esc never reaches the shell.
@@ -107,12 +107,12 @@ export async function settingsPanel(ctx: Ctx): Promise<SceneResult> {
       const dividers = () => [...document.querySelectorAll<HTMLElement>('.settings-panel .settings-separator')].filter((el) => el.getClientRects().length > 0).length;
       const all = shownLabels().length;
       await input.click(search);
-      await input.type('colour');
+      await input.type('color');
       await until(() => shownLabels().length < all || null, 'the search to leave settings out', 3000, 50);
       const found = shownLabels();
-      c.note(`"colour" finds ${JSON.stringify(found)}, ${dividers()} divider(s)`);
-      c.ok(found.includes('Background color') && found.includes('Window chrome color') && !found.includes('Font size'), `"colour" found ${JSON.stringify(found)}`);
-      c.ok(dividers() === 1, `${dividers()} dividers between what "colour" found in two sections`);
+      c.note(`"color" finds ${JSON.stringify(found)}, ${dividers()} divider(s)`);
+      c.ok(found.includes('Background color') && found.includes('Window chrome color') && !found.includes('Font size'), `"color" found ${JSON.stringify(found)}`);
+      c.ok(dividers() === 1, `${dividers()} dividers between what "color" found in two sections`);
       await input.key('Escape');
       await until(() => shownLabels().length === all || null, 'every setting again after Esc', 3000, 50);
       c.ok(panelOpen() && search.value === '', 'Esc in the search with a phrase closed the panel, or left the phrase');

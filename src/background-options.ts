@@ -20,7 +20,7 @@ export type ParamValue = number | string | boolean;
 interface PageParam {
   id: string;
   label: string;
-  type: 'range' | 'choice' | 'colour' | 'switch';
+  type: 'range' | 'choice' | 'color' | 'switch';
   min?: number;
   max?: number;
   step?: number;
@@ -200,9 +200,9 @@ export function parseManifest(raw: unknown): PageParam[] {
   for (const item of raw.slice(0, 32)) {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
-    const type = r.type === 'color' ? 'colour' : r.type;
+    const type = r.type === 'color' ? 'color' : r.type;
     if (typeof r.id !== 'string' || !ID.test(r.id) || seen.has(r.id) || typeof r.label !== 'string') continue;
-    if (type !== 'range' && type !== 'choice' && type !== 'colour' && type !== 'switch') continue;
+    if (type !== 'range' && type !== 'choice' && type !== 'color' && type !== 'switch') continue;
     const p: PageParam = { id: r.id, label: r.label.slice(0, 80), type };
     if (type === 'range') {
       if (typeof r.min !== 'number' || typeof r.max !== 'number' || !(r.max > r.min)) continue;
@@ -341,7 +341,7 @@ export class PageOptionsArea {
     const own = this.address ? this.current(this.address) : {};
     const base = this.address ? this.inherited(this.address) : {};
     // Drawn again only when what it shows has changed. The panel is shown again at every change of the
-    // settings and of the window's focus, and a choice's list or a colour's dialog takes the window's focus
+    // settings and of the window's focus, and a choice's list or a color's dialog takes the window's focus
     // as it opens (KDE): drawn again then, the open control was thrown away and the pick never reached it.
     const shows = JSON.stringify([this.address, this.params, own, base]);
     if (shows === this.shown) return;
@@ -444,13 +444,13 @@ export class PageOptionsArea {
       select.value = String(value ?? p.options![0]!.value);
       select.addEventListener('change', () => put(select.value));
       input = select;
-    } else if (p.type === 'colour') {
-      const colour = document.createElement('input');
-      colour.type = 'color';
-      colour.className = 'settings-color';
-      colour.value = typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : '#ffffff';
-      colour.addEventListener('change', () => put(colour.value));
-      input = colour;
+    } else if (p.type === 'color') {
+      const color = document.createElement('input');
+      color.type = 'color';
+      color.className = 'settings-color';
+      color.value = typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : '#ffffff';
+      color.addEventListener('change', () => put(color.value));
+      input = color;
     } else {
       const box = document.createElement('input');
       box.type = 'checkbox';

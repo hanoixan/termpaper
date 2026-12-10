@@ -228,20 +228,20 @@ export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
   const frame = await c.step('the drop area shows', () => contentFrame(leaf, '#out'));
   if (!frame) return c.result();
   const r = frame.getBoundingClientRect();
-  const centre = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  const center = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   const shown = () => frameEval<string>(null, "(document.getElementById('out') || {}).textContent || null");
   // With Tauri's drop handler off (every window), a drop from the desktop is WebView2's own: a drag at the
   // renderer, as this one is. A real Explorer drag is still a person's check.
   const received = async () => ((await w.text(0)).match(/^drop-tiny\.txt {2}14 bytes/gm) ?? []).length;
   const before = await received();
-  await w.input.dropFiles(centre, [tiny]);
+  await w.input.dropFiles(center, [tiny]);
   await c.step('a file dropped on the content (a drag at the renderer) reaches the program',
     () => until(async () => (await received()) > before, 'the program to get the file', 10000, 100));
   const again = await received();
-  await w.input.dropFiles(centre, [tiny]);
+  await w.input.dropFiles(center, [tiny]);
   await c.step('a second drop reaches it too',
     () => until(async () => (await received()) > again, 'the program to get the file again', 10000, 100));
-  await w.input.dropFiles(centre, [seven]);
+  await w.input.dropFiles(center, [seven]);
   const progress = () => invoke<{ accepted: number; done: number }>('pty_input_progress', { sessionId: leaf.sessionId });
   const p0 = await progress();
   const t0 = performance.now();
@@ -249,7 +249,7 @@ export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
   const p1 = await progress();
   c.note(`the 7 MB drop: ${got ? `reached the program in ${Math.round(performance.now() - t0)} ms` : 'did not reach the program'}; ` +
     `input to the pty meanwhile ${p1.accepted - p0.accepted} bytes accepted, ${p1.done - p0.done} written`);
-  await w.input.dropFiles(centre, [eight]);
+  await w.input.dropFiles(center, [eight]);
   await c.step('an 8 MB file is refused, and the page says so', () =>
     until(() => shown().then((t) => (t && /too large/.test(t) ? t : null)), 'the page to say it is too large', 10000, 200));
   c.note(`the page shows: ${JSON.stringify((await shown()) ?? '')}`);
@@ -322,7 +322,7 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
   const [first, modal] = [frames[0]!, frames[1]!];
   const screenEl = t.element!.querySelector<HTMLElement>('.xterm-screen')!;
   const screen = () => screenEl.getBoundingClientRect();
-  const centre = (r: DOMRect) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  const center = (r: DOMRect) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
   const count = async (re: RegExp) => ((await w.text(0)).match(re) ?? []).length;
   const shown = (re: RegExp) => w.waitForBuffer(0, re, 10000);
   t.focus();
@@ -355,8 +355,8 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
   const area = record ? leaf.canvas.router?.areaOf(record) : null;
   c.ok(!!area, 'the canvas page is not on screen');
   if (area) {
-    const colours = await colourCount({ x: Math.round(area.right) - 28, y: Math.round(area.top) + 3, width: 24, height: Math.round(area.bottom - area.top) - 6 });
-    c.ok(colours <= 2, `the canvas page's background shows ${colours} colours: glyphs are drawn over it`);
+    const colors = await colorCount({ x: Math.round(area.right) - 28, y: Math.round(area.top) + 3, width: 24, height: Math.round(area.bottom - area.top) - 6 });
+    c.ok(colors <= 2, `the canvas page's background shows ${colors} colors: glyphs are drawn over it`);
   }
   await w.input.moveTo(outside(), false);
 
@@ -376,7 +376,7 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
   await sleep(700);
   c.ok(await count(/^heard wheel down/gm) === before, `turns begun outside the blue page reached it: ${(await count(/^heard wheel down/gm)) - before}`);
   before = await count(/^heard wheel down/gm);
-  await w.input.moveTo(centre(first.getBoundingClientRect()), false);
+  await w.input.moveTo(center(first.getBoundingClientRect()), false);
   await sleep(1000);
   c.ok(await count(/^heard wheel down/gm) === before, `the pointer coming over the blue page after turns outside brought it turns: ${(await count(/^heard wheel down/gm)) - before}`);
 
@@ -449,8 +449,8 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
   return c.result();
 }
 
-/** How many colours the screen shows in `clip` (client pixels). */
-async function colourCount(clip: { x: number; y: number; width: number; height: number }): Promise<number> {
+/** How many colors the screen shows in `clip` (client pixels). */
+async function colorCount(clip: { x: number; y: number; width: number; height: number }): Promise<number> {
   const png = await pixels(clip);
   const bytes = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
   const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
@@ -472,7 +472,7 @@ async function pixels(clip: { x: number; y: number; width: number; height: numbe
 }
 
 /**
- * Content under the text (RFC 8.4): masked.py places a page under a coloured bar. Its frame lies under the
+ * Content under the text (RFC 8.4): masked.py places a page under a colored bar. Its frame lies under the
  * pane's canvas, whose default background is transparent meanwhile; whatever is topmost where the page is, is its
  * shield (over the WebGL addon's link layer, a canvas at z-index 2 that took real presses before: focus.json
  * by-hand).

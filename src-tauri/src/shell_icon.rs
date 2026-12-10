@@ -2,7 +2,7 @@
 //! names no icon, or names one that cannot be used, shows one made here, never a generic one. Each is a
 //! 16×16 SVG in the style the shipped icons had: a rounded box in a fill, its border in a lighter tint,
 //! one glyph over it. Known shells (PowerShell, Windows PowerShell, Command Prompt, Bash, Zsh, Fish, and
-//! some common others) have their own glyph and colours, those of the icons once shipped for them; any
+//! some common others) have their own glyph and colors, those of the icons once shipped for them; any
 //! other is made from its name: its first word's first letter, a fill picked by a hash of the name from
 //! a palette, and a border picked by the hash too. Every glyph is at least WCAG AA (4.5:1) on its fill.
 //!
@@ -18,7 +18,7 @@ pub const DIR: &str = "shell-icons";
 /// A border round the box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Border {
-    /// A line in the border colour, as the shipped icons had.
+    /// A line in the border color, as the shipped icons had.
     Solid,
     /// No line: the fill alone.
     None,
@@ -35,7 +35,7 @@ pub struct Icon {
     pub glyph: String,
     pub fill: &'static str,
     pub stroke: &'static str,
-    /// The glyph's colour.
+    /// The glyph's color.
     pub ink: &'static str,
     pub border: Border,
     /// The box's corners round (2.5) or nearly square (0.75).
@@ -63,7 +63,7 @@ const PALETTE: [(&str, &str); 12] = [
 const WHITE: &str = "#ffffff";
 const BLACK: &str = "#111111";
 
-/// The glyphs: each drawn in `ink`, on `fill` (a cut-out in the glyph takes the fill's colour).
+/// The glyphs: each drawn in `ink`, on `fill` (a cut-out in the glyph takes the fill's color).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Glyph {
     /// `>_`: PowerShell's.
@@ -388,7 +388,7 @@ fn ink_on(fill: &str) -> &'static str {
     }
 }
 
-/// A `#rrggbb` colour's relative luminance (WCAG 2).
+/// A `#rrggbb` color's relative luminance (WCAG 2).
 fn luminance(hex: &str) -> f64 {
     let hex = hex.trim_start_matches('#');
     let channel = |i: usize| {
@@ -402,7 +402,7 @@ fn luminance(hex: &str) -> f64 {
     0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
 }
 
-/// The WCAG contrast ratio of two `#rrggbb` colours.
+/// The WCAG contrast ratio of two `#rrggbb` colors.
 pub fn contrast(a: &str, b: &str) -> f64 {
     let (la, lb) = (luminance(a), luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)

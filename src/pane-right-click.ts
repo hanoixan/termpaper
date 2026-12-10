@@ -9,7 +9,7 @@
  * - On macOS Ctrl+click is the right button, as the system has it, everywhere: a plain Ctrl+click is a right
  *   press, its moves a right drag and its release a right release, for the program and the pages alike (not
  *   a left one with Ctrl); Ctrl+Shift+click opens the menu.
- * - The keyboard's menu key, and Shift+F10 on Windows and Linux, open the menu centred in the pane, taking
+ * - The keyboard's menu key, and Shift+F10 on Windows and Linux, open the menu centered in the pane, taking
  *   the keys (split-view.ts, ahead of the keyboard modes' encoder: neither key reaches the program).
  *
  * Which of these a click is, is decided once, at its press: its press and its release go to the program
@@ -24,7 +24,7 @@ import { hidePaneMenu, paneMenuShown } from './pane-menu';
 import { relayFromUser } from './trusted';
 
 interface RightClickHost {
-  /** Opens the pane menu at `at`, or centred in the pane taking the keys (null: a menu key). */
+  /** Opens the pane menu at `at`, or centered in the pane taking the keys (null: a menu key). */
   openMenu(at: { x: number; y: number } | null): void;
   /** Whether Ctrl+click is the right button (macOS). */
   mac(): boolean;

@@ -43,16 +43,16 @@ export interface Settings {
    */
   theme: ThemeSetting;
   /**
-   * The panes' colour scheme (color-scheme.ts): one for both modes, or a pair `{ light, dark }`. Absent
+   * The panes' color scheme (color-scheme.ts): one for both modes, or a pair `{ light, dark }`. Absent
    * (the default), Background color and Default text color where either is set, else the default pair
-   * (Catppuccin Latte in the light mode, those two colours' defaults in the dark).
+   * (Catppuccin Latte in the light mode, those two colors' defaults in the dark).
    */
   colorScheme?: ColorSchemeSetting;
   backgroundColor: string;
   /** What is behind the panes: the image (`backgroundImagePath`), or a webpage (`backgroundPageUrl`). */
   backgroundType: BackgroundType;
   backgroundImagePath: string;
-  /** How much of the image or the page shows through the background colour, 0 to 100. */
+  /** How much of the image or the page shows through the background color, 0 to 100. */
   backgroundImageOpacity: number;
   /**
    * The background webpage (background-page.ts): a local page (a full path or a `file:` URL) or an
@@ -85,7 +85,7 @@ export interface Settings {
    */
   backgroundScreenSpace: boolean;
   defaultTextColor: string;
-  /** The colour overrides (Settings' Color override), on every colour the terminals draw (`terminalColorTransform`) and the background. */
+  /** The color overrides (Settings' Color override), on every color the terminals draw (`terminalColorTransform`) and the background. */
   overrideTemperature: number;
   overrideSaturation: number;
   /**
@@ -153,8 +153,8 @@ export interface Settings {
   /** The panes' scroll bar width in px, 2 to 16. Absent (the default), the platform's, clamped to that range. */
   scrollbarWidth?: number;
   /**
-   * The title bar row's colour, `#rrggbb` (src/chrome.ts). Absent (the default), the platform's own chrome
-   * colour, read at each start and followed as it changes.
+   * The title bar row's color, `#rrggbb` (src/chrome.ts). Absent (the default), the platform's own chrome
+   * color, read at each start and followed as it changes.
    */
   windowChromeColor?: string;
   /**
@@ -162,7 +162,7 @@ export interface Settings {
    * with the tab strip beside or below them. Read by the app at start: a change applies at the next start.
    */
   windowFrame: WindowFrame;
-  /** Windows, in the system's frame: Mica under the tab strip, else the frame's colour. */
+  /** Windows, in the system's frame: Mica under the tab strip, else the frame's color. */
   windowMica: boolean;
   /** Full screen mode (full-screen.ts): a maximized window hides its bar until the mouse is at its top edge. */
   hideBarWhenMaximized: boolean;
@@ -526,28 +526,28 @@ function applyAll(): void {
 function applyBackgroundColor(): void {
   const bg = shownBackgroundColor();
   const root = document.getElementById('termpaper-root');
-  // Over the background webpage the panes' root holds the colour the opacity leaves (`pageOverlay`), once,
+  // Over the background webpage the panes' root holds the color the opacity leaves (`pageOverlay`), once,
   // for every pane and the space between them; the panes themselves are clear.
   if (root) root.style.backgroundColor = pageShown ? pageOverlay() : bg;
   for (const leaf of document.querySelectorAll<HTMLElement>('.split-view-leaf')) {
     if (ownBackgrounds?.style(leaf)) continue;
-    leaf.style.backgroundColor = paneColour();
+    leaf.style.backgroundColor = paneColor();
   }
 }
 
 /**
  * The panes with a background of their own (pane-backdrop.ts): `style` styles a layer of such a pane (its
- * own, or its mini split's) and says so, false for a layer of the window's; `colour` is such a layer's
- * colour, null for the window's.
+ * own, or its mini split's) and says so, false for a layer of the window's; `color` is such a layer's
+ * color, null for the window's.
  */
-let ownBackgrounds: { style(layer: HTMLElement): boolean; colour(layer: Element): string | null } | null = null;
+let ownBackgrounds: { style(layer: HTMLElement): boolean; color(layer: Element): string | null } | null = null;
 
 export function setOwnBackgrounds(own: typeof ownBackgrounds): void {
   ownBackgrounds = own;
 }
 
-/** The background colour over a background, as much as `opacity` (0 to 100) leaves of it: an image's or a page's overlay. */
-export function overlayColour(opacity: number): string {
+/** The background color over a background, as much as `opacity` (0 to 100) leaves of it: an image's or a page's overlay. */
+export function overlayColor(opacity: number): string {
   const [r, g, b] = hexToRgb(shownBackgroundColor());
   return `rgba(${r},${g},${b},${1 - opacity / 100})`;
 }
@@ -575,16 +575,16 @@ export function applyInitial(): void {
 // Theme computation
 // ---------------------------------------------------------------------------
 
-/** The panes' colour scheme in the window's mode (color-scheme.ts `schemeFor`). */
+/** The panes' color scheme in the window's mode (color-scheme.ts `schemeFor`). */
 function terminalScheme(): ColorScheme {
   return schemeFor(current, themeMode(), DEFAULTS);
 }
 
 /**
- * The terminals' theme: the colours as chosen, before the colour overrides, which every terminal applies
- * to every colour it draws (`terminalColorTransform`): this theme's, the 256-colour palette, true colour,
+ * The terminals' theme: the colors as chosen, before the color overrides, which every terminal applies
+ * to every color it draws (`terminalColorTransform`): this theme's, the 256-color palette, true color,
  * and those a program sets (OSC 4, 10, 11, 12). So a change of the overrides leaves the theme as it is,
- * and with it the colours a program set (a new theme puts the terminal's palette back to the theme's).
+ * and with it the colors a program set (a new theme puts the terminal's palette back to the theme's).
  */
 export function computeTerminalTheme(): ITheme {
   const scheme = terminalScheme();
@@ -610,7 +610,7 @@ function overridesOf(settings: Settings): ColorOverrides {
 let transformMade: { key: string; transform: ((rgb: number) => number) | undefined } | null = null;
 
 /**
- * The colour overrides as a terminal's colour transform (xterm's `setColorTransform`: 0xRRGGBB in and
+ * The color overrides as a terminal's color transform (xterm's `setColorTransform`: 0xRRGGBB in and
  * out), undefined while they change nothing. The same function while the overrides stay the same, so
  * setting it again on every settings change redraws nothing.
  */
@@ -623,7 +623,7 @@ export function terminalColorTransform(): ((rgb: number) => number) | undefined 
   return transformMade.transform;
 }
 
-/** The background colour as the terminals draw it: through the colour overrides. */
+/** The background color as the terminals draw it: through the color overrides. */
 export function shownBackgroundColor(): string {
   const overrides = overridesOf(current);
   const { background } = terminalScheme();
@@ -653,7 +653,7 @@ function dropScreenImage(): void {
 /**
  * The image with each side padded by its edge texels, stretched (`imagePad`): the clamped sampling a
  * texture's CLAMP_TO_EDGE gives, so a window drawn a frame behind its move, or hanging off the desktop,
- * shows the picture's edge carried on, not the background colour. Called back with its blob URL and
+ * shows the picture's edge carried on, not the background color. Called back with its blob URL and
  * padding, or with the image itself unpadded where a canvas cannot be had or would be too big.
  */
 function padImage(img: HTMLImageElement, dataUrl: string, done: (url: string, pad: { x: number; y: number }) => void): void {
@@ -712,7 +712,7 @@ function measureImage(dataUrl: string): void {
 
 /**
  * Whether the panes' text is drawn over a background (their renderers' default background transparent): an
- * image chosen, or a webpage. Until the image or the page shows, the pane's own colour is under the text.
+ * image chosen, or a webpage. Until the image or the page shows, the pane's own color is under the text.
  */
 export function transparentPanes(s: Settings = current): boolean {
   return s.backgroundType === 'webpage' ? !!s.backgroundPageUrl.trim() : !!s.backgroundImagePath;
@@ -723,10 +723,10 @@ function imagePath(): string {
   return current.backgroundType === 'image' ? current.backgroundImagePath : '';
 }
 
-/** The background webpage shows behind the panes (background-page.ts): their colours let it through. */
+/** The background webpage shows behind the panes (background-page.ts): their colors let it through. */
 let pageShown = false;
 
-/** The background webpage's frame has loaded (true) or is gone (false): the panes' colours follow. */
+/** The background webpage's frame has loaded (true) or is gone (false): the panes' colors follow. */
 export function setBackgroundPageShown(on: boolean): void {
   if (on === pageShown) return;
   pageShown = on;
@@ -735,16 +735,16 @@ export function setBackgroundPageShown(on: boolean): void {
 }
 
 /**
- * A pane's own colour: the background colour, or clear over the background webpage (its root has the
+ * A pane's own color: the background color, or clear over the background webpage (its root has the
  * overlay); a layer of a pane with a background of its own (`layer`), that pane's.
  */
-export function paneColour(layer?: Element | null): string {
-  const own = layer ? ownBackgrounds?.colour(layer) : null;
+export function paneColor(layer?: Element | null): string {
+  const own = layer ? ownBackgrounds?.color(layer) : null;
   if (own) return own;
   return pageShown ? 'transparent' : shownBackgroundColor();
 }
 
-/** Over the background webpage: the background colour as much as the opacity leaves of it, as the image's overlay. */
+/** Over the background webpage: the background color as much as the opacity leaves of it, as the image's overlay. */
 function pageOverlay(): string {
   const [r, g, b] = hexToRgb(shownBackgroundColor());
   return `rgba(${r},${g},${b},${1 - current.backgroundImageOpacity / 100})`;
@@ -808,7 +808,7 @@ export function applyPaneBackgrounds(root: ParentNode = document): void {
   if (root instanceof HTMLElement && root.matches(IMAGE_LAYERS)) layers.unshift(root);
   for (const layer of layers) {
     if (ownBackgrounds?.style(layer)) continue;
-    layer.style.backgroundColor = paneColour();
+    layer.style.backgroundColor = paneColor();
     if (image) {
       // Layer: semi-transparent backgroundColor on top of image controls effective opacity
       const [r, g, b] = hexToRgb(shownBackgroundColor());
@@ -895,7 +895,7 @@ interface ColorOverrides {
 }
 
 /**
- * `hex` with the colour overrides applied. None changes a colour at 0.
+ * `hex` with the color overrides applied. None changes a color at 0.
  * @internal Exported for its tests.
  */
 export function applyColorOverrides(hex: string, overrides: ColorOverrides): string {
@@ -904,7 +904,7 @@ export function applyColorOverrides(hex: string, overrides: ColorOverrides): str
   return rgbToHex(out >> 16 & 0xff, out >> 8 & 0xff, out & 0xff);
 }
 
-/** Whether the overrides leave every colour as it is (each at its neutral value, or nearer than a step). */
+/** Whether the overrides leave every color as it is (each at its neutral value, or nearer than a step). */
 function overridesChangeNothing(o: ColorOverrides): boolean {
   return o.temperature === 0 && o.saturation === 0 && o.brightness === 50 && o.contrast === 0;
 }
@@ -914,13 +914,13 @@ function within(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-/** A channel (0 to 1) as 0 to 255, spread from the middle grey by `k` (contrast). */
+/** A channel (0 to 1) as 0 to 255, spread from the middle gray by `k` (contrast). */
 function contrastChannel(c: number, k: number): number {
   return within(Math.round(128 + (Math.round(c * 255) - 128) * k), 0, 255);
 }
 
 /**
- * `rgb` (0xRRGGBB) with the colour overrides applied: `applyColorOverrides` on a number.
+ * `rgb` (0xRRGGBB) with the color overrides applied: `applyColorOverrides` on a number.
  */
 function overrideRgb(rgb: number, overrides: ColorOverrides): number {
   // A hand-edited settings.json may hold any number: each counts as the nearest end of its range.
@@ -928,7 +928,7 @@ function overrideRgb(rgb: number, overrides: ColorOverrides): number {
   const saturation = within(overrides.saturation, -100, 100);
   const brightness = within(overrides.brightness, 0, 100);
   const contrast = within(overrides.contrast, -100, 100);
-  // To HSV, in scalars: a transform runs for every colour drawn the first time, and allocates nothing.
+  // To HSV, in scalars: a transform runs for every color drawn the first time, and allocates nothing.
   const r0 = (rgb >> 16 & 0xff) / 255, g0 = (rgb >> 8 & 0xff) / 255, b0 = (rgb & 0xff) / 255;
   const max = Math.max(r0, g0, b0);
   const d = max - Math.min(r0, g0, b0);
@@ -944,13 +944,13 @@ function overrideRgb(rgb: number, overrides: ColorOverrides): number {
   // Temperature: shift hue by temperature * 30 degrees (temperature is -1 to +1)
   h = (h + temperature * (30 / 360) + 1) % 1;
 
-  // Saturation: above 0, lerp S toward 1.0; below, toward 0 (grey at -100)
+  // Saturation: above 0, lerp S toward 1.0; below, toward 0 (gray at -100)
   s = saturation >= 0 ? s + (1 - s) * (saturation / 100) : s * (1 + saturation / 100);
 
   // Brightness: 50 normal; below, V scaled toward 0 (black at 0); above, lerp V toward 1.0 (all of it at 100)
   v = brightness >= 50 ? v + (1 - v) * ((brightness - 50) / 50) : v * (brightness / 50);
 
-  // Contrast: each channel away from the middle grey (twice as far at 100), or toward it (all of it at -100)
+  // Contrast: each channel away from the middle gray (twice as far at 100), or toward it (all of it at -100)
   const k = 1 + contrast / 100;
 
   // Back to RGB.

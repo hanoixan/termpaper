@@ -184,7 +184,7 @@ export class TabDragController {
   /**
    * Whether a drag at this point is still over this window's tab bar strip.
    * Height alone is not enough: a sideways drag at tab-bar height into a
-   * neighbouring window must leave the strip, or it is treated as a reorder.
+   * neighboring window must leave the strip, or it is treated as a reorder.
    */
   private isInTabBar(clientX: number, clientY: number): boolean {
     const rect = this.tabBar.getBoundingClientRect();

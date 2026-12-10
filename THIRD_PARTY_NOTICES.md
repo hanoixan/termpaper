@@ -34,7 +34,7 @@ SOFTWARE.
 
 ## xterm.js
 
-Vendored with patches in `vendor/xterm`; licence in `vendor/xterm/LICENSE`.
+Vendored with patches in `vendor/xterm`; license in `vendor/xterm/LICENSE`.
 
 ## Noto Sans Symbols 2 (src/fonts/termpaper-symbols.woff)
 

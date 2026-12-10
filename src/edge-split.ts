@@ -261,15 +261,15 @@ function swallowNext(types: string[], ms: number): void {
   setTimeout(() => done.abort(), ms);
 }
 
-/** How long after a press handed on (or a pull cancelled by another button) its own click or menu may still come. */
+/** How long after a press handed on (or a pull canceled by another button) its own click or menu may still come. */
 const FOLLOW_MS = 1000;
 
 /**
  * The edge handles of a pane whose element is `container`: shown after the
  * dwell, gone when the mouse moves off, and the pull from one, previewed
- * as it goes, released to split (`pull`), or cancelled: by Esc, by another
+ * as it goes, released to split (`pull`), or canceled: by Esc, by another
  * button, by a release before the new pane is big enough, or by losing the
- * mouse (the window's focus, the page hidden, the pointer cancelled or its
+ * mouse (the window's focus, the page hidden, the pointer canceled or its
  * capture lost, a move with no button held). A press that does not become a
  * pull is handed on, with its release and click.
  */

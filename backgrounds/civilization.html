@@ -66,8 +66,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -370,7 +370,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -874,7 +874,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1106,7 +1106,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1359,7 +1359,7 @@ const NOISE = Kit.glsl.noise;
 const Y0 = -11000, Y1 = 2400, SPAN = Y1 - Y0;
 /** The site: 10 km a side; its heights sampled every 26 m. */
 const MAP = 5000, HN = 385, CELL = 2 * MAP / (HN - 1);
-/** The city's lots are planned within this of its centre; beyond it the city is the ground's own fabric. */
+/** The city's lots are planned within this of its center; beyond it the city is the ground's own fabric. */
 const CORE = 1500;
 /** The site's map (river, sea, forest) sampled. */
 const SN = 512;
@@ -1409,7 +1409,7 @@ const segDist = (px, pz, ax, az, bx, bz) => {
   return Math.hypot(px - ax - dx * t, pz - az - dz * t);
 };
 
-// ---- The building styles: the shape of each (box with a roof, or round), its storeys, its material.
+// ---- The building styles: the shape of each (box with a roof, or round), its stories, its material.
 // Materials (the shader's): 0 hide, 1 thatched hut, 2 longhouse, 3 mud brick, 4 classical, 5 timber frame,
 // 6 stone, 7 townhouse, 8 brick works, 9 interwar, 10 glass tower, 11 concrete flats, 12 suburban, 13 metal
 // shed, 14 future, 15 marble, 16 cathedral stone, 17 castle, 18 copper dome, 19 station, 20 stadium,
@@ -1439,7 +1439,7 @@ const EAVES = { longhouse: 0.7, classical: 0.55, timber: 0.45, stone: 0.35, town
 /** The styles with chimneys, and those with plant on their flat roofs. */
 const CHIMNEYS = { timber: 1, stone: 1, townhouse: 1, terrace: 1, suburban: 1 };
 const PLANT = { interwar: 1, flats: 1, office: 1, eco: 1 };
-/** The style a lot's building has, begun in `era` in its zone (0 old centre .. 1 edge), with a number 0..1. */
+/** The style a lot's building has, begun in `era` in its zone (0 old center .. 1 edge), with a number 0..1. */
 function styleFor(era, zone, r, waterside, railside) {
   const id = ERAS[era].id;
   if (id === 'bronze') return 'mudbrick';
@@ -1465,7 +1465,7 @@ const spanOf = (style, h, r1, r2) => {
 
 /**
  * A loop's site, from the seed and the loop: the ground's heights, the river, the coast, the forest, the
- * settlement's centre and growth, its roads, lots (each with its buildings in turn), landmarks, trees, the
+ * settlement's center and growth, its roads, lots (each with its buildings in turn), landmarks, trees, the
  * movers' places, the lamps.
  */
 function makeSite(seed, loop) {
@@ -1490,7 +1490,7 @@ function makeSite(seed, loop) {
   const coastAt = estuary ? r(1300, 2600) : Infinity;
   const coastCoord = (x, z) => (estuary ? x * fx + z * fz - coastAt + 220 * (fbm(x / 1600, z / 1600, s0 + 7, 3) - 0.5) : -1e4);
   // The river's distance: exact from the segments near a point (a 250 m bucket lists those within
-  // 700 m of it); farther off, interpolated between the buckets' centres' distances.
+  // 700 m of it); farther off, interpolated between the buckets' centers' distances.
   const BK = 250, BN = Math.ceil(2.4 * MAP / BK) + 1, B0 = -1.2 * MAP;
   const buckets = Array.from({ length: BN * BN }, () => []);
   for (let i = 1; i < river.length; i++) {
@@ -1516,13 +1516,13 @@ function makeSite(seed, loop) {
     const at = (a, b) => coarse[b * BN + a];
     return [at(i, j) * (1 - fu) * (1 - fv) + at(i + 1, j) * fu * (1 - fv) + at(i, j + 1) * (1 - fu) * fv + at(i + 1, j + 1) * fu * fv, coarseW[j * BN + i]];
   };
-  // The centre: on a bank near the middle.
+  // The center: on a bank near the middle.
   let ci = Math.round(RN / 2), cbest = 1e9;
   for (let i = Math.round(RN / 3); i <= Math.round(2 * RN / 3); i++) { const d = Math.hypot(river[i][0], river[i][1]); if (d < cbest) { cbest = d; ci = i; } }
   const side = R() < 0.5 ? -1 : 1;
   const rdx = river[ci + 1][0] - river[ci - 1][0], rdz = river[ci + 1][1] - river[ci - 1][1], rl = Math.hypot(rdx, rdz);
   const C = [river[ci][0] - rdz / rl * side * (river[ci][2] / 2 + r(70, 140)), river[ci][1] + rdx / rl * side * (river[ci][2] / 2 + r(70, 140))];
-  /** Which bank a point is on: the centre's (1) or the far one (0). */
+  /** Which bank a point is on: the center's (1) or the far one (0). */
   const bankOf = (x, z) => {
     let bi = 0, bd = 1e18;
     for (let i = 1; i < river.length; i++) { const d = (x - river[i][0]) ** 2 + (z - river[i][1]) ** 2; if (d < bd) { bd = d; bi = i; } }
@@ -1632,7 +1632,7 @@ function makeSite(seed, loop) {
   const G = 4, GN = Math.ceil((CORE * 1.15 * 2) / G);
   const grid = new Uint8Array(GN * GN);
   const gi = (x, z) => { const i = Math.floor((x - C[0] + CORE * 1.15) / G), j = Math.floor((z - C[1] + CORE * 1.15) / G); return i < 0 || j < 0 || i >= GN || j >= GN ? -1 : j * GN + i; };
-  // Landmarks first: the sacred site by the centre, the castle on the highest ground near it, a domed
+  // Landmarks first: the sacred site by the center, the castle on the highest ground near it, a domed
   // church, the station, a stadium, and the far future's arcology.
   const landmarks = [];
   const claim = (x, z, w, d, rot) => {
@@ -1834,7 +1834,7 @@ function makeSite(seed, loop) {
     }
     lots.push(lot);
   };
-  // Sites for towers in the centre, blocks claimed whole (in earlier eras a big house or a block).
+  // Sites for towers in the center, blocks claimed whole (in earlier eras a big house or a block).
   for (let t = 0, made = 0; t < 400 && made < 26; t++) {
     const a = R() * TAU, rr = Math.sqrt(R()) * 0.3 * CORE * gm;
     const x = C[0] + Math.cos(a) * rr, z = C[1] + Math.sin(a) * rr, w = r(26, 40), d = r(26, 40), rot = R() * Math.PI;
@@ -1969,7 +1969,7 @@ function makeSite(seed, loop) {
     const x = (p.ax + p.bx) / 2 + nx * sd * (p.w / 2 + 0.5), z = (p.az + p.bz) / 2 + nz * sd * (p.w / 2 + 0.5);
     lamps.push([x, H(x, z) + (p.bridge ? 8 : 0), z, Math.max(p.year, 1690 + r(0, 60)), R(), p.kind]);
   }
-  // Each mover's own numbers (its kind's roll, colour, direction, size), fixed for the loop.
+  // Each mover's own numbers (its kind's roll, color, direction, size), fixed for the loop.
   for (const m of movers) m.rn = [R(), R(), R(), R(), R(), R(), R()];
   return {
     seed, loop, estuary, flow, river, riverLevel, riverLevelAt, coastAt, C, H, heights, map, gm, walls, radiusAt, bridgeYear, roads, pieces, lots, gens, huts, landmarks, trees, movers, lamps, disasters, rails, station, bankOf, wet, toC, hC,
@@ -2265,7 +2265,7 @@ void main() {
     col = mix(vec3(0.36, 0.3, 0.22), vec3(0.28, 0.24, 0.18), n);
     col *= 0.85 + 0.2 * smoothstep(0.1, 0.4, abs(across - 0.5));
   } else if (uEra < 4.5) {
-    // Paved, with kerbs of stone.
+    // Paved, with curbs of stone.
     vec2 st = vec2(vUV.x / 1.1, vUV.y / 0.8);
     col = vec3(0.34, 0.32, 0.29) * (0.82 + 0.25 * hash12(floor(st)));
   } else if (uEra < 7.5) {
@@ -2275,10 +2275,10 @@ void main() {
   } else {
     col = vec3(0.17, 0.17, 0.18) * (0.85 + 0.3 * n);
     if (uEra > 9.5) col = vec3(0.3, 0.31, 0.32) * (0.9 + 0.15 * n);
-    // Lane lines and the kerbs' pavements.
+    // Lane lines and the curbs' pavements.
     float dash = step(0.5, fract(vUV.x / 9.0));
-    float centre = smoothstep(0.12, 0.05, abs(vUV.y)) * (kind > 2.5 ? 1.0 : dash);
-    col = mix(col, vec3(0.75, 0.72, 0.6), centre * step(8.5, w) * 0.8);
+    float center = smoothstep(0.12, 0.05, abs(vUV.y)) * (kind > 2.5 ? 1.0 : dash);
+    col = mix(col, vec3(0.75, 0.72, 0.6), center * step(8.5, w) * 0.8);
     float side = smoothstep(w * 0.5 - 2.2, w * 0.5 - 1.9, abs(vUV.y));
     col = mix(col, vec3(0.45, 0.44, 0.42), side * step(kind, 2.5));
   }
@@ -2298,11 +2298,11 @@ void main() {
   o = vec4(fogged(lit, vW), length(vW - uEye));
 }`;
 // Buildings: each part a box with a roof (flat, gabled, hipped or a pyramid) or a round one (a tent's
-// cone, a hut's, a tower's dome or a tapered future tower), its walls with storeys, windows, doors and
+// cone, a hut's, a tower's dome or a tapered future tower), its walls with stories, windows, doors and
 // the era's materials; under construction, scaffolding up to where it has reached.
 const BUILD_VS = `
 in vec4 aT; // template: x, y-level, z, kind (box: 0 wall, 1 roof; round: angle index, ring)
-in vec4 aP0; // centre x, base y, centre z, rotation
+in vec4 aP0; // center x, base y, center z, rotation
 in vec4 aP1; // width, wall height, depth, roof height
 in vec4 aP2; // ridge (box) or cap shape (round), material, progress, seed
 in vec4 aP3; // lit, taper, variant, eaves (m; + 100 for a small detail part)
@@ -2489,7 +2489,7 @@ void main() {
     if (kind == 5) col *= 1.0 - 0.15 * max(lines(v, floorH, 0.04, px), lines(u, 3.0, 0.03, px));
     if (kind == 7) col *= 1.0 - 0.2 * lines(v, 0.2, 0.03, px);
     if (kind == 8) col *= 0.85 + 0.25 * lines(u, 0.2, 0.08, px);
-    // Storeys and windows: each window's frame, the reveal it sits back in (shaded above and on the side
+    // Stories and windows: each window's frame, the reveal it sits back in (shaded above and on the side
     // away from the sun), its sill; glazing bars in the old city's; a door on the street front, and
     // on some a shopfront with an awning; a string course at each floor; balconies; green terraces.
     if (floorH < 50.0 && v > 0.3 && v < wallTop) {
@@ -2563,7 +2563,7 @@ void main() {
     if (mat > 16.5 && mat < 17.5 && v > wallTop - 1.0 && fract(u / 2.0) < 0.45) discard;
     // Columns' fluting.
     if (mat > 14.5 && mat < 15.5) col *= 0.88 + 0.12 * lines(u, 0.25, 0.08, px);
-    // A building still rising: its unfinished storeys darker.
+    // A building still rising: its unfinished stories darker.
     if (prog < 0.999) col *= 0.8;
   }
   // Light: the sun with its shadows, the sky, a little bounce from the ground; darker at walls' feet.
@@ -2634,7 +2634,7 @@ void main() {
   o = vec4(fogged(lit, vW), length(vW - uEye));
 }`;
 // Movers: people, carts, cars, buses, trams and trucks, trains, boats and ships, craft in the air, herds:
-// each a small box of its kind, its colour, its lights by night.
+// each a small box of its kind, its color, its lights by night.
 const MOVER_VS = `
 in vec3 aPos;
 in vec4 aA; // x, y, z, heading
@@ -2739,7 +2739,7 @@ void main() {
   col += b * uBloom * 0.5;
   vec2 vq = vUv - 0.5;
   col *= 1.0 - 0.3 * dot(vq, vq);
-  // A little more colour and contrast, as a photograph's.
+  // A little more color and contrast, as a photograph's.
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = max(mix(vec3(l), col, 1.22), 0.0);
   vec3 c = pow(aces(col * uExposure), vec3(1.0 / 2.2));
@@ -3132,7 +3132,7 @@ Kit.start({
               const cs = Math.cos(lot.rot), sn = Math.sin(lot.rot);
               const at = (lx, lz) => [lot.x + cs * lx - sn * lz, lot.z + sn * lx + cs * lz];
               if (style === 'timber' && hNow > 5) {
-                // A jetty: the upper storeys oversailing the ground floor's.
+                // A jetty: the upper stories oversailing the ground floor's.
                 part(boxList, lot.x, lot.y, lot.z, lot.rot, fw - 0.9, 3.2, fd - 0.9, 0, 0, st.mat, prog, lot.seed, pl, 1, v);
                 part(boxList, lot.x, lot.y + 3, lot.z, lot.rot, fw, hNow - 3, fd, roofH, st.ridge, st.mat, prog, lot.seed, pl, 1, v, ov * smooth(0.85, 1, prog));
               } else part(boxList, lot.x, lot.y, lot.z, lot.rot, fw, hNow, fd, roofH, st.ridge, st.mat, prog, lot.seed, pl, 1, v, ov * smooth(0.85, 1, prog));
@@ -3417,7 +3417,7 @@ Kit.start({
         }
         let fireworks = 0, lanternsLit = 0;
         if (festival > 0.01) {
-          // Lanterns along the main streets, in colours.
+          // Lanterns along the main streets, in colors.
           let li = 0;
           lanternsLit = 0;
           for (const p of S.pieces) {
@@ -3665,7 +3665,7 @@ Kit.start({
         const spacing = maxBlur * Math.sqrt(Math.PI / taps);
         const tapLod = clamp(Math.log2(Math.max(1, spacing * 0.75)), 0, 4);
         gl.uniform1f(lens.u.uTapLod, tapLod);
-        // Exposure: a bright day's lower (its colours kept), the night's higher.
+        // Exposure: a bright day's lower (its colors kept), the night's higher.
         gl.uniform1f(lens.u.uExposure, 0.78 + 0.5 * night + 0.15 * dusk);
         // What blooms: by night the lights over the dark; by day only what outshines the day.
         gl.uniform1f(lens.u.uBloomFloor, 0.1 + 1.1 * (1 - night));
@@ -3683,7 +3683,7 @@ Kit.start({
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
           gl.readPixels(cx - R2, cy - R2, sz, sz, gl.RGBA, gl.UNSIGNED_BYTE, px);
           const lum = (x, y) => { const q = (y * sz + x) * 4; return 0.3 * px[q] + 0.59 * px[q + 1] + 0.11 * px[q + 2]; };
-          let worst = 0, centre = lum(R2, R2);
+          let worst = 0, center = lum(R2, R2);
           for (let rad = 3; rad <= 30; rad++) {
             const vals = [];
             for (let a = 0; a < 32; a++) vals.push(lum(Math.round(R2 + Math.cos(a / 32 * TAU) * rad), Math.round(R2 + Math.sin(a / 32 * TAU) * rad)));
@@ -3695,7 +3695,7 @@ Kit.start({
             for (let f2 = 6; f2 <= 16; f2++) { let re = 0, im = 0; vals.forEach((y, a) => { re += y * Math.cos(f2 * a / 32 * TAU); im += y * Math.sin(f2 * a / 32 * TAU); }); hf += (re * re + im * im) / (32 * 32); }
             worst = Math.max(worst, Math.sqrt(2 * hf) / mean);
           }
-          lensTest = { at: [cx, cy], centre: Math.round(centre), ringSpread: +worst.toFixed(3), noRing: worst < 0.6 };
+          lensTest = { at: [cx, cy], center: Math.round(center), ringSpread: +worst.toFixed(3), noRing: worst < 0.6 };
         }
       },
     };

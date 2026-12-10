@@ -22,7 +22,7 @@ function fakeGl() {
     uploads: 0,
     draws: 0,
     blending: true,
-    /** Source and destination factors for colour, then for alpha. */
+    /** Source and destination factors for color, then for alpha. */
     blend: [SRC_ALPHA, ONE_MINUS_SRC_ALPHA, SRC_ALPHA, ONE_MINUS_SRC_ALPHA],
     drawBlends: [] as number[][],
   };
@@ -122,7 +122,7 @@ describe('TextureRenderer blending (spec 3.6)', () => {
     const { renderer, state } = setup();
     state.failUploads = false;
     renderer.render(provider);
-    // Colour blends as usual; alpha adds the texture's own, so over alpha 0 it stays a, not a².
+    // Color blends as usual; alpha adds the texture's own, so over alpha 0 it stays a, not a².
     expect(state.drawBlends).toEqual([[SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA]]);
     // The glyph renderer set its blend function once and relies on it.
     expect(state.blend).toEqual([SRC_ALPHA, ONE_MINUS_SRC_ALPHA, SRC_ALPHA, ONE_MINUS_SRC_ALPHA]);

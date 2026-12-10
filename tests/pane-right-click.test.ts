@@ -142,7 +142,7 @@ describe('a pane\'s right clicks', () => {
     });
   });
 
-  it('the menu key opens it centred; a right click soon after its release is the terminal\'s again', () => {
+  it('the menu key opens it centered; a right click soon after its release is the terminal\'s again', () => {
     pane.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
     fire(screen, 'contextmenu', { button: 0 });
     pane.dispatchEvent(new KeyboardEvent('keyup', { key: 'ContextMenu', bubbles: true }));

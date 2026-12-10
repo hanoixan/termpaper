@@ -57,8 +57,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -361,7 +361,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -865,7 +865,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1097,7 +1097,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1475,7 +1475,7 @@ const refracted = (alt) => (alt < -1.5 ? alt : alt + 1.02 / Math.tan((alt + 10.3
 const altAz = (h) => ({ alt: Math.asin(Math.max(-1, Math.min(1, h[2]))) / RAD, az: rev(Math.atan2(h[0], h[1]) / RAD) });
 const fromAltAz = (alt, az) => [Math.cos(alt * RAD) * Math.sin(az * RAD), Math.cos(alt * RAD) * Math.cos(az * RAD), Math.sin(alt * RAD)];
 
-// The bright stars (J2000): right ascension (hours), declination, magnitude, B-V colour.
+// The bright stars (J2000): right ascension (hours), declination, magnitude, B-V color.
 const STARS = [
   [6.7525, -16.716, -1.46, 0.0], [6.3992, -52.696, -0.74, 0.15], [14.66, -60.834, -0.27, 0.71], [14.261, 19.182, -0.05, 1.23],
   [18.6156, 38.784, 0.03, 0.0], [5.2782, 45.998, 0.08, 0.8], [5.2423, -8.202, 0.13, -0.03], [7.655, 5.225, 0.34, 0.42],
@@ -1514,7 +1514,7 @@ const STARS = [
   [12.2524, -58.749, 2.79, -0.23], [7.4525, 8.289, 2.89, -0.09], [5.9954, 37.213, 2.62, -0.08], [15.3455, 71.834, 3.0, 0.05],
   [19.7496, 45.131, 2.87, -0.03], [1.9066, 63.67, 3.38, -0.15], [16.6194, -10.567, 2.56, 0.02], [17.7245, 4.567, 2.77, 1.16],
 ];
-// Constellation lines, each a pair of the catalogue's stars by right ascension (hours): Orion, the Plough,
+// Constellation lines, each a pair of the catalog's stars by right ascension (hours): Orion, the Plough,
 // Cassiopeia, Cygnus and the summer triangle, the Southern Cross, Scorpius, Leo, Gemini, Canis Major and
 // the square of Pegasus.
 const FIGURES = [
@@ -1529,8 +1529,8 @@ const FIGURES = [
   [6.7525, 6.3783], [6.7525, 6.9771], [6.9771, 7.1399], [7.1399, 7.4016],
   [23.0794, 23.0629], [23.0629, 0.1398], [0.1398, 0.2206], [0.2206, 23.0794],
 ];
-/** A star's colour from its B-V. */
-function starColour(bv) {
+/** A star's color from its B-V. */
+function starColor(bv) {
   const stops = [[-0.3, [0.62, 0.72, 1.0]], [0.0, [0.86, 0.9, 1.0]], [0.6, [1.0, 0.97, 0.9]], [1.0, [1.0, 0.86, 0.66]], [1.5, [1.0, 0.74, 0.5]], [2.0, [1.0, 0.62, 0.38]]];
   for (let i = 1; i < stops.length; i++) {
     if (bv <= stops[i][0] || i === stops.length - 1) {
@@ -1644,7 +1644,7 @@ void main() {
   }
   // Airglow and starlight: the night sky's own faint light, greenish near the horizon.
   col += vec3(1.0e-6, 1.15e-6, 1.4e-6) * (0.6 + 1.4 * pow(1.0 - max(dv.z, 0.0), 3.0));
-  // The Milky Way: a band by galactic latitude, brightest toward the centre, with dark lanes of dust and
+  // The Milky Way: a band by galactic latitude, brightest toward the center, with dark lanes of dust and
   // clouds of stars, and a field of faint stars thickest along it; dimmed by the air in front.
   vec3 g = uToGal * dv;
   float lat = g.z;
@@ -1684,7 +1684,7 @@ void main() {
     col = uGround * shade * (0.35 + 0.65 * smoothstep(-0.3, 0.0, d.z - ridge));
   }
   col *= uExposure;
-  // Night vision: colour fades as the light does, toward a cool grey.
+  // Night vision: color fades as the light does, toward a cool gray.
   float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(col, lum * vec3(0.62, 0.8, 1.25), uNight * 0.8);
   col = aces(col);
@@ -1888,7 +1888,7 @@ Kit.start({
       if (starsT === null || Math.abs(e.T - starsT) > 1 / 36525) {
         starsT = e.T;
         STARS.forEach(([ra, dec], i) => { eqOfDate[i] = starOfDate(ra, dec, e.T, e.eps); });
-        byMag.forEach(([[, , mag, bv], i], n) => data.set([...eqOfDate[i], ...starColour(bv), mag], (7 + n) * stride));
+        byMag.forEach(([[, , mag, bv], i], n) => data.set([...eqOfDate[i], ...starColor(bv), mag], (7 + n) * stride));
       }
       e.planets.forEach((p, i) => data.set([...p.eq, ...p.color, p.mag], i * stride));
       gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
@@ -1923,7 +1923,7 @@ Kit.start({
         const sun = altAz(sunH);
         sun.alt = refracted(sun.alt);
         const moonGeo = altAz(toHorizon(m, e.moon));
-        // Seen from the ground, not the earth's centre: lower by the parallax.
+        // Seen from the ground, not the earth's center: lower by the parallax.
         const moonAlt = refracted(moonGeo.alt - e.parallax * Math.cos(moonGeo.alt * RAD));
         const moonH = fromAltAz(moonAlt, moonGeo.az);
         const sunDir = fromAltAz(sun.alt, sun.az);

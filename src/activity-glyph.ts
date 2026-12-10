@@ -7,22 +7,22 @@
  * 4 x 2 cells over its pane area (screen-summary.ts) and compares them with the last sum. A cell with no text has no dot, one whose text is still has a dot, and one
  * whose text changed has a dot only on this frame's checkerboard squares ((X + Y + flipflop) % 2, the
  * flipflop turning at each frame with output); a quiet frame shows every cell with text. Its
- * colour is the screens' of most precedence: red, yellow, other text, none. No fade: the glyph is drawn
+ * color is the screens' of most precedence: red, yellow, other text, none. No fade: the glyph is drawn
  * at full strength.
  */
 import type { IBufferCell, IBufferLine, Terminal } from '@xterm/xterm';
-import { DEFAULT_COLOUR, higher, summarize, summarizePlaced, TRUE_COLOUR, type PlacedScreen, type ScreenSource, type SummaryCell, type SummaryColour } from './screen-summary';
+import { DEFAULT_COLOR, higher, summarize, summarizePlaced, TRUE_COLOR, type PlacedScreen, type ScreenSource, type SummaryCell, type SummaryColor } from './screen-summary';
 
-/** What the glyph is drawn in: none (the idle colour), other (the text colour), yellow or red. */
-export type GlyphColour = SummaryColour;
+/** What the glyph is drawn in: none (the idle color), other (the text color), yellow or red. */
+export type GlyphColor = SummaryColor;
 
 export interface Glyph {
   /** The braille pattern's code point, U+2800 to U+28FF. */
   code: number;
-  colour: GlyphColour;
+  color: GlyphColor;
 }
 
-export const EMPTY_GLYPH: Glyph = { code: 0x2800, colour: 'none' };
+export const EMPTY_GLYPH: Glyph = { code: 0x2800, color: 'none' };
 
 /** The grid the glyph is of: 4 rows of 2 cells. */
 const ROWS = 4;
@@ -53,7 +53,7 @@ export class GlyphFrames {
   private previous: number[] = new Array<number>(ROWS * COLS).fill(0);
   /** Which cells changed at the last frame with output, by cell. */
   private changed: boolean[] = new Array<boolean>(ROWS * COLS).fill(false);
-  private colour: GlyphColour = 'none';
+  private color: GlyphColor = 'none';
   private flip = 0;
   /** Whether the frame before this one had output. */
   private lastChanged = false;
@@ -70,12 +70,12 @@ export class GlyphFrames {
    */
   frame(grid: SummaryCell[] | null): Glyph | null {
     if (grid) {
-      this.colour = 'none';
+      this.color = 'none';
       this.flip ^= 1;
       for (let i = 0; i < ROWS * COLS; i++) {
         this.changed[i] = grid[i]!.hash !== this.previous[i];
         this.previous[i] = grid[i]!.hash;
-        this.colour = higher(this.colour, grid[i]!.colour);
+        this.color = higher(this.color, grid[i]!.color);
       }
       this.lastChanged = true;
       return this.glyph();
@@ -104,7 +104,7 @@ export class GlyphFrames {
         if (on) bits |= DOT_BITS[x]![y]!;
       }
     }
-    return { code: 0x2800 + bits, colour: this.colour };
+    return { code: 0x2800 + bits, color: this.color };
   }
 }
 
@@ -160,14 +160,14 @@ class TerminalSource implements ScreenSource {
 
   fg(): number {
     const c = this.cell;
-    if (!c || c.isFgDefault()) return DEFAULT_COLOUR;
-    return c.isFgRGB() ? TRUE_COLOUR + c.getFgColor() : c.getFgColor();
+    if (!c || c.isFgDefault()) return DEFAULT_COLOR;
+    return c.isFgRGB() ? TRUE_COLOR + c.getFgColor() : c.getFgColor();
   }
 
   bg(): number {
     const c = this.cell;
-    if (!c || c.isBgDefault()) return DEFAULT_COLOUR;
-    return c.isBgRGB() ? TRUE_COLOUR + c.getBgColor() : c.getBgColor();
+    if (!c || c.isBgDefault()) return DEFAULT_COLOR;
+    return c.isBgRGB() ? TRUE_COLOR + c.getBgColor() : c.getBgColor();
   }
 }
 
@@ -198,7 +198,7 @@ export function glyphsSettled(): boolean {
  * A tab's panes summed up as its glyph's 4 x 2 grid (decision 21). One pane alone: its rows and columns
  * split as decision 20 split them (row edges at floor(r * rows / 4), the column edge at floor(cols / 2)),
  * so the glyph is version 2's to the bit. Several: the grid over the bounding box of their terminals'
- * boxes (the text areas), split by pixels, each character in the cell that holds its centre; pane bars,
+ * boxes (the text areas), split by pixels, each character in the cell that holds its center; pane bars,
  * dividers and padding inside that box hold no characters.
  * @internal Exported for its tests.
  */
@@ -281,7 +281,7 @@ export function layoutBoxes(node: GlyphNode | null, left: number, top: number, w
 /**
  * A tab's glyph, over all its panes (version 3, decision 21): the tab's pane area as one 4 x 2 grid, each
  * pane's live screen placed in it by its terminal's box, each character in the cell that holds its
- * centre. Bytes any pane receives, a resize or a change of the layout make the next frame a changed one,
+ * center. Bytes any pane receives, a resize or a change of the layout make the next frame a changed one,
  * its cells compared with the last as always (after a resize, only the cells whose text moved light). A
  * hidden tab is laid out as it was last shown, or by its tree's sizes where it never was. `show` gets
  * each new glyph.
@@ -389,7 +389,7 @@ export class TabGlyph {
     }
     this.changed = false;
     const next = this.frames.frame(grid);
-    if (next && (next.code !== this.glyph.code || next.colour !== this.glyph.colour)) {
+    if (next && (next.code !== this.glyph.code || next.color !== this.glyph.color)) {
       this.glyph = next;
       this.show(next);
     }

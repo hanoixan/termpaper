@@ -259,7 +259,7 @@ def test_ctrl_c_while_it_waits_to_start_ends_it_with_no_fallback_line(photo, wai
 END_OF_RUN = "\x1b]1338;d;k=1\x07"
 
 
-def test_ctrl_c_mid_mask_draw_ends_the_run_and_resets_the_colours(monkeypatch, photo):
+def test_ctrl_c_mid_mask_draw_ends_the_run_and_resets_the_colors(monkeypatch, photo):
     # In process, so it runs on Windows too: the screen raises as Ctrl+C would, just after the blue starts.
     import in_process
     write = in_process.Screen.write
@@ -304,7 +304,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 
 @posix_only
-def test_a_sigint_mid_mask_draw_ends_the_run_and_resets_the_colours(photo):
+def test_a_sigint_mid_mask_draw_ends_the_run_and_resets_the_colors(photo):
     command = python_command("viewer")
     command = [*command[:-1], "-c", INTERRUPT_MID_DRAW, command[-1], "--mode", "mask", str(photo)]
     r = run(command, [*SIZE])

@@ -1,7 +1,7 @@
 /**
  * Settings' search (settings-panel.ts): which settings a phrase finds. A setting is found when its label
  * holds any word of the phrase, as typed (a part of a word too: "backg" finds Background), by the word's
- * stem ("colours" finds Color, "blinking" Blink), or by a synonym of it from SYNONYMS ("panel" finds Pane,
+ * stem ("colors" finds Color, "blinking" Blink), or by a synonym of it from SYNONYMS ("panel" finds Pane,
  * "picture" Image, "foreground" Color, "bar" Split). Words that say nothing alone ("the", "on", "of") are
  * left out of a phrase that has others.
  */
@@ -24,7 +24,7 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   caption: ['chrome', 'frame'],
   border: ['frame'],
   decoration: ['frame'],
-  // Colour.
+  // Color, as a British speller types it.
   colour: ['color'],
   foreground: ['color', 'text'],
   fg: ['color', 'text'],
@@ -135,6 +135,7 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   tabbar: ['menu bar'],
   toolbar: ['menu bar'],
   maximise: ['maximized'],
+  maximize: ['maximized'],
   history: ['previous commands'],
   recent: ['previous commands'],
   recall: ['previous commands'],
@@ -177,7 +178,7 @@ const STOP_WORDS = new Set(['a', 'an', 'and', 'at', 'by', 'for', 'in', 'is', 'it
 
 /**
  * A word's stem: its plural's and verb forms' endings taken off (a light Porter-like stemmer, enough for
- * the labels' words): colours, coloured, colouring → colour; modified → modify; blinking → blink.
+ * the labels' words): colors, colored, coloring → color; modified → modify; blinking → blink.
  * @internal Exported for its tests.
  */
 export function stem(word: string): string {

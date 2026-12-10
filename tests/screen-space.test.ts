@@ -62,8 +62,8 @@ describe('the desktop in a window', () => {
 });
 
 describe('the image in screen space', () => {
-  it('covers the desktop, scaled uniformly and centred, as cover does the window', () => {
-    // 2:1 on a 3840 x 1080 desktop: as wide as it, centred in its height.
+  it('covers the desktop, scaled uniformly and centered, as cover does the window', () => {
+    // 2:1 on a 3840 x 1080 desktop: as wide as it, centered in its height.
     expect(cover(1000, 500, { left: 0, top: 0, width: 3840, height: 1080 })).toEqual({ left: 0, top: -420, width: 3840, height: 1920 });
     // A tall one on the same: as tall as it.
     expect(cover(500, 1000, { left: 0, top: 0, width: 3840, height: 1080 })).toEqual({ left: 0, top: -3300, width: 3840, height: 7680 });
@@ -85,7 +85,7 @@ describe('the image in screen space', () => {
   });
 
   it('puts its edges on the same desktop pixels in every window at a fractional scale', () => {
-    // 125% and 175% (Windows: physical px), a 16:9 image on a wide desktop: its centring is fractional.
+    // 125% and 175% (Windows: physical px), a 16:9 image on a wide desktop: its centering is fractional.
     const desktop = { x: -1707, y: 0, width: 5547, height: 1440 };
     const at125 = geometry(desktop, -1000, 333, 1.25, 1.25);
     const at175 = geometry(desktop, 1234, 77, 1.75, 1.25);
@@ -274,7 +274,7 @@ describe('the image padded with its edge', () => {
     expect(imagePad(1920, 1080)).toEqual({ x: 480, y: 270 });
     // 8192 a side at most: 6000 + 2 x 1096.
     expect(imagePad(6000, 1000).x).toBe(1096);
-    // Too big alone: unpadded (the background colour past its edge).
+    // Too big alone: unpadded (the background color past its edge).
     expect(imagePad(9000, 1000)).toEqual({ x: 0, y: 0 });
     expect(imagePad(0, 100)).toEqual({ x: 0, y: 0 });
     const big = imagePad(7000, 4000);
@@ -343,7 +343,7 @@ describe('the window\'s watch', () => {
     screenSpaceForTests.frame();
     expect(screenGeometry()).toEqual(g);
     const calls = seen.mock.calls.length;
-    // The same again is no change; none (a minimised window's) keeps the last.
+    // The same again is no change; none (a minimized window's) keeps the last.
     heard.get(GEOMETRY_EVENT)!({ payload: { ...g } });
     screenSpaceForTests.frame();
     heard.get(GEOMETRY_EVENT)!({ payload: null });

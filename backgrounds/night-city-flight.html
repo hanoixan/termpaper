@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Night city flight</title>
-<meta name="description" content="A drive at roof height through a city at night that turns down street after street and gets lost: glass towers, brick blocks, stepped towers, flats and shops, lit shopfronts with their signs and awnings at street level; raised pavements behind kerbs rounded at the corners, with street lamps on poles, trees in their pits, bus stops, benches, bins and hydrants; the streets wet, with lane lines, stop lines, zebra crossings, manholes and drains, shining with every light and mirroring the shops; cars of several models and colours, each with its body, glass, wheels in their arches and lamps, parked along the kerbs or slowing with their brake lights on, standing and pulling away at the signals hung over their lanes; the lights far and near melting into the lens's discs. The city, the route and every car are worked out from the seed and the time. An onset in the sound lights a run of windows on a building ahead (low sounds the lower floors, high ones the top), a strong low one sweeps a searchlight, onsets push the drive on, and kept-up highs bring a formation of lit drones. Settings: speed, building density, height, light palette, fog, depth of field, sound strength.">
+<meta name="description" content="A drive at roof height through a city at night that turns down street after street and gets lost: glass towers, brick blocks, stepped towers, flats and shops, lit shopfronts with their signs and awnings at street level; raised pavements behind curbs rounded at the corners, with street lamps on poles, trees in their pits, bus stops, benches, bins and hydrants; the streets wet, with lane lines, stop lines, zebra crossings, manholes and drains, shining with every light and mirroring the shops; cars of several models and colors, each with its body, glass, wheels in their arches and lamps, parked along the curbs or slowing with their brake lights on, standing and pulling away at the signals hung over their lanes; the lights far and near melting into the lens's discs. The city, the route and every car are worked out from the seed and the time. An onset in the sound lights a run of windows on a building ahead (low sounds the lower floors, high ones the top), a strong low one sweeps a searchlight, onsets push the drive on, and kept-up highs bring a formation of lit drones. Settings: speed, building density, height, light palette, fog, depth of field, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#070816}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
-{"id": "speed", "label": "Speed (metres a second)", "type": "range", "min": 0, "max": 60, "step": 1, "live": true, "default": 12},
+{"id": "speed", "label": "Speed (meters a second)", "type": "range", "min": 0, "max": 60, "step": 1, "live": true, "default": 12},
 {"id": "density", "label": "Building density", "type": "range", "min": 0.2, "max": 1, "step": 0.05, "live": true, "default": 1},
 {"id": "height", "label": "Height", "type": "range", "min": 0.3, "max": 2, "step": 0.05, "live": true, "default": 1},
 {"id": "palette", "label": "Light palette", "type": "choice", "options": [{"value": "warm", "label": "Warm"}, {"value": "cool", "label": "Cool"}, {"value": "neon", "label": "Neon"}], "default": "warm", "live": true},
@@ -65,8 +65,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -369,7 +369,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -873,7 +873,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1105,7 +1105,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1350,12 +1350,12 @@ const MAX_CARS = 160, MAX_PARKED = 360, MAX_LIGHTS = 64;
 /** The traffic signals' cycle: the street along x green, amber, all red, then the street along z alike. */
 const CYCLE = 36, GREEN = 15, AMBER = 3, ALLRED = 1;
 /**
- * The street's cross-section, in metres from a street's centreline: the carriageway to the kerb (KERB),
- * the pavement to the building line (WALK), raised KERB_H; the traffic lanes' centres (LANE) and the
+ * The street's cross-section, in meters from a street's centerline: the carriageway to the curb (CURB),
+ * the pavement to the building line (WALK), raised CURB_H; the traffic lanes' centers (LANE) and the
  * parking lanes' (PARK); the street lamps' poles (LAMP_POLE) and their heads, out over the road
  * (LAMP_HEAD, LAMP_Y high); the signals' poles at the corners (SIGNAL), their arms reaching the lanes.
  */
-const KERB = 8, WALK = 11, KERB_H = 0.15, LANE = 3.6, PARK = 6.7, LAMP_POLE = 8.7, LAMP_HEAD = 7.2, LAMP_Y = 7.55, SIGNAL = 9.3;
+const CURB = 8, WALK = 11, CURB_H = 0.15, LANE = 3.6, PARK = 6.7, LAMP_POLE = 8.7, LAMP_HEAD = 7.2, LAMP_Y = 7.55, SIGNAL = 9.3;
 /** Where along a street (from the corner) its lamps stand; cars stop with their fronts behind the stop line. */
 const LAMPS_AT = [24, 48], STOP_AT = 15.2;
 /** The street furniture: parts a slot may have, and its slots a block (5 along each side, 4 corners). */
@@ -1364,7 +1364,7 @@ const PROP_PARTS = 5, PROP_SLOTS = 24;
 const SHOP_W = 6, SHOP_UNITS = 9;
 
 /**
- * The route: a Moore curve, a closed space-filling loop whose each step is to a neighbouring corner of the
+ * The route: a Moore curve, a closed space-filling loop whose each step is to a neighboring corner of the
  * grid, PERIOD corners a side: round it the camera turns down street after street and never comes back
  * the same way for hours. Built once (a table, not a state), turned and flipped by the seed.
  */
@@ -1387,10 +1387,10 @@ function moore(order) {
 const COMMON = `
 ${Kit.glsl.noise}
 const float BLOCK = ${BLOCK.toFixed(1)}, STREET = ${STREET.toFixed(1)}, PERIOD = ${PERIOD.toFixed(1)};
-const float KERB = ${KERB.toFixed(2)}, WALK = ${WALK.toFixed(2)}, KERB_H = ${KERB_H.toFixed(2)};
+const float CURB = ${CURB.toFixed(2)}, WALK = ${WALK.toFixed(2)}, CURB_H = ${CURB_H.toFixed(2)};
 const float LAMP_HEAD = ${LAMP_HEAD.toFixed(2)}, LAMP_Y = ${LAMP_Y.toFixed(2)};
 uniform vec2 uCamBlock;
-// The camera's place in the city (metres): what the camera-relative places are measured from.
+// The camera's place in the city (meters): what the camera-relative places are measured from.
 uniform vec2 uCity;
 uniform float uFog;
 uniform vec3 uLampCol;
@@ -1413,7 +1413,7 @@ vec3 cityEnv(vec3 r) {
   float win = step(0.62, hash12(floor(q))) * step(0.15, fract(q.x)) * step(0.2, fract(q.y));
   return c + vec3(0.9, 0.7, 0.45) * win * band * 0.5 + vec3(0.25, 0.15, 0.08) * band * 0.3;
 }
-// The street lamps' light at a point of the city (p, metres) facing n: the nearest lamps along the
+// The street lamps' light at a point of the city (p, meters) facing n: the nearest lamps along the
 // streets each side of it (every lamp stands LAMPS_AT along its street from each corner, its head out over
 // the road), each lighting down in a cone; and their highlights along r (a glossy surface's reflection).
 vec3 lampLight(vec3 p, vec3 n, vec3 r, float gloss, out vec3 spec) {
@@ -1463,7 +1463,7 @@ vec4 shopInfo(vec2 b, float li, float f, float u) {
   vec3 h = hash33(vec3(b.x * 1.7 + li * 3.1 + 0.37, b.y * 1.3 + f * 5.3, u * 1.13 + 0.71));
   return vec4(step(0.28, h.x), h.y, step(0.6, h.z), fract(h.z * 7.3 + h.x * 3.1));
 }
-// The light of an open shop's window: warm or cool white, some coloured.
+// The light of an open shop's window: warm or cool white, some colored.
 vec3 shopLight(vec4 s) {
   vec3 c = s.y < 0.55 ? vec3(1.0, 0.75, 0.45) : s.y < 0.85 ? vec3(0.8, 0.9, 1.0) : 0.5 + 0.5 * cos(6.2831 * (s.y * 5.0 + vec3(0.0, 0.33, 0.67)));
   return c * s.x * (0.7 + 0.6 * fract(s.y * 13.7));
@@ -1496,7 +1496,7 @@ void lot(vec2 b, int li, out vec4 rect, out float kind, out vec3 hs, out float s
   // Heights of the base, the setback above it, and a spire.
   hs = vec3(tall, kind == 2.0 ? tall * (1.25 + 0.3 * r) : kind == 5.0 ? tall * 1.08 : 0.0, kind == 5.0 ? tall * 1.35 : kind == 2.0 ? tall * 1.4 : 0.0);
 }
-// The lot (and its building's rect) whose street front a point of block b's ground (local, metres from
+// The lot (and its building's rect) whose street front a point of block b's ground (local, meters from
 // the block's corner) lies along, if any: -1 for none.
 int lotAt(vec2 b, vec2 local, out vec4 rect, out float kind) {
   float split = hash12(b + 11.3);
@@ -1534,7 +1534,7 @@ void main() {
   float y0 = tier == 0 ? 0.0 : tier == 1 ? hs.x : hs.y;
   float y1 = tier == 0 ? hs.x : tier == 1 ? hs.y : hs.z;
   if (kind < 0.0 || y1 <= y0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  // A setback narrower, a spire narrower still, centred.
+  // A setback narrower, a spire narrower still, centered.
   float inset = tier == 0 ? 0.0 : tier == 1 ? 0.18 : 0.42;
   vec2 lo = rect.xy + rect.zw * inset, size = rect.zw * (1.0 - 2.0 * inset);
   vec3 sz = vec3(size.x, y1 - y0, size.y);
@@ -1593,7 +1593,7 @@ void main() {
           inside = vec3(1.0, 0.86, 0.65) * (0.12 + 0.3 * smoothstep(2.4, 3.25, y) + 0.1 * smoothstep(0.4, 0.0, abs(fract(fu / 2.0) - 0.5)) * step(2.9, y)) * (1.0 - 0.6 * step(y, 1.1) * step(abs(fu - 3.0), 1.2));
         } else if (s.x > 0.5) {
           // Goods and shelves dark against the light, brighter toward the ceiling.
-          // (rows of shelves along the back wall, their goods small blocks of colour; a counter; the
+          // (rows of shelves along the back wall, their goods small blocks of color; a counter; the
           // ceiling's lights bright above; the floor darker)
           float row = floor((y - 0.3) / 0.55);
           float onShelf = step(0.3, y) * step(y, 2.5) * step(0.12, fract((y - 0.3) / 0.55));
@@ -1613,7 +1613,7 @@ void main() {
         float mull = step(abs(fu - 3.0), 0.04) + step(abs(y - 2.55), 0.03) + door * step(abs(fu - (1.2 + 3.5 * fract(s.w * 3.0))), 0.62) * (1.0 - step(abs(fu - (1.2 + 3.5 * fract(s.w * 3.0))), 0.56));
         col = mix(inside * 0.5 + refl, vec3(0.02), clamp(mull, 0.0, 1.0));
       } else if (signBand > 0.5 && kind != 0) {
-        // The sign: its own colour, lit, its letters (blocks of light) along its middle.
+        // The sign: its own color, lit, its letters (blocks of light) along its middle.
         vec3 sc = 0.55 + 0.45 * cos(6.2831 * (s.w * 3.1 + vec3(0.0, 0.33, 0.67)));
         float lx = (fu - 0.45) / (${SHOP_W.toFixed(1)} - 0.9);
         float letters = step(0.18, lx) * step(lx, 0.82) * step(0.3, fract((fu - 0.45) / 0.32)) * step(0.35, hash12(vec2(floor((fu - 0.45) / 0.32), unit + s.w * 50.0))) * step(3.62, y) * step(y, 4.13);
@@ -1673,7 +1673,7 @@ void main() {
   o = vec4(haze(col, dist, -v), dist);
 }`;
 
-// The ground: carriageways of wet asphalt between raised pavements (their kerbs rounded at the corners),
+// The ground: carriageways of wet asphalt between raised pavements (their curbs rounded at the corners),
 // lane lines, stop lines and zebra crossings, manholes and drains; paving slabs, tree pits and the shops'
 // light spilling out over them; lit by the street lamps in their pools, and showing every light's
 // reflection in a streak toward the eye and the shopfronts mirrored in the wet road. Above it, an overcast
@@ -1692,17 +1692,17 @@ uniform vec4 uStars;
 uniform int uDetail;
 ${COMMON}
 ${LOT}
-// How far a point (city metres) is from the nearest street's centreline each way, and whether it is on
-// the carriageway (inside the kerb, rounded at the corners).
+// How far a point (city meters) is from the nearest street's centerline each way, and whether it is on
+// the carriageway (inside the curb, rounded at the corners).
 vec2 fromLines(vec2 g) { return abs(mod(g + BLOCK * 0.5, BLOCK) - BLOCK * 0.5); }
 bool onRoad(vec2 g) {
   vec2 d = fromLines(g);
-  if (min(d.x, d.y) < KERB) return true;
+  if (min(d.x, d.y) < CURB) return true;
   const float R = 3.0;
-  vec2 c = d - vec2(KERB + R);
-  return d.x < KERB + R && d.y < KERB + R && length(c) > R && c.x < 0.0 && c.y < 0.0;
+  vec2 c = d - vec2(CURB + R);
+  return d.x < CURB + R && d.y < CURB + R && length(c) > R && c.x < 0.0 && c.y < 0.0;
 }
-// A shopfront's light where a ray meets the building line (at p, city metres) on a face looking along
+// A shopfront's light where a ray meets the building line (at p, city meters) on a face looking along
 // out (the face's normal): the open shop's window there, if a building stands there.
 vec3 frontGlow(vec3 p, vec2 out1) {
   if (p.y < 0.3 || p.y > 4.3) return vec3(0.0);
@@ -1731,8 +1731,8 @@ void main() {
   float depth = 1.0;
   if (d.y < -0.0005) {
     // The pavements' top first: if the ray meets it over a pavement, there; else on down to the road, or
-    // the kerb's face between.
-    float tTop = (KERB_H - uEye.y) / d.y;
+    // the curb's face between.
+    float tTop = (CURB_H - uEye.y) / d.y;
     vec2 gTop = (uEye + d * tTop).xz + uCity;
     float t = tTop;
     int surf = 0;
@@ -1749,7 +1749,7 @@ void main() {
     vec3 v = -d;
     vec2 fl = fromLines(g);
     vec2 sg = sign(mod(g + BLOCK * 0.5, BLOCK) - BLOCK * 0.5);
-    bool alongX = fl.y < KERB, alongZ = fl.x < KERB;
+    bool alongX = fl.y < CURB, alongZ = fl.x < CURB;
     vec3 n = vec3(0.0, 1.0, 0.0);
     vec3 albedo;
     float wet, rough;
@@ -1776,11 +1776,11 @@ void main() {
         float inSide = alongX ? sg.y * sg.x : -sg.x * sg.y;
         paint = max(paint, step(abs(far - (${STOP_AT.toFixed(1)} - 2.6)), 0.2) * step(0.3, across) * step(across, 7.6) * step(0.0, -inSide));
         // The zebra crossing.
-        if (far > KERB + 0.6 && far < KERB + 4.0) paint = max(paint, step(0.5, fract(across / 1.1 + 0.25)) * step(across, 7.7));
+        if (far > CURB + 0.6 && far < CURB + 4.0) paint = max(paint, step(0.5, fract(across / 1.1 + 0.25)) * step(across, 7.7));
       }
       albedo = mix(albedo, paintCol, paint * (0.75 + 0.25 * noise2(g * 13.0)));
       // Manholes and gully grates: a cast iron disc on each street's carriageway at a seeded place, and a
-      // grate at the kerb every so often.
+      // grate at the curb every so often.
       vec2 seg = floor(g / BLOCK);
       float ax = alongX ? g.x : g.y;
       float along = mod(ax, BLOCK);
@@ -1791,7 +1791,7 @@ void main() {
       vec2 mh = vec2(along - mhAt, across * (alongX ? sg.y : sg.x) - mhOff);
       float mhr = length(mh);
       float iron = (alongX != alongZ) ? smoothstep(0.36, 0.34, mhr) : 0.0;
-      float grate = (alongX != alongZ) ? step(abs(across - KERB + 0.35), 0.3) * step(abs(mod(along, 24.0) - 12.0), 0.45) : 0.0;
+      float grate = (alongX != alongZ) ? step(abs(across - CURB + 0.35), 0.3) * step(abs(mod(along, 24.0) - 12.0), 0.45) : 0.0;
       vec3 ironCol = vec3(0.03, 0.03, 0.032) * (0.7 + 0.6 * step(0.5, fract((mh.x + mh.y) * 9.0)) * step(0.5, fract((mh.x - mh.y) * 9.0)));
       ironCol *= 1.0 - 0.6 * smoothstep(0.31, 0.33, mhr) * smoothstep(0.35, 0.33, mhr);
       albedo = mix(albedo, ironCol, iron);
@@ -1802,15 +1802,15 @@ void main() {
       rough = mix(0.05, 0.015, smoothstep(0.75, 1.0, wet));
       n = normalize(vec3((noise2(g * 2.0) - 0.5) * 0.06, 1.0, (noise2(g * 2.0 + 5.0) - 0.5) * 0.06) + vec3(0.0, 0.0, 0.0));
     } else if (surf == 0) {
-      // Pavement: slabs a metre square, their joints, each its own shade; tree pits; the lots behind
+      // Pavement: slabs a meter square, their joints, each its own shade; tree pits; the lots behind
       // the building line paved alike.
       vec2 slab = floor(g / 1.2);
       vec2 jf = fract(g / 1.2);
       float joint = step(0.04, jf.x) * step(0.04, jf.y);
       albedo = vec3(0.085, 0.082, 0.08) * (0.8 + 0.35 * hash12(slab)) * (0.55 + 0.45 * joint);
-      // The kerbstone along the edge.
-      float kerbTop = smoothstep(KERB + 0.32, KERB + 0.28, min(fl.x, fl.y));
-      albedo = mix(albedo, vec3(0.11, 0.105, 0.1), kerbTop);
+      // The curbstone along the edge.
+      float curbTop = smoothstep(CURB + 0.32, CURB + 0.28, min(fl.x, fl.y));
+      albedo = mix(albedo, vec3(0.11, 0.105, 0.1), curbTop);
       // A tree's pit of dark soil under an iron grate, where the furniture plants a tree.
       vec2 B = floor(g / BLOCK), loc = g - B * BLOCK;
       int side = loc.y < WALK ? 0 : loc.y > BLOCK - WALK ? 1 : loc.x < WALK ? 2 : 3;
@@ -1835,7 +1835,7 @@ void main() {
       }
       albedo += albedo * spill * 1.5;
     } else {
-      // The kerb's face, toward the road.
+      // The curb's face, toward the road.
       albedo = vec3(0.1, 0.098, 0.095) * (0.8 + 0.3 * noise2(g * 5.0));
       n = fl.x < fl.y ? vec3(-sg.x, 0.0, 0.0) : vec3(0.0, 0.0, -sg.y);
       wet = 0.3; rough = 0.08;
@@ -1944,7 +1944,7 @@ uniform vec4 uDims;
 uniform float uWheel;
 uniform vec2 uAxles;
 ${COMMON}
-// Paints, as a city's cars are: white, black, silver, grey, dark blue, red, dark green, beige, a taxi's yellow.
+// Paints, as a city's cars are: white, black, silver, gray, dark blue, red, dark green, beige, a taxi's yellow.
 vec3 paintOf(float i) {
   int k = int(i);
   return k == 0 ? vec3(0.7, 0.7, 0.68) : k == 1 ? vec3(0.012) : k == 2 ? vec3(0.38, 0.39, 0.4) : k == 3 ? vec3(0.12, 0.12, 0.125)
@@ -1965,7 +1965,7 @@ void main() {
   vec3 lamp;
   vec3 col;
   if (mat == 0) {
-    // Paint: its colour lit by the lamps, a clear coat over it mirroring the sky's glow and the lamps,
+    // Paint: its color lit by the lamps, a clear coat over it mirroring the sky's glow and the lamps,
     // a fine metallic flake in the lighter ones.
     vec3 paint = paintOf(vC.x);
     lamp = lampLight(wp, n, r, 120.0, spec);
@@ -2025,7 +2025,7 @@ void main() {
 }`;
 
 /**
- * The car models (metres): length, width, wheels' radius and wheelbase, the sills' height, the waist (the
+ * The car models (meters): length, width, wheels' radius and wheelbase, the sills' height, the waist (the
  * body's top along its sides), the bonnet's and the boot's height at their ends, the roof's height, the
  * windscreen's foot and head and the back window's head and foot along the car (front +x).
  */
@@ -2099,7 +2099,7 @@ function carMesh(m, fine) {
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const secs = st.map((x) => ({ x, ...section(x) }));
   const P = (i, j, side) => { const s = secs[i]; const [z, y] = s.pts[j]; return [s.x, y, side * -z]; };
-  // Smooth normals from each point's neighbours along and round.
+  // Smooth normals from each point's neighbors along and round.
   const NRM = (i, j, side) => {
     const a = P(Math.min(secs.length - 1, i + 1), j, side), b = P(Math.max(0, i - 1), j, side);
     const c = P(i, Math.min(8, j + 1), side), d = P(i, Math.max(0, j - 1), side);
@@ -2172,7 +2172,7 @@ Piece furniture(vec2 B, vec2 b, int k, int part) {
     int c = k - 20;
     vec2 cs = vec2(c == 0 || c == 2 ? 1.0 : -1.0, c < 2 ? 1.0 : -1.0);
     vec2 corner = B + vec2(c == 1 || c == 3 ? 1.0 : 0.0, c >= 2 ? 1.0 : 0.0);
-    vec3 pole = vec3(corner.x * BLOCK + cs.x * ${SIGNAL.toFixed(1)}, KERB_H, corner.y * BLOCK + cs.y * ${SIGNAL.toFixed(1)}) - vec3(uCity.x, 0.0, uCity.y);
+    vec3 pole = vec3(corner.x * BLOCK + cs.x * ${SIGNAL.toFixed(1)}, CURB_H, corner.y * BLOCK + cs.y * ${SIGNAL.toFixed(1)}) - vec3(uCity.x, 0.0, uCity.y);
     // (+,+) and (-,-) govern the street along x, the others the street along z.
     bool xs = cs.x == cs.y;
     vec3 face = xs ? vec3(-cs.x, 0.0, 0.0) : vec3(0.0, 0.0, -cs.y);
@@ -2192,14 +2192,14 @@ Piece furniture(vec2 B, vec2 b, int k, int part) {
   float along = pos == 0 ? 16.0 : pos == 1 ? 24.0 : pos == 2 ? 36.0 : pos == 3 ? 48.0 : 56.0;
   vec3 ax = side < 2 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
   vec3 ox = side == 0 ? vec3(0.0, 0.0, -1.0) : side == 1 ? vec3(0.0, 0.0, 1.0) : side == 2 ? vec3(-1.0, 0.0, 0.0) : vec3(1.0, 0.0, 0.0);
-  // A place on the pavement off from the street's centreline, along the side.
+  // A place on the pavement off from the street's centerline, along the side.
   vec3 base = o + ax * along + (side == 0 || side == 2 ? vec3(0.0) : (side == 1 ? vec3(0.0, 0.0, BLOCK) : vec3(BLOCK, 0.0, 0.0)));
-  // (in from the street's centreline: + from a block's low sides, - from its high ones)
+  // (in from the street's centerline: + from a block's low sides, - from its high ones)
   float sgn = side == 0 || side == 2 ? 1.0 : -1.0;
   vec3 h = hash33(vec3(b + 0.25, float(k) * 2.3));
   if (item == 1) {
     // A street lamp: a tapered pole, its arm out over the road, its head lighting down.
-    vec3 foot = base + (side < 2 ? vec3(0.0, 0.0, sgn * ${LAMP_POLE.toFixed(2)}) : vec3(sgn * ${LAMP_POLE.toFixed(2)}, 0.0, 0.0)) + vec3(0.0, KERB_H, 0.0);
+    vec3 foot = base + (side < 2 ? vec3(0.0, 0.0, sgn * ${LAMP_POLE.toFixed(2)}) : vec3(sgn * ${LAMP_POLE.toFixed(2)}, 0.0, 0.0)) + vec3(0.0, CURB_H, 0.0);
     float reach = ${LAMP_POLE.toFixed(2)} - LAMP_HEAD;
     if (part == 0) p = piece(0, foot, vec3(0.085, LAMP_Y + 0.12, 0.085), 0.0);
     else if (part == 1) { p = piece(1, foot + vec3(0.0, LAMP_Y + 0.08, 0.0) + ox * reach * 0.5, vec3(0.07, 0.07, reach + 0.1), 0.0); p.ax = ax; p.ox = ox; }
@@ -2207,7 +2207,7 @@ Piece furniture(vec2 B, vec2 b, int k, int part) {
     else if (part == 3) p = piece(0, foot, vec3(0.16, 0.9, 0.16), 0.0);
     return p;
   }
-  vec3 foot = base + (side < 2 ? vec3(0.0, 0.0, sgn) : vec3(sgn, 0.0, 0.0)) * 9.6 + vec3(0.0, KERB_H, 0.0);
+  vec3 foot = base + (side < 2 ? vec3(0.0, 0.0, sgn) : vec3(sgn, 0.0, 0.0)) * 9.6 + vec3(0.0, CURB_H, 0.0);
   if (item == 2) {
     // A tree: its trunk, a crown of three clumps of leaves, lit from below by the lamps.
     float tall = 3.4 + 1.2 * h.x;
@@ -2221,7 +2221,7 @@ Piece furniture(vec2 B, vec2 b, int k, int part) {
     }
     return p;
   }
-  vec3 back = base + (side < 2 ? vec3(0.0, 0.0, sgn) : vec3(sgn, 0.0, 0.0)) * 10.3 + vec3(0.0, KERB_H, 0.0);
+  vec3 back = base + (side < 2 ? vec3(0.0, 0.0, sgn) : vec3(sgn, 0.0, 0.0)) * 10.3 + vec3(0.0, CURB_H, 0.0);
   if (item == 3) {
     // A bus stop: a shelter (its roof, its back and end of glass, a lit advert at its other end) and a
     // bench in it.
@@ -2242,7 +2242,7 @@ Piece furniture(vec2 B, vec2 b, int k, int part) {
     p.ax = ax; p.ox = ox;
     return p;
   }
-  vec3 edge = base + (side < 2 ? vec3(0.0, 0.0, sgn) : vec3(sgn, 0.0, 0.0)) * 8.55 + vec3(0.0, KERB_H, 0.0);
+  vec3 edge = base + (side < 2 ? vec3(0.0, 0.0, sgn) : vec3(sgn, 0.0, 0.0)) * 8.55 + vec3(0.0, CURB_H, 0.0);
   if (item == 5) {
     // A litter bin.
     if (part == 0) p = piece(0, edge, vec3(0.27, 0.95, 0.27), 7.0);
@@ -2348,7 +2348,7 @@ void main() {
   float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
   vec3 col;
   if (mat == 0 || mat == 11) {
-    // Painted metal: dark grey, glossy.
+    // Painted metal: dark gray, glossy.
     col = vec3(mat == 0 ? 0.05 : 0.12) * (lamp + amb) + spec * 0.15 + skyEnv(r) * fres * 0.3;
   } else if (mat == 1) {
     // A lamp's head: its housing, and the glowing glass under it.
@@ -2404,7 +2404,7 @@ void main() {
       col = mix(col, walk ? vec3(0.8, 0.85, 0.85) : vec3(0.01), smoothstep(0.08, 0.07, d2));
     }
   } else if (mat == 12) {
-    // An awning: striped canvas in its shop's colours, lit from its shop below and the lamps.
+    // An awning: striped canvas in its shop's colors, lit from its shop below and the lamps.
     vec3 c1 = 0.35 + 0.35 * cos(6.2831 * (vInfo.y * 3.1 + vec3(0.0, 0.33, 0.67)));
     float stripe = step(0.5, fract(vL.x * vSz.x / 0.5));
     vec3 canvas = mix(c1, vec3(0.5, 0.48, 0.44), stripe * step(0.5, fract(vInfo.y * 9.0)));
@@ -2439,7 +2439,7 @@ void main() {
   o = vec4(vCol.rgb * vCol.a * a, 0.0);
 }`;
 
-// The lens: each pixel gathers its neighbours within the largest blur round it, each counted where its own
+// The lens: each pixel gathers its neighbors within the largest blur round it, each counted where its own
 // circle of confusion reaches this pixel (so the near blurs over the far, and bright lights spread into
 // discs: bokeh); then the picture's light is mapped to the screen's.
 const LENS_FS = `
@@ -2521,8 +2521,8 @@ const PALETTES = {
   cool: [[0.75, 0.88, 1.0], [0.95, 0.95, 0.85]],
   neon: [[1.0, 0.35, 0.8], [0.3, 0.95, 1.0]],
 };
-/** The street lamps' colour: sodium's orange-white for warm, LED white for the others. */
-const LAMP_COLOURS = { warm: [1.0, 0.62, 0.3], cool: [0.85, 0.9, 1.0], neon: [0.95, 0.75, 0.6] };
+/** The street lamps' color: sodium's orange-white for warm, LED white for the others. */
+const LAMP_COLORS = { warm: [1.0, 0.62, 0.3], cool: [0.85, 0.9, 1.0], neon: [0.95, 0.75, 0.6] };
 const mod = (a, n) => ((a % n) + n) % n;
 /** A car's model and paint from a draw (0 to 1): saloons and hatchbacks most, the paints a city's. */
 const modelOf = (r) => (r < 0.36 ? 0 : r < 0.66 ? 1 : r < 0.9 ? 2 : 3);
@@ -2598,7 +2598,7 @@ Kit.start({
       if (flipX) x = PERIOD - 1 - x;
       return [x, z];
     };
-    /** The camera's place (metres, the city's) and heading at distance `d` along the route. */
+    /** The camera's place (meters, the city's) and heading at distance `d` along the route. */
     const along = (d) => {
       const seg = Math.floor(d / BLOCK);
       const u = d - seg * BLOCK;
@@ -2639,7 +2639,7 @@ Kit.start({
     /**
      * A car's run: set off at `t0` from the corner `m0` of the street `line` (along x or z), `dir` +1 or
      * -1, crossing up to six corners, stopping at each red light (`queue` gives its place in the line
-     * there). Its legs as [time, place along the street (metres), speed] from which its place at any
+     * there). Its legs as [time, place along the street (meters), speed] from which its place at any
      * time is worked out: a pure function of its spawn and the signals.
      */
     const V = 11;
@@ -2689,7 +2689,7 @@ Kit.start({
       return { s: leg[1] + dir * s, braking: Td > 0 && tau > D - Td ? 1 : 0 };
     };
     /**
-     * The parked cars round a block (a memo: the same for the same block and seed), along both kerbs of
+     * The parked cars round a block (a memo: the same for the same block and seed), along both curbs of
      * each street near it, nose to tail in their bays: [x, z, heading, paint, model].
      */
     let parkedFor = '', parked = [];
@@ -2723,7 +2723,7 @@ Kit.start({
         const fog = k.num('fog', 1, 0.2, 3);
         const paletteName = String(k.param('palette', 'warm'));
         const [warm, cool] = PALETTES[paletteName] || PALETTES.warm;
-        const lampCol = LAMP_COLOURS[paletteName] || LAMP_COLOURS.warm;
+        const lampCol = LAMP_COLORS[paletteName] || LAMP_COLORS.warm;
         // Along the route: exact modulo its loop; onsets push the flight on (slowly back).
         const loopLen = route.length * BLOCK;
         const dist = mod(t * speed + 30 * k.pushes({ rise: 0.3, life: 9 }), loopLen);
@@ -2742,7 +2742,7 @@ Kit.start({
         let R = [-F[2], 0, F[0]];
         { const l = Math.hypot(...R); R = R.map((v) => v / l); }
         const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
-        // City (metres) to the camera's frame.
+        // City (meters) to the camera's frame.
         const rel = (x, z) => [x - here.p[0], z - here.p[1]];
         let nGlow = 0, nLight = 0;
         // (written in place: no arrays made a frame)
@@ -2760,7 +2760,7 @@ Kit.start({
         };
         for (const c of carCounts) { c[0] = 0; c[1] = 0; }
         const fineWithin = k.tiered(30, 50, 80, 110);
-        // The plan's signature: every car's place, heading and model (to a centimetre), the same in every window
+        // The plan's signature: every car's place, heading and model (to a centimeter), the same in every window
         // that draws this moment (the harness compares windows' in screen space).
         let plan = 0x811c9dc5;
         const addCar = (x, z, heading, paint, model, braking, lit) => {
@@ -2846,7 +2846,7 @@ Kit.start({
           sigData[((dn + 3) * 7 + dm + 3) * 2] = gx === 'g' ? 0 : gx === 'a' ? 1 : 2;
           sigData[((dn + 3) * 7 + dm + 3) * 2 + 1] = gz === 'g' ? 0 : gz === 'a' ? 1 : 2;
           // Each signal's head hangs over its lane at the arm's end, facing the traffic coming in.
-          const S = SIGNAL, Y = KERB_H + 5.25;
+          const S = SIGNAL, Y = CURB_H + 5.25;
           for (const [px, pz, fx, fz, g] of [[S, LANE, -1, 0, gx], [-S, -LANE, 1, 0, gx], [LANE, -S, 0, 1, gz], [-LANE, S, 0, -1, gz]]) {
             glowAt(cx + px + fx * 0.2, Y + yOf(g), cz + pz + fz * 0.2, 0.4, ...colOf(g), 1);
           }
@@ -2897,7 +2897,7 @@ Kit.start({
           }
         }
         const nCars = carCounts.reduce((s, c) => s + c[0] + c[1], 0);
-        shown = { plan: (plan >>> 0).toString(16), metres: Math.round(dist), cars: moving, parked: nCars - moving, lights: nLight, glows: nGlow, runs: nRun, drones: +drones.toFixed(2), block: camBlock.map((v) => mod(v, PERIOD)) };
+        shown = { plan: (plan >>> 0).toString(16), meters: Math.round(dist), cars: moving, parked: nCars - moving, lights: nLight, glows: nGlow, runs: nRun, drones: +drones.toFixed(2), block: camBlock.map((v) => mod(v, PERIOD)) };
         // The scene into its own picture.
         gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
         gl.viewport(0, 0, scene.w, scene.h);

@@ -37,7 +37,7 @@
 //! What every HTML page Termpaper serves itself gets first, right after its doctype (`RUNTIME_TAG`, a
 //! script of this scheme's, `runtime`): no menu, drag or selection of its own (it never has the mouse or the
 //! keyboard anyway: the frame takes no pointer and is never focused), its animations and media paused while
-//! the window is hidden or minimised, its animations stopped at `pagehide`
+//! the window is hidden or minimized, its animations stopped at `pagehide`
 //! (reference/designs/webkit-iframe-leaks.md, pattern 1), a word to the window once it has run (`ready`),
 //! and with network access off, no WebRTC. It also gives the page `termpaperSound.listen`, through which a
 //! page that reacts to sound is handed the system's spectrum and level (system_sound.rs) while Settings
@@ -459,7 +459,7 @@ const FRAME_TAGS: [&str; 7] = [
 /// A page with network access off makes no link that connects ahead (preconnect, dns-prefetch, prerender).
 /// What holds is the page's policy: each engine refuses such a link under it, in the page and in every
 /// frame it makes, which inherits it (the background-page check's frames-off and vectors-off steps: the
-/// trap hears no connection; with network access on, frames-on and vectors-on, it does). This is defence
+/// trap hears no connection; with network access on, frames-on and vectors-on, it does). This is defense
 /// in depth over that, and does not claim to close every way to make a frame or a link: the page's usual
 /// ways to give a link those relations (the `rel` property and attribute, `Attr`'s value, `relList`, HTML
 /// set as text, `DOMParser`, nodes put in the document) clean them, and its usual ways to make a frame
@@ -1009,7 +1009,7 @@ fn runtime(offline: bool, boot: &str) -> String {
       return () => {{ if (hearing.delete(f) && !hearing.size) tell({{ termpaperBackground: 'sound-unwanted' }}); }};
     }},
   }}) }});
-  // The window minimised or shown again, as Termpaper's page tells it (WebView2 keeps a minimised page visible).
+  // The window minimized or shown again, as Termpaper's page tells it (WebView2 keeps a minimized page visible).
   addEventListener('message', (e) => {{
     if (e.source !== window.parent || !e.data) return;
     const what = e.data.termpaperBackground;

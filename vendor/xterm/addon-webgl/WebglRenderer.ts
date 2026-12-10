@@ -55,10 +55,10 @@ export class WebglRenderer extends Disposable implements IRenderer {
   /** Per viewport cell: texture handle, row offset, column offset. */
   private _bindings = new Int32Array(0);
   private _bindingsChanged = true;
-  /** Per viewport cell: the tint colour (RGBA) for tn textures. */
+  /** Per viewport cell: the tint color (RGBA) for tn textures. */
   private _fgColors = new Uint8Array(0);
   private _fgChanged = true;
-  /** Per viewport cell: the overlay colour (RGBA, 0 for none) drawn over a bound cell's texture. */
+  /** Per viewport cell: the overlay color (RGBA, 0 for none) drawn over a bound cell's texture. */
   private _overlay = new Uint32Array(0);
   private _overlayChanged = true;
 
@@ -494,7 +494,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
     };
   }
 
-  /** Termpaper canvas mode (RFC 9.7.4): the colour xterm would draw this cell's own glyph in. */
+  /** Termpaper canvas mode (RFC 9.7.4): the color xterm would draw this cell's own glyph in. */
   private _setTintColor(x: number, y: number, code: number, colors: { fg: number; bg: number; ext: number }): void {
     const rgba = this._charAtlas?.getForegroundRgba(colors.bg, colors.fg, colors.ext, code);
     const bytes = rgba === undefined ? [0, 0, 0, 0] : [(rgba >>> 24) & 255, (rgba >>> 16) & 255, (rgba >>> 8) & 255, rgba & 255];
@@ -511,13 +511,13 @@ export class WebglRenderer extends Disposable implements IRenderer {
    * Termpaper canvas mode (RFC 9.7.4 step 4): what draws over a bound cell's texture,
    * as RGBA (0 for nothing). xterm folds these into the cell's background, which
    * the texture covers: the block cursor (opaque), then highlight decorations and
-   * the selection in the order the colour resolver applies them, the selection in
-   * its translucent colour so the texture shows through as text does.
+   * the selection in the order the color resolver applies them, the selection in
+   * its translucent color so the texture shows through as text does.
    */
   private _overlayColor(x: number, row: number, blockCursor: boolean): number {
     const colors = this._themeService.colors;
     if (blockCursor) return ((colors.cursor.rgba & 0xFFFFFF00) | 0xFF) >>> 0;
-    // Termpaper: a decoration's colour through the colour transform, its alpha kept.
+    // Termpaper: a decoration's color through the color transform, its alpha kept.
     const decoration = (c: number): number => ((this._themeService.transformRgb(c >>> 8) << 8) | (c & 0xFF)) >>> 0;
     let rgba = 0;
     this._decorationService.forEachDecorationAtCell(x, row, 'bottom', d => {
@@ -532,7 +532,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
     return rgba >>> 0;
   }
 
-  /** Termpaper canvas mode (RFC 9.7.4 step 4): note a viewport cell's overlay colour. */
+  /** Termpaper canvas mode (RFC 9.7.4 step 4): note a viewport cell's overlay color. */
   private _setOverlay(x: number, y: number, rgba: number): void {
     const i = y * this._terminal.cols + x;
     if (this._overlay[i] !== rgba) {
@@ -608,7 +608,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
     let blockCursor = false;  // Termpaper canvas mode (RFC 9.7.4): this cell is under the block cursor
     start = clamp(start, terminal.rows - 1, 0);
     end = clamp(end, terminal.rows - 1, 0);
-    // Termpaper canvas mode: one binding (3 ints) and one tint colour (4 bytes) per viewport cell.
+    // Termpaper canvas mode: one binding (3 ints) and one tint color (4 bytes) per viewport cell.
     if (this._bindings.length !== terminal.cols * terminal.rows * 3) {
       this._bindings = new Int32Array(terminal.cols * terminal.rows * 3);
       this._fgColors = new Uint8Array(terminal.cols * terminal.rows * 4);
@@ -706,7 +706,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
         }
 
         // Termpaper canvas mode (RFC 9.7): record the cell's binding; under nf and tn the glyph is
-        // hidden (a space keeps underline and the other decorations), and tn records its colour.
+        // hidden (a space keeps underline and the other decorations), and tn records its color.
         // The selection, block cursor and highlights draw over the texture (9.7.4 step 4); under
         // the block cursor the glyph stays, so the cursor shows what it is on.
         this._captureBinding(cell, x, y, cover ? cover.tint : undefined);

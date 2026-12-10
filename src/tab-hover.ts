@@ -35,7 +35,7 @@ export class TabHover {
   /**
    * Where the mouse was when the app scrolled the strip itself (a tab brought into view): a move that has not
    * left it (the engine's own, after the scroll) shows nothing, so a click on a tab half out of view never
-   * shows the neighbour that slid under the mouse.
+   * shows the neighbor that slid under the mouse.
    */
   private stillAt: { x: number; y: number } | null = null;
   private settle: ReturnType<typeof setTimeout> | null = null;

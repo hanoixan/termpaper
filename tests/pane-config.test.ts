@@ -70,7 +70,7 @@ describe('Pane settings', () => {
     expect(leaf.terminal.focus).not.toHaveBeenCalled();
   });
 
-  it('switches nothing when the warning is cancelled (its button, or Esc)', async () => {
+  it('switches nothing when the warning is canceled (its button, or Esc)', async () => {
     const restart = vi.fn(async () => ({}));
     await openPaneConfig(pane(), { restart, ...noBackground() });
     button(await choose('PowerShell'), 'Cancel').click();

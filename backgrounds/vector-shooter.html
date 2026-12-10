@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vector shooter</title>
-<meta name="description" content="A vector-monitor space shooter playing itself in glowing amber lines, each round's play worked out from the seed and the round's number: a split-tailed skimmer against crystals that turn the first shot aside, tethered pairs and gate rings. An onset in the sound sets off an explosion (low) or warps in a crystal (mid) or a ring (high), onsets push the game on a little, and kept-up bass sends a big wave sweeping across. Settings: phosphor colour, enemy density, speed, sound strength.">
+<meta name="description" content="A vector-monitor space shooter playing itself in glowing amber lines, each round's play worked out from the seed and the round's number: a split-tailed skimmer against crystals that turn the first shot aside, tethered pairs and gate rings. An onset in the sound sets off an explosion (low) or warps in a crystal (mid) or a ring (high), onsets push the game on a little, and kept-up bass sends a big wave sweeping across. Settings: phosphor color, enemy density, speed, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#030201}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
-{"id": "phosphor", "label": "Phosphor colour", "type": "choice", "options": [{"value": "amber", "label": "Amber"}, {"value": "green", "label": "Green"}, {"value": "blue", "label": "Blue"}], "default": "amber", "live": true},
+{"id": "phosphor", "label": "Phosphor color", "type": "choice", "options": [{"value": "amber", "label": "Amber"}, {"value": "green", "label": "Green"}, {"value": "blue", "label": "Blue"}], "default": "amber", "live": true},
 {"id": "density", "label": "Enemy density", "type": "range", "min": 0.3, "max": 2, "step": 0.05, "live": true, "default": 1},
 {"id": "speed", "label": "Speed", "type": "range", "min": 0.3, "max": 2, "step": 0.05, "live": true, "default": 1},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
@@ -62,8 +62,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -366,7 +366,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -870,7 +870,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1102,7 +1102,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1354,12 +1354,12 @@ const SHAPES = {
 // rings that let shots through to their core only at their turning gap. One amber phosphor, as an
 // amber vector monitor drew, brighter for what matters.
 const KINDS = {
-  prism: { size: 2.6, speed: 6, colour: [1.0, 0.9, 0.7], points: 80 },
-  tether: { size: 1.6, speed: 9, colour: [1.0, 0.6, 0.22], points: 120 },
-  gate: { size: 5.0, speed: 5, colour: [0.95, 0.7, 0.35], points: 200 },
+  prism: { size: 2.6, speed: 6, color: [1.0, 0.9, 0.7], points: 80 },
+  tether: { size: 1.6, speed: 9, color: [1.0, 0.6, 0.22], points: 120 },
+  gate: { size: 5.0, speed: 5, color: [0.95, 0.7, 0.35], points: 200 },
 };
-const SHIP_COLOUR = [1.0, 0.78, 0.4];
-const SHOT_COLOUR = [1.0, 0.95, 0.85];
+const SHIP_COLOR = [1.0, 0.78, 0.4];
+const SHOT_COLOR = [1.0, 0.95, 0.85];
 const GATE_SEGMENTS = 14;
 const GATE_GAP = 3;
 /** A round lasts this many seconds of game time: its play is worked out from the seed and its number. */
@@ -1438,7 +1438,7 @@ function toSegment(p, a, b) {
   const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t);
 }
-/** Whether the angle `ang` from a gate's centre is in its gap. */
+/** Whether the angle `ang` from a gate's center is in its gap. */
 function inGap(e, ang) {
   const seg = Math.PI * 2 / GATE_SEGMENTS;
   const rel = (((ang - e.a) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
@@ -1473,32 +1473,32 @@ function shooter(rand, w, startWave, density) {
       spawn(kinds[Math.floor(rand() * kinds.length)], x, y);
     }
   };
-  const burst = (x, y, shape, size, a, colour) => {
+  const burst = (x, y, shape, size, a, color) => {
     const pts = SHAPES[shape];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i], q = pts[(i + 1) % pts.length];
       const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
-      g.shards.push({ x, y, a, spin: (rand() - 0.5) * 8, vx: (Math.cos(a) * mx - Math.sin(a) * my) * 14 + (rand() - 0.5) * 8, vy: (Math.sin(a) * mx + Math.cos(a) * my) * 14 + (rand() - 0.5) * 8, p, q, size, colour, life: 1.2 });
+      g.shards.push({ x, y, a, spin: (rand() - 0.5) * 8, vx: (Math.cos(a) * mx - Math.sin(a) * my) * 14 + (rand() - 0.5) * 8, vy: (Math.sin(a) * mx + Math.cos(a) * my) * 14 + (rand() - 0.5) * 8, p, q, size, color, life: 1.2 });
     }
-    sparks(x, y, colour, 14);
+    sparks(x, y, color, 14);
   };
-  const sparks = (x, y, colour, n) => {
+  const sparks = (x, y, color, n) => {
     for (let i = 0; i < n; i++) {
       const b = rand() * 6.28, s = 10 + rand() * 30;
-      g.sparks.push({ x, y, vx: Math.cos(b) * s, vy: Math.sin(b) * s, life: 0.3 + rand() * 0.5, colour });
+      g.sparks.push({ x, y, vx: Math.cos(b) * s, vy: Math.sin(b) * s, life: 0.3 + rand() * 0.5, color });
     }
   };
   const kill = (e) => {
     e.dead = true;
     g.score += KINDS[e.kind].points;
-    const c = KINDS[e.kind].colour;
+    const c = KINDS[e.kind].color;
     if (e.kind === 'tether') for (const [px, py] of pods(e)) burst(px, py, 'pod', e.size, e.a, c);
     else if (e.kind === 'gate') {
       burst(e.x, e.y, 'core', 1.2, e.a, c);
       // The ring breaks into its arcs, flung out.
       for (let i = GATE_GAP; i < GATE_SEGMENTS; i++) {
         const a0 = e.a + i * Math.PI * 2 / GATE_SEGMENTS, a1 = a0 + Math.PI * 2 / GATE_SEGMENTS;
-        g.shards.push({ x: e.x, y: e.y, a: 0, spin: (rand() - 0.5) * 2, vx: Math.cos(a0) * 10, vy: Math.sin(a0) * 10, p: [Math.cos(a0), Math.sin(a0)], q: [Math.cos(a1), Math.sin(a1)], size: e.size * 2, colour: c, life: 1.0 });
+        g.shards.push({ x: e.x, y: e.y, a: 0, spin: (rand() - 0.5) * 2, vx: Math.cos(a0) * 10, vy: Math.sin(a0) * 10, p: [Math.cos(a0), Math.sin(a0)], q: [Math.cos(a1), Math.sin(a1)], size: e.size * 2, color: c, life: 1.0 });
       }
     } else burst(e.x, e.y, e.kind, e.size, e.a, c);
   };
@@ -1595,7 +1595,7 @@ function shooter(rand, w, startWave, density) {
       e.x += e.vx * dt * hurry;
       e.y += e.vy * dt * hurry;
       if (g.ship && touches(e, [g.ship.x, g.ship.y], 1.3)) {
-        burst(g.ship.x, g.ship.y, 'skimmer', 2.2, g.ship.a, SHIP_COLOUR);
+        burst(g.ship.x, g.ship.y, 'skimmer', 2.2, g.ship.a, SHIP_COLOR);
         g.ship = null;
         g.respawn = 2;
         g.lives--;
@@ -1619,7 +1619,7 @@ function shooter(rand, w, startWave, density) {
             sh.life = 0;
             const a = Math.atan2(sh.vy, sh.vx), sp = Math.hypot(sh.vx, sh.vy);
             for (const turn of [-0.55, 0.55]) born.push({ x: sh.x, y: sh.y, vx: Math.cos(a + turn) * sp, vy: Math.sin(a + turn) * sp, life: 0.6, bent: e });
-            sparks(sh.x, sh.y, KINDS.prism.colour, 4);
+            sparks(sh.x, sh.y, KINDS.prism.color, 4);
           } else { kill(e); sh.life = 0; }
         } else if (e.kind === 'tether') {
           if (pods(e).some(([px, py]) => Math.hypot(sh.x - px, sh.y - py) < e.size * 0.9)) { kill(e); sh.life = 0; }
@@ -1630,7 +1630,7 @@ function shooter(rand, w, startWave, density) {
             // The ring takes it.
             sh.life = 0;
             e.flash = 1;
-            sparks(sh.x, sh.y, KINDS.gate.colour, 3);
+            sparks(sh.x, sh.y, KINDS.gate.color, 3);
           } else if (dist < e.size) sh.inside = true;
         }
       }
@@ -1687,7 +1687,7 @@ Kit.start({
         const speed = k.num('speed', 1, 0.3, 2);
         const density = k.num('density', 1, 0.3, 2);
         const tint = PHOSPHORS[String(k.param('phosphor', 'amber'))] || PHOSPHORS.amber;
-        // The page's colours are amber's; another phosphor takes each colour's brightness in its own hue.
+        // The page's colors are amber's; another phosphor takes each color's brightness in its own hue.
         const amber = tint === PHOSPHORS.amber;
         const hue = (c) => (amber ? c : (() => { const l = 0.4 * c[0] + 0.45 * c[1] + 0.15 * c[2]; return tint.map((v) => Math.min(1, v * l * 1.25 + 0.15 * Math.max(0, l - 0.85))); })());
         const w = Math.round(AREA_H * k.width / k.height * 2) / 2;
@@ -1712,7 +1712,7 @@ Kit.start({
           }
         };
         if (g.ship) {
-          outline('skimmer', g.ship.x, g.ship.y, g.ship.a, 2.2, SHIP_COLOUR, 1);
+          outline('skimmer', g.ship.x, g.ship.y, g.ship.a, 2.2, SHIP_COLOR, 1);
           const flame = (0.6 + 0.4 * Math.sin(k.phase(2 * Math.PI / 40))) * (g.ship.thrust || 0);
           const bx = g.ship.x - Math.cos(g.ship.a) * 1.8, by = g.ship.y - Math.sin(g.ship.a) * 1.8;
           if (flame > 0.05) seg(bx, by, bx - Math.cos(g.ship.a) * 2.5 * flame, by - Math.sin(g.ship.a) * 2.5 * flame, [1.0, 0.45, 0.15], 0.8);
@@ -1725,7 +1725,7 @@ Kit.start({
           }
         };
         for (const e of g.enemies) {
-          const c = KINDS[e.kind].colour;
+          const c = KINDS[e.kind].color;
           const glow = 0.85 + 0.15 * e.flash;
           if (e.kind === 'prism') {
             outline('prism', e.x, e.y, e.a, e.size, c, glow);
@@ -1740,12 +1740,12 @@ Kit.start({
             seg(p0[0], p0[1], p1[0], p1[1], c, 0.35 + 0.25 * Math.sin(k.phase(2 * Math.PI / 12) + e.phase));
           } else gate(e.x, e.y, e.a, e.size, c, glow);
         }
-        for (const sh of g.shots) seg(sh.x, sh.y, sh.x - sh.vx * 0.02, sh.y - sh.vy * 0.02, SHOT_COLOUR, 1);
+        for (const sh of g.shots) seg(sh.x, sh.y, sh.x - sh.vx * 0.02, sh.y - sh.vy * 0.02, SHOT_COLOR, 1);
         for (const p of g.shards) {
           const ca = Math.cos(p.a), sa = Math.sin(p.a), s = p.size;
-          seg(p.x + (p.p[0] * ca - p.p[1] * sa) * s * 0.5, p.y + (p.p[0] * sa + p.p[1] * ca) * s * 0.5, p.x + (p.q[0] * ca - p.q[1] * sa) * s * 0.5, p.y + (p.q[0] * sa + p.q[1] * ca) * s * 0.5, p.colour, Math.min(1, p.life));
+          seg(p.x + (p.p[0] * ca - p.p[1] * sa) * s * 0.5, p.y + (p.p[0] * sa + p.p[1] * ca) * s * 0.5, p.x + (p.q[0] * ca - p.q[1] * sa) * s * 0.5, p.y + (p.q[0] * sa + p.q[1] * ca) * s * 0.5, p.color, Math.min(1, p.life));
         }
-        for (const p of g.sparks) seg(p.x, p.y, p.x - p.vx * 0.03, p.y - p.vy * 0.03, p.colour, Math.min(1, p.life * 2));
+        for (const p of g.sparks) seg(p.x, p.y, p.x - p.vx * 0.03, p.y - p.vy * 0.03, p.color, Math.min(1, p.life * 2));
         // The sound, drawn over the game and never changing its play: onsets an explosion (low) or a
         // warp-in (mid a crystal, high a ring) at a place the seed and the balance pick; kept-up bass a big
         // wave of crystals sweeping across.
@@ -1764,8 +1764,8 @@ Kit.start({
             // Warping in: the outline closing from far out to its size, with streaks.
             const into = Math.min(1, e.age / 0.5);
             const size = (e.group === 'mid' ? KINDS.prism.size : KINDS.gate.size) * (1 + 6 * (1 - into));
-            if (e.group === 'mid') outline('prism', x, y, r('a') * 6.28 + e.age, size, KINDS.prism.colour, f);
-            else gate(x, y, r('a') * 6.28 + e.age * 0.7, size, KINDS.gate.colour, f);
+            if (e.group === 'mid') outline('prism', x, y, r('a') * 6.28 + e.age, size, KINDS.prism.color, f);
+            else gate(x, y, r('a') * 6.28 + e.age * 0.7, size, KINDS.gate.color, f);
             if (into < 1) for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; seg(x + Math.cos(a) * size, y + Math.sin(a) * size, x + Math.cos(a) * size * 1.6, y + Math.sin(a) * size * 1.6, [1, 0.95, 0.8], f * (1 - into)); }
           }
         }
@@ -1774,7 +1774,7 @@ Kit.start({
           for (let i = 0; i < 12; i++) {
             const lane = (i % 4 + 0.5) / 4 * AREA_H;
             const x = ((k.loop(18) * (w + 40) + i * 37) % (w + 40)) - 20;
-            outline('prism', x, lane + Math.sin(k.phase(3.1) + i) * 4, k.phase(5) + i, KINDS.prism.size, KINDS.prism.colour, 0.85 * wave);
+            outline('prism', x, lane + Math.sin(k.phase(3.1) + i) * 4, k.phase(5) + i, KINDS.prism.size, KINDS.prism.color, 0.85 * wave);
           }
         }
         // The score in seven-segment digits, top left; lives as small skimmers, top right.
@@ -1788,7 +1788,7 @@ Kit.start({
             seg(X + x0 * 2, Y - y0 * 2, X + x1 * 2, Y - y1 * 2, [1.0, 0.8, 0.5], 0.7);
           }
         });
-        for (let i = 0; i < g.lives; i++) outline('skimmer', g.w - 5 - i * 5, g.h - 6, Math.PI / 2, 1.3, SHIP_COLOUR, 0.6);
+        for (let i = 0; i < g.lives; i++) outline('skimmer', g.w - 5 - i * 5, g.h - 6, Math.PI / 2, 1.3, SHIP_COLOR, 0.6);
         shown = { plan: `${Math.floor(time / ROUND)}|${g.wave}|${g.score}|${g.lives}|${g.enemies.length}`, round: Math.floor(time / ROUND), clock: +clock.toFixed(1), wave: g.wave, score: g.score, lives: g.lives, enemies: g.enemies.length, bigWave: +wave.toFixed(2) };
         gl.viewport(0, 0, k.width, k.height);
         gl.clearColor(0.012, 0.007, 0.002, 1);

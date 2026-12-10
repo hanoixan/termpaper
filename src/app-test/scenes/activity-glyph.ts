@@ -21,7 +21,7 @@ import { until } from '../../harness/wait';
 import { Checks, Ctx, newTab, split, writeFile } from '../app';
 import { defaultSetting, getSettings, updateSetting } from '../../settings';
 import { nth } from '../../bounds';
-import { chromeGlyphColours } from '../../chrome';
+import { chromeGlyphColors } from '../../chrome';
 import { glyphsSettled } from '../../activity-glyph';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 
@@ -48,7 +48,7 @@ for i in range(40):
     time.sleep(0.05)
 `;
 
-/** The CSS colour `c` as the engine writes it. */
+/** The CSS color `c` as the engine writes it. */
 function css(c: string): string {
   const probe = document.createElement('span');
   probe.style.color = c;
@@ -63,18 +63,18 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
   const tab = () => document.querySelector<HTMLElement>('.titlebar-tab.active .tab-activity')!;
   const code = (el: HTMLElement) => `U+${(el.textContent?.codePointAt(0) ?? 0).toString(16)}`;
 
-  /** Runs `cells` in pane `pane`, and checks the tab's glyph is `glyph` in `colour` once quiet. */
-  const shows = async (name: string, cells: string, colour: 'red' | 'yellow', glyph = 0x2840, pane = 0) => {
+  /** Runs `cells` in pane `pane`, and checks the tab's glyph is `glyph` in `color` once quiet. */
+  const shows = async (name: string, cells: string, color: 'red' | 'yellow', glyph = 0x2840, pane = 0) => {
     const want = String.fromCodePoint(glyph);
     const file = await writeFile(`glyph-${name}.py`, program(cells));
     await w.run(pane, `python "${file}"`);
     try {
-      const colourWanted = css(chromeGlyphColours()[colour]);
-      await until(() => (tab().textContent === want && tab().style.color === colourWanted ? true : null), `the tab's glyph ${want} in ${colour}`, 10000, 20)
+      const colorWanted = css(chromeGlyphColors()[color]);
+      await until(() => (tab().textContent === want && tab().style.color === colorWanted ? true : null), `the tab's glyph ${want} in ${color}`, 10000, 20)
         .catch(() => undefined);
       c.note(`${name}: the tab shows ${code(tab())} in ${tab().style.color}`);
       c.ok(tab().textContent === want, `${name}: the tab's glyph is ${code(tab())}, not U+${glyph.toString(16)}`);
-      c.ok(tab().style.color === colourWanted, `${name}: the tab's glyph is ${tab().style.color}, not the title bar's ${colour}`);
+      c.ok(tab().style.color === colorWanted, `${name}: the tab's glyph is ${tab().style.color}, not the title bar's ${color}`);
     } finally {
       await w.input.key('Ctrl+C');
       await w.prompt(pane);

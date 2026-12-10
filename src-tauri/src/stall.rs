@@ -1,6 +1,6 @@
 //! A session's output stall watch. The session's pty reads, its waits for the window, its input
-//! writes, its resizes and the window's acknowledgements are timed, and one watcher thread for all
-//! sessions logs a line when a session has read no output and had no acknowledgement for
+//! writes, its resizes and the window's acknowledgments are timed, and one watcher thread for all
+//! sessions logs a line when a session has read no output and had no acknowledgment for
 //! `STALL_AFTER` while some is owed: the window has output to acknowledge, the reader waits for it, or
 //! input waits on the console. A deliberate hold is no stall: a session moving to another window is
 //! not looked at, and a pane whose consent bar waits acknowledges nothing each second (output-flow.ts).
@@ -110,7 +110,7 @@ impl Probe {
             .unwrap_or(0)
     }
 
-    /// No output read and no acknowledgement for `STALL_AFTER` while some is owed.
+    /// No output read and no acknowledgment for `STALL_AFTER` while some is owed.
     fn stalled(&self, unacked: usize, now: u64) -> bool {
         let after = STALL_AFTER.as_millis() as u64;
         let quiet = self.quiet_for(&self.0.last_read, now) >= after
@@ -133,7 +133,7 @@ impl Probe {
         };
         format!(
             "last read {} ({} reads, {} bytes); {unacked} bytes in {messages} messages unacknowledged, \
-             last acknowledgement {}; waiting for the window {}, in the pty's read {}, writing input {}, resizing {}",
+             last acknowledgment {}; waiting for the window {}, in the pty's read {}, writing input {}, resizing {}",
             ago(&s.last_read),
             s.reads.load(Ordering::SeqCst),
             s.read_bytes.load(Ordering::SeqCst),
@@ -257,7 +257,7 @@ mod tests {
         set(&p.0.last_ack, 1000, now);
         assert!(
             !p.stalled(10, now),
-            "acknowledgements still come (a slow parse, a consent bar)"
+            "acknowledgments still come (a slow parse, a consent bar)"
         );
     }
 
@@ -285,7 +285,7 @@ mod tests {
             line.contains("1048576 bytes in 256 messages unacknowledged"),
             "{line}"
         );
-        assert!(line.contains("last acknowledgement never"), "{line}");
+        assert!(line.contains("last acknowledgment never"), "{line}");
         assert!(
             line.contains("waiting for the window for 5000 ms"),
             "{line}"

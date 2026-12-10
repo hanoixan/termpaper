@@ -94,7 +94,7 @@ export function parseHandlers(data: unknown): Handlers {
 /**
  * What happens to an event of a kind over a page:
  * - `offer`: first focus, accepted, and the page has a handler: offered to it;
- * - `today`: the page's behaviour without a handler (modal focus, or first focus with no handler of the kind);
+ * - `today`: the page's behavior without a handler (modal focus, or first focus with no handler of the kind);
  * - `terminal`: first focus and not accepted: the terminal's own, as if the page were not there.
  */
 export type Mode = 'offer' | 'today' | 'terminal';

@@ -111,7 +111,7 @@ describe('parseSettings', () => {
 });
 
 describe('the Window chrome color setting', () => {
-  it('shows the platform\'s colour while unset, and goes back to it', () => {
+  it('shows the platform\'s color while unset, and goes back to it', () => {
     setPlatformChrome({ active: '#202020', inactive: '#202020' });
     const changed = vi.fn();
     const panel = new SettingsPanel(changed);
@@ -138,7 +138,7 @@ describe('the Window chrome color setting', () => {
     expect(panel.element.textContent).toContain('Window chrome color');
   });
 
-  it('is off in the system\'s frame, which has the system\'s colour, and says so', () => {
+  it('is off in the system\'s frame, which has the system\'s color, and says so', () => {
     setPlatformChrome({ active: '#202020', inactive: '#202020' });
     const panel = new SettingsPanel(vi.fn(), { windowOpacity: true, systemFrame: true });
     panel.loadValues({ ...settings(), windowChromeColor: '#336699' });
@@ -174,7 +174,7 @@ describe('the Window frame setting', () => {
       .toBe('Termpaper applies at the next start: close every Termpaper window, then open Termpaper again.');
     system.loadValues({ ...settings(), windowFrame: 'system' });
     expect(rowOf(system, 'Window frame').nextElementSibling!.textContent).toBe('Applies at the next start.');
-    // The window keeps its frame (read at start): the chrome colour stays on.
+    // The window keeps its frame (read at start): the chrome color stays on.
     expect(rowOf(panel, 'Window chrome color').querySelector<HTMLInputElement>('input')!.disabled).toBe(false);
   });
 

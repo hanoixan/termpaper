@@ -63,8 +63,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -367,7 +367,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -871,7 +871,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1103,7 +1103,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1343,7 +1343,7 @@ const FIELD_W = 228;
 const COLS = 14, BRICK_W = 16, BRICK_H = 8, TOP = 26;
 const PADDLE_Y = 164;
 const STYLE = { flat: 0, brick: 1, ball: 2, paddle: 3, spark: 4, capsule: 5, wall: 6 };
-// The bricks' colours by the hits they still take, by palette, and the capsules'.
+// The bricks' colors by the hits they still take, by palette, and the capsules'.
 const PALETTES = {
   classic: [[0.36, 0.84, 0.78], [0.98, 0.72, 0.3], [0.9, 0.36, 0.52]],
   pastel: [[0.7, 0.85, 1.0], [1.0, 0.82, 0.9], [0.85, 0.95, 0.7]],
@@ -1483,7 +1483,7 @@ function game(rand, number, rows0) {
     g.slowFor = Math.max(0, g.slowFor - dt);
     g.paddle.wideFor = Math.max(0, g.paddle.wideFor - dt);
     g.paddle.w += ((g.paddle.wideFor > 0 ? 48 : 32) - g.paddle.w) * Math.min(1, dt * 6);
-    // The autopilot: under the falling ball that lands first, a little off centre to send it toward
+    // The autopilot: under the falling ball that lands first, a little off center to send it toward
     // the bricks that are left; now and then a moment's lapse.
     const falling = g.balls.filter((b) => b.vy > 0 && b.stuck <= 0).sort((a, b) => (PADDLE_Y - a.y) / a.vy - (PADDLE_Y - b.y) / b.vy)[0];
     let target = g.paddle.x;
@@ -1615,7 +1615,7 @@ Kit.start({
       draw(t) {
         const speed = k.num('speed', 1, 0.3, 2);
         const rows = Math.round(k.num('rows', 6, 3, 9));
-        const colours = PALETTES[String(k.param('palette', 'classic'))] || PALETTES.classic;
+        const colors = PALETTES[String(k.param('palette', 'classic'))] || PALETTES.classic;
         // Game time: onsets push it on a little (and it eases back, never visibly running backwards); each
         // window's rounds start at a point of their own (from the seed), so no two are in step.
         const time = t * speed + 1.5 * k.pushes({ rise: 0.3, life: 9 }) + ROUND * k.rand(k.seed, 'round');
@@ -1644,7 +1644,7 @@ Kit.start({
         put(x0, 0, FIELD_W, 8, [0.32, 0.36, 0.5], STYLE.wall);
         for (const br of g.bricks) {
           const f = flashes[br.col < 5 ? 0 : br.col < 9 ? 1 : 2];
-          const c = colours[br.hp - 1];
+          const c = colors[br.hp - 1];
           put(x0 + br.x, br.y, BRICK_W - 1, BRICK_H - 1, c.map((v) => v + (1 - v) * 0.75 * Math.min(1, f)), STYLE.brick);
         }
         for (const c of g.capsules) put(x0 + c.x - 6, c.y - 3, 12, 6, CAPSULES[c.kind], STYLE.capsule);
@@ -1666,7 +1666,7 @@ Kit.start({
             put(x0 + bx - 2, by - 2, 4, 4, [0.95 * multi, 0.85 * multi, 0.55 * multi], STYLE.ball);
           }
         }
-        for (const s of g.sparks) put(x0 + s.x, s.y, 1, 1, colours[Math.max(0, s.col)], STYLE.spark);
+        for (const s of g.sparks) put(x0 + s.x, s.y, 1, 1, colors[Math.max(0, s.col)], STYLE.spark);
         // The score, and a small paddle for each life left.
         const text = String(g.score).padStart(5, '0');
         [...text].forEach((ch, i) => {

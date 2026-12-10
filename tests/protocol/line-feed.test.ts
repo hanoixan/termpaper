@@ -227,7 +227,7 @@ describe('LineFeedHandler', () => {
     t.handler.handle(message('c;k=1;i=1;cb=1', 'plain'), live);
     const [frame, other] = t.frames();
     const post = vi.spyOn(frame!.contentWindow!, 'postMessage');
-    // Hidden before its first snapshot too: its own colours never show, even for a frame.
+    // Hidden before its first snapshot too: its own colors never show, even for a frame.
     expect(frame!.style.opacity).toBe('0');
     expect(other!.style.opacity).toBe('');
     load(frame!);

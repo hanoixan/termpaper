@@ -4,7 +4,7 @@ Every step with `"kind": "manual"` in `harness/checks/*.json` as of be054a8 (60)
 
 - **a**: automatable with the methods the harness already had.
 - **b**: automatable once the harness could do more: keys and the mouse through the system's input path
-  (`os.key`, `os.type`, `os.mouse`: src-tauri/src/os_input.rs), a window minimised for real
+  (`os.key`, `os.type`, `os.mouse`: src-tauri/src/os_input.rs), a window minimized for real
   (`window.minimizeQuietly`), Termpaper's CPU (`harness.cpu`), a page's box for the mouse (`onText`, `onPage`),
   whether the engine zoomed the page (`pane.input`'s `pageZoomed`), Claude Code found where its installer put it
   (`app.which`'s `orHome`).
@@ -71,7 +71,7 @@ All of it unfocused: no window took the desktop's focus in any of these runs (`-
 | by-hand-mini-split | background-page | c | The screen itself, not a capture (perfbox's compositor) | Shortened to one question |
 | the-look | bg-arrows | b, split | Tooltips, the keyboard (a real click, Tab, Enter, Space) are checkable | Auto `keys-and-added`; manual look question kept |
 | real-folder | bg-arrows | a | The folder order is already automatic; a picture added is `harness.files` | Merged into auto `keys-and-added`; step removed |
-| look | colours | c | Whether real Claude Code's colours look like they follow (the `redraw` steps check a program that draws as Claude Code does) | Shortened to one question |
+| look | colors | c | Whether real Claude Code's colors look like they follow (the `redraw` steps check a program that draws as Claude Code does) | Shortened to one question |
 | the-look | command-history | owned | Branch history-off | Unchanged |
 | own-shell | command-history | owned | Branch history-off | Unchanged |
 | real-keys | copy-paste | b | The keys through the engine | Auto `real-keys` (Windows, Linux): a real drag selects; Ctrl+Shift+C/V, Ctrl+C with a selection, Ctrl+Insert, Shift+Insert, Ctrl+V (Windows) through `os.key`; Pane Settings' field |
@@ -88,7 +88,7 @@ All of it unfocused: no window took the desktop's focus in any of these runs (`-
 | by-hand-sound | gpu-backgrounds | owned | Branch sound-compress | Unchanged |
 | by-hand-mac-permission | gpu-backgrounds | owned | Branch sound-compress | Unchanged |
 | by-hand-browse | gpu-backgrounds | c | The system's own file dialog takes the desktop's focus (the `browse` step checks where it opens) | Shortened |
-| by-hand-cost | gpu-backgrounds | b, split | CPU is a number | Auto `cost`: `harness.cpu` per costly page under 60% of a core, minimised under 5% (Windows); manual `by-hand-cost` asks only whether typing feels quick |
+| by-hand-cost | gpu-backgrounds | b, split | CPU is a number | Auto `cost`: `harness.cpu` per costly page under 60% of a core, minimized under 5% (Windows); manual `by-hand-cost` asks only whether typing feels quick |
 | keyboard-settings-look | keyboard | owned | Branch settings-keynav | Unchanged |
 | keyboard-rebind-look | keyboard | b, split | Change, the clash questions, a key taken and used, Reset all, search | Auto `rebind-real` (keys through `os.key`); manual look question kept |
 | keyboard-everywhere | keyboard | owned | Branch settings-keynav | Unchanged |
@@ -112,7 +112,7 @@ All of it unfocused: no window took the desktop's focus in any of these runs (`-
 | look-linux-title-bar | restore | c | Compared with other apps' | Unchanged |
 | by-hand-side-by-side | screen-space | c | The screen itself across two windows | Shortened |
 | by-hand-drag | screen-space | c | Smoothness while dragging (the `drag-lag` step measures the trail) | Shortened |
-| by-hand-minimise | screen-space | b | Minimise, restore, maximise as the system does them; the pictures compared; Settings' row | Auto `minimise` (Windows) |
+| by-hand-minimize | screen-space | b | Minimize, restore, maximize as the system does them; the pictures compared; Settings' row | Auto `minimize` (Windows) |
 | claude-newline | shift-enter | b | As keys.json `claude` | Auto `claude-newline` |
 | claude-hint | shift-enter | b | Its shortcuts read from the screen | Auto `claude-hint` (records what it says; /terminal-setup is not run: in a terminal it knows it rewrites that terminal's settings, the owner's) |
 | look | smoke | c | The window's look | Shortened |

@@ -1,6 +1,6 @@
 /**
  * What a program wrote to a pane, and the attributes its cells hold (the dev harness's pane.record and
- * pane.cells): for a colour that is drawn wrong, the bytes the program sent (after ConPTY on Windows)
+ * pane.cells): for a color that is drawn wrong, the bytes the program sent (after ConPTY on Windows)
  * and what xterm made of them, side by side.
  */
 import type { IBufferCell, Terminal } from '@xterm/xterm';
@@ -14,7 +14,7 @@ const MAX_MARKS = 200;
 
 const records = new WeakMap<Terminal, { text: string; since: number; exchanges: string[] }>();
 
-/** A query a program sends a terminal (device attributes, version, cursor place, a colour, the keyboard protocol). */
+/** A query a program sends a terminal (device attributes, version, cursor place, a color, the keyboard protocol). */
 const QUERY = /\x1b\[[>=]?0?c|\x1b\[>0q|\x1b\[6n|\x1b\[\?u|\x1b\][0-9;]*\?(\x07|\x1b\\)/g;
 
 /**
@@ -68,8 +68,8 @@ function escape(s: string): string {
   return s.replace(/[\x00-\x1f\x7f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 }
 
-/** A cell's colour as stored: default, a palette index, or a true colour. */
-function colourOf(mode: 'fg' | 'bg', cell: IBufferCell): string {
+/** A cell's color as stored: default, a palette index, or a true color. */
+function colorOf(mode: 'fg' | 'bg', cell: IBufferCell): string {
   const isDefault = mode === 'fg' ? cell.isFgDefault() : cell.isBgDefault();
   if (isDefault) return 'default';
   const value = mode === 'fg' ? cell.getFgColor() : cell.getBgColor();
@@ -80,7 +80,7 @@ function colourOf(mode: 'fg' | 'bg', cell: IBufferCell): string {
 /**
  * pane.cells: the screen's rows `from` to `to` (viewport rows; all of them by default) as runs of cells
  * with the same attributes: their text, foreground and background as stored, and inverse, bold, dim.
- * Rows of spaces in the default colours are left out.
+ * Rows of spaces in the default colors are left out.
  */
 export function paneCells(leaf: ViewLeaf, from = 0, to?: number) {
   const t = leaf.terminal;
@@ -100,7 +100,7 @@ export function paneCells(leaf: ViewLeaf, from = 0, to?: number) {
     for (let col = 0; col < t.cols; col++) {
       const cell = line.getCell(col);
       if (!cell) continue;
-      const k = `fg ${colourOf('fg', cell)} bg ${colourOf('bg', cell)}${cell.isInverse() ? ' inverse' : ''}${cell.isBold() ? ' bold' : ''}${cell.isDim() ? ' dim' : ''}`;
+      const k = `fg ${colorOf('fg', cell)} bg ${colorOf('bg', cell)}${cell.isInverse() ? ' inverse' : ''}${cell.isBold() ? ' bold' : ''}${cell.isDim() ? ' dim' : ''}`;
       if (k !== key) {
         flush();
         key = k;

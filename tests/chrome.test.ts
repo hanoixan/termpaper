@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 
 import {
-  applyChrome, chromeColour, chromePalette, contrast, MIN_TEXT_CONTRAST, parseHex, pinPlatformChrome, platformChrome, setPlatformChrome,
+  applyChrome, chromeColor, chromePalette, contrast, MIN_TEXT_CONTRAST, parseHex, pinPlatformChrome, platformChrome, setPlatformChrome,
   setWindowActive,
   setWindowRadius, setWindowSquare, windowRadiusNow,
 } from '../src/chrome';
@@ -14,7 +14,7 @@ import { trackInsets } from '../src/scroll-bar';
 const rgb = (hex: string) => parseHex(hex)!;
 const ratio = (a: string, b: string) => contrast(rgb(a), rgb(b));
 
-/** Each text colour and what it is drawn on. */
+/** Each text color and what it is drawn on. */
 const TEXT_ON: [keyof ChromePalette, (keyof ChromePalette)[]][] = [
   ['text', ['tabActive', 'tabHover', 'buttonHover', 'bar']],
   ['textDim', ['bar', 'tab']],
@@ -22,9 +22,9 @@ const TEXT_ON: [keyof ChromePalette, (keyof ChromePalette)[]][] = [
 ];
 
 describe('an inactive window\'s chrome', () => {
-  it.each(['#202020', '#f3f3f3', '#2c2c2c', '#dddad6', '#0078d4'])('dims its text and icons on a %s bar, still readable', (colour) => {
-    const on = chromePalette(colour);
-    const off = chromePalette(colour, false);
+  it.each(['#202020', '#f3f3f3', '#2c2c2c', '#dddad6', '#0078d4'])('dims its text and icons on a %s bar, still readable', (color) => {
+    const on = chromePalette(color);
+    const off = chromePalette(color, false);
     expect(off.bar).toBe(on.bar);
     expect(off.tabActive).toBe(on.tabActive);
     for (const [text, backs] of TEXT_ON) {
@@ -39,14 +39,14 @@ describe('an inactive window\'s chrome', () => {
 });
 
 describe('the chrome\'s palette', () => {
-  // Windows 11 dark and light, Windows 10 light, the default accent and a mid grey one, macOS dark and
+  // Windows 11 dark and light, Windows 10 light, the default accent and a mid gray one, macOS dark and
   // light, KDE's (perfbox's) and Breeze Light's, GTK Adwaita's, and the extremes a user may pick.
-  const colours = ['#202020', '#f3f3f3', '#ffffff', '#0078d4', '#3a3a3a', '#323232', '#ececec', '#2c2c2c', '#dee0e2',
+  const colors = ['#202020', '#f3f3f3', '#ffffff', '#0078d4', '#3a3a3a', '#323232', '#ececec', '#2c2c2c', '#dee0e2',
     '#dddad6', '#000000', '#777777', '#ffff00', '#e64553', '#11111b'];
 
-  it.each(colours)('has readable text on every part of a %s title bar', (colour) => {
-    const p = chromePalette(colour);
-    expect(p.bar).toBe(colour);
+  it.each(colors)('has readable text on every part of a %s title bar', (color) => {
+    const p = chromePalette(color);
+    expect(p.bar).toBe(color);
     for (const [text, backs] of TEXT_ON) {
       for (const back of backs) expect(ratio(p[text], p[back]), `${text} ${p[text]} on ${back} ${p[back]}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
     }
@@ -67,51 +67,51 @@ describe('the chrome\'s palette', () => {
 
   it('has the tabs darker than the bar and the active tab lighter', () => {
     const lum = (hex: string) => rgb(hex).reduce((a, b) => a + b, 0);
-    for (const colour of ['#202020', '#f3f3f3', '#2c2c2c']) {
-      const p = chromePalette(colour);
+    for (const color of ['#202020', '#f3f3f3', '#2c2c2c']) {
+      const p = chromePalette(color);
       expect(lum(p.tab)).toBeLessThan(lum(p.bar));
       expect(lum(p.tabActive)).toBeGreaterThan(lum(p.bar));
     }
   });
 
-  it('takes the fallback for a colour that is not one', () => {
+  it('takes the fallback for a color that is not one', () => {
     expect(chromePalette('red').bar).toBe('#202020');
   });
 });
 
-describe('the chrome\'s colour', () => {
+describe('the chrome\'s color', () => {
   it('is the setting\'s, else the platform\'s', () => {
     setPlatformChrome({ active: '#F3F3F3' });
     expect(platformChrome()).toEqual({ active: '#f3f3f3', inactive: '#f3f3f3' });
-    expect(chromeColour({})).toBe('#f3f3f3');
-    expect(chromeColour({ windowChromeColor: '#123456' })).toBe('#123456');
-    // What is not a colour is not taken, from the platform or the setting; nor three digits, which a
-    // colour picker cannot show.
+    expect(chromeColor({})).toBe('#f3f3f3');
+    expect(chromeColor({ windowChromeColor: '#123456' })).toBe('#123456');
+    // What is not a color is not taken, from the platform or the setting; nor three digits, which a
+    // color picker cannot show.
     setPlatformChrome({ active: 'nonsense' });
     setPlatformChrome({ active: '#abc' });
     setPlatformChrome('#123456');
     setPlatformChrome(undefined);
-    expect(chromeColour({ windowChromeColor: 'blue' })).toBe('#f3f3f3');
-    expect(chromeColour({ windowChromeColor: '#abc' })).toBe('#f3f3f3');
+    expect(chromeColor({ windowChromeColor: 'blue' })).toBe('#f3f3f3');
+    expect(chromeColor({ windowChromeColor: '#abc' })).toBe('#f3f3f3');
   });
 
-  it('is the platform\'s inactive colour while the window is inactive, and the setting\'s either way', () => {
+  it('is the platform\'s inactive color while the window is inactive, and the setting\'s either way', () => {
     setPlatformChrome({ active: '#0078d4', inactive: '#202020' });
     setWindowActive(false);
-    expect(chromeColour({})).toBe('#202020');
-    expect(chromeColour({ windowChromeColor: '#123456' })).toBe('#123456');
+    expect(chromeColor({})).toBe('#202020');
+    expect(chromeColor({ windowChromeColor: '#123456' })).toBe('#123456');
     setWindowActive(true);
-    expect(chromeColour({})).toBe('#0078d4');
+    expect(chromeColor({})).toBe('#0078d4');
   });
 
-  it('holds a pinned colour against the platform\'s changes, and takes the last of them after', () => {
+  it('holds a pinned color against the platform\'s changes, and takes the last of them after', () => {
     setPlatformChrome({ active: '#202020' });
     pinPlatformChrome('#111111');
-    expect(chromeColour({})).toBe('#111111');
+    expect(chromeColor({})).toBe('#111111');
     setPlatformChrome({ active: '#f3f3f3' });
-    expect(chromeColour({})).toBe('#111111');
+    expect(chromeColor({})).toBe('#111111');
     pinPlatformChrome(null);
-    expect(chromeColour({})).toBe('#f3f3f3');
+    expect(chromeColor({})).toBe('#f3f3f3');
   });
 
   it('is stored only when set: settings.json without it has the platform\'s', () => {
@@ -122,7 +122,7 @@ describe('the chrome\'s colour', () => {
     expect(parseSettings('{"windowChromeColor":7}').windowChromeColor).toBeUndefined();
   });
 
-  it('colours the title bar row through its tokens, live', () => {
+  it('colors the title bar row through its tokens, live', () => {
     const root = document.createElement('div');
     setPlatformChrome({ active: '#202020', inactive: '#202020' });
     applyChrome({}, root);

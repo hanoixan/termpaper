@@ -178,7 +178,7 @@ def main(argv: list[str]) -> int:
             error = play(tp, meta, name, path, mime, rows_wanted, loop)
     finally:
         try:
-            write("\x1b[0m")  # on every way out, even a crash: no colour left on the prompt
+            write("\x1b[0m")  # on every way out, even a crash: no color left on the prompt
         finally:
             tp.close()
     return fail(PROGRAM, error) if error else 0

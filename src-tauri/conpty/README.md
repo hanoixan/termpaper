@@ -32,7 +32,7 @@ build, and the installers put them in the install folder.
 | Version | `1.25.260930003` |
 | Source | https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.260930003 (download: https://www.nuget.org/api/v2/package/Microsoft.Windows.Console.ConPTY/1.25.260930003) |
 | Project | https://github.com/microsoft/terminal |
-| Licence | MIT (`LICENSE` in this folder) |
+| License | MIT (`LICENSE` in this folder) |
 | Signed | Authenticode, CN=Microsoft Corporation (both files) |
 
 | File | Path in package | SHA-256 |

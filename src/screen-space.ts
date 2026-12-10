@@ -19,7 +19,7 @@
  * nothing predicted: on Windows read in the frame itself from memory its window procedure writes at each
  * step of a move (`sharedPlace`; screen_space.rs `win`), elsewhere the latest place heard (the Mac's window
  * server, KWin's report). Where the window has moved past the picture's last place, or hangs off the
- * desktop, the image shows its own edge carried on (`imagePad`, settings.ts `padImage`), never a bare colour.
+ * desktop, the image shows its own edge carried on (`imagePad`, settings.ts `padImage`), never a bare color.
  */
 import { invoke } from './invoke';
 import { log } from './log';
@@ -93,7 +93,7 @@ export function desktopInWindow(g: ScreenGeometry): CssRect {
 }
 
 /**
- * An image of `width` x `height` scaled uniformly to cover `box` and centred on it, as CSS's `cover` does
+ * An image of `width` x `height` scaled uniformly to cover `box` and centered on it, as CSS's `cover` does
  * the window: the smallest scale that leaves no part of the box bare. `box` itself for an image of no size.
  * @internal Exported for its tests.
  */
@@ -166,7 +166,7 @@ const PAD_MAX_AREA = 8192 * 4096;
  * How far each side of an image `width` by `height` is padded with its edge texels (`padImage`,
  * settings.ts): what a window moved past where the picture was last drawn, or hanging off the desktop,
  * shows instead of nothing. PAD_SHARE of each side, less where the canvas would be too big, none at all
- * where the image alone is (there the background colour shows past its edge).
+ * where the image alone is (there the background color shows past its edge).
  */
 export function imagePad(width: number, height: number): { x: number; y: number } {
   const w = Math.max(0, Math.floor(width));
@@ -370,7 +370,7 @@ function frame(): void {
 
 /** A geometry heard or asked: the background follows it in the next frame, if it is new. */
 function take(g: unknown): void {
-  // None: minimised, or not to be had; what was shown stays.
+  // None: minimized, or not to be had; what was shown stays.
   if (!isGeometry(g) || same(g, geometry)) return;
   geometry = g;
   // Heard: watched after all.

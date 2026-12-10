@@ -13,7 +13,7 @@
   text-align: center;
 }
 
-/* Drawn in the tab's text colour, as tall as a line of it. */
+/* Drawn in the tab's text color, as tall as a line of it. */
 .tab-bell-quiet svg {
   visibility: hidden;
 }

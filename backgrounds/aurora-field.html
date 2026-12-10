@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aurora field</title>
-<meta name="description" content="The northern lights over snowy mountains: curtains of rising motes, each mote's life worked out from the seed and the time. An onset in the sound runs a bright fold along the curtain its band picks, onsets ripple the curtains and let them sway back, and kept-up highs bring a violet curtain further back. Settings: particle count, colours, curtains, stars, sound strength.">
+<meta name="description" content="The northern lights over snowy mountains: curtains of rising motes, each mote's life worked out from the seed and the time. An onset in the sound runs a bright fold along the curtain its band picks, onsets ripple the curtains and let them sway back, and kept-up highs bring a violet curtain further back. Settings: particle count, colors, curtains, stars, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#03060e}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
 [
 {"id": "motes", "label": "Particles", "type": "range", "min": 1024, "max": 65536, "step": 1024, "live": true, "default": 49152},
-{"id": "colours", "label": "Colours", "type": "choice", "options": [{"value": "classic", "label": "Green and rose"}, {"value": "green", "label": "Green"}, {"value": "violet", "label": "Violet"}], "default": "classic", "live": true},
+{"id": "colors", "label": "Colors", "type": "choice", "options": [{"value": "classic", "label": "Green and rose"}, {"value": "green", "label": "Green"}, {"value": "violet", "label": "Violet"}], "default": "classic", "live": true},
 {"id": "curtains", "label": "Curtains", "type": "range", "min": 1, "max": 3, "step": 1, "live": true, "default": 3},
 {"id": "stars", "label": "Stars", "type": "switch", "default": true, "live": true},
 {"id": "sound", "label": "Sound strength", "type": "range", "min": 0, "max": 1, "step": 0.05, "default": 1, "live": true}
@@ -63,8 +63,8 @@ const Kit = (() => {
     const v = param(name, fallback);
     return v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
   };
-  /** Colour `name` (#rrggbb) as [r, g, b], 0 to 1. */
-  const colour = (name, fallback = '#ffffff') => {
+  /** Color `name` (#rrggbb) as [r, g, b], 0 to 1. */
+  const color = (name, fallback = '#ffffff') => {
     const v = String(param(name, fallback));
     const hex = /^#?([0-9a-f]{6})$/i.exec(v) ? v.replace('#', '') : fallback.replace('#', '');
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -367,7 +367,7 @@ const Kit = (() => {
     }
     return list.filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
   };
-  /** The span of loudness over which a gate goes from shut to open, centred on its `over`. */
+  /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
   /**
    * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
@@ -871,7 +871,7 @@ vec3 curl(vec3 p) {
       return ((((frameAt % ms) + ms) % ms) / ms + cycleStart(period)) % 1;
     };
     const api = {
-      gl, canvas, num, param, flag, colour, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
+      gl, canvas, num, param, flag, color, has, query, rand, stream, m4, glsl, program, buffer, mesh, env, path,
       /** The time of the frame being drawn (local ms). */
       now: () => frameAt,
       /**
@@ -1103,7 +1103,7 @@ vec3 curl(vec3 p) {
         if (depth) gl.deleteRenderbuffer(depth);
       }
       state.pixels = hashOf(whole);
-      // And a coarse one: 16 x 16 blocks' mean colours, to a 32nd (what a picture is, not its last bits).
+      // And a coarse one: 16 x 16 blocks' mean colors, to a 32nd (what a picture is, not its last bits).
       {
         let hc = 0x811c9dc5;
         for (let by = 0; by < fh; by += 16) for (let bx = 0; bx < fw; bx += 16) {
@@ -1432,7 +1432,7 @@ void main() {
   o = vec4(vCol * a, a);
 }`;
 
-const COLOURS = {
+const COLORS = {
   classic: [[0.2, 1.0, 0.45], [0.95, 0.3, 0.6], [0.45, 0.35, 1.0]],
   green: [[0.2, 1.0, 0.45], [0.2, 0.9, 0.75], [0.35, 1.0, 0.3]],
   violet: [[0.55, 0.4, 1.0], [0.95, 0.35, 0.75], [0.3, 0.5, 1.0]],
@@ -1455,7 +1455,7 @@ Kit.start({
         // (the setting's count alone, whatever the tier: in screen space every window draws its part of the same scene)
         const motes = Math.min(65536, Math.round(k.num('motes', 49152, 1024, 65536)));
         const curtains = Math.round(k.num('curtains', 3, 1, 3));
-        const [green, rose, violet] = COLOURS[String(k.param('colours', 'classic'))] || COLOURS.classic;
+        const [green, rose, violet] = COLORS[String(k.param('colors', 'classic'))] || COLORS.classic;
         // Which life each kind of mote is in, exactly (the count kept small, so the shader can hash it).
         const cycle = LIVES.map((l) => k.loop(l));
         const lives = LIVES.map((l) => ((k.lap(l) % 4096) + 4096) % 4096);

@@ -16,7 +16,7 @@ const HALVES = `<script>termpaper.canvas.then((c) => {
 });</script>`;
 
 const osc = (body: string) => `\x1b]1338;${body}\x07`;
-const centre = (pane: TestPane, col: number, row: number) =>
+const center = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
 const close = (a: number[], b: number[], d = 2) => channelGaps(b, a.slice(0, 3)).every((gap) => gap <= d);
 
@@ -29,7 +29,7 @@ const contrast = (a: number[], b: number[]) => {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 };
 
-/** Tinted glyphs take the colour xterm gives the cell's own glyph (RFC 9.7.4). */
+/** Tinted glyphs take the color xterm gives the cell's own glyph (RFC 9.7.4). */
 export async function tint(): Promise<SceneResult> {
   const pane = await makeTestPane();
   const failures: string[] = [];
@@ -43,21 +43,21 @@ export async function tint(): Promise<SceneResult> {
     await pane.feed(text);
     await pane.settle();
     sgrs.forEach((sgr, row) => {
-      const [tinted, block] = [centre(pane, 0, row), centre(pane, 2, row)];
+      const [tinted, block] = [center(pane, 0, row), center(pane, 2, row)];
       if (!close(tinted, block)) failures.push(`SGR ${sgr}: tinted ${tinted.slice(0, 3)}, xterm's block ${block.slice(0, 3)}`);
     });
-    const invisible = centre(pane, 0, sgrs.length);
+    const invisible = center(pane, 0, sgrs.length);
     if (!isBackground(invisible)) failures.push(`SGR 8: ${invisible.slice(0, 3)} is not the background`);
 
     pane.terminal.options.minimumContrastRatio = 7;
     await pane.feed(`\x1b[${sgrs.length + 2};1H\x1b[38;2;40;40;60m${osc(`d;k=${KEY};t=1;u=65`)}A${osc(`d;k=${KEY}`)}\x1b[0m`);
     await pane.settle();
-    const adjusted = centre(pane, 0, sgrs.length + 1);
+    const adjusted = center(pane, 0, sgrs.length + 1);
     if (contrast(adjusted, [0x1e, 0x1e, 0x2e]) < 6.5) failures.push(`minimum contrast: ${adjusted.slice(0, 3)} against the background`);
   } finally {
     pane.dispose();
   }
-  return { name: 'tint', passed: failures.length === 0, detail: failures.join('; ') || 'tinted glyphs match xterm\'s colours' };
+  return { name: 'tint', passed: failures.length === 0, detail: failures.join('; ') || 'tinted glyphs match xterm\'s colors' };
 }
 
 /** Glyph textures cut from one canvas never bleed into each other (RFC 9.7.5). */

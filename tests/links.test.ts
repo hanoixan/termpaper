@@ -1,7 +1,7 @@
 /**
  * Links in a pane (src/links.ts): only the user's own Ctrl+click (Cmd+click on the Mac), released where it was
  * pressed, opens one; http, https and mailto at once; script, inline documents, drives' paths and abused
- * Windows handlers never; other schemes after the Rust side's judgement (src-tauri/src/links.rs, whose own
+ * Windows handlers never; other schemes after the Rust side's judgment (src-tauri/src/links.rs, whose own
  * tests cover file: links) and Termpaper's question (src/link-confirm.ts); and both kinds of link, the web
  * links found in the text and OSC 8's, come to it through xterm, never to the engine's window.open or confirm.
  */
@@ -14,7 +14,7 @@ const invoked = vi.fn((cmd: string, _args?: unknown): Promise<unknown> =>
 vi.mock('../src/invoke', () => ({ invoke: (cmd: string, args?: unknown) => invoked(cmd, args) }));
 
 import { Terminal } from '@xterm/xterm';
-import { activateLink, attachLinks, isLinkClick, linkVerdict, normaliseLink, notePress, oscLinkHandler, refusalNotice, setLinkNotice, shownAddress, type LinkActions, type LinkCheck } from '../src/links';
+import { activateLink, attachLinks, isLinkClick, linkVerdict, normalizeLink, notePress, oscLinkHandler, refusalNotice, setLinkNotice, shownAddress, type LinkActions, type LinkCheck } from '../src/links';
 import { REFUSED_LINK_SCHEMES } from '../src/generated/contract';
 import { confirmLink } from '../src/link-confirm';
 import { log } from '../src/log';
@@ -48,7 +48,7 @@ describe('linkVerdict', () => {
     expect(linkVerdict('mailto:a@example.com')?.kind).toBe('open');
   });
 
-  it('leaves any other scheme to the Rust side\'s judgement and the question', () => {
+  it('leaves any other scheme to the Rust side\'s judgment and the question', () => {
     for (const uri of ['file:///etc/hosts', 'file:///C:/Windows/win.ini', 'vscode://file/x', 'slack://open', 'tel:+1555']) {
       expect(linkVerdict(uri)?.kind, uri).toBe('ask');
     }
@@ -71,7 +71,7 @@ describe('linkVerdict', () => {
   });
 
   it('judges the link with control, bidi and zero-width characters and surrounding whitespace taken out', () => {
-    expect(normaliseLink(' \u2066https://example.com/\u2069\n')).toBe('https://example.com/');
+    expect(normalizeLink(' \u2066https://example.com/\u2069\n')).toBe('https://example.com/');
     expect(linkVerdict('\u202ejavascript:alert(1)')?.kind).toBe('refuse');
     expect(linkVerdict(' java\tscript:alert(1)')?.kind).toBe('refuse');
     expect(linkVerdict('ms-\u200bmsdt:x')?.kind).toBe('refuse');
@@ -217,7 +217,7 @@ describe('refusalNotice', () => {
 });
 
 describe('shownAddress (the hover tooltip)', () => {
-  it('shows the address normalised and as the URL parser prints it, never with a bidi control in it', () => {
+  it('shows the address normalized and as the URL parser prints it, never with a bidi control in it', () => {
     expect(shownAddress('https://example.com/\u202egpj.exe')).toBe('https://example.com/gpj.exe');
     expect(shownAddress(' https://exämple.com/a b')).toBe('https://xn--exmple-cua.com/a%20b');
     expect(shownAddress('\u2066https://example.com/\u2069')).toBe('https://example.com/');

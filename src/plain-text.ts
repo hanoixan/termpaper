@@ -12,7 +12,7 @@ const SEPARATORS = String.fromCharCode(0x2028, 0x2029);
 /** C0 and C1 controls, Unicode format characters and the line and paragraph separators. */
 const NOT_PLAIN = new RegExp(`[\\x00-\\x1f\\x7f-\\x9f\\p{Cf}${SEPARATORS}]`, 'gu');
 
-/** Unicode format characters and the separators alone: history keeps its escape sequences (its colours). */
+/** Unicode format characters and the separators alone: history keeps its escape sequences (its colors). */
 const FORMAT = new RegExp(`[\\p{Cf}${SEPARATORS}]`, 'gu');
 
 /** `text` with no control or format character: what may be typed at a prompt from any file. */

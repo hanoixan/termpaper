@@ -18,7 +18,7 @@
 //! - `relaunch DIR`: starts again each app the last `close` of DIR ended, as it was started (its profile,
 //!   unfocused), from the record it left (`Record`); then removes the records and the note. Never as SYSTEM,
 //!   in session 0 or elevated: an elevated installer starts it with the desktop shell's token, as the user
-//!   runs it (`start_as`). Run after an install, and after one that failed or was cancelled once a close had
+//!   runs it (`start_as`). Run after an install, and after one that failed or was canceled once a close had
 //!   ended the app, so it is not left closed.
 //! - `forget DIR`: removes the note and the folder's records without starting anything (an uninstall, or the
 //!   installer's finish page starts it).

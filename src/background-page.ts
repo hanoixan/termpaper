@@ -4,8 +4,8 @@
  * (src-tauri/src/background_page.rs), which keeps a local page to its folder and, with network access off,
  * keeps the page off the network. docs/termpaper-usage.md ("Webpage backgrounds") says what a page may do.
  *
- * - Behind the panes: the frame is under the window's content (z-index -1), on the background colour (its
- *   own backstop: a page's transparent parts never show the desktop), and while it shows the panes' colours
+ * - Behind the panes: the frame is under the window's content (z-index -1), on the background color (its
+ *   own backstop: a page's transparent parts never show the desktop), and while it shows the panes' colors
  *   let it through as they do the background image (settings.ts `setBackgroundPageShown`). It shows once
  *   a page Termpaper serves says its runtime has run (`ready`: a "Not found" never does), or for a network
  *   page in Termpaper's wrapper once the wrapper has loaded.
@@ -16,8 +16,8 @@
  *   process ending (Windows) makes it again (`remake`), rather than leave the engine's crashed-frame face.
  * - In the window's mode: the frame's color-scheme is Theme's (theme.ts `frameColorScheme`), which the page's
  *   prefers-color-scheme follows, live; a network page's wrapper hands it on.
- * - Paused while the window is hidden or minimised: the frame is not rendered (`display: none`), and a page
- *   Termpaper serves pauses its animations and media itself (told so, as WebView2 keeps a minimised window's
+ * - Paused while the window is hidden or minimized: the frame is not rendered (`display: none`), and a page
+ *   Termpaper serves pauses its animations and media itself (told so, as WebView2 keeps a minimized window's
  *   page visible: `setMinimized`). A network page in the wrapper has only the first.
  * - Sound: a page Termpaper serves that listens (its runtime's `termpaperSound`) is given the system's
  *   spectrum and level (`hear`, from system_sound.rs) while Settings' "Backgrounds may react to sound" is on
@@ -37,14 +37,14 @@
  *   that sizes a canvas to its viewport has one the desktop's size in each window: the cost of a portal.
  * - A pane with a background of its own (Pane Settings' Background, pane-backdrop.ts) has a page of its own
  *   (`pane`): its box is in the pane, under its text (the pane isolates it), clipped to the pane, with the
- *   background colour over it as much as the pane's opacity leaves (its overlay), and its showing is the
+ *   background color over it as much as the pane's opacity leaves (its overlay), and its showing is the
  *   pane's alone (`onShown`), not the window's.
  */
 import { invoke } from './invoke';
 import { log } from './log';
 import { guardFrame } from './frame-focus';
 import { frameColorScheme } from './theme';
-import { overlayColour, setBackgroundPageShown, shownBackgroundColor, type Settings } from './settings';
+import { overlayColor, setBackgroundPageShown, shownBackgroundColor, type Settings } from './settings';
 import { onScreenGeometry, pagePlacement, screenGeometry, screenSpaceOff } from './screen-space';
 import { DEFAULT_QUALITY, knownManifest, optionsOf, seedOf, type ParamValue } from './background-options';
 
@@ -270,11 +270,11 @@ export class BackgroundPage {
   /** Each open asked counts up: an answer to an older one is dropped. */
   private asked = 0;
   private readonly resize: ResizeObserver | null;
-  /** The window is minimised (main.ts asks after a resize; WebKit hides the page itself too). */
+  /** The window is minimized (main.ts asks after a resize; WebKit hides the page itself too). */
   private minimized = false;
   /** While the page is hidden: the timer that looks again (`showWhileVisible`). */
   private recheck: ReturnType<typeof setInterval> | null = null;
-  /** The colour under the page: the background colour. */
+  /** The color under the page: the background color. */
   private backstop = '';
   /** The desktop has been said to be too large for the page's layout (`pagePlacement`'s cap), once. */
   private saidCapped = false;
@@ -296,9 +296,9 @@ export class BackgroundPage {
   private soundUpTo = -Infinity;
   /** The settings ask for screen space. */
   private screen = false;
-  /** A pane's page: the colour over it (the pane's opacity), in its own layer over the frame. */
+  /** A pane's page: the color over it (the pane's opacity), in its own layer over the frame. */
   private overlay: HTMLDivElement | null = null;
-  private overlayColour = '';
+  private overlayColor = '';
   /** What it listens to, until `dispose`. */
   private readonly listening = new AbortController();
   private readonly unlistenGeometry: () => void;
@@ -372,14 +372,14 @@ export class BackgroundPage {
    * or none; `retry` loads a page left out for safety.
    */
   apply(s: Settings | null, retry = false): void {
-    // The background colour as the window shows it (Settings' Color override applied).
+    // The background color as the window shows it (Settings' Color override applied).
     this.backstop = shownBackgroundColor();
     if (this.frame) this.frame.style.backgroundColor = this.backstop;
     this.soundAllowed = !!s?.backgroundSound;
     this.followSound();
     if (s && this.pane) {
-      this.overlayColour = overlayColour(s.backgroundImageOpacity);
-      if (this.overlay) this.overlay.style.backgroundColor = this.overlayColour;
+      this.overlayColor = overlayColor(s.backgroundImageOpacity);
+      if (this.overlay) this.overlay.style.backgroundColor = this.overlayColor;
     }
     const screen = !!s?.backgroundScreenSpace;
     if (screen !== this.screen) {
@@ -463,7 +463,7 @@ export class BackgroundPage {
     frameColorScheme(frame);
     Object.assign(frame.style, {
       position: 'absolute', border: '0', margin: '0', padding: '0', pointerEvents: 'none',
-      // Under the page's transparent parts: the background colour, never the desktop.
+      // Under the page's transparent parts: the background color, never the desktop.
       backgroundColor: this.backstop,
     });
     const box = this.doc.createElement('div');
@@ -481,11 +481,11 @@ export class BackgroundPage {
       if (box.scrollLeft !== 0 || box.scrollTop !== 0) box.scrollTo(0, 0);
     });
     box.appendChild(frame);
-    // A pane's: the background colour over the page, as much as the pane's opacity leaves.
+    // A pane's: the background color over the page, as much as the pane's opacity leaves.
     this.overlay = null;
     if (this.pane) {
       const overlay = this.doc.createElement('div');
-      Object.assign(overlay.style, { position: 'absolute', inset: '0', pointerEvents: 'none', backgroundColor: this.overlayColour });
+      Object.assign(overlay.style, { position: 'absolute', inset: '0', pointerEvents: 'none', backgroundColor: this.overlayColor });
       box.appendChild(overlay);
       this.overlay = overlay;
     }
@@ -559,7 +559,7 @@ export class BackgroundPage {
     this.frame.contentWindow?.postMessage({ termpaperBackground: 'part', part }, '*');
   }
 
-  /** The window has been minimised (`on`) or shown again. */
+  /** The window has been minimized (`on`) or shown again. */
   setMinimized(on: boolean): void {
     if (on === this.minimized) return;
     this.minimized = on;
@@ -567,7 +567,7 @@ export class BackgroundPage {
   }
 
   /**
-   * Not rendered while the window is hidden or minimised, and a page Termpaper serves told to pause (the
+   * Not rendered while the window is hidden or minimized, and a page Termpaper serves told to pause (the
    * scheme's runtime: its animations and media); the page pauses where the engine allows.
    */
   private showWhileVisible(): void {

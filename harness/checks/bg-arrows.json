@@ -331,7 +331,7 @@
           "expect": "\"src\":\"[^\"]*/Page%202\\.htm\""
         }
       ],
-      "verify": "Page 2's colour behind the pane (where the window is not hidden: macOS may report a covered window hidden).",
+      "verify": "Page 2's color behind the pane (where the window is not hidden: macOS may report a covered window hidden).",
       "shots": {
         "windows": "main"
       }

@@ -4,7 +4,7 @@
  *
  * A pane is a stack, top to bottom: its items in view, then its terminal.
  * Up and Down step through the stack; past its top or bottom, and with Left
- * or Right, the keyboard leaves for the neighbouring pane that way (into its
+ * or Right, the keyboard leaves for the neighboring pane that way (into its
  * first item when entering from above, else its terminal), or past the edge
  * of the tab.
  */

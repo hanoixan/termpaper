@@ -8,7 +8,7 @@ const SOLID = (fill: string) => `<script>termpaper.canvas.then((c) => {
 });</script>`;
 
 const osc = (body: string) => `\x1b]1338;${body}\x07`;
-const centre = (pane: TestPane, col: number, row: number) =>
+const center = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
 const rgba = (packed: number): Rgba => [(packed >>> 24) & 255, (packed >>> 16) & 255, (packed >>> 8) & 255, packed & 255];
 const near = (a: number[], b: number[], d: number) => channelGaps(b, a.slice(0, 3)).every((gap) => gap <= d);
@@ -36,7 +36,7 @@ export async function selectionOverTexture(): Promise<SceneResult> {
     await pane.send(`td;k=${KEY};t=2;v=1;nf`);
     await pane.feed(`${osc(`d;k=${KEY};t=1`)}    ${osc(`d;k=${KEY}`)}\x1b[3;1H${osc(`d;k=${KEY};t=2`)}X${osc(`d;k=${KEY}`)}\x1b[3;1H`);
     await pane.settle();
-    const unselected = centre(pane, 1, 0);
+    const unselected = center(pane, 1, 0);
     if (!near(unselected, BLUE, 2)) failures.push(`texture ${unselected} is not ${BLUE}`);
 
     const core = xtermInternals(pane.terminal);
@@ -47,7 +47,7 @@ export async function selectionOverTexture(): Promise<SceneResult> {
     const want = [blend(BLUE[0], selection[0]), blend(BLUE[1], selection[1]), blend(BLUE[2], selection[2])];
     pane.terminal.select(0, 0, 4);
     await pane.settle();
-    const selected = centre(pane, 1, 0);
+    const selected = center(pane, 1, 0);
     if (!near(selected, want, 4)) failures.push(`selected texture ${selected.slice(0, 3)}, want ${want} (selection ${selection})`);
 
     // The cursor sits on an nf cell holding X.

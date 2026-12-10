@@ -1,7 +1,7 @@
 /**
  * Splitting a pane by pulling from its edge (src/edge-split.ts): which edge
  * the mouse is near, the dwell before the handle shows, the handle's coming
- * and going, and the pull that makes the split, or is cancelled.
+ * and going, and the pull that makes the split, or is canceled.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'fs';
@@ -862,7 +862,7 @@ describe('a pane\'s edge handle and its pull', () => {
       ['a move with no button held (the release was lost)', () => drag(380, 200, 0)],
       ['the window losing the focus', () => window.dispatchEvent(new Event('blur'))],
       ['the page hidden', () => document.dispatchEvent(new Event('visibilitychange'))],
-      ['the pointer cancelled', (h) => h.dispatchEvent(new Event('pointercancel'))],
+      ['the pointer canceled', (h) => h.dispatchEvent(new Event('pointercancel'))],
       ['the pointer capture lost', (h) => h.dispatchEvent(new Event('lostpointercapture'))],
     ];
     for (const [what, lose] of losses) {

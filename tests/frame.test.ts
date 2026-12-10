@@ -5,7 +5,7 @@ import { resolve } from 'path';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 
 import { frameNow, onTopBandPress, pageFrame, setFrame, systemFrame, systemFrameOn } from '../src/frame';
-import { chromeColour, setPlatformChrome, setWindowActive } from '../src/chrome';
+import { chromeColor, setPlatformChrome, setWindowActive } from '../src/chrome';
 import { parseSettings } from '../src/settings';
 import { newWindowOptions, windowSize } from '../src/window-options';
 
@@ -168,15 +168,15 @@ describe('the page\'s first paint (index.html)', () => {
   });
 });
 
-describe('the strip\'s colour in the system\'s frame', () => {
+describe('the strip\'s color in the system\'s frame', () => {
   it('is the platform\'s, whatever Window chrome color says', () => {
     setPlatformChrome({ active: '#202020', inactive: '#2b2b2b' });
     setWindowActive(true);
-    expect(chromeColour({ windowChromeColor: '#336699' })).toBe('#336699');
+    expect(chromeColor({ windowChromeColor: '#336699' })).toBe('#336699');
     setFrame({ mode: 'system', platform: 'windows', stripHeight: 36, left: 0, right: 138, top: 8 });
-    expect(chromeColour({ windowChromeColor: '#336699' })).toBe('#202020');
+    expect(chromeColor({ windowChromeColor: '#336699' })).toBe('#202020');
     setWindowActive(false);
-    expect(chromeColour({ windowChromeColor: '#336699' })).toBe('#2b2b2b');
+    expect(chromeColor({ windowChromeColor: '#336699' })).toBe('#2b2b2b');
     setWindowActive(true);
   });
 });

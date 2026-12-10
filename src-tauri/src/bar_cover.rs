@@ -29,7 +29,7 @@
 use crate::menu_bar::Rect;
 use serde_json::{json, Value};
 
-/// The marker colour the page paints in its bar (sRGB): magenta, nothing else on the screen is.
+/// The marker color the page paints in its bar (sRGB): magenta, nothing else on the screen is.
 pub const MARKER: [u8; 3] = [255, 0, 255];
 
 /// The share of the bar's pixels that must be the marker for the composite to match.
@@ -38,14 +38,14 @@ pub const MATCH_SHARE: f64 = 0.95;
 /// The share of a window's own pixels over the bar that may draw (alpha over a half) before it covers it.
 pub const COVER_SHARE: f64 = 0.02;
 
-/// Whether an sRGB pixel is the marker's, with room for colour management (magenta comes back as
+/// Whether an sRGB pixel is the marker's, with room for color management (magenta comes back as
 /// 255, 40-80, 250 through a display profile).
 pub fn is_marker(px: [u8; 3]) -> bool {
     px[0] >= 190 && px[1] <= 120 && px[2] >= 190
 }
 
 /// What a capture shows over the bar: how many pixels are the marker, how many draw (alpha over a half), out
-/// of how many, and their mean colour (RGBA).
+/// of how many, and their mean color (RGBA).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Seen {
     pub marker: usize,
@@ -331,10 +331,10 @@ mod mac {
             let layer: Option<Retained<AnyObject>> = msg_send![view, layer];
             let (background, contents, layer_opacity) = match &layer {
                 Some(layer) => {
-                    let colour: *const CGColor = msg_send![&**layer, backgroundColor];
+                    let color: *const CGColor = msg_send![&**layer, backgroundColor];
                     let contents: *mut AnyObject = msg_send![&**layer, contents];
                     let opacity: f32 = msg_send![&**layer, opacity];
-                    let alpha = (!colour.is_null()).then(|| CGColorGetAlpha(colour));
+                    let alpha = (!color.is_null()).then(|| CGColorGetAlpha(color));
                     (alpha, !contents.is_null(), opacity)
                 }
                 None => (None, false, 1.0),
@@ -870,14 +870,14 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_bar_matches_and_a_grey_band_does_not() {
+    fn a_marker_bar_matches_and_a_gray_band_does_not() {
         let bar = image(40, 10, [255, 30, 250, 255]);
         let s = seen(&bar, 40, 10, 2);
         assert_eq!(s.total, 36 * 6);
         assert_eq!(s.marker_share(), 1.0);
         assert_eq!(s.drawn_share(), 1.0);
-        let grey = image(40, 10, [28, 28, 28, 255]);
-        let g = seen(&grey, 40, 10, 2);
+        let gray = image(40, 10, [28, 28, 28, 255]);
+        let g = seen(&gray, 40, 10, 2);
         assert_eq!(g.marker_share(), 0.0);
         assert_eq!(g.drawn_share(), 1.0);
         assert_eq!(g.mean, [28.0, 28.0, 28.0, 255.0]);

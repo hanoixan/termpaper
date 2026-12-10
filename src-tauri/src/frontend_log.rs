@@ -7,7 +7,7 @@
 //! script and invoke key, but the frame's policy (`connect-src 'none'`) refuses the IPC protocol, and
 //! WebView2 delivers no `postMessage` from a frame (`frameCannotInvoke` in the app suite tries both); on
 //! macOS and Linux Tauri gives the script and key to the main frame only, and drops a request without the
-//! key. Those are the barriers. `caller_allowed` is defence in depth: the window must be on the app's own
+//! key. Those are the barriers. `caller_allowed` is defense in depth: the window must be on the app's own
 //! page, and a request that names an Origin must name the app's. That check holds on the IPC protocol
 //! (the engine sets Origin, and Tauri itself refuses one that is not a URL, such as a sandboxed frame's
 //! `null`), not on the `postMessage` path, where the headers are the page's own. Tauri's app ACL, with
@@ -439,7 +439,7 @@ fn one_line(text: &str, max: usize) -> String {
     out
 }
 
-/// Whether a call may write (defence in depth; the module doc says what keeps frames out): from a window on
+/// Whether a call may write (defense in depth; the module doc says what keeps frames out): from a window on
 /// the app's own page (`engine::window_url_allowed`), and when the request names its origin, the app's.
 pub fn caller_allowed(origin: Option<&str>, window: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
     let app_page = |url: &tauri::Url| {

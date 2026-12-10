@@ -2,11 +2,11 @@
  * Settings' Theme: System (the default), Light or Dark, and the mode the window is drawn in, light or dark.
  *
  * The app resolves the mode (src-tauri/src/theme.rs): Light and Dark as set, System the platform's own
- * (Windows' app mode, macOS's appearance, the freedesktop colour scheme), never the webview's
- * `prefers-color-scheme`. It comes with the platform's chrome colours (`window_platform`, then each
+ * (Windows' app mode, macOS's appearance, the freedesktop color scheme), never the webview's
+ * `prefers-color-scheme`. It comes with the platform's chrome colors (`window_platform`, then each
  * `platform-chrome`: chrome.ts `setPlatformChrome`), and is put on the document's root as
  * `data-theme="light|dark"`, which picks the palette of tokens.css (Catppuccin Latte or Mocha). The panes
- * take the colour scheme of the mode (settings.ts `terminalScheme`), and the content frames are told it
+ * take the color scheme of the mode (settings.ts `terminalScheme`), and the content frames are told it
  * through `color-scheme` (`frameColorScheme`), so a page that follows `prefers-color-scheme` matches.
  */
 
@@ -86,7 +86,7 @@ export function showInitialMode(root: HTMLElement = document.documentElement): v
 }
 
 /**
- * The text and background tokens of tokens.css that are drawn one on the other: each text colour on each
+ * The text and background tokens of tokens.css that are drawn one on the other: each text color on each
  * surface it is drawn on (the Settings panel, dialogs, menus, the launch window, the tabs' tooltips), as
  * the stylesheets have them. Every pair reads at MIN_TEXT_CONTRAST in both palettes (tests/theme.test.ts;
  * the ui-design harness check measures them in the running window, ui.theme). Translucent tokens, drawn

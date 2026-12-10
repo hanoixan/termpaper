@@ -78,7 +78,7 @@ declare module '@xterm/xterm' {
 
     /**
      * The style of the cursor when the terminal is not focused. Termpaper: 'faintBar' and
-     * 'faintUnderline' are the bar and the underline in the cursor's colour at a low opacity.
+     * 'faintUnderline' are the bar and the underline in the cursor's color at a low opacity.
      */
     cursorInactiveStyle?: 'outline' | 'block' | 'bar' | 'faintBar' | 'underline' | 'faintUnderline' | 'none';
 
@@ -799,15 +799,15 @@ declare module '@xterm/xterm' {
     // Termpaper: the cell size in CSS and in device pixels, undefined before the terminal is opened
     cellSize(): { css: { width: number; height: number }; device: { width: number; height: number } } | undefined;
     /**
-     * Termpaper: every colour drawn goes through `transform` (0xRRGGBB in, 0xRRGGBB out), or none with
-     * undefined: the theme's, those a program sets (OSC 4, 10, 11, 12), 256-colour and true colour cells,
-     * the cursor and the selection. OSC queries still report the colours before it. The transform is
-     * called once per colour (cached); the same function again changes nothing. It must be pure: its results are kept and shared by every terminal given it, so a new behaviour needs a new function.
+     * Termpaper: every color drawn goes through `transform` (0xRRGGBB in, 0xRRGGBB out), or none with
+     * undefined: the theme's, those a program sets (OSC 4, 10, 11, 12), 256-color and true color cells,
+     * the cursor and the selection. OSC queries still report the colors before it. The transform is
+     * called once per color (cached); the same function again changes nothing. It must be pure: its results are kept and shared by every terminal given it, so a new behavior needs a new function.
      */
     setColorTransform(transform: ((rgb: number) => number) | undefined): void;
     /**
-     * Termpaper: the colours the program set (OSC 4, 10, 11, 12) and still has, as it set them (before the
-     * colour transform): each palette entry (`slot` its index), default foreground, background and cursor
+     * Termpaper: the colors the program set (OSC 4, 10, 11, 12) and still has, as it set them (before the
+     * color transform): each palette entry (`slot` its index), default foreground, background and cursor
      * that differs from the theme's. None before the terminal is opened.
      */
     programColors(): { slot: number | 'foreground' | 'background' | 'cursor', rgb: number }[];

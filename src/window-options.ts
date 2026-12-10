@@ -83,7 +83,7 @@ export function newWindowOptions<T extends object>(options: T): T {
   if (launch.selfTest !== null || launch.unfocused) out.focus = false;
   // Transparent and shadowless, as the app's own windows are (open_window, tauri.conf.json): the corners
   // the platform rounds (apply_rounded_corners, the page's on Linux) show, and in the system's frame on
-  // Windows DWM's frame shows through the strip (its colour, or Mica).
+  // Windows DWM's frame shows through the strip (its color, or Mica).
   out.transparent = true;
   out.shadow = false;
   if (systemFrame()) {

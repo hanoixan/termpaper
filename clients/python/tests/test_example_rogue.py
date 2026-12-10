@@ -103,7 +103,7 @@ def test_a_look_at_something_unknown_is_ignored():
         assert game.message == "Find the stairs (>). Click a tile to look at it."
 
 
-def test_without_the_protocol_it_plays_in_ascii_with_colours():
+def test_without_the_protocol_it_plays_in_ascii_with_colors():
     r = rogue_run("--seed", "7", consent="n", steps=[("until", "HP "), ("keys", "lq")])
     assert r.code == 0, r.err
     assert r.heads == ["sc;k=KEY1;h;bc=TOKEN1"]
@@ -148,7 +148,7 @@ def test_after_ctrl_z_and_fg_the_map_is_drawn_at_the_cursor_and_after_a_lapse_in
     assert run_.finish() == 0
 
 
-def test_ctrl_c_in_the_game_ends_it_with_the_colours_reset_and_the_scope_closed(monkeypatch):
+def test_ctrl_c_in_the_game_ends_it_with_the_colors_reset_and_the_scope_closed(monkeypatch):
     # In process, so it runs on Windows too: the inbox raises as Ctrl+C would in its wait.
     import _shared
     waits = []
@@ -189,7 +189,7 @@ def test_ctrl_c_in_the_ascii_game_ends_it_too():
     assert r.text.endswith("\r\n\x1b[0m")
 
 
-def test_a_crash_in_the_game_still_resets_the_colours_and_closes_the_scope(monkeypatch):
+def test_a_crash_in_the_game_still_resets_the_colors_and_closes_the_scope(monkeypatch):
     import _shared
     waits = []
     wait = _shared.Inbox.wait
@@ -220,8 +220,8 @@ def drawn(game, capsys):
     return capsys.readouterr().out.split("\r\n")
 
 
-def test_every_map_row_ends_with_the_colours_reset(capsys):
-    # A Ctrl+Z between rows leaves no colour on the shell's prompt.
+def test_every_map_row_ends_with_the_colors_reset(capsys):
+    # A Ctrl+Z between rows leaves no color on the shell's prompt.
     rows = drawn(rogue.Game(60, 20, rogue.Rng(7)), capsys)[:20]
     assert all(row.endswith("<end>\x1b[0m") for row in rows)
 

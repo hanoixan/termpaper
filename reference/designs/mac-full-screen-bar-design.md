@@ -46,7 +46,7 @@ and over undocumented macOS calls.
 ## Non-goals
 
 - The Mac's zoom that fills the screen with the menu bar set to hide itself: there is no toolbar window
-  there. It keeps today's behaviour, or the "go up together" fallback (branch
+  there. It keeps today's behavior, or the "go up together" fallback (branch
   `worktree-agent-a9b13ff2889e2d637`, commit e6073a09) if the user asks for it separately.
 - Restyling Termpaper's page menus anywhere else.
 - Undocumented macOS API (SkyLight, private AppKit selectors).
@@ -55,7 +55,7 @@ and over undocumented macOS calls.
 
 - Any visible sign of the browser: no WebKit menu, no web view chrome (reference/designs/no-browser-surface.md).
   A native macOS menu is the system's, as the menu bar is, not the browser's.
-- A grey or blurred band from the toolbar window's own backgrounds over the page.
+- A gray or blurred band from the toolbar window's own backgrounds over the page.
 - Taking the focus in automatic tests; the real-mouse checks stay opt-in hand steps.
 
 ## The design
@@ -93,7 +93,7 @@ window below the catcher over the panes.
 When attached, hide the toolbar window's background views (NSTitlebarBackgroundView,
 _NSTitlebarDecorationView, the scroll pocket's backdrop and visual effect views) and set the window
 `isOpaque = false` with a clear background; repeat after each resize, as AppKit re-shows them (spike
-`applyClear`). The window buttons (close, minimise, zoom) stay macOS's own.
+`applyClear`). The window buttons (close, minimize, zoom) stay macOS's own.
 
 While attached, the window itself is also set as the spike's was: `titlebarAppearsTransparent = YES`,
 `titleVisibility = hidden`, `titlebarSeparatorStyle = none` (its earlier values put back at the detach).
@@ -101,7 +101,7 @@ Without that, a system-frame window (no full-size content view, its title shown)
 title bar's material across the toolbar window over the transparent accessory, covering the page's bar
 even with every background view hidden. The window's content view is also made full size
 (`NSWindowStyleMaskFullSizeContentView`, put back at the detach): without it, while the title bar is down the
-window server draws the toolbar window opaque (the window background's grey) over the title bar and the
+window server draws the toolbar window opaque (the window background's gray) over the title bar and the
 accessory, though the window is clear and none of its views draws (found by the dev harness's
 `window.barCover`, src-tauri/src/bar_cover.rs, full-screen.json `mac-bar-cover`). The page fills the title strip above the bar (the window buttons'
 row, now transparent) with the bar's own background (`#titlebar::before` under `tp-bar-accessory`).
@@ -177,10 +177,10 @@ stays shown while the popup is open, and after it closes the usual HIDE_MS rule 
   `ui.popupMenu()` reads them and `ui.choosePopup(id)` answers, so full-screen.json can check the native
   menu's contents and actions without a real menu (no focus taken). `ui.systemMenuBar` gains `accessory`.
 - Under `dev-harness`, a reading of the toolbar window's background views (any visible
-  background/effect view behind the catcher is a failure) catches the grey band on a macOS release whose
+  background/effect view behind the catcher is a failure) catches the gray band on a macOS release whose
   view names change, since the clearing finds those views by class name (spike `applyClear`).
 - Hand steps on the Mac (full-screen check, opt-in): the bars come down, stay while the pointer is on the
-  tab bar and in each native menu, go up together; no grey band; hover, clicks, the pointer's shape and
+  tab bar and in each native menu, go up together; no gray band; hover, clicks, the pointer's shape and
   dragging a tab (within the bar and out of the window) work in the tab bar.
 
 ## Constraints

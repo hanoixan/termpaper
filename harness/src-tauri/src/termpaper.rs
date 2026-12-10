@@ -658,7 +658,7 @@ mod tests {
 
     #[test]
     fn what_an_agents_shell_added_is_left_out_and_a_check_list_may_set_it_again() {
-        // The owner's report of 2026-11-21: panes that inherited the agent's NO_COLOR=1 drew no colour.
+        // The owner's report of 2026-11-21: panes that inherited the agent's NO_COLOR=1 drew no color.
         let mut agent = launch(false);
         agent.remove_env = vec!["NO_COLOR".into(), "CLAUDECODE".into()];
         let command = agent.command();

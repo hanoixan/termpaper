@@ -259,7 +259,7 @@ describe('keys let go when the pane loses the keyboard', () => {
 });
 
 describe('Ctrl+C, however it was typed', () => {
-  it('is recognised in every mode, with the lock bits and on another layout (flag 4)', () => {
+  it('is recognized in every mode, with the lock bits and on another layout (flag 4)', () => {
     for (const d of ['\x03', '\x1b[67;46;3;1;8;1_', '\x1b[67;46;3;1;40;1_', '\x1b[99;5u', '\x1b[99;5:2u', '\x1b[99;133u', '\x1b[99;69u', '\x1b[1089::99;5u', '\x1b[27;5;99~']) {
       expect(isCtrlC(d), JSON.stringify(d)).toBe(true);
     }

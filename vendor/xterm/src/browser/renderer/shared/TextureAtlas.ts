@@ -307,7 +307,7 @@ export class TextureAtlas implements ITextureAtlas {
   }
 
   /**
-   * Termpaper canvas mode (RFC 9.7.4): the colour this atlas draws glyph `code`
+   * Termpaper canvas mode (RFC 9.7.4): the color this atlas draws glyph `code`
    * in for these attributes, as 0xRRGGBBAA, after bold-as-bright, dim, inverse
    * and the minimum contrast ratio; undefined when invisible.
    */

@@ -1,7 +1,7 @@
 {
   "name": "screen-space",
   "title": "Screen space backgrounds: one picture across the desktop, each window its part",
-  "description": "Settings' Screen space (src/screen-space.ts, src-tauri/src/screen_space.rs): the background image or webpage is sized to cover the desktop's bounding box (every monitor) and offset by the window's place, so each window shows its own part of one picture. The automatic steps move the window and read where its background's picture is (background.screen): in screen space, where the desktop's box says (`consistent`), and moved by as much as the window, the other way (`movedBy`, CSS px); and against an outside truth: the picture's top left on the desktop against where the system has the window's page (`background.truth`, not Termpaper's own reading), and two overlapping windows' snapshots showing the same pixels at the same desktop points (`background.match`); for the image, then for a webpage (assets/screen_page.html, local, network access off), in a new window too, and back in the window's own space with Screen space off. Run with --auto-only: no window takes the focus. Without it, hand steps follow for what only eyes can judge: two windows side by side showing one unbroken picture, a drag that keeps the picture still on the screen, minimise and restore, and Settings' row.",
+  "description": "Settings' Screen space (src/screen-space.ts, src-tauri/src/screen_space.rs): the background image or webpage is sized to cover the desktop's bounding box (every monitor) and offset by the window's place, so each window shows its own part of one picture. The automatic steps move the window and read where its background's picture is (background.screen): in screen space, where the desktop's box says (`consistent`), and moved by as much as the window, the other way (`movedBy`, CSS px); and against an outside truth: the picture's top left on the desktop against where the system has the window's page (`background.truth`, not Termpaper's own reading), and two overlapping windows' snapshots showing the same pixels at the same desktop points (`background.match`); for the image, then for a webpage (assets/screen_page.html, local, network access off), in a new window too, and back in the window's own space with Screen space off. Run with --auto-only: no window takes the focus. Without it, hand steps follow for what only eyes can judge: two windows side by side showing one unbroken picture, a drag that keeps the picture still on the screen, minimize and restore, and Settings' row.",
   "watches": ["src-tauri/src/kwin.rs", "src/styles/panes.css", "src/styles/settings.css", "harness/checks/assets/screen_grid.png", "harness/checks/assets/screen_page.html"],
   "dependsOn": ["background-core", "settings", "app-shell", "rust-core", "webview"],
   "steps": [
@@ -86,13 +86,13 @@
         {"method": "background.state", "params": {"want": {"frame": true, "shown": true, "display": "block", "hitsFrame": false}}, "expect": "\"matches\":true"},
         {"method": "background.truth", "params": {}, "expect": "\"matches\":true"}
       ],
-      "verify": "The page's grid shows behind the pane; the size at its centre (out of view unless the window is there) is the desktop's.",
+      "verify": "The page's grid shows behind the pane; the size at its center (out of view unless the window is there) is the desktop's.",
       "shots": {"windows": "main"}
     },
     {
       "id": "new-window",
       "title": "Two windows show one picture: the same pixels where they overlap",
-      "text": "A second window opens and is put to the right of the first, overlapping it by about 200 px; both panes are cleared, so no text lies over the picture where they are compared. It is in screen space too, where the system says it is (background.truth); and read from each window's own snapshot at the place the system has each, the two show the same colour at the same points of the desktop where both have panes (background.match): for the page, then for the image.",
+      "text": "A second window opens and is put to the right of the first, overlapping it by about 200 px; both panes are cleared, so no text lies over the picture where they are compared. It is in screen space too, where the system says it is (background.truth); and read from each window's own snapshot at the place the system has each, the two show the same color at the same points of the desktop where both have panes (background.match): for the page, then for the image.",
       "kind": "auto",
       "run": [
         {"method": "window.new"},
@@ -223,11 +223,11 @@
       }
     },
     {
-      "id": "minimise",
-      "title": "Windows: minimised, restored and maximised, each window shows its part at once; Settings' row turns it off",
+      "id": "minimize",
+      "title": "Windows: minimized, restored and maximized, each window shows its part at once; Settings' row turns it off",
       "kind": "auto",
       "platforms": ["windows"],
-      "text": "The window minimised and shown again, maximised and restored (each as the system does it, never activated): each time the two windows' pictures are the same where they overlap on the desktop. Settings' Screen space box is ticked; unticked, the background is the window's own again.",
+      "text": "The window minimized and shown again, maximized and restored (each as the system does it, never activated): each time the two windows' pictures are the same where they overlap on the desktop. Settings' Screen space box is ticked; unticked, the background is the window's own again.",
       "run": [
         {
           "method": "settings.set",

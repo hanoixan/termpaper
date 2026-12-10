@@ -19,7 +19,7 @@ export function write(terminal: Terminal, data: string): Promise<void> {
   return new Promise((r) => terminal.write(data, r));
 }
 
-/** The vendored WebGL renderer draws: a true-colour red background shows red. */
+/** The vendored WebGL renderer draws: a true-color red background shows red. */
 export async function webglSmoke(): Promise<SceneResult> {
   const { terminal, host } = makeTestTerminal();
   await write(terminal, '\x1b[48;2;255;0;0m    \x1b[0m');

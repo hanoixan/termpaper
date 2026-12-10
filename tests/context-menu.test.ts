@@ -51,7 +51,7 @@ describe('suppressBrowserMenus', () => {
 
   it("leaves a field's selection and caret as they were at a right click, whatever the engine did between press and menu", () => {
     const field = document.createElement('input');
-    field.value = 'colour';
+    field.value = 'color';
     document.body.appendChild(field);
     // A caret, then a selection, each kept: the engine moves the caret to the click (Chromium, WebKitGTK), or
     // selects the word under it (WebKit on the Mac: all of a one-word search) before the menu event.
@@ -67,7 +67,7 @@ describe('suppressBrowserMenus', () => {
 
   it("keeps the Mac's Control+click's selection too, and leaves a left press alone", () => {
     const field = document.createElement('input');
-    field.value = 'colour panel';
+    field.value = 'color panel';
     document.body.appendChild(field);
     Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' });
     try {

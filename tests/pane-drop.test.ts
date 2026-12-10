@@ -93,7 +93,7 @@ describe('what a drag is over in a window', () => {
   it('a pane\'s slice, its middle, or the pane dragged itself', () => {
     expect(dropAt(10, 300, view, strip, panes)).toEqual({ kind: 'pane', id: 'a', edge: 'left' });
     expect(dropAt(200, 590, view, strip, panes)).toEqual({ kind: 'pane', id: 'a', edge: 'bottom' });
-    expect(dropAt(200, 320, view, strip, panes)).toEqual({ kind: 'centre', id: 'a' });
+    expect(dropAt(200, 320, view, strip, panes)).toEqual({ kind: 'center', id: 'a' });
     expect(dropAt(790, 300, view, strip, panes)).toEqual({ kind: 'self', id: 'b' });
   });
 

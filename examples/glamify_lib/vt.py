@@ -18,7 +18,7 @@ from functools import lru_cache
 from typing import Callable, NamedTuple
 
 HISTORY = 4000  # lines kept of what scrolled off the main screen
-RGB = 1 << 24  # a colour is 0 (default), 1-256 (palette index + 1) or RGB | 0xRRGGBB
+RGB = 1 << 24  # a color is 0 (default), 1-256 (palette index + 1) or RGB | 0xRRGGBB
 
 BOLD, FAINT, ITALIC, UNDERLINE, BLINK, INVERSE, HIDDEN, STRIKE = (1 << i for i in range(8))
 
@@ -64,17 +64,17 @@ def sgr(fg: int, bg: int, at: int) -> str:
                       (INVERSE, "7"), (HIDDEN, "8"), (STRIKE, "9")):
         if at & bit:
             parts.append(code)
-    for colour, base, low, high in ((fg, 38, 30, 90), (bg, 48, 40, 100)):
-        if not colour:
+    for color, base, low, high in ((fg, 38, 30, 90), (bg, 48, 40, 100)):
+        if not color:
             continue
-        if colour & RGB:
-            parts.append(f"{base};2;{(colour >> 16) & 255};{(colour >> 8) & 255};{colour & 255}")
-        elif colour - 1 < 8:
-            parts.append(str(low + colour - 1))
-        elif colour - 1 < 16:
-            parts.append(str(high + colour - 9))
+        if color & RGB:
+            parts.append(f"{base};2;{(color >> 16) & 255};{(color >> 8) & 255};{color & 255}")
+        elif color - 1 < 8:
+            parts.append(str(low + color - 1))
+        elif color - 1 < 16:
+            parts.append(str(high + color - 9))
         else:
-            parts.append(f"{base};5;{colour - 1}")
+            parts.append(f"{base};5;{color - 1}")
     return "\x1b[" + ";".join(parts) + "m"
 
 
@@ -116,7 +116,7 @@ class Screen:
         return [[BLANK] * self.cols for _ in range(self.rows)]
 
     def _blank(self) -> Cell:
-        return Cell(" ", 0, self.bg, 0, 1) if self.bg else BLANK  # erases take the background colour
+        return Cell(" ", 0, self.bg, 0, 1) if self.bg else BLANK  # erases take the background color
 
     def _touch(self, r: int) -> None:
         self._counter += 1
@@ -484,17 +484,17 @@ class Screen:
                 self.bg = p - 91
             elif p in (38, 48):
                 if i + 2 < len(ps) and ps[i + 1] == 5:
-                    colour = (ps[i + 2] & 255) + 1
+                    color = (ps[i + 2] & 255) + 1
                     i += 2
                 elif i + 4 < len(ps) and ps[i + 1] == 2:
-                    colour = RGB | (ps[i + 2] & 255) << 16 | (ps[i + 3] & 255) << 8 | (ps[i + 4] & 255)
+                    color = RGB | (ps[i + 2] & 255) << 16 | (ps[i + 3] & 255) << 8 | (ps[i + 4] & 255)
                     i += 4
                 else:
                     break
                 if p == 38:
-                    self.fg = colour
+                    self.fg = color
                 else:
-                    self.bg = colour
+                    self.bg = color
             i += 1
 
     def _csi(self, final: str) -> Kind:

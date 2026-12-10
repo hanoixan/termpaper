@@ -141,7 +141,7 @@ export function pickerEntries(shells: ShellInfo[], current: string | null): { en
 }
 
 /**
- * Show a keyboard-driven shell list centred in `host` and resolve with the
+ * Show a keyboard-driven shell list centered in `host` and resolve with the
  * chosen shell, or null if dismissed with Escape or a click elsewhere.
  */
 export function pickShell(host: HTMLElement, shells: ShellInfo[], current: string | null, title: string): Promise<ShellInfo | null> {

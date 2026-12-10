@@ -24,7 +24,7 @@ export function withConfig(page: string, config: Record<string, unknown>): strin
 /** The test pane's theme background, #1e1e2e. */
 const BACKGROUND = [0x1e, 0x1e, 0x2e];
 const near = (p: number[], rgb: number[], tolerance = 24) => channelGaps(p, rgb).every((d) => d <= tolerance);
-/** The largest difference between two colours, in any channel. */
+/** The largest difference between two colors, in any channel. */
 const apart = (a: number[], b: number[]) => Math.max(...channelGaps(b, a));
 type Rgb = [number, number, number];
 const sum = (c: Rgb) => c[0] + c[1] + c[2];
@@ -33,7 +33,7 @@ const shown = (c: number[]) => c.slice(0, 3).map(Math.round).join(',');
 const at = (pane: TestPane, col: number, row: number, fx = 0.5, fy = 0.5) =>
   pane.pixel(Math.floor((col + fx) * pane.cell.width), Math.floor((row + fy) * pane.cell.height));
 
-/** A cell's mean colour, inside a one-pixel margin. */
+/** A cell's mean color, inside a one-pixel margin. */
 function cellMean(pane: TestPane, col: number, row: number): Rgb {
   const { width, height } = pane.cell;
   const total: Rgb = [0, 0, 0];
@@ -111,7 +111,7 @@ export async function exampleTiles(): Promise<SceneResult> {
 
 /**
  * The glyph atlas (banner): a tinted texture cut as banner.py cuts it has coverage where the letter's pixels
- * are, in the cell's foreground colour, and none in its space column or in a space. And each glyph stays in
+ * are, in the cell's foreground color, and none in its space column or in a space. And each glyph stays in
  * its slot: with the shadow style, 'w' (slot 87) sits under 'g' (slot 71), whose bottom row (its
  * descender) is lit; the shadow of that row must not reach the top of 'w's texture, which is blank.
  */
@@ -192,7 +192,7 @@ export async function examplePlayer(): Promise<SceneResult> {
 }
 
 /** A 32 x 16 PNG, its left half red and its right half blue. */
-async function twoColours(): Promise<Uint8Array> {
+async function twoColors(): Promise<Uint8Array> {
   const c = document.createElement('canvas');
   c.width = 32;
   c.height = 16;
@@ -212,7 +212,7 @@ async function twoColours(): Promise<Uint8Array> {
 export async function exampleViewer(): Promise<SceneResult> {
   const pane = await makeTestPane(40, 8, { handshake: true });
   try {
-    const bytes = await twoColours();
+    const bytes = await twoColors();
     const hash = await blobHash(bytes);
     await pane.send(`cv;k=${pane.k};v=2;w=1;h=1`, withConfig(viewerPage, { probe: true }));
     await pane.blob(2, 'image', hash, 'image/png', bytes);

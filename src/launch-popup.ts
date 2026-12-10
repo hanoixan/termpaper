@@ -8,7 +8,7 @@
  *   picked to load it. A file from another folder is shown first (`confirmForeignSet`): the programs and
  *   commands it would start, and it is loaded only on Yes.
  * - "Restore Last State": every window the last run left (window-session.ts `lastState`), set windows
- *   included; greyed out with none.
+ *   included; grayed out with none.
  * - "Show this window at start": Settings' Show launch window at start. Off, Termpaper starts in the
  *   Default shell.
  *
@@ -45,7 +45,7 @@ export interface LaunchOptions {
   defaultShell: ShellInfo | null;
   /** The window sets' names, the one loaded most recently first. */
   sets: string[];
-  /** How many windows Restore Last State brings back: none greys it out. */
+  /** How many windows Restore Last State brings back: none grays it out. */
   lastState: number;
   showAtStart: boolean;
   onShowAtStart: (on: boolean) => void;
