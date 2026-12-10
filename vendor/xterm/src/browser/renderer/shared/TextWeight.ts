@@ -5,14 +5,14 @@
  * Termpaper (vendor/xterm/PATCHES.md, patch 38): the text weight.
  *
  * Regular (not bold) glyphs are thickened by a stroke in their own colour around their outline, of up to
- * `textWeight` CSS px in all, scaled by how dark the text is: a text's colour alone decides it, never the
+ * `textWeight` CSS px in all, scaled by how bright the text is: a text's colour alone decides it, never the
  * background behind it, which may be any colour (a translucent pane, a picture, a program's own).
  * `textWeightBlend` (0 to 100) shapes that scaling: s = blend / 50 - 1, and, for x the text colour's luma
  * (0 black, 1 white),
- *   s < 0:  y = 1 - x / (x + (s + 1)(1 - x))
- *   s >= 0: y = (1 - x) / ((1 - x) + (1 - s) x)
- * y in 0..1 the share of `textWeight` applied. Blend 0 thickens nothing, 50 thickens as 1 - x, 100 thickens
- * every colour fully but white.
+ *   s < 0:  y = 1 - (1 - x) / ((1 - x) + (s + 1) x)
+ *   s >= 0: y = x / (x + (1 - s)(1 - x))
+ * y in 0..1 the share of `textWeight` applied. Blend 0 thickens nothing, 50 thickens as x, 100 thickens
+ * every colour fully but black.
  */
 
 /** The share (0 to 1) of the text weight given to text of luma `x` (0 to 1), at `blend` (0 to 100). */
@@ -22,11 +22,11 @@ export function weightShare(x: number, blend: number): number {
   let d: number;
   let y: number;
   if (s < 0) {
-    d = x + (s + 1) * (1 - x);
-    y = d === 0 ? 0 : 1 - x / d;
+    d = (1 - x) + (s + 1) * x;
+    y = d === 0 ? 0 : 1 - (1 - x) / d;
   } else {
-    d = (1 - x) + (1 - s) * x;
-    y = d === 0 ? 0 : (1 - x) / d;
+    d = x + (1 - s) * (1 - x);
+    y = d === 0 ? 0 : x / d;
   }
   return Math.max(0, Math.min(1, y));
 }

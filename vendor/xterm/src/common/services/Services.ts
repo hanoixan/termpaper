@@ -236,9 +236,9 @@ export interface ITerminalOptions {
   macOptionIsMeta?: boolean;
   macOptionClickForcesSelection?: boolean;
   minimumContrastRatio?: number;
-  /** Termpaper (patch 38): regular text thickened by up to this many CSS px, by its darkness. */
+  /** Termpaper (patch 38): regular text thickened by up to this many CSS px, by its brightness. */
   textWeight?: number;
-  /** Termpaper (patch 38): how the text weight follows the text's darkness, 0 to 100 (50 linear). */
+  /** Termpaper (patch 38): how the text weight follows the text's brightness, 0 to 100 (50 linear). */
   textWeightBlend?: number;
   rescaleOverlappingGlyphs?: boolean;
   rightClickSelectsWord?: boolean;

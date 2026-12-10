@@ -1,7 +1,7 @@
 {
   "name": "text-weight",
   "title": "Text weight thickens regular text by its darkness",
-  "description": "The vendored xterm's text weight (vendor/xterm/PATCHES.md, patch 38): Settings' Text weight (0.3 px by default) thickens regular text by a stroke in its own colour, scaled by the text colour's luma alone through Blend (50: 1 - luma). The automatic step prints black on white, white on black and dark grey on light grey, and takes a shot; the hand step is the look.",
+  "description": "The vendored xterm's text weight (vendor/xterm/PATCHES.md, patch 38): Settings' Text weight (0.3 px by default) thickens regular text by a stroke in its own colour, scaled by the text colour's luma alone through Blend (50: luma, brighter text thicker). The automatic step prints black on white, white on black and dark grey on light grey, and takes a shot; the hand step is the look.",
   "watches": [
     "vendor/xterm/src/browser/renderer/shared/TextWeight.ts",
     "vendor/xterm/src/browser/renderer/shared/TextureAtlas.ts",
@@ -95,7 +95,7 @@
     {
       "id": "look",
       "title": "By hand: Text weight and Blend look right",
-      "text": "Look at the sample lines the step before printed. At the default (0.3 px, Blend 50) the black on white should read solid, and not bold; white on black is as it was. Then in Settings > Font, move Text weight and Blend: the dark text should thicken and thin as you move them, the white text only at a high Blend, and the same on any background.",
+      "text": "Look at the sample lines the step before printed. At the default (0.3 px, Blend 50) the white on black gets the full weight and the black on white none; the grey in between. Then in Settings > Font, move Text weight and Blend: the light text should thicken and thin as you move them, the black text only at a high Blend, and the same on any background.",
       "kind": "manual",
       "platforms": [
         "windows",
@@ -104,7 +104,7 @@
         "macos"
       ],
       "run": [],
-      "verify": "Dark text solid at the default; the sliders change it smoothly; white text thickens only at a high Blend.",
+      "verify": "Light text thicker at the default; the sliders change it smoothly; black text thickens only at a high Blend.",
       "answer": {
         "type": "choice",
         "options": [

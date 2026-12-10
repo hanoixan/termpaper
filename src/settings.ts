@@ -117,9 +117,9 @@ export interface Settings {
   terminalPadding: number;
   fontFamily: string;
   fontSize: number;
-  /** Regular text thickened by up to this many px, by its darkness (vendored xterm patch 38); 0 is off. */
+  /** Regular text thickened by up to this many px, by its brightness (vendored xterm patch 38); 0 is off. */
   textWeight: number;
-  /** How the text weight follows the text's darkness, 0 to 100: 0 none, 50 linear, 100 all but white. */
+  /** How the text weight follows the text's brightness, 0 to 100: 0 none, 50 linear, 100 all but black. */
   textWeightBlend: number;
   equalizePanes: boolean;
   /**
