@@ -119,7 +119,7 @@ export interface Settings {
   fontSize: number;
   /** Regular text thickened by up to this many px, by its darkness (vendored xterm patch 38); 0 is off. */
   textWeight: number;
-  /** How the text weight follows the text's darkness, 0 to 100: 0 none, 50 linear, 100 all but white. */
+  /** How the text weight follows the text's darkness, 0 to 100: 0 none, 50 linear, 100 all darker than mid-grey. */
   textWeightBlend: number;
   equalizePanes: boolean;
   /**

@@ -14,8 +14,8 @@
   "steps": [
     {
       "id": "samples",
-      "title": "Dark on light, light on dark and grey on grey, shot",
-      "text": "A tab in the Default shell prints the same line in black on white (three times), white on black (twice) and dark grey on light grey (twice), and the window is shot.",
+      "title": "White on black, normal and bold; black on white, bold and normal; a black-to-white ramp on white; shot",
+      "text": "A tab in the Default shell prints the same line as: white normal on black, white bold on black, black bold on white, black normal on white, then 20 lines of normal text on white whose colour goes from black to white. The window is shot.",
       "kind": "auto",
       "platforms": [
         "windows",
@@ -52,7 +52,7 @@
         {
           "method": "pane.run",
           "params": {
-            "command": "cls; $e=[char]27; foreach($i in 1..3){ Write-Host \"$e[38;2;0;0;0;48;2;255;255;255m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 $e[0m\" }; foreach($i in 1..2){ Write-Host \"$e[38;2;255;255;255;48;2;0;0;0m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 $e[0m\" }; foreach($i in 1..2){ Write-Host \"$e[38;2;60;60;60;48;2;235;235;235m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 $e[0m\" }"
+            "command": "cls; $e=[char]27; $s='The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0'; Write-Host \"$e[38;2;255;255;255;48;2;0;0;0m $s $e[0m\"; Write-Host \"$e[1;38;2;255;255;255;48;2;0;0;0m $s $e[0m\"; Write-Host \"$e[1;38;2;0;0;0;48;2;255;255;255m $s $e[0m\"; Write-Host \"$e[38;2;0;0;0;48;2;255;255;255m $s $e[0m\"; foreach($i in 0..19){ $v=[int][math]::Round(255*$i/19); Write-Host \"$e[38;2;$v;$v;$v;48;2;255;255;255m $s $e[0m\" }"
           },
           "platforms": [
             "windows"
@@ -61,7 +61,7 @@
         {
           "method": "pane.run",
           "params": {
-            "command": "clear; for i in 1 2 3; do printf '\\033[38;2;0;0;0;48;2;255;255;255m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 \\033[0m\\n'; done; for i in 1 2; do printf '\\033[38;2;255;255;255;48;2;0;0;0m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 \\033[0m\\n'; done; for i in 1 2; do printf '\\033[38;2;60;60;60;48;2;235;235;235m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 \\033[0m\\n'; done"
+            "command": "clear; s='The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0'; printf '\\033[38;2;255;255;255;48;2;0;0;0m %s \\033[0m\\n' \"$s\"; printf '\\033[1;38;2;255;255;255;48;2;0;0;0m %s \\033[0m\\n' \"$s\"; printf '\\033[1;38;2;0;0;0;48;2;255;255;255m %s \\033[0m\\n' \"$s\"; printf '\\033[38;2;0;0;0;48;2;255;255;255m %s \\033[0m\\n' \"$s\"; for v in 0 13 27 40 54 67 81 94 107 121 134 148 161 174 188 201 215 228 242 255; do printf '\\033[38;2;%d;%d;%d;48;2;255;255;255m %s \\033[0m\\n' $v $v $v \"$s\"; done"
           },
           "platforms": [
             "linux",
@@ -90,12 +90,12 @@
           }
         }
       ],
-      "verify": "Seven sample lines: black on white, white on black, grey on grey."
+      "verify": "24 sample lines: white on black (normal, bold), black on white (bold, normal), and a 20-line black-to-white ramp on white."
     },
     {
       "id": "look",
       "title": "By hand: Text weight and Blend look right",
-      "text": "Look at the sample lines the step before printed. At the default (0.3 px, Blend 50) the black on white should read solid, and not bold; white on black is as it was. Then in Settings > Font, move Text weight and Blend: the dark text should thicken and thin as you move them, the white text only at a high Blend, and the same on any background.",
+      "text": "Look at the sample lines the step before printed. At the default (0.3 px, Blend 50) the black normal line on white should read solid, near the black bold line but not as heavy; the white lines on black are as they were. In the ramp, the darkest lines are thickened most and the thickening fades to none by the middle grey; the lighter half is drawn as before. Then in Settings > Font, move Text weight and Blend and watch the ramp.",
       "kind": "manual",
       "platforms": [
         "windows",
@@ -104,7 +104,7 @@
         "macos"
       ],
       "run": [],
-      "verify": "Dark text solid at the default; the sliders change it smoothly; white text thickens only at a high Blend.",
+      "verify": "Black normal on white solid, not bold; the ramp thickens the darker half only, fading smoothly; the sliders change it.",
       "answer": {
         "type": "choice",
         "options": [

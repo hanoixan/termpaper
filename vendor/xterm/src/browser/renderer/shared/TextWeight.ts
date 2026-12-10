@@ -7,18 +7,22 @@
  * Regular (not bold) glyphs are thickened by a stroke in their own colour around their outline, of up to
  * `textWeight` CSS px in all, scaled by how dark the text is: a text's colour alone decides it, never the
  * background behind it, which may be any colour (a translucent pane, a picture, a program's own).
- * `textWeightBlend` (0 to 100) shapes that scaling: s = blend / 50 - 1, and, for x the text colour's luma
- * (0 black, 1 white),
+ * `textWeightBlend` (0 to 100) shapes that scaling: s = blend / 50 - 1, and, for x twice the text colour's
+ * luma (0 black, 1 mid-grey; text brighter than mid-grey, x > 1, is not thickened: y = 0),
  *   s < 0:  y = 1 - x / (x + (s + 1)(1 - x))
  *   s >= 0: y = (1 - x) / ((1 - x) + (1 - s) x)
  * y in 0..1 the share of `textWeight` applied. Blend 0 thickens nothing, 50 thickens as 1 - x, 100 thickens
- * every colour fully but white.
+ * every colour darker than mid-grey fully.
  */
 
-/** The share (0 to 1) of the text weight given to text of luma `x` (0 to 1), at `blend` (0 to 100). */
-export function weightShare(x: number, blend: number): number {
+/** The share (0 to 1) of the text weight given to text of luma `l` (0 to 1), at `blend` (0 to 100). */
+export function weightShare(l: number, blend: number): number {
   const s = Math.max(-1, Math.min(1, blend / 50 - 1));
-  x = Math.max(0, Math.min(1, x));
+  // The darker half of lumas spans the curve; the brighter half is not thickened.
+  const x = Math.max(0, 2 * l);
+  if (x >= 1) {
+    return 0;
+  }
   let d: number;
   let y: number;
   if (s < 0) {

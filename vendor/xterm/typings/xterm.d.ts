@@ -223,7 +223,7 @@ declare module '@xterm/xterm' {
     textWeight?: number;
 
     /**
-     * Termpaper: how `textWeight` follows the text colour's luma x, 0 to 100: s = blend / 50 - 1; for
+     * Termpaper: how `textWeight` follows the text colour's luma l, 0 to 100: x = 2l (none for l > 0.5); s = blend / 50 - 1; for
      * s < 0, 1 - x / (x + (s + 1)(1 - x)); else (1 - x) / ((1 - x) + (1 - s) x). 50 by default (1 - x).
      */
     textWeightBlend?: number;
