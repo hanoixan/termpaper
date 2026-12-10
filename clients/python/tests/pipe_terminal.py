@@ -108,13 +108,22 @@ class PipeTerminal(FakeTerminal):
     def type(self, text: str) -> None:
         self._writes.put(text)
 
-    def event(self, v: int, name: str, data) -> None:
+    def event(self, v: int, name: str, data, key: str = "v") -> None:
+        """An event from canvas v's page (key "v"), or from content item v's (key "i")."""
         with self.changed:
             live = self.live
         if live is None:
             raise RuntimeError(f"no live scope to send the {name!r} event to")
         payload = base64.b64encode(json.dumps({"name": name, "data": data}).encode("utf-8")).decode("ascii")
-        self.type("\x01" + f"1338;x;k={live};v={v}:{payload}" + "\x07")
+        self.type("\x01" + f"1338;x;k={live};{key}={v}:{payload}" + "\x07")
+
+    def end(self, i: int) -> None:
+        """Content item i ended by the terminal (e): the program hears "closed"."""
+        with self.changed:
+            live = self.live
+        if live is None:
+            raise RuntimeError(f"no live scope to end item {i} in")
+        self._reply(f"e;k={live};i={i}")
 
     def refuse(self, v: int, name: str) -> None:
         """Answer canvas v's last blob `name` with be twice (the terminal lacks it, then the data did not
@@ -166,7 +175,8 @@ def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = 
         timeout: float = 20.0) -> Result:
     """Run `command` against a PipeTerminal, take `steps`, and wait for it to exit. The terminal never
     answers the commands in `silent`. A step ("signal", "SIGINT") sends the program that signal (POSIX:
-    Ctrl+C); ("lapse",) lapses the scope, so the program rebuilds at its next heartbeat; ("refuse", v,
+    Ctrl+C); ("event", v, name, data) is an event from canvas v's page, ("item-event", i, name, data) one
+    from content item i's, and ("end", i) ends content item i; ("lapse",) lapses the scope, so the program rebuilds at its next heartbeat; ("refuse", v,
     name) refuses canvas v's blob `name` twice, so the client gives it up (blob-error)."""
     env = dict(os.environ, PYTHONPATH=str(ROOT / "clients" / "python" / "src"), PYTHONIOENCODING="utf-8",
                PYTHONUNBUFFERED="1")
@@ -203,7 +213,7 @@ def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = 
                 proc.send_signal(getattr(signal, step[1]))
             elif step[0] == "pause":
                 time.sleep(step[1])
-            elif step[0] in ("keys", "event", "lapse", "refuse"):
+            elif step[0] in ("keys", "event", "item-event", "end", "lapse", "refuse"):
                 with term.changed:
                     mark = len(term.raw)
                     if step[0] == "lapse":  # the next heartbeat hears it, and the program rebuilds
@@ -213,6 +223,10 @@ def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = 
                     term.type(step[1])
                 elif step[0] == "event":
                     term.event(*step[1:])
+                elif step[0] == "item-event":
+                    term.event(*step[1:], key="i")
+                elif step[0] == "end":
+                    term.end(step[1])
                 elif step[0] == "refuse":
                     term.refuse(*step[1:])
             else:

@@ -140,20 +140,19 @@ cd clients/python && pip install -e .
 |---|---|
 | `python examples/calc.py -l 12` | A scientific calculator with keyboard support and a recursive-descent parser (no `eval`); click it before typing |
 | `python examples/cube.py -l 15` | A WebGL cube spinning in real time; Ctrl+C freezes it as a snapshot |
-| `python examples/drop_demo.py` | Drop a file on the page; the program reports its name, size and type |
-| `python examples/echo_test.py` | Keys typed into the page echo back from the program; click the page first |
+| `python examples/drop.py` | Drop a file on the page; the program prints its name, size and type, and a picture or video shows on the page |
+| `python examples/echo.py` | Keys typed into the page echo back from the program |
 | `python examples/edit.py <file>` | A text editor whose state lives in the program; survives Ctrl+Z and `fg`; click it before typing |
-| `python examples/imgdrop.py` | Drop an image or video on the page to show it |
 | `python examples/viewer.py photo.png` | A picture three ways (`--mode text`, `canvas`, `mask`); it stays in the scrollback |
 | `python examples/rogue.py` | A small roguelike drawn with a tile atlas; the map is ASCII that copies as text |
 | `python examples/player.py clip.webm` | A video player with controls and a status line |
 | `python examples/banner.py "Hello"` | Big letters in a tinted font that stay real text |
 | `python examples/pacman.py` | A Pac-Man game; click it to play; the program prints the score at game over |
 | `python examples/sysmon.py` | CPU and memory sparklines; the history follows the pane width (`ms`) |
-| `python examples/resume.py` | The scope, the heartbeat's hash check, and a rebuild after Ctrl+Z / `fg` |
+| `python examples/resume.py` | A counter page rebuilt from the program's state after a lapse (Ctrl+Z, wait, `fg`) |
 | `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed. In a pane that has not allowed content yet it shows the consent bar, and **Allow** shows the content |
 
-`viewer`, `rogue`, `player` and `banner` also come in C, and `examples/README.md` explains all four (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
+`viewer`, `rogue`, `player`, `banner`, `echo`, `drop` and `resume` also come in C, and `examples/README.md` explains them (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
 
 ## Opening a Window from a Shell
 

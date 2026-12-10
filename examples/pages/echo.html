@@ -1,0 +1,27 @@
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 0 12px;
+         box-sizing: border-box; background: #1e1e2e; color: #cdd6f4; font: 14px ui-monospace, monospace; }
+  #out { font-size: 20px; color: #a6e3a1; white-space: pre; overflow: hidden; }
+  #sent { color: #6c7086; white-space: pre; overflow: hidden; }
+</style>
+<div id="out">waiting for the program...</div>
+<div id="sent"></div>
+<script>
+// The echo example's page (examples/README.md; echo.py, echo.c). It sends ready once loaded; the program
+// answers hello. It has first focus (RFC 7.4), so keys come without a click: it claims each one but Ctrl+C,
+// sends it to the program (key {key}), and shows what the program sends back (echo {count, key}).
+(() => {
+  const out = document.getElementById('out');
+  const sent = document.getElementById('sent');
+  termpaper.on('hello', () => { out.textContent = 'type here: each key comes back from the program (q quits)'; });
+  termpaper.on('echo', (d) => { out.textContent = `echo #${d.count}: ${d.key}`; });
+  termpaper.onKey((k) => {
+    if (k.ctrl && k.key.toLowerCase() === 'c') return false;  // Ctrl+C ends the program (Caps Lock gives 'C')
+    sent.textContent = `sent: ${k.key}`;
+    termpaper.send('key', { key: k.key });
+    return true;
+  });
+  termpaper.send('ready', {});
+})();
+</script>

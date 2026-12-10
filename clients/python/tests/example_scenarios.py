@@ -280,3 +280,66 @@ if os.name != "nt":
         "banner-interrupt-metadata": {"program": "banner", "args": ["Hi"], "silent": ["mq"],
                                       "steps": [("until", "mq;h=q1"), ("signal", "SIGINT")]},
     })
+
+# echo, drop and resume show line feed content: their pages' events are item events, and the terminal
+# ends the item with ("end", 0). The page is up once its c is out.
+PAGE_UP = ("until", "\x1b]1338;c;")
+SCENARIOS.update({
+    "echo-help": {"program": "echo", "args": ["--help"], "steps": []},
+    "echo-run": {"program": "echo", "args": [], "steps": [
+        PAGE_UP, ("item-event", 0, "ready", {}), ("item-event", 0, "key", {"key": "a"}),
+        ("item-event", 0, "key", {"key": "ArrowLeft"}), ("item-event", 0, "key", {"key": "é😀"}),
+        ("keys", "b\x1b[A\x00\r"), ("item-event", 0, "key", {"key": "Shift"}),
+        ("item-event", 0, "key", {"nothing": 1}), ("item-event", 0, "key", {"key": "q"})]},
+    # What comes from the page prints and goes back safely: controls are "?", and a long key is cut.
+    "echo-strange-keys": {"program": "echo", "args": [], "steps": [
+        PAGE_UP, ("item-event", 0, "key", {"key": "a\x1b[31m\u009b\x07"}), ("item-event", 0, "key", {"key": "é" * 300}),
+        ("item-event", 0, "key", {"key": 5}), ("keys", "q")]},
+    "echo-typed-quit": {"program": "echo", "args": [], "steps": [PAGE_UP, ("keys", "xyq")]},
+    "echo-closed": {"program": "echo", "args": [], "steps": [PAGE_UP, ("item-event", 0, "key", {"key": "z"}), ("end", 0)]},
+    "echo-denied": {"program": "echo", "args": [], "consent": "n",
+                    "steps": [("until", "Type keys"), ("keys", "ab\x1b[Ac\x1b\x1bd\x07q")]},
+    "echo-bad-args": {"program": "echo", "args": ["--fast"], "steps": []},
+    "echo-strange-arg": {"program": "echo", "args": ["x\x1b[2J\u009b"], "steps": []},
+})
+
+DROPPED = {"name": "photo.png", "size": 14, "type": "image/png", "data": "aGVsbG8sIHdvcmxkIQ=="}
+SCENARIOS.update({
+    "drop-help": {"program": "drop", "args": ["--help"], "steps": []},
+    "drop-run": {"program": "drop", "args": [], "steps": [
+        PAGE_UP, ("item-event", 0, "@drop", DROPPED),
+        ("item-event", 0, "@drop", {"name": "clip.webm", "size": 3, "type": "video/webm", "data": "YWJj"}),
+        ("item-event", 0, "@drop", {"name": "notes.txt", "size": 5, "type": "text/plain", "data": "aGVsbG8="}),
+        ("item-event", 0, "@drop", {"name": "blob", "size": 0, "type": "", "data": ""}), ("keys", "q")]},
+    # Names and types from the page print safely; a size out of range prints as 0; a picture without
+    # its data is shown as info.
+    "drop-strange": {"program": "drop", "args": [], "steps": [
+        PAGE_UP, ("item-event", 0, "@drop", {"name": "a\x1b]0;x\x07b" + "é" * 300, "size": -4, "type": "text/\x1b[31m"}),
+        ("item-event", 0, "@drop", {"name": "big.png", "size": 1e16, "type": "image/png"}),
+        ("item-event", 0, "@drop", {"name": 7, "size": "x", "type": None, "data": 3}),
+        ("item-event", 0, "@drop", {"name": "half.png", "size": 12.9, "type": "image/png", "data": "QQ=="}), ("keys", "q")]},
+    # A larger file (as big as one message from the terminal holds): the whole of it goes back to the page,
+    # in parts.
+    "drop-large": {"program": "drop", "args": [], "steps": [
+        PAGE_UP, ("item-event", 0, "@drop", {"name": "large.png", "size": 30000, "type": "image/png",
+                                                "data": "QUJD" * 10000}), ("keys", "q")]},
+    "drop-closed": {"program": "drop", "args": [], "steps": [PAGE_UP, ("item-event", 0, "@drop", DROPPED), ("end", 0)]},
+    "drop-denied": {"program": "drop", "args": [], "consent": "n", "steps": []},
+    "drop-bad-args": {"program": "drop", "args": ["photo.png"], "steps": []},
+})
+
+SCENARIOS.update({
+    "resume-help": {"program": "resume", "args": ["--help"], "steps": []},
+    "resume-count": {"program": "resume", "args": ["--interval", "30", "--count", "4"], "steps": []},
+    # A lapse: the client opens a new scope and sends the page again; the program sends its count.
+    "resume-lapse": {"program": "resume", "args": ["--interval", "60000"], "steps": [
+        PAGE_UP, ("item-event", 0, "@loaded", {}), ("lapse",), ("until", "Rebuilt"), ("lapse",), ("until", "Rebuilt"),
+        ("keys", "q")]},
+    "resume-closed": {"program": "resume", "args": ["--interval", "60000"], "steps": [PAGE_UP, ("end", 0)]},
+    "resume-quit": {"program": "resume", "args": ["--interval", "60000"], "steps": [PAGE_UP, ("keys", "xq")]},
+    "resume-denied": {"program": "resume", "args": ["--interval", "20", "--count", "3"], "consent": "n", "steps": []},
+    "resume-bad-interval": {"program": "resume", "args": ["--interval", "5"], "steps": []},
+    "resume-bad-count": {"program": "resume", "args": ["--count", "0"], "steps": []},
+    "resume-no-value": {"program": "resume", "args": ["--count"], "steps": []},
+    "resume-unknown": {"program": "resume", "args": ["--fast"], "steps": []},
+})

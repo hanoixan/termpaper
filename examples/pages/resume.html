@@ -1,0 +1,19 @@
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; align-items: center; gap: 2em; padding: 0 12px; box-sizing: border-box;
+         background: #1e1e2e; color: #cdd6f4; font: 13px ui-monospace, monospace; }
+  b { color: #f9e2af; font-size: 22px; }
+</style>
+<div>count <b id="count">-</b></div>
+<div>rebuilds <b id="rebuilds">-</b></div>
+<script>
+// The resume example's page (examples/README.md; resume.py, resume.c). It keeps no state: the program sends
+// state {count, rebuilds} on each tick, once the page has loaded, and after each rebuild, which makes this
+// page anew in a new scope.
+(() => {
+  termpaper.on('state', (d) => {
+    document.getElementById('count').textContent = d.count;
+    document.getElementById('rebuilds').textContent = d.rebuilds;
+  });
+})();
+</script>

@@ -1,6 +1,6 @@
 # Examples
 
-Four programs that show what Termpaper's protocol can do, each in Python and in C, and each short enough to read in one sitting. Their canvas pages are written once, in `examples/pages/`, and both versions send them. For the same input the two versions send the same bytes: `examples/c/parity.py` checks that.
+Seven programs that show what Termpaper's protocol can do, each in Python and in C, and each short enough to read in one sitting. Their canvas pages are written once, in `examples/pages/`, and both versions send them. For the same input the two versions send the same bytes: `examples/c/parity.py` checks that.
 
 | Example | What it shows | RFC |
 |---|---|---|
@@ -8,14 +8,17 @@ Four programs that show what Termpaper's protocol can do, each in Python and in 
 | [rogue](#rogue) | A roguelike drawn from a tile atlas, as ASCII that copies as text | 9.3.2, 9.4, 9.8, 9.11 |
 | [player](#player) | A video player with controls and a status line | 7.2, 9.9-9.11 |
 | [banner](#banner) | Big letters in a tinted font that stay real text | 9.3, 9.4, 9.7.4 |
+| [echo](#echo) | Keys typed into a page go to the program and back | 7.2, 7.4, 8 |
+| [drop](#drop) | Files dropped on a page reach the program; pictures and videos show | 7.2, 7.2.1, 7.5, 8 |
+| [resume](#resume) | A page rebuilt from the program's state after its scope lapses | 6.5, 6.6, 7.2, 8.5 |
 
 **Python.** Install the client once (`pip install -e clients/python`; WSL needs it too, in its own Python), then run `python examples/<name>.py` (in WSL, `python3`).
 
-**C.** `examples\c\build.bat` (Windows, MinGW gcc) or `sh examples/c/build.sh` (WSL or Linux, `cc`) generates the pages header, builds all four into `examples/c/out/` with the pages built in, then runs the parity check (`examples/c/parity.py`), which runs every scenario against both versions and fails if they send different bytes. The programs then run from any folder: `examples/c/out/<name>` (`.exe` on Windows).
+**C.** `examples\c\build.bat` (Windows, MinGW gcc) or `sh examples/c/build.sh` (WSL or Linux, `cc`) generates the pages header, builds them all into `examples/c/out/` with the pages built in, then runs the parity check (`examples/c/parity.py`), which runs every scenario against both versions and fails if they send different bytes. The programs then run from any folder: `examples/c/out/<name>` (`.exe` on Windows).
 
 Every program takes `--help`, exits 0 when it is done, and exits 1 with one line on stderr (`name: message`) when its arguments or its file are wrong. Outside Termpaper, or when content is denied, each prints plain text instead.
 
-**Consent.** Termpaper asks before a pane shows content (Settings, *Always allow content from programs*, is off by default). The first example run in a new pane shows the consent bar. Rogue, the player and the viewer in `canvas` and `mask` modes wait for you to click **Allow** (Deny prints the plain text). The banner and the viewer in `--mode text` open an output-only scope, which cannot hear the answer, so that first run prints their plain text (block letters, or the file's name and size) and leaves the bar up. After **Allow**, every later run in that pane shows its content.
+**Consent.** Termpaper asks before a pane shows content (Settings, *Always allow content from programs*, is off by default). The first example run in a new pane shows the consent bar. Rogue, the player, echo, drop, resume and the viewer in `canvas` and `mask` modes wait for you to click **Allow** (Deny prints the plain text). The banner and the viewer in `--mode text` open an output-only scope, which cannot hear the answer, so that first run prints their plain text (block letters, or the file's name and size) and leaves the bar up. After **Allow**, every later run in that pane shows its content.
 
 The other examples in this folder (`calc.py`, `cube.py`, `edit.py`, ...) are listed in the main `README.md`; `examples/canvas/` holds the per-feature visual checks.
 
@@ -78,6 +81,39 @@ python examples/banner.py -- -h
 
 *(GIF to come: the three styles and a gradient.)*
 
+## echo
+
+Usage: `echo`. A page of line feed content (RFC 8), four rows tall, that sends each key typed into it to the program, which sends it back for the page to show (`echo #3: a`). The page has first focus (7.4), so keys reach it without a click; it claims every key but Ctrl+C. Both ways are `x` messages (7.2): the page sends `ready` once loaded and `key {key}` for each key, and the program answers `hello` and `echo {count, key}`. Keys the page leaves, typed to the program, are echoed too. `q` quits, as do Ctrl+C and the terminal ending the item (`closed`, 7.3); the program then prints `N keys echoed.` and the page freezes. Without the protocol (or with consent denied) it echoes the keys typed as text, one line each (`key 1: a`; arrows as `up`, `down`, `left`, `right`, controls as `?`).
+
+```
+python examples/echo.py
+examples/c/out/echo
+```
+
+*(GIF to come: keys typed and echoed.)*
+
+## drop
+
+Usage: `drop`. A page of line feed content, twelve rows tall, to drop files on. The page runtime (RFC 7.5) reads each file dropped on it and sends it to the program as the terminal's event `@drop` (7.2.1): its name, size, type and contents in Base64. The program prints a line for each (`photo.png  48213 bytes  image/png`) and answers with an `x` message (7.2): `show`, with the file, for a picture or a video, which the page then shows (a video plays muted, looping), or `info` for any other file, whose name, size and type the page shows. A file over 7.5 MiB is not sent: the page says `Not sent: ...`. `q` quits, as do Ctrl+C and the terminal ending the item; the program prints `N files received.` Names and types are printed safely (controls as `?`, cut at 200 characters). Without the protocol (or with consent denied) there is nothing to drop on, and it prints `This terminal cannot take dropped files.`
+
+```
+python examples/drop.py
+examples/c/out/drop
+```
+
+*(GIF to come: a picture, a video and a text file dropped.)*
+
+## resume
+
+Usage: `resume [--interval MS] [--count N]`. Counts up on a page of line feed content (RFC 8), three rows tall: once a second, or every `--interval` milliseconds (10 to 60000), until `q`, Ctrl+C, the terminal ending the item, or the count `N` (`--count`, 1 to 999999999). The page keeps nothing: each count comes from the program as an `x` message (7.2), `state {count, rebuilds}`. The client's heartbeat checks that the terminal holds what was sent (the state hash, 6.5). Stop it with Ctrl+Z long enough and the scope lapses (6.6); after `fg` the client opens a new scope and sends the page again, the program prints `Rebuilt in a new scope at count N.` and sends its count, and the page carries on from there, its rebuilds counted. The page is `l=r` (8.5): it goes when the program ends, which prints `Stopped at N.` Without the protocol (or with consent denied) the count prints as text, on one line.
+
+```
+python examples/resume.py
+examples/c/out/resume --interval 250 --count 40
+```
+
+*(GIF to come: Ctrl+Z, a wait, `fg`, and the count carrying on.)*
+
 ## Placing line feed content
 
 Short Python programs, one feature each, for line feed content's rectangle, rows, order and blending (RFC 8.2 to 8.4). Each states its keys in its docstring; `clients/python/tests/test_examples_placement.py` checks what each sends.
@@ -107,6 +143,9 @@ Use a release build of Termpaper. Run each example in Python and in C, in a WSL 
 | banner | Each style and height, `--color` with one and two colours, `--rainbow`, a long text; select and copy the top row; change the theme (Settings: Background color, Default text color) | Letters in the cell colours, real text when copied, wrapped at spaces; the theme change recolours them |
 | banner never freezes empty | Run `banner.py` many times in a row, and once with a long text, at the first run after opening a pane | Each banner shows its letters when it ends; no run leaves a blank frozen area where letters should be |
 | banner, copy back | Banner with `Café` (and a Greek or Cyrillic word); select the top row and paste it | The pasted text is the typed text, the é included |
+| echo | Type letters, arrows and Enter into the page without clicking it; then `q`. In a new pane, Deny, and type | Each key shows `echo #N: KEY` on the page; `q` prints `N keys echoed.`; denied, each key prints on a line of its own |
+| drop | Drop a PNG, a short video, a text file, and a file over 8 MB on the page; then `q` | The picture shows, the video plays muted; the text file's name, size and type show on the page; the large one says `Not sent: ...`; each file sent prints its line |
+| resume, lapse (WSL bash only) | Run `resume.py`, press Ctrl+Z, wait 15 s, then `fg` | The page goes on Ctrl+Z; after `fg` it is drawn again, `Rebuilt in a new scope at count N.` prints, and the count goes on from N |
 | Ctrl+Z and `fg` (WSL bash only) | Player and rogue only (the viewer and banner finish in under a second); no Escape needed: their pages have first focus and never take the keyboard | On Ctrl+Z the player stays as a still of its last frame and the map vanishes; after `fg` each is drawn again below the prompt (the player plays on from where it was) |
 | Ending | Quit the player and rogue (`q`, the end of the video, Ctrl+C); let the viewer and banner finish | The player freezes on its last frame; the map disappears, and in WSL or SSH its rows collapse at the next prompt (in PowerShell they stay); the viewer and banner leave stills when they finish |
 | No protocol | Run each in Windows Terminal | Plain text: the viewer and player print the file's name and size, the map plays in coloured ASCII, the banner prints in block characters |

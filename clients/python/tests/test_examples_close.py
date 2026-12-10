@@ -1,4 +1,5 @@
-"""The examples stop when the terminal ends their item: the client fires "closed"."""
+"""The examples stop when the terminal ends their item: the client fires "closed". echo, drop and resume
+are checked through their pipes (test_example_echo.py, test_example_drop.py, test_example_resume.py)."""
 import io
 import re
 import runpy
@@ -10,27 +11,6 @@ import termpaper
 from fake_terminal import FakeTerminal
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
-
-
-def test_echo_test_stops_when_its_item_is_closed(monkeypatch):
-    made = []
-
-    class FakeTermpaper(termpaper.Termpaper):
-        def __init__(self, *args, **kwargs):
-            term = FakeTerminal()
-            term.client = self
-            super().__init__(out=term, stdin=io.StringIO(""), heartbeat=None)
-            made.append(self)
-
-        def run(self):
-            return None
-
-    monkeypatch.setattr(termpaper, "Termpaper", FakeTermpaper)
-    runpy.run_path(str(EXAMPLES / "echo_test.py"), run_name="__main__")
-    [tp] = made
-    assert not tp._stopped.is_set()
-    tp._frame(f"e;k={tp._k};i=0")
-    assert tp._stopped.is_set()
 
 
 def _fake_client(monkeypatch, on_run):
@@ -53,18 +33,6 @@ def _fake_client(monkeypatch, on_run):
 
 def _close_item_0(tp):
     tp._frame(f"e;k={tp._k};i=0")
-
-
-def _blocking_run_stops_on_close(monkeypatch, name):
-    """run() would block until stop(): close item 0, then require that run() would return."""
-    def on_run(tp):
-        assert not tp._stopped.is_set()
-        _close_item_0(tp)
-        assert tp._stopped.is_set(), f"{name}: run() would keep blocking after the item was closed"
-
-    made = _fake_client(monkeypatch, on_run)
-    runpy.run_path(str(EXAMPLES / name), run_name="__main__")
-    assert len(made) == 1
 
 
 def _sleep_loop_stops_on_close(monkeypatch, name, patches=()):
@@ -94,10 +62,6 @@ def test_sysmon_stops_when_its_item_is_closed(monkeypatch):
     ])
 
 
-def test_resume_stops_when_its_item_is_closed(monkeypatch):
-    _sleep_loop_stops_on_close(monkeypatch, "resume.py")
-
-
 def test_cube_stops_when_its_item_is_closed(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["cube.py"])
     made = _fake_client(monkeypatch, lambda tp: (
@@ -111,14 +75,6 @@ def test_cube_stops_when_its_item_is_closed(monkeypatch):
 
 def _assert_stopped(tp, name):
     assert tp._stopped.is_set(), f"{name}: run() would keep blocking after the item was closed"
-
-
-def test_drop_demo_stops_when_its_item_is_closed(monkeypatch):
-    _blocking_run_stops_on_close(monkeypatch, "drop_demo.py")
-
-
-def test_imgdrop_stops_when_its_item_is_closed(monkeypatch):
-    _blocking_run_stops_on_close(monkeypatch, "imgdrop.py")
 
 
 def test_no_example_listens_for_the_never_fired_close_event():

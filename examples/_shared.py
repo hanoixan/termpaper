@@ -1,4 +1,4 @@
-"""What the four examples (viewer, rogue, player, banner) share: their pages, start-up, waiting for
+"""What the curated examples (viewer, rogue, player, banner, echo, drop, resume) share: their pages, start-up, waiting for
 input, and sizes.
 
 examples/c/common.h is its C twin: keep the two in step, or the Python and C versions of an example
@@ -151,10 +151,16 @@ def string(data, key: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def page_text(data, key: str) -> str:
+    """A string in a page event's data, printable and cut at MESSAGE_MOST characters (as ex_page_text); ""
+    if none."""
+    return printable(string(data, key) or "")[:MESSAGE_MOST]
+
+
 def page_message(data) -> str:
     """The message of a page's error event ({"message": ...}), printable and cut at MESSAGE_MOST
     characters (as ex_page_message); "" if none."""
-    return printable(string(data, "message") or "")[:MESSAGE_MOST]
+    return page_text(data, "message")
 
 
 def connect(interactive: bool) -> tuple[Termpaper, dict | None]:

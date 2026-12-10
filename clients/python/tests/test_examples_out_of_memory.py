@@ -19,6 +19,9 @@ CASES = {
     "player": (["{webm}"], []),
     "rogue": (["--seed", "7"], []),
     "banner": (["Hi"], []),
+    "echo": ([], []),
+    "drop": ([], []),
+    "resume": ([], []),
 }
 
 pytestmark = pytest.mark.skipif(COMPILER is None, reason="no C compiler")

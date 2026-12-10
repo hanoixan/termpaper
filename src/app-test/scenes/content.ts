@@ -1,6 +1,6 @@
 /**
  * Pages (sub-project D backlog): clicks into line feed content (calc, edit)
- * and into a canvas page (paint), files dropped on content (drop_demo), and
+ * and into a canvas page (paint), files dropped on content (drop), and
  * pages under first focus and modal focus (RFC 7.4: firstFocus).
  */
 import { invoke } from '../../invoke';
@@ -211,7 +211,7 @@ export async function firstFocus(ctx: Ctx): Promise<SceneResult> {
 }
 
 /**
- * drop_demo.py: files dropped on the content reach the program (twice
+ * drop.py: files dropped on the content reach the program (twice
  * running, and one of 7 MB), and one of 8 MB is refused with the page saying
  * so. A DevTools drop is a drag at the renderer, as WebView2's own drop from
  * the desktop is now that Tauri's drop handler is off.
@@ -224,7 +224,7 @@ export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
   await newTab(ctx);
   const w = ctx.main;
   const leaf = leafOf(ctx);
-  await w.run(0, `python ${examples()}\\drop_demo.py`);
+  await w.run(0, `python ${examples()}\\drop.py`);
   const frame = await c.step('the drop area shows', () => contentFrame(leaf, '#out'));
   if (!frame) return c.result();
   const r = frame.getBoundingClientRect();
@@ -232,7 +232,7 @@ export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
   const shown = () => frameEval<string>(null, "(document.getElementById('out') || {}).textContent || null");
   // With Tauri's drop handler off (every window), a drop from the desktop is WebView2's own: a drag at the
   // renderer, as this one is. A real Explorer drag is still a person's check.
-  const received = async () => ((await w.text(0)).match(/Received: drop-tiny\.txt/g) ?? []).length;
+  const received = async () => ((await w.text(0)).match(/^drop-tiny\.txt {2}14 bytes/gm) ?? []).length;
   const before = await received();
   await w.input.dropFiles(centre, [tiny]);
   await c.step('a file dropped on the content (a drag at the renderer) reaches the program',
@@ -245,7 +245,7 @@ export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
   const progress = () => invoke<{ accepted: number; done: number }>('pty_input_progress', { sessionId: leaf.sessionId });
   const p0 = await progress();
   const t0 = performance.now();
-  const got = await c.step('a 7 MB file reaches the program', () => w.waitForBuffer(0, /Size: 7340032 bytes/, 180000));
+  const got = await c.step('a 7 MB file reaches the program', () => w.waitForBuffer(0, /^drop-7mb\.bin {2}7340032 bytes/m, 180000));
   const p1 = await progress();
   c.note(`the 7 MB drop: ${got ? `reached the program in ${Math.round(performance.now() - t0)} ms` : 'did not reach the program'}; ` +
     `input to the pty meanwhile ${p1.accepted - p0.accepted} bytes accepted, ${p1.done - p0.done} written`);
@@ -253,7 +253,7 @@ export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
   await c.step('an 8 MB file is refused, and the page says so', () =>
     until(() => shown().then((t) => (t && /too large/.test(t) ? t : null)), 'the page to say it is too large', 10000, 200));
   c.note(`the page shows: ${JSON.stringify((await shown()) ?? '')}`);
-  c.ok(!/Received: drop-8mb\.bin/.test(await w.text(0)), 'the 8 MB file reached the program');
+  c.ok(!/^drop-8mb\.bin /m.test(await w.text(0)), 'the 8 MB file reached the program');
   await w.input.key('Ctrl+C');
   return c.result();
 }

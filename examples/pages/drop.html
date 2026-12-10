@@ -1,0 +1,55 @@
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body { background: #1e1e2e; overflow: hidden; display: flex; justify-content: center; align-items: center; }
+  #out { color: #a6adc8; font: 15px ui-monospace, monospace; white-space: pre-wrap; text-align: center;
+         padding: 10px; pointer-events: none; }
+  img, video { max-width: 100%; max-height: 100%; object-fit: contain; }
+  #name { position: absolute; top: 8px; left: 12px; color: #a6adc8; font: 12px ui-monospace, monospace;
+          background: rgba(0, 0, 0, 0.5); padding: 2px 8px; border-radius: 4px; display: none; }
+  #overlay { position: fixed; inset: 0; background: rgba(137, 180, 250, 0.12); border: 2px dashed #89b4fa;
+             display: none; justify-content: center; align-items: center; pointer-events: none; z-index: 10;
+             color: #89b4fa; font: 16px ui-monospace, monospace; }
+</style>
+<div id="overlay">Drop the file</div>
+<div id="out">Drop a file here</div>
+<div id="name"></div>
+<script>
+// The drop example's page (examples/README.md; drop.py, drop.c). A file dropped on it goes to the program as
+// @drop (RFC 7.2.1) from the runtime (7.5), not from this page; one too large to send (over
+// 7.5 MiB) is not sent, and the page hears send-error. The program sends back show {name, type, data} for a
+// picture or a video, which the page shows, or info {name, size, type} for any other file.
+(() => {
+  const out = document.getElementById('out');
+  const name = document.getElementById('name');
+  const overlay = document.getElementById('overlay');
+  let shown = null;
+  let over = 0;
+  document.addEventListener('dragenter', () => { over++; overlay.style.display = 'flex'; });
+  document.addEventListener('dragleave', () => { if (--over <= 0) { over = 0; overlay.style.display = 'none'; } });
+  document.addEventListener('drop', () => { over = 0; overlay.style.display = 'none'; });
+  const clear = () => { if (shown) shown.remove(); shown = null; };
+  termpaper.on('show', (d) => {
+    clear();
+    const media = document.createElement(d.type.startsWith('video/') ? 'video' : 'img');
+    media.src = `data:${d.type};base64,${d.data}`;
+    if (media.tagName === 'VIDEO') Object.assign(media, { controls: true, autoplay: true, loop: true, muted: true });
+    out.style.display = 'none';
+    document.body.appendChild(media);
+    shown = media;
+    name.textContent = d.name;
+    name.style.display = 'block';
+  });
+  termpaper.on('info', (d) => {
+    clear();
+    name.style.display = 'none';
+    out.style.display = '';
+    out.textContent = `${d.name}\n${d.size} bytes\n${d.type || 'unknown type'}`;
+  });
+  termpaper.on('send-error', (d) => {
+    clear();
+    name.style.display = 'none';
+    out.style.display = '';
+    out.textContent = `Not sent: ${d.error}`;
+  });
+})();
+</script>

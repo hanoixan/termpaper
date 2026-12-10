@@ -1,5 +1,5 @@
 /*
- * common.h: what the four C examples share. examples/_shared.py is its Python twin: keep the two in step,
+ * common.h: what the curated C examples share. examples/_shared.py is its Python twin: keep the two in step,
  * or the Python and C versions of an example stop sending the same bytes (parity.py).
  *
  * Include it after termpaper.h's implementation:
@@ -407,12 +407,36 @@ static inline void ex_page_key(const char *data, char *out, size_t cap) {
 
 /* The message of a page's error event ({"message": ...}): printable, cut at EX_MESSAGE_MOST characters
    (as _shared.page_message); "" if none. A cap of EX_MESSAGE_MOST * 4 + 1 bytes holds any. */
+static inline void ex_page_text(const char *data, const char *key, char *out, size_t cap);
 static inline void ex_page_message(const char *data, char *out, size_t cap) {
+    ex_page_text(data, "message", out, cap);
+}
+
+/* `text` (UTF-8) as a JSON string, quotes included: " and \ escaped, control characters and DEL as \u00XX,
+   the rest as it is; NULL if out of memory. Free it. */
+static inline char *ex_json_quote(const char *text) {
+    size_t n = strlen(text);
+    char *out = (char *)malloc(n * 6 + 3), *q = out;
+    if (!out) return NULL;
+    *q++ = '"';
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+        if (*p == '"' || *p == '\\') { *q++ = '\\'; *q++ = (char)*p; }
+        else if (*p < 0x20 || *p == 0x7F) q += sprintf(q, "\\u%04x", *p);
+        else *q++ = (char)*p;
+    }
+    *q++ = '"';
+    *q = '\0';
+    return out;
+}
+
+/* A string in a page event's data (member `key`): printable, cut at EX_MESSAGE_MOST characters (as
+   _shared.page_text); "" if none. A cap of EX_MESSAGE_MOST * 4 + 1 bytes holds any. */
+static inline void ex_page_text(const char *data, const char *key, char *out, size_t cap) {
     static char text[EX_VALUE];
     size_t n = 0;
     int chars = 0;
     if (cap == 0) return;
-    if (!termpaper_json_string(data, "message", text, sizeof text)) text[0] = '\0';
+    if (!termpaper_json_string(data, key, text, sizeof text)) text[0] = '\0';
     ex_printable(text);
     for (const char *p = text; *p; p++) {
         if ((*p & 0xC0) != 0x80 && chars++ == EX_MESSAGE_MOST) break;  /* at a character's first byte */
