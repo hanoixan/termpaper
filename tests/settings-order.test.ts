@@ -19,7 +19,7 @@ const GLOBAL: [string, [string, string][]][] = [
     ['shiftRightClickToProgram', 'Shift+right-click goes to the program'], ['programsSetClipboard', 'Programs may set the clipboard'],
   ]],
   ['Cursor', [['focusedCursor', 'Focused Cursor'], ['unfocusedCursor', 'Unfocused Cursor']]],
-  ['Font', [['fontFamily', 'Font'], ['fontSize', 'Font size'], ['textWeight', 'Text weight'], ['textWeightBlend', 'Blend'], ['terminalPadding', 'Terminal padding']]],
+  ['Font', [['fontFamily', 'Font'], ['fontSize', 'Font size'], ['terminalPadding', 'Terminal padding']]],
   ['Colors', [
     ['defaultTextColor', 'Default text color'], ['backgroundColor', 'Background color'], ['overrideTemperature', 'Temperature'],
     ['overrideSaturation', 'Saturation'], ['overrideBrightnessLevel', 'Brightness'], ['overrideContrast', 'Contrast'],

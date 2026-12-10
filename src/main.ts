@@ -322,8 +322,6 @@ async function main() {
       if (terminal.options.fontFamily !== family) terminal.options.fontFamily = family;
       const { size } = paneFontSize(settings.fontSize, leaf.fontOffset);
       if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
-      terminal.options.textWeight = settings.textWeight;
-      terminal.options.textWeightBlend = settings.textWeightBlend;
       applyPaneHeaderSettings(leaf.header, settings);
       applyCursor(terminal, settings);
       if (leaf.miniSplit.terminal) applyCursor(leaf.miniSplit.terminal, settings);

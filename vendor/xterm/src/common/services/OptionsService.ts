@@ -41,9 +41,6 @@ export const DEFAULT_OPTIONS: Readonly<Required<ITerminalOptions>> = {
   macOptionIsMeta: false,
   macOptionClickForcesSelection: false,
   minimumContrastRatio: 1,
-  // Termpaper (patch 38): no added text weight by default, as upstream.
-  textWeight: 0,
-  textWeightBlend: 50,
   disableStdin: false,
   allowProposedApi: false,
   allowTransparency: false,
@@ -184,12 +181,6 @@ export class OptionsService extends Disposable implements IOptionsService {
         if (value < 1) {
           throw new Error(`${key} cannot be less than 1, value: ${value}`);
         }
-        break;
-      case 'textWeight':
-        value = Math.max(0, Number.isFinite(value) ? value : 0);
-        break;
-      case 'textWeightBlend':
-        value = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 50));
         break;
       case 'minimumContrastRatio':
         value = Math.max(1, Math.min(21, Math.round(value * 10) / 10));

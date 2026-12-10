@@ -24,9 +24,6 @@ export interface ICharAtlasConfig {
   allowTransparency: boolean;
   drawBoldTextInBrightColors: boolean;
   minimumContrastRatio: number;
-  /** Termpaper (patch 38): the regular text's added stroke in CSS px, and how it follows the text's darkness. */
-  textWeight: number;
-  textWeightBlend: number;
   colors: IColorSet;
 }
 

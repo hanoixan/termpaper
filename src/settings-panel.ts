@@ -4,7 +4,7 @@ import { invoke } from './invoke';
 import type { Settings } from './settings';
 import { optionsOf, PageOptionsArea, withOptions } from './background-options';
 import { FileArrows } from './background-files';
-import { defaultSetting, onSettingsUnreadable, TEXT_WEIGHT_MAX_PX, replaceUnreadableSettings, settingsUnreadable } from './settings';
+import { defaultSetting, onSettingsUnreadable, replaceUnreadableSettings, settingsUnreadable } from './settings';
 import { isDragging, wireSlider } from './slider';
 import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from './scroll-bar';
 import { fontStack } from './terminal';
@@ -230,9 +230,6 @@ export class SettingsPanel {
     this.addFontSelect(font);
     this.addFontPreview(font);
     this.addSlider(font, 'fontSize', 'Font size', 8, 32, 1, px);
-    this.addSlider(font, 'textWeight', 'Text weight', 0, TEXT_WEIGHT_MAX_PX * 100, 5, (v) => `${(v / 100).toFixed(2)}px`, 100);
-    this.addSlider(font, 'textWeightBlend', 'Blend', 0, 100, 1, (v) => String(v));
-    this.addHint(font, 'Text weight thickens regular text. Blend sets how much it follows the text color: 0 none, 50 darker text more, 100 every color darker than mid-grey fully; lighter text is never thickened.');
     this.addSlider(font, 'terminalPadding', 'Terminal padding', 0, 32, 1, px);
 
     // The colours: the text's, the background's, then the overrides of the text's.

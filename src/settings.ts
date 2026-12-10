@@ -18,10 +18,6 @@ import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, t
 import { themeMode, themeSettingOf, type ThemeSetting } from './theme';
 import { parseColorScheme, schemeFor, type AnsiColor, type ColorScheme, type ColorSchemeSetting } from './color-scheme';
 
-/** Settings' Text weight (vendored xterm patch 38): regular text's added stroke in px, by default and at most. */
-export const TEXT_WEIGHT_DEFAULT_PX = 0.3;
-export const TEXT_WEIGHT_MAX_PX = 1.5;
-
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
   windowAudioStartsMuted: boolean;
@@ -117,10 +113,6 @@ export interface Settings {
   terminalPadding: number;
   fontFamily: string;
   fontSize: number;
-  /** Regular text thickened by up to this many px, by its darkness (vendored xterm patch 38); 0 is off. */
-  textWeight: number;
-  /** How the text weight follows the text's darkness, 0 to 100: 0 none, 50 linear, 100 all darker than mid-grey. */
-  textWeightBlend: number;
   equalizePanes: boolean;
   /**
    * The text size in pt of the bar at the top of each pane; its height follows (layout.ts paneHeaderMetrics).
@@ -238,8 +230,6 @@ const DEFAULTS: Readonly<Settings> = {
   terminalPadding: 8,
   fontFamily: 'Cascadia Code',
   fontSize: 14,
-  textWeight: TEXT_WEIGHT_DEFAULT_PX,
-  textWeightBlend: 50,
   equalizePanes: false,
   paneBarTextSizePt: PANE_BAR_TEXT_DEFAULT_PT,
   paneHeaderHoverOnly: false,
@@ -305,8 +295,6 @@ export function parseSettings(raw: string): Settings {
   merged.tabTitleSizePt = clampTabSize(merged.tabTitleSizePt, 0, TAB_TITLE_MAX_PT, TAB_TITLE_DEFAULT_PT);
   merged.tabWidth = clampTabSize(merged.tabWidth, TAB_WIDTH_MIN_PX, TAB_WIDTH_MAX_PX, TAB_WIDTH_DEFAULT_PX);
   merged.tabMargin = clampTabSize(merged.tabMargin, TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_DEFAULT_PX);
-  merged.textWeight = clampTabSize(merged.textWeight, 0, TEXT_WEIGHT_MAX_PX, TEXT_WEIGHT_DEFAULT_PX);
-  merged.textWeightBlend = clampTabSize(merged.textWeightBlend, 0, 100, 50);
   merged.tabCornerRadius = clampTabSize(merged.tabCornerRadius, TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, TAB_RADIUS_DEFAULT_PX);
   // The pane bar's text size, within Settings' range (the old `paneHeaderHeight` is not a key: dropped).
   merged.paneBarTextSizePt = clampTabSize(merged.paneBarTextSizePt, PANE_BAR_TEXT_MIN_PT, PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_DEFAULT_PT);

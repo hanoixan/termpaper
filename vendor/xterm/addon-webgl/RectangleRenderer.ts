@@ -160,14 +160,14 @@ export class RectangleRenderer extends Disposable {
    * Termpaper (patch 29): blended as the overlay is, so a faint cursor's alpha is its own, also over
    * a transparent background; an opaque cursor draws as it did. The context's standing blend state,
    * blending on with `SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA` (set once by GlyphRenderer's
-   * constructor, patch 39, which every other pass puts back), is the cursor's own.
+   * constructor, patch 38, which every other pass puts back), is the cursor's own.
    */
   public renderCursor(): void {
     const gl = this._gl;
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this._renderVertices(this._verticesCursor);
-    // The standing blend state (GlyphRenderer, patch 39) is this one already: nothing to put back.
+    // The standing blend state (GlyphRenderer, patch 38) is this one already: nothing to put back.
   }
 
   /**

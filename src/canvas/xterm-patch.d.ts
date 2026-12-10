@@ -10,10 +10,6 @@ declare module '@xterm/xterm' {
   interface ITerminalOptions {
     /** How long a blinking cursor is shown, then hidden, in ms (patch 28). */
     cursorBlinkInterval?: number;
-    /** Regular text thickened by up to this many CSS px, by its darkness (patch 38). */
-    textWeight?: number;
-    /** How the text weight follows the text's darkness, 0 to 100 (patch 38). */
-    textWeightBlend?: number;
   }
 
   interface Terminal {

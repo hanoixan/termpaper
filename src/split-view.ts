@@ -562,7 +562,7 @@ export class SplitViewTree {
       computeTerminalTheme(),
       hasBackgroundImage,
       getSettings().terminalPadding,
-      { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, opts.carriedFontOffset ?? 0).size, weight: getSettings().textWeight, blend: getSettings().textWeightBlend },
+      { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, opts.carriedFontOffset ?? 0).size },
       (e, via) => paneKeys?.handle(e, via) ?? false,
       terminalColorTransform(),
     );
