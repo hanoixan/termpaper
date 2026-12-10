@@ -1109,6 +1109,14 @@ fn adopt_session(
         .map_err(String::from)
 }
 
+/// What a run does as it ends, quitting or restarting in place (restart.rs `exec`, which runs no exit):
+/// the background page's trial ended (a clean end, not a crash: background_page.rs), and on KDE on
+/// Wayland the screen space backgrounds' KWin scripts unloaded.
+pub(crate) fn ending(app: &tauri::AppHandle) {
+    background_page::end_trial(app);
+    kwin::unload_all_watches();
+}
+
 /// This run of the app: when it started (ms since the epoch), the same for all its windows.
 static RUN_ID: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
     std::time::SystemTime::now()
@@ -2459,9 +2467,7 @@ pub fn run() {
             // Said, so a log that ends shows how: a quit, not a crash (which says nothing).
             applog::info("exit: Termpaper quits (its last window closed, or asked to)");
             channel_post::exiting();
-            background_page::end_trial(app_handle);
-            // KDE on Wayland: screen space backgrounds' KWin scripts unloaded before the process ends.
-            kwin::unload_all_watches();
+            ending(app_handle);
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();
             manager.kill_all();
