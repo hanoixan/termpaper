@@ -1597,10 +1597,11 @@ static size_t tp__json_quote(char *out, size_t cap, const char *s) {
         else if (u == '\b') TP__PUT("\\b");
         else if (u == '\f') TP__PUT("\\f");
         else if (u >= 0x20 && u < 0x80) { esc[0] = (char)u; esc[1] = '\0'; TP__PUT(esc); }
-        else if (u < 0x10000) { snprintf(esc, sizeof esc, "\\u%04lx", u); TP__PUT(esc); }
+        else if (u < 0x10000) { snprintf(esc, sizeof esc, "\\u%04x", (unsigned)(u & 0xFFFF)); TP__PUT(esc); }
         else {
             u -= 0x10000;
-            snprintf(esc, sizeof esc, "\\u%04lx\\u%04lx", 0xD800 + (u >> 10), 0xDC00 + (u & 0x3FF));
+            snprintf(esc, sizeof esc, "\\u%04x\\u%04x", (unsigned)(0xD800 + ((u >> 10) & 0x3FF)),
+                     (unsigned)(0xDC00 + (u & 0x3FF)));
             TP__PUT(esc);
         }
     }

@@ -34,7 +34,12 @@ static int echo(termpaper_t *tp, int shown) {
             termpaper_send(tp, 0, "hello", "{}");
             continue;
         }
-        if (!strcmp(item.kind, "key")) snprintf(key, sizeof key, "%s", item.value);
+        if (!strcmp(item.kind, "key")) {
+            size_t n = strlen(item.value);  /* a key is short: cut, as snprintf would, past the buffer */
+            if (n >= sizeof key) n = sizeof key - 1;
+            memcpy(key, item.value, n);
+            key[n] = '\0';
+        }
         else ex_page_text(item.value, "key", key, sizeof key);
         if (!strcmp(key, "q") || !strcmp(key, "\x03")) return count;
         if (!key[0]) continue;
