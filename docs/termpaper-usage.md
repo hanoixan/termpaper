@@ -68,6 +68,28 @@ Each tab shows its shell's icon at its left, as big as its close button, then it
 
 Tab titles are set automatically from the shell via OSC escape sequences (OSC 0, 1, 2). A title too long for its tab is cut in the middle to the tab's width: its start and its end show, with an ellipsis (…) between. The sizes are Settings': **Tab title size** (9 pt; 0 shows no titles) and **Tab width** (128 px, 16 to 256 px; tabs used to take their text's width, 80 to 180 px); **Tab margin** (4 px, 1 to 8 px) is the room above the tabs and left of the first, and **Tab corner round** (6 px, 0 to 16 px) rounds their upper corners. Every tab is that width, however many there are: when they do not fit, the tab bar scrolls (**Shift**+wheel over it), and fades out at an edge where tabs are scrolled out of view. The selected tab is always brought into view, whole and clear of the fades: when it is clicked, chosen from the keyboard, made, restored, or brought back from another window. A tab dragged along the bar scrolls it when held near either end, faster nearer the end, so it can be put anywhere; after the drop the moved tab shows whole. The tabs are as tall as their title's line, and the tab strip and the title bar grow and shrink with them, the tabs still Tab margin below the strip's top and running into the pane bar; on Windows in the system's frame and on the Mac the strip is never lower than the system's own buttons or title bar.
 
+### Current Directory in Tab Tooltips
+
+Hovering over a tab shows the focused pane's shell, its title in full, and its current directory. Termpaper only knows the directory if the shell reports it, with OSC 7 (`file://host/path`) or OSC 9;9 (`path`), which Termpaper reads as each prompt is printed.
+
+Command Prompt, PowerShell and bash (`cmd.exe`, `powershell.exe`, `pwsh.exe`, `bash.exe`, for both Git Bash and WSL bash) need no setup. Termpaper starts them with a prompt that sends OSC 9;9: for cmd it prefixes `PROMPT` (keeping any `PROMPT` you have set), for PowerShell it runs `-NoExit -EncodedCommand` with a wrapper around whatever prompt your profile defines, and for bash it sets `PROMPT_COMMAND` (ahead of any you have; `WSLENV` carries it into WSL) to print the directory as a Windows path. On Linux and macOS, bash and zsh need no setup either: Termpaper adds OSC 7 to their prompts (bash through `PROMPT_COMMAND`, zsh through a `precmd` hook in the startup files it gives zsh, which read yours).
+
+Other shells (fish, zsh on Windows, bash started outside Termpaper's launch) need a line like these in their startup file.
+
+bash outside Termpaper's launch (`~/.bashrc`):
+
+```bash
+PROMPT_COMMAND='printf "\e]7;file://%s%s\a" "$HOSTNAME" "$PWD"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+```
+
+zsh on Windows (MSYS2, `~/.zshrc`):
+
+```zsh
+autoload -Uz add-zsh-hook
+_termpaper_osc7() { print -n "\e]7;file://${HOST}${PWD}\a" }
+add-zsh-hook precmd _termpaper_osc7
+```
+
 ---
 
 ## Split Panes
@@ -497,7 +519,7 @@ A window set's file holds its windows' history (what their panes showed) and las
 
 ### Pane Ids
 
-Every pane has a stable id, kept across restarts and when its tab moves to another window. Its shell sees it as the environment variable `TERMPAPER_PANE_ID`, so a program can tell it is running in the same pane as before. It also sees `TERMPAPER_WINDOW` (the window it was made in, which `termpaper -w` opens its window next to), and what Termpaper says of its terminal: `COLORTERM=truecolor`, `TERM_PROGRAM=Termpaper` and, off Windows, `TERM=xterm-256color`. It never inherits another terminal's own variables (`TMUX`, `KITTY_*`, `WT_SESSION` and the like) from whatever started Termpaper. `termpaper -w` / `-W`, which open a window running a command from any shell, are described in the README ("Opening a Window from a Shell").
+Every pane has a stable id, kept across restarts and when its tab moves to another window. Its shell sees it as the environment variable `TERMPAPER_PANE_ID`, so a program can tell it is running in the same pane as before. It also sees `TERMPAPER_WINDOW` (the window it was made in, which `termpaper -w` opens its window next to), and what Termpaper says of its terminal: `COLORTERM=truecolor`, `TERM_PROGRAM=Termpaper` and, off Windows, `TERM=xterm-256color`. It never inherits another terminal's own variables (`TMUX`, `KITTY_*`, `WT_SESSION` and the like) from whatever started Termpaper. `termpaper -w` / `-W`, which open a window running a command from any shell, are described in [command-line.md](command-line.md).
 
 ### Config Files
 

@@ -108,7 +108,7 @@ The AppImage and the macOS app in Applications check for a newer release 15 seco
 
 ## Building the installers
 
-On Windows, with the [prerequisites](README.md#prerequisites) and `npm ci` done:
+On Windows, with the [prerequisites](README.md#build-from-source) and `npm ci` done:
 
 ```powershell
 powershell -File scripts/release/build-windows.ps1               # tauri.conf.json's version
@@ -192,7 +192,7 @@ Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`, `src-tauri/Ca
    In each, check where `records_dir()` looks: the OnExit actions of a quiet install run in the installer's service, so check (in `termpaper.log`) that it reads the user's `%LOCALAPPDATA%\<identifier>\update-quit`, not the system's, and starts the app as the user.
 3. Run the Linux and macOS install tests (below) on the release candidate, and the `.rpm`'s on Fedora.
 4. Check the build images, or move them to the current ones: GitHub's `ubuntu-22.04` runner (the `linux` job's: the oldest glibc the packages run on; when GitHub retires it, build in an Ubuntu 22.04 container instead) and `macos-26` (the `macos` job's; Xcode 26 for the macOS 26 SDK); Flathub's `flatpak-github-actions:gnome-50` image (the `flatpak` job's, pinned by its digest in `release.yml`: look up the tag's current digest and review the change before moving it); and that the GNOME runtime of `build-flatpak.sh --runtime` (50) is still supported.
-5. Decide on the release's GPG key and Apple Developer ID (Code signing, above), and add their secrets, or release unsigned (README's section on what users see).
+5. Decide on the release's GPG key and Apple Developer ID (Code signing, above), and add their secrets, or release unsigned (see what an unsigned build shows, above).
 
 ## Install tests
 
