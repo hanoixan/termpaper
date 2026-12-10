@@ -1,6 +1,6 @@
 # Examples
 
-Eleven programs that show what Termpaper's protocol can do, each in Python and in C, and each short enough to read in one sitting. Their pages are written once, in `examples/pages/`, and both versions send them. For the same input the two versions send the same bytes: `examples/c/parity.py` checks that.
+Twelve programs that show what Termpaper's protocol can do, each in Python and in C, and each short enough to read in one sitting. Their pages are written once, in `examples/pages/`, and both versions send them. For the same input the two versions send the same bytes: `examples/c/parity.py` checks that.
 
 | Example | What it shows | RFC |
 |---|---|---|
@@ -15,6 +15,7 @@ Eleven programs that show what Termpaper's protocol can do, each in Python and i
 | [cube](#cube) | A WebGL cube that turns by itself and freezes as a still | 8, 8.5 |
 | [sysmon](#sysmon) | CPU and memory charts whose history the program owns | 5.1, 7.2, 8, 8.5 |
 | [lantern](#lantern) | A maze game drawn from a tile atlas whose page claims its keys without a click | 7.2, 7.4, 9.3.2, 9.4, 9.8 |
+| [edit](#edit) | A text editor: the page edits, the program owns and saves the file | 7.2, 7.3, 7.4, 8 |
 
 **Python.** Install the client once (`pip install -e clients/python`; WSL needs it too, in its own Python), then run `python examples/<name>.py` (in WSL, `python3`).
 
@@ -22,9 +23,9 @@ Eleven programs that show what Termpaper's protocol can do, each in Python and i
 
 Every program takes `--help`, exits 0 when it is done, and exits 1 with one line on stderr (`name: message`) when its arguments or its file are wrong. Outside Termpaper, or when content is denied, each prints plain text instead.
 
-**Consent.** Termpaper asks before a pane shows content (Settings, *Always allow content from programs*, is off by default). The first example run in a new pane shows the consent bar. Rogue, lantern, the player, echo, drop, resume, calc, cube, sysmon and the viewer in `canvas` and `mask` modes wait for you to click **Allow** (Deny prints the plain text). The banner and the viewer in `--mode text` open an output-only scope, which cannot hear the answer, so that first run prints their plain text (block letters, or the file's name and size) and leaves the bar up. After **Allow**, every later run in that pane shows its content.
+**Consent.** Termpaper asks before a pane shows content (Settings, *Always allow content from programs*, is off by default). The first example run in a new pane shows the consent bar. Rogue, lantern, the player, echo, drop, resume, calc, cube, sysmon, edit and the viewer in `canvas` and `mask` modes wait for you to click **Allow** (Deny prints the plain text). The banner and the viewer in `--mode text` open an output-only scope, which cannot hear the answer, so that first run prints their plain text (block letters, or the file's name and size) and leaves the bar up. After **Allow**, every later run in that pane shows its content.
 
-The other examples in this folder (`edit.py`, `footer.py`, ...) are listed in the main `README.md`; `examples/canvas/` holds the per-feature visual checks.
+The other examples in this folder (`footer.py`, `backdrop.py`, ...) are listed in the main `README.md`; `examples/canvas/` holds the per-feature visual checks.
 
 ## viewer
 
@@ -164,6 +165,17 @@ examples/c/out/lantern --seed 42 --tick 120
 
 *(GIF to come: a flask drunk, a shade banished, a wick lost.)*
 
+## edit
+
+Usage: `edit [--rows N] FILE`. A text editor on a page of line feed content (RFC 8), 20 rows tall (`--rows`, 1 to 1000). The program owns the file: it reads it (UTF-8 text up to 1 MiB; a `FILE` that does not exist yet is made on the first save), sends the page its text once the page has loaded (`load`, after `@loaded`, 7.2), and writes what the page sends. The page owns the editing: a text area with its own cursor, selection, scrolling, clipboard and undo; Tab inserts a tab, and the bar under it shows the file's name, `Ln`/`Col`, `modified` and the last message. The page has modal focus (7.4): a click gives it the keyboard, Escape gives it back. Ctrl+S sends the whole text (`save`); the program writes it with the file's own line ends (CR LF if the file had any) and answers `saved {ok, message}`, which it also prints: `Saved notes.txt: 12 lines.`, or why not (`Could not save notes.txt.`). The page says `dirty` when it first has unsaved changes. Ctrl+Q, or `q` typed at the terminal once Escape gave the keyboard back, quits; with unsaved changes the first asks again. Ctrl+C and the terminal ending the item (`closed`, 7.3) end it at once. It ends with `Closed notes.txt.` (or `; its unsaved changes are lost.`). A file it cannot read, that is not UTF-8 text (or holds a NUL), or is over 1 MiB ends it with one line on stderr and status 1. Unsaved changes live only in the page: when the scope lapses (Ctrl+Z) the page is loaded again from the file. Without the protocol (or with consent denied) it prints the file with line numbers and says that editing it needs Termpaper.
+
+```
+python examples/edit.py notes.txt
+examples/c/out/edit --rows 12 notes.txt
+```
+
+*(GIF to come: a click, some typing, Ctrl+S, Ctrl+Q.)*
+
 ## Placing line feed content
 
 Short Python programs, one feature each, for line feed content's rectangle, rows, order and blending (RFC 8.2 to 8.4). Each states its keys in its docstring; `clients/python/tests/test_examples_placement.py` checks what each sends.
@@ -197,6 +209,7 @@ Use a release build of Termpaper. Run each example in Python and in C, in a WSL 
 | echo | Type letters, arrows and Enter into the page without clicking it; then `q`. In a new pane, Deny, and type | Each key shows `echo #N: KEY` on the page; `q` prints `N keys echoed.`; denied, each key prints on a line of its own |
 | drop | Drop a PNG, a short video, a text file, and a file over 8 MB on the page; then `q` | The picture shows, the video plays muted; the text file's name, size and type show on the page; the large one says `Not sent: ...`; each file sent prints its line |
 | calc | Click 7, +, 8, = without clicking the page first; then type `2*3` and Enter at the terminal; then `q`. In a new pane, Deny, and type `sqrt(16)` and Enter | Each answer prints (`7+8 = 15`, `2×3 = 6`); denied, the program prints `sqrt(16) = 4` |
+| edit | Run it on a copy of a text file with CR LF line ends; click the page, type, use the arrows, Shift to select, Tab; Ctrl+S; then type more and Ctrl+Q twice. Then run it on a name that does not exist, Ctrl+S, and Escape then `q`. In a new pane, Deny | Typing needs the click first; Ctrl+S prints `Saved NAME: N lines.` and the file keeps CR LF; the first Ctrl+Q with unsaved changes asks again; the new file is made; denied, the file prints with line numbers |
 | cube | Run it, then Ctrl+C; run `--speed 0` | The cube turns, then stays as a still; with speed 0 it is still from the start |
 | sysmon | Run it for a few seconds; make the pane narrower, then wider; then `q` | The charts and the figures follow the machine's load; the history keeps one reading per column; the page goes at the end |
 | resume, lapse (WSL bash only) | Run `resume.py`, press Ctrl+Z, wait 15 s, then `fg` | The page goes on Ctrl+Z; after `fg` it is drawn again, `Rebuilt in a new scope at count N.` prints, and the count goes on from N |

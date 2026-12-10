@@ -11,7 +11,7 @@ def readme() -> str:
 
 
 @pytest.mark.parametrize("name", ["viewer", "rogue", "player", "banner", "echo", "drop", "resume", "calc",
-                                  "cube", "sysmon", "lantern"])
+                                  "cube", "sysmon", "lantern", "edit"])
 def test_each_example_has_a_section_with_both_languages_its_rfc_sections_and_a_gif_slot(name):
     section = readme().split(f"\n## {name}\n")[1].split("\n## ")[0]
     assert f"python examples/{name}.py" in section

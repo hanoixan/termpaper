@@ -64,7 +64,7 @@ export async function clickEdit(ctx: Ctx): Promise<SceneResult> {
   const w = ctx.main;
   const leaf = leafOf(ctx);
   await w.run(0, `python ${examples()}\\edit.py "${file}"`);
-  const frame = await c.step('the editor shows', () => contentFrame(leaf, '#content'));
+  const frame = await c.step('the editor shows the file', () => contentFrame(leaf, '#content:not([readonly])'));
   if (!frame) return c.result();
   const content = await elementInFrame(null, frame.getBoundingClientRect(), '#content');
   await w.input.click(content!);

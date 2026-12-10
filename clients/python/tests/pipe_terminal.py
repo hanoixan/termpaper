@@ -31,6 +31,9 @@ SAMPLES = b"12.5 40\n7 41.3\r\n\n  100\t0.0  \n0 99.9\n3.1 100\n"
 HEARTBEAT = re.compile(re.escape(OSC) + r"hb;[^\x07]*\x07")
 JOIN = 5.0  # seconds the output may stay open after the program exits
 CLIP = b"\x1aE\xdf\xa3 not a real video"  # the stand-in video (make_media): a WebM signature, then text
+# edit's files (make_texts): LF line ends with a tab, controls and a long line, a lone CR;
+# the last line has no line end.
+NOTES = "first line\n\tindented\x1b[31m caf\u00e9\rx\n\n" + "x" * 300 + "\nno line end"
 
 
 def python_command(program: str) -> list[str]:
@@ -76,12 +79,26 @@ def make_media(folder: Path) -> None:
     (folder / "clip.webm").write_bytes(CLIP)
     (folder / "samples.txt").write_bytes(SAMPLES)
     (folder / "bad-samples.txt").write_bytes(b"10 20\n\n30 100.5\n")
+    make_texts(folder)
+
+
+def make_texts(folder: Path) -> None:
+    """edit's files, made again before each run (run_scenario), since edit writes them; and no new.txt."""
+    (folder / "notes.txt").write_bytes(NOTES.encode("utf-8"))
+    (folder / "crlf.txt").write_bytes(b"one\r\ntwo\r\n")
+    (folder / "latin1.txt").write_bytes(b"caf\xe9\n")
+    (folder / "nul.txt").write_bytes(b"a\x00b\n")
+    (folder / "large.txt").write_bytes(b"a" * (1 << 20) + b"\n")
+    (folder / "new.txt").unlink(missing_ok=True)
 
 
 def media_files(folder: Path) -> dict[str, str]:
-    """What {png}, {webm}, {samples} and {bad-samples} in a scenario's args stand for: make_media's files."""
-    return {"{png}": str(folder / "photo.png"), "{webm}": str(folder / "clip.webm"),
-            "{samples}": str(folder / "samples.txt"), "{bad-samples}": str(folder / "bad-samples.txt")}
+    """What {png}, {webm}, {samples}, {bad-samples} and edit's {notes}, {crlf}, {latin1}, {nul}, {large}, {new}
+    (not there), {no-folder} (a file in a folder that is not there) and {folder} in a scenario's args stand for."""
+    files = {"{png}": "photo.png", "{webm}": "clip.webm", "{samples}": "samples.txt", "{bad-samples}": "bad-samples.txt",
+             "{notes}": "notes.txt", "{crlf}": "crlf.txt", "{latin1}": "latin1.txt", "{nul}": "nul.txt",
+             "{large}": "large.txt", "{new}": "new.txt", "{no-folder}": "no-such-folder/new.txt"}
+    return {key: str(folder / name) for key, name in files.items()} | {"{folder}": str(folder)}
 
 
 class PipeTerminal(FakeTerminal):
@@ -404,6 +421,7 @@ def differences(python: Result, c: Result) -> list[str]:
 
 
 def run_scenario(scenario: dict, language: str, media: Path) -> Result:
+    make_texts(media)
     files = media_files(media)
     command = (python_command if language == "python" else c_command)(scenario["program"])
     args = [files.get(arg, arg) for arg in scenario["args"]]

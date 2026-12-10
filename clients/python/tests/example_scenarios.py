@@ -464,3 +464,49 @@ if os.name != "nt":
         "lantern-interrupt-game": {"program": "lantern", "args": ["--seed", "7", "--step"],
                                    "steps": [LANTERN_START, ("keys", "aa"), ("pause", 0.3), ("signal", "SIGINT")]},
     })
+
+# edit's page sends the text it edits (save); the program writes the file, so each run starts from fresh files
+# (pipe_terminal.make_texts). {new} is not there until saved; {no-folder} cannot be saved; {folder} cannot be read.
+EDIT_LOADED = ("item-event", 0, "@loaded", {})
+SCENARIOS.update({
+    "edit-help": {"program": "edit", "args": ["--help"], "steps": []},
+    "edit-save": {"program": "edit", "args": ["--rows", "8", "{notes}"], "steps": [
+        PAGE_UP, EDIT_LOADED, ("item-event", 0, "dirty", {}),
+        ("item-event", 0, "save", {"text": "first line\n\tsecond, café \U0001F600\nthird"}), ("until", "Saved"),
+        ("item-event", 0, "quit", {})]},
+    "edit-crlf": {"program": "edit", "args": ["{crlf}"], "steps": [
+        PAGE_UP, EDIT_LOADED, ("item-event", 0, "dirty", {}), ("item-event", 0, "save", {"text": "one\ntwo\r\nthree\n"}),
+        ("until", "Saved"), ("keys", "q")]},
+    # A new file: made by the first save; a rebuild's page is loaded with what was saved.
+    "edit-new": {"program": "edit", "args": ["{new}"], "steps": [
+        PAGE_UP, EDIT_LOADED, ("item-event", 0, "dirty", {}), ("item-event", 0, "save", {"text": "hello\n"}),
+        ("until", "Saved"), EDIT_LOADED, ("until", "\x1b]1338;x;"), ("item-event", 0, "save", {"text": ""}), ("until", "0 lines"),
+        ("keys", "xq")]},
+    # With unsaved changes the first quit asks again; a change after the warning asks once more.
+    "edit-quit-twice": {"program": "edit", "args": ["{notes}"], "steps": [
+        PAGE_UP, EDIT_LOADED, ("item-event", 0, "dirty", {}), ("item-event", 0, "quit", {}), ("until", "Unsaved"),
+        ("item-event", 0, "dirty", {}), ("keys", "q"), ("until", "Unsaved"), ("item-event", 0, "quit", {})]},
+    "edit-closed": {"program": "edit", "args": ["{notes}"], "steps": [
+        PAGE_UP, EDIT_LOADED, ("item-event", 0, "dirty", {}), ("end", 0)]},
+    "edit-typed-ctrl-c": {"program": "edit", "args": ["{notes}"], "steps": [PAGE_UP, EDIT_LOADED, ("keys", "x\x03")]},
+    # Saves that fail: no text, text that is not a string, a NUL, a lone surrogate; a folder that is not there.
+    # (A save over 1 MiB needs a larger event than the fake terminal sends: test_example_edit.py.)
+    "edit-save-refused": {"program": "edit", "args": ["{crlf}"], "steps": [
+        PAGE_UP, ("item-event", 0, "dirty", {}), ("item-event", 0, "save", {}), ("item-event", 0, "save", {"text": 5}),
+        ("item-event", 0, "save", {"text": "a\x00b"}), ("item-event", 0, "save", {"text": "a\ud800b"}),
+        ("until", "surrogate.\r\n\x1b]1338;x;"), ("keys", "q"), ("until", "Unsaved"), ("keys", "q")]},
+    "edit-cannot-save": {"program": "edit", "args": ["{no-folder}"], "steps": [
+        PAGE_UP, EDIT_LOADED, ("item-event", 0, "save", {"text": "x"}), ("until", "Could not"), ("keys", "q")]},
+    "edit-denied": {"program": "edit", "args": ["{notes}"], "consent": "n", "steps": []},
+    "edit-denied-crlf": {"program": "edit", "args": ["{crlf}"], "consent": "n", "steps": []},
+    "edit-denied-new": {"program": "edit", "args": ["{new}"], "consent": "n", "steps": []},
+    "edit-folder": {"program": "edit", "args": ["{folder}"], "steps": []},
+    "edit-not-utf8": {"program": "edit", "args": ["{latin1}"], "steps": []},
+    "edit-nul": {"program": "edit", "args": ["{nul}"], "steps": []},
+    "edit-large": {"program": "edit", "args": ["{large}"], "steps": []},
+    "edit-no-file": {"program": "edit", "args": [], "steps": []},
+    "edit-two-files": {"program": "edit", "args": ["{notes}", "{crlf}"], "steps": []},
+    "edit-bad-rows": {"program": "edit", "args": ["--rows", "0", "{notes}"], "steps": []},
+    "edit-no-value": {"program": "edit", "args": ["{notes}", "--rows"], "steps": []},
+    "edit-unknown": {"program": "edit", "args": ["-l", "10", "{notes}"], "steps": []},
+})

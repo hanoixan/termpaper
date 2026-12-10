@@ -1,0 +1,87 @@
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; background: #1e1e2e; color: #cdd6f4;
+         font: 13px ui-monospace, Consolas, monospace; }
+  #content { flex: 1; min-height: 0; margin: 0; padding: 4px 8px; border: 0; outline: 0; resize: none;
+             background: #1e1e2e; color: #cdd6f4; font: inherit; line-height: 1.4; tab-size: 4;
+             white-space: pre; overflow: auto; caret-color: #f5e0dc; }
+  #content::selection { background: #45475a; }
+  #bar { display: flex; gap: 16px; padding: 2px 8px; background: #313244; color: #a6adc8; white-space: pre;
+         overflow: hidden; }
+  #name { color: #cdd6f4; }
+  #dirty { color: #f9e2af; }
+  #message { flex: 1; text-align: right; overflow: hidden; text-overflow: ellipsis; }
+  #message.bad { color: #f38ba8; }
+</style>
+<textarea id="content" readonly spellcheck="false" wrap="off" placeholder="waiting for the program..."></textarea>
+<div id="bar"><span id="name"></span><span id="place">Ln 1, Col 1</span><span id="dirty"></span><span id="message">click to type; Ctrl+S saves, Ctrl+Q quits, Escape gives the keyboard back</span></div>
+<script>
+// The edit example's page (examples/README.md; edit.py, edit.c). The program owns the file: it sends the
+// text (load {name, text, new}) once the page has loaded, and writes what Ctrl+S sends (save {text}),
+// answering saved {ok, message}. The page owns the editing: the text area, its cursor, selection, scrolling
+// and undo. It says dirty when it first has unsaved changes, and again after a save if it was changed while
+// the save was on its way. Modal focus (RFC 7.4): a click gives it the keyboard, Escape gives it back.
+(() => {
+  const area = document.getElementById('content');
+  const show = (id, text) => { document.getElementById(id).textContent = text; };
+  let edits = 0;       // changes made since the text was loaded
+  let savedAt = 0;     // the value of edits that the file holds
+  const pending = [];  // edits at each save not yet answered, oldest first
+  const dirty = () => edits !== savedAt;
+
+  function place() {
+    const before = area.value.slice(0, area.selectionStart).split('\n');
+    show('place', `Ln ${before.length}, Col ${before[before.length - 1].length + 1}`);
+    show('dirty', dirty() ? 'modified' : '');
+  }
+  function message(text, bad) {
+    show('message', text);
+    document.getElementById('message').className = bad ? 'bad' : '';
+  }
+
+  termpaper.on('load', (d) => {
+    area.value = d.text;
+    area.setSelectionRange(0, 0);
+    area.scrollTop = 0;
+    edits = savedAt = 0;
+    pending.length = 0;
+    area.placeholder = '';
+    area.readOnly = false;  // the text is here: typing before it came would be lost
+    show('name', d.name);
+    message(d.new ? 'a new file: Ctrl+S makes it' : 'click to type; Ctrl+S saves, Ctrl+Q quits', false);
+    place();
+  });
+  termpaper.on('saved', (d) => {
+    const at = pending.shift();
+    if (d.ok && at !== undefined) savedAt = at;
+    if (dirty()) termpaper.send('dirty', {});  // changed while the save was on its way
+    message(d.message, !d.ok);
+    place();
+  });
+  termpaper.on('status', (d) => message(d.message, true));
+
+  area.addEventListener('input', () => {
+    const was = dirty();
+    edits++;
+    if (!was && pending.length === 0) termpaper.send('dirty', {});
+    place();
+  });
+  area.addEventListener('keydown', (e) => {
+    const key = e.key.toLowerCase();
+    if (area.readOnly) return;  // nothing to save before the text came
+    if ((e.ctrlKey || e.metaKey) && key === 's') {
+      e.preventDefault();
+      pending.push(edits);
+      termpaper.send('save', { text: area.value });
+      message('saving...', false);
+    } else if ((e.ctrlKey || e.metaKey) && key === 'q') {
+      e.preventDefault();
+      termpaper.send('quit', {});
+    } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      document.execCommand('insertText', false, '\t');  // one undo step, and an input event
+    }
+  });
+  for (const type of ['keyup', 'click', 'select']) area.addEventListener(type, place);
+})();
+</script>

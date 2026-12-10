@@ -142,7 +142,7 @@ cd clients/python && pip install -e .
 | `python examples/cube.py --rows 15` | A WebGL cube turning in real time; Ctrl+C freezes it as a still |
 | `python examples/drop.py` | Drop a file on the page; the program prints its name, size and type, and a picture or video shows on the page |
 | `python examples/echo.py` | Keys typed into the page echo back from the program |
-| `python examples/edit.py <file>` | A text editor whose state lives in the program; survives Ctrl+Z and `fg`; click it before typing |
+| `python examples/edit.py notes.txt` | A text editor: the page edits, the program owns and saves the file; click it before typing, Ctrl+S saves, Ctrl+Q quits |
 | `python examples/viewer.py photo.png` | A picture three ways (`--mode text`, `canvas`, `mask`); it stays in the scrollback |
 | `python examples/rogue.py` | A small roguelike drawn with a tile atlas; the map is ASCII that copies as text |
 | `python examples/player.py clip.webm` | A video player with controls and a status line |
@@ -152,7 +152,7 @@ cd clients/python && pip install -e .
 | `python examples/resume.py` | A counter page rebuilt from the program's state after a lapse (Ctrl+Z, wait, `fg`) |
 | `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed. In a pane that has not allowed content yet it shows the consent bar, and **Allow** shows the content |
 
-`viewer`, `rogue`, `player`, `banner`, `echo`, `drop`, `resume`, `calc`, `cube`, `sysmon` and `lantern` also come in C, and `examples/README.md` explains them (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
+`viewer`, `rogue`, `player`, `banner`, `echo`, `drop`, `resume`, `calc`, `cube`, `sysmon`, `lantern` and `edit` also come in C, and `examples/README.md` explains them (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
 
 ## Opening a Window from a Shell
 
