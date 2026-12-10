@@ -84,9 +84,11 @@ vendor/xterm/out/
 .question-refiner/round.md
 # Probes' plans beside the soak's (tmp/probe/*)
 harness/soak-probe/
-# Built from scripts/repro/iframe-churn-tp.ts
-scripts/repro/iframe-churn-tp.js
 
 # Agent worktrees
 .worktrees/
 .claude/worktrees/
+
+# Maintainer-only tools, kept out of the public repository
+/.question-refiner/
+/scripts/repro/
