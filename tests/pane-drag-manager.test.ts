@@ -47,7 +47,8 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
   WebviewWindow: vi.fn(function (label: string, opts: { url: string }) { opened.push({ label, url: opts.url }); }),
 }));
 
-import { SPRING_MS, TabManager } from '../src/tab-manager';
+import { TabManager } from '../src/tab-manager';
+import { SPRING_MS } from '../src/tab-drop';
 import { DragPlace } from '../src/drag-screen';
 import type { SplitNode, ViewLeaf } from '../src/split-view';
 import { installFakeTree, setUpPage } from './fixtures/tab-harness';

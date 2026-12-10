@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
-import { equalSizes } from '../src/split-view';
+import { equalSizes } from '../src/split-view-types';
 
 describe('equalSizes', () => {
   it('divides a container equally', () => {

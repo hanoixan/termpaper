@@ -24,7 +24,7 @@ import { closeButtonSize, tabHeight } from '../tab-look';
 import { paneHeaderMetrics } from '../layout';
 import { frameNow, stripHeightNow, systemFrame } from '../frame';
 import { SCROLL_SETTLE_MS } from '../tab-hover';
-import { STRIP_FADE_PX } from '../tab-manager';
+import { STRIP_FADE_PX } from '../tab-strip';
 import { blinkEvents } from './blink-trace';
 import { lateFramesOn } from '../late-frames';
 import { emitTo } from '@tauri-apps/api/event';

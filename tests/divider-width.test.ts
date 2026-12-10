@@ -4,7 +4,7 @@ import { resolve } from 'path';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
-import { DIVIDER_PX } from '../src/split-view';
+import { DIVIDER_PX } from '../src/split-view-layout';
 
 const style = (file: string) => readFileSync(resolve(__dirname, '../src/styles', file), 'utf8');
 

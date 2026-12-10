@@ -15,7 +15,8 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'w1
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
 
 import { ContextBudget, PaneRenderer, type RendererAddon } from '../src/pane-renderer';
-import { hoverWebglAtOnce, TabManager, VIEW_REVEAL_MAX_MS, VIEW_WEBGL_DWELL_MS } from '../src/tab-manager';
+import { TabManager } from '../src/tab-manager';
+import { hoverWebglAtOnce, VIEW_REVEAL_MAX_MS, VIEW_WEBGL_DWELL_MS } from '../src/tab-view';
 import { installFakeTree, made, setUpPage } from './fixtures/tab-harness';
 
 /** A pane renderer in `budget`, its addons faked. */

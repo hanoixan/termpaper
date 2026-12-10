@@ -10,7 +10,8 @@ vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(async () => {}), listen: v
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'w1', close: vi.fn() }) }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
 
-import { STRIP_FADE_PX, TabManager } from '../src/tab-manager';
+import { TabManager } from '../src/tab-manager';
+import { STRIP_FADE_PX } from '../src/tab-strip';
 import { EDGE_SCROLL_MAX, edgeScrollStep } from '../src/tab-drag';
 import { SCROLL_SETTLE_MS, TabHover } from '../src/tab-hover';
 import { fitLine, graphemes, middleEllipsis } from '../src/tab-fit';

@@ -9,7 +9,7 @@
 import type { Tabs } from './bridge';
 import type { SplitNode, ViewLeaf } from '../split-view';
 import { bufferText, pause } from '../harness/wait';
-import { SPRING_MS } from '../tab-manager';
+import { SPRING_MS } from '../tab-drop';
 
 type Params = Record<string, unknown>;
 

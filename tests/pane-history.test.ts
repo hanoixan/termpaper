@@ -5,7 +5,7 @@ vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(), listen: vi.fn() }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: vi.fn() }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
 
-import { paneHistory } from '../src/split-view';
+import { paneHistory } from '../src/split-view-types';
 
 const serializer = (text: string) => ({ serialize: vi.fn(() => text) });
 
