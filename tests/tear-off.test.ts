@@ -393,7 +393,7 @@ describe('tearing off a tab', () => {
       expect(adopted).toEqual(expect.arrayContaining(leaves.map((l) => l.sessionId)));
     });
 
-    it('checkpoints every tab with each live pane's place, carrying again only panes with output since', async () => {
+    it("checkpoints every tab with each live pane's place, carrying again only panes with output since", async () => {
       const leaves = await threePaneTab();
       leaves[0].outputPlace = () => ({ epoch: 7, parsed: 123 });
       expect(await source.checkpointWindow('win-1')).toBe(true);

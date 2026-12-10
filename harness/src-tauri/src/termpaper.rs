@@ -418,6 +418,44 @@ mod job {
             Some(info.TotalUserTime + info.TotalKernelTime)
         }
 
+        /// How many processes in the job are web views (msedgewebview2.exe): a restart that keeps the
+        /// shells leaves them (and their console hosts, and its holder) in the job, but the next start
+        /// waits only for the web views, whose profile folder it opens.
+        pub fn web_views_running(&self) -> u32 {
+            use windows::Win32::System::JobObjects::{JobObjectBasicProcessIdList, JOBOBJECT_BASIC_PROCESS_ID_LIST};
+            use windows::Win32::System::Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            };
+            // A header and room for 1024 ids.
+            let mut buf = vec![0usize; 2 + 1024];
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    Some(self.0),
+                    JobObjectBasicProcessIdList,
+                    buf.as_mut_ptr() as *mut std::ffi::c_void,
+                    (buf.len() * std::mem::size_of::<usize>()) as u32,
+                    None,
+                )
+            };
+            if ok.is_err() {
+                return self.running();
+            }
+            let list = unsafe { &*(buf.as_ptr() as *const JOBOBJECT_BASIC_PROCESS_ID_LIST) };
+            let ids = &buf[2..2 + (list.NumberOfProcessIdsInList as usize).min(1024)];
+            ids.iter()
+                .filter(|&&pid| unsafe {
+                    let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) else {
+                        return false;
+                    };
+                    let mut name = [0u16; 1024];
+                    let mut size = name.len() as u32;
+                    let got = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(name.as_mut_ptr()), &mut size);
+                    let _ = CloseHandle(process);
+                    got.is_ok() && String::from_utf16_lossy(&name[..size as usize]).to_lowercase().ends_with("msedgewebview2.exe")
+                })
+                .count() as u32
+        }
+
         /// Ends every process in the job.
         pub fn end(&self) {
             unsafe {
@@ -534,6 +572,24 @@ impl Process {
     /// views, which hold the profile's WebView2 folder a moment after it; a Termpaper started on that
     /// folder before they end can wait a minute and never load its page); whether they did. Elsewhere
     /// there is nothing to wait for.
+    /// As `settle`, but for its web views alone: after a restart that keeps the shells, they and what
+    /// keeps them stay (see `Job::web_views_running`).
+    pub fn settle_web_views(&self, timeout: Duration) -> bool {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            let until = Instant::now() + timeout;
+            while job.web_views_running() > 0 {
+                if Instant::now() >= until {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = timeout;
+        true
+    }
+
     pub fn settle(&self, timeout: Duration) -> bool {
         #[cfg(windows)]
         if let Some(job) = &self.job {

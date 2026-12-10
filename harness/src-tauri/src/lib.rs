@@ -246,6 +246,9 @@ pub struct Session {
     link: Arc<Link>,
     launch: Launch,
     process: Mutex<Option<Process>>,
+    /// Termpaper runs stopped for an update, kept until the run ends: what they started lives on (a
+    /// restart that keeps the shells: their shells and its holder, in their job on Windows).
+    kept_runs: Mutex<Vec<Process>>,
     lines: Mutex<Vec<StepLine>>,
     fake_user: Option<Value>,
     /// The manual steps a --manual filter asks (every one without it).
@@ -441,6 +444,7 @@ impl Session {
             link,
             launch,
             process: Mutex::new(None),
+            kept_runs: Mutex::new(Vec::new()),
             lines: Mutex::new(lines),
             fake_user,
             manual,
@@ -539,15 +543,24 @@ impl Session {
             process.kill();
             process.wait(Duration::from_secs(5));
         }
-        // Its web views end after it; the next start waits for them, and they are ended past 10 s.
-        let settled = process.settle(Duration::from_secs(10));
-        if !settled {
+        // Its web views end after it; the next start waits for them, and they are ended past 10 s. After
+        // an update the shells it kept (and its holder) live on, for the next start: only the web
+        // views are waited for, and it is kept, not ended, until the run ends.
+        let settled = if update && quit {
+            process.settle_web_views(Duration::from_secs(10))
+        } else {
+            process.settle(Duration::from_secs(10))
+        };
+        if !settled && !(update && quit) {
             process.kill();
         }
         self.event(
             "termpaper.stop",
             json!({ "asked": asked.is_ok(), "quit": quit, "killed": !quit, "settled": settled, "pid": process.pid }),
         );
+        if update && quit {
+            lock(&self.kept_runs).push(process);
+        }
     }
 
     /// Whether the run asks `step` (asks).
@@ -953,6 +966,19 @@ impl runner::Target for Session {
     /// folder) is stopped and tried once more, after a moment, before the step fails.
     fn restart(&self, update: bool) -> Result<Value, String> {
         let app = APP.get().ok_or("the harness is not up")?;
+        // Linux and macOS: for an update Termpaper restarts in place, its shells kept (its program
+        // executed in its own process: src-tauri/src/restart.rs). The same process comes back.
+        if update && cfg!(unix) {
+            self.link.forget_ready();
+            self.link
+                .request("app.quit", json!({ "update": true }), Duration::from_secs(5))
+                .map_err(|e| format!("Termpaper was not asked to restart: {}", e.message))?;
+            if self.link.wait_ready("main", runner::READY_WAIT) {
+                let pid = lock(&self.process).as_ref().map(|p| p.pid);
+                return Ok(json!({ "pid": pid, "inPlace": true }));
+            }
+            return Err("Termpaper restarted in place, and its main window's page was not ready".into());
+        }
         let mut tries = Vec::new();
         for attempt in 1..=2 {
             self.stop_termpaper_as(update && attempt == 1);

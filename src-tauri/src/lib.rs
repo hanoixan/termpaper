@@ -72,6 +72,8 @@ mod flatpak;
 mod flow;
 pub mod frame;
 mod frontend_log;
+#[cfg(windows)]
+mod holder;
 // The bar in macOS's full screen title bar window; elsewhere its state's rules are the tests' alone.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod full_screen_bar;
@@ -96,6 +98,7 @@ mod pty_capture;
 pub(crate) mod recycle;
 #[cfg(windows)]
 mod redirection_guard;
+mod restart;
 mod screen_space;
 pub mod scrollbar;
 mod self_test;
@@ -845,15 +848,17 @@ fn start_session_output(
 ) -> Result<(), String> {
     let epoch = output.id() as u64;
     let emit = pty::channel_emitter(output);
-    if pty::start_session(
+    let started = pty::start_session(
         app_handle.clone(),
         &state,
         session_id.clone(),
         emit.clone(),
         epoch,
         cursor.map(|c| (c.row, c.col)),
-    ) == Ok(true)
-    {
+    ) == Ok(true);
+    // A session this run took from the last one (restart.rs) starts held, its output since the park
+    // waiting: it goes now. Any other session that starts here holds nothing, and its flush does nothing.
+    if started && !state.holding(&session_id) {
         return Ok(());
     }
     state
@@ -1939,6 +1944,11 @@ pub fn run() {
     if let Some(status) = installer::run(&std::env::args_os().collect::<Vec<_>>()) {
         std::process::exit(status);
     }
+    // A restart's holder (holder.rs): the shells' handles kept until the next run takes them.
+    #[cfg(windows)]
+    if let Some(status) = holder::run(&std::env::args_os().collect::<Vec<_>>()) {
+        std::process::exit(status);
+    }
     let launch_args = match Args::parse_line(std::env::args_os()) {
         Ok(args) => args,
         // A caller's mistake (`termpaper --nope -w top`) is said, not taken for a plain launch.
@@ -2265,6 +2275,12 @@ pub fn run() {
                     Err(e) => eprintln!("cannot open the log: {e}"),
                 }
             }
+            // A restart that kept the shells (restart.rs): what the run before handed on is this run's,
+            // its windows parked for their pages, before any page loads.
+            restart::take_over(
+                &app.state::<SessionManager>(),
+                &app.state::<tear_off::TearOffs>(),
+            );
             if let Some(profile) = self_test::profile() {
                 applog::info(&format!(
                     "profile {}: settings and sessions in {}, WebView2 data in {}",

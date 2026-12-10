@@ -1,0 +1,339 @@
+{
+  "name": "restart-keeps-shells",
+  "title": "A restart keeps every shell running, with what it wrote meanwhile",
+  "description": "Termpaper restarted as for an update (the dev harness's app.quit with update, as an installer's ask and an update's restart do) keeps its shells: each window parks (tab-manager.ts parkWindow), the old run hands every session on (src-tauri/src/restart.rs; on Windows to a holder, holder.rs, which keeps reading their output while no app runs), and the next run takes them before its windows load; the windows the update marker brings back take their shells back as they were. Each pane's shell is the same one (a variable set before is still set), the screen is as it was, the output written while no app ran is there once and in order, and a shell's exit code still reaches its pane. Run with -AutoOnly; the hand step is a full-screen program's look.",
+  "watches": [
+    "src-tauri/src/restart.rs",
+    "src-tauri/src/holder.rs",
+    "src-tauri/src/conpty.rs",
+    "src-tauri/src/updates.rs",
+    "src-tauri/src/flow.rs",
+    "src-tauri/src/tear_off.rs",
+    "src/tab-manager.ts",
+    "src/window-session.ts",
+    "src/tear-off.ts"
+  ],
+  "dependsOn": [
+    "app-shell",
+    "rust-core",
+    "pane-core"
+  ],
+  "steps": [
+    {
+      "id": "before",
+      "title": "Two panes, each shell with a variable of its own",
+      "text": "A tab in the Default shell, split; each pane's shell sets a variable, and the first prints a marker.",
+      "kind": "auto",
+      "platforms": [
+        "windows",
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.split",
+          "params": {
+            "direction": "vertical"
+          },
+          "expect": "\"panes\":2"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "$tpKeep = 'kept-{{run}}-first'"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 1,
+            "command": "$tpKeep = 'kept-{{run}}-split'"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "TP_KEEP=kept-{{run}}-first"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 1,
+            "command": "TP_KEEP=kept-{{run}}-split"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "echo before-{{run}}"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^before-{{run}}\\s*$",
+            "timeoutMs": 15000
+          }
+        }
+      ]
+    },
+    {
+      "id": "restarted",
+      "title": "Restarted while a shell writes: the same shells, nothing lost, nothing twice",
+      "text": "The second pane's shell starts writing a numbered line every half second (twelve of them), and Termpaper restarts at once, as for an update. The next run takes both shells: the second pane has all twelve lines, once each and in order, though most were written while no app ran; each shell still has its variable; the first pane still shows its marker.",
+      "kind": "auto",
+      "platforms": [
+        "windows",
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 1,
+            "command": "1..12 | ForEach-Object { \"tick-$_\"; Start-Sleep -Milliseconds 500 }"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 1,
+            "command": "for i in $(seq 1 12); do echo tick-$i; sleep 0.5; done"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "^tick-1\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "harness.restart",
+          "params": {
+            "update": true
+          }
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "log.read",
+          "params": {
+            "from": 0
+          },
+          "expect": "restart: took on 2 running session\\(s\\)",
+          "note": "the next run did not take the shells"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "^tick-12\\s*$",
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "pane": 1
+          },
+          "expect": "tick-1\\s+tick-2\\s+tick-3\\s+tick-4\\s+tick-5\\s+tick-6\\s+tick-7\\s+tick-8\\s+tick-9\\s+tick-10\\s+tick-11\\s+tick-12\\b",
+          "note": "a line written during the restart is missing, or came twice"
+        },
+        {
+          "method": "pane.text",
+          "params": {
+            "pane": 0
+          },
+          "expect": "(?m)^before-{{run}}\\s*$",
+          "note": "the first pane's screen did not come back"
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "echo \"still=$tpKeep\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 1,
+            "command": "echo \"still=$tpKeep\""
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 0,
+            "command": "echo \"still=$TP_KEEP\""
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 1,
+            "command": "echo \"still=$TP_KEEP\""
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 0,
+            "pattern": "^still=kept-{{run}}-first\\s*$",
+            "timeoutMs": 15000
+          },
+          "note": "the first pane's shell is not the one it had"
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "^still=kept-{{run}}-split\\s*$",
+            "timeoutMs": 15000
+          },
+          "note": "the second pane's shell is not the one it had"
+        }
+      ]
+    },
+    {
+      "id": "exit-code",
+      "title": "A kept shell's exit code reaches its pane",
+      "text": "The second pane's shell exits with code 7: its pane says so, as for a shell this run started.",
+      "kind": "auto",
+      "platforms": [
+        "windows",
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "pane": 1,
+            "command": "exit 7"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pane": 1,
+            "pattern": "\\[Process exited with code 7\\]",
+            "timeoutMs": 15000
+          }
+        }
+      ]
+    },
+    {
+      "id": "full-screen",
+      "title": "By hand: a full-screen program through a restart",
+      "text": "In a pane, run a full-screen program (vim, or htop; on Windows, edit or vim if installed). Then restart Termpaper as for an update: Settings > Updates where an update is offered, or by the harness's Restart (the step's button). After it, the program is still there, drawn as it was, takes keys, and redraws to the pane's size when the window is resized.",
+      "kind": "manual",
+      "platforms": [
+        "windows",
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "run": [],
+      "verify": "The program survives the restart, looks the same, takes keys, and fits the pane after a resize.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "It survives and fits",
+          "It survives but looks wrong",
+          "It is gone",
+          "Other (say in a note)"
+        ]
+      }
+    }
+  ]
+}

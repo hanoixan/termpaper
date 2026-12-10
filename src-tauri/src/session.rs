@@ -377,6 +377,29 @@ impl Owner {
         exited
     }
 
+    /// Puts `out` among what is held (the session is held: restart.rs, making a session again).
+    pub fn push_held(&self, out: Out) {
+        if let Some(held) = self.lock().held.as_mut() {
+            held.push(out);
+        }
+    }
+
+    /// What is held, taken (restart.rs: the session goes to another process).
+    pub fn take_held(&self) -> Vec<Out> {
+        let mut state = self.lock();
+        let Some(held) = state.held.as_mut() else {
+            return Vec::new();
+        };
+        let mut out: Vec<Out> = Vec::new();
+        if held.dropped > 0 {
+            out.push(dropped_marker(held.dropped));
+            held.dropped = 0;
+        }
+        out.extend(held.queue.drain(..));
+        held.bytes = 0;
+        out
+    }
+
     /// The session's place in its output (as `emitted` counts it) for a page that has parsed `parsed`
     /// bytes of what its channel `epoch` sent; None if that channel is not one of the recent ones.
     pub fn offset_of(&self, epoch: u64, parsed: u64) -> Option<u64> {
@@ -637,6 +660,63 @@ impl SessionManager {
     /// A live session's owner, or an ended one's whose exit is still held.
     pub fn owner(&self, id: &str) -> Option<Owner> {
         self.owner_of(id)
+    }
+
+    /// A session on its way to another window, taken out of this run for the next (restart.rs): its
+    /// reader cut (waiting up to `within`), what it held taken, and its handles as this process has them.
+    /// It is this run's no more: nothing here ends it (its entry is kept from dropping, which would close
+    /// it), and an exit of this run leaves it be. None if it is not on its way (or not there).
+    pub fn take_moving(&self, id: &str, within: std::time::Duration) -> Option<crate::restart::MovedSession> {
+        let entry = lock(&self.sessions).get(id).cloned();
+        if let Some(entry) = entry {
+            if !entry.owner.lock().moving {
+                return None;
+            }
+            lock(&self.sessions).remove(id);
+            if !entry.owner.flow().cut(within) {
+                crate::applog::warn(&format!("restart: session {id}'s reader did not stop in time"));
+            }
+            let (held, exited, code) = crate::restart::held_parts(entry.owner.take_held());
+            let moved = {
+                let pty = lock(&entry.pty);
+                let size = pty.master.get_size().ok();
+                crate::restart::MovedSession {
+                    id: id.to_string(),
+                    held,
+                    exited,
+                    code,
+                    cols: size.map_or(80, |s| s.cols),
+                    rows: size.map_or(24, |s| s.rows),
+                    history_token: pty.history_token.clone(),
+                    handles: if exited { None } else { crate::restart::handles_of(&pty) },
+                }
+            };
+            // Its pseudo console and its input are the next run's: never closed here.
+            std::mem::forget(entry);
+            return Some(moved);
+        }
+        // Ended, its exit held for the window that takes it.
+        let owner = lock(&self.ended).remove(id)?;
+        let (held, _, code) = crate::restart::held_parts(owner.take_held());
+        Some(crate::restart::MovedSession {
+            id: id.to_string(),
+            held,
+            exited: true,
+            code,
+            cols: 80,
+            rows: 24,
+            ..Default::default()
+        })
+    }
+
+    /// The session's output is held (moving between windows, or made again by a restart).
+    pub fn holding(&self, id: &str) -> bool {
+        self.owner_of(id).is_some_and(|o| o.holding())
+    }
+
+    /// A session that ended, its output and exit held for the window that takes it (restart.rs).
+    pub fn insert_ended(&self, id: String, owner: Owner) {
+        lock(&self.ended).insert(id, owner);
     }
 
     /// The session is running and window `label`'s, not on its way to another.

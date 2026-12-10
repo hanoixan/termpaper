@@ -92,6 +92,19 @@ impl TearOffs {
         Some(offer.sessions.clone())
     }
 
+    /// Every parked window (offered under `parked_token`), taken: its window id, payload and sessions.
+    pub fn take_parked(&self) -> Vec<(String, String, Vec<String>)> {
+        let mut offers = self.locked();
+        let tokens: Vec<String> = offers.keys().filter(|t| t.starts_with("window:")).cloned().collect();
+        tokens
+            .into_iter()
+            .filter_map(|t| {
+                let offer = offers.remove(&t)?;
+                Some((t["window:".len()..].to_string(), offer.payload, offer.sessions))
+            })
+            .collect()
+    }
+
     /// Something is offered under `token`, unclaimed and in time.
     pub fn has(&self, token: &str) -> bool {
         self.locked().contains_key(token)

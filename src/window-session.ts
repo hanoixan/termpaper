@@ -337,9 +337,14 @@ export class WindowSession {
     }).catch(warnWith('session', 'Could not watch for the window closing:'));
     this.listenForSets().catch(warnWith('window-set', 'Could not listen for window sets:'));
     if (typeof window !== 'undefined') window.addEventListener(CHECKPOINT_ASKED, () => { this.checkpointAsked = true; });
-    // An install over Termpaper (src-tauri/src/updates.rs): saved as it is now, then closed if asked.
-    listen<{ close: boolean }>('update-quit', (event) => {
-      this.saveForUpdate(event.payload.close).catch(warnWith('update', 'Could not save the window for the update:'));
+    // An install over Termpaper (src-tauri/src/updates.rs): saved as it is now, then closed if asked;
+    // parked if asked, its shells handed to the next run (src-tauri/src/restart.rs).
+    listen<{ close: boolean; park?: boolean }>('update-quit', (event) => {
+      this.saveForUpdate(event.payload.close, event.payload.park === true).catch(warnWith('update', 'Could not save the window for the update:'));
+    }).catch(warnWith('update', 'Could not listen for an update:'));
+    // The restart did not happen after all (its install failed): the shells parked for it are this page's again.
+    listen('restart-undone', () => {
+      this.unpark().catch(warnWith('update', 'Could not take the shells back:'));
     }).catch(warnWith('update', 'Could not listen for an update:'));
   }
 
@@ -348,14 +353,17 @@ export class WindowSession {
    * is on (a set with it off stays as it was saved), and saved in full as it is, a window that saves
    * nothing otherwise (a `termpaper -w` window, one held by the launch window) too; the app is told its
    * id, and the window closes if `close` (it saves again as it closes). It comes back as it was at the
-   * next start (src-tauri/src/updates.rs, `asTheyWere`).
+   * next start (src-tauri/src/updates.rs, `asTheyWere`). With `park`, a restart that keeps the shells: the
+   * window parks too, and its shells run on in the next run's window.
    */
-  private async saveForUpdate(close: boolean): Promise<void> {
+  private async saveForUpdate(close: boolean, park = false): Promise<void> {
     let saved = false;
     try {
       this.keep();
       if (this.set && this.autoUpdate) await this.writeToSet(true);
       saved = (await this.saveInFull()) && this.tabs.tabCount > 0;
+      // Its shells go to the next run, which brings this window back (src-tauri/src/restart.rs).
+      if (saved && park) await this.tabs.parkWindow(this.id);
     } catch (e) {
       log.warn('update', 'Could not save the window for the update:', e);
     }

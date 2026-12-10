@@ -56,6 +56,94 @@ struct State {
     acked: u64,
     /// The session is over: reading never waits again (its last output drains).
     ended: bool,
+    /// Reading stops for good (`cut`): the session goes to another process (restart.rs).
+    cut: bool,
+    /// The reader has stopped (its `Paced` dropped).
+    reader_gone: bool,
+    /// The reading thread, for `cut` to break a read under way.
+    reader: Option<ReaderThread>,
+}
+
+/// The thread a session's pty is read on, for `Flow::cut` to break a read under way: its handle
+/// (Windows: `CancelSynchronousIo`), or its pthread (POSIX: a signal whose handler does nothing,
+/// installed without SA_RESTART, so the read returns EINTR).
+struct ReaderThread(#[cfg(windows)] isize, #[cfg(unix)] libc::pthread_t);
+
+unsafe impl Send for ReaderThread {}
+
+impl ReaderThread {
+    fn current() -> ReaderThread {
+        #[cfg(windows)]
+        {
+            extern "system" {
+                fn GetCurrentThread() -> isize;
+                fn GetCurrentProcess() -> isize;
+                fn DuplicateHandle(sp: isize, h: isize, tp: isize, out: *mut isize, access: u32, inherit: i32, options: u32) -> i32;
+            }
+            const DUPLICATE_SAME_ACCESS: u32 = 2;
+            let mut handle = 0isize;
+            unsafe {
+                DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &mut handle, 0, 0, DUPLICATE_SAME_ACCESS);
+            }
+            ReaderThread(handle)
+        }
+        #[cfg(unix)]
+        {
+            ReaderThread(unsafe { libc::pthread_self() })
+        }
+    }
+
+    /// Breaks a read under way on the thread (none: nothing happens).
+    fn interrupt(&self) {
+        #[cfg(windows)]
+        {
+            extern "system" {
+                fn CancelSynchronousIo(thread: isize) -> i32;
+            }
+            unsafe {
+                CancelSynchronousIo(self.0);
+            }
+        }
+        #[cfg(unix)]
+        {
+            interrupt_signal();
+            unsafe {
+                libc::pthread_kill(self.0, libc::SIGURG);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ReaderThread {
+    fn drop(&mut self) {
+        extern "system" {
+            fn CloseHandle(h: isize) -> i32;
+        }
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+/// SIGURG (ignored by default) given a handler that does nothing, without SA_RESTART: sent to a
+/// reading thread, its read returns EINTR. Installed once.
+#[cfg(unix)]
+fn interrupt_signal() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    extern "C" fn nothing(_: libc::c_int) {}
+    ONCE.call_once(|| unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = nothing as usize;
+        action.sa_flags = 0;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(libc::SIGURG, &action, std::ptr::null_mut());
+    });
+}
+
+/// Why a read failed: the session was cut (`Flow::cut`).
+pub fn cut_error() -> std::io::Error {
+    std::io::Error::other("cut: the session goes to another process")
 }
 
 impl Flow {
@@ -126,7 +214,7 @@ impl Flow {
             return;
         }
         let _waiting = self.0.probe.waiting();
-        while !state.caught_up() && !state.ended {
+        while !state.caught_up() && !state.ended && !state.cut {
             state = self
                 .0
                 .room
@@ -163,6 +251,39 @@ impl Flow {
         self.0.room.notify_all();
     }
 
+    /// Reading stops for good, at a read's end: the session goes to another process (restart.rs).
+    /// A read under way is broken off (its bytes stay in the pty for the next reader); one that has
+    /// returned is the session's last. Waits up to `within` for the reader to stop: true if it has (or
+    /// never started).
+    pub fn cut(&self, within: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + within;
+        let mut state = self.lock();
+        state.cut = true;
+        self.0.room.notify_all();
+        loop {
+            if state.reader_gone || state.reader.is_none() {
+                return true;
+            }
+            if let Some(reader) = &state.reader {
+                reader.interrupt();
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            state = self
+                .0
+                .room
+                .wait_timeout(state, left.min(std::time::Duration::from_millis(20)))
+                .unwrap_or_else(crate::applog::recovered)
+                .0;
+        }
+    }
+
+    fn is_cut(&self) -> bool {
+        self.lock().cut
+    }
+
     /// Output not yet acknowledged.
     #[cfg(test)]
     pub fn unacked(&self) -> usize {
@@ -196,9 +317,31 @@ pub struct Paced {
 
 impl Read for Paced {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        {
+            let mut state = self.flow.lock();
+            if state.reader.is_none() {
+                state.reader = Some(ReaderThread::current());
+            }
+        }
         self.flow.wait_for_room();
+        if self.flow.is_cut() {
+            return Err(cut_error());
+        }
         let reader = &mut self.reader;
-        self.flow.probe().read(|| reader.read(buf))
+        match self.flow.probe().read(|| reader.read(buf)) {
+            // Broken off by the cut: nothing was taken.
+            Err(_) if self.flow.is_cut() => Err(cut_error()),
+            read => read,
+        }
+    }
+}
+
+impl Drop for Paced {
+    fn drop(&mut self) {
+        let mut state = self.flow.lock();
+        state.reader_gone = true;
+        state.reader = None;
+        self.flow.0.room.notify_all();
     }
 }
 
@@ -206,6 +349,37 @@ impl Read for Paced {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// A cut stops reading at once, even a read under way: what the session's pty gets after it stays
+    /// there, unread, for the process the session goes to (restart.rs).
+    #[test]
+    fn a_cut_breaks_a_read_under_way_and_leaves_the_rest_unread() {
+        use std::io::Write;
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let mut spare = reader.try_clone().unwrap();
+        let flow = Flow::default();
+        let got = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let g = got.clone();
+        let thread = crate::pty::read_loop(
+            Box::new(Paced { reader: Box::new(reader), flow: flow.clone() }),
+            move |d: &[u8]| g.lock().unwrap().extend_from_slice(d),
+            || {},
+        );
+        writer.write_all(b"before").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while got.lock().unwrap().len() < 6 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The reader is now blocked in a read with nothing to read.
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(flow.cut(Duration::from_secs(5)), "the reader did not stop");
+        thread.join().unwrap();
+        writer.write_all(b"after").unwrap();
+        let mut rest = [0u8; 5];
+        spare.read_exact(&mut rest).unwrap();
+        assert_eq!(&rest, b"after");
+        assert_eq!(*got.lock().unwrap(), b"before");
+    }
 
     /// A pty with `left` bytes to give, as fast as asked.
     struct Fast {

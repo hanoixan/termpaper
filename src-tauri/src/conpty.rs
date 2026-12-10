@@ -239,7 +239,11 @@ struct Inner {
     handles: Option<ConsoleHandles>,
     output: File,
     input: Option<File>,
+    /// A copy of the input pipe once the writer is taken, for a hand-over (`raw_parts`).
+    input_kept: Option<File>,
     size: PtySize,
+    /// Its shell, once started.
+    process: Option<Process>,
 }
 
 unsafe impl Send for Inner {}
@@ -273,19 +277,23 @@ impl Console {
             handles: None,
             output: File::from(out_read),
             input: Some(File::from(in_write)),
+            input_kept: None,
             size,
+            process: None,
         }))))
     }
 
     /// A console another process made (a restart: restart.rs), from its handles and pipes, `size` as
     /// it was there. Its shell's process handle comes as the child (`Process::adopt`).
-    pub fn adopt(handles: ConsoleHandles, output: OwnedHandle, input: OwnedHandle, size: PtySize) -> Console {
+    pub fn adopt(handles: ConsoleHandles, output: OwnedHandle, input: OwnedHandle, size: PtySize, process: Process) -> Console {
         Console(Arc::new(Mutex::new(Inner {
             hpcon: None,
             handles: Some(handles),
             output: File::from(output),
             input: Some(File::from(input)),
+            input_kept: None,
             size,
+            process: Some(process),
         })))
     }
 
@@ -299,6 +307,7 @@ impl Console {
         let hpcon = inner.hpcon.ok_or_else(|| anyhow::anyhow!("the console already runs its shell"))?;
         let process = spawn_in(hpcon, cmd)?;
         take_handles(&mut inner, functions()?);
+        inner.process = Some(process.clone());
         Ok(process)
     }
 
@@ -337,7 +346,8 @@ impl Console {
             reference: handles.reference.as_ref().map(|r| r.as_raw_handle()),
             host: handles.host.as_raw_handle(),
             output: inner.output.as_raw_handle(),
-            input: inner.input.as_ref().map(|i| i.as_raw_handle()),
+            input: inner.input.as_ref().or(inner.input_kept.as_ref()).map(|i| i.as_raw_handle()),
+            process: inner.process.as_ref()?.raw_handle(),
             cols: inner.size.cols,
             rows: inner.size.rows,
         })
@@ -352,6 +362,7 @@ pub struct RawParts {
     pub host: RawHandle,
     pub output: RawHandle,
     pub input: Option<RawHandle>,
+    pub process: RawHandle,
     pub cols: u16,
     pub rows: u16,
 }
@@ -410,7 +421,9 @@ impl MasterPty for Master {
     }
 
     fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
-        let input = self.0.lock().input.take().ok_or_else(|| anyhow::anyhow!("writer already taken"))?;
+        let mut inner = self.0.lock();
+        let input = inner.input.take().ok_or_else(|| anyhow::anyhow!("writer already taken"))?;
+        inner.input_kept = Some(input.try_clone()?);
         Ok(Box::new(input))
     }
 }

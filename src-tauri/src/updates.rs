@@ -336,9 +336,15 @@ fn data_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
 /// Has every window save (`close`: and close), waiting up to SAVE_WAIT for them to say so, then writes
 /// the windows that saved into the marker, for the next start (`marker_windows`).
 fn save_all(app: &tauri::AppHandle, close: bool) {
+    save_all_parking(app, close, false)
+}
+
+/// `save_all`, and with `park` each window parks too: its shells released for the next run
+/// (restart.rs `collect`).
+fn save_all_parking(app: &tauri::AppHandle, close: bool, park: bool) {
     let labels: HashSet<String> = app.webview_windows().into_keys().collect();
     *crate::session::lock(&SAVED) = Some(HashMap::new());
-    if let Err(e) = app.emit(EVENT, serde_json::json!({ "close": close })) {
+    if let Err(e) = app.emit(EVENT, serde_json::json!({ "close": close, "park": park })) {
         crate::applog::warn(&format!(
             "update: the windows could not be asked to save: {e}"
         ));
@@ -408,6 +414,7 @@ fn write_marker_with(app: &tauri::AppHandle, windows: &[String]) {
 }
 
 /// The marker taken back: an update that did not happen restores nothing at the next start.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn remove_marker(app: &tauri::AppHandle) {
     if let Some(dir) = data_dir(app) {
         let _ = std::fs::remove_file(dir.join(MARKER));
@@ -453,14 +460,105 @@ pub fn quit_for_update(app: &tauri::AppHandle) {
 }
 
 /// Has every window save for the update and close, and exits, as an installer's ask does but leaving no
-/// record: whoever asked starts Termpaper again (the dev harness's `app.quit` with `update`).
+/// record: whoever asked starts Termpaper again (the dev harness's `app.quit` with `update`). On
+/// Windows the shells are kept: handed to a holder for the next run (`hand_on`).
 #[cfg_attr(not(any(windows, feature = "dev-harness")), allow(dead_code))]
 pub fn save_and_quit(app: &tauri::AppHandle) {
     UPDATING.store(true, Ordering::SeqCst);
     write_marker(app);
+    #[cfg(windows)]
+    if hand_on(app, false) {
+        app.exit(0);
+        return;
+    }
+    // Linux and macOS (only the dev harness quits so): in place, the shells kept; the harness waits
+    // for this process to come back.
+    #[cfg(unix)]
+    {
+        let exe = std::env::current_exe().unwrap_or_else(|_| program());
+        exec_with_shells(app, &exe, true);
+    }
     save_all(app, true);
     wait_closed(app);
     app.exit(0);
+}
+
+/// Linux and macOS: every window saved and parked, its shells handed on, and `exe` executed in this
+/// process with this run's own arguments (restart.rs `exec`): the shells stay this process's children,
+/// and the next image takes them. Returns only if it could not: the shells are then this run's again
+/// (taken back in this process) and the windows told so. With `always`, it executes even with no shell
+/// to keep (the dev harness's restart for an update, which waits for this process to come back).
+#[cfg(unix)]
+fn exec_with_shells(app: &tauri::AppHandle, exe: &Path, always: bool) -> String {
+    save_all_parking(app, false, true);
+    let hand = crate::restart::collect(
+        &app.state::<crate::tear_off::TearOffs>(),
+        &app.state::<crate::session::SessionManager>(),
+    );
+    if hand.sessions.is_empty() && !always {
+        undo_exec(app, hand);
+        return "no shell to keep".into();
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let e = crate::restart::exec::exec(&hand, exe, &args);
+    crate::applog::warn(&format!("restart: {} could not be executed: {e}", exe.display()));
+    undo_exec(app, hand);
+    e.to_string()
+}
+
+#[cfg(unix)]
+fn undo_exec(app: &tauri::AppHandle, hand: crate::restart::HandOver) {
+    crate::restart::rebuild(
+        hand,
+        &app.state::<crate::session::SessionManager>(),
+        &app.state::<crate::tear_off::TearOffs>(),
+        crate::restart::exec::make_session,
+    );
+    let _ = app.emit("restart-undone", ());
+}
+
+/// Windows: every window saved and parked, and its shells handed to a holder (restart.rs, holder.rs),
+/// which keeps them for the next run (`start_now`: and starts it, once this one has gone). The marker
+/// names the windows to bring back. False if there were none to keep or the holder could not take
+/// them: the windows are then this run's again, as they were (saved: the caller goes on as before).
+#[cfg(windows)]
+fn hand_on(app: &tauri::AppHandle, start_now: bool) -> bool {
+    save_all_parking(app, false, true);
+    let mut hand = crate::restart::collect(
+        &app.state::<crate::tear_off::TearOffs>(),
+        &app.state::<crate::session::SessionManager>(),
+    );
+    if hand.sessions.is_empty() {
+        undo_hand_on(app, hand);
+        return false;
+    }
+    let unfocused = app.state::<crate::LaunchArgs>().0.unfocused;
+    hand.relaunch = Some(crate::restart::Relaunch {
+        exe: program(),
+        args: crate::installer::relaunch_args(crate::self_test::profile(), unfocused),
+    });
+    match crate::holder::start(hand.clone(), start_now) {
+        Ok(()) => true,
+        Err(e) => {
+            crate::applog::warn(&format!("restart: the shells could not be kept ({e}); they stay"));
+            undo_hand_on(app, hand);
+            false
+        }
+    }
+}
+
+/// A hand-over that did not happen (or whose install failed): its sessions this run's again, from the
+/// holder if it took them, and the windows told to take their shells back.
+#[cfg(windows)]
+fn undo_hand_on(app: &tauri::AppHandle, hand: crate::restart::HandOver) {
+    let hand = crate::holder::take().unwrap_or(hand);
+    crate::restart::rebuild(
+        hand,
+        &app.state::<crate::session::SessionManager>(),
+        &app.state::<crate::tear_off::TearOffs>(),
+        crate::holder::make_session,
+    );
+    let _ = app.emit("restart-undone", ());
 }
 
 /// The shell `restart` leaves: it waits, up to `tenths` tenths of a second, for process `$1` to end, then
@@ -516,6 +614,14 @@ pub fn again_command(
 #[cfg(unix)]
 fn restart(app: &tauri::AppHandle) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
+    // With shells running: the program executed in place, keeping them (restart.rs). It returns only
+    // if it could not, or there was none: then as before, a new process once this one has gone.
+    if !program().is_file() {
+        return Err(format!("{} is not there any more: nothing to start", program().display()));
+    }
+    write_marker(app);
+    let why = exec_with_shells(app, &exec_target(), false);
+    crate::applog::info(&format!("update: restarting as a new process ({why})"));
     let unfocused = app.state::<crate::LaunchArgs>().0.unfocused;
     let args = crate::installer::relaunch_args(crate::self_test::profile(), unfocused);
     let line = again_command(
@@ -575,9 +681,30 @@ fn restart(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn restart(_app: &tauri::AppHandle) -> Result<(), String> {
-    Err("Termpaper restarts through its installer here".into())
+/// Windows: this run's shells handed to a holder, which starts the program again once this run has
+/// gone; the windows save, and this run exits. Without shells to keep, the holder is not needed: the
+/// next run is started as a restart record (installer.rs) would start it, once this one has gone.
+#[cfg(windows)]
+fn restart(app: &tauri::AppHandle) -> Result<(), String> {
+    write_marker(app);
+    if !hand_on(app, true) {
+        return Err("Termpaper restarts through its installer here".into());
+    }
+    crate::applog::info(&format!("update: restarting {} with its shells", program().display()));
+    app.exit(0);
+    Ok(())
+}
+
+/// What a restart in place executes: the program now installed (a package's, the AppImage, an app
+/// bundle's executable), else this run's.
+#[cfg(unix)]
+fn exec_target() -> PathBuf {
+    let program = program();
+    if program.is_file() {
+        program
+    } else {
+        current_exe()
+    }
 }
 
 /// Listens, all the run, for an installer's ask to save and quit (installer.rs `close`): the named event
@@ -803,31 +930,47 @@ pub async fn update_install(
         return Err("an update is already under way".into());
     }
     crate::applog::info(&format!("update: installing {}", update.version));
-    if cfg!(windows) {
+    #[cfg(windows)]
+    {
         write_marker(&app);
         let saver = app.clone();
-        tauri::async_runtime::spawn_blocking(move || save_all(&saver, false))
-            .await
-            .map_err(|e| e.to_string())?;
+        // The shells go to a holder for the next run (`hand_on`); none, the windows still save.
+        let handed = tauri::async_runtime::spawn_blocking(move || {
+            let handed = hand_on(&saver, false);
+            if !handed {
+                save_all(&saver, false);
+            }
+            handed
+        })
+        .await
+        .map_err(|e| e.to_string())?;
         // This runs the installer and exits.
         return update.install(bytes).map_err(|e| {
-            // Not installed: the next start is an ordinary one.
+            // Not installed: the next start is an ordinary one, and the shells are this run's again.
             remove_marker(&app);
+            if handed {
+                if let Some(hand) = crate::holder::take() {
+                    undo_hand_on(&app, hand);
+                }
+            }
             UPDATING.store(false, Ordering::SeqCst);
             e.to_string()
         });
     }
     // In place: this run goes on until it starts the new one.
-    if let Err(e) = update.install(bytes) {
-        UPDATING.store(false, Ordering::SeqCst);
-        return Err(e.to_string());
+    #[cfg(not(windows))]
+    {
+        if let Err(e) = update.install(bytes) {
+            UPDATING.store(false, Ordering::SeqCst);
+            return Err(e.to_string());
+        }
+        crate::applog::info(&format!("update: {} installed", update.version));
+        let restarter = app.clone();
+        tauri::async_runtime::spawn_blocking(move || restart(&restarter))
+            .await
+            .map_err(|e| e.to_string())?
+            .inspect_err(|_| UPDATING.store(false, Ordering::SeqCst))
     }
-    crate::applog::info(&format!("update: {} installed", update.version));
-    let restarter = app.clone();
-    tauri::async_runtime::spawn_blocking(move || restart(&restarter))
-        .await
-        .map_err(|e| e.to_string())?
-        .inspect_err(|_| UPDATING.store(false, Ordering::SeqCst))
 }
 
 /// Starts Termpaper again with its windows, to run the newer program installed over this one (a

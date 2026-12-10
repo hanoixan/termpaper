@@ -97,6 +97,12 @@ impl Link {
             .cloned()
     }
 
+    /// Forgets which windows were ready, the connection kept: Termpaper restarting in place (Linux,
+    /// macOS: its program executed in its own process), whose next image connects anew.
+    pub fn forget_ready(&self) {
+        lock(&self.state).ready.clear();
+    }
+
     /// Forgets the connection's state, before Termpaper starts again.
     pub fn reset(&self) {
         let mut state = lock(&self.state);
