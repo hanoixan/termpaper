@@ -1144,3 +1144,15 @@ def test_ctrl_c_during_runs_wait_ends_it_without_taking_the_events_lock(monkeypa
     done.set()
     assert result == []
     assert stopped.is_set()
+
+
+_CLIENT = json.loads((Path(__file__).resolve().parents[3] / "fixtures" / "1338" / "client.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", _CLIENT["x"], ids=lambda c: c["name"])
+def test_client_x_vectors(case):
+    term, tp = connect()
+    got = []
+    tp.on(case["listen"]["name"], got.append, item=case["listen"]["item"])
+    tp._frame(case["body"])
+    assert got == ([case["data"]] if case["delivered"] else [])

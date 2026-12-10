@@ -12,8 +12,10 @@ COMPRESS_THRESHOLD = 4096
 ROUTING = {"c": ("i",), "cv": ("v",), "x": ("i", "v"), "bl": ("v", "n")}
 
 _COMMAND = re.compile(r"^[a-z]{1,2}$")
-_TOKEN = re.compile(r"^[\x20-\x7e]+$")
-_BASE64 = re.compile(r"^[A-Za-z0-9+/]*={0,2}$")
+_KEY = re.compile(r"[a-z]{1,3}")  # RFC 3.1 key; used with fullmatch
+_VALUE = re.compile(r"[\x20-\x39\x3c\x3e-\x7e]+")  # RFC 3.1 value: printable ASCII but ; : =
+# RFC 3.1 payload: whole quads, padding only at the end
+_BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
 
 Keys = list[tuple[str, "str | bool"]]
 
@@ -71,21 +73,32 @@ def stream_bodies(cmd: str, keys: Keys, chunks):
         current, first = following, False
 
 
+_DECIMAL = re.compile(r"0|[1-9][0-9]{0,15}")  # RFC 3.2: no leading zeros, at most 16 digits
+
+
+def decimal(value, hi: int = 65535) -> int | None:
+    """A decimal value in 0..hi (ids are 0-65535, RFC 3.2), or None: a flag, a malformed number, one out of range."""
+    if not isinstance(value, str) or not _DECIMAL.fullmatch(value):
+        return None
+    n = int(value)
+    return n if n <= hi else None
+
+
 def parse(text: str) -> tuple[str, dict[str, str | bool], str | None] | None:
     head, colon, payload = text.partition(":")
-    if colon and not _BASE64.match(payload):
+    if colon and not _BASE64.fullmatch(payload):
         return None
     fields = head.split(";")
-    if not _COMMAND.match(fields[0]):
+    if not _COMMAND.fullmatch(fields[0]):
         return None
     keys: dict[str, str | bool] = {}
     for field in fields[1:]:
         key, eq, value = field.partition("=")
-        if not _TOKEN.match(key):
+        if not _KEY.fullmatch(key):
             return None
-        if eq and (not _TOKEN.match(value) or "=" in value):
+        if eq and not _VALUE.fullmatch(value):
             return None
-        keys[key] = value if eq else True
+        keys[key] = value if eq else True  # a key given twice takes its last value (RFC 3.1)
     return fields[0], keys, (payload if colon else None)
 
 

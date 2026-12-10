@@ -218,5 +218,14 @@ for v in page_input["events"]:
                  f"{1 if e.get('repeat') else 0} }},")
 lines.append("};")
 
+# client.json: an x sent to short id 1, a listener, and whether (and with what) it is called.
+client = load("client")
+lines.append("static const struct { const char *name; long item; const char *event; const char *body; int delivered; const char *data; } CLIENT_X[] = {")
+for v in client["x"]:
+    item = -1 if v["listen"]["item"] is None else v["listen"]["item"]
+    data = json.dumps(v["data"], separators=(",", ":")) if v["delivered"] else None
+    lines.append(f"    {{ {c(v['name'])}, {item}, {c(v['listen']['name'])}, {c(v['body'])}, {1 if v['delivered'] else 0}, {c(data)} }},")
+lines.append("};")
+
 (HERE / "vectors.inc").write_text("\n".join(lines) + "\n", encoding="ascii")
 print("wrote", HERE / "vectors.inc")

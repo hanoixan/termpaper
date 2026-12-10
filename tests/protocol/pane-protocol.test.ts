@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import * as zlib from 'node:zlib';
 import { log } from '../../src/log';
 import { Clock, DecodedMessage, Handler, PaneIO, PaneProtocol, scopeK } from '../../src/protocol/pane-protocol';
 import { Consent, Scope, ShortIdSource } from '../../src/protocol/scopes';
@@ -986,5 +987,68 @@ describe('a dropped file fits an x (RFC 3.5, 7.5.2)', () => {
   it('sends the largest file a page takes, and would refuse one the old 10 MB limit let through', () => {
     expect(inputParts('x', [['k', '1'], ['i', '0']], dropX(MAX_DROP_BYTES))).not.toBeNull();
     expect(inputParts('x', [['k', '1'], ['i', '0']], dropX(10 * 1024 * 1024))).toBeNull();
+  });
+});
+
+describe('PaneProtocol: a repeated k (RFC 3.1: the last value)', () => {
+  it('hashes the message into the chain of the scope it is dispatched to', () => {
+    const t = pane();
+    const r = recorder(['x:i']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.feed(out('sc;k=BBBBBB;h'));
+    const [a, b] = t.replies().map((sr) => /;s=([0-9A-Za-z]+)/.exec(sr)![1]);
+    const hash = (k: string) => {
+      t.p.feed(out(`hb;k=${k}`));
+      return /;f=([0-9a-f]{16})/.exec(t.replies()[0])![1];
+    };
+    const before = [hash(a), hash(b)];
+    t.p.feed(out(`x;k=${a};k=${b};i=1:e30=`));
+    expect(r.seen.map((m) => m.k)).toEqual([b]);
+    expect(hash(a)).toBe(before[0]);
+    expect(hash(b)).not.toBe(before[1]);
+  });
+});
+
+describe('PaneProtocol: a payload that fails to decode (RFC 3.4, 6.8)', () => {
+  it('answers EINVAL to a scope that asked for errors when the gunzip fails', async () => {
+    const t = pane();
+    t.p.addHandler({ commands: ['c'], handle: () => {}, scopeEnded: () => {}, dispose: () => {} });
+    vi.spyOn(log, 'warn').mockImplementation(() => {});
+    t.p.feed(out('sc;k=AAAAAA;h;q=1'));
+    t.replies();
+    t.p.feed(out('c;k=1;i=0;cb=0;z:bm90IGd6aXA='));
+    await drained(t.p);
+    expect(t.replies()).toEqual(['er;k=1;c=c;e=EINVAL']);
+  });
+
+  it('answers EINVAL to a payload that is not padded Base64, which atob would refuse', () => {
+    const t = pane();
+    const r = recorder(['x:i']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h;q=1'));
+    t.replies();
+    t.p.feed(out('x;k=1;i=1:A'));
+    expect(r.seen).toEqual([]);
+    expect(t.replies()).toEqual(['er;k=1;c=x;e=EINVAL']);
+  });
+});
+
+describe('PaneProtocol: the x byte rate counts inflated bytes (RFC 3.8)', () => {
+  it('slows a program whose small compressed x messages inflate past the rate', async () => {
+    const t = pane();
+    const r = recorder(['x:i']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    const big = zlib.gzipSync(Buffer.alloc(9 * 1024 * 1024)).toString('base64');
+    expect(big.length).toBeLessThan(60000);
+    for (let i = 0; i < 2; i++) t.p.feed(out(`x;k=1;i=${i};z:${big}`));
+    await vi.waitFor(() => expect(r.seen.length).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(r.seen.length).toBe(1); // the second waits for the bucket: 18 MiB inflated past a 16 MiB burst
+    t.clock.advance(10_000);
+    await drained(t.p);
+    expect(r.seen.length).toBe(2);
   });
 });

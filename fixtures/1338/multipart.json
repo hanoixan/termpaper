@@ -72,11 +72,11 @@
     "complete": []
   },
   {
-    "name": "a part before the last that is not a multiple of 4 characters drops the message",
+    "name": "a part before the last that ends in padding drops the message",
     "steps": [
       {"at": 0, "body": "c;k=1;i=0;h=2;p:PGI+"},
-      {"at": 1, "body": "c;k=1;i=0;q;p:aGk"},
-      {"at": 2, "body": "c;k=1;i=0;q:8L2I+"}
+      {"at": 1, "body": "c;k=1;i=0;q;p:aGk="},
+      {"at": 2, "body": "c;k=1;i=0;q:L2I+"}
     ],
     "complete": []
   },

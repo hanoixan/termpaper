@@ -1,0 +1,80 @@
+{
+  "comment": "What a client does with an x the terminal sends to its scope, short id 1 (RFC 3.1, 3.2, 7.3). `listen` is a listener for one item (null: any) and an event name; `body` is the message; `delivered` says whether the listener is called, and `data` with what (as JSON).",
+  "x": [
+    {
+      "name": "an escaped name matches its listener",
+      "listen": {
+        "item": 0,
+        "name": "ab"
+      },
+      "body": "x;k=1;i=0:eyJuYW1lIjoiXHUwMDYxYiIsImRhdGEiOjF9",
+      "delivered": true,
+      "data": 1
+    },
+    {
+      "name": "a name longer than a C listener's is not cut to match one",
+      "listen": {
+        "item": 0,
+        "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      },
+      "body": "x;k=1;i=0:eyJuYW1lIjogIm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm4iLCAiZGF0YSI6IDF9",
+      "delivered": false
+    },
+    {
+      "name": "an id past 65535 is dropped",
+      "listen": {
+        "item": null,
+        "name": "a"
+      },
+      "body": "x;k=1;i=65536:eyJuYW1lIjoiYSIsImRhdGEiOjF9",
+      "delivered": false
+    },
+    {
+      "name": "an id that wraps a 32-bit unsigned is dropped",
+      "listen": {
+        "item": 0,
+        "name": "a"
+      },
+      "body": "x;k=1;i=4294967296:eyJuYW1lIjoiYSIsImRhdGEiOjF9",
+      "delivered": false
+    },
+    {
+      "name": "an id with a leading zero is dropped",
+      "listen": {
+        "item": 0,
+        "name": "a"
+      },
+      "body": "x;k=1;i=00:eyJuYW1lIjoiYSIsImRhdGEiOjF9",
+      "delivered": false
+    },
+    {
+      "name": "many unknown keys do not drop the message",
+      "listen": {
+        "item": 0,
+        "name": "a"
+      },
+      "body": "x;k=1;i=0;aa;ab;ac;ad;ae;af;ag;ah;ai;aj;ak;al;am;an;ao;ap;aq;ar;as;at;au;av;aw;ax;ay;az;ba;bb;bc;bd;be;bf;bg;bh;bi;bj;bk;bl;bm;bn;bo;bp;bq;br;bs;bt;bu;bv;bw;bx;by;bz;ca;cb;cc;cd;ce;cf;cg;ch;ci;cj;ck;cl;cm;cn;co;cp;cq;cr:eyJuYW1lIjoiYSIsImRhdGEiOjF9",
+      "delivered": true,
+      "data": 1
+    },
+    {
+      "name": "a repeated k takes the last value",
+      "listen": {
+        "item": 0,
+        "name": "a"
+      },
+      "body": "x;k=9;k=1;i=0:eyJuYW1lIjoiYSIsImRhdGEiOjF9",
+      "delivered": true,
+      "data": 1
+    },
+    {
+      "name": "a repeated k whose last value is another scope's is not this scope's",
+      "listen": {
+        "item": 0,
+        "name": "a"
+      },
+      "body": "x;k=1;k=9;i=0:eyJuYW1lIjoiYSIsImRhdGEiOjF9",
+      "delivered": false
+    }
+  ]
+}

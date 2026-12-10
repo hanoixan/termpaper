@@ -483,7 +483,7 @@ Every numeric value is a decimal integer without sign or leading `+`, unless its
 
 The payload, when present, follows the first `:` and is Base64 (RFC 4648, with padding). The Base64 alphabet contains neither BEL nor ESC, so the terminator is unambiguous without a length.
 
-- **Compression.** The flag `z` on any command with a payload means the payload was gzip-compressed (RFC 1952) before Base64 encoding. The receiver MUST decode, then gunzip. Senders SHOULD compress payloads larger than 4 KB, except media that is already compressed. A few kilobytes of gzip can inflate to gigabytes, so the receiver MUST gunzip incrementally and abort once the output passes the limit ({{message-size}}); the message is then malformed ({{structure}}) and ignored as a whole.
+- **Compression.** The flag `z` on any command with a payload means the payload was gzip-compressed (RFC 1952) before Base64 encoding. The receiver MUST decode, then gunzip. Senders SHOULD compress payloads larger than 4 KB, except media that is already compressed. A few kilobytes of gzip can inflate to gigabytes, so the receiver MUST gunzip incrementally and abort once the output passes the limit ({{message-size}}); the message is then malformed ({{structure}}) and ignored as a whole. A payload that fails to decode or to gunzip is malformed the same way: a scope that asked for errors hears `EINVAL` ({{error-replies}}).
 
 ## String terminator {#string-terminator}
 
@@ -567,10 +567,10 @@ Output can make a terminal hold pages, images, blobs and messages. Every resourc
 | Canvas size | 4096 × 4096 pixels | 4096 × 4096 | Malformed, and ignored ({{cv}}) |
 | A free side of line feed content ({{the-rectangle}}) | 8192 CSS px, or the pane's extent on that axis if more | The same | Shown at the limit, clipped |
 | `dr` size | The screen's width; the screen's height or 1000 rows, whichever is more | The same | The `dr` MAY be ignored as a whole ({{dr}}) |
-| `x` from programs | 1000 messages and 8 MiB a second, per pane | The same | The terminal reads the PTY more slowly until the rate falls back; nothing is dropped |
+| `x` from programs | 1000 messages and 8 MiB a second, per pane; the bytes are those received, and a compressed `x` counts its inflated bytes too ({{payload}}) | The same | The terminal reads the PTY more slowly until the rate falls back; nothing is dropped |
 | Events waiting for `ir` ({{input-to-pages}}) | 256 per scope | 256 | Further pointer moves are dropped; keys and buttons wait their turn, so nothing typed is lost |
 | Frozen images: canvas stills and line feed content stills | A memory budget of the terminal's choosing | None | Images no cell, texture or id uses are discarded first, then the oldest. A content still discarded goes as removed content does, leaving its rows ({{line-feed-mode-c}}) |
-| Blob cache | None: a terminal MAY keep no cache ({{bl}}) | None: any blob may be evicted before the program refers to it | Blobs no live page holds are evicted, least recently used first. A blob still arriving takes room too: with none left, it is refused with `le` |
+| Blob cache | None: a terminal MAY keep no cache ({{bl}}) | None: any blob may be evicted before the program refers to it | Blobs no live page holds are evicted, least recently used first. A blob still arriving takes room too, and a compressed one its inflated bytes as they come out: with none left, it is refused with `le` |
 
 **Ending live pages.** A canvas, or line feed content, is a live page from its `cv` or `c` until it ends ({{line-feed-mode-c}}, {{lifetime}}). A page that has ended but still runs, such as a canvas waiting for its first frame to freeze, still counts.
 

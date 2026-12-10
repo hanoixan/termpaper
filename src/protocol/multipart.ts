@@ -189,7 +189,8 @@ export function inputParts(
   const whole = inputWire(cmd, keys, payload);
   if (whole.length <= LIMITS.part) return [{ keys: [...keys], payload }];
   const routing = ROUTING[cmd];
-  if (!routing || payload === null || (payload.length * 3) / 4 > LIMITS.assembled) return null;
+  // Keys too long for one part, with no payload to split: it cannot be sent.
+  if (!routing || !payload || (payload.length * 3) / 4 > LIMITS.assembled) return null;
   const later = keys.filter(([key]) => key === 'k' || routing.includes(key));
   // Room for the longest head (the first part's keys or the later parts' with q), p, and the frame.
   const head = Math.max(inputWire(cmd, [...keys, ['p', true]], '').length, inputWire(cmd, [...later, ['q', true], ['p', true]], '').length);

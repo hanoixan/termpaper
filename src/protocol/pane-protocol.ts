@@ -98,7 +98,8 @@ const COMMAND_GRAMMAR = /^[a-z]{1,2}$/;
 function rawHead(body: string): { cmd: string; k: string | undefined } {
   const colon = body.indexOf(':');
   const fields = (colon < 0 ? body : body.slice(0, colon)).split(';');
-  const k = fields.find((f) => f.startsWith('k='));
+  // A key given twice takes its last value (RFC 3.1), as in parseBody: the hash and the dispatch name one scope.
+  const k = [...fields].reverse().find((f) => f.startsWith('k='));
   return { cmd: fields[0] ?? '', k: k === undefined ? undefined : k.slice(2) };
 }
 
@@ -731,14 +732,53 @@ export class PaneProtocol implements HandlerContext {
     if (result.kind !== 'complete') return;
     const complete = result.message;
     if (complete.payload === null) return handler.handle({ ...complete, data: null }, scope);
-    const bytes = decodeBase64(complete.payload);
+    let bytes: Uint8Array;
+    try {
+      bytes = decodeBase64(complete.payload);
+    } catch {
+      return this.error(scope, complete.cmd, 'EINVAL');
+    }
     if (complete.keys.get('z') !== true) return handler.handle({ ...complete, data: bytes }, scope);
-    // Past the limit (on decompressed bytes, RFC 3.5) the message is malformed: gunzip rejects and the
-    // message is dropped like any other that fails to decode.
-    const limit = complete.cmd === 'bl' ? LIMITS.blob : LIMITS.assembled;
-    return gunzip(bytes, limit).then((data) => {
-      if (!this.disposed && this.scopes.find(k) === scope) return handler.handle({ ...complete, data }, scope);
-    });
+    // Past the limit (on decompressed bytes, RFC 3.5), or not gzip, the message is malformed: EINVAL.
+    // A blob's inflated bytes take room in the blob budget as they come out (RFC 3.8): none left, le.
+    const blob = complete.cmd === 'bl';
+    const limit = blob ? LIMITS.blob : LIMITS.assembled;
+    let held = 0;
+    let noRoom = false;
+    const room = blob
+      ? (n: number) => {
+        if (!this.blobs.reserve(n)) {
+          noRoom = true;
+          throw new Error('no room in the blob budget');
+        }
+        held += n;
+      }
+      : undefined;
+    const live = () => !this.disposed && this.scopes.find(k) === scope;
+    return gunzip(bytes, limit, room).then(
+      (data) => {
+        // The handler reserves the blob's room itself.
+        this.blobs.unreserve(held);
+        held = 0;
+        if (!live()) return;
+        // The x rate counts inflated bytes too (RFC 3.8): what was sent compressed is charged for what it became.
+        const wait = complete.cmd === 'x' ? this.xBytes.take(Math.max(0, data.length - complete.payload!.length), this.clock.now()) : 0;
+        if (wait <= 0) return handler.handle({ ...complete, data }, scope);
+        return new Promise<void>((resolve) => this.clock.setTimer(resolve, wait)).then(() => {
+          if (live()) return handler.handle({ ...complete, data }, scope);
+        });
+      },
+      (err: unknown) => {
+        this.blobs.unreserve(held);
+        held = 0;
+        if (noRoom) {
+          if (live()) this.refuse(complete, scope);
+          return;
+        }
+        if (live()) this.error(scope, complete.cmd, 'EINVAL');
+        throw err; // logged, throttled, by the stream (enqueue)
+      },
+    );
   }
 
   /**

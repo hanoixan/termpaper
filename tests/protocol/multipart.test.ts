@@ -87,7 +87,7 @@ describe('MultipartAssembler: fuzz', () => {
       }
       // Junk on other routing: continuations of nothing, parts with bad Base64 splits, single parts.
       for (let j = 0; j < int(r, 6); j++) {
-        steps.splice(int(r, steps.length + 1), 0, ['c;k=9;i=0;q:AAAA', 'c;k=9;i=1;p:AA', 'c;k=9;i=2:AAAA', 'cv;k=1;v=0;q;p:AAA='][int(r, 4)]);
+        steps.splice(int(r, steps.length + 1), 0, ['c;k=9;i=0;q:AAAA', 'c;k=9;i=1;p:AA==', 'c;k=9;i=2:AAAA', 'cv;k=1;v=0;q;p:AAA='][int(r, 4)]);
       }
       // Shuffle transfers against each other, keeping each transfer's own order.
       const byT = new Map<string, string[]>();

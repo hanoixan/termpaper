@@ -24,8 +24,12 @@ export const OUTPUT_FRAME_BYTES = '\x1b]1338;'.length + 1;
 export const INPUT_FRAME_BYTES = '\x011338;'.length + 1;
 
 const COMMAND = /^[a-z]{1,2}$/;
-const TOKEN = /^[\x20-\x7e]+$/;
-const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+/** A key (RFC 3.1 `key`): one to three lowercase letters. */
+const KEY = /^[a-z]{1,3}$/;
+/** A value (RFC 3.1 `value`): printable ASCII but `;`, `:` and `=`. */
+const VALUE = /^[\x20-\x39\x3c\x3e-\x7e]+$/;
+/** A payload (RFC 3.1 `payload`): whole quads, padding only at its end; nothing atob would refuse. */
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const DECIMAL = /^(0|[1-9][0-9]{0,15})$/;
 /** An edge of line feed content (RFC 8.2): 0–65535 with an optional sign, "-0" apart from "0". */
 const EDGE = /^(-?)(0|[1-9][0-9]{0,4})$/;
@@ -48,12 +52,13 @@ export function parseBody(body: string): Message | null {
     const eq = field.indexOf('=');
     const key = eq < 0 ? field : field.slice(0, eq);
     const value: KeyValue = eq < 0 ? true : field.slice(eq + 1);
-    if (!TOKEN.test(key)) return null;
+    if (!KEY.test(key)) return null;
     if (value === '') {
       if (!EMPTY_ALLOWED.has(`${cmd};${key}`)) return null;
-    } else if (value !== true && (!TOKEN.test(value) || value.includes('='))) {
+    } else if (value !== true && !VALUE.test(value)) {
       return null;
     }
+    // A key given twice takes its last value (RFC 3.1).
     keys.set(key, value);
   }
   return { cmd, keys, payload, body };
@@ -136,7 +141,7 @@ const GUNZIP_SLICE = 16 * 1024;
  * Written and read by hand, not piped: WebKit kept every stream piped through a DecompressionStream and
  * read to its end, with its pipe's state and its source (reference/designs/webkit-iframe-leaks.md,
  * pattern 5: 8,897 pipes and 128 MB kept after 8,462 runs in a bare WKWebView; by hand, none). */
-export async function gunzip(bytes: Uint8Array, limit: number): Promise<Uint8Array> {
+export async function gunzip(bytes: Uint8Array, limit: number, room?: (bytes: number) => void): Promise<Uint8Array> {
   const inflater = new DecompressionStream('gzip');
   const writer = inflater.writable.getWriter();
   const reader = inflater.readable.getReader();
@@ -151,7 +156,7 @@ export async function gunzip(bytes: Uint8Array, limit: number): Promise<Uint8Arr
     if (!stop) await writer.close();
   })().catch(() => {});
   try {
-    return await inflate(reader, limit, bytes.length);
+    return await inflate(reader, limit, bytes.length, room);
   } finally {
     stop = true;
     // Ended or failed: both sides let go (a failure to cancel or abort changes nothing).
@@ -161,7 +166,10 @@ export async function gunzip(bytes: Uint8Array, limit: number): Promise<Uint8Arr
   }
 }
 
-async function inflate(reader: ReadableStreamDefaultReader<Uint8Array>, limit: number, inputLength: number): Promise<Uint8Array> {
+/** `room`: told of each output chunk's size before it is kept; it throws to abort the inflation. */
+async function inflate(
+  reader: ReadableStreamDefaultReader<Uint8Array>, limit: number, inputLength: number, room?: (bytes: number) => void,
+): Promise<Uint8Array> {
   let out = new Uint8Array(Math.min(limit, Math.max(64 * 1024, inputLength * 4)));
   let total = 0;
   for (;;) {
@@ -170,6 +178,7 @@ async function inflate(reader: ReadableStreamDefaultReader<Uint8Array>, limit: n
     if (total + value.length > limit) {
       throw new TooLargeError(`decompressed payload too large (over ${limit} bytes)`);
     }
+    room?.(value.length);
     if (total + value.length > out.length) {
       const grown = new Uint8Array(Math.min(limit, Math.max(total + value.length, out.length * 2)));
       grown.set(out.subarray(0, total));

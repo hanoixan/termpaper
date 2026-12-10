@@ -5,6 +5,9 @@
     { "name": "payload", "body": "c;k=1;i=0;h=2:PGI+aGk8L2I+", "cmd": "c", "keys": { "k": "1", "i": "0", "h": "2" }, "payload": "PGI+aGk8L2I+" },
     { "name": "repeated key takes the last value", "body": "mq;h=1;h=2", "cmd": "mq", "keys": { "h": "2" }, "payload": null },
     { "name": "empty payload", "body": "x;k=1;i=0:", "cmd": "x", "keys": { "k": "1", "i": "0" }, "payload": "" },
+    { "name": "repeated k takes the last value", "body": "x;k=AAAA;k=BBBB;i=1:e30=", "cmd": "x", "keys": { "k": "BBBB", "i": "1" }, "payload": "e30=" },
+    { "name": "payload with one padding character", "body": "x;k=1;i=0:YWI=", "cmd": "x", "keys": { "k": "1", "i": "0" }, "payload": "YWI=" },
+    { "name": "three-letter key", "body": "c;k=1;abc=x y", "cmd": "c", "keys": { "k": "1", "abc": "x y" }, "payload": null },
     { "name": "input-direction reply", "body": "hr;k=1;y;f=9e4a65703dbef1fc;cs=y", "cmd": "hr", "keys": { "k": "1", "y": true, "f": "9e4a65703dbef1fc", "cs": "y" }, "payload": null }
   ],
   "malformed": [
@@ -17,7 +20,17 @@
     { "name": "empty value", "body": "c;k=" },
     { "name": "payload not Base64", "body": "c;k=1:not base64!" },
     { "name": "second colon", "body": "c;k=1:AA==:AA==" },
-    { "name": "control character in value", "body": "c;k=\u0007" }
+    { "name": "control character in value", "body": "c;k=\u0007" },
+    { "name": "uppercase key", "body": "c;K=1" },
+    { "name": "four-letter key", "body": "c;abcd=1" },
+    { "name": "key with a digit", "body": "c;k1=1" },
+    { "name": "key with a space", "body": "c;foo bar=1" },
+    { "name": "payload of one character", "body": "x;k=1;i=0:A" },
+    { "name": "payload not a multiple of 4", "body": "x;k=1;i=0:aGk" },
+    { "name": "payload unpadded", "body": "x;k=1;i=0:YWI" },
+    { "name": "payload with padding in the middle", "body": "x;k=1;i=0:YQ==YQ==" },
+    { "name": "payload of padding alone", "body": "x;k=1;i=0:A=" },
+    { "name": "payload with three padding characters", "body": "x;k=1;i=0:A===" }
   ],
   "numbers": [
     { "value": "0", "ok": true },

@@ -272,7 +272,8 @@ uint64_t termpaper_fnv(uint64_t h, const char *text, size_t len);
 void termpaper_base62(unsigned long long n, int width, char *out);       /* out: >= 12 bytes */
 void termpaper_make_key(unsigned long pid, int bits, uint32_t random, char out[7]);
 typedef struct { const char *key; const char *value; } termpaper_kv_t;  /* value NULL for a flag */
-/** Parse a message body in place. Returns the number of keys, or -1 if malformed. */
+/** Parse a message body in place. Returns the number of keys, or -1 if malformed. Past max_kvs distinct keys,
+ *  the later new keys are skipped, not the message (RFC 3.1: unknown keys are ignored). */
 int  termpaper_parse(char *body, const char **cmd, termpaper_kv_t *kvs, int max_kvs, const char **payload);
 /** "ESC ] 1338 ; <cmd><keys>[:<payload>] BEL"; `keys` like ";k=1;i=0". Returns its length, or -1. */
 int  termpaper_encode(char *out, size_t cap, const char *cmd, const char *keys, const char *payload);
@@ -330,7 +331,7 @@ BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG length); /* RtlGenRandom */
 #define TP_MAX_BODY      (TP_MAX_FRAME - 7)
 #define TP_MAX_LISTENERS 64
 #define TP_MAX_SUBS      8
-#define TP_MAX_KVS       24
+#define TP_MAX_KVS       64                   /* distinct keys kept per message; later new keys are skipped (unknown keys are ignored, RFC 3.1) */
 
 /* ---- hashing, Base62, keys ---------------------------------------------- */
 
@@ -674,13 +675,27 @@ static int tp__token(const char *s) {
     return 1;
 }
 
+/* RFC 3.1 key: one to three lowercase letters. */
+static int tp__key_ok(const char *s) {
+    size_t i = 0;
+    for (; s[i]; i++) if (i == 3 || s[i] < 'a' || s[i] > 'z') return 0;
+    return i > 0;
+}
+
+/* RFC 3.1 value: printable ASCII but ';', ':' and '='. */
+static int tp__value_grammar(const char *s) {
+    if (!*s) return 0;
+    for (; *s; s++) if ((unsigned char)*s < 0x20 || (unsigned char)*s > 0x7e || *s == ';' || *s == ':' || *s == '=') return 0;
+    return 1;
+}
+
+/* RFC 3.1 payload: whole quads, padding ("=" or "==") only at its end. */
 static int tp__valid_b64(const char *s) {
-    int pad = 0;
-    for (; *s; s++) {
-        if (*s == '=') { pad++; continue; }
-        if (pad || tp__b64_value(*s) < 0) return 0;
-    }
-    return pad <= 2;
+    size_t len = strlen(s), pad = 0;
+    if (len % 4) return 0;
+    if (len && s[len - 1] == '=') pad = s[len - 2] == '=' ? 2 : 1;
+    for (size_t i = 0; i < len - pad; i++) if (tp__b64_value(s[i]) < 0) return 0;
+    return 1;
 }
 
 static int tp__is_decimal(const char *s) {
@@ -715,9 +730,10 @@ int termpaper_parse(char *body, const char **cmd, termpaper_kv_t *kvs, int max_k
         if (semi) *semi = '\0';
         eq = strchr(field, '=');
         if (eq) { *eq = '\0'; value = eq + 1; }
-        if (!tp__token(field) || (value && (!tp__token(value) || strchr(value, '=')))) return -1;
+        if (!tp__key_ok(field) || (value && !tp__value_grammar(value))) return -1;
         for (j = 0; j < n; j++) if (strcmp(kvs[j].key, field) == 0) break;  /* a repeated key takes its last value */
-        if (j == n) { if (n == max_kvs) return -1; n++; }
+        /* Past max_kvs distinct keys the rest are skipped, not the message: unknown keys are ignored (RFC 3.1). */
+        if (j == n) { if (n == max_kvs) continue; n++; }
         kvs[j].key = field;
         kvs[j].value = value;
     }
@@ -2233,7 +2249,7 @@ static void tp__handle(termpaper_t *tp, char *body) {
     h = tp__kv(kv, n, "h");
     if (strcmp(cmd, "sr") == 0 || strcmp(cmd, "mr") == 0) {
         char want[24];
-        if (strcmp(cmd, "sr") == 0) snprintf(want, sizeof want, "sr");
+        if (strcmp(cmd, "sr") == 0) snprintf(want, sizeof want, "sr:%s", k ? k : "");
         else snprintf(want, sizeof want, "mr:%s", h ? h : "");
         if (tp->want[0] && strcmp(tp->want, want) == 0) {
             free(tp->reply);
@@ -2269,7 +2285,7 @@ static void tp__handle(termpaper_t *tp, char *body) {
         item = tp__kv(kv, n, "i");
         if (!item) { item = tp__kv(kv, n, "v"); kind = 'v'; }
         if (strcmp(cmd, "ia") == 0) { tp__input_answer(tp, kv, n); return; }
-        if (!item || !tp__is_decimal(item)) return;
+        if (!item || !tp__is_decimal(item) || strlen(item) > 5 || strtoul(item, NULL, 10) > 65535) return;  /* ids: 0-65535 */
         index = (unsigned)strtoul(item, NULL, 10);
         if (strcmp(cmd, "ie") == 0) {
             tp__input_event(tp, kv, n, payload, kind, index);
@@ -2282,9 +2298,12 @@ static void tp__handle(termpaper_t *tp, char *body) {
             if (termpaper_json_member(json, "name", &ns, &nl) && nl >= 2 && ns[0] == '"') {
                 char name[64];
                 char *data = NULL;
-                size_t m = nl - 2 < sizeof name - 1 ? nl - 2 : sizeof name - 1;
-                memcpy(name, ns + 1, m);
-                name[m] = '\0';
+                /* Unescaped, as JSON; a name longer than a listener's can be matches none, so is dropped. */
+                char *full = (char *)malloc(nl + 1);
+                size_t m = full ? tp__json_unquote(ns, nl, full) : sizeof name;
+                if (m >= sizeof name || strlen(full) != m) { free(full); free(json); return; }
+                memcpy(name, full, m + 1);
+                free(full);
                 if (termpaper_json_member(json, "data", &ds, &dl) && (data = (char *)malloc(dl + 1))) { memcpy(data, ds, dl); data[dl] = '\0'; }
                 tp__dispatch(tp, kind, index, name, data ? data : "null");
                 free(data);
@@ -2585,7 +2604,7 @@ static void tp__scope_body(const termpaper_t *tp, char *out, size_t cap) {
 /* The scope's state changes inside a frame, which a Ctrl+Z waits for: the SIGTSTP handler sees no
    scope, a scope opening (its sc out, tp__scoped set) or the scope (its end frame set), never between. */
 static void tp__open_scope(termpaper_t *tp) {
-    char body[64];
+    char body[64], want[24];
     const char *cmd, *payload, *k = NULL, *s = NULL, *cs = NULL;
     termpaper_kv_t kv[TP_MAX_KVS];
     int n = -1, answered;
@@ -2611,7 +2630,8 @@ static void tp__open_scope(termpaper_t *tp) {
     tp__write_body(tp, body, 0);
     tp__unhold(tp);
     /* A Ctrl+Z may come while the reply is awaited: the scope has no short id to end it by yet. */
-    if (tp__wait(tp, "sr", TP_REPLY_MS)) n = termpaper_parse(tp->reply, &cmd, kv, TP_MAX_KVS, &payload);
+    snprintf(want, sizeof want, "sr:%s", tp->key);  /* an sr for another key (a stale one) is not this reply */
+    if (tp__wait(tp, want, TP_REPLY_MS)) n = termpaper_parse(tp->reply, &cmd, kv, TP_MAX_KVS, &payload);
     if (n >= 0) {
         k = tp__kv(kv, n, "k");
         s = tp__kv(kv, n, "s");

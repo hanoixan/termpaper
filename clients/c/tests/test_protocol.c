@@ -1549,6 +1549,38 @@ static void on_x(unsigned item, const char *name, const char *data, void *ctx) {
     snprintf(x_data, sizeof x_data, "%s", data);
 }
 
+/* client.json: an x to short id 1 reaches a listener, or does not. */
+static void test_client_x_vectors(void) {
+    for (size_t i = 0; i < COUNT(CLIENT_X); i++) {
+        termpaper_t *tp = interactive_scope();
+        char body[TP_MAX_BODY];
+        x_seen = 0;
+        x_data[0] = '\0';
+        termpaper_on(tp, CLIENT_X[i].item < 0 ? TERMPAPER_ANY : (unsigned)CLIENT_X[i].item, CLIENT_X[i].event, on_x, NULL);
+        snprintf(body, sizeof body, "%s", CLIENT_X[i].body);
+        tp__handle(tp, body);
+        CHECK(x_seen == CLIENT_X[i].delivered, "client x \"%s\": %d calls", CLIENT_X[i].name, x_seen);
+        CHECK(!CLIENT_X[i].delivered || strcmp(x_data, CLIENT_X[i].data) == 0, "client x \"%s\": data \"%s\"", CLIENT_X[i].name, x_data);
+        termpaper_close(tp);
+    }
+}
+
+/* An sr for another key (a stale one, for an earlier program's sc) is not the reply this client waits for. */
+static void test_sr_for_another_key(void) {
+    termpaper_t *tp = interactive_scope();
+    char body[64];
+    snprintf(tp->want, sizeof tp->want, "sr:%s", tp->key);
+    tp->got = 0;
+    snprintf(body, sizeof body, "sr;k=%s;s=1;cs=y", strcmp(tp->key, "AAAAAA") ? "AAAAAA" : "BBBBBB");
+    tp__handle(tp, body);
+    CHECK(!tp->got, "an sr for another key was taken as the reply");
+    snprintf(body, sizeof body, "sr;k=%s;s=1;cs=y", tp->key);
+    tp__handle(tp, body);
+    CHECK(tp->got, "the sr for this key was not taken as the reply");
+    tp->want[0] = '\0';
+    termpaper_close(tp);
+}
+
 /* An x the terminal sent in parts reaches the program once, whole. */
 static void test_x_in_parts(void) {
     termpaper_t *tp = interactive_scope();
@@ -2219,6 +2251,8 @@ int main(void) {
     test_long_keys();
     test_multipart_vectors();
     test_x_in_parts();
+    test_client_x_vectors();
+    test_sr_for_another_key();
     test_input_fuzz();
     test_page_input_keys();
     test_input_routes();

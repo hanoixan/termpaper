@@ -55,7 +55,7 @@ from ._transport import Transport
 from .blobs import BlobSource, blob_token
 from .input import SIGNAL_KEYS, Input, InputEvent, Route, call_filter, input_keys
 from .key import make_key
-from .wire import BEL, OUT_START, PART_BUDGET, ROUTING, Keys, body, message_bodies, parse, stream_bodies
+from .wire import BEL, OUT_START, PART_BUDGET, ROUTING, Keys, body, decimal, message_bodies, parse, stream_bodies
 
 # td keys in the order the clients send them (fixtures/1338/canvas.json).
 TD_ORDER = ("t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed")
@@ -1098,10 +1098,9 @@ class Termpaper(Transport, ScopeState, Heartbeat):
                 return
             cmd, keys, payload = whole
         kind = "i" if "i" in keys else "v"
-        item = keys.get(kind)
-        if not isinstance(item, str) or not item.isdigit():
+        index = decimal(keys.get(kind))
+        if index is None:
             return
-        index = int(item)
         if cmd == "x":
             try:
                 message = json.loads(base64.b64decode(payload or ""))
@@ -1122,8 +1121,8 @@ class Termpaper(Transport, ScopeState, Heartbeat):
     def _input_event(self, keys: dict, payload: str | None) -> None:
         """ie: an event offered to a page with a filter. The filter routes it (ir); a page's answer comes as ia."""
         kind = "i" if "i" in keys else "v"
-        item, n, t = keys.get(kind), keys.get("n"), keys.get("t")
-        if not (isinstance(item, str) and item.isdigit() and isinstance(n, str) and n.isdigit() and t in ("k", "m", "b", "w")):
+        item, n, t = decimal(keys.get(kind)), decimal(keys.get("n"), 2**53), keys.get("t")
+        if item is None or n is None or t not in ("k", "m", "b", "w"):
             return
         try:
             data = json.loads(base64.b64decode(payload or ""))
@@ -1131,7 +1130,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
             return
         if not isinstance(data, dict):
             return
-        ev = InputEvent(self, int(n), int(item), kind == "v", t, data)
+        ev = InputEvent(self, n, item, kind == "v", t, data)
         with self._input_lock:
             if ev.kind == "key":
                 self._keys_in_order.append(ev)
