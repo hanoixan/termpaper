@@ -251,7 +251,7 @@ describe('the pane\'s live pages (RFC 3.8)', () => {
 
 describe('the RFC states the same limits (3.8)', () => {
   const rfc = readFileSync(resolve(__dirname, '..', '..', 'reference', 'designs', 'termpaper-rfc.md'), 'utf8');
-  const table = rfc.slice(rfc.indexOf('### 3.8 Limits'), rfc.indexOf('## 4. Command summary'));
+  const table = rfc.slice(rfc.indexOf('## Limits {#limits}'), rfc.indexOf('# Command summary {#command-summary}'));
   const row = (resource: string) => table.split('\n').find((line) => line.startsWith(`| ${resource}`)) ?? '';
   const MiB = 1024 * 1024;
 
