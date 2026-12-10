@@ -70,7 +70,8 @@ termpaper/
 │   └── src/shell.rs         #   Default shell detection
 ├── clients/python/          # Python client library (zero dependencies)
 │   └── src/termpaper/
-│       ├── client.py        #   The Termpaper class: scopes, heartbeat, rebuild
+│       ├── client.py        #   The Termpaper class: scopes, rebuild, sending, job control (lock order in its docstring)
+│       ├── _transport.py, _scope.py, _heartbeat.py # Its output and reader, scope state, and heartbeat
 │       ├── wire.py          #   Message bodies and encoding
 │       ├── key.py, fnv.py   #   Scope keys and the chained hash
 │       └── stdin_reader.py  #   Reads replies and page messages from stdin

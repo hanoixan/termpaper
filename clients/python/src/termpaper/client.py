@@ -1,4 +1,40 @@
-"""The Termpaper client: scopes, heartbeat, replay and rebuild (RFC 6-8)."""
+"""The Termpaper client: scopes, heartbeat, replay and rebuild (RFC 6-8).
+
+Termpaper is composed of three mixins, each in its own module, plus what is left here (the public API, opening
+and rebuilding the scope, job control, blobs, input to pages and the dispatch of the terminal's messages):
+
+- _transport.Transport: byte I/O to the terminal: framed writes, the reader thread, the exit signals.
+- _scope.ScopeState: the scope key and short id, the hash list of sent messages, replies awaited, consent.
+- _heartbeat.Heartbeat: hb on a timer, hr checked against the hash list, the HR_TIMEOUT_S rebuild, and the
+  service thread's turn.
+
+All their state lives on the one Termpaper object, so the locks below are shared by all four modules.
+
+Lock order (a thread holding one may take only those after it, never one before):
+
+1. _rebuild_lock (Lock): one rebuild at a time; held across ending the old scope, drawing a new key, the
+   reopen, the replay and the on_rebuild calls.
+2. _input_lock (RLock): input to pages (RFC 7.4): _offered, _keys_in_order, _orphaned, and settling an event
+   (its callbacks, typing its keys). A filter's ir is sent under it.
+3. _blob_lock (RLock): _blobs, _held, _answered, _blob_stats; held while a blob is sent, parts and all.
+4. _send_lock (RLock): one whole message at a time, so nothing goes out between a blob's parts. With _lock
+   it also guards the scope's identity: _k, _opening, _suspended, _rebuilding, _rows_owed, _modes.
+5. _lock (RLock): the output stream; the hash list (_hash, _sent, _confirmed); starting, stopping and
+   parking the reader (_reader, _idle_reader, _asking) and reapplying its raw mode. The heartbeat takes it
+   without _send_lock, so an hb can go out between a blob's parts.
+6. _frame_lock (Lock, taken only through _framed()): one write to the terminal, which a Ctrl+Z must not
+   split; _frame_owner lets the owning thread nest frames. The SIGTSTP handler only tries it (non-blocking)
+   and otherwise leaves the stop to the writer through _stop_deferred.
+
+_consent_changed (Condition, its own RLock) guards _consent and _reopening. It is a leaf: it may be taken
+with _rebuild_lock held (the reopen's sr reports consent), but nothing else is taken while it is held. The
+reader thread takes it with no lock held; only a test terminal that answers from inside a write reaches it
+under _send_lock and _lock, which is safe because nothing is taken under it.
+
+The Events (_beat_answered, _rebuild_wanted, _resumed, _wake, _stopped and each reply's in _pending) are
+signals between threads, not locks; the StdinReader's own locks are its own and never held across calls
+back into the client.
+"""
 from __future__ import annotations
 
 import atexit
@@ -13,12 +49,13 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable
 
+from ._heartbeat import Heartbeat
+from ._scope import _NUMERIC, ScopeState, _values  # noqa: F401  (_NUMERIC: importable from here as before)
+from ._transport import Transport
 from .blobs import BlobSource, blob_token
-from .fnv import BASIS, fnv_hex, fnv_update
 from .input import SIGNAL_KEYS, Input, InputEvent, Route, call_filter, input_keys
 from .key import make_key
-from .stdin_reader import StdinReader
-from .wire import BEL, OUT_START, PART_BUDGET, ROUTING, Keys, PartAssembler, body, message_bodies, parse, stream_bodies
+from .wire import BEL, OUT_START, PART_BUDGET, ROUTING, Keys, body, message_bodies, parse, stream_bodies
 
 # td keys in the order the clients send them (fixtures/1338/canvas.json).
 TD_ORDER = ("t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed")
@@ -172,22 +209,6 @@ _EXIT_SIGNALS = tuple(s for s in (getattr(signal, n, None) for n in ("SIGTERM", 
 _LIFETIMES = ("f", "r")
 _now = time.monotonic  # the heartbeat clock; tests replace it
 WAIT_SLICE_S = 0.05  # blocking waits wake this often, so Ctrl+C is handled on Windows
-_NUMERIC = {"wh": int, "ww": int, "r": int, "c": int, "cw": float, "ch": float, "dpr": float}
-
-
-def _values(keys: dict) -> dict:
-    out: dict = {}
-    for key, value in keys.items():
-        if key in _NUMERIC and isinstance(value, str):
-            out[key] = _NUMERIC[key](value)
-        elif key == "cs" and isinstance(value, str):
-            out[key] = value
-        elif key == "v" and isinstance(value, str) and value.isdigit():
-            out[key] = int(value)  # the protocol's version (RFC 5.2)
-        elif key == "f" and isinstance(value, str):
-            out[key] = value.split(",")  # its features (RFC 5.3)
-    return out
-
 
 # How long close() waits for the answer to a heartbeat still on its way.
 BEAT_ANSWER_WAIT_S = 2.0
@@ -208,7 +229,7 @@ def _console_ctrl_c() -> bool:
     return bool(ctypes.WinDLL("kernel32").GenerateConsoleCtrlEvent(0, 0))
 
 
-class Termpaper:
+class Termpaper(Transport, ScopeState, Heartbeat):
     """A program's connection to the terminal.
 
     interactive=True opens a handshake scope: content can talk back, and the
@@ -230,25 +251,10 @@ class Termpaper:
         self.interactive = interactive
         # Error replies (RFC 6.8): asked for (q=1 on the handshake sc) only when there is someone to tell.
         self._on_error = on_error
-        # When the oldest heartbeat still unanswered was sent; None while none is waiting (RFC 6.5).
-        self._beat_waiting_since: float | None = None
         self.available = False
-        self._out = out if out is not None else sys.stdout
-        self._stdin = stdin
-        self._lock = threading.RLock()  # the output, the message hash and the reader's raw mode
-        # Held for a whole message, so nothing splits a blob's parts; hb takes only _lock and may.
-        # Lock order: _rebuild_lock, _blob_lock, _send_lock, _lock.
-        self._send_lock = threading.RLock()
-        self._last_beat = _now()
-        # Set while no heartbeat is waiting for its hr: close() waits for one that is, so the terminal's
-        # answer is read here and never reaches the shell as typed input (the soak of 2026-11-12:
-        # nine_canvases ended with "1338;hr;...;cs=y" on PowerShell's command line).
-        self._beat_answered = threading.Event()
-        self._beat_answered.set()
-        # When the terminal last sent a message (monotonic s): close() reads on until it has been quiet a
-        # moment, so a page's message sent before the terminal saw sc;x is read here too.
-        self._last_heard = 0.0
-        self._beat_every = heartbeat or HEARTBEAT_S  # a long blob stream beats itself this often
+        self._init_transport(out, stdin)
+        self._init_heartbeat(interactive, heartbeat)
+        self._init_scope(make_key())
         self._input_cb: Callable[[str], None] | None = None  # on_input
         # Input to pages (RFC 7.4): the filter for pages made from now on, each page's own, the events the page
         # has still to answer (by number), and the keys in the order they came, typed in that order.
@@ -256,7 +262,6 @@ class Termpaper:
         self._filters: dict[tuple[str, int], Callable[[InputEvent], Route | None]] = {}
         self._offered: dict[int, InputEvent] = {}
         self._keys_in_order: collections.deque[InputEvent] = collections.deque()
-        self._reader_ident: int | None = None  # the thread that reads the terminal's messages
         # _offered, _keys_in_order and _orphaned are the reader thread's; a rebuild or close on another thread
         # moves the events still waiting to _orphaned under this lock, and the reader settles them (types
         # their keys) at its next message, so on_input is only ever called by one thread at a time.
@@ -268,45 +273,15 @@ class Termpaper:
         self._signals_off = False
         self._held_signals: list[str] | None = None  # close() holds the signal keys it settles (F3)
         self._foreign_cb: Callable[[str], None] | None = None  # on_foreign
-        self._parts = PartAssembler()  # input messages in parts (RFC 3.6); read on the reader thread
         self._rebuild_lock = threading.Lock()
-        self._key = make_key()
-        self._k: str | None = None
-        self._hash = BASIS
-        self._sent: list[str] = []
-        self._confirmed: str | None = None
-        self._consent = "y"
-        self._consent_changed = threading.Condition()
-        self._reopening = False  # consent became y: True until the scope is reopened and replayed
-        self._cache: dict[str, tuple[str, Keys, bytes | None]] = {}
         self._listeners: dict[tuple[str, int | None, str], list[Callable[[Any], None]]] = {}
         self._rebuilders: list[Callable[[], None]] = []
         self._subscriptions: dict[str, Callable[[dict], None]] = {}
-        self._pending: dict[str, tuple[threading.Event, list]] = {}
-        self._handles = 0
-        self._rebuild_wanted = threading.Event()
-        self._resumed = threading.Event()  # set by SIGCONT, handled by the heartbeat thread
-        self._wake = threading.Event()
         self._stopped = threading.Event()
         self._closed = False
-        self._modes: tuple[str, str] | None = None  # terminal_modes(on, off)
-        # Held for each write to the terminal: a Ctrl+Z that finds it taken, mid-frame, leaves its
-        # stop to the writer (_stop_deferred) instead of writing inside the frame. A plain Lock, so
-        # the handler's try fails inside its own thread's write too; _framed nests by owner instead.
-        self._frame_lock = threading.Lock()
-        self._frame_owner: int | None = None
         self._tstp_installed = False
         self._tstp_previous: Any = None  # the program's SIGTSTP handler, given back at close()
-        self._exit_previous: dict[int, Any] | None = None  # the program's _EXIT_SIGNALS handlers, once taken
         self._cont_previous: Any = None  # and its SIGCONT handler
-        self._opening: str | None = None  # the key of a handshake scope whose sc is out, until its reply is read
-        self._opening_ended = False  # the SIGTSTP handler ended that scope (its reply was in)
-        self._rebuilding = False  # from ending the old scope until the replay is done
-        self._rows_owed = 0  # rows of content held back for a replay; line feeds if no scope opens
-        self._stop_deferred: list[bool] = []  # popped (atomically) by whoever stops the job
-        self._reader: StdinReader | None = None
-        self._idle_reader: StdinReader | None = None  # stopped when no scope opened; started again for on_input
-        self._asking = 0  # metadata() calls awaiting a reply: the reader must run for them
         self._blobs: dict[tuple[int, str], BlobSource] = {}
         self._held: set[str] = set()  # hashes the terminal holds under our token (bh, and what we sent since)
         # (name, hash) pairs whose last bl was the answer to a be, in this scope
@@ -314,9 +289,6 @@ class Termpaper:
         self._blob_lock = threading.RLock()  # _blobs, _held, _answered, _blob_stats: reader, heartbeat and program threads
         self._refusals: collections.deque[tuple[str | None, dict]] = collections.deque()  # be, answered by _service
         self._blob_stats = {"data": 0, "refs": 0}
-        self._beats = bool(interactive and heartbeat)  # the service thread sends hb only then
-        self._suspended = False  # Ctrl+Z ended the scope; SIGCONT reopens it (spec 1.4)
-        self._resuming = False  # on_rebuild functions run after a resume
         atexit.register(self.close)
         self._open()
         self._install_job_control()
@@ -724,8 +696,7 @@ class Termpaper:
     def status(self) -> dict:
         """The scope and hash-check state, for diagnostics."""
         with self._lock:
-            unconfirmed = len(self._sent) - (1 if self._confirmed is not None else 0)
-            return {"key": self._key, "short": self._k, "confirmed": self._confirmed, "unconfirmed": unconfirmed,
+            return {"key": self._key, "short": self._k, "confirmed": self._confirmed, "unconfirmed": self._unconfirmed(),
                     "blobs": dict(self._blob_stats)}
 
 
@@ -753,9 +724,7 @@ class Termpaper:
             if self._suspended:
                 self._pending.pop("sr", None)
                 return  # stopped before the scope opened: the resume opens it
-            self._hash = fnv_update(BASIS, bodies[0])
-            self._sent = [fnv_hex(self._hash)]
-            self._confirmed = None
+            self._start_hash(bodies[0])
             self._emit(bodies, hashed=False)
             self._opening = self._key
         keys = self._await("sr", event, slot, REPLY_TIMEOUT_S)
@@ -849,66 +818,6 @@ class Termpaper:
             finally:
                 self._rebuilding = False
 
-    def _service(self) -> bool:
-        """Handle a resume or a wanted rebuild; True if it sent a heartbeat."""
-        if self._closed:
-            return False
-        beat = False
-        self._answer_refusals()
-        if self._resumed.is_set():
-            self._resumed.clear()
-            with self._lock:  # close() stops the reader under it
-                if not self._closed and self._reader is not None:
-                    self._reader.reapply_raw_mode()
-            self._modes_on_again()
-            if self._suspended:
-                # Ctrl+Z ended the scope: a new one, and everything drawn again, at the cursor (spec 1.4).
-                # The rebuild clears _suspended in its first frame.
-                self._rebuild(resuming=True)
-            else:
-                self._beat()  # a scope that lapsed while stopped is reported at once
-            beat = True
-        if self._rebuild_wanted.is_set():
-            self._rebuild_wanted.clear()
-            self._rebuild()
-        return beat
-
-    def _heartbeat_loop(self, interval: float) -> None:
-        while not self._closed:
-            woke = self._wake.wait(interval)
-            self._wake.clear()
-            # Service every turn: SIGCONT can set the wake event after the wait
-            # timed out and before clear(), and then only _resumed remembers it.
-            beat = self._service()
-            if not woke and not beat and self._beats:
-                self._beat()
-
-    def _beat(self) -> None:
-        if not self.interactive:
-            return
-        # Under the lock, which close() holds to stop the reader, so raw mode
-        # is never reapplied after the terminal has been restored.
-        with self._lock, self._framed():  # a Ctrl+Z cannot end the scope between the check and the hb
-            if self._k is None or self._closed:
-                return
-            # A shell puts the tty back in cooked mode while the job is stopped,
-            # and SIGCONT's handler can run late: in cooked mode the reply would
-            # sit in the line buffer, echoed.
-            if self._reader is not None and self._reader.raw_mode_lost():
-                self._reader.reapply_raw_mode()
-            # No hr for HR_TIMEOUT_S: the scope is gone without a word (a new pane, a lost reply); rebuild.
-            if self._beat_answered.is_set():
-                self._beat_waiting_since = _now()
-            elif self._beat_waiting_since is not None and _now() - self._beat_waiting_since >= HR_TIMEOUT_S:
-                self._beat_waiting_since = None
-                self._beat_answered.set()
-                self._rebuild_wanted.set()
-                self._wake.set()
-                return
-            self._beat_answered.clear()
-            self._emit([f"hb;k={self._k}"], hashed=False)
-            self._last_beat = _now()
-
     def _install_job_control(self) -> None:
         """POSIX, main thread: Ctrl+Z ends the scope (sc;…;x) and turns the modes off before the job
         stops; fg reopens the scope and rebuilds once, on the service thread (spec 1.4)."""
@@ -941,21 +850,6 @@ class Termpaper:
         os.kill(os.getpid(), _SIGTSTP)  # stops here until SIGCONT
         signal.signal(_SIGTSTP, self._on_tstp)  # resumed: armed for the next Ctrl+Z
 
-    def _raw_write(self, text: str) -> None:
-        """From the SIGTSTP handler with the frame lock held: os.write, not the stream, whose lock the
-        write this handler interrupted may hold."""
-        try:
-            fd = self._out.fileno()
-        except (AttributeError, OSError, ValueError):
-            fd = None
-        try:
-            if fd is not None:
-                os.write(fd, text.encode("utf-8"))
-            else:
-                self._out.write(text)  # not a file (tests)
-        except (OSError, ValueError):
-            pass
-
     def _end_scope_for_stop(self) -> None:
         """sc;…;x before the job stops (spec 1.4). The short id goes at once, so nothing is sent under it
         after the stop and a late reply for it is ignored (review focus 4)."""
@@ -979,73 +873,6 @@ class Termpaper:
         self._suspended = True
         self._raw_write(OUT_START + f"sc;k={k};x" + BEL)
 
-    def _write_off(self) -> None:
-        """`off`, from the SIGTSTP handler with the frame lock held."""
-        if self._modes is not None:
-            self._raw_write(self._modes[1])
-
-    def _claim_stop(self) -> bool:
-        """Take a deferred Ctrl+Z; list.pop is atomic, so only one taker gets it."""
-        try:
-            self._stop_deferred.pop()
-            return True
-        except IndexError:
-            return False
-
-    @contextmanager
-    def _framed(self):
-        """One write to the terminal, which a Ctrl+Z must not split; a Ctrl+Z that came
-        during it is raised again once it is out."""
-        me = threading.get_ident()
-        if self._frame_owner == me:  # a write made from inside one (a reply handled on the spot)
-            yield
-            return
-        self._frame_lock.acquire()
-        self._frame_owner = me
-        try:
-            yield
-        finally:
-            self._frame_owner = None
-            self._frame_lock.release()
-            if self._claim_stop():
-                os.kill(os.getpid(), _SIGTSTP)  # the handler (on the main thread) turns the modes off and stops
-
-    def _modes_on_again(self) -> None:
-        """After a resume: the modes back on (the heartbeat thread)."""
-        with self._send_lock, self._lock:  # close() writes off under them
-            if self._closed or self._modes is None:
-                return
-            try:
-                with self._framed():
-                    self._out.write(self._modes[0])
-                    self._out.flush()
-            except (ValueError, OSError):
-                pass
-
-    def _on_cont(self) -> None:
-        # Signal handlers run between bytecodes of the main thread, possibly in
-        # the middle of its own stdout write: only flag the work.
-        self._resumed.set()
-        self._wake.set()
-
-    # ---- writing ------------------------------------------------------------
-
-    def _write(self, bodies: list[str], hashed: bool) -> None:
-        """Write a whole message: no other message's parts in between."""
-        with self._send_lock, self._lock:
-            self._emit(bodies, hashed)
-
-    def _emit(self, bodies: list[str], hashed: bool) -> None:
-        """Write message bodies; call with self._lock held."""
-        with self._framed():
-            for b in bodies:
-                self._out.write(OUT_START + b + BEL)
-                if hashed:
-                    self._hash = fnv_update(self._hash, b)
-                    self._sent.append(fnv_hex(self._hash))
-                    if len(self._sent) > MAX_SENT:
-                        del self._sent[0]
-            self._out.flush()
 
     def _message(self, cmd: str, keys: Keys, data: bytes | None = None, cache: str | None = None,
                  compress: bool | None = None, rows: int = 0) -> bool:
@@ -1182,83 +1009,6 @@ class Termpaper:
 
     # ---- reading ------------------------------------------------------------
 
-    def _ensure_reader(self) -> None:
-        if self._reader is None:
-            # The reader a failed handshake stopped, if any: its thread may still be waiting for input.
-            self._reader = self._idle_reader or StdinReader(self._frame, stdin=self._stdin, on_text=self._text)
-            self._idle_reader = None
-            set_off = getattr(self._reader, "set_signals_off", None)  # a test's reader may have none
-            if set_off is not None:
-                set_off(self._signals_off)
-            self._reader.start()
-            if self._stdin is None:  # a terminal, not a test stream
-                self._take_exit_signals()
-
-    def _take_exit_signals(self) -> None:
-        """POSIX, main thread: while open, a kill, a hangup or a quit (SIGQUIT) gives the terminal back
-        before the program's handler runs, or the default action ends the program. Signals the program
-        ignores stay ignored."""
-        if (sys.platform == "win32" or self._exit_previous is not None
-                or threading.current_thread() is not threading.main_thread()):
-            return
-        self._exit_previous = {}
-        for sig in _EXIT_SIGNALS:
-            try:
-                previous = signal.getsignal(sig)
-                if previous == signal.SIG_IGN:
-                    continue  # nohup
-                signal.signal(sig, self._on_exit_signal)
-            except (ValueError, OSError, TypeError):
-                continue
-            self._exit_previous[sig] = previous
-
-    def _give_back_exit_signals(self) -> None:
-        """The program's handlers back, except where it set its own since."""
-        if not self._exit_previous or threading.current_thread() is not threading.main_thread():
-            return
-        taken, self._exit_previous = self._exit_previous, {}
-        for sig, previous in taken.items():
-            try:
-                if signal.getsignal(sig) == self._on_exit_signal:
-                    # None: the handler was not set from Python; the default is the nearest.
-                    signal.signal(sig, previous if previous is not None else signal.SIG_DFL)
-            except (ValueError, OSError, TypeError):
-                pass
-
-    def _on_exit_signal(self, signum, frame) -> None:
-        reader = self._reader
-        given_back = reader is not None and reader.restore_now()
-        previous = (self._exit_previous or {}).get(signum)
-        if callable(previous):
-            previous(signum, frame)  # may end the program (SystemExit: atexit runs close())
-            with self._lock:  # it returned: the program goes on, raw again (close() stops under _lock)
-                if given_back and not self._closed and self._reader is reader:
-                    reader.reapply_raw_mode()
-            return
-        signal.signal(signum, signal.SIG_DFL)
-        os.kill(os.getpid(), signum)  # ends the program, with the signal's status
-
-    def _handle(self) -> str:
-        self._handles += 1
-        return f"q{self._handles}"
-
-    def _expect(self, name: str) -> tuple[threading.Event, list]:
-        slot: list = []
-        event = threading.Event()
-        self._pending[name] = (event, slot)
-        return event, slot
-
-    def _await(self, name: str, event: threading.Event, slot: list, timeout: float) -> dict | None:
-        event.wait(timeout)
-        self._pending.pop(name, None)
-        return slot[0] if slot else None
-
-    def _resolve(self, name: str, keys: dict) -> None:
-        pending = self._pending.get(name)
-        if pending:
-            pending[1].append(keys)
-            pending[0].set()
-
     def on_input(self, fn: Callable[[str], None] | None) -> None:
         """Receive each character the terminal sends outside Termpaper messages (keys typed, or mouse
         reports a program turned on), one at a time. Setting a function also keeps stdin read, in raw
@@ -1272,15 +1022,6 @@ class Termpaper:
                 self._ensure_reader()
             elif fn is None:
                 self._park_idle_reader()
-
-    def _park_idle_reader(self) -> None:
-        """Under _lock. With no handshake scope, no on_input and no reply awaited (a reopen, metadata),
-        stop the reader and give the terminal back, as a failed handshake does: parked, its thread may
-        still be waiting for input, and starts again for the next reader."""
-        if (self._reader is not None and self._input_cb is None and (not self.interactive or self._k is None)
-                and self._opening is None and not self._rebuilding and not self._asking):
-            self._reader.stop()
-            self._idle_reader, self._reader = self._reader, None
 
     def on_foreign(self, fn: Callable[[str], None] | None) -> None:
         """Receive each Termpaper message from the terminal that is not for this client: a reply or event
@@ -1449,51 +1190,6 @@ class Termpaper:
         # Each character through _call: a callback that raises loses nothing else, and the keys after it are typed.
         for ch in text:
             self._call(self._text, ch)
-
-    def _on_reader(self) -> bool:
-        return self._reader_ident is not None and threading.get_ident() == self._reader_ident
-
-    def _wait(self, event: threading.Event, timeout: float | None) -> bool:
-        """Wait in short slices, as run() does: on Windows an untimed wait ignores Ctrl+C."""
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while not event.is_set():
-            left = WAIT_SLICE_S if deadline is None else min(WAIT_SLICE_S, deadline - time.monotonic())
-            if left <= 0:
-                return False
-            event.wait(left)
-        return True
-
-    def _heartbeat_reply(self, keys: dict) -> None:
-        if keys.get("y") is not True:
-            self._rebuild_wanted.set()
-            self._wake.set()
-            return
-        f = keys.get("f")
-        with self._lock:
-            # The match stays as the oldest entry: a second hr with the same f, nothing sent between, finds it
-            # again (RFC 6.5). Entries after it are messages still on their way.
-            if f in self._sent:
-                del self._sent[: self._sent.index(f)]
-                self._confirmed = f
-                in_step = True
-            else:
-                in_step = False
-        cs = keys.get("cs")
-        became_allowed = cs == "y" and self._consent != "y"
-        if isinstance(cs, str):
-            # Allowed: waiters hold on until the rebuild has reopened the scope.
-            # Set before the rebuild is asked for, so it cannot finish first.
-            self._set_consent(cs, reopening=True if became_allowed else None)
-        if not in_step or became_allowed:
-            self._rebuild_wanted.set()
-            self._wake.set()
-
-    def _set_consent(self, cs: str, reopening: bool | None = None) -> None:
-        with self._consent_changed:
-            self._consent = cs
-            if reopening is not None:
-                self._reopening = reopening
-            self._consent_changed.notify_all()
 
     def _dispatch(self, kind: str, index: int, name: str, data: Any) -> None:
         for fn in self._listeners.get((kind, index, name), []) + self._listeners.get((kind, None, name), []):
